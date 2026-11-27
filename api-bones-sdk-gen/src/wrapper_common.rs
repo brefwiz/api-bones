@@ -212,6 +212,26 @@ pub(crate) fn crate_name(krate: &Path) -> anyhow::Result<String> {
         .ok_or_else(|| anyhow!("{} names no crate", path.display()))
 }
 
+/// The model of the crate, the contract of the descriptor set and the
+/// bindings directory `args` name; `missing_bindings` is the refusal when
+/// `--bindings` is absent.
+///
+/// # Errors
+///
+/// A crate or descriptor set that cannot be read, and a missing `--bindings`.
+pub(crate) fn read_inputs<'a>(
+    args: &'a crate::WrapperArgs,
+    missing_bindings: &'static str,
+) -> anyhow::Result<(Model, Contract, &'a Path)> {
+    let model = crate::features::read_model(&args.krate)?;
+    let contract = Contract::read(&args.descriptor)?;
+    let root = args
+        .bindings
+        .as_deref()
+        .ok_or_else(|| anyhow!(missing_bindings))?;
+    Ok((model, contract, root))
+}
+
 /// Every file under `root`: its path relative to `root`, with `/` separators,
 /// and its text, in path order.
 ///

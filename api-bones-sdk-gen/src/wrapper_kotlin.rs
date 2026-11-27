@@ -25,7 +25,7 @@ use prost_reflect::{EnumDescriptor, FieldDescriptor, FileDescriptor, Kind, Messa
 
 use crate::wrapper_common::{
     Contract, bound_fields, crate_name, lower_first, option_fields, pascal, read_bindings,
-    service_pascal,
+    read_inputs, service_pascal,
 };
 use crate::wrapper_files::{File, write};
 use crate::wrapper_package::{FfiLanguage, Listing, ffi_package, verify_listing, walk_surfaces};
@@ -118,13 +118,10 @@ struct Bindings {
 /// error.
 pub(crate) fn run(args: &crate::WrapperArgs) -> anyhow::Result<()> {
     let package = package_of(&args.spec, &args.krate)?;
-    let model = crate::features::read_model(&args.krate)?;
-    let contract = Contract::read(&args.descriptor)?;
-    let root = args.bindings.as_deref().ok_or_else(|| {
-        anyhow!(
-            "--bindings is required: the uniffi bindgen output the package carries as its Layer 1"
-        )
-    })?;
+    let (model, contract, root) = read_inputs(
+        args,
+        "--bindings is required: the uniffi bindgen output the package carries as its Layer 1",
+    )?;
     let bindings = Bindings::read(root)?;
     let files = generate(&model, &package, &contract, &bindings)?;
     write(&args.out, &files)

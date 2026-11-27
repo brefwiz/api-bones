@@ -1,0 +1,439 @@
+// SPDX-License-Identifier: MIT
+//! Diffs the tree `wrapper swift` emits for `tests/l2` against
+//! `fixtures/wrapper-swift`, and asserts each refusal.
+//!
+//! `fixtures/wrapper-swift/golden` is the expected package and
+//! `tests/testdata/ffi/swift` the uniffi bindgen output of the test service
+//! the package copies. A golden that drifts from the generator, and a call the
+//! bindgen output does not declare, fail here.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+
+mod common;
+#[path = "common/native_wrapper.rs"]
+mod native_wrapper;
+#[path = "common/options.rs"]
+mod options;
+
+use common::read;
+use native_wrapper::{Language, descriptor_edited, descriptor_with_option, scratch};
+
+const PACKAGE_SWIFT: &str = include_str!("fixtures/wrapper-swift/golden/Package.swift");
+const BUF_GEN: &str = include_str!("fixtures/wrapper-swift/golden/buf.gen.yaml");
+const SURFACE: &str = include_str!("fixtures/wrapper-swift/golden/api-surface.swift.txt");
+const CLIENT: &str =
+    include_str!("fixtures/wrapper-swift/golden/Sources/ApiBonesTestService/ApiBonesClient.swift");
+const ERRORS: &str =
+    include_str!("fixtures/wrapper-swift/golden/Sources/ApiBonesTestService/Errors.swift");
+const PAGES: &str =
+    include_str!("fixtures/wrapper-swift/golden/Sources/ApiBonesTestService/Pages.swift");
+const SPEC: &str = include_str!("fixtures/wrapper-swift/spec.fixture.md");
+
+/// The bindgen file that declares the test service's functions.
+const BINDGEN_L2: &str = "api_bones_test_service_l2.swift";
+
+const SWIFT: Language = Language {
+    key: "swift",
+    marker: "Package.swift",
+    bindings: "tests/testdata/ffi/swift",
+    spec: SPEC,
+};
+
+/// Each file of the bindgen output by name, in name order.
+fn bindgen_files() -> Vec<(String, String)> {
+    let mut files: Vec<(String, String)> = fs::read_dir(SWIFT.bindings())
+        .expect("the bindgen output")
+        .map(|entry| {
+            let path = entry.expect("an entry").path();
+            let name = path
+                .file_name()
+                .expect("a file name")
+                .to_string_lossy()
+                .into_owned();
+            (name, fs::read_to_string(&path).expect("a text file"))
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+fn files_under(root: &Path, dir: &Path, out: &mut BTreeSet<String>) {
+    for entry in fs::read_dir(dir).expect("a directory") {
+        let path = entry.expect("an entry").path();
+        if path.is_dir() {
+            files_under(root, &path, out);
+        } else {
+            let relative = path.strip_prefix(root).expect("under the root");
+            out.insert(relative.to_string_lossy().replace('\\', "/"));
+        }
+    }
+}
+
+#[test]
+fn the_package_written_is_the_golden_one() {
+    let out = SWIFT.generate("golden");
+    let mut expected: Vec<(String, String)> = [
+        ("Package.swift", PACKAGE_SWIFT),
+        ("buf.gen.yaml", BUF_GEN),
+        ("api-surface.swift.txt", SURFACE),
+        ("Sources/ApiBonesTestService/ApiBonesClient.swift", CLIENT),
+        ("Sources/ApiBonesTestService/Errors.swift", ERRORS),
+        ("Sources/ApiBonesTestService/Pages.swift", PAGES),
+    ]
+    .map(|(path, golden)| (path.to_owned(), golden.to_owned()))
+    .to_vec();
+    expected.push((
+        "l2-methods.json".to_owned(),
+        include_str!("../../api-bones-test-service-sdk-ts/l2-methods.json")
+            .replace("@brefwiz/api-bones-test-service-sdk", "ApiBonesTestService"),
+    ));
+    for (file, text) in bindgen_files() {
+        expected.push((format!("Sources/ApiBonesTestServiceFFI/{file}"), text));
+    }
+    for (path, golden) in expected {
+        assert_eq!(read(&out, &path), golden, "{path}");
+    }
+}
+
+#[test]
+fn nothing_else_is_written() {
+    let out = SWIFT.generate("files");
+    let mut written = BTreeSet::new();
+    files_under(&out, &out, &mut written);
+    let mut expected: BTreeSet<String> = [
+        "Package.swift",
+        "buf.gen.yaml",
+        "l2-methods.json",
+        "api-surface.swift.txt",
+        "Sources/ApiBonesTestService/ApiBonesClient.swift",
+        "Sources/ApiBonesTestService/Errors.swift",
+        "Sources/ApiBonesTestService/Pages.swift",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    expected.extend(
+        bindgen_files()
+            .into_iter()
+            .map(|(file, _)| format!("Sources/ApiBonesTestServiceFFI/{file}")),
+    );
+    assert_eq!(written, expected);
+}
+
+#[test]
+fn an_export_that_takes_its_message_whole_has_one_parameter_per_field() {
+    let out = SWIFT.generate("whole");
+    let signature = "public static func echoFields(name: String, quantity: UInt32, active: Bool, ratio: Double, offset: Int64, note: String, limit: Int32, serial: UInt64) throws -> Contract_Sdk_V1_EightFields";
+    assert!(
+        read(&out, "Sources/ApiBonesTestService/ApiBonesClient.swift").contains(signature),
+        "the client declares no echoFields"
+    );
+    assert!(
+        read(&out, "api-surface.swift.txt").contains(signature),
+        "the surface lists no echoFields"
+    );
+}
+
+#[test]
+fn no_wrapper_api_takes_roots_pins_or_a_verifier() {
+    for (file, text) in [("client", CLIENT), ("api surface", SURFACE)] {
+        let lowered = text.to_lowercase();
+        for forbidden in ["root", "cert", "pin", "verif", "tls", "insecure"] {
+            assert!(
+                !lowered.contains(forbidden),
+                "the {file} mentions `{forbidden}`"
+            );
+        }
+    }
+    assert_eq!(CLIENT.matches("baseUrl: String").count(), 4);
+}
+
+#[test]
+fn an_options_field_that_carries_a_ca_is_refused() {
+    SWIFT.refuses_with(
+        "forbidden-option",
+        SPEC,
+        Some(&SWIFT.bindings()),
+        &descriptor_with_option("ca_pem"),
+        &["option `NumbersOptions.ca_pem`", "transport trust"],
+    );
+}
+
+#[test]
+fn a_parameter_that_is_a_swift_keyword_is_refused() {
+    let descriptor = descriptor_edited("keyword", |contract| {
+        let numbers = contract.join("contract/sdk/v1/numbers.proto");
+        let text = fs::read_to_string(&numbers).expect("the numbers proto");
+        let altered = text.replace("string note = 6;", "string class = 6;");
+        assert_ne!(text, altered, "the field was not found");
+        fs::write(&numbers, altered).expect("an altered proto");
+    });
+    SWIFT.refuses_with(
+        "keyword-out",
+        SPEC,
+        Some(&SWIFT.bindings()),
+        &descriptor,
+        &["`echo_fields`", "parameter `class` is a Swift keyword"],
+    );
+}
+
+/// The fixture SPEC with `from` replaced by `to`.
+fn altered_spec(from: &str, to: &str) -> String {
+    let altered = SPEC.replacen(from, to, 1);
+    assert_ne!(altered, SPEC, "`{from}` is rewritten");
+    altered
+}
+
+#[test]
+fn a_run_without_bindings_is_refused() {
+    SWIFT.refuses_with(
+        "no-bindings",
+        SPEC,
+        None,
+        common::descriptor(),
+        &["--bindings is required"],
+    );
+}
+
+#[test]
+fn an_empty_bindings_directory_is_refused() {
+    let empty = scratch("empty-bindings");
+    SWIFT.refuses("empty", SPEC, &empty, &["holds no file"]);
+}
+
+#[test]
+fn bindings_that_lack_a_function_the_package_calls_are_refused() {
+    let dir = SWIFT.altered_bindings(
+        "missing-symbol",
+        BINDGEN_L2,
+        "apiBonesEventsclientWatch",
+        "apiBonesEventsclientWatched",
+    );
+    let stderr = SWIFT.refuses(
+        "missing-symbol",
+        SPEC,
+        &dir,
+        &["func apiBonesEventsclientWatch(client:args:ctx:) async throws"],
+    );
+    assert!(!stderr.contains("class NumbersClientFfi"), "{stderr}");
+}
+
+#[test]
+fn bindings_whose_function_takes_other_labels_than_the_package_passes_are_refused() {
+    let dir = SWIFT.altered_bindings(
+        "other-labels",
+        BINDGEN_L2,
+        "apiBonesNumbersclientClamp(args: Data)",
+        "apiBonesNumbersclientClamp(req: Data)",
+    );
+    SWIFT.refuses(
+        "other-labels",
+        SPEC,
+        &dir,
+        &["func apiBonesNumbersclientClamp(args:) throws"],
+    );
+}
+
+#[test]
+fn a_spec_that_lists_no_swift_package_is_refused() {
+    let spec = altered_spec(
+        "      swift:\n        delivery: package\n        packages: [ApiBonesTestService]\n",
+        "      swift:\n        delivery: package\n        packages: []\n",
+    );
+    SWIFT.refuses(
+        "no-package",
+        &spec,
+        &SWIFT.bindings(),
+        &["no sdk_surfaces entry lists a swift target package"],
+    );
+}
+
+#[test]
+fn two_swift_packages_are_refused() {
+    let spec = altered_spec(
+        "packages: [ApiBonesTestService]\n",
+        "packages: [ApiBonesTestService, Other]\n",
+    );
+    SWIFT.refuses(
+        "two-packages",
+        &spec,
+        &SWIFT.bindings(),
+        &["more than one swift package"],
+    );
+}
+
+#[test]
+fn an_endpoint_the_crate_does_not_serve_is_refused() {
+    let spec = altered_spec(
+        "    l2_methods:\n",
+        "    l2_methods:\n      contract.v1.NumbersService/Unserved:\n        rust: [unserved]\n",
+    );
+    SWIFT.refuses(
+        "unserved",
+        &spec,
+        &SWIFT.bindings(),
+        &["names endpoint `contract.v1.NumbersService/Unserved`, which no export of `api-bones-test-service-l2` serves"],
+    );
+}
+
+#[test]
+fn an_export_on_a_surface_that_does_not_list_the_package_is_refused() {
+    let spec = altered_spec("  sdk-call:\n", "  other-surface:\n");
+    SWIFT.refuses(
+        "unknown-surface",
+        &spec,
+        &SWIFT.bindings(),
+        &["package `ApiBonesTestService` is not a swift target of surface `sdk-call`, which the exports of `api-bones-test-service-l2` name"],
+    );
+}
+
+/// The identifiers of `text` with the offset each starts at.
+fn identifiers(text: &str) -> Vec<(usize, &str)> {
+    let mut found = Vec::new();
+    let mut start = None;
+    for (at, c) in text.char_indices().chain([(text.len(), ' ')]) {
+        let word = c.is_alphanumeric() || c == '_';
+        match (start, word) {
+            (None, true) => start = Some(at),
+            (Some(from), false) => {
+                found.push((from, &text[from..at]));
+                start = None;
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// The labels of the parameter or argument list that opens at the start of
+/// `list`.
+fn labels(list: &str) -> Vec<String> {
+    let label = |item: &str| {
+        item.split(':')
+            .next()
+            .and_then(|head| head.split_whitespace().next())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    let mut depth = 0_u32;
+    let mut found = Vec::new();
+    let mut item = String::new();
+    for c in list.chars() {
+        match c {
+            '(' => {
+                depth += 1;
+                if depth == 1 {
+                    continue;
+                }
+            }
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            ',' if depth == 1 => {
+                found.push(label(&item));
+                item.clear();
+                continue;
+            }
+            _ => {}
+        }
+        item.push(c);
+    }
+    if !item.trim().is_empty() {
+        found.push(label(&item));
+    }
+    found
+}
+
+/// Whether `text` declares `keyword name` as a whole name.
+fn declares_type(text: &str, keyword: &str, name: &str) -> bool {
+    let needle = format!("{keyword} {name}");
+    text.match_indices(&needle).any(|(at, _)| {
+        text[at + needle.len()..]
+            .chars()
+            .next()
+            .is_none_or(|next| !(next.is_alphanumeric() || next == '_'))
+    })
+}
+
+/// The labels of every declaration `prefix` opens in `text`: `func name`,
+/// `init`.
+fn declared_labels(text: &str, prefix: &str) -> Vec<Vec<String>> {
+    text.match_indices(prefix)
+        .filter(|(at, _)| text[at + prefix.len()..].starts_with('('))
+        .map(|(at, _)| labels(&text[at + prefix.len()..]))
+        .collect()
+}
+
+/// Every uniffi function, object and type the package names is declared by
+/// the bindgen output of the test service, and each call passes the labels
+/// its declaration has, so a rename or a changed signature in the bindgen
+/// output fails here and not in a consumer's build.
+#[test]
+fn every_symbol_the_package_calls_is_declared_by_the_bindgen_output() {
+    let real: String = bindgen_files().into_iter().map(|(_, text)| text).collect();
+    let out = SWIFT.generate("symbols");
+    let mut functions = BTreeSet::new();
+    let mut objects = BTreeSet::new();
+    let mut types = BTreeSet::new();
+    for file in ["ApiBonesClient", "Errors", "Pages"] {
+        let text = read(&out, &format!("Sources/ApiBonesTestService/{file}.swift"));
+        for (at, word) in identifiers(&text) {
+            let end = at + word.len();
+            let called = text[end..].starts_with('(');
+            if called && word.starts_with("apiBones") {
+                functions.insert(word.to_owned());
+                let wanted = labels(&text[end..]);
+                assert!(
+                    declared_labels(&real, &format!("func {word}")).contains(&wanted),
+                    "{word}{wanted:?} is not declared by the bindgen output"
+                );
+            } else if called && word == "formatError" && text[..at].ends_with("FFI.") {
+                functions.insert(word.to_owned());
+                let wanted = labels(&text[end..]);
+                assert!(
+                    declared_labels(&real, "func formatError").contains(&wanted),
+                    "formatError{wanted:?} is not declared by the bindgen output"
+                );
+            } else if called && word.ends_with("Ffi") {
+                objects.insert(word.to_owned());
+                let wanted = labels(&text[end..]);
+                assert!(
+                    declared_labels(&real, "init").contains(&wanted),
+                    "{word}{wanted:?} is not constructed by the bindgen output"
+                );
+            } else if ["FfiHost", "FfiError", "FfiHandle", "FfiCallCtx"].contains(&word) {
+                types.insert(word.to_owned());
+            }
+        }
+    }
+    assert_eq!(functions.len(), 9, "{functions:?}");
+    assert_eq!(
+        objects,
+        BTreeSet::from(
+            ["EventsClientFfi", "NumbersClientFfi", "WidgetsClientFfi"].map(str::to_owned)
+        )
+    );
+    for object in &objects {
+        assert!(declares_type(&real, "class", object), "{object}");
+    }
+    assert_eq!(
+        types,
+        BTreeSet::from(["FfiCallCtx", "FfiError", "FfiHandle", "FfiHost"].map(str::to_owned))
+    );
+    for (keyword, name) in [
+        ("struct", "FfiCallCtx"),
+        ("enum", "FfiError"),
+        ("class", "FfiHandle"),
+        ("protocol", "FfiHost"),
+    ] {
+        assert!(declares_type(&real, keyword, name), "{keyword} {name}");
+    }
+    assert!(real.contains("case Call("), "the FfiError case");
+    assert!(real.contains("func next()"), "the handle's next");
+    assert!(real.contains("func cancel()"), "the handle's cancel");
+}

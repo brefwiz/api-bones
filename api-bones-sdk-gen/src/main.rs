@@ -7,6 +7,7 @@ mod wrapper_common;
 mod wrapper_files;
 mod wrapper_kotlin;
 mod wrapper_package;
+mod wrapper_swift;
 mod wrapper_ts;
 
 use anyhow::Context;
@@ -139,6 +140,9 @@ enum Wrapper {
     },
     /// Write the Kotlin package that carries the uniffi bindings as its Layer 1
     Kotlin(WrapperArgs),
+    /// Write the Swift package: its wrapper sources, manifest and
+    /// `l2-methods.json`, and the uniffi bindings copied as they are
+    Swift(WrapperArgs),
     /// Build the wasm, bind it and compile the package
     BuildTs {
         #[command(flatten)]
@@ -227,6 +231,7 @@ fn cmd_wrapper(command: Wrapper) -> anyhow::Result<()> {
                 &wrapper_ts::generate(&model, &package, &contract)?,
             )
         }
+        Wrapper::Swift(args) => wrapper_swift::run(&args),
         Wrapper::BuildTs { args, target_dir } => {
             refuse_bindings(&args)?;
             build_ts::run_build(

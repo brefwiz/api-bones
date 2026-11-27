@@ -633,6 +633,12 @@ internal_behavior_owners:
       - api-bones-sdk-gen/src/wrapper_kotlin.rs
       - api-bones-sdk-gen/src/wrapper_common.rs
     feature: tests/internal-bdd/tests/features/sdk_wrapper_kotlin.feature
+  # build tooling; no SDK call reaches it; Swift targets are declared by
+  # consumer repos.
+  - paths:
+      - api-bones-sdk-gen/src/wrapper_swift.rs
+      - api-bones-sdk-gen/src/wrapper_common.rs
+    feature: tests/internal-bdd/tests/features/sdk_wrapper_swift.feature
 library_crates:
   - api-bones
   - api-bones-automation

@@ -7,15 +7,15 @@
 //! and each refusal leaves no package behind.
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
 
 mod common;
+#[path = "common/native_wrapper.rs"]
+mod native_wrapper;
 #[path = "common/options.rs"]
 mod options;
 
-use common::{descriptor, read, repo, wrapper};
-use options::{add_option_field, copy_dir};
+use common::read;
+use native_wrapper::{Language, descriptor_with_option, scratch};
 
 const GOLDEN_CLIENT: &str = include_str!("fixtures/wrapper-kotlin/ApiBonesClient.kt");
 const GOLDEN_ERRORS: &str = include_str!("fixtures/wrapper-kotlin/Errors.kt");
@@ -34,72 +34,16 @@ const SPEC: &str = include_str!("fixtures/wrapper-kotlin/spec.fixture.md");
 /// The package directory of the SPEC's one kotlin package.
 const ROOT: &str = "src/main/kotlin/com/brefwiz/apibones/testservice";
 
-/// The bindgen output the package is generated over.
-fn bindings() -> PathBuf {
-    repo().join("tests/testdata/ffi/kotlin")
-}
-
-/// A scratch directory of its own for the test `name`, empty.
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("api-bones-sdk-gen-{}-{name}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    fs::create_dir_all(&dir).expect("a directory");
-    dir
-}
-
-/// The descriptor set of the test service's contract with the optional
-/// string `field` added to its `NumbersOptions` message.
-fn descriptor_with_option(field: &str) -> PathBuf {
-    let contract = scratch(&format!("option-{field}-protos"));
-    copy_dir(&repo().join("tests/l2/proto"), &contract);
-    add_option_field(&contract, field);
-    common::descriptors::compile(&contract, &scratch(&format!("option-{field}-shipped")))
-}
-
-fn spec_file(name: &str, text: &str) -> PathBuf {
-    let path = scratch(&format!("{name}-spec")).join("SPEC.md");
-    fs::write(&path, text).expect("a spec");
-    path
-}
-
-/// `wrapper kotlin` over the test service's crate, short of `--bindings`.
-fn wrapper_command(spec: &Path, descriptor: &Path, out: &Path) -> Command {
-    wrapper("kotlin", spec, descriptor, out)
-}
-
-fn wrapper_run(spec: &Path, bindings: &Path, out: &Path) -> Output {
-    wrapper_command(spec, descriptor(), out)
-        .arg("--bindings")
-        .arg(bindings)
-        .output()
-        .expect("the generator runs")
-}
-
-fn generate(name: &str) -> PathBuf {
-    let out = scratch(name);
-    let output = wrapper_run(&spec_file(name, SPEC), &bindings(), &out);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    out
-}
-
-fn refused(name: &str, spec: &str, bindings: &Path) -> String {
-    let out = scratch(name);
-    let output = wrapper_run(&spec_file(name, spec), bindings, &out);
-    assert!(!output.status.success(), "the generator accepted {name}");
-    assert!(
-        !out.join("build.gradle.kts").exists(),
-        "a refused run wrote a package"
-    );
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
+const KOTLIN: Language = Language {
+    key: "kotlin",
+    marker: "build.gradle.kts",
+    bindings: "tests/testdata/ffi/kotlin",
+    spec: SPEC,
+};
 
 #[test]
 fn the_client_written_is_the_golden_one() {
-    let out = generate("client");
+    let out = KOTLIN.generate("client");
     assert_eq!(
         read(&out, &format!("{ROOT}/ApiBonesClient.kt")),
         GOLDEN_CLIENT
@@ -108,14 +52,14 @@ fn the_client_written_is_the_golden_one() {
 
 #[test]
 fn the_errors_and_pages_written_are_the_golden_ones() {
-    let out = generate("support");
+    let out = KOTLIN.generate("support");
     assert_eq!(read(&out, &format!("{ROOT}/Errors.kt")), GOLDEN_ERRORS);
     assert_eq!(read(&out, &format!("{ROOT}/Pages.kt")), GOLDEN_PAGES);
 }
 
 #[test]
 fn the_build_files_and_documents_written_are_the_golden_ones() {
-    let out = generate("build");
+    let out = KOTLIN.generate("build");
     assert_eq!(read(&out, "build.gradle.kts"), GOLDEN_GRADLE);
     assert_eq!(read(&out, "buf.gen.yaml"), GOLDEN_BUF);
     assert_eq!(read(&out, "api-surface.kt.txt"), GOLDEN_SURFACE);
@@ -124,7 +68,7 @@ fn the_build_files_and_documents_written_are_the_golden_ones() {
 
 #[test]
 fn the_bindgen_output_is_copied_unchanged_beside_the_client() {
-    let out = generate("bindings");
+    let out = KOTLIN.generate("bindings");
     assert_eq!(
         read(
             &out,
@@ -198,7 +142,7 @@ fn calls_of(text: &str, name: &str) -> Vec<usize> {
 
 #[test]
 fn every_symbol_the_package_imports_is_declared_by_the_bindgen_output_and_called_with_its_arity() {
-    let out = generate("symbols");
+    let out = KOTLIN.generate("symbols");
     let bindgen = [BINDGEN_FFI, BINDGEN_L2];
     let mut checked = 0;
     for file in ["ApiBonesClient.kt", "Errors.kt", "Pages.kt"] {
@@ -242,7 +186,7 @@ fn every_symbol_the_package_imports_is_declared_by_the_bindgen_output_and_called
 
 #[test]
 fn the_members_the_package_reads_are_declared_by_the_bindgen_output() {
-    let out = generate("members");
+    let out = KOTLIN.generate("members");
     let pages = read(&out, &format!("{ROOT}/Pages.kt"));
     for (member, declaration) in [
         ("handle.next()", "suspend fun `next`(): kotlin.ByteArray?"),
@@ -268,50 +212,41 @@ fn the_members_the_package_reads_are_declared_by_the_bindgen_output() {
     ));
 }
 
-/// The bindgen output with `from` replaced by `to` in `file`.
-fn altered_bindings(name: &str, file: &str, from: &str, to: &str) -> PathBuf {
-    let dir = scratch(&format!("{name}-bindings"));
-    copy_dir(&bindings(), &dir);
-    let path = dir.join(file);
-    let text = fs::read_to_string(&path).expect("a bindgen file");
-    assert!(text.contains(from), "{from} is not in {file}");
-    fs::write(&path, text.replace(from, to)).expect("an altered file");
-    dir
-}
-
 #[test]
 fn bindings_that_lack_a_function_the_package_calls_are_refused() {
-    let altered = altered_bindings(
+    let altered = KOTLIN.altered_bindings(
         "lacks-function",
         "uniffi/api_bones_test_service_l2/api_bones_test_service_l2.kt",
         "fun `apiBonesNumbersclientClamp`(",
         "fun `apiBonesNumbersclientClamped`(",
     );
-    let stderr = refused("lacks-function", SPEC, &altered);
-    assert!(
-        stderr.contains("the bindings declare no `apiBonesNumbersclientClamp` in a Kotlin package"),
-        "{stderr}"
+    KOTLIN.refuses(
+        "lacks-function",
+        SPEC,
+        &altered,
+        &["the bindings declare no `apiBonesNumbersclientClamp` in a Kotlin package"],
     );
 }
 
 #[test]
 fn bindings_that_lack_the_format_function_are_refused() {
-    let altered = altered_bindings(
+    let altered = KOTLIN.altered_bindings(
         "lacks-format",
         "uniffi/api_bones_sdk_ffi/api_bones_sdk_ffi.kt",
         "fun `formatError`(",
         "fun `formatErrors`(",
     );
-    let stderr = refused("lacks-format", SPEC, &altered);
-    assert!(
-        stderr.contains("the bindings declare no `formatError` in a Kotlin package"),
-        "{stderr}"
+    KOTLIN.refuses(
+        "lacks-format",
+        SPEC,
+        &altered,
+        &["the bindings declare no `formatError` in a Kotlin package"],
     );
 }
 
 #[test]
 fn no_written_file_names_a_root_pin_or_verifier() {
-    let out = generate("custody");
+    let out = KOTLIN.generate("custody");
     let files = [
         read(&out, &format!("{ROOT}/ApiBonesClient.kt")),
         read(&out, &format!("{ROOT}/Errors.kt")),
@@ -338,32 +273,21 @@ fn no_written_file_names_a_root_pin_or_verifier() {
 
 #[test]
 fn an_options_message_that_declares_a_certificate_field_is_refused() {
-    let altered_set = descriptor_with_option("ca_pem");
-    let out = scratch("options-out");
-    let output = wrapper_command(&spec_file("options", SPEC), &altered_set, &out)
-        .arg("--bindings")
-        .arg(bindings())
-        .output()
-        .expect("the generator runs");
-    assert!(!output.status.success(), "the generator accepted `caPem`");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("option `NumbersOptions.ca_pem` names transport trust"),
-        "{stderr}"
-    );
-    assert!(
-        stderr.contains("the options of `NumbersClient`"),
-        "{stderr}"
-    );
-    assert!(
-        !out.join("build.gradle.kts").exists(),
-        "a refused run wrote a package"
+    KOTLIN.refuses_with(
+        "options",
+        SPEC,
+        Some(&KOTLIN.bindings()),
+        &descriptor_with_option("ca_pem"),
+        &[
+            "option `NumbersOptions.ca_pem` names transport trust",
+            "the options of `NumbersClient`",
+        ],
     );
 }
 
 #[test]
 fn a_person_is_never_shown_the_diagnostic_message() {
-    let out = generate("message");
+    let out = KOTLIN.generate("message");
     let errors = read(&out, &format!("{ROOT}/Errors.kt"));
     assert!(!errors.contains(".message"), "{errors}");
     assert!(errors.contains("Exception(call.code)"), "{errors}");
@@ -376,10 +300,11 @@ fn a_spec_that_declares_no_kotlin_package_is_refused() {
         "      kotlin:\n        delivery: package\n        packages: [com.brefwiz.apibones.testservice]\n",
         "      typescript:\n        delivery: package\n        packages: [\"@brefwiz/x\"]\n",
     );
-    let stderr = refused("none", &spec, &bindings());
-    assert!(
-        stderr.contains("no sdk_surfaces entry lists a kotlin target package"),
-        "{stderr}"
+    KOTLIN.refuses(
+        "none",
+        &spec,
+        &KOTLIN.bindings(),
+        &["no sdk_surfaces entry lists a kotlin target package"],
     );
 }
 
@@ -389,15 +314,23 @@ fn a_spec_that_declares_two_kotlin_packages_is_refused() {
         "packages: [com.brefwiz.apibones.testservice]\n",
         "packages: [com.brefwiz.apibones.testservice, com.brefwiz.other]\n",
     );
-    let stderr = refused("two", &spec, &bindings());
-    assert!(stderr.contains("a wrapper is one package"), "{stderr}");
+    KOTLIN.refuses(
+        "two",
+        &spec,
+        &KOTLIN.bindings(),
+        &["a wrapper is one package"],
+    );
 }
 
 #[test]
 fn a_package_that_is_not_a_lower_case_dotted_name_is_refused() {
     let spec = SPEC.replace("com.brefwiz.apibones.testservice", "Com.Brefwiz-Bad");
-    let stderr = refused("name", &spec, &bindings());
-    assert!(stderr.contains("not a lower-case dotted name"), "{stderr}");
+    KOTLIN.refuses(
+        "name",
+        &spec,
+        &KOTLIN.bindings(),
+        &["not a lower-case dotted name"],
+    );
 }
 
 #[test]
@@ -410,46 +343,40 @@ fn an_export_of_a_surface_that_is_no_kotlin_target_is_refused() {
         "    targets:\n      kotlin:\n        delivery: package\n        packages: [com.brefwiz.apibones.testservice]\n  other:",
         "    targets:\n      typescript:\n        delivery: package\n        packages: [\"@brefwiz/x\"]\n  other:",
     );
-    let stderr = refused("surface", &spec, &bindings());
-    assert!(
-        stderr.contains("is not a kotlin target of surface `sdk-call`"),
-        "{stderr}"
+    KOTLIN.refuses(
+        "surface",
+        &spec,
+        &KOTLIN.bindings(),
+        &["is not a kotlin target of surface `sdk-call`"],
     );
 }
 
 #[test]
 fn an_empty_bindings_directory_is_refused() {
     let empty = scratch("empty-bindings");
-    let stderr = refused("empty", SPEC, &empty);
-    assert!(stderr.contains("holds no file"), "{stderr}");
+    KOTLIN.refuses("empty", SPEC, &empty, &["holds no file"]);
 }
 
 #[test]
 fn bindings_that_declare_no_ffi_handle_are_refused() {
     let bindings = scratch("handleless-bindings");
     fs::write(bindings.join("other.kt"), "package uniffi.other\n").expect("a file");
-    let stderr = refused("handleless", SPEC, &bindings);
-    assert!(stderr.contains("declare no FfiHandle"), "{stderr}");
+    KOTLIN.refuses("handleless", SPEC, &bindings, &["declare no FfiHandle"]);
 }
 
 #[test]
 fn a_missing_bindings_directory_is_refused() {
     let missing = scratch("missing-parent").join("absent");
-    let stderr = refused("absent", SPEC, &missing);
-    assert!(stderr.contains("cannot read"), "{stderr}");
+    KOTLIN.refuses("absent", SPEC, &missing, &["cannot read"]);
 }
 
 #[test]
 fn a_run_without_bindings_is_refused() {
-    let out = scratch("unbound");
-    let output = wrapper_command(&spec_file("unbound", SPEC), descriptor(), &out)
-        .output()
-        .expect("the generator runs");
-    assert!(!output.status.success(), "the generator ran unbound");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("--bindings is required"), "{stderr}");
-    assert!(
-        !out.join("build.gradle.kts").exists(),
-        "a refused run wrote a package"
+    KOTLIN.refuses_with(
+        "unbound",
+        SPEC,
+        None,
+        common::descriptor(),
+        &["--bindings is required"],
     );
 }
