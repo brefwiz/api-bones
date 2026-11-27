@@ -16,11 +16,14 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, anyhow, ensure};
 use api_bones_sdk_model::{
-    Client, Export, HandleKind, Input, L2Methods, Model, Param, Return, Shape, SpecL2Methods, Wire,
-    Wrapper, export_name, l2_methods, typescript_name,
+    Client, Export, HandleKind, L2Methods, Model, Return, Shape, SpecL2Methods, Wire, Wrapper,
+    export_name, l2_methods, typescript_name,
 };
-use prost_reflect::{DescriptorPool, FieldDescriptor, Kind, MessageDescriptor};
+use prost_reflect::{FieldDescriptor, Kind, MessageDescriptor};
 
+use crate::wrapper_common::{
+    Contract, bound_fields, lower_first, merge_option, option_fields, pascal, service_pascal,
+};
 use crate::wrapper_files::File;
 
 /// The version every generated wrapper carries in its `package.json`,
@@ -326,45 +329,6 @@ const GLOBALS: [&str; 13] = [
     "Promise", "Function", "BigInt",
 ];
 
-/// The file descriptor set that declares every message the exports cross as.
-#[derive(Debug)]
-pub(crate) struct Contract {
-    pool: DescriptorPool,
-}
-
-impl Contract {
-    /// Reads the descriptor set at `path`.
-    ///
-    /// # Errors
-    ///
-    /// A file that cannot be read, or one [`Contract::decode`] refuses.
-    pub(crate) fn read(path: &Path) -> anyhow::Result<Self> {
-        let bytes = std::fs::read(path)
-            .with_context(|| format!("cannot read the descriptor set {}", path.display()))?;
-        Self::decode(&bytes).with_context(|| format!("invalid descriptor set {}", path.display()))
-    }
-
-    /// The contract of an encoded `FileDescriptorSet`.
-    ///
-    /// # Errors
-    ///
-    /// Bytes that are not a descriptor set, or a set that holds no file.
-    pub(crate) fn decode(bytes: &[u8]) -> anyhow::Result<Self> {
-        let pool = DescriptorPool::decode(bytes)?;
-        ensure!(pool.files().next().is_some(), "the descriptor set is empty");
-        Ok(Self { pool })
-    }
-
-    pub(crate) fn message(&self, full_name: &str) -> anyhow::Result<MessageDescriptor> {
-        // A set built from the contract protos alone leaves out a well-known
-        // type no proto imports, such as the `Empty` of a zero-argument export.
-        self.pool
-            .get_message_by_name(full_name)
-            .or_else(|| DescriptorPool::global().get_message_by_name(full_name))
-            .ok_or_else(|| anyhow!("message `{full_name}` is missing from the descriptor set"))
-    }
-}
-
 /// What one TypeScript module imports from protobuf-es output.
 #[derive(Default)]
 struct Imports {
@@ -643,55 +607,19 @@ fn args_of(
     imports: &mut Imports,
     export: &Export,
 ) -> anyhow::Result<Vec<Arg>> {
-    let args = args_name(export);
-    let message = contract.message(args)?;
-    let at = || format!("`{}` (args `{args}`)", export.method);
-    let names: Vec<String> = match &export.input {
-        Input::Fields(params) => {
-            if params.is_empty() {
-                ensure!(
-                    args == "google.protobuf.Empty",
-                    "{} takes no parameter, so its args are `google.protobuf.Empty`",
-                    at()
-                );
-            }
-            let wanted: BTreeSet<String> = params.iter().map(Param::json_name).collect();
-            let declared: BTreeSet<String> =
-                message.fields().map(|f| f.json_name().to_owned()).collect();
-            ensure!(
-                wanted == declared,
-                "{}: the message declares fields {declared:?} but the parameters are {wanted:?}",
-                at()
-            );
-            params.iter().map(Param::json_name).collect()
-        }
-        // The parameter is the message itself: every declared field is an
-        // argument, whatever the Rust signature spells.
-        Input::Message(_) => message.fields().map(|f| f.json_name().to_owned()).collect(),
-    };
-    let mut bound = Vec::new();
-    for name in names {
-        ensure!(
-            !RESERVED.contains(&name.as_str()),
-            "{}: parameter `{name}` takes a name the call context owns ({})",
-            at(),
-            RESERVED.join(", ")
-        );
-        let field = message
-            .fields()
-            .find(|f| f.json_name() == name)
-            .ok_or_else(|| anyhow!("{}: no field `{name}`", at()))?;
-        bound.push(Arg {
-            ty: field_ts(imports, &field),
+    let (_, fields) = bound_fields(contract, export, &RESERVED)?;
+    Ok(fields
+        .iter()
+        .map(|field| Arg {
+            ty: field_ts(imports, field),
             list: field.is_list(),
             optional: field
                 .field_descriptor_proto()
                 .proto3_optional
                 .unwrap_or(false),
-            name,
-        });
-    }
-    Ok(bound)
+            name: field.json_name().to_owned(),
+        })
+        .collect())
 }
 
 /// The full proto name of the message `export`'s arguments cross as.
@@ -751,14 +679,6 @@ fn item_of(
         item.full_name()
     );
     Ok(imports.message(&contract.message(item.full_name())?))
-}
-
-fn pascal(name: &str) -> String {
-    let mut chars = name.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
 }
 
 /// The TypeScript type of the options `export` takes: its call options
@@ -1009,23 +929,6 @@ struct Rendered {
     functions: Vec<String>,
 }
 
-/// `Svc` of the service `svc`, as a type-name prefix.
-fn service_pascal(service: &str) -> String {
-    service
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|part| !part.is_empty())
-        .map(pascal)
-        .collect()
-}
-
-fn lower_first(name: &str) -> String {
-    let mut chars = name.chars();
-    chars
-        .next()
-        .map(|first| first.to_lowercase().chain(chars).collect())
-        .unwrap_or_default()
-}
-
 /// The options the clients' options messages declare, as one list in order of
 /// first appearance.
 ///
@@ -1040,31 +943,9 @@ fn client_options(
     model: &Model,
 ) -> anyhow::Result<Vec<(String, String)>> {
     let mut union: Vec<(String, String)> = Vec::new();
-    for client in &model.clients {
-        let Some(full) = options_name(client) else {
-            continue;
-        };
-        let options = contract.message(full)?;
-        for field in options.fields() {
-            let name = field.json_name().to_owned();
-            ensure!(
-                name != "baseUrl",
-                "option `{name}` of `{}` takes the name of the entry's base address",
-                client.ty
-            );
-            let ty = field_ts(imports, &field);
-            match union.iter().find(|(seen, _)| *seen == name) {
-                Some((_, seen)) if *seen != ty => {
-                    return Err(anyhow!(
-                        "option `{name}` of `{}` is `{ty}` but another client takes it as `{seen}`",
-                        client.ty
-                    ));
-                }
-                Some(_) => {}
-                None => union.push((name, ty)),
-            }
-        }
-        crate::option_guard::check_options(&options)?;
+    for (client, field) in option_fields(contract, model)? {
+        let ty = field_ts(imports, &field);
+        merge_option(&mut union, field.json_name().to_owned(), ty, &client.ty)?;
     }
     Ok(union)
 }
@@ -1431,8 +1312,10 @@ fn init_ts(package: &Package, glue: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::testkit::{REGISTRY_RUNTIME_JSON, RUNTIME_JSON, TEST_REGISTRY, runtime_at, scratch};
     use super::*;
+    use crate::wrapper_common::testkit::{
+        self, REGISTRY_RUNTIME_JSON, RUNTIME_JSON, TEST_REGISTRY, runtime_at, scratch,
+    };
 
     fn package_for(private: bool) -> Package {
         Package {
@@ -2489,7 +2372,11 @@ impl C {
     fn an_option_may_not_take_the_name_of_the_base_address() {
         let source = OPTIONED.replace("OtherOptions", "BaseOptions");
         let message = refused(&source, PROTO);
-        assert!(message.contains("option `baseUrl` of `B`"), "{message}");
+        assert!(
+            message.contains("option `BaseOptions.base_url` names the server's address"),
+            "{message}"
+        );
+        assert!(message.contains("the options of `B`"), "{message}");
     }
 
     #[test]
@@ -2558,46 +2445,6 @@ impl C {
     }
 
     #[test]
-    fn a_well_known_type_no_proto_imports_still_resolves() {
-        let contract =
-            testkit::compile("syntax = \"proto3\"; package t.v1; message A { uint32 a = 1; }");
-        assert_eq!(
-            contract
-                .message("google.protobuf.Empty")
-                .expect("well-known")
-                .full_name(),
-            "google.protobuf.Empty"
-        );
-        assert!(contract.message("t.v1.Missing").is_err());
-    }
-
-    #[test]
-    fn a_descriptor_set_must_hold_a_file_and_be_readable() {
-        assert!(
-            Contract::decode(&[])
-                .expect_err("empty")
-                .to_string()
-                .contains("empty")
-        );
-        assert!(Contract::decode(&[0xff, 0xff]).is_err());
-        let missing = Contract::read(Path::new("/nonexistent/contract.fds")).expect_err("refused");
-        assert!(format!("{missing:#}").contains("cannot read the descriptor set"));
-        let dir = scratch("fds-invalid");
-        std::fs::write(dir.join("c.fds"), [0xff, 0xff]).expect("file");
-        let invalid = Contract::read(&dir.join("c.fds")).expect_err("refused");
-        assert!(format!("{invalid:#}").contains("invalid descriptor set"));
-        std::fs::remove_dir_all(&dir).expect("cleaned");
-    }
-
-    #[test]
-    fn a_descriptor_set_on_disk_is_read_back() {
-        let path = testkit::descriptor_file("read-back");
-        let contract = Contract::read(&path).expect("read");
-        assert!(contract.message("contract.v1.Widget").is_ok());
-        std::fs::remove_file(path).expect("cleaned");
-    }
-
-    #[test]
     fn the_errors_module_names_the_codes_of_each_error_type() {
         let model = model_of(
             r#"#[error(emitter = "w")]
@@ -2609,111 +2456,5 @@ impl C {
         let errors = errors_ts(&model);
         assert!(errors.contains("export { BonesError, PageError, isCursorRejected } from"));
         assert!(errors.contains("export type WidgetErrorCode = \"GONE\" | \"BUSY\";"));
-    }
-
-    #[test]
-    fn an_unspellable_service_still_names_an_entry() {
-        assert_eq!(service_pascal("api-bones test"), "ApiBonesTest");
-        assert_eq!(lower_first("ApiBonesTest"), "apiBonesTest");
-        assert_eq!(lower_first(""), "");
-        assert_eq!(pascal(""), "");
-    }
-}
-
-/// What the tests build contracts from: protos compiled in memory or the
-/// contract protos of the test service.
-#[cfg(test)]
-pub(crate) mod testkit {
-    use super::Contract;
-    use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    pub(crate) const TEST_REGISTRY: &str = "https://registry.example.test/npm/";
-
-    /// A runtime package beside the SPEC in `spec_dir`, with `package_json`.
-    pub(crate) fn runtime_at(spec_dir: &Path, package_json: &str) {
-        let home = spec_dir.join("api-bones-sdk-runtime-ts");
-        std::fs::create_dir_all(&home).expect("home");
-        std::fs::write(home.join("package.json"), package_json).expect("package.json");
-    }
-
-    pub(crate) const RUNTIME_JSON: &str = "{\"name\":\"@brefwiz/api-bones-sdk-runtime\"}";
-    pub(crate) const REGISTRY_RUNTIME_JSON: &str = "{\"name\":\"@brefwiz/api-bones-sdk-runtime\",\"publishConfig\":{\"registry\":\"https://registry.example.test/npm/\"}}";
-
-    pub(crate) fn scratch(tag: &str) -> PathBuf {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "wrapper-ts-kit-{}-{tag}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("a directory");
-        dir
-    }
-
-    /// The contract of one proto file, `t/v1/t.proto`, with the well-known
-    /// imports protox ships.
-    pub(crate) fn compile(proto: &str) -> Contract {
-        let dir = scratch("compile");
-        std::fs::create_dir_all(dir.join("t/v1")).expect("a directory");
-        std::fs::write(dir.join("t/v1/t.proto"), proto).expect("a proto");
-        let mut compiler = protox::Compiler::new([&dir]).expect("include paths");
-        compiler.include_imports(true);
-        compiler.open_file("t/v1/t.proto").expect("a valid proto");
-        let contract = Contract::decode(&compiler.encode_file_descriptor_set()).expect("a set");
-        std::fs::remove_dir_all(&dir).expect("cleaned");
-        contract
-    }
-
-    fn protos_under(root: &Path, dir: &Path, out: &mut Vec<String>) {
-        let mut entries: Vec<_> = std::fs::read_dir(dir)
-            .expect("a proto directory")
-            .map(|entry| entry.expect("an entry").path())
-            .collect();
-        entries.sort();
-        for path in entries {
-            if path.is_dir() {
-                protos_under(root, &path, out);
-            } else if path.extension().is_some_and(|ext| ext == "proto") {
-                let relative = path.strip_prefix(root).expect("under the root");
-                out.push(relative.to_string_lossy().replace('\\', "/"));
-            }
-        }
-    }
-
-    /// The encoded descriptor set of every contract proto of the test
-    /// service, with the shipped `bones` protos they import.
-    fn encoded(tag: &str) -> Vec<u8> {
-        let dir = scratch(tag);
-        for (relative, bytes) in api_bones_protos::files() {
-            let path = dir.join(relative);
-            std::fs::create_dir_all(path.parent().expect("a directory")).expect("created");
-            std::fs::write(path, bytes).expect("a proto");
-        }
-        let contract = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/l2/proto");
-        let mut files = Vec::new();
-        protos_under(&contract, &contract, &mut files);
-        let mut compiler = protox::Compiler::new([&contract, &dir]).expect("include paths");
-        compiler.include_imports(true);
-        compiler
-            .open_files(&files)
-            .expect("the contract protos compile");
-        let bytes = compiler.encode_file_descriptor_set();
-        std::fs::remove_dir_all(&dir).expect("cleaned");
-        bytes
-    }
-
-    /// The contract of the test service.
-    pub(crate) fn contract() -> Contract {
-        Contract::decode(&encoded("contract")).expect("a set")
-    }
-
-    /// The descriptor set of the test service, written to a file of its own.
-    pub(crate) fn descriptor_file(tag: &str) -> PathBuf {
-        let path =
-            std::env::temp_dir().join(format!("wrapper-ts-{}-{tag}.fds", std::process::id()));
-        std::fs::write(&path, encoded(&format!("file-{tag}"))).expect("a descriptor set");
-        path
     }
 }

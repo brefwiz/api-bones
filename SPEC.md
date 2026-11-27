@@ -605,6 +605,7 @@ internal_behavior_owners:
   - paths:
       - api-bones-sdk-gen/src/wrapper_package.rs
       - api-bones-sdk-gen/src/wrapper_ts.rs
+      - api-bones-sdk-gen/src/wrapper_common.rs
       - api-bones-sdk-gen/src/wrapper_files.rs
       - api-bones-sdk-gen/src/build_ts.rs
       - api-bones-sdk-gen/src/option_guard.rs
@@ -626,6 +627,12 @@ internal_behavior_owners:
       - api-bones-sdk-ffi/src/host.rs
       - api-bones-sdk-ffi/src/transport.rs
     feature: tests/internal-bdd/tests/features/sdk_ffi_layer.feature
+  # Build tooling; no SDK call reaches it; Kotlin targets are declared by
+  # consumer repos.
+  - paths:
+      - api-bones-sdk-gen/src/wrapper_kotlin.rs
+      - api-bones-sdk-gen/src/wrapper_common.rs
+    feature: tests/internal-bdd/tests/features/sdk_wrapper_kotlin.feature
 library_crates:
   - api-bones
   - api-bones-automation

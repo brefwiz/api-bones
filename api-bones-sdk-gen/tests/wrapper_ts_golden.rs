@@ -10,7 +10,7 @@ use std::process::Command;
 
 mod common;
 
-use common::{descriptor, repo};
+use common::{descriptor, read, repo, wrapper};
 
 /// The digest the generator is told the module has; the golden `init.ts`
 /// states it.
@@ -48,16 +48,9 @@ fn track_manifest(out: &Path, name: &str) {
     }
 }
 
-fn wrapper_run(krate: &Path, spec: &Path, out: &Path) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_api-bones-sdk-gen"))
-        .args(["wrapper", "typescript", "--crate"])
-        .arg(krate)
-        .arg("--spec")
-        .arg(spec)
-        .args(["--wasm-sha256", STAMP, "--descriptor"])
-        .arg(descriptor())
-        .arg("--out")
-        .arg(out)
+fn wrapper_run(spec: &Path, out: &Path) -> std::process::Output {
+    wrapper("typescript", spec, descriptor(), out)
+        .args(["--wasm-sha256", STAMP])
         .output()
         .expect("the generator runs")
 }
@@ -69,7 +62,7 @@ fn run_from(name: &str, spec: &Path) -> (std::process::Output, PathBuf) {
     ));
     let _ = fs::remove_dir_all(&out);
     track_manifest(&out, PACKAGE);
-    let output = wrapper_run(&repo().join("tests/l2"), spec, &out);
+    let output = wrapper_run(spec, &out);
     (output, out)
 }
 
@@ -81,10 +74,6 @@ fn generate_from(name: &str, spec: &Path) -> PathBuf {
         String::from_utf8_lossy(&output.stderr)
     );
     out
-}
-
-fn read(out: &Path, path: &str) -> String {
-    fs::read_to_string(out.join(path)).expect("a generated file")
 }
 
 #[test]
@@ -111,7 +100,7 @@ fn a_tracked_snapshot_missing_a_field_is_refused_and_left_untouched() {
         .collect();
     assert_ne!(stripped, tracked);
     fs::write(out.join("l2-methods.json"), &stripped).expect("a drifted snapshot");
-    let output = wrapper_run(&repo().join("tests/l2"), &repo().join("SPEC.md"), &out);
+    let output = wrapper_run(&repo().join("SPEC.md"), &out);
     assert!(!output.status.success(), "a drifted snapshot was replaced");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("missing field `kind`"), "{stderr}");
@@ -241,7 +230,7 @@ fn refusal(name: &str, spec: &Path, package: Option<&str>, tracked: bool) -> Str
             assert!(status.success());
         }
     }
-    let output = wrapper_run(&repo().join("tests/l2"), spec, &out);
+    let output = wrapper_run(spec, &out);
     assert!(!output.status.success());
     let _ = fs::remove_dir_all(&out);
     String::from_utf8_lossy(&output.stderr).into_owned()

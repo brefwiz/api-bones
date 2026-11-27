@@ -38,6 +38,14 @@ Feature: A Layer 2 crate generates the wrapper of the package its manifest names
     And the wrapper of the crate "alpha" is the package "@acme/alpha"
     And the wrapper of the crate "beta" is the package "@acme/beta"
 
+  @state:happy
+  Scenario: An export that takes its arguments message whole has one parameter per field
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" exports "echo_fields" taking the eight-field message "EightFields" whole
+    When the wrapper is generated for the crate "alpha"
+    Then every generation succeeded
+    And the TypeScript client of the crate "alpha" declares "export function echoFields(name: string, quantity: number, active: boolean, ratio: number, offset: bigint, note: string, limit: number, serial: bigint): EightFields"
+
   @state:error
   Scenario: A crate whose package no surface lists is refused
     Given a service with the crate "alpha" published as "@acme/alpha"

@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: MIT
+@library @sdk-call
+Feature: A Layer 2 crate generates the Kotlin package that fronts its native build
+
+  The Kotlin wrapper of a Layer 2 crate is the one package the SPEC declares as
+  a kotlin target. It copies the bindgen output as Layer 1 and writes a client
+  entry that takes only the server's `baseUrl` and a host, plus the error and
+  paging sources, the Gradle and buf files and the API surface. No symbol it
+  writes takes a trust root, pin or verifier. Generation is refused, and no
+  package is written, when the SPEC declares no kotlin package or more than
+  one, when the package is not a lower-case dotted name, when an export belongs
+  to a surface that is not a kotlin target, when the bindgen output is missing,
+  empty, declares no `FfiHandle` or lacks a function the package calls, and
+  when a client's options message declares a field that names an entry
+  parameter or a trust, pin, verifier or transport setting.
+
+  @state:happy
+  Scenario: The test service generates its Kotlin package and client
+    Given the test service's Layer 2 crate, its SPEC and its kotlin bindgen output
+    When the Kotlin wrapper is generated
+    Then the generation succeeded
+    And the package writes the file "build.gradle.kts"
+    And the client entry takes only "baseUrl: String, host: FfiHost, numbersClientOptions: contract.sdk.v1.Numbers.NumbersOptions? = null"
+    And no written source names a root, pin or verifier
+
+  @state:happy
+  Scenario: An export that takes its arguments message whole has one parameter per field
+    Given the test service's Layer 2 crate, its SPEC and its kotlin bindgen output
+    When the Kotlin wrapper is generated
+    Then the generation succeeded
+    And the client source declares "fun echoFields(name: String, quantity: UInt, active: Boolean, ratio: Double, offset: Long, note: String, limit: Int, serial: ULong): contract.sdk.v1.Numbers.EightFields"
+
+  @state:error
+  Scenario: A SPEC that declares no kotlin package is refused
+    Given the test service's Layer 2 crate, its SPEC and its kotlin bindgen output
+    And the SPEC declares no kotlin package
+    When the Kotlin wrapper is generated
+    Then the generation is refused with "no sdk_surfaces entry lists a kotlin target package"
+
+  @state:error
+  Scenario: A SPEC that declares two kotlin packages is refused
+    Given the test service's Layer 2 crate, its SPEC and its kotlin bindgen output
+    And the SPEC declares the extra kotlin package "com.brefwiz.other"
+    When the Kotlin wrapper is generated
+    Then the generation is refused with "a wrapper is one package"
+
+  @state:error
+  Scenario: A package that is not a lower-case dotted name is refused
+    Given the test service's Layer 2 crate, its SPEC and its kotlin bindgen output
+    And the SPEC names the kotlin package "Com.Brefwiz-Bad"
+    When the Kotlin wrapper is generated
+    Then the generation is refused with "not a lower-case dotted name"
+
+  @state:error
+  Scenario: An export of a surface that is no kotlin target is refused
+    Given the test service's Layer 2 crate, its SPEC and its kotlin bindgen output
+    And the exports' surface is no kotlin target
+    When the Kotlin wrapper is generated
+    Then the generation is refused with "is not a kotlin target of surface `sdk-call`"
+
+  @state:error
+  Scenario: An empty bindgen output is refused
+    Given the test service's Layer 2 crate, its SPEC and its kotlin bindgen output
+    And the bindgen output is an empty directory
+    When the Kotlin wrapper is generated
+    Then the generation is refused with "holds no file"
+
+  @state:error
+  Scenario: A bindgen output that declares no FfiHandle is refused
+    Given the test service's Layer 2 crate, its SPEC and its kotlin bindgen output
+    And the bindgen output declares no FfiHandle
+    When the Kotlin wrapper is generated
+    Then the generation is refused with "declare no FfiHandle"
+
+  @state:error
+  Scenario: A bindgen output that lacks a function the package calls is refused
+    Given the test service's Layer 2 crate, its SPEC and its kotlin bindgen output
+    And the bindgen output no longer declares the function "apiBonesNumbersclientClamp"
+    When the Kotlin wrapper is generated
+    Then the generation is refused with "the bindings declare no `apiBonesNumbersclientClamp` in a Kotlin package"
+
+  @state:error
+  Scenario: A missing bindgen output is refused
+    Given the test service's Layer 2 crate, its SPEC and its kotlin bindgen output
+    And the bindgen output directory does not exist
+    When the Kotlin wrapper is generated
+    Then the generation is refused with "cannot read"
+
+  @state:error
+  Scenario: A client option that names a certificate is refused
+    Given the test service's Layer 2 crate, its SPEC and its kotlin bindgen output
+    And the numbers client's options declare the field "ca_pem"
+    When the Kotlin wrapper is generated
+    Then the generation is refused with "option `NumbersOptions.ca_pem` names transport trust"

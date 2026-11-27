@@ -332,12 +332,40 @@ fn refuse_foreign(out: &Path) -> anyhow::Result<()> {
 /// Every export names a surface that lists the package, and every endpoint of
 /// every surface that lists it is served by an export of the crate.
 fn verify(model: &Model, package: &Package) -> anyhow::Result<()> {
+    verify_listing(
+        model,
+        &Listing {
+            target: "typescript",
+            name: &package.name,
+            crate_name: &package.crate_name,
+            service: &package.service,
+            spec: &package.spec,
+            listed: &package.listed,
+        },
+    )
+}
+
+/// What a wrapper package says about the surfaces that list it.
+pub(crate) struct Listing<'a> {
+    /// The target key the surfaces list the package under, for messages.
+    pub(crate) target: &'a str,
+    pub(crate) name: &'a str,
+    pub(crate) crate_name: &'a str,
+    pub(crate) service: &'a str,
+    pub(crate) spec: &'a SpecL2Methods,
+    pub(crate) listed: &'a BTreeMap<String, Vec<String>>,
+}
+
+/// Every export names a surface that lists the package, and every endpoint of
+/// every surface that lists it is served by an export of the crate.
+pub(crate) fn verify_listing(model: &Model, package: &Listing<'_>) -> anyhow::Result<()> {
     for client in &model.clients {
         for export in &client.exports {
             ensure!(
                 package.listed.contains_key(&export.surface),
-                "package `{}` is not a typescript target of surface `{}`, which the exports of `{}` name",
+                "package `{}` is not a {} target of surface `{}`, which the exports of `{}` name",
                 package.name,
+                package.target,
                 export.surface,
                 package.crate_name
             );
@@ -345,12 +373,12 @@ fn verify(model: &Model, package: &Package) -> anyhow::Result<()> {
     }
     let document = l2_methods(
         model,
-        &package.spec,
-        &package.service,
-        &package.crate_name,
-        &package.name,
+        package.spec,
+        package.service,
+        package.crate_name,
+        package.name,
     )?;
-    for (surface, endpoints) in &package.listed {
+    for (surface, endpoints) in package.listed {
         for endpoint in endpoints {
             ensure!(
                 document
@@ -439,10 +467,10 @@ fn foreign_wasm(features: &serde_json::Value) -> Option<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wrapper_ts::RUNTIME_FLOOR;
-    use crate::wrapper_ts::testkit::{
+    use crate::wrapper_common::testkit::{
         REGISTRY_RUNTIME_JSON, RUNTIME_JSON, TEST_REGISTRY, runtime_at, scratch,
     };
+    use crate::wrapper_ts::RUNTIME_FLOOR;
 
     const SPEC: &str = "---\nservice: svc\nsdk_surfaces:\n  s:\n    targets:\n      typescript:\n        packages: [\"@x/y\"]\n---\n";
 
@@ -788,6 +816,27 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "package `@x/y` is not a typescript target of surface `s`, which the exports of `c` name"
+        );
+    }
+
+    #[test]
+    fn the_refusal_names_the_target_language_of_the_listing() {
+        let package = listing(&[("other", &[])]);
+        let error = verify_listing(
+            &model_of(PINGING),
+            &Listing {
+                target: "kotlin",
+                name: &package.name,
+                crate_name: &package.crate_name,
+                service: &package.service,
+                spec: &package.spec,
+                listed: &package.listed,
+            },
+        )
+        .expect_err("unlisted surface");
+        assert_eq!(
+            error.to_string(),
+            "package `@x/y` is not a kotlin target of surface `s`, which the exports of `c` name"
         );
     }
 

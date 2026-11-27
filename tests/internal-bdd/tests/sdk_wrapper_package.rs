@@ -12,34 +12,16 @@ use std::process::{Command, Output};
 
 use cucumber::{World, given, then, when};
 
-/// A scratch directory holding one service: its SPEC, its crates and the
-/// output directory of each crate's wrapper.
-struct Service(PathBuf);
+#[path = "common/scratch.rs"]
+mod scratch;
 
-impl Service {
-    fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "api-bones-sdk-wrapper-package-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("a clock")
-                .as_nanos()
-        ));
-        fs::create_dir_all(&dir).expect("a scratch directory");
-        Self(dir)
-    }
-}
-
-impl Drop for Service {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use scratch::Scratch;
 
 #[derive(Default, World)]
 struct WrapperWorld {
-    service: Option<Service>,
+    /// A scratch directory holding one service: its SPEC, its crates and the
+    /// output directory of each crate's wrapper.
+    service: Option<Scratch>,
     /// Each crate with the package its tracked manifest names.
     crates: BTreeMap<String, String>,
     /// The packages the SPEC lists, when it lists fewer than the crates name.
@@ -60,6 +42,9 @@ struct WrapperWorld {
     bindings: Option<String>,
     /// The language and package of each surface of a native-language SPEC.
     native_packages: Vec<(String, String)>,
+    /// Per crate, the static export that takes the eight-field message whole:
+    /// (Rust method, message).
+    whole: BTreeMap<String, (String, String)>,
 }
 
 impl std::fmt::Debug for WrapperWorld {
@@ -70,7 +55,9 @@ impl std::fmt::Debug for WrapperWorld {
 
 impl WrapperWorld {
     fn root(&mut self) -> PathBuf {
-        self.service.get_or_insert_with(Service::new).0.clone()
+        self.service
+            .get_or_insert_with(|| Scratch::new("api-bones-sdk-wrapper-package"))
+            .path()
     }
 
     fn git(dir: &Path, args: &[&str]) {
@@ -215,8 +202,26 @@ impl WrapperWorld {
         fs::write(path, source).expect("a source");
     }
 
+    /// The crate's one client declares only the static export that takes its
+    /// arguments message whole.
+    fn write_whole(&mut self, name: &str) {
+        let Some((method, message)) = self.whole.get(name).cloned() else {
+            return;
+        };
+        let client = format!("{}Client", name.to_uppercase());
+        let path = self.root().join("crates").join(name).join("src/lib.rs");
+        fs::write(
+            path,
+            format!(
+                "#[client(surface = \"s-{name}\")]\nimpl {client} {{\n    #[export(sync, args = generated::acme::v1::{message})]\n    pub fn {method}(request: generated::acme::v1::{message}) -> generated::acme::v1::{message} {{ request }}\n}}\n"
+            ),
+        )
+        .expect("a source");
+    }
+
     fn generate(&mut self, name: &str) {
         self.write_exports(name);
+        self.write_whole(name);
         self.write_options_constructor(name);
         self.write_spec();
         let root = self.root();
@@ -226,8 +231,11 @@ impl WrapperWorld {
         fs::write(
             protos.join("acme/v1/acme.proto"),
             format!(
-                "syntax = \"proto3\";\npackage acme.v1;\nimport \"google/protobuf/empty.proto\";\nimport \"google/protobuf/wrappers.proto\";\nmessage Empty {{}}\n{}",
-                self.options.get(name).map_or("", String::as_str)
+                "syntax = \"proto3\";\npackage acme.v1;\nimport \"google/protobuf/empty.proto\";\nimport \"google/protobuf/wrappers.proto\";\nmessage Empty {{}}\n{}{}",
+                self.options.get(name).map_or("", String::as_str),
+                self.whole.get(name).map_or_else(String::new, |(_, message)| format!(
+                    "message {message} {{\n  string name = 1;\n  uint32 quantity = 2;\n  bool active = 3;\n  double ratio = 4;\n  int64 offset = 5;\n  string note = 6;\n  int32 limit = 7;\n  uint64 serial = 8;\n}}\n"
+                ))
             ),
         )
         .expect("a proto");
@@ -396,6 +404,11 @@ fn given_export(
         .push((ty, surface, method));
 }
 
+#[given(expr = "the crate {string} exports {string} taking the eight-field message {string} whole")]
+fn given_whole(world: &mut WrapperWorld, name: String, method: String, message: String) {
+    world.whole.insert(name, (method, message));
+}
+
 #[given(expr = "the surface {string} serves the endpoint {string} through {string}")]
 fn given_served(world: &mut WrapperWorld, surface: String, endpoint: String, method: String) {
     world
@@ -527,6 +540,13 @@ fn then_serving(
         .find(|m| m["type"] == ty.as_str() && m["rust"] == method.as_str())
         .unwrap_or_else(|| panic!("no `{method}` on `{ty}`: {snapshot}"));
     assert_eq!(found["endpoints"], serde_json::json!([endpoint]));
+}
+
+#[then(expr = "the TypeScript client of the crate {string} declares {string}")]
+fn then_declares(world: &mut WrapperWorld, name: String, signature: String) {
+    let client =
+        fs::read_to_string(world.out(&name).join("src/generated/client.ts")).expect("a client");
+    assert!(client.contains(&signature), "{client}");
 }
 
 fn written_manifest(world: &mut WrapperWorld, name: &str) -> serde_json::Value {

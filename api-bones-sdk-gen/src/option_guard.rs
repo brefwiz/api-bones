@@ -71,7 +71,8 @@ fn walk(
     }
     for field in message.fields() {
         let here = format!("{path}.{}", field.name());
-        if let Some(reason) = refused_name(field.name()) {
+        if let Some(reason) = refused_name(field.name()).or_else(|| refused_name(field.json_name()))
+        {
             bail!(
                 "option `{here}` {reason}: options carry no transport trust and never name the server"
             );
@@ -146,7 +147,7 @@ fn refused_name(name: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wrapper_ts::testkit::compile;
+    use crate::wrapper_common::testkit::compile;
 
     fn options(body: &str) -> MessageDescriptor {
         let proto = format!("syntax = \"proto3\";\npackage t.v1;\n{body}\n");
@@ -218,6 +219,15 @@ mod tests {
                 "`{name}` is refused"
             );
         }
+    }
+
+    #[test]
+    fn a_json_name_override_cannot_smuggle_an_address_or_trust() {
+        let address = refusal("message Options { string site = 1 [json_name = \"baseUrl\"]; }");
+        assert!(address.contains("option `Options.site`"), "{address}");
+        assert!(address.contains("server's address"), "{address}");
+        let trust = refusal("message Options { string note = 1 [json_name = \"pinnedKey\"]; }");
+        assert!(trust.contains("transport trust"), "{trust}");
     }
 
     #[test]

@@ -21,9 +21,10 @@ use std::process::Command;
 use anyhow::{Context, ensure};
 use sha2::{Digest, Sha256};
 
+use crate::wrapper_common::Contract;
 use crate::wrapper_files;
 use crate::wrapper_package;
-use crate::wrapper_ts::{self, Contract, SOURCE_DIR};
+use crate::wrapper_ts::{self, SOURCE_DIR};
 
 /// The cargo profile the wasm is built under.
 pub const WASM_PROFILE_NAME: &str = "api-bones-wasm";
@@ -379,7 +380,7 @@ mod tests {
             out,
             Path::new("/target"),
             &Descriptors {
-                contract: &wrapper_ts::testkit::contract(),
+                contract: &crate::wrapper_common::testkit::contract(),
                 path: Path::new("/descriptor.binpb"),
             },
         )
@@ -597,7 +598,7 @@ mod tests {
             &repo().join("tests/l2"),
             &out,
             Path::new("/target"),
-            &wrapper_ts::testkit::descriptor_file("absent-surface"),
+            &crate::wrapper_common::testkit::descriptor_file("absent-surface"),
         )
         .expect_err("no package.json");
         assert!(!out.exists());

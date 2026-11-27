@@ -3,7 +3,9 @@ mod build_ts;
 mod features;
 mod option_guard;
 mod size;
+mod wrapper_common;
 mod wrapper_files;
+mod wrapper_kotlin;
 mod wrapper_package;
 mod wrapper_ts;
 
@@ -135,6 +137,8 @@ enum Wrapper {
         #[arg(long)]
         wasm_sha256: String,
     },
+    /// Write the Kotlin package that carries the uniffi bindings as its Layer 1
+    Kotlin(WrapperArgs),
     /// Build the wasm, bind it and compile the package
     BuildTs {
         #[command(flatten)]
@@ -217,7 +221,7 @@ fn cmd_wrapper(command: Wrapper) -> anyhow::Result<()> {
             let mut package = wrapper_package::package_of(&args.spec, &args.krate, &args.out)?;
             package.wasm_sha256 = wasm_sha256;
             let model = features::read_model(&args.krate)?;
-            let contract = wrapper_ts::Contract::read(&args.descriptor)?;
+            let contract = wrapper_common::Contract::read(&args.descriptor)?;
             wrapper_files::write(
                 &args.out,
                 &wrapper_ts::generate(&model, &package, &contract)?,
@@ -237,6 +241,7 @@ fn cmd_wrapper(command: Wrapper) -> anyhow::Result<()> {
             println!("{}", wrapper_package::ffi_package(&spec, language)?);
             Ok(())
         }
+        Wrapper::Kotlin(args) => wrapper_kotlin::run(&args),
         Wrapper::Size {
             wasm,
             glue,
