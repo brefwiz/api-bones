@@ -1,6 +1,6 @@
 [package]
 name = "api-bones-sdk-gen"
-version = "7.0.0"
+version = "7.0.1"
 publish = ["brefwiz"]
 edition = "2024"
 authors = ["Gregoire Salingue"]
@@ -27,5 +27,5 @@ serde_json = "1"
 serde_yaml = "0.9"
 
 [dev-dependencies]
-api-bones-protos = { path = "../api-bones-protos", version = "^0.10.0", registry = "brefwiz" }
+api-bones-protos = { path = "../api-bones-protos", version = "^0.10.1", registry = "brefwiz" }
 protox = "0.9"
