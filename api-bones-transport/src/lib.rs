@@ -76,6 +76,10 @@
 //! ```
 
 #[cfg(not(target_arch = "wasm32"))]
+pub mod anchor;
+#[cfg(all(target_arch = "wasm32", feature = "node-exchange"))]
+pub mod anchor;
+#[cfg(not(target_arch = "wasm32"))]
 mod body;
 #[cfg(not(target_arch = "wasm32"))]
 mod classify;
@@ -88,7 +92,9 @@ mod deadline;
 mod driver;
 #[cfg(target_arch = "wasm32")]
 mod fetch;
-#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
+#[cfg(not(target_arch = "wasm32"))]
+pub mod identity;
+#[cfg(all(target_arch = "wasm32", feature = "node-exchange"))]
 pub mod identity;
 #[cfg(all(target_arch = "wasm32", feature = "node-exchange"))]
 mod node;
@@ -112,6 +118,25 @@ pub use deadline::Deadline;
 pub use fetch::{FetchBody, HttpTransport};
 #[cfg(not(target_arch = "wasm32"))]
 pub use transport::HttpTransport;
+
+/// The request and response header that carries the BFF's CSRF token.
+pub(crate) const CSRF_HEADER: &str = "x-csrf-token";
+
+/// The headers that identify the caller. A public request and a request to an
+/// anchored peer carry none, on every lane.
+const IDENTIFYING: [&str; 4] = [
+    "authorization",
+    "brefwiz-relayed-credential",
+    "cookie",
+    CSRF_HEADER,
+];
+
+/// Removes every header that identifies the caller.
+pub(crate) fn strip_identifying(headers: &mut http::HeaderMap) {
+    for name in IDENTIFYING {
+        headers.remove(name);
+    }
+}
 
 /// Bound on establishing a connection to a peer inside the fleet (DNS, TCP and
 /// TLS), applied by [`HttpTransport::fleet`].

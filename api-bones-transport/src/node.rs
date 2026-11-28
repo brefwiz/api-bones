@@ -30,6 +30,7 @@
 //!   body: Uint8Array;                 // empty when the request has none
 //!   signal: AbortSignal;
 //!   peerAdmissible: ((chain: Uint8Array[]) => string | undefined) | null;
+//!   destinationAdmissible: ((address: string) => string | undefined) | null;
 //! };
 //!
 //! type ExchangeResponse = {
@@ -59,6 +60,14 @@
 //!   serves a request from a session of another generation, and closes the idle
 //!   sessions of a connect once it sees a newer generation on it, within that owner. A call in
 //!   flight finishes on its own generation's session.
+//! - **`destinationAdmissible`.** Present (non-null) only for an anchored call
+//!   (`tls.ca` is the anchor, `cert` and `key` are null). The exchange resolves
+//!   the host itself, calls it with every resolved address (an IP-literal host
+//!   is checked before any socket is opened, the connected address again after
+//!   `connect`), and fails the call with `code: "PEER_DESTINATION_REFUSED"`
+//!   when any is refused. An anchored call also carries `peerAdmissible`, the
+//!   host name check over the verified chain. Its sessions never mix with an
+//!   unguarded call's.
 //! - **`peerAdmissible`.** Present (non-null) only for an in-fleet call, where
 //!   it is a wasm-bindgen `Closure` built by this module: bound to the wasm
 //!   module instance that built it and to the expected peer of the request's
@@ -117,6 +126,7 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{AbortSignal, ReadableStream};
 
+use crate::anchor::{self, ServerAnchor};
 use crate::fetch::{AbortOnDrop, FetchBody, header_of, js_error};
 use crate::identity::{self, Profile, Refusal, Svid};
 
@@ -230,6 +240,95 @@ fn admit(chain: &JsValue, expected: &str) -> Result<(), String> {
         der.push(bytes.to_vec());
     }
     identity::admits(&der, expected).map_err(|_| refused())
+}
+
+/// The checks of one anchored peer (a host and port), and the generation of the
+/// anchor they belong to.
+struct AnchoredPeer {
+    fingerprint: String,
+    generation: u32,
+    /// Refusals each closure has made, so a failed exchange can say which
+    /// check refused.
+    chain_refusals: Rc<Cell<u32>>,
+    destination_refusals: Rc<Cell<u32>>,
+    chain: Closure<dyn Fn(JsValue) -> JsValue>,
+    destination: Closure<dyn Fn(JsValue) -> JsValue>,
+}
+
+impl AnchoredPeer {
+    fn new(host: &str, fingerprint: String, generation: u32) -> Self {
+        let chain_refusals = Rc::new(Cell::new(0_u32));
+        let counted = Rc::clone(&chain_refusals);
+        let want = host.to_owned();
+        let chain = Closure::<dyn Fn(JsValue) -> JsValue>::new(move |chain: JsValue| {
+            let mut der = Vec::new();
+            let admitted = Array::from(&chain).iter().all(|item| {
+                item.dyn_into::<Uint8Array>()
+                    .map(|bytes| der.push(bytes.to_vec()))
+                    .is_ok()
+            }) && anchor::admits_host(&der, &want).is_ok();
+            if admitted {
+                JsValue::UNDEFINED
+            } else {
+                counted.set(counted.get().saturating_add(1));
+                text(&format!(
+                    "{}: the server's certificate does not name {want}",
+                    identity::PEER_ANCHOR_REFUSED
+                ))
+            }
+        });
+        let destination_refusals = Rc::new(Cell::new(0_u32));
+        let counted = Rc::clone(&destination_refusals);
+        let destination = Closure::<dyn Fn(JsValue) -> JsValue>::new(move |address: JsValue| {
+            let address = address.as_string().unwrap_or_default();
+            match anchor::admit_destination(&address) {
+                Ok(()) => JsValue::UNDEFINED,
+                Err(_) => {
+                    counted.set(counted.get().saturating_add(1));
+                    text(&format!(
+                        "{}: the peer is at an address that is never dialed",
+                        identity::PEER_DESTINATION_REFUSED
+                    ))
+                }
+            }
+        });
+        Self {
+            fingerprint,
+            generation,
+            chain_refusals,
+            destination_refusals,
+            chain,
+            destination,
+        }
+    }
+}
+
+thread_local! {
+    /// The anchored peers this module instance has called, by `host:port`. A
+    /// peer whose anchor changed gets the next generation, so the exchange
+    /// closes the sessions of the old anchor.
+    static ANCHORED: RefCell<HashMap<String, Rc<AnchoredPeer>>> = RefCell::default();
+}
+
+fn anchored_peer(target: &Target, anchor: &ServerAnchor) -> Rc<AnchoredPeer> {
+    ANCHORED.with(|peers| {
+        let mut peers = peers.borrow_mut();
+        let key = format!("{}:{}", target.host, target.port);
+        let next = match peers.get(&key) {
+            Some(known) if known.fingerprint == anchor.fingerprint() => {
+                return Rc::clone(known);
+            }
+            Some(known) => known.generation.saturating_add(1),
+            None => 1,
+        };
+        let peer = Rc::new(AnchoredPeer::new(
+            &target.host,
+            anchor.fingerprint().to_owned(),
+            next,
+        ));
+        peers.insert(key, Rc::clone(&peer));
+        peer
+    })
 }
 
 /// One generation of the caller's identity: an X509-SVID, and the peer checks
@@ -448,6 +547,7 @@ struct Call<'a> {
     body: &'a [u8],
     signal: &'a AbortSignal,
     check: Option<&'a PeerCheck>,
+    anchored: Option<&'a AnchoredPeer>,
 }
 
 impl Call<'_> {
@@ -464,7 +564,14 @@ impl Call<'_> {
             (
                 "peerAdmissible",
                 self.check
-                    .map_or(JsValue::NULL, |check| check.function().clone()),
+                    .map(|check| check.function().clone())
+                    .or_else(|| self.anchored.map(|peer| peer.chain.as_ref().clone()))
+                    .unwrap_or(JsValue::NULL),
+            ),
+            (
+                "destinationAdmissible",
+                self.anchored
+                    .map_or(JsValue::NULL, |peer| peer.destination.as_ref().clone()),
             ),
         ])
     }
@@ -494,6 +601,7 @@ async fn open_stream(owner: &str, path: &str, signal: &AbortSignal) -> Result<Fe
         body: &frame,
         signal,
         check: None,
+        anchored: None,
     };
     let head = call
         .send(&exchange)
@@ -571,26 +679,59 @@ impl Target {
 /// Sends a request through the host exchange and returns the response head and
 /// its body stream.
 pub(crate) async fn send(
+    anchor: Option<&ServerAnchor>,
     method: &Method,
     uri: &Uri,
     headers: &HeaderMap,
     payload: &Bytes,
 ) -> Result<Response<FetchBody>, ConnectError> {
-    let exchange = installed()?;
+    let exchange = installed().map_err(|error| match anchor {
+        Some(_) => Refusal::UnusableAnchor.into_error(
+            "this Node host has no api-bones exchange: load the SDK runtime's node entry",
+        ),
+        None => error,
+    })?;
     let owner = WORKLOAD
         .with(|workload| workload.owner.clone())
         .ok_or_else(no_owner)?;
     let target = Target::of(uri)?;
+    if anchor.is_some() {
+        let authority = uri.authority().map_or("", |authority| authority.as_str());
+        anchor::check_anchored_url(&target.scheme, authority).map_err(|refusal| {
+            refusal.into_error("an anchored peer is reached over https without userinfo")
+        })?;
+    }
     let profile = identity::profile_of(&target.scheme, &target.host).map_err(|refusal| {
         refusal.into_error(&format!(
             "{} is a workload of the fleet and needs https",
             target.host
         ))
     })?;
+    let anchored = anchor.map(|anchor| (anchored_peer(&target, anchor), anchor));
+
+    let anchored_connect = match &anchored {
+        Some((peer, anchor)) => {
+            let ca = anchor
+                .live_pem(anchor::now_unix())
+                .map_err(anchor::AnchorError::into_error)?;
+            let tls = object(&[
+                ("ca", text(&ca)),
+                ("cert", JsValue::NULL),
+                ("key", JsValue::NULL),
+            ]);
+            Some((
+                target.connect(tls.into()),
+                peer.generation,
+                Rc::clone(peer) as Rc<dyn Any>,
+            ))
+        }
+        None => None,
+    };
 
     let (connect, generation, check, held): (_, _, Option<Rc<PeerCheck>>, Option<Rc<dyn Any>>) =
-        match profile {
-            Profile::Public => {
+        match (anchored_connect, profile) {
+            (Some((connect, generation, held)), _) => (connect, generation, None, Some(held)),
+            (None, Profile::Public) => {
                 let tls = if target.scheme == "https" {
                     JsValue::from(object(&[
                         ("ca", JsValue::NULL),
@@ -602,7 +743,7 @@ pub(crate) async fn send(
                 };
                 (target.connect(tls), 0, None, None)
             }
-            Profile::InFleet { label } => {
+            (None, Profile::InFleet { label }) => {
                 let identity = current_identity().await?;
                 let peer = identity::peer_spiffe_id(&identity.svid.spiffe_id, &label)
                     .map_err(|refusal| refusal.into_error(&identity.svid.spiffe_id))?;
@@ -646,12 +787,19 @@ pub(crate) async fn send(
         body: payload,
         signal: &signal,
         check: check.as_deref(),
+        anchored: anchored.as_ref().map(|(peer, _)| &**peer),
     };
     let refusals_before = check.as_ref().map_or(0, |check| check.refusals.get());
+    let anchored_before = anchored.as_ref().map_or((0, 0), |(peer, _)| {
+        (peer.chain_refusals.get(), peer.destination_refusals.get())
+    });
     let head = call
         .send(&exchange)
         .await
-        .map_err(|error| exchange_error(&error, check.as_deref(), refusals_before))?;
+        .map_err(|error| match &anchored {
+            Some((peer, _)) => anchored_error(&error, peer, anchored_before),
+            None => exchange_error(&error, check.as_deref(), refusals_before),
+        })?;
     guard.disarm();
 
     let (status, headers, body) = parse_head(&head)?;
@@ -684,6 +832,29 @@ fn exchange_error(
     {
         return Refusal::PeerIdentityRefused
             .into_error(&format!("the server did not present {}", check.expected));
+    }
+    js_error(error)
+}
+
+/// The Connect error of a rejected anchored exchange: a refused destination
+/// when the destination check refused, a refused peer when the chain check
+/// refused or the host's rejection is a chain verification failure, otherwise
+/// what the host raised.
+fn anchored_error(error: &JsValue, peer: &AnchoredPeer, before: (u32, u32)) -> ConnectError {
+    let code = lookup(error, &["code"]).and_then(|value| value.as_string());
+    if peer.destination_refusals.get() > before.1
+        || code.as_deref() == Some(identity::PEER_DESTINATION_REFUSED)
+    {
+        return Refusal::PeerDestinationRefused
+            .into_error("the peer is at an address that is never dialed");
+    }
+    if peer.chain_refusals.get() > before.0
+        || code
+            .as_deref()
+            .is_some_and(identity::is_verification_failure)
+    {
+        return Refusal::PeerAnchorRefused
+            .into_error("the anchor does not vouch for the peer's chain under this host");
     }
     js_error(error)
 }

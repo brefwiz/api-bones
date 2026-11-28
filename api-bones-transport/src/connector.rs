@@ -6,12 +6,24 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use connectrpc::ConnectError;
-use connectrpc::rustls::ClientConfig;
-use connectrpc::rustls::pki_types::ServerName;
+use connectrpc::rustls::client::Resumption;
+use connectrpc::rustls::client::danger::{
+    HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
+};
+use connectrpc::rustls::crypto::{
+    CryptoProvider, WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature,
+};
+use connectrpc::rustls::pki_types::{CertificateDer, ServerName, TrustAnchor, UnixTime};
+use connectrpc::rustls::{
+    CertificateError, ClientConfig, DigitallySignedStruct, OtherError, SignatureScheme,
+};
 use http::Uri;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
+
+use crate::anchor::{self, ServerAnchor};
+use crate::identity::Refusal;
 
 /// What an HTTP/2 connection runs over.
 pub(crate) trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
@@ -31,6 +43,7 @@ pub(crate) fn erase(stream: impl Stream + 'static) -> Io {
 #[derive(Clone)]
 pub(crate) struct Connector {
     tls: Option<TlsConnector>,
+    anchor: Option<Arc<ServerAnchor>>,
     tcp: Duration,
     establishment: Duration,
 }
@@ -45,6 +58,23 @@ impl Connector {
     ) -> Self {
         Self {
             tls: tls.map(TlsConnector::from),
+            anchor: None,
+            tcp,
+            establishment,
+        }
+    }
+
+    /// A connector for an anchored peer: server-only TLS against the live
+    /// certificates of `anchor`, a destination check before the handshake, no
+    /// session resumption.
+    pub(crate) fn anchored(
+        anchor: Arc<ServerAnchor>,
+        tcp: Duration,
+        establishment: Duration,
+    ) -> Self {
+        Self {
+            tls: None,
+            anchor: Some(anchor),
             tcp,
             establishment,
         }
@@ -76,19 +106,30 @@ impl Connector {
         } else {
             80
         };
+        // An anchor with no live certificate refuses the call before any socket
+        // is opened, so the peer never sees a connection it cannot serve.
+        let tls = match &self.anchor {
+            Some(anchor) => Some(anchored_tls(anchor)?),
+            None => self.tls.clone(),
+        };
         let tcp = self
             .tcp_connect(host, uri.port_u16().unwrap_or(default_port))
             .await?;
-        let Some(tls) = &self.tls else {
+        let Some(tls) = tls else {
             return Ok(erase(tcp));
         };
         let name = ServerName::try_from(host.to_owned()).map_err(|_| {
             ConnectError::invalid_argument(format!("{host} is not a valid TLS server name"))
         })?;
-        let stream = tls
-            .connect(name, tcp)
-            .await
-            .map_err(|e| ConnectError::unavailable_from_transport("TLS handshake failed", e))?;
+        let stream = tls.connect(name, tcp).await.map_err(|e| {
+            if self.anchor.is_some() && is_certificate_refusal(&e) {
+                Refusal::PeerAnchorRefused
+                    .into_error("the peer's chain is not vouched for by the anchor for this host")
+                    .with_source(e)
+            } else {
+                ConnectError::unavailable_from_transport("TLS handshake failed", e)
+            }
+        })?;
         if stream.get_ref().1.alpn_protocol() != Some(&b"h2"[..]) {
             return Err(ConnectError::unavailable(
                 "the peer did not negotiate h2 through ALPN",
@@ -101,10 +142,22 @@ impl Connector {
         let addresses = tokio::net::lookup_host((host, port))
             .await
             .map_err(|e| ConnectError::unavailable_from_transport("DNS lookup failed", e))?;
+        let addresses: Vec<_> = addresses.collect();
+        if self.anchor.is_some() {
+            for address in &addresses {
+                refuse_destination(address.ip())?;
+            }
+        }
         let mut last = None;
         for address in addresses {
             match tokio::time::timeout(self.tcp, TcpStream::connect(address)).await {
                 Ok(Ok(stream)) => {
+                    if self.anchor.is_some() {
+                        let connected = stream.peer_addr().map_err(|e| {
+                            ConnectError::unavailable_from_transport("peer address unreadable", e)
+                        })?;
+                        refuse_destination(connected.ip())?;
+                    }
                     stream.set_nodelay(true).map_err(|e| {
                         ConnectError::unavailable_from_transport("TCP_NODELAY failed", e)
                     })?;
@@ -130,5 +183,317 @@ impl Connector {
             }
         }
         Err(last.unwrap_or_else(|| ConnectError::unavailable("DNS lookup returned no address")))
+    }
+}
+
+/// Refuses a destination an anchored peer never reaches.
+fn refuse_destination(ip: std::net::IpAddr) -> Result<(), ConnectError> {
+    match anchor::destination_refusal(ip) {
+        None => Ok(()),
+        Some(kind) => {
+            Err(Refusal::PeerDestinationRefused.into_error(&format!("the peer resolves to {kind}")))
+        }
+    }
+}
+
+/// The TLS client of one anchored dial: only the anchor's live self-signed
+/// certificates are trust anchors, its live intermediates are path elements the
+/// verifier adds to what the peer presents, no client certificate is offered,
+/// resumption is off and ALPN is `h2` alone. The protocol floor is TLS 1.2 with
+/// AEAD suites, rustls' own.
+fn anchored_tls(anchor: &ServerAnchor) -> Result<TlsConnector, ConnectError> {
+    let provider = Arc::new(connectrpc::rustls::crypto::aws_lc_rs::default_provider());
+    let verifier = anchored_verifier(anchor, &provider)?;
+    let unusable = |detail: &str| Refusal::UnusableAnchor.into_error(detail);
+    let mut config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|_| unusable("no TLS protocol version is available"))?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(verifier))
+        .with_no_client_auth();
+    config.resumption = Resumption::disabled();
+    config.alpn_protocols = vec![b"h2".to_vec()];
+    Ok(TlsConnector::from(Arc::new(config)))
+}
+
+/// The verifier of the anchor's certificates that are live now.
+fn anchored_verifier(
+    anchor: &ServerAnchor,
+    provider: &CryptoProvider,
+) -> Result<AnchoredVerifier, ConnectError> {
+    let unusable = |detail: &str| Refusal::UnusableAnchor.into_error(detail);
+    let live = anchor
+        .live_chain(anchor::now_unix())
+        .map_err(anchor::AnchorError::into_error)?;
+    let mut roots = Vec::with_capacity(live.roots.len());
+    let mut path_lens = Vec::with_capacity(live.roots.len());
+    for root in live.roots {
+        let der = CertificateDer::from(root.der);
+        let trust_anchor = webpki::anchor_from_trusted_cert(&der)
+            .map_err(|_| unusable("a certificate of the anchor is not a trust anchor"))?
+            .to_owned();
+        roots.push(trust_anchor);
+        path_lens.push(root.path_len);
+    }
+    Ok(AnchoredVerifier {
+        roots,
+        path_lens,
+        intermediates: live
+            .intermediates
+            .into_iter()
+            .map(|der| CertificateDer::from(der.to_vec()))
+            .collect(),
+        algorithms: provider.signature_verification_algorithms,
+    })
+}
+
+/// webpki verification against the anchor's self-signed roots, with the
+/// anchor's intermediates available to complete the path. Every path element
+/// is checked by webpki, so a name constraint of a root binds the chain and an
+/// intermediate alone never ends a path. A root's own `pathLenConstraint` is
+/// not in the trust anchor webpki keeps (name, key and name constraints), so
+/// the verifier enforces it on each candidate path.
+#[derive(Debug)]
+struct AnchoredVerifier {
+    roots: Vec<TrustAnchor<'static>>,
+    /// The `pathLenConstraint` of the root at the same index of `roots`.
+    path_lens: Vec<Option<u32>>,
+    intermediates: Vec<CertificateDer<'static>>,
+    algorithms: WebPkiSupportedAlgorithms,
+}
+
+impl AnchoredVerifier {
+    /// Refuses a path that holds more intermediates than its root allows.
+    fn within_root_path_len(&self, path: &webpki::VerifiedPath<'_>) -> Result<(), webpki::Error> {
+        let reached = path.anchor();
+        let limit = self
+            .roots
+            .iter()
+            .zip(&self.path_lens)
+            .find(|(root, _)| *root == reached)
+            .map_or(Some(0), |(_, limit)| *limit);
+        admits_path_len(limit, path.intermediate_certificates().count())
+    }
+}
+
+/// Whether a root limited to `limit` intermediates admits a path of `held`.
+fn admits_path_len(limit: Option<u32>, held: usize) -> Result<(), webpki::Error> {
+    match limit {
+        Some(limit) if usize::try_from(limit).is_ok_and(|limit| held > limit) => {
+            Err(webpki::Error::PathLenConstraintViolated)
+        }
+        _ => Ok(()),
+    }
+}
+
+/// A chain refusal, which [`is_certificate_refusal`] reads back.
+fn certificate_refusal(error: webpki::Error) -> connectrpc::rustls::Error {
+    connectrpc::rustls::Error::InvalidCertificate(CertificateError::Other(OtherError(Arc::new(
+        error,
+    ))))
+}
+
+impl ServerCertVerifier for AnchoredVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, connectrpc::rustls::Error> {
+        let cert = webpki::EndEntityCert::try_from(end_entity).map_err(certificate_refusal)?;
+        let mut path = intermediates.to_vec();
+        path.extend(self.intermediates.iter().cloned());
+        cert.verify_for_usage(
+            self.algorithms.all,
+            &self.roots,
+            &path,
+            now,
+            webpki::KeyUsage::server_auth(),
+            None,
+            Some(&|verified: &webpki::VerifiedPath<'_>| self.within_root_path_len(verified)),
+        )
+        .map_err(certificate_refusal)?;
+        cert.verify_is_valid_for_subject_name(server_name)
+            .map_err(|_| {
+                connectrpc::rustls::Error::InvalidCertificate(CertificateError::NotValidForName)
+            })?;
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, connectrpc::rustls::Error> {
+        verify_tls12_signature(message, cert, dss, &self.algorithms)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, connectrpc::rustls::Error> {
+        verify_tls13_signature(message, cert, dss, &self.algorithms)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.algorithms.supported_schemes()
+    }
+}
+
+/// Whether a handshake failed on the peer's certificate chain.
+fn is_certificate_refusal(error: &std::io::Error) -> bool {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<connectrpc::rustls::Error>())
+        .is_some_and(|inner| matches!(inner, connectrpc::rustls::Error::InvalidCertificate(_)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Issued {
+        cert: rcgen::Certificate,
+        key: rcgen::KeyPair,
+    }
+
+    fn authority(name: &str, limit: Option<u8>, issuer: Option<&Issued>) -> Issued {
+        let key = rcgen::KeyPair::generate().expect("key");
+        let mut params = rcgen::CertificateParams::new(Vec::new()).expect("params");
+        params.is_ca = rcgen::IsCa::Ca(limit.map_or(
+            rcgen::BasicConstraints::Unconstrained,
+            rcgen::BasicConstraints::Constrained,
+        ));
+        params.key_usages = vec![rcgen::KeyUsagePurpose::KeyCertSign];
+        params
+            .distinguished_name
+            .push(rcgen::DnType::CommonName, name);
+        let cert = match issuer {
+            Some(issuer) => params.signed_by(&key, &issuer.cert, &issuer.key),
+            None => params.self_signed(&key),
+        }
+        .expect("authority");
+        Issued { cert, key }
+    }
+
+    const PEER: std::net::IpAddr = std::net::IpAddr::V4(std::net::Ipv4Addr::new(192, 0, 2, 7));
+
+    fn leaf_under(issuer: &Issued) -> CertificateDer<'static> {
+        let key = rcgen::KeyPair::generate().expect("key");
+        let mut params = rcgen::CertificateParams::new(Vec::new()).expect("params");
+        params.subject_alt_names = vec![rcgen::SanType::IpAddress(PEER)];
+        params
+            .signed_by(&key, &issuer.cert, &issuer.key)
+            .expect("leaf")
+            .der()
+            .clone()
+    }
+
+    fn verifier_over(held: &[&Issued]) -> AnchoredVerifier {
+        let pem: String = held.iter().map(|held| held.cert.pem()).collect();
+        let anchor = ServerAnchor::from_pem(pem.as_bytes()).expect("anchor");
+        let provider = connectrpc::rustls::crypto::aws_lc_rs::default_provider();
+        anchored_verifier(&anchor, &provider).expect("verifier")
+    }
+
+    fn verify(
+        verifier: &AnchoredVerifier,
+        leaf: &CertificateDer<'_>,
+        presented: &[CertificateDer<'_>],
+    ) -> Result<ServerCertVerified, connectrpc::rustls::Error> {
+        verifier.verify_server_cert(
+            leaf,
+            presented,
+            &ServerName::IpAddress(PEER.into()),
+            &[],
+            UnixTime::now(),
+        )
+    }
+
+    #[test]
+    fn a_root_limited_to_no_intermediate_refuses_a_path_through_the_anchors_intermediate() {
+        let root = authority("root", Some(0), None);
+        let mid = authority("mid", None, Some(&root));
+        let verifier = verifier_over(&[&mid, &root]);
+        let refused = verify(&verifier, &leaf_under(&mid), &[]).expect_err("path length");
+        assert!(matches!(
+            refused,
+            connectrpc::rustls::Error::InvalidCertificate(CertificateError::Other(_))
+        ));
+        // The same root directly under the leaf holds no intermediate.
+        verify(&verifier, &leaf_under(&root), &[]).expect("no intermediate");
+    }
+
+    #[test]
+    fn a_root_limited_to_one_intermediate_admits_one_and_refuses_two() {
+        let root = authority("root", Some(1), None);
+        let mid = authority("mid", None, Some(&root));
+        let verifier = verifier_over(&[&mid, &root]);
+        verify(&verifier, &leaf_under(&mid), &[]).expect("one intermediate");
+
+        let deeper = authority("deeper", None, Some(&mid));
+        let verifier = verifier_over(&[&deeper, &mid, &root]);
+        verify(&verifier, &leaf_under(&deeper), &[]).expect_err("two intermediates");
+    }
+
+    #[test]
+    fn an_intermediate_the_peer_presents_counts_against_the_root_limit() {
+        let root = authority("root", Some(0), None);
+        let mid = authority("mid", None, Some(&root));
+        let leaf = leaf_under(&mid);
+        let verifier = verifier_over(&[&root]);
+        verify(&verifier, &leaf, &[mid.cert.der().clone()]).expect_err("path length");
+
+        let roomy = authority("roomy", Some(1), None);
+        let mid = authority("mid", None, Some(&roomy));
+        let verifier = verifier_over(&[&roomy]);
+        verify(&verifier, &leaf_under(&mid), &[mid.cert.der().clone()]).expect("within limit");
+    }
+
+    #[test]
+    fn a_root_without_a_limit_admits_any_depth() {
+        let root = authority("root", None, None);
+        let mid = authority("mid", None, Some(&root));
+        let deeper = authority("deeper", None, Some(&mid));
+        let verifier = verifier_over(&[&deeper, &mid, &root]);
+        verify(&verifier, &leaf_under(&deeper), &[]).expect("unlimited");
+    }
+
+    #[test]
+    fn a_leaf_for_another_address_is_refused_for_its_name() {
+        let root = authority("root", None, None);
+        let verifier = verifier_over(&[&root]);
+        let refused = verifier
+            .verify_server_cert(
+                &leaf_under(&root),
+                &[],
+                &ServerName::IpAddress(std::net::Ipv4Addr::new(192, 0, 2, 8).into()),
+                &[],
+                UnixTime::now(),
+            )
+            .expect_err("name");
+        assert!(matches!(
+            refused,
+            connectrpc::rustls::Error::InvalidCertificate(CertificateError::NotValidForName)
+        ));
+    }
+
+    #[test]
+    fn a_limit_is_exceeded_only_by_more_intermediates_than_it_names() {
+        assert_eq!(admits_path_len(None, 9), Ok(()));
+        assert_eq!(admits_path_len(Some(2), 2), Ok(()));
+        assert_eq!(
+            admits_path_len(Some(2), 3),
+            Err(webpki::Error::PathLenConstraintViolated)
+        );
+        assert_eq!(
+            admits_path_len(Some(0), 1),
+            Err(webpki::Error::PathLenConstraintViolated)
+        );
     }
 }

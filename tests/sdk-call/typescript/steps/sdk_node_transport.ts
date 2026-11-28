@@ -23,7 +23,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { After, Given, Then, When } from "@cucumber/cucumber";
 import { apiBonesSdk } from "@brefwiz/api-bones-test-service-sdk";
 
-import { defineHostGlobal, restoreHost, withdrawExchange, withdrawRandomValues } from "./host_globals.ts";
+import { defineHostGlobal, restoreHost, withdrawRandomValues } from "./host_globals.ts";
 import { settle } from "./sdk_call.ts";
 import type { SdkCallWorld } from "./sdk_call.ts";
 
@@ -124,7 +124,8 @@ Given("the host defines the global {string}", function (name: string) {
 });
 
 Given("the host has no api-bones exchange", function () {
-  withdrawExchange();
+  const slot = (globalThis as unknown as Record<symbol, unknown>)[Symbol.for("brefwiz.api-bones.node-exchange")];
+  assert.notEqual(typeof slot, "function", "the scenario runs in the bare-host profile, whose process holds no exchange");
 });
 
 Given("a public HTTP\\/1.1 peer that answers every request with 404", async function (this: SdkCallWorld) {

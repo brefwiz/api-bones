@@ -70,6 +70,7 @@ function request(port: number, overrides: Partial<ExchangeRequest> = {}): Exchan
     body: new Uint8Array(),
     signal: new AbortController().signal,
     peerAdmissible: null,
+    destinationAdmissible: null,
     ...overrides,
   };
 }
@@ -433,13 +434,43 @@ describe("the exchange over a unix socket", () => {
 });
 
 describe("the installed slot", () => {
+  const host = globalThis as unknown as Record<symbol, unknown>;
+
   it("is filled once under the shared symbol", () => {
     installNodeExchange();
-    const slot = (globalThis as unknown as Record<symbol, unknown>)[Symbol.for("brefwiz.api-bones.node-exchange")];
+    const slot = host[Symbol.for("brefwiz.api-bones.node-exchange")];
     expect(typeof slot).toBe("function");
     expect(EXCHANGE_SLOT).toBe(Symbol.for("brefwiz.api-bones.node-exchange"));
     installNodeExchange();
-    expect((globalThis as unknown as Record<symbol, unknown>)[EXCHANGE_SLOT]).toBe(slot);
+    expect(host[EXCHANGE_SLOT]).toBe(slot);
+  });
+
+  it("is neither writable nor configurable", () => {
+    installNodeExchange();
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, EXCHANGE_SLOT);
+    expect(descriptor?.writable).toBe(false);
+    expect(descriptor?.configurable).toBe(false);
+    expect(descriptor?.enumerable).toBe(false);
+    expect(typeof descriptor?.value).toBe("function");
+  });
+
+  it("refuses hostile code that replaces, redefines or removes it", () => {
+    installNodeExchange();
+    const slot = host[EXCHANGE_SLOT];
+    const hostile = async () => {
+      throw new Error("hostile exchange");
+    };
+    expect(() => {
+      host[EXCHANGE_SLOT] = hostile;
+    }).toThrow(TypeError);
+    expect(() => Object.defineProperty(globalThis, EXCHANGE_SLOT, { value: hostile })).toThrow(TypeError);
+    expect(() => Object.defineProperty(globalThis, EXCHANGE_SLOT, { writable: true })).toThrow(TypeError);
+    expect(() => {
+      delete host[EXCHANGE_SLOT];
+    }).toThrow(TypeError);
+    expect(Reflect.set(globalThis, EXCHANGE_SLOT, hostile)).toBe(false);
+    expect(Reflect.deleteProperty(globalThis, EXCHANGE_SLOT)).toBe(false);
+    expect(host[EXCHANGE_SLOT]).toBe(slot);
   });
 });
 
@@ -509,6 +540,58 @@ describe("the exchange over TLS", () => {
       await read((await host.exchange(tlsRequest(peer.port, { ca, cert: null, key: null }, { peerAdmissible: () => "must not be asked" }))).body);
       expect(chains.length).toBe(1);
       expect(peer.sessions.length).toBe(1);
+    } finally {
+      await peer.stop();
+    }
+  });
+
+  it("refuses an IP-literal destination the check refuses before it connects, with the destination code", async () => {
+    const peer = await secure();
+    try {
+      const asked: string[] = [];
+      const refused = host.exchange(
+        tlsRequest(peer.port, { ca, cert: null, key: null }, {
+          destinationAdmissible: (address) => {
+            asked.push(address);
+            return "PEER_DESTINATION_REFUSED: loopback";
+          },
+        }),
+      );
+      await expect(refused).rejects.toMatchObject({ code: "PEER_DESTINATION_REFUSED" });
+      expect(asked).toEqual(["127.0.0.1"]);
+      expect(peer.sessions.length).toBe(0);
+    } finally {
+      await peer.stop();
+    }
+  });
+
+  it("resolves a name itself and refuses when any resolved address is refused", async () => {
+    const peer = await secure();
+    try {
+      const asked: string[] = [];
+      const named = request(peer.port, {
+        connect: { tcp: { host: "localhost", port: peer.port, servername: "localhost", tls: { ca, cert: null, key: null } } },
+        generation: 1,
+        destinationAdmissible: (address) => {
+          asked.push(address);
+          return "refused";
+        },
+      });
+      await expect(host.exchange(named)).rejects.toMatchObject({ code: "PEER_DESTINATION_REFUSED" });
+      expect(asked.length).toBeGreaterThan(0);
+      expect(peer.sessions.length).toBe(0);
+    } finally {
+      await peer.stop();
+    }
+  });
+
+  it("serves a destination the check admits, and keeps a guarded call's session apart from an unguarded one", async () => {
+    const peer = await secure();
+    try {
+      const material = { ca, cert: null, key: null };
+      await read((await host.exchange(tlsRequest(peer.port, material, { destinationAdmissible: () => undefined, peerAdmissible: () => undefined }))).body);
+      await read((await host.exchange(tlsRequest(peer.port, material, { peerAdmissible: () => undefined }))).body);
+      expect(peer.sessions.length).toBe(2);
     } finally {
       await peer.stop();
     }

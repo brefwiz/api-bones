@@ -18,4 +18,14 @@ module.exports = {
     format: ["progress", "summary:/dev/stderr"],
     publishQuiet: true,
   },
+  // The installed exchange is permanent for the life of the process, so a host
+  // without one is a process that starts without one: bare_host.ts takes the
+  // slot before the SDK loads and leaves it holding no exchange.
+  bare_host: {
+    paths: ["../features/sdk_node_bare_host.feature"],
+    import: ["steps/bare_host.ts", "steps/sdk_call.ts", "steps/sdk_wasm_load.ts", "steps/sdk_package_values.ts", "steps/sdk_node_transport.ts"],
+    strict: true,
+    format: ["progress", "summary:/dev/stderr"],
+    publishQuiet: true,
+  },
 };

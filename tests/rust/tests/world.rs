@@ -1049,3 +1049,117 @@ impl Drop for RetryAfterWorld {
         }
     }
 }
+
+/// A CA the anchored-peer contract names, with the key it signs with.
+pub struct AnchoredCa {
+    pub cert: rcgen::Certificate,
+    pub key: rcgen::KeyPair,
+}
+
+/// What an anchored peer saw of the callers that reached it.
+#[derive(Default)]
+pub struct PeerLog {
+    pub connections: std::sync::atomic::AtomicUsize,
+    pub full_handshakes: std::sync::atomic::AtomicUsize,
+    pub resumed_handshakes: std::sync::atomic::AtomicUsize,
+    /// The headers of every request that arrived.
+    pub requests: Mutex<Vec<http::HeaderMap>>,
+    /// Whether the peer shuts each connection down once a request arrived.
+    pub close_after_call: std::sync::atomic::AtomicBool,
+}
+
+/// A TLS HTTP/2 server on an ephemeral port that answers every request with 200
+/// and logs what reached it.
+pub struct AnchoredPeer {
+    pub port: u16,
+    pub log: Arc<PeerLog>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl AnchoredPeer {
+    /// Serves `acceptor`'s certificate on `bind`.
+    pub async fn start(bind: &str, acceptor: tokio_rustls::TlsAcceptor) -> Self {
+        use std::sync::atomic::Ordering;
+
+        let listener = tokio::net::TcpListener::bind((bind, 0))
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let log = Arc::new(PeerLog::default());
+        let serving = Arc::clone(&log);
+        let task = tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                serving.connections.fetch_add(1, Ordering::SeqCst);
+                let acceptor = acceptor.clone();
+                let log = Arc::clone(&serving);
+                tokio::spawn(async move {
+                    let Ok(tls) = acceptor.accept(tcp).await else {
+                        return;
+                    };
+                    let resumed = matches!(
+                        tls.get_ref().1.handshake_kind(),
+                        Some(connectrpc::rustls::HandshakeKind::Resumed)
+                    );
+                    let counter = if resumed {
+                        &log.resumed_handshakes
+                    } else {
+                        &log.full_handshakes
+                    };
+                    counter.fetch_add(1, Ordering::SeqCst);
+                    let shutdown = Arc::new(tokio::sync::Notify::new());
+                    let signal = Arc::clone(&shutdown);
+                    let service = hyper::service::service_fn(move |request: Request<_>| {
+                        log.requests
+                            .lock()
+                            .expect("log")
+                            .push(request.headers().clone());
+                        if log.close_after_call.load(Ordering::SeqCst) {
+                            signal.notify_one();
+                        }
+                        async {
+                            Ok::<_, std::convert::Infallible>(Response::new(
+                                http_body_util::Full::new(bytes::Bytes::from_static(b"ok")),
+                            ))
+                        }
+                    });
+                    let connection = hyper::server::conn::http2::Builder::new(
+                        hyper_util::rt::TokioExecutor::new(),
+                    )
+                    .serve_connection(hyper_util::rt::TokioIo::new(tls), service);
+                    tokio::pin!(connection);
+                    tokio::select! {
+                        _ = connection.as_mut() => {}
+                        () = shutdown.notified() => {
+                            connection.as_mut().graceful_shutdown();
+                            let _ = connection.await;
+                        }
+                    }
+                });
+            }
+        });
+        Self { port, log, task }
+    }
+}
+
+impl Drop for AnchoredPeer {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// The CAs and peers of an anchored-peer scenario, the caller's anchored
+/// transport and how its calls ended.
+#[derive(Default, cucumber::World)]
+pub struct AnchoredPeerWorld {
+    pub cas: HashMap<String, AnchoredCa>,
+    pub peers: HashMap<String, AnchoredPeer>,
+    pub transport: Option<api_bones_transport::HttpTransport>,
+    pub built: Option<Result<(), ConnectError>>,
+    pub outcomes: Vec<Result<u16, ConnectError>>,
+}
+
+impl std::fmt::Debug for AnchoredPeerWorld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AnchoredPeerWorld").finish_non_exhaustive()
+    }
+}

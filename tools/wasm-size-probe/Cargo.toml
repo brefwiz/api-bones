@@ -33,6 +33,9 @@ gzip = ["connectrpc/gzip"]
 # The Node host exchange and the workload identity policy of the transport; the
 # floor is the transport without them.
 node-identity = ["api-bones-transport/node-exchange"]
+# The anchored-peer profile on top of the exchange: the anchor parse, the host
+# name match and the destination classifier.
+anchored = ["api-bones-transport/node-exchange"]
 methods-10 = []
 methods-50 = []
 second-service = []

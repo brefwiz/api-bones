@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { constants as cryptoConstants, createHash } from "node:crypto";
+import * as dns from "node:dns";
 import * as http2 from "node:http2";
 import * as net from "node:net";
 import * as tls from "node:tls";
@@ -54,6 +55,13 @@ export interface ExchangeRequest {
    * and answers the reason the peer is refused, or undefined to admit it.
    */
   readonly peerAdmissible: ((chain: Uint8Array[]) => string | undefined) | null;
+  /**
+   * Present for an anchored call: takes the textual address a connection is made to and answers the
+   * reason it is refused, or undefined to admit it. The exchange resolves the host itself, refuses
+   * when any resolved address is refused, and fails the call with `code: "PEER_DESTINATION_REFUSED"`
+   * before it connects. Such a call has a connect-time chain check only through `peerAdmissible`.
+   */
+  readonly destinationAdmissible: ((address: string) => string | undefined) | null;
 }
 
 /** What the exchange answers: the head, and the body bytes as the server sent them. */
@@ -128,10 +136,10 @@ function digestOf(parts: ReadonlyArray<string | null>): string {
 }
 
 /** What distinguishes one connect from another; the generation and the TLS material are not part of it. */
-function connectOf(connect: ExchangeConnect): string {
+function connectOf(connect: ExchangeConnect, guarded: boolean): string {
   if ("unix" in connect) return JSON.stringify(["unix", connect.unix]);
   const { host, port, servername, tls: material } = connect.tcp;
-  return JSON.stringify(["tcp", material !== null, host, port, servername]);
+  return JSON.stringify(["tcp", material !== null, guarded, host, port, servername]);
 }
 
 function materialOf(connect: ExchangeConnect): string {
@@ -144,8 +152,30 @@ function authorityOf(host: string, port: number, secure: boolean): string {
   return `${secure ? "https" : "http"}://${host.includes(":") ? `[${host}]` : host}:${port}`;
 }
 
+const PEER_DESTINATION_REFUSED = "PEER_DESTINATION_REFUSED";
+
+function refusedDestination(reason: string): Error {
+  return Object.assign(new Error(reason), { code: PEER_DESTINATION_REFUSED });
+}
+
+/** A lookup that resolves every address of the host and refuses the connection when any is refused. */
+function guardedLookup(admit: (address: string) => string | undefined): net.LookupFunction {
+  return (hostname, options, callback) => {
+    dns.lookup(hostname, { ...options, all: true }, (error, addresses) => {
+      if (error !== null) return callback(error, "", 0);
+      for (const { address } of addresses) {
+        const refusal = admit(address);
+        if (refusal !== undefined) return callback(refusedDestination(refusal), "", 0);
+      }
+      if (options.all === true) return callback(null, addresses);
+      const [first] = addresses;
+      return callback(null, first.address, first.family);
+    });
+  };
+}
+
 /** The TLS socket of one connection. `hold` is the request's peer check, dropped as soon as the handshake ended. */
-function secureSocket(host: string, port: number, servername: string, material: TlsMaterial, hold: { admit: ExchangeRequest["peerAdmissible"] }): tls.TLSSocket {
+function secureSocket(host: string, port: number, servername: string, material: TlsMaterial, hold: { admit: ExchangeRequest["peerAdmissible"] }, destination: ExchangeRequest["destinationAdmissible"]): tls.TLSSocket {
   const options: tls.ConnectionOptions = {
     host,
     port,
@@ -173,7 +203,23 @@ function secureSocket(host: string, port: number, servername: string, material: 
       }
     };
   }
+  if (destination !== null) {
+    options.lookup = guardedLookup(destination);
+    const refusal = net.isIP(host) === 0 ? undefined : destination(host);
+    if (refusal !== undefined) {
+      // An IP literal is never looked up: refuse it before any socket is opened.
+      const refused = new tls.TLSSocket(new net.Socket());
+      process.nextTick(() => refused.destroy(refusedDestination(refusal)));
+      return refused;
+    }
+  }
   const socket = tls.connect(options);
+  if (destination !== null) {
+    socket.once("connect", () => {
+      const refusal = destination(socket.remoteAddress ?? "");
+      if (refusal !== undefined) socket.destroy(refusedDestination(refusal));
+    });
+  }
   const release = () => {
     hold.admit = null;
   };
@@ -197,10 +243,12 @@ function open(request: ExchangeRequest): Entry {
   } else {
     const { host, port, servername, tls: material } = connect.tcp;
     const hold = { admit: request.peerAdmissible };
+    // The connection factory outlives the handshake; it must not keep the whole request (and its peer check) reachable.
+    const destination = request.destinationAdmissible;
     session =
       material === null
         ? http2.connect(authorityOf(host, port, false))
-        : http2.connect(authorityOf(host, port, true), { createConnection: () => secureSocket(host, port, servername, material, hold) });
+        : http2.connect(authorityOf(host, port, true), { createConnection: () => secureSocket(host, port, servername, material, hold, destination) });
   }
   const ready = new Promise<void>((resolve, reject) => {
     session.once("connect", () => resolve());
@@ -327,7 +375,7 @@ export function createNodeExchange(): NodeExchange {
 
   /** The session that serves `request`, and whether the pool keeps it. */
   function sessionFor(request: ExchangeRequest): { entry: Entry; pooled: boolean } {
-    const key = JSON.stringify([request.owner, connectOf(request.connect)]);
+    const key = JSON.stringify([request.owner, connectOf(request.connect, request.destinationAdmissible !== null)]);
     let group = groups.get(key);
     if (group === undefined) {
       group = { newest: request.generation, entries: new Map() };
@@ -384,8 +432,19 @@ export function createNodeExchange(): NodeExchange {
   };
 }
 
-/** Installs one exchange in {@link EXCHANGE_SLOT} unless one is already there. */
+/**
+ * Installs one exchange in {@link EXCHANGE_SLOT}, read-only and permanent: the
+ * property is neither writable nor configurable, so no later code in the
+ * process can replace or remove the function every call crosses the process
+ * boundary through. The first install wins; a second call finds the slot
+ * defined, whatever it holds, and leaves it as it is.
+ */
 export function installNodeExchange(): void {
-  const host = globalThis as unknown as Record<symbol, unknown>;
-  if (host[EXCHANGE_SLOT] === undefined) host[EXCHANGE_SLOT] = createNodeExchange().exchange;
+  if (Object.getOwnPropertyDescriptor(globalThis, EXCHANGE_SLOT) !== undefined) return;
+  Object.defineProperty(globalThis, EXCHANGE_SLOT, {
+    value: createNodeExchange().exchange,
+    writable: false,
+    configurable: false,
+    enumerable: false,
+  });
 }

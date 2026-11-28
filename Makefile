@@ -245,6 +245,7 @@ ci-e2e-rust: ci-sdk-autogenerate ## Run what nextest cannot carry: the Gherkin c
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_stream_rotation
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_stream_keepalive
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_fleet_connect_bound
+	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_anchored_peer
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_root_store
 	cargo test --locked --no-fail-fast -p api-bones-library-roots --test connect_root_store
 	cargo test --no-fail-fast -p api-bones-contract-rust --test connect_pagination --locked
@@ -539,7 +540,7 @@ ts-test: ts-types-generate ## Test TypeScript packages
 	@set -e; for pkg in $(TS_TEST_PACKAGES); do \
 		echo "==> test $$pkg"; \
 		log=$$(mktemp); rcf=$$(mktemp); \
-		{ ( cd $$pkg && npm install --no-audit --no-fund && BREFWIZ_SDK_EVIDENCE="$$(mktemp -d)" npm run test ) 2>&1 && rc=0 || rc=$$?; echo $$rc > "$$rcf"; } | tee "$$log"; \
+		{ ( cd $$pkg && npm install --no-audit --no-fund && BREFWIZ_SDK_EVIDENCE="$$(mktemp -d)" npm run test && npm run --if-present test:bare-host ) 2>&1 && rc=0 || rc=$$?; echo $$rc > "$$rcf"; } | tee "$$log"; \
 		rc=$$(cat "$$rcf"); rm -f "$$rcf"; \
 		if [ "$$rc" = 0 ]; then \
 			rm -f "$$log"; \

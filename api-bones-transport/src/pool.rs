@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use http::Uri;
 use tokio::sync::Mutex as AsyncMutex;
 
+use connectrpc::ConnectError;
+
 use crate::classify::TransportError;
 use crate::conn::Conn;
 use crate::connector::Connector;
@@ -27,7 +29,7 @@ struct Slot {
 struct SlotState {
     conn: Option<Arc<Conn>>,
     /// The epoch and message of the last failed dial.
-    failed: Option<(u64, String)>,
+    failed: Option<(u64, String, Option<ConnectError>)>,
 }
 
 /// The connections of a transport, by peer (scheme, host and port).
@@ -62,8 +64,15 @@ impl Pool {
         if let Some(conn) = state.conn.as_ref().filter(|conn| !conn.is_closed()) {
             return Ok(Arc::clone(conn));
         }
-        if let Some((_, message)) = state.failed.as_ref().filter(|(epoch, _)| *epoch > ticket) {
-            return Err(TransportError::connect(message.clone()));
+        if let Some((_, message, refusal)) = state
+            .failed
+            .as_ref()
+            .filter(|(epoch, _, _)| *epoch > ticket)
+        {
+            return Err(match refusal {
+                Some(refusal) => TransportError::connect(refusal.clone()),
+                None => TransportError::connect(message.clone()),
+            });
         }
         match Conn::dial(&self.connector, uri).await {
             Ok(conn) => {
@@ -75,7 +84,7 @@ impl Pool {
                     .source()
                     .map_or_else(|| error.to_string(), ToString::to_string);
                 let epoch = slot.epoch.fetch_add(1, Ordering::SeqCst) + 1;
-                state.failed = Some((epoch, message));
+                state.failed = Some((epoch, message, error.refusal()));
                 Err(error)
             }
         }

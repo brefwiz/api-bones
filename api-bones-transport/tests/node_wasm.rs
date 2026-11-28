@@ -18,8 +18,10 @@ use std::time::Duration;
 
 use api_bones_rt::{NoRandomSource, fill_random, sleep};
 use api_bones_transport::HttpTransport;
+use api_bones_transport::anchor::ServerAnchor;
 use api_bones_transport::identity::{
-    INSECURE_IN_FLEET, PEER_IDENTITY_REFUSED, UNUSABLE_PEER_IDENTITY, WORKLOAD_IDENTITY_UNAVAILABLE,
+    INSECURE_ANCHORED_PEER, INSECURE_IN_FLEET, PEER_ANCHOR_REFUSED, PEER_DESTINATION_REFUSED,
+    PEER_IDENTITY_REFUSED, UNUSABLE_ANCHOR, UNUSABLE_PEER_IDENTITY, WORKLOAD_IDENTITY_UNAVAILABLE,
 };
 use buffa_types::google::protobuf::StringValue;
 use connectrpc::client::{CallOptions, ClientConfig, call_unary};
@@ -112,6 +114,18 @@ globalThis[slot] = (request) => {
       state.refusal = request.peerAdmissible(["not DER"]);
       return Promise.reject(new Error(String(state.refusal)));
     }
+    case "destination": {
+      state.admitted = request.destinationAdmissible("10.1.2.3");
+      state.refused = request.destinationAdmissible("127.0.0.1");
+      return Promise.reject(new Error(String(state.refused)));
+    }
+    case "destination-code":
+      return Promise.reject(Object.assign(new Error("refused"), { code: "PEER_DESTINATION_REFUSED" }));
+    case "chain": {
+      const leaf = Uint8Array.from(atob(state.leaf), (c) => c.charCodeAt(0));
+      state.verdict = request.peerAdmissible([leaf]);
+      return Promise.reject(Object.assign(new Error("closed"), { code: "ECONNRESET" }));
+    }
     case "verify":
       return Promise.reject(Object.assign(new Error("chain"), { code: "UNABLE_TO_VERIFY_LEAF_SIGNATURE" }));
     case "abort":
@@ -136,6 +150,9 @@ return {
       path: request.path,
       bodyLength: request.body.length,
       check: request.peerAdmissible === null ? null : typeof request.peerAdmissible,
+      destination:
+        request.destinationAdmissible === null ? null : typeof request.destinationAdmissible,
+      headers: request.headers,
     }));
     return JSON.stringify(taken);
   },
@@ -230,6 +247,14 @@ impl Drop for Host {
     }
 }
 
+/// Asserts the fetch spy saw no call, then puts the real fetch back.
+fn assert_fetch_untouched_and_restore(spy: &JsValue) {
+    let calls: Function = get(spy, "calls").unchecked_into();
+    assert_eq!(calls.call0(spy).expect("calls").as_f64(), Some(0.0));
+    let restore: Function = get(spy, "restore").unchecked_into();
+    restore.call0(spy).expect("the spy restores fetch");
+}
+
 /// `value` followed down a dotted path.
 fn get(value: &JsValue, path: &str) -> JsValue {
     path.split('.').fold(value.clone(), |at, key| {
@@ -261,20 +286,23 @@ fn set_socket(endpoint: Option<&str>) {
 
 /// One unary call to `base`.
 async fn call(base: &str) -> Result<String, ConnectError> {
+    call_over(&HttpTransport::fetch(), base, CallOptions::default()).await
+}
+
+/// One unary call to `base` over `transport`.
+async fn call_over(
+    transport: &HttpTransport,
+    base: &str,
+    options: CallOptions,
+) -> Result<String, ConnectError> {
     let config = ClientConfig::new(base.parse::<Uri>().expect("the base URL is a URI"));
     let spec = Spec::client(PROCEDURE, StreamType::Unary);
     let request = StringValue {
         value: "hello".to_owned(),
         ..Default::default()
     };
-    let response = call_unary::<_, StringValue, Text>(
-        &HttpTransport::fetch(),
-        &config,
-        spec,
-        request,
-        CallOptions::default(),
-    )
-    .await?;
+    let response =
+        call_unary::<_, StringValue, Text>(transport, &config, spec, request, options).await?;
     Ok(response.into_owned().value)
 }
 
@@ -370,10 +398,7 @@ async fn a_host_without_the_slot_fails_the_call_and_never_falls_back_to_fetch() 
         assert_eq!(error.code, ErrorCode::FailedPrecondition, "{base}: {error}");
         assert!(error.to_string().contains("exchange"), "{base}: {error}");
     }
-    let calls: Function = get(&spy, "calls").unchecked_into();
-    assert_eq!(calls.call0(&spy).expect("calls").as_f64(), Some(0.0));
-    let restore: Function = get(&spy, "restore").unchecked_into();
-    restore.call0(&spy).expect("the spy restores fetch");
+    assert_fetch_untouched_and_restore(&spy);
 }
 
 #[wasm_bindgen_test]
@@ -650,4 +675,196 @@ fn a_host_that_loses_crypto_after_load_has_no_random_source() {
         Ok(()),
         "the source is read on every draw, not cached"
     );
+}
+// The anchored-peer profile
+// ---------------------------------------------------------------------------
+
+/// Two CA certificates (public material, valid for a century) and a leaf of the
+/// first naming `ok.peer.test`, as base64 DER.
+const CA_A: &str = "-----BEGIN CERTIFICATE-----
+MIIBeTCCAR6gAwIBAgIUD/XpWSU4rQPlV22J3CcIbOWTLvswCgYIKoZIzj0EAwIw
+GTEXMBUGA1UEAwwOd2FzbS10ZXN0LWNhLWEwIBcNMjYxMTI4MTgxMjQ4WhgPMjEy
+NjExMDQxODEyNDhaMBkxFzAVBgNVBAMMDndhc20tdGVzdC1jYS1hMFkwEwYHKoZI
+zj0CAQYIKoZIzj0DAQcDQgAELf0cPeTeeIszXZPp1bf0wzuXU2s4gOHokaH1rT7O
+4tyheCX1TWpAUbf6Hd4+iXhUw/uadiMvI7mNYNAVcTAJcqNCMEAwHQYDVR0OBBYE
+FPqaW3NZTpMM3pE+zqocH4+eq/OQMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/
+BAQDAgIEMAoGCCqGSM49BAMCA0kAMEYCIQDo9vxkkpgsunaJ3iELL5nNQAAT3+jq
+c51jfxH3lHDqfQIhAM2EXlZWEZGSJ0MabAHKmuJRmQW/sSOe3+aGfhQ3+Bx+
+-----END CERTIFICATE-----
+";
+const CA_B: &str = "-----BEGIN CERTIFICATE-----
+MIIBeDCCAR6gAwIBAgIURpGfKavdUYwgTUoiMMgXFUnzDT8wCgYIKoZIzj0EAwIw
+GTEXMBUGA1UEAwwOd2FzbS10ZXN0LWNhLWIwIBcNMjYxMTI4MTgxMjQ4WhgPMjEy
+NjExMDQxODEyNDhaMBkxFzAVBgNVBAMMDndhc20tdGVzdC1jYS1iMFkwEwYHKoZI
+zj0CAQYIKoZIzj0DAQcDQgAEw+DFUJo5D2WyTJho/v/dyzz/ojlIsvUD0sjLX7TH
+aL8UwJ0q416jMOkT4OgOZEWR8/iYv4oIDFnfxUfHxSBeaqNCMEAwHQYDVR0OBBYE
+FP4gVo2bcVUHRTpxy4OSNLg57kimMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/
+BAQDAgIEMAoGCCqGSM49BAMCA0gAMEUCIFxRYe5ykpv2A+2J+/uEDLiaHAmsjwG+
+NSOgyZI6fIhcAiEAz9c2ud+tMOCz0Rj8BwpO4tPInjUuqg2SvP/TGlpbRYY=
+-----END CERTIFICATE-----
+";
+const LEAF_OF_A: &str = "MIIBaDCCAQ2gAwIBAgIUOykHN02U/69o5RTIc2O6BfObM0EwCgYIKoZIzj0EAwIwGTEXMBUGA1UEAwwOd2FzbS10ZXN0LWNhLWEwIBcNMjYxMTI4MTgxMjQ4WhgPMjEyNjExMDQxODEyNDhaMA8xDTALBgNVBAMMBGxlYWYwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASz3HiurrfAnOKGh4G0BbhvspznyiRa/1D4Grd4tobwNHa9vzao2nVsV7u2Ruwn1yScuvRp+5sWYBkImzwMLYfYozswOTAXBgNVHREEEDAOggxvay5wZWVyLnRlc3QwCQYDVR0TBAIwADATBgNVHSUEDDAKBggrBgEFBQcDATAKBggqhkjOPQQDAgNJADBGAiEAggIKM+3WG4PbSpySAe4UPoH3VqEb/8CHHfwtbbkrI1kCIQDxiwBJE8Cbrw4JTyFpXEWnu1JQu676llFhE7YX8BTVbw==";
+
+fn anchored(pems: &[&str]) -> HttpTransport {
+    let anchor = ServerAnchor::from_pem(pems.concat().as_bytes()).expect("a usable anchor");
+    HttpTransport::anchored(&anchor)
+}
+
+fn text_of(value: &JsValue, path: &str) -> Option<String> {
+    get(value, path).as_string()
+}
+
+#[wasm_bindgen_test]
+async fn an_anchored_call_that_is_not_https_without_userinfo_is_refused_before_the_host_is_called()
+{
+    let host = Host::install();
+    let transport = anchored(&[CA_A]);
+    for base in ["http://peer.test", "https://user:secret@peer.test"] {
+        let error = call_over(&transport, base, CallOptions::default())
+            .await
+            .expect_err("refused");
+        assert_refused(
+            &error,
+            INSECURE_ANCHORED_PEER,
+            ErrorCode::FailedPrecondition,
+        );
+    }
+    assert!(host.take().is_empty());
+}
+
+#[wasm_bindgen_test]
+async fn an_anchored_call_on_a_host_without_the_exchange_is_refused_and_never_falls_back_to_fetch()
+{
+    let spy = Function::new_no_args(FETCH_SPY)
+        .call0(&JsValue::NULL)
+        .expect("the spy installs");
+    let error = call_over(
+        &anchored(&[CA_A]),
+        "https://peer.test",
+        CallOptions::default(),
+    )
+    .await
+    .expect_err("no exchange");
+    assert_refused(&error, UNUSABLE_ANCHOR, ErrorCode::FailedPrecondition);
+    assert_fetch_untouched_and_restore(&spy);
+}
+
+#[wasm_bindgen_test]
+async fn an_anchored_call_hands_the_host_the_anchor_alone_and_a_changed_anchor_is_a_new_generation()
+{
+    let host = Host::install();
+    host.set("outcome", "reset");
+    let base = "https://rotate.peer.test:4431";
+    let with_credentials = CallOptions::default()
+        .with_header("authorization", "opaque-test-value")
+        .with_header("cookie", "opaque-test-value")
+        .with_header("brefwiz-relayed-credential", "opaque-test-value")
+        .with_header("x-trace", "kept");
+    for pems in [&[CA_A][..], &[CA_A], &[CA_A, CA_B], &[CA_A]] {
+        call_over(&anchored(pems), base, with_credentials.clone())
+            .await
+            .expect_err("the host resets the call");
+    }
+    let seen = host.take();
+    assert_eq!(seen.len(), 4);
+    let generation = |index: usize| {
+        get(&seen[index], "generation")
+            .as_f64()
+            .expect("generation")
+    };
+    let first = generation(0);
+    assert!(first >= 1.0, "an anchored peer is never generation 0");
+    // The same anchor keeps its generation; a different one takes the next, and
+    // returning to the first anchor is a change again.
+    assert_eq!(generation(1), first);
+    assert_eq!(generation(2), first + 1.0);
+    assert_eq!(generation(3), first + 2.0);
+    for (index, certificates) in [(0, 1), (2, 2)] {
+        let ca = text_of(&seen[index], "connect.tcp.tls.ca").expect("the anchor");
+        assert_eq!(ca.matches("BEGIN CERTIFICATE").count(), certificates);
+        assert!(get(&seen[index], "connect.tcp.tls.cert").is_null());
+        assert!(get(&seen[index], "connect.tcp.tls.key").is_null());
+    }
+    let request = &seen[0];
+    assert_eq!(text_of(request, "check").as_deref(), Some("function"));
+    assert_eq!(text_of(request, "destination").as_deref(), Some("function"));
+    assert_eq!(
+        text_of(request, "connect.tcp.servername").as_deref(),
+        Some("rotate.peer.test")
+    );
+    let names: Vec<String> = js_sys::Array::from(&get(request, "headers"))
+        .iter()
+        .filter_map(|pair| js_sys::Array::from(&pair).get(0).as_string())
+        .collect();
+    for identifying in ["authorization", "cookie", "brefwiz-relayed-credential"] {
+        assert!(
+            !names.iter().any(|name| name == identifying),
+            "{identifying} reached the host: {names:?}"
+        );
+    }
+    assert!(names.iter().any(|name| name == "x-trace"), "{names:?}");
+}
+
+#[wasm_bindgen_test]
+async fn an_anchored_calls_destination_check_refuses_loopback_and_admits_a_pod_address() {
+    let host = Host::install();
+    let transport = anchored(&[CA_A]);
+    host.set("outcome", "destination");
+    let error = call_over(&transport, "https://dest.peer.test", CallOptions::default())
+        .await
+        .expect_err("refused");
+    assert_refused(
+        &error,
+        PEER_DESTINATION_REFUSED,
+        ErrorCode::FailedPrecondition,
+    );
+    assert!(get(&host.state(), "admitted").is_undefined());
+    assert!(get(&host.state(), "refused").is_string());
+    // A host that raises the code itself is mapped the same way.
+    host.set("outcome", "destination-code");
+    let error = call_over(&transport, "https://dest.peer.test", CallOptions::default())
+        .await
+        .expect_err("refused");
+    assert_refused(
+        &error,
+        PEER_DESTINATION_REFUSED,
+        ErrorCode::FailedPrecondition,
+    );
+}
+
+#[wasm_bindgen_test]
+async fn an_anchored_calls_chain_check_names_the_url_host_and_a_failed_verification_is_a_refused_peer()
+ {
+    let host = Host::install();
+    host.set("leaf", LEAF_OF_A);
+    host.set("outcome", "chain");
+    let transport = anchored(&[CA_A]);
+    // The leaf names ok.peer.test: admitted there, refused under any other host.
+    call_over(&transport, "https://ok.peer.test", CallOptions::default())
+        .await
+        .expect_err("the host resets the call");
+    assert!(get(&host.state(), "verdict").is_undefined());
+    let error = call_over(
+        &transport,
+        "https://other.peer.test",
+        CallOptions::default(),
+    )
+    .await
+    .expect_err("the host resets the call");
+    assert!(get(&host.state(), "verdict").is_string());
+    assert_refused(&error, PEER_ANCHOR_REFUSED, ErrorCode::Unavailable);
+    for outcome in ["peer-check", "empty-chain", "not-bytes", "verify"] {
+        host.set("outcome", outcome);
+        let error = call_over(&transport, "https://ok.peer.test", CallOptions::default())
+            .await
+            .expect_err("refused");
+        assert_refused(&error, PEER_ANCHOR_REFUSED, ErrorCode::Unavailable);
+    }
+    // Anything else the host raises is its own error, not a refused peer.
+    host.set("outcome", "reset");
+    let error = call_over(&transport, "https://ok.peer.test", CallOptions::default())
+        .await
+        .expect_err("reset");
+    assert_eq!(error.code, ErrorCode::Unavailable);
+    assert_eq!(stamped(&error), None);
 }

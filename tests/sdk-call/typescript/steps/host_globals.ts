@@ -6,14 +6,8 @@
  * the SDK makes.
  */
 
-/** The slot the wasm core's Node host exchange is installed in. */
-const EXCHANGE_SLOT = Symbol.for("brefwiz.api-bones.node-exchange");
-
 /** The globals a scenario defined to make the host look like another runtime, as they were. */
 const defined: { name: string; had: boolean; value: unknown }[] = [];
-
-/** The exchange a scenario took out of its slot. */
-let taken: { value: unknown } | undefined;
 
 const host = globalThis as unknown as Record<string | symbol, unknown>;
 
@@ -21,12 +15,6 @@ const host = globalThis as unknown as Record<string | symbol, unknown>;
 export function defineHostGlobal(name: string): void {
   defined.push({ name, had: name in host, value: host[name] });
   host[name] = {};
-}
-
-/** Takes the api-bones exchange out of its slot. */
-export function withdrawExchange(): void {
-  taken = { value: host[EXCHANGE_SLOT] };
-  delete host[EXCHANGE_SLOT];
 }
 
 /**
@@ -47,9 +35,5 @@ export function restoreHost(): void {
   for (const { name, had, value } of defined.splice(0).reverse()) {
     if (had) host[name] = value;
     else delete host[name];
-  }
-  if (taken !== undefined) {
-    host[EXCHANGE_SLOT] = taken.value;
-    taken = undefined;
   }
 }

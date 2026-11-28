@@ -2336,6 +2336,13 @@ export interface ExchangeRequest {
      * and answers the reason the peer is refused, or undefined to admit it.
      */
     readonly peerAdmissible: ((chain: Uint8Array[]) => string | undefined) | null;
+    /**
+     * Present for an anchored call: takes the textual address a connection is made to and answers the
+     * reason it is refused, or undefined to admit it. The exchange resolves the host itself, refuses
+     * when any resolved address is refused, and fails the call with `code: "PEER_DESTINATION_REFUSED"`
+     * before it connects. Such a call has a connect-time chain check only through `peerAdmissible`.
+     */
+    readonly destinationAdmissible: ((address: string) => string | undefined) | null;
 }
 /** What the exchange answers: the head, and the body bytes as the server sent them. */
 export interface ExchangeResponse {
@@ -2354,7 +2361,13 @@ export interface NodeExchange {
 }
 /** A fresh exchange with its own session pool. */
 export declare function createNodeExchange(): NodeExchange;
-/** Installs one exchange in {@link EXCHANGE_SLOT} unless one is already there. */
+/**
+ * Installs one exchange in {@link EXCHANGE_SLOT}, read-only and permanent: the
+ * property is neither writable nor configurable, so no later code in the
+ * process can replace or remove the function every call crosses the process
+ * boundary through. The first install wins; a second call finds the slot
+ * defined, whatever it holds, and leaves it as it is.
+ */
 export declare function installNodeExchange(): void;
 // ===== ./node.d.ts =====
 export * from "./index.js";

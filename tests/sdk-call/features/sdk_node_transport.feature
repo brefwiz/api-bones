@@ -76,18 +76,6 @@ Feature: The SDK under Node reaches the fleet with its workload identity and the
     And the call is refused with the Connect code "unimplemented"
 
   @state:error
-  Scenario: A Node host without the api-bones exchange refuses the call and does not fall back
-    Given the caller is anonymous
-    And a public HTTP/1.1 peer that answers every request with 404
-    And the host has no api-bones exchange
-    When the caller gets the widget "w1" through the SDK
-    Then the call is refused with the platform code "PRECONDITION_FAILED"
-    And the call is refused with the Connect code "failed_precondition"
-    And the call is refused by the emitter ""
-    And the refusal says "exchange"
-    And the peer served 0 requests
-
-  @state:error
   Scenario: A Node host without crypto.getRandomValues refuses a call to the fleet
     Given the caller is anonymous
     And the tracer does not record

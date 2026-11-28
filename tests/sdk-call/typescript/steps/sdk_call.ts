@@ -11,6 +11,7 @@
  */
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { setFlagsFromString } from "node:v8";
@@ -121,6 +122,8 @@ export class SdkCallWorld extends World {
   readonly provider = provider;
   /** Who the caller is, as its credential source answers. */
   caller = { subject: "", org: "", authorization: "Bearer caller" };
+  /** Names this scenario on every request it sends, so the server drops a late request of a closed one. */
+  readonly token = randomUUID();
   anonymous = false;
   /** The page size the numbers client asks for when a call names none. */
   defaultPageSize: number | undefined;
@@ -221,8 +224,8 @@ export class SdkCallWorld extends World {
 
   /** A fresh credential object, so a host never sees one it answered before mutated in place. */
   private answers(subject: string, org: string, authorization: string): Credential {
-    this.answered = { subject, org, headers: { authorization } };
-    return { subject, org, headers: { authorization } };
+    this.answered = { subject, org, headers: { authorization, "x-sdk-call-scenario": this.token } };
+    return { subject, org, headers: { authorization, "x-sdk-call-scenario": this.token } };
   }
 
   /**
@@ -246,7 +249,7 @@ setWorldConstructor(SdkCallWorld);
 
 /** The context manager and propagator a host registers, and a clean record of the tracer. */
 Before({ tags: "@sdk-call" }, async function (this: SdkCallWorld, { pickle }) {
-  await provider.configure({ scenario: pickle.name });
+  await provider.configure({ scenario: pickle.name, token: this.token });
   context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
   propagation.setGlobalPropagator(new W3CTraceContextPropagator());
   spans.started.length = 0;

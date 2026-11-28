@@ -26,6 +26,15 @@ pub const UNUSABLE_PEER_IDENTITY: &str = "UNUSABLE_PEER_IDENTITY";
 pub const PEER_IDENTITY_REFUSED: &str = "PEER_IDENTITY_REFUSED";
 /// An in-fleet URL that is not `https:`.
 pub const INSECURE_IN_FLEET: &str = "INSECURE_IN_FLEET";
+/// The anchored peer presented a chain the anchor does not vouch for, or one that
+/// does not name the host.
+pub const PEER_ANCHOR_REFUSED: &str = "PEER_ANCHOR_REFUSED";
+/// An anchored peer reached over a scheme other than `https`, or with userinfo.
+pub const INSECURE_ANCHORED_PEER: &str = "INSECURE_ANCHORED_PEER";
+/// The anchor is empty, not a closed set of CAs, or has no live certificate.
+pub const UNUSABLE_ANCHOR: &str = "UNUSABLE_ANCHOR";
+/// An anchored peer resolved or connected to a destination that is never dialed.
+pub const PEER_DESTINATION_REFUSED: &str = "PEER_DESTINATION_REFUSED";
 
 /// Why a connection was refused before or while it was made. None of these
 /// falls back to another lane.
@@ -39,6 +48,14 @@ pub enum Refusal {
     PeerIdentityRefused,
     /// In-fleet over a scheme other than `https`.
     InsecureInFleet,
+    /// An anchored peer's chain is not vouched for by its anchor or does not name the host.
+    PeerAnchorRefused,
+    /// An anchored peer over a scheme other than `https`, or with userinfo.
+    InsecureAnchoredPeer,
+    /// The anchor cannot be used.
+    UnusableAnchor,
+    /// An anchored peer's destination address is never dialed.
+    PeerDestinationRefused,
 }
 
 impl Refusal {
@@ -50,6 +67,10 @@ impl Refusal {
             Self::UnusablePeerIdentity => UNUSABLE_PEER_IDENTITY,
             Self::PeerIdentityRefused => PEER_IDENTITY_REFUSED,
             Self::InsecureInFleet => INSECURE_IN_FLEET,
+            Self::PeerAnchorRefused => PEER_ANCHOR_REFUSED,
+            Self::InsecureAnchoredPeer => INSECURE_ANCHORED_PEER,
+            Self::UnusableAnchor => UNUSABLE_ANCHOR,
+            Self::PeerDestinationRefused => PEER_DESTINATION_REFUSED,
         }
     }
 
@@ -59,12 +80,14 @@ impl Refusal {
     pub fn into_error(self, detail: &str) -> ConnectError {
         let message = format!("{}: {detail}", self.code());
         let error = match self {
-            Self::WorkloadIdentityUnavailable | Self::PeerIdentityRefused => {
-                ConnectError::unavailable(message)
-            }
-            Self::UnusablePeerIdentity | Self::InsecureInFleet => {
-                ConnectError::failed_precondition(message)
-            }
+            Self::WorkloadIdentityUnavailable
+            | Self::PeerIdentityRefused
+            | Self::PeerAnchorRefused => ConnectError::unavailable(message),
+            Self::UnusablePeerIdentity
+            | Self::InsecureInFleet
+            | Self::InsecureAnchoredPeer
+            | Self::UnusableAnchor
+            | Self::PeerDestinationRefused => ConnectError::failed_precondition(message),
         };
         let mut info = ErrorInfo::from_code(self.code());
         EMITTER.clone_into(&mut info.emitter);
@@ -435,7 +458,7 @@ fn pem_chain(label: &str, mut der: &[u8]) -> Result<String, String> {
     }
 }
 
-fn pem(label: &str, der: &[u8]) -> String {
+pub(crate) fn pem(label: &str, der: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut text = String::new();
     for chunk in der.chunks(3) {
@@ -623,6 +646,18 @@ mod tests {
             (
                 Refusal::InsecureInFleet,
                 INSECURE_IN_FLEET,
+                FailedPrecondition,
+            ),
+            (Refusal::PeerAnchorRefused, PEER_ANCHOR_REFUSED, Unavailable),
+            (
+                Refusal::InsecureAnchoredPeer,
+                INSECURE_ANCHORED_PEER,
+                FailedPrecondition,
+            ),
+            (Refusal::UnusableAnchor, UNUSABLE_ANCHOR, FailedPrecondition),
+            (
+                Refusal::PeerDestinationRefused,
+                PEER_DESTINATION_REFUSED,
                 FailedPrecondition,
             ),
         ] {

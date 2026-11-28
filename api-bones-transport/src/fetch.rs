@@ -52,18 +52,7 @@ use web_sys::{
     RequestCache, RequestCredentials, RequestInit, RequestRedirect,
 };
 
-use crate::deadline;
-
-/// The request and response header that carries the BFF's CSRF token.
-const CSRF_HEADER: &str = "x-csrf-token";
-
-/// The headers that identify the caller. The public lane carries none.
-const IDENTIFYING: [&str; 4] = [
-    "authorization",
-    "brefwiz-relayed-credential",
-    "cookie",
-    CSRF_HEADER,
-];
+use crate::{CSRF_HEADER, deadline, strip_identifying};
 
 /// The key under which every wasm module of a page shares its state.
 const PAGE_SHARED: &str = "brefwiz.api-bones.page-shared";
@@ -73,7 +62,10 @@ const PAGE_SHARED: &str = "brefwiz.api-bones.page-shared";
 ///
 /// Clones share the page's CSRF tokens, as every instance does.
 #[derive(Clone)]
-pub struct HttpTransport(());
+pub struct HttpTransport {
+    #[cfg(feature = "node-exchange")]
+    anchor: Option<std::sync::Arc<crate::anchor::ServerAnchor>>,
+}
 
 impl HttpTransport {
     /// The transport over the host's `fetch`. It takes no arguments: the host,
@@ -81,7 +73,23 @@ impl HttpTransport {
     /// the request.
     #[must_use]
     pub fn fetch() -> Self {
-        Self(())
+        Self {
+            #[cfg(feature = "node-exchange")]
+            anchor: None,
+        }
+    }
+
+    /// Server-only TLS to a peer whose CA certificates are `anchor`, through
+    /// the Node host exchange. A host without the exchange refuses the call
+    /// (no `fetch` fallback), identifying headers are never sent, and the
+    /// destination and the certificate's host name are checked as on the native
+    /// lane.
+    #[cfg(feature = "node-exchange")]
+    #[must_use]
+    pub fn anchored(anchor: &crate::anchor::ServerAnchor) -> Self {
+        Self {
+            anchor: Some(std::sync::Arc::new(anchor.clone())),
+        }
     }
 }
 
@@ -101,7 +109,11 @@ impl ClientTransport for HttpTransport {
         &self,
         request: Request<ClientBody>,
     ) -> BoxFuture<'static, Result<Response<FetchBody>, ConnectError>> {
-        Box::pin(SendWrapper::new(call(request)))
+        Box::pin(SendWrapper::new(call(
+            #[cfg(feature = "node-exchange")]
+            self.anchor.clone(),
+            request,
+        )))
     }
 }
 
@@ -142,15 +154,31 @@ struct Outgoing {
     lane: Lane,
 }
 
-async fn call(request: Request<ClientBody>) -> Result<Response<FetchBody>, ConnectError> {
+async fn call(
+    #[cfg(feature = "node-exchange")] anchor: Option<std::sync::Arc<crate::anchor::ServerAnchor>>,
+    request: Request<ClientBody>,
+) -> Result<Response<FetchBody>, ConnectError> {
     let (mut head, body) = request.into_parts();
     let remaining = deadline::bound(&mut head.headers, &head.extensions)?;
     let payload = body.collect().await?.to_bytes();
-    deadline::within(remaining, exchange(head, payload)).await
+    deadline::within(
+        remaining,
+        exchange(
+            #[cfg(feature = "node-exchange")]
+            anchor,
+            head,
+            payload,
+        ),
+    )
+    .await
 }
 
 /// Sends the request, with the CSRF echo of its lane, up to the response head.
-async fn exchange(head: Parts, payload: Bytes) -> Result<Response<FetchBody>, ConnectError> {
+async fn exchange(
+    #[cfg(feature = "node-exchange")] anchor: Option<std::sync::Arc<crate::anchor::ServerAnchor>>,
+    head: Parts,
+    payload: Bytes,
+) -> Result<Response<FetchBody>, ConnectError> {
     let lane = Lane::of(&head.uri);
     let mut outgoing = Outgoing {
         method: head.method,
@@ -159,10 +187,12 @@ async fn exchange(head: Parts, payload: Bytes) -> Result<Response<FetchBody>, Co
         payload,
         lane,
     };
-    if lane == Lane::Public {
-        for name in IDENTIFYING {
-            outgoing.headers.remove(name);
-        }
+    #[cfg(feature = "node-exchange")]
+    let anchored = anchor.is_some();
+    #[cfg(not(feature = "node-exchange"))]
+    let anchored = false;
+    if lane == Lane::Public || anchored {
+        strip_identifying(&mut outgoing.headers);
     }
     // Under Node the host exchange carries the request, and there is no
     // browser session to echo a CSRF token for.
@@ -170,6 +200,7 @@ async fn exchange(head: Parts, payload: Bytes) -> Result<Response<FetchBody>, Co
     {
         if crate::node::is_node() {
             return crate::node::send(
+                anchor.as_deref(),
                 &outgoing.method,
                 &outgoing.uri,
                 &outgoing.headers,
@@ -180,6 +211,10 @@ async fn exchange(head: Parts, payload: Bytes) -> Result<Response<FetchBody>, Co
         // Deno, Bun, a Node process that fakes a browser global and any other
         // non-browser host have no exchange on this lane; an in-fleet URL
         // needs the workload identity only the Node exchange provides.
+        if anchored {
+            return Err(crate::identity::Refusal::UnusableAnchor
+                .into_error("an anchored peer needs the Node host exchange; this host has none"));
+        }
         if refuses_fleet() {
             refuse_in_fleet(&outgoing.uri)?;
         }

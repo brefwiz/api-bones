@@ -287,6 +287,18 @@ sdk_surfaces:
       rust:
         delivery: package
         packages: [api-bones-transport, api-bones-connect]
+  # Server-only TLS to a foreign peer whose CA certificates a Rust caller
+  # supplies (HttpTransport::anchored, ServerAnchor, and the four refusal codes
+  # re-exported by api-bones-sdk). TypeScript is absent because nothing
+  # TypeScript-side can pass a ServerAnchor: no call reachable from the
+  # generated wrapper hands the wasm core one, so the Node exchange's own checks
+  # are covered by the package's unit tests until a surface can reach them.
+  connect-anchored-peer:
+    contract: tests/features/connect_anchored_peer.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones-transport, api-bones-sdk]
   # Page iteration on generated platform clients in Rust and TypeScript. The
   # Rust paging glue of a generated client is emitted by api-bones-automation
   # (emit_rust_paging), so that crate ships this surface's Rust target too.
@@ -491,6 +503,15 @@ sdk_surfaces:
   # wrapper's methods.
   sdk-node-transport:
     contract: tests/sdk-call/features/sdk_node_transport.feature
+    targets:
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-test-service-sdk"]
+  # A process that starts without the host exchange runs in its own cucumber
+  # profile, so this surface is TS alone. No `l2_methods:`: the sdk-call
+  # surface owns the wrapper's methods.
+  sdk-node-bare-host:
+    contract: tests/sdk-call/features/sdk_node_bare_host.feature
     targets:
       typescript:
         delivery: package

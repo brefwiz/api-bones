@@ -1,0 +1,5 @@
+error: the return type: `ServerAnchor` is a bare name: write the message with its module path; allowed: a generated message written with its module path (`generated::pkg::v1::Message`), bool, i32, u32, i64, u64, f64, String, Vec<u8>, SystemTime or Duration (each crosses as its google.protobuf wrapper), or () (google.protobuf.Empty)
+  --> tests/compile_fail/server_anchor.rs:11:37
+   |
+11 |     pub async fn f(&self) -> Result<ServerAnchor, Error> {
+   |                                     ^^^^^^^^^^^^
