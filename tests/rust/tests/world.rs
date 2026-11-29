@@ -945,12 +945,131 @@ pub struct FleetConnectBoundWorld {
     pub peer: Option<tokio::task::JoinHandle<()>>,
     pub elapsed: Option<std::time::Duration>,
     pub failure: Option<ConnectError>,
+    /// The trust a fleet client holds for a peer that presents its own
+    /// certificate, and what that peer has seen.
+    pub peer_trust: Option<Arc<connectrpc::rustls::ClientConfig>>,
+    pub peer_accepts: Option<Arc<AcceptedConnections>>,
+    /// The fleet client the workload keeps across its calls.
+    pub kept_transport: Option<api_bones_transport::HttpTransport>,
+    /// Connections the peer had accepted before the first call.
+    pub accepts_at_first: usize,
+    /// Connections the peer had accepted when the latest call began.
+    pub accepts_at_call: usize,
+    /// How the latest call of a kept client ended.
+    pub call_outcome: Option<Result<(), ConnectError>>,
+    /// How many events were recorded when the scenario's calls began; the
+    /// scenario asserts only on events recorded after it.
+    pub events_from: usize,
 }
 
 impl std::fmt::Debug for FleetConnectBoundWorld {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FleetConnectBoundWorld")
             .finish_non_exhaustive()
+    }
+}
+
+/// The connections a peer has accepted.
+#[derive(Default)]
+pub struct AcceptedConnections {
+    pub count: std::sync::atomic::AtomicUsize,
+    /// Signalled when the second connection arrives.
+    pub second: tokio::sync::Notify,
+}
+
+/// A TLS peer that answers every call, and ends its first connection with a
+/// GOAWAY carrying `reason` once it has answered the first call.
+pub struct GoawayPeer {
+    pub port: u16,
+    pub trust: Arc<connectrpc::rustls::ClientConfig>,
+    pub accepted: Arc<AcceptedConnections>,
+    pub task: tokio::task::JoinHandle<()>,
+}
+
+/// Starts a [`GoawayPeer`] whose certificate the returned trust accepts.
+pub async fn spawn_goaway_peer(reason: h2::Reason) -> GoawayPeer {
+    use connectrpc::rustls::{ClientConfig, RootCertStore, ServerConfig};
+    use std::sync::atomic::Ordering;
+
+    let _ = connectrpc::rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let certified = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_owned()]).expect("cert");
+    let cert = certified.cert.der().clone();
+    let key =
+        connectrpc::rustls::pki_types::PrivatePkcs8KeyDer::from(certified.key_pair.serialize_der());
+    let mut server = ServerConfig::builder()
+        .with_no_client_auth()
+        .with_single_cert(vec![cert.clone()], key.into())
+        .expect("server config");
+    server.alpn_protocols = vec![b"h2".to_vec()];
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server));
+    let mut roots = RootCertStore::empty();
+    roots.add(cert).expect("root");
+    let trust = Arc::new(
+        ClientConfig::builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let accepted = Arc::new(AcceptedConnections::default());
+    let seen = Arc::clone(&accepted);
+    let task = tokio::spawn(async move {
+        while let Ok((tcp, _)) = listener.accept().await {
+            let index = seen.count.fetch_add(1, Ordering::SeqCst);
+            if index == 1 {
+                seen.second.notify_one();
+            }
+            let acceptor = acceptor.clone();
+            let ends_with = (index == 0).then_some(reason);
+            tokio::spawn(async move {
+                if let Ok(tls) = acceptor.accept(tcp).await {
+                    answer_every_call(tls, ends_with).await;
+                }
+            });
+        }
+    });
+    GoawayPeer {
+        port,
+        trust,
+        accepted,
+        task,
+    }
+}
+
+/// Answers each request with an empty Connect response. After the first, the
+/// connection ends with a GOAWAY carrying `ends_with`: a drain for
+/// `NO_ERROR`, a refusal for any other code.
+async fn answer_every_call<T>(io: T, mut ends_with: Option<h2::Reason>)
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let Ok(mut connection) = h2::server::handshake(io).await else {
+        return;
+    };
+    while let Some(Ok((request, mut respond))) = connection.accept().await {
+        let response = Response::builder()
+            .status(200)
+            .header("content-type", "application/proto")
+            .body(())
+            .expect("response");
+        let _sent = respond.send_response(response, true);
+        drop(request);
+        match ends_with.take() {
+            Some(h2::Reason::NO_ERROR) => connection.graceful_shutdown(),
+            Some(code) => {
+                // Lets the answer reach the client before the connection ends.
+                let _ = tokio::time::timeout(
+                    std::time::Duration::from_millis(100),
+                    connection.accept(),
+                )
+                .await;
+                connection.abrupt_shutdown(code);
+            }
+            None => {}
+        }
     }
 }
 

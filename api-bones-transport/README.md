@@ -39,14 +39,34 @@ let config = ClientConfig::new("http://127.0.0.1:8080".parse().unwrap());
 - **Built on `h2::client`.** One stream is opened at a time per connection, so
   a request the connection never opened can move to a fresh one without being
   a replay. The response body is `ResponseBody`.
-- **Fixed timings.** Pool idle timeout 90 s; HTTP/2 keepalive PING every 30 s,
-  idle included, closing the connection after 10 s unanswered.
+- **A fleet connection is replaced before it ends.** `HttpTransport::fleet`
+  never closes a connection for want of use. When the server sends a GOAWAY, or
+  the connection reaches 390 s (the longest a fleet server keeps one, 360 s,
+  plus its 30 s grace), the successor is dialed at once, off the request path,
+  and swapped in when ready; the old connection finishes its requests and
+  closes. At most one successor per peer is in flight, and a request that
+  arrives meanwhile waits for it, for at most twice the connect bound, instead
+  of dialing. The successor's handshake reads the current client certificate,
+  so it presents rotated material, and fleet TLS sessions are never resumed. The first connection to a peer is dialed by
+  the first request, and a successor that fails is left to the next request,
+  which dials for itself under the 250 ms connect bound; so does a successor
+  retired within 30 s of opening, and a connection ended by a GOAWAY carrying
+  an error code, for which no background dial is made. `tls()`, `h2c()` and
+  `anchored()` close a connection after 90 s without a request.
+- **Fixed timings.** Pool idle timeout 90 s (every constructor but `fleet()`);
+  fleet connection age cap 390 s; HTTP/2 keepalive PING every 30 s, idle
+  included, closing the connection after 10 s unanswered.
 
 ## Events
 
 Under the `api_bones_transport` target: `connection_opened`,
-`connection_closed`, `request_failed` (with the `never_ran` classification and
-what the transport did) and `retry`.
+`connection_closed`, `connection_replaced` (a fleet successor took over; its
+`reason` is `drain` or `age_cap`), `connection_replacement_failed` (the
+successor did not open; carries the `reason` and the `error`),
+`connection_replacement_suppressed` and `connection_refused_by_goaway`
+(no background dial follows),
+`request_failed` (with the `never_ran` classification and what the transport
+did) and `retry`.
 
 ## Helpers
 
