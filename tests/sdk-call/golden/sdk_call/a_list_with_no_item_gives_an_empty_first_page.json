@@ -1,0 +1,111 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "94e27aa3acd3a27e533ade39b0b390f82ed3aaa6b60ce66347c9b6a5a2f01f47",
+  "fixture_sha256": "c913017e41c11eaf99a04cc1db3926f1e6b96da25bc991747ad738a116d4d5fa",
+  "feature": "sdk_call",
+  "line": 380,
+  "title": "A list with no item gives an empty first page",
+  "steps": [
+    {
+      "text": "the numbers server has the pages \"\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "op": "pages",
+            "pages": []
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller reads the first page of the numbers list through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "list.open",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "numbers",
+          "method": "list",
+          "args": {}
+        },
+        {
+          "op": "list.span",
+          "id": "o3",
+          "of": "o2"
+        },
+        {
+          "op": "list.first_page",
+          "id": "o4",
+          "of": "o2"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "opened"
+        },
+        "o3": {
+          "kind": "span",
+          "traceparent": "@tp1"
+        },
+        "o4": {
+          "kind": "page",
+          "page": {
+            "from_cache": false,
+            "has_next": false,
+            "items": [],
+            "revision": true
+          }
+        }
+      }
+    },
+    {
+      "text": "the first page holds the numbers \"\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.page",
+          "of": "o4",
+          "numbers": []
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the first page says no next page follows",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.page",
+          "of": "o4",
+          "has_next": false
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

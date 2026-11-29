@@ -12,6 +12,16 @@ fn is_loopback(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "[::1]")
 }
 
+/// The base address a native caller passed, or the refusal for a caller that
+/// passed none: a native process has no page origin to stand in.
+///
+/// # Errors
+/// `invalid_argument` with `no page origin; pass baseUrl` when `base_url` is
+/// absent.
+pub fn require_base_url(base_url: Option<String>) -> Result<String, Error> {
+    base_url.ok_or_else(|| Error::invalid_argument("no page origin; pass baseUrl"))
+}
+
 /// Checks `base_url` before anything else runs, so a refused URL never reaches
 /// a credential read.
 ///
@@ -95,6 +105,18 @@ mod tests {
         assert!(refused("ftp://api.example.com").contains("http or https"));
         assert!(refused("not a uri").contains("not a URI"));
         assert!(refused("/relative").contains("no host"));
+    }
+
+    #[test]
+    fn an_absent_base_address_is_refused_and_a_present_one_passes_through() {
+        let error = require_base_url(None).expect_err("no base address");
+        assert_eq!(error.platform, "VALIDATION_FAILED");
+        assert!(error.message.contains("no page origin; pass baseUrl"));
+        assert_eq!(
+            require_base_url(Some("https://a.example".to_owned())).expect("present"),
+            "https://a.example"
+        );
+        assert!(check_base_url("").is_err());
     }
 
     #[test]

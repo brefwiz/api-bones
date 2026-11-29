@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
-//! The tick stream both lanes' `EventsService` servers answer `Watch` with.
+//! The tick stream the `EventsService` servers of the step and ffi tests answer
+//! `Watch` with.
 
 use std::sync::Arc;
 use std::time::Duration;

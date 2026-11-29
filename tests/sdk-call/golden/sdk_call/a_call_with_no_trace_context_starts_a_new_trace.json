@@ -1,0 +1,115 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "94e27aa3acd3a27e533ade39b0b390f82ed3aaa6b60ce66347c9b6a5a2f01f47",
+  "fixture_sha256": "c913017e41c11eaf99a04cc1db3926f1e6b96da25bc991747ad738a116d4d5fa",
+  "feature": "sdk_call",
+  "line": 111,
+  "title": "A call with no trace context starts a new trace",
+  "steps": [
+    {
+      "text": "the widgets server has the widget \"w1\" named \"Anvil\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "id": "w1",
+            "name": "Anvil",
+            "op": "widget"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller gets the widget \"w1\" through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "call",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "widgets",
+          "method": "get_widget",
+          "args": {
+            "id": "w1"
+          }
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "fields": {
+            "id": "w1",
+            "kind": "",
+            "name": "Anvil"
+          },
+          "kind": "value",
+          "message": "contract.v1.Widget"
+        }
+      }
+    },
+    {
+      "text": "the response is the widget \"w1\" named \"Anvil\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.value",
+          "of": "o2",
+          "fields": {
+            "id": "w1",
+            "name": "Anvil"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the server saw 1 request(s)",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": 1,
+            "op": "count"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "every request the server saw carried a valid traceparent",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "op": "traceparent_valid"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

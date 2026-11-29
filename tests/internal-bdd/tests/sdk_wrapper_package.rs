@@ -12,9 +12,12 @@ use std::process::{Command, Output};
 
 use cucumber::{World, given, then, when};
 
+#[path = "common/generator.rs"]
+mod generator;
 #[path = "common/scratch.rs"]
 mod scratch;
 
+use generator::generator_command;
 use scratch::Scratch;
 
 #[derive(Default, World)]
@@ -245,9 +248,8 @@ impl WrapperWorld {
             .open_file("acme/v1/acme.proto")
             .expect("a valid proto");
         fs::write(&descriptor, compiler.encode_file_descriptor_set()).expect("a descriptor set");
-        let mut command = Command::new(env!("CARGO"));
+        let mut command = generator_command();
         command
-            .args(["run", "--locked", "-q", "-p", "api-bones-sdk-gen", "--"])
             .args(["wrapper", "typescript", "--crate"])
             .arg(root.join("crates").join(name))
             .arg("--spec")
@@ -477,8 +479,7 @@ fn when_package_printed(world: &mut WrapperWorld, language: String) {
     spec.push_str("---\n");
     let path = world.root().join("SPEC.md");
     fs::write(&path, spec).expect("a SPEC");
-    let output = Command::new(env!("CARGO"))
-        .args(["run", "--locked", "-q", "-p", "api-bones-sdk-gen", "--"])
+    let output = generator_command()
         .args(["wrapper", "package", "--spec"])
         .arg(&path)
         .args(["--language", &language])

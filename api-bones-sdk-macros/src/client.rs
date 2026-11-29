@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: MIT
 //! `#[client]`: the impl whose `#[export]` methods are the Layer 2 surface.
 
-use api_bones_sdk_model::{Client, Model, Return};
+use api_bones_sdk_model::{Client, Model, Return, Shape};
 use proc_macro2::{TokenStream, TokenTree};
 use quote::{ToTokens, quote};
 use syn::{ImplItem, Item, parse_quote};
 
 use crate::common::{finish, head, without};
+use crate::proxy;
 use crate::wasm::{Home, Member};
 use crate::{service, uniffi, wasm};
+
+/// The most parameters an export may have, receiver included: the count above
+/// which clippy asks for fewer.
+const MOST_ARGUMENTS: usize = 7;
 
 /// The impl or module, kept as written but for the `#[export]` attributes, the
 /// compile-time check that every error is an `Into<api_bones_sdk::Error>`, and
@@ -31,7 +36,9 @@ pub(crate) fn expand_for(
         Item::Impl(item) => {
             for member in &mut item.items {
                 match member {
-                    ImplItem::Fn(function) => function.attrs = kept(&function.attrs),
+                    ImplItem::Fn(function) => {
+                        function.attrs = without(&function.attrs, "export");
+                    }
                     ImplItem::Const(constant) => {
                         constant.attrs = without(&constant.attrs, "export");
                     }
@@ -42,7 +49,7 @@ pub(crate) fn expand_for(
         Item::Mod(item) => {
             for member in item.content.iter_mut().flat_map(|(_, items)| items) {
                 match member {
-                    Item::Fn(function) => function.attrs = kept(&function.attrs),
+                    Item::Fn(function) => function.attrs = without(&function.attrs, "export"),
                     Item::Const(constant) => constant.attrs = without(&constant.attrs, "export"),
                     _ => {}
                 }
@@ -53,20 +60,6 @@ pub(crate) fn expand_for(
     finish(&quote!(#parsed), generated)
 }
 
-/// The attributes of an exported function as it is kept: no `#[export]`, and
-/// `clippy::too_many_arguments` allowed. The parameters of an export are the
-/// fields of its arguments message, so their number follows the contract.
-fn kept(attrs: &[syn::Attribute]) -> Vec<syn::Attribute> {
-    let marked = api_bones_sdk_model::attrs::find(attrs, "export").is_some();
-    let mut out = without(attrs, "export");
-    if marked {
-        // An export's parameters mirror the fields of its proto args message; the contract sets the count.
-        // golden-lint: justified: parameter count is fixed by the proto args message
-        out.push(parse_quote!(#[allow(clippy::too_many_arguments)]));
-    }
-    out
-}
-
 fn not_a_client(item: &Item) -> TokenStream {
     syn::Error::new_spanned(item, "`#[client]` goes on an impl or an inline module")
         .to_compile_error()
@@ -75,12 +68,14 @@ fn not_a_client(item: &Item) -> TokenStream {
 fn generate(service: &str, args: TokenStream, item: &Item) -> syn::Result<TokenStream> {
     let client = read(args, item)?;
     let members = members(item);
+    argument_counts(&client, &members)?;
     let checks = checks(&client, &members);
     let exports = match item {
         Item::Impl(item) => {
             let home = Home::Impl(&item.self_ty);
             let mut out = wasm::expand(service, &client, &home, &members)?;
             out.extend(uniffi::expand(service, &client, &home, &members)?);
+            out.extend(proxy::expand(service, &client, &item.self_ty, &members)?);
             out
         }
         Item::Mod(item) => {
@@ -94,24 +89,31 @@ fn generate(service: &str, args: TokenStream, item: &Item) -> syn::Result<TokenS
     Ok(quote!(#checks #exports))
 }
 
+/// Refuses an export with more than [`MOST_ARGUMENTS`] parameters, the
+/// receiver counted.
+fn argument_counts(client: &Client, members: &[Member]) -> syn::Result<()> {
+    for (export, member) in client.exports.iter().zip(members) {
+        let receiver = usize::from(export.shape == Shape::Method);
+        let count = member.inputs.len() + receiver;
+        if count > MOST_ARGUMENTS {
+            return Err(syn::Error::new_spanned(
+                &member.ident,
+                format!(
+                    "export `{}` has {count} parameters, receiver included, and the most is {MOST_ARGUMENTS}: take the args message as one parameter",
+                    export.method
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The exported items of the impl or module, in source order.
 fn members(item: &Item) -> Vec<Member> {
     let marked =
         |attrs: &[syn::Attribute]| api_bones_sdk_model::attrs::find(attrs, "export").is_some();
     match item {
-        Item::Impl(item) => item
-            .items
-            .iter()
-            .filter_map(|member| match member {
-                ImplItem::Fn(function) if marked(&function.attrs) => {
-                    Some(Member::of_fn(&function.sig))
-                }
-                ImplItem::Const(constant) if marked(&constant.attrs) => {
-                    Some(Member::of_const(&constant.ident, &constant.ty))
-                }
-                _ => None,
-            })
-            .collect(),
+        Item::Impl(item) => Member::of_impl(item),
         Item::Mod(item) => item
             .content
             .iter()
@@ -262,16 +264,47 @@ mod tests {
     }
 
     #[test]
-    fn a_kept_export_allows_the_argument_count_its_contract_sets() {
-        let text = flat(&sample());
-        assert!(
-            text.contains("#[allow(clippy::too_many_arguments)]pubfnlist("),
-            "{text}"
-        );
-        assert!(
-            !text.contains("#[allow(clippy::too_many_arguments)]pubfnplain"),
-            "{text}"
-        );
+    fn an_export_over_the_argument_limit_is_refused_with_the_item_kept() {
+        for (item, count) in [
+            (
+                "impl C { #[export(sync)] pub fn many(&self, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32) -> u32 { body() } }",
+                8,
+            ),
+            (
+                "mod m { #[export(sync)] pub fn many(a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, h: u32) -> u32 { body() } }",
+                8,
+            ),
+        ] {
+            let text = flat(&run(
+                quote!(surface = "s", proto = generated::contract::sdk::v1),
+                item,
+            ));
+            assert!(text.starts_with("::core::compile_error!"), "{text}");
+            assert!(
+                text.contains(&format!(
+                    "export`many`has{count}parameters,receiverincluded,andthemostis7:taketheargsmessageasoneparameter"
+                )),
+                "{text}"
+            );
+            assert!(text.contains("pubfnmany("), "{text}");
+            assert!(!text.contains("js_name"), "{text}");
+        }
+    }
+
+    #[test]
+    fn an_export_at_the_argument_limit_is_accepted_without_an_attribute() {
+        for item in [
+            "impl C { #[export(sync)] pub fn most(&self, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32) -> u32 { body() } }",
+            "impl C { #[export(sync)] pub fn most(a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32) -> u32 { body() } }",
+        ] {
+            let text = flat(&run(
+                quote!(surface = "s", proto = generated::contract::sdk::v1),
+                item,
+            ));
+            assert!(!text.contains("compile_error"), "{text}");
+            assert!(text.contains("js_name=\"svc__C__most\""), "{text}");
+            assert!(text.contains("implC{pubfnmost("), "{text}");
+        }
     }
 
     #[test]
@@ -330,10 +363,7 @@ mod tests {
             "impl C { #[export] fn a(&self) {} }",
         ));
         assert!(text.contains("anasyncexportis`async`"), "{text}");
-        assert!(
-            text.contains("implC{#[allow(clippy::too_many_arguments)]fna(&self){}}"),
-            "{text}"
-        );
+        assert!(text.contains("implC{fna(&self){}}"), "{text}");
         let text = flat(&run(
             quote!(surface = "s"),
             "impl C { #[export] async fn a(&self, n: u8) -> Result<(), Error> { body() } }",

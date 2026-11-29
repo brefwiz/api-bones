@@ -22,8 +22,9 @@ pub use buffa::MessageName;
 pub use serde_json;
 
 pub use crate::boundary::{
-    credential_read, decode_call_error, encode_batch_chunk, encode_build_info, encode_call_error,
-    encode_format_refused, encode_format_text, encode_page, span_end, span_start, span_started,
+    credential_read, decode_batch_chunk, decode_call_error, decode_page, encode_batch_chunk,
+    encode_build_info, encode_call_error, encode_format_refused, encode_format_text, encode_page,
+    span_end, span_start, span_started,
 };
 
 /// Decodes the message a host sent, refusing any field the message does not
@@ -126,6 +127,14 @@ pub trait Wrapped {
 
     /// The scalar in its wrapper.
     fn wrap(&self) -> Self::Wrapper;
+
+    /// The scalar a wrapper carries; the inverse of [`Wrapped::wrap`].
+    ///
+    /// # Errors
+    /// `invalid_argument` when the wrapper holds a time the scalar cannot.
+    fn unwrap(wrapper: Self::Wrapper) -> Result<Self, Error>
+    where
+        Self: Sized;
 }
 
 macro_rules! wrapped {
@@ -135,6 +144,10 @@ macro_rules! wrapped {
 
             fn wrap(&self) -> $wrapper {
                 $wrapper { value: self.clone(), ..$wrapper::default() }
+            }
+
+            fn unwrap(wrapper: $wrapper) -> Result<Self, Error> {
+                Ok(wrapper.value)
             }
         }
     )*};
@@ -157,6 +170,12 @@ impl Wrapped for SystemTime {
     fn wrap(&self) -> Timestamp {
         Timestamp::from(*self)
     }
+
+    fn unwrap(wrapper: Timestamp) -> Result<Self, Error> {
+        SystemTime::try_from(wrapper).map_err(|error| {
+            Error::invalid_argument(format!("the timestamp is invalid: {error:?}"))
+        })
+    }
 }
 
 impl Wrapped for Duration {
@@ -164,6 +183,11 @@ impl Wrapped for Duration {
 
     fn wrap(&self) -> ProtoDuration {
         ProtoDuration::from(*self)
+    }
+
+    fn unwrap(wrapper: ProtoDuration) -> Result<Self, Error> {
+        Duration::try_from(wrapper)
+            .map_err(|error| Error::invalid_argument(format!("the duration is invalid: {error:?}")))
     }
 }
 
@@ -193,6 +217,29 @@ pub fn opened_at_once<T: MaybeSend + 'static>(
 /// does not call it after `HANDLE_BUSY`: the pending read owns the walk.
 pub fn leave<Item: MaybeSend + MaybeSync + 'static>(list: &ListCall<Item>) {
     list.leave();
+}
+
+/// The scalar a wrapper message's bytes carry; the inverse of [`encode_wrapped`].
+///
+/// # Errors
+/// `invalid_argument` when `bytes` is not the encoding of the scalar's wrapper
+/// or carries a field it does not declare.
+pub fn decode_wrapped<T: Wrapped>(bytes: &[u8]) -> Result<T, Error> {
+    T::unwrap(decode_strict::<T::Wrapper>(bytes)?)
+}
+
+/// A result that carries nothing: the empty message.
+///
+/// # Errors
+/// `invalid_argument` when `bytes` is not empty.
+pub fn decode_empty(bytes: &[u8]) -> Result<(), Error> {
+    if bytes.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::invalid_argument(
+            "this result carries nothing, expected an empty message",
+        ))
+    }
 }
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
@@ -536,6 +583,54 @@ mod tests {
         let span = ProtoDuration::decode_from_slice(&encode_wrapped(&Duration::from_millis(1500)))
             .expect("a duration");
         assert_eq!((span.seconds, span.nanos), (1, 500_000_000));
+    }
+
+    #[test]
+    fn every_wrapped_scalar_decodes_back_to_itself() {
+        assert_eq!(decode_wrapped::<u32>(&encode_wrapped(&5_u32)), Ok(5));
+        assert_eq!(decode_wrapped::<bool>(&encode_wrapped(&true)), Ok(true));
+        assert_eq!(decode_wrapped::<i32>(&encode_wrapped(&-7_i32)), Ok(-7));
+        assert_eq!(decode_wrapped::<i64>(&encode_wrapped(&7_i64)), Ok(7));
+        assert_eq!(decode_wrapped::<u64>(&encode_wrapped(&7_u64)), Ok(7));
+        assert_eq!(decode_wrapped::<f64>(&encode_wrapped(&1.5_f64)), Ok(1.5));
+        assert_eq!(
+            decode_wrapped::<String>(&encode_wrapped(&"ab".to_owned())),
+            Ok("ab".to_owned())
+        );
+        assert_eq!(
+            decode_wrapped::<Vec<u8>>(&encode_wrapped(&vec![1_u8, 2])),
+            Ok(vec![1, 2])
+        );
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(3);
+        assert_eq!(decode_wrapped::<SystemTime>(&encode_wrapped(&at)), Ok(at));
+        let span = Duration::from_millis(1500);
+        assert_eq!(decode_wrapped::<Duration>(&encode_wrapped(&span)), Ok(span));
+    }
+
+    #[test]
+    fn a_wrapper_that_does_not_decode_or_holds_an_unusable_time_is_refused() {
+        assert!(decode_wrapped::<u32>(&[0x10, 0x01]).is_err());
+        let bad_stamp = Timestamp {
+            seconds: 1,
+            nanos: -1,
+            ..Timestamp::default()
+        };
+        let error = decode_wrapped::<SystemTime>(&bad_stamp.encode_to_vec()).expect_err("nanos");
+        assert!(error.message.contains("timestamp is invalid"), "{error}");
+        let bad_span = ProtoDuration {
+            seconds: 1,
+            nanos: -1,
+            ..ProtoDuration::default()
+        };
+        let error = decode_wrapped::<Duration>(&bad_span.encode_to_vec()).expect_err("negative");
+        assert!(error.message.contains("duration is invalid"), "{error}");
+    }
+
+    #[test]
+    fn an_empty_result_is_the_empty_message_only() {
+        assert!(decode_empty(&[]).is_ok());
+        let error = decode_empty(&[0x08, 0x01]).expect_err("not empty");
+        assert!(error.message.contains("carries nothing"), "{error}");
     }
 
     #[test]

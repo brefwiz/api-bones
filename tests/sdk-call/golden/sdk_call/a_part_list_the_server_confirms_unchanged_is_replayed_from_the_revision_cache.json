@@ -1,0 +1,268 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "94e27aa3acd3a27e533ade39b0b390f82ed3aaa6b60ce66347c9b6a5a2f01f47",
+  "fixture_sha256": "c913017e41c11eaf99a04cc1db3926f1e6b96da25bc991747ad738a116d4d5fa",
+  "feature": "sdk_call",
+  "line": 71,
+  "title": "A part list the server confirms unchanged is replayed from the revision cache",
+  "steps": [
+    {
+      "text": "the widgets server has the widget \"w1\" named \"Anvil\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "id": "w1",
+            "name": "Anvil",
+            "op": "widget"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the widget \"w1\" has the parts \"bolt,nut|washer\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "op": "parts",
+            "pages": [
+              [
+                "bolt",
+                "nut"
+              ],
+              [
+                "washer"
+              ]
+            ],
+            "widget": "w1"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the revision cache holds the parts of the widget \"w1\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "list.open",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "widgets",
+          "method": "list_widget_parts",
+          "args": {
+            "widget_id": "w1"
+          }
+        },
+        {
+          "op": "list.span",
+          "id": "o3",
+          "of": "o2"
+        },
+        {
+          "op": "walk",
+          "id": "o4",
+          "of": "o2",
+          "by": "pages",
+          "scoped": "none"
+        },
+        {
+          "op": "expect.no_error",
+          "of": "o4"
+        },
+        {
+          "op": "fixture",
+          "json": {
+            "op": "forget"
+          }
+        },
+        {
+          "op": "host.forget"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "opened"
+        },
+        "o3": {
+          "kind": "span",
+          "traceparent": "@tp1"
+        },
+        "o4": {
+          "items": [
+            "bolt",
+            "nut",
+            "washer"
+          ],
+          "kind": "walk",
+          "over": true,
+          "pages": [
+            {
+              "from_cache": false,
+              "has_next": true,
+              "items": [
+                "bolt",
+                "nut"
+              ],
+              "revision": true
+            },
+            {
+              "from_cache": false,
+              "has_next": false,
+              "items": [
+                "washer"
+              ],
+              "revision": true
+            }
+          ],
+          "refusal": null
+        }
+      }
+    },
+    {
+      "text": "the caller lists the parts of the widget \"w1\" through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o5",
+          "base": "server"
+        },
+        {
+          "op": "list.open",
+          "id": "o6",
+          "sdk": "o5",
+          "client": "widgets",
+          "method": "list_widget_parts",
+          "args": {
+            "widget_id": "w1"
+          }
+        },
+        {
+          "op": "list.span",
+          "id": "o7",
+          "of": "o6"
+        },
+        {
+          "op": "walk",
+          "id": "o8",
+          "of": "o6",
+          "by": "pages",
+          "scoped": "none"
+        }
+      ],
+      "outcome": {
+        "o5": {
+          "kind": "opened"
+        },
+        "o6": {
+          "kind": "opened"
+        },
+        "o7": {
+          "kind": "span",
+          "traceparent": "@tp2"
+        },
+        "o8": {
+          "items": [
+            "bolt",
+            "nut",
+            "washer"
+          ],
+          "kind": "walk",
+          "over": true,
+          "pages": [
+            {
+              "from_cache": true,
+              "has_next": true,
+              "items": [
+                "bolt",
+                "nut"
+              ],
+              "revision": true
+            },
+            {
+              "from_cache": true,
+              "has_next": false,
+              "items": [
+                "washer"
+              ],
+              "revision": true
+            }
+          ],
+          "refusal": null
+        }
+      }
+    },
+    {
+      "text": "the caller received the part pages \"bolt,nut|washer\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.pages",
+          "of": "o6",
+          "eq": [
+            [
+              "bolt",
+              "nut"
+            ],
+            [
+              "washer"
+            ]
+          ]
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "every page the caller received came from the revision cache",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.from_cache",
+          "of": "o6",
+          "is": "all"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the server saw 1 request(s)",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": 1,
+            "op": "count"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

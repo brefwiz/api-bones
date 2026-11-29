@@ -1,0 +1,310 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "94e27aa3acd3a27e533ade39b0b390f82ed3aaa6b60ce66347c9b6a5a2f01f47",
+  "fixture_sha256": "c913017e41c11eaf99a04cc1db3926f1e6b96da25bc991747ad738a116d4d5fa",
+  "feature": "sdk_call",
+  "line": 640,
+  "title": "A changed identity while a cached list is replayed refuses the next page and drops the revision cache",
+  "steps": [
+    {
+      "text": "the numbers server has the pages \"1,2|3,4|5\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "op": "pages",
+            "pages": [
+              [
+                1,
+                2
+              ],
+              [
+                3,
+                4
+              ],
+              [
+                5
+              ]
+            ]
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the revision cache holds the numbers list",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "list.open",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "numbers",
+          "method": "list",
+          "args": {}
+        },
+        {
+          "op": "list.span",
+          "id": "o3",
+          "of": "o2"
+        },
+        {
+          "op": "walk",
+          "id": "o4",
+          "of": "o2",
+          "by": "pages",
+          "scoped": "none"
+        },
+        {
+          "op": "expect.no_error",
+          "of": "o4"
+        },
+        {
+          "op": "fixture",
+          "json": {
+            "op": "forget"
+          }
+        },
+        {
+          "op": "host.forget"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "opened"
+        },
+        "o3": {
+          "kind": "span",
+          "traceparent": "@tp1"
+        },
+        "o4": {
+          "items": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "kind": "walk",
+          "over": true,
+          "pages": [
+            {
+              "from_cache": false,
+              "has_next": true,
+              "items": [
+                1,
+                2
+              ],
+              "revision": true
+            },
+            {
+              "from_cache": false,
+              "has_next": true,
+              "items": [
+                3,
+                4
+              ],
+              "revision": true
+            },
+            {
+              "from_cache": false,
+              "has_next": false,
+              "items": [
+                5
+              ],
+              "revision": true
+            }
+          ],
+          "refusal": null
+        }
+      }
+    },
+    {
+      "text": "the caller has opened a list of the numbers through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o5",
+          "base": "server"
+        },
+        {
+          "op": "list.open",
+          "id": "o6",
+          "sdk": "o5",
+          "client": "numbers",
+          "method": "list",
+          "args": {}
+        },
+        {
+          "op": "list.span",
+          "id": "o7",
+          "of": "o6"
+        }
+      ],
+      "outcome": {
+        "o5": {
+          "kind": "opened"
+        },
+        "o6": {
+          "kind": "opened"
+        },
+        "o7": {
+          "kind": "span",
+          "traceparent": "@tp2"
+        }
+      }
+    },
+    {
+      "text": "the caller has read the first page of the list",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "list.next",
+          "id": "o8",
+          "of": "o6"
+        }
+      ],
+      "outcome": {
+        "o8": {
+          "kind": "page",
+          "page": {
+            "from_cache": true,
+            "has_next": true,
+            "items": [
+              1,
+              2
+            ],
+            "revision": true
+          }
+        }
+      }
+    },
+    {
+      "text": "the caller switches to \"bob\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "bob",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller reads the next page of the list",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "list.next",
+          "id": "o9",
+          "of": "o6"
+        }
+      ],
+      "outcome": {
+        "o9": {
+          "kind": "refused",
+          "refusal": {
+            "class": "call",
+            "code": "IDENTITY_CHANGED",
+            "connect": "unauthenticated",
+            "formatted": {
+              "en": {
+                "hint": "Your session has expired. Please sign in again.",
+                "text": "Sign in required"
+              },
+              "fr": {
+                "hint": "Votre session a expiré. Veuillez vous reconnecter.",
+                "text": "Connexion requise"
+              }
+            },
+            "message": "the caller identity changed during the call",
+            "platform": "UNAUTHORIZED",
+            "retryable": false
+          }
+        }
+      }
+    },
+    {
+      "text": "the call is refused with the code \"IDENTITY_CHANGED\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.error",
+          "of": "o9",
+          "code": "IDENTITY_CHANGED"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller received the pages \"1,2\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.pages",
+          "of": "o6",
+          "eq": [
+            [
+              1,
+              2
+            ]
+          ]
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the host was told 0 time(s) that a server refused the caller as unauthenticated",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "expect.host",
+          "told": 0
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller's revision cache is empty",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.cache",
+          "client": "numbers",
+          "method": "list",
+          "args": {},
+          "holds": false,
+          "who": {
+            "subject": "ada",
+            "org": "acme"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

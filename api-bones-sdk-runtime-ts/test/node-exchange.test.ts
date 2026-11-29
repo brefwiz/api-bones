@@ -31,6 +31,8 @@ async function listen(either: http2.Http2Server | http2.Http2SecureServer, where
   let closed = 0;
   server.on("session", (session) => {
     sessions.push(session);
+    // Only the client's handles may keep the process alive in these tests.
+    session.unref();
     session.on("close", () => {
       closed += 1;
     });
@@ -94,6 +96,17 @@ function resetCode(): { watch(stream: http2.ServerHttp2Stream): void; code: Prom
 async function settled(condition: () => boolean): Promise<void> {
   for (let i = 0; i < 400 && !condition(); i += 1) await new Promise((resolve) => globalThis.setImmediate(resolve));
   expect(condition()).toBe(true);
+}
+
+/** Waits up to `ms` for `condition`, polling on a real timer. */
+async function within(ms: number, condition: () => boolean): Promise<void> {
+  for (let waited = 0; waited < ms && !condition(); waited += 20) await new Promise((resolve) => globalThis.setTimeout(resolve, 20));
+  expect(condition()).toBe(true);
+}
+
+/** True while a TCP socket is ref'd; the h2c servers unref theirs, so only client sockets count. */
+function clientSocketActive(): boolean {
+  return process.getActiveResourcesInfo().includes("TCPSocketWrap");
 }
 
 let host: NodeExchange;
@@ -386,6 +399,41 @@ describe("the exchange over h2c", () => {
     try {
       const response = await host.exchange(request(peer.port));
       await expect(read(response.body)).rejects.toThrow(/closed before it ended/);
+    } finally {
+      await peer.stop();
+    }
+  });
+
+  it("lets go of the process once no call uses the session, and reuses it for the next call", async () => {
+    const peer = await h2c((stream) => {
+      stream.respond({ ":status": 200 });
+      stream.end("ok");
+    });
+    try {
+      await read((await host.exchange(request(peer.port, { generation: 1 }))).body);
+      await within(5000, () => !clientSocketActive());
+      expect(await read((await host.exchange(request(peer.port, { generation: 1 }))).body)).toBe("ok");
+      expect(peer.sessions.length).toBe(1);
+    } finally {
+      await peer.stop();
+    }
+  });
+
+  it("lets go of the process while a body nobody reads waits, and keeps serving it once read", async () => {
+    const reset = resetCode();
+    const peer = await h2c((stream) => {
+      reset.watch(stream);
+      stream.respond({ ":status": 200 });
+      for (let i = 0; i < 8; i += 1) stream.write(Buffer.alloc(16_384, 97));
+    });
+    try {
+      const response = await host.exchange(request(peer.port));
+      // Unread, the response holds nothing: the client socket no longer keeps the process alive.
+      await within(5000, () => !clientSocketActive());
+      const reader = response.body.getReader();
+      expect((await reader.read()).value?.byteLength).toBeGreaterThan(0);
+      await reader.cancel();
+      expect(await reset.code).toBe(NGHTTP2_CANCEL);
     } finally {
       await peer.stop();
     }

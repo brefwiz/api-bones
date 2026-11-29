@@ -4,9 +4,7 @@
  *
  * Every peer here is a real `node:http2` server on loopback and every call
  * goes through the generated wrapper of the test service, which runs the wasm
- * core and its Node host exchange. The calls that need a trust anchor the
- * process cannot take at run time run in a child process started with
- * `NODE_EXTRA_CA_CERTS`, the way an operator sets it.
+ * core and its Node host exchange.
  */
 
 import assert from "node:assert/strict";
@@ -46,6 +44,8 @@ const scenario = {
   requests: 0,
   /** Gives `crypto` back to a host that lost its randomness mid-call. */
   restoreRandom: undefined as (() => void) | undefined,
+  /** What kept the process alive before the SDK made its call. */
+  baseline: undefined as string[] | undefined,
 };
 
 After({ tags: "@node-transport" }, async function (this: SdkCallWorld) {
@@ -62,6 +62,7 @@ After({ tags: "@node-transport" }, async function (this: SdkCallWorld) {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
   scenario.requests = 0;
+  scenario.baseline = undefined;
   for (const session of scenario.sessions.splice(0)) session.destroy();
   for (const server of scenario.servers.splice(0)) {
     await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -93,8 +94,9 @@ async function listen(server: http2.Http2Server | http2.Http2SecureServer): Prom
 }
 
 /** A plaintext HTTP/2 peer that hands every stream to `onStream`; resolves to its port. */
-async function h2cPeer(onStream: (stream: http2.ServerHttp2Stream) => void): Promise<number> {
+async function h2cPeer(onStream: (stream: http2.ServerHttp2Stream) => void, configure?: (server: http2.Http2Server) => void): Promise<number> {
   const server = http2.createServer();
+  configure?.(server);
   server.on("stream", (stream) => {
     stream.on("error", () => undefined);
     onStream(stream);
@@ -254,4 +256,68 @@ Then("the abandoned read gives no page", async function (this: SdkCallWorld) {
   const outcome = await this.pending;
   assert.ok(!outcome.ok || outcome.value.done === true, "the abandoned read gave a page");
   assert.equal((await this.walk.next()).done, true);
+});
+
+// --- the SDK never holds its host process ---
+
+/** The kinds of resource that keep a process from exiting while the SDK owns them. */
+const HELD = new Set(["Http2Session", "TCPSocketWrap", "TLSWrap", "Timeout", "TCPConnectWrap"]);
+
+/**
+ * The scenario's peer lives in this process, so its own sockets are left out of
+ * the loop's reference count: only a resource the SDK holds is left to count.
+ */
+function unrefPeer(server: http2.Http2Server): void {
+  server.unref();
+  server.on("connection", (socket) => socket.unref());
+}
+
+/** Opens the SDK at the peer and notes what already keeps the process alive. */
+async function openAtPeer(world: SdkCallWorld, port: number): Promise<void> {
+  world.opened = await apiBonesSdk(world.session(), { baseUrl: `http://127.0.0.1:${port}`, defaultPageSize: world.defaultPageSize });
+  scenario.baseline = process.getActiveResourcesInfo();
+}
+
+Given("a public peer that answers every call with a body it never ends", async function (this: SdkCallWorld) {
+  const port = await h2cPeer((stream) => {
+    scenario.requests += 1;
+    const seen = { code: undefined as number | undefined, closed: false };
+    scenario.streams.push(seen);
+    stream.once("close", () => {
+      seen.code = stream.rstCode;
+      seen.closed = true;
+    });
+    stream.respond({ ":status": 200, "content-type": "application/json" });
+    for (let i = 0; i < 8; i += 1) stream.write(Buffer.alloc(16_384, 97));
+  }, unrefPeer);
+  await openAtPeer(this, port);
+});
+
+Given("a public peer that answers every call with 404", async function (this: SdkCallWorld) {
+  const port = await h2cPeer((stream) => {
+    scenario.requests += 1;
+    stream.respond({ ":status": 404 });
+    stream.end();
+  }, unrefPeer);
+  await openAtPeer(this, port);
+});
+
+Then("the SDK holds no handle that keeps the host process alive", async function () {
+  assert.ok(scenario.baseline, "a Given took the baseline");
+  const left = (): string[] => {
+    const rest = [...scenario.baseline!];
+    const added: string[] = [];
+    for (const kind of process.getActiveResourcesInfo()) {
+      const at = rest.indexOf(kind);
+      if (at >= 0) rest.splice(at, 1);
+      else if (HELD.has(kind)) added.push(kind);
+    }
+    return added;
+  };
+  let added = left();
+  for (let waited = 0; waited < 300 && added.length > 0; waited += 1) {
+    await delay(10);
+    added = left();
+  }
+  assert.deepEqual(added, [], `the SDK still holds ${added.join(", ")}`);
 });

@@ -12,12 +12,14 @@ use std::fs;
 use std::path::Path;
 
 mod common;
+#[path = "common/generated.rs"]
+mod generated;
 #[path = "common/native_wrapper.rs"]
 mod native_wrapper;
 #[path = "common/options.rs"]
 mod options;
 
-use common::read;
+use generated::read;
 use native_wrapper::{Language, descriptor_edited, descriptor_with_option, scratch};
 
 const PACKAGE_SWIFT: &str = include_str!("fixtures/wrapper-swift/golden/Package.swift");
@@ -169,7 +171,7 @@ fn no_wrapper_api_takes_roots_pins_or_a_verifier() {
             );
         }
     }
-    assert_eq!(CLIENT.matches("baseUrl: String").count(), 4);
+    assert_eq!(CLIENT.matches("baseUrl: String?").count(), 4);
 }
 
 #[test]

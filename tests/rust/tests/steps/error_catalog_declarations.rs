@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use api_bones_i18n::{ArgDeclaration, ArgKind, check_catalog};
+use api_bones_i18n::{ArgDeclaration, ArgKind, PLATFORM_LOCALES, check_catalog, platform_catalogs};
 use api_bones_protos::error_args::{ErrorArgKind, declared_error_args};
 use cucumber::{given, then, when};
 
@@ -111,6 +111,48 @@ fn when_checked(world: &mut ErrorCatalogWorld) {
     let codes = declared_by_the_descriptor(world);
     let catalog = serde_json::to_string(&world.strings).expect("a catalog is JSON");
     world.outcome = Some(check_catalog(&world.emitter, &catalog, &codes));
+}
+
+/// The codes a shipped platform catalog names, each declaring no arguments.
+fn platform_catalog_codes(json: &str) -> BTreeMap<String, Vec<ArgDeclaration>> {
+    let entries: BTreeMap<String, serde_json::Value> =
+        serde_json::from_str(json).expect("a platform catalog is a JSON object");
+    entries
+        .keys()
+        .filter_map(|key| key.strip_prefix("bones.errors.")?.rsplit_once('.'))
+        .map(|(code, _)| (code.to_owned(), Vec::new()))
+        .collect()
+}
+
+fn catalog_of(locale: &str) -> &'static str {
+    platform_catalogs()
+        .iter()
+        .find(|(candidate, _)| *candidate == locale)
+        .map(|(_, json)| *json)
+        .unwrap_or_else(|| panic!("no platform catalog for {locale}"))
+}
+
+#[when("the platform error catalogs are listed")]
+fn when_platform_listed(world: &mut ErrorCatalogWorld) {
+    world.checked_locales = platform_catalogs()
+        .iter()
+        .map(|(locale, _)| (*locale).to_owned())
+        .collect();
+}
+
+#[when(expr = "the error-catalog check runs over the platform catalog of {string}")]
+fn when_checked_platform(world: &mut ErrorCatalogWorld, locale: String) {
+    let json = catalog_of(&locale);
+    world.outcome = Some(check_catalog("bones", json, &platform_catalog_codes(json)));
+}
+
+#[then("the platform catalogs cover every platform locale")]
+fn then_platform_locales_covered(world: &mut ErrorCatalogWorld) {
+    let mut covered = world.checked_locales.clone();
+    covered.sort();
+    let mut expected: Vec<String> = PLATFORM_LOCALES.iter().map(|l| (*l).to_owned()).collect();
+    expected.sort();
+    assert_eq!(covered, expected);
 }
 
 #[then("the error-catalog check passes")]

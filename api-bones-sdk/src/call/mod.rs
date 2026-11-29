@@ -115,6 +115,10 @@ pub struct CallEnv {
     /// revision cache is scoped to it; an env without one caches nothing.
     pub(crate) origin: Option<Arc<str>>,
     pub(crate) unauthenticated: Option<Notify>,
+    /// The env presents no credential: `credentials` is the empty identity.
+    /// Only the test lane's host asks.
+    #[cfg(all(feature = "testkit", not(target_arch = "wasm32")))]
+    pub(crate) anonymous: bool,
     /// The credential refreshes in flight, shared by every call of the env
     /// and its clones.
     pub(crate) flights: RefreshFlights,
@@ -132,6 +136,8 @@ impl CallEnv {
             session: None,
             origin: None,
             unauthenticated: None,
+            #[cfg(all(feature = "testkit", not(target_arch = "wasm32")))]
+            anonymous: false,
             flights: RefreshFlights::default(),
         }
     }
@@ -150,7 +156,7 @@ impl CallEnv {
     ) -> Self {
         let env = match credentials {
             Some(credentials) => Self::new(credentials),
-            None => Self::new(Anonymous),
+            None => Self::anonymous(),
         };
         env.with_tracer(Tracer::new(sink))
             .with_revision_cache(cache)
@@ -160,7 +166,24 @@ impl CallEnv {
     /// An env whose calls present no credential.
     #[must_use]
     pub fn anonymous() -> Self {
-        Self::new(Anonymous)
+        Self {
+            #[cfg(all(feature = "testkit", not(target_arch = "wasm32")))]
+            anonymous: true,
+            ..Self::new(Anonymous)
+        }
+    }
+
+    /// The three pieces a test lane's host needs: the credential source
+    /// (`None` for an anonymous env), the tracer's sink and the
+    /// unauthenticated notifier.
+    #[cfg(all(feature = "testkit", not(target_arch = "wasm32")))]
+    #[must_use]
+    pub fn host_parts(&self) -> crate::lane::HostParts {
+        crate::lane::HostParts {
+            credentials: (!self.anonymous).then(|| Arc::clone(&self.credentials)),
+            sink: self.tracer.sink(),
+            unauthenticated: self.unauthenticated.clone(),
+        }
     }
 
     /// Reports the env's spans to `tracer`.

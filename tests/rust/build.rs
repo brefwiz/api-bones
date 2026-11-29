@@ -19,11 +19,16 @@ const EVENTS: &str = "contract/v1/events.proto";
 
 fn main() {
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR is set by cargo"));
-    let own = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("proto");
-    let bones = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../api-bones-protos/proto");
+    // Read at run time: a cached build script binary keeps the path of the
+    // checkout that compiled it, and `env!` would bake that path in.
+    let manifest = PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by cargo"),
+    );
+    let own = manifest.join("proto");
+    let bones = manifest.join("../../api-bones-protos/proto");
 
-    let shared = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../shared/proto");
-    let l2 = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../l2/proto");
+    let shared = manifest.join("../shared/proto");
+    let l2 = manifest.join("../l2/proto");
     let mut compiler =
         protox::Compiler::new([&own, &bones, &shared, &l2]).expect("proto include paths");
     compiler.include_imports(true);
@@ -73,8 +78,7 @@ fn main() {
         }
     }
     methods.sort_by(|a, b| a["rpc"].as_str().cmp(&b["rpc"].as_str()));
-    let policy_path =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../typescript/connect-method-policy.json");
+    let policy_path = manifest.join("../typescript/connect-method-policy.json");
     let mut policy_bytes =
         serde_json::to_vec_pretty(&serde_json::json!({ "schemaVersion": 3, "methods": methods }))
             .expect("serialize policy");

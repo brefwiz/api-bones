@@ -25,6 +25,9 @@ crate-type = ["lib", "cdylib", "staticlib"]
 # The binding generator executable, off by default: it pulls the generator's
 # command line and metadata readers.
 bindgen-cli = ["uniffi/cli"]
+# The test lane's view of the process-wide revision cache (`__testkit`). Never
+# part of a release build.
+testkit = []
 
 [[bin]]
 name = "uniffi-bindgen"

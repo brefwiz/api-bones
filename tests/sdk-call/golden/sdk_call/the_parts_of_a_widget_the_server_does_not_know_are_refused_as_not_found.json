@@ -1,0 +1,169 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "94e27aa3acd3a27e533ade39b0b390f82ed3aaa6b60ce66347c9b6a5a2f01f47",
+  "fixture_sha256": "c913017e41c11eaf99a04cc1db3926f1e6b96da25bc991747ad738a116d4d5fa",
+  "feature": "sdk_call",
+  "line": 101,
+  "title": "The parts of a widget the server does not know are refused as not found",
+  "steps": [
+    {
+      "text": "the widgets server has the widget \"w1\" named \"Anvil\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "id": "w1",
+            "name": "Anvil",
+            "op": "widget"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the widget \"w1\" has the parts \"bolt,nut|washer\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "op": "parts",
+            "pages": [
+              [
+                "bolt",
+                "nut"
+              ],
+              [
+                "washer"
+              ]
+            ],
+            "widget": "w1"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller lists the parts of the widget \"w9\" through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "list.open",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "widgets",
+          "method": "list_widget_parts",
+          "args": {
+            "widget_id": "w9"
+          }
+        },
+        {
+          "op": "list.span",
+          "id": "o3",
+          "of": "o2"
+        },
+        {
+          "op": "walk",
+          "id": "o4",
+          "of": "o2",
+          "by": "pages",
+          "scoped": "none"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "opened"
+        },
+        "o3": {
+          "kind": "span",
+          "traceparent": "@tp1"
+        },
+        "o4": {
+          "items": [],
+          "kind": "walk",
+          "over": false,
+          "pages": [],
+          "refusal": {
+            "class": "page",
+            "code": "RESOURCE_NOT_FOUND",
+            "connect": "not_found",
+            "delivered_items": 0,
+            "delivered_pages": 0,
+            "formatted": {
+              "en": {
+                "text": "Not found"
+              },
+              "fr": {
+                "text": "Introuvable"
+              }
+            },
+            "message": "no such widget",
+            "page_kind": "rpc",
+            "platform": "RESOURCE_NOT_FOUND",
+            "retryable": false
+          }
+        }
+      }
+    },
+    {
+      "text": "the call is refused with the platform code \"RESOURCE_NOT_FOUND\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.error",
+          "of": "o4",
+          "platform": "RESOURCE_NOT_FOUND"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller received the part pages \"\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.pages",
+          "of": "o2",
+          "eq": []
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the server saw 1 request(s)",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": 1,
+            "op": "count"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

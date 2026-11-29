@@ -285,6 +285,10 @@ async fn a_credential_source_that_cannot_answer_fails_the_call_closed() {
         .expect_err("closed");
     assert_eq!(sent.load(Ordering::SeqCst), 0);
     assert_eq!(refusal.platform, "SERVICE_UNAVAILABLE");
+    assert_eq!(
+        refusal.message, "the host's credential source could not answer",
+        "none of the source's text is in the refusal"
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -1555,7 +1559,7 @@ async fn a_refresh_that_answers_the_refused_credential_returns_the_servers_error
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_refusal_before_any_send_carried_a_credential_is_returned_without_a_refresh() {
+async fn a_read_the_source_rejects_before_a_send_fails_closed_without_a_refresh() {
     let reads = Arc::new(AtomicUsize::new(0));
     let count = Arc::clone(&reads);
     let asked = Arc::new(AtomicUsize::new(0));
@@ -1578,7 +1582,12 @@ async fn a_refusal_before_any_send_carried_a_credential_is_returned_without_a_re
             std::future::ready(Ok(7_u32))
         })
         .await;
-    assert_eq!(outcome.expect_err("refused").platform, "UNAUTHORIZED");
+    let refusal = outcome.expect_err("closed");
+    assert_eq!(refusal.platform, "SERVICE_UNAVAILABLE");
+    assert_eq!(
+        refusal.message, "the host's credential source could not answer",
+        "none of the source's text is in the refusal"
+    );
     assert_eq!(sent.load(Ordering::SeqCst), 0, "nothing is sent");
     assert_eq!(asked.load(Ordering::SeqCst), 0, "nothing is refreshed");
 }

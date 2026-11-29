@@ -15,6 +15,11 @@ Feature: A Layer 2 crate generates the Swift package that fronts its uniffi buil
   declares a field that carries a root, a certificate, a pin, a verifier, a
   TLS setting or a trust decision.
 
+  After any read of the walk by pages, whether the list ran out or the read
+  failed, the wrapper does not cancel the list: the core already ended it, or a
+  pending read still owns it. Leaving the walk early, or a page that does not
+  decode, leaves the list through the core.
+
   @state:happy
   Scenario: The package of the test service is generated with its client
     Given the test service's Layer 2 crate, its SPEC and its swift bindgen output
@@ -24,7 +29,7 @@ Feature: A Layer 2 crate generates the Swift package that fronts its uniffi buil
     And the package writes the file "Sources/ApiBonesTestService/ApiBonesClient.swift"
     And the package writes the file "Sources/ApiBonesTestService/Errors.swift"
     And the package writes the file "Sources/ApiBonesTestServiceFFI/api_bones_sdk_ffi.swift"
-    And the client entry takes only "baseUrl: String, host: FfiHost, options: ApiBonesSdkOptions = ApiBonesSdkOptions()"
+    And the client entry takes only "baseUrl: String?, host: FfiHost, options: ApiBonesSdkOptions = ApiBonesSdkOptions()"
     And no written source names a root, pin or verifier
 
   @state:happy
@@ -33,6 +38,26 @@ Feature: A Layer 2 crate generates the Swift package that fronts its uniffi buil
     When the Swift wrapper is generated
     Then the generation succeeded
     And the client source declares "public static func echoFields(name: String, quantity: UInt32, active: Bool, ratio: Double, offset: Int64, note: String, limit: Int32, serial: UInt64) throws -> Contract_Sdk_V1_EightFields"
+
+  @state:happy
+  Scenario: The walk by pages leaves a list that ran out or whose read failed to the core
+    Given the test service's Layer 2 crate, its SPEC and its swift bindgen output
+    When the Swift wrapper is generated
+    Then the generation succeeded
+    And the list reader in "Sources/ApiBonesTestService/Pages.swift" holds "} catch let error as ApiBonesError { reading = false throw error }"
+    And the list reader in "Sources/ApiBonesTestService/Pages.swift" holds "guard let bytes else { reading = false return nil }"
+    And the list reader in "Sources/ApiBonesTestService/Pages.swift" leaves the list through the core 1 time(s)
+    And the list reader in "Sources/ApiBonesTestService/Pages.swift" cancels the list 0 time(s)
+
+  @state:error
+  Scenario: A walk by pages left early or meeting a page that does not decode leaves the list through the core
+    Given the test service's Layer 2 crate, its SPEC and its swift bindgen output
+    When the Swift wrapper is generated
+    Then the generation succeeded
+    And the list reader in "Sources/ApiBonesTestService/Pages.swift" holds "deinit { leave() }"
+    And the list reader in "Sources/ApiBonesTestService/Pages.swift" holds "} catch { leave() throw ApiBonesError.mapped(error) }"
+    And the list reader in "Sources/ApiBonesTestService/Pages.swift" leaves the list through the core 1 time(s)
+    And the list reader in "Sources/ApiBonesTestService/Pages.swift" cancels the list 0 time(s)
 
   @state:error
   Scenario: A run without bindings is refused

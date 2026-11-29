@@ -9,9 +9,10 @@ const FETCH: &str = "bones/test/v1/fetch.proto";
 
 fn main() {
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR is set by cargo"));
-    let own = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("proto");
 
-    let mut compiler = protox::Compiler::new([&own]).expect("proto include path");
+    // A build script runs in its package root, so the path is not baked into
+    // a cached binary the way `env!("CARGO_MANIFEST_DIR")` would be.
+    let mut compiler = protox::Compiler::new(["proto"]).expect("proto include path");
     compiler.include_imports(true);
     compiler
         .open_files([FETCH])

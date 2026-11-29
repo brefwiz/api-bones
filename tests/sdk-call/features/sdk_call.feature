@@ -275,7 +275,7 @@ Feature: Every Layer 2 call runs through one helper
     Given the numbers server has the pages "1,2|3,4|5"
     And the SDK caller is "ada" of organization "acme"
     When the caller reads the first page of the numbers list through the SDK
-    And the caller waits 200 ms
+    And the server has been quiet for 200 ms
     Then the first page holds the numbers "1,2"
     And the list ends after its first page
     And the server saw 1 request(s)
@@ -286,7 +286,7 @@ Feature: Every Layer 2 call runs through one helper
     And the SDK caller is "ada" of organization "acme"
     And the caller has opened a list of the numbers without fetching ahead through the SDK
     When the caller reads the next page of the list
-    And the caller waits 200 ms
+    And the server has been quiet for 200 ms
     Then the caller received the pages "1,2"
     And the server saw 1 request(s)
 
@@ -296,7 +296,7 @@ Feature: Every Layer 2 call runs through one helper
     And the SDK caller is "ada" of organization "acme"
     And the caller has opened a list of the numbers without fetching ahead and then asked it to fetch ahead through the SDK
     When the caller reads the next page of the list
-    And the caller waits 200 ms
+    And the server has been quiet for 200 ms
     Then the caller received the pages "1,2"
     And the server saw 2 request(s)
 
@@ -305,10 +305,67 @@ Feature: Every Layer 2 call runs through one helper
     Given the numbers server has the pages "1,2|3,4|5"
     And the SDK caller is "ada" of organization "acme"
     When the caller reads the first page of the numbers list through the SDK having asked to fetch ahead
-    And the caller waits 200 ms
+    And the server has been quiet for 200 ms
     Then the first page holds the numbers "1,2"
     And the list ends after its first page
     And the server saw 1 request(s)
+
+  @state:happy
+  Scenario: The first page of an opened list is read alone and ends its walk
+    Given the numbers server has the pages "1,2|3,4|5"
+    And the SDK caller is "ada" of organization "acme"
+    And the caller has opened a list of the numbers through the SDK
+    When the caller reads the first page of the opened list
+    And the server has been quiet for 200 ms
+    Then the first page holds the numbers "1,2"
+    And the first page says a next page follows
+    And the list ends after its first page
+    And the server saw 1 request(s)
+    And the span of the walk ended once with the status "ok"
+
+  @state:happy
+  Scenario: A fetch-ahead asked before or after the first page of an opened list changes nothing
+    Given the numbers server has the pages "1,2|3,4|5"
+    And the SDK caller is "ada" of organization "acme"
+    And the caller has opened a list of the numbers through the SDK
+    And the caller has asked the opened list to fetch 1 page(s) ahead
+    When the caller reads the first page of the opened list
+    And the caller asks the opened list to fetch 0 page(s) ahead
+    And the caller asks the opened list to fetch 1 page(s) ahead
+    And the server has been quiet for 200 ms
+    Then the first page holds the numbers "1,2"
+    And the list ends after its first page
+    And the server saw 1 request(s)
+
+  @state:error
+  Scenario: The first page of a list already being read is refused as READ_STARTED
+    Given the numbers server has the pages "1,2|3,4|5"
+    And the SDK caller is "ada" of organization "acme"
+    And the caller has opened a list of the numbers without fetching ahead through the SDK
+    And the caller has read the first page of the list
+    When the caller reads the first page of the opened list
+    Then the call is refused with the code "READ_STARTED"
+    And the server saw 1 request(s)
+
+  @state:error
+  Scenario: The first page of a list read alone cannot be asked for again
+    Given the numbers server has the pages "1,2|3,4|5"
+    And the SDK caller is "ada" of organization "acme"
+    And the caller has opened a list of the numbers through the SDK
+    And the caller has read the first page of the opened list
+    When the caller reads the first page of the opened list
+    Then the call is refused with the code "READ_STARTED"
+    And the server saw 1 request(s)
+
+  @state:error
+  Scenario: The first page of a cancelled list is refused as canceled
+    Given the numbers server has the pages "1,2|3,4|5"
+    And the SDK caller is "ada" of organization "acme"
+    And the caller has opened a list of the numbers through the SDK
+    And the caller has cancelled the list
+    When the caller reads the first page of the opened list
+    Then the call is refused with the code "CANCELED"
+    And the server saw 0 request(s)
 
   @state:happy
   Scenario: A client built with a default page size asks the server for pages of that size
@@ -487,8 +544,8 @@ Feature: Every Layer 2 call runs through one helper
     And the server saw 2 request(s)
     And the credential source was asked to refresh 1 time(s)
     And the host was told 1 time(s) that a server refused the caller as unauthenticated
-    And the caller's revision cache is empty
     And the tracer ended every span it started with the status "error"
+    And the caller's revision cache is empty
 
   @state:error
   Scenario: A changed identity drops the revision cache without telling the host a server refused
@@ -500,8 +557,8 @@ Feature: Every Layer 2 call runs through one helper
     When the caller gets the widget "w1" through the SDK
     Then the call is refused with the code "IDENTITY_CHANGED"
     And the server saw 0 request(s)
-    And the caller's revision cache is empty
     And the host was told 0 time(s) that a server refused the caller as unauthenticated
+    And the caller's revision cache is empty
 
   @state:error
   Scenario: A refusal of one caller leaves another caller's revision cache intact
@@ -590,8 +647,8 @@ Feature: Every Layer 2 call runs through one helper
     When the caller reads the next page of the list
     Then the call is refused with the code "IDENTITY_CHANGED"
     And the caller received the pages "1,2"
-    And the caller's revision cache is empty
     And the host was told 0 time(s) that a server refused the caller as unauthenticated
+    And the caller's revision cache is empty
 
   @state:error
   Scenario: A changed identity while a cached list is replayed drops only the revision cache of the caller who was replaying
@@ -606,9 +663,9 @@ Feature: Every Layer 2 call runs through one helper
     When the caller reads the next page of the list
     Then the call is refused with the code "IDENTITY_CHANGED"
     And the caller received the pages "1,2"
+    And the host was told 0 time(s) that a server refused the caller as unauthenticated
     And the revision cache no longer holds the numbers list of the caller who was replaying
     And the revision cache still holds the numbers list of the other caller
-    And the host was told 0 time(s) that a server refused the caller as unauthenticated
 
   @state:error
   Scenario: A server that refuses a cached list as unauthenticated is told to the host and drops the revision cache

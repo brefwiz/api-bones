@@ -10,7 +10,7 @@ public struct ApiBonesSdk: Sendable {
     public let numbersClient: NumbersClient
     public let widgetsClient: WidgetsClient
     public let eventsClient: EventsClient
-    public init(baseUrl: String, host: FfiHost, options: ApiBonesSdkOptions = ApiBonesSdkOptions()) throws
+    public init(baseUrl: String?, host: FfiHost, options: ApiBonesSdkOptions = ApiBonesSdkOptions()) throws
 }
 
 public final class NumbersClient: Sendable {

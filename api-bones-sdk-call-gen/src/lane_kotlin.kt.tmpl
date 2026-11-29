@@ -1,0 +1,323 @@
+@HEADER@package @LANE_PACKAGE@
+
+import @WRAPPER@.*
+import bones.sdk.testkit.v1.Lane as Wire
+import com.google.protobuf.ByteString
+import com.google.protobuf.MessageLite
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.system.exitProcess
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ClosedSendChannelException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import uniffi.api_bones_sdk_ffi.FfiHost
+import uniffi.api_bones_sdk_lane.registerLaneRunner
+import uniffi.api_bones_sdk_testkit.LaneHarness
+
+/** Every export the dispatch below calls; the harness refuses a run whose list differs from `l2-methods.json`. */
+private val EXPORTS = listOf(
+@EXPORTS@)
+
+/** The idioms the dispatch below carries; each is also a command the harness counts. */
+private val IDIOMS = listOf(
+    "await",
+    "list",
+    "prefetch",
+    "first_page",
+    "batch",
+    "stream",
+    "cancel",
+    "span",
+    "drop",
+    "gc",
+    "host.credential",
+    "host.anonymous",
+    "host.unauthenticated",
+    "host.span_start",
+    "host.span_end",
+)
+
+/** The host the wrapper calls: every call crosses back into the harness unchanged. */
+private class Forward(private val inner: FfiHost) : FfiHost {
+    override fun credential(refresh: Boolean): ByteArray = inner.credential(refresh)
+
+    override fun anonymous(): Boolean = inner.anonymous()
+
+    override fun unauthenticated() = inner.unauthenticated()
+
+    override fun spanStart(start: ByteArray): ByteArray = inner.spanStart(start)
+
+    override fun spanEnd(end: ByteArray) = inner.spanEnd(end)
+}
+
+private fun ok(bytes: ByteArray): Wire.Report.Builder =
+    Wire.Report.newBuilder().setOk(ByteString.copyFrom(bytes))
+
+private fun ok(message: MessageLite): Wire.Report.Builder = ok(message.toByteArray())
+
+private fun unit(): Wire.Report.Builder =
+    Wire.Report.newBuilder().setUnit(Wire.Unit.getDefaultInstance())
+
+private fun pull(): Wire.Report.Builder =
+    Wire.Report.newBuilder().setPull(Wire.Pull.getDefaultInstance())
+
+private fun unsupported(what: String): Wire.Report.Builder =
+    Wire.Report.newBuilder().setUnsupported(Wire.Unsupported.newBuilder().setIdiom(what))
+
+private fun item(bytes: ByteArray?): Wire.Report.Builder {
+    val out = Wire.Item.newBuilder()
+    if (bytes != null) out.setValue(ByteString.copyFrom(bytes))
+    return Wire.Report.newBuilder().setItem(out)
+}
+
+private fun failure(e: @ERROR@): Wire.Report.Builder =
+    Wire.Report.newBuilder().setError(e.call)
+
+private fun crash(e: Throwable): Wire.Report.Builder =
+    Wire.Report.newBuilder().setCrash(
+        Wire.Crash.newBuilder().setMessage(e.message ?: e.toString()).setStack(e.stackTraceToString()),
+    )
+
+private fun hello(): Wire.Report.Builder =
+    Wire.Report.newBuilder().setHello(
+        Wire.Hello.newBuilder()
+            .setLane("kotlin")
+            .setPackage("@WRAPPER@")
+            .setVersion(System.getenv("LANE_WRAPPER_VERSION") ?: "@VERSION@")
+            .setRuntime("kotlin ${KotlinVersion.CURRENT} jvm ${System.getProperty("java.version")}")
+            .setDispatchSha256(System.getenv("LANE_DISPATCH_SHA256") ?: "")
+            .addAllExports(EXPORTS)
+            .addAllIdioms(IDIOMS),
+    )
+
+/** The trace a command continues; a command without one starts a new trace. */
+private fun trace(c: Wire.CallCtx): CallTrace? =
+    if (c.traceparent.isEmpty()) null else CallTrace(c.traceparent, c.tracestate.ifEmpty { null })
+
+/** The prefetch a list command asks for; a command without one leaves the choice to the wrapper. */
+private fun prefetch(c: Wire.CallCtx): UInt? = if (c.hasPrefetch()) c.prefetch.toUInt() else null
+
+private fun span(id: String?): Wire.Report.Builder {
+    val out = Wire.Span.newBuilder()
+    if (id != null) out.setId(id)
+    return Wire.Report.newBuilder().setSpan(out)
+}
+
+private fun <T : MessageLite> Page<T>.encode(): ByteArray {
+    val page = bones.sdk.v1.Boundary.Page.newBuilder()
+        .addAllItems(items.map { ByteString.copyFrom(it.toByteArray()) })
+        .setRevision(revision)
+        .setFromCache(fromCache)
+        .setHasNext(hasNext)
+    total?.let { page.setTotal(it) }
+    return page.build().toByteArray()
+}
+
+private fun <T : MessageLite> chunk(results: List<BatchItem<T>>): ByteArray {
+    val out = bones.sdk.v1.Boundary.BatchChunk.newBuilder()
+    for (result in results) {
+        out.addResults(
+            when (result) {
+                is BatchItem.Found ->
+                    bones.sdk.v1.Boundary.BatchResult.newBuilder().setItem(ByteString.copyFrom(result.item.toByteArray()))
+                is BatchItem.Failed ->
+                    bones.sdk.v1.Boundary.BatchResult.newBuilder().setError(result.call)
+            },
+        )
+    }
+    return out.build().toByteArray()
+}
+
+/** One live handle of the wrapper, as the harness reads and ends it. */
+private interface Entry {
+    /** The next delivery; null once the handle is exhausted or cancelled. */
+    suspend fun next(): ByteArray?
+
+    /** Returns once the handle is cancelled and its native resources are released. */
+    suspend fun cancel()
+
+    /** The harness let go of the handle. */
+    suspend fun drop() = cancel()
+}
+
+/**
+ * One list: the wrapper's `ListCall`, read exactly as the harness asks. Every read is the
+ * operation the harness names, and the wrapper (not this program) refuses a second reader or a
+ * read after the walk ended.
+ */
+private class Walk<T : MessageLite>(private val call: ListCall<T>) : Entry {
+    override suspend fun next(): ByteArray? = call.next()?.encode()
+
+    /** The first page alone, asked by the harness; a `next()` after it finds the walk ended. */
+    suspend fun firstPage(): ByteArray = call.firstPage().encode()
+
+    /** The traceparent of the walk span; null when no span records. */
+    fun span(): String? = call.span
+
+    fun withPrefetch(pages: UInt) {
+        call.withPrefetch(pages)
+    }
+
+    override suspend fun cancel() = call.cancel()
+
+    override suspend fun drop() = call.close()
+}
+
+/**
+ * One batch or stream: the flow is collected only while a NEXT is pending, so the wrapper never
+ * reads ahead of the harness and the server sees the requests a lazy Rust handle would send.
+ */
+private class Pull<T>(flow: Flow<T>, scope: CoroutineScope, enc: (T) -> ByteArray) : Entry {
+    private val demand = Channel<Unit>(Channel.RENDEZVOUS)
+    private val items = Channel<Result<ByteArray?>>(Channel.RENDEZVOUS)
+    private val gate = Mutex()
+    private val job = scope.launch {
+        try {
+            demand.receive()
+            flow.collect { value ->
+                items.send(Result.success(enc(value)))
+                demand.receive()
+            }
+            items.send(Result.success(null))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            items.send(Result.failure(e))
+        } finally {
+            demand.close()
+            items.close()
+        }
+    }
+
+    override suspend fun next(): ByteArray? = gate.withLock {
+        try {
+            demand.send(Unit)
+        } catch (e: ClosedSendChannelException) {
+            return@withLock null
+        }
+        val got = items.receiveCatching().getOrNull() ?: return@withLock null
+        got.getOrThrow()
+    }
+
+    override suspend fun cancel() = job.cancelAndJoin()
+}
+
+private class Lane(private val h: LaneHarness, private val scope: CoroutineScope) {
+    private val clients = ConcurrentHashMap<Long, Any>()
+    private val handles = ConcurrentHashMap<Long, Entry>()
+    private val ids = AtomicLong()
+
+    private fun client(opened: Any): Wire.Report.Builder {
+        val id = ids.incrementAndGet()
+        clients[id] = opened
+        return Wire.Report.newBuilder().setKept(id)
+    }
+
+    /** The clients of one SDK, registered together and reported by the name each is opened under. */
+    private fun sdk(vararg opened: Pair<String, Any>): Wire.Report.Builder {
+        val built = Wire.OpenedSdk.newBuilder()
+        for ((name, client) in opened) {
+            val id = ids.incrementAndGet()
+            clients[id] = client
+            built.addClients(Wire.OpenedClient.newBuilder().setClient(name).setId(id))
+        }
+        return Wire.Report.newBuilder().setOpenedSdk(built)
+    }
+
+    private fun register(entry: Entry): Wire.Report.Builder {
+        val id = ids.incrementAndGet()
+        handles[id] = entry
+        return Wire.Report.newBuilder().setKept(id)
+    }
+
+    private fun <T : MessageLite> walk(call: ListCall<T>): Wire.Report.Builder = register(Walk(call))
+
+    private fun <T> handle(flow: Flow<T>, enc: (T) -> ByteArray): Wire.Report.Builder =
+        register(Pull(flow, scope, enc))
+
+    private inline fun <reified C> cl(c: Wire.Call): C = clients[c.client] as C
+
+    private fun host(o: Wire.Open): FfiHost =
+        h.host(o.host.toULong()) ?: throw IllegalStateException("no host ${o.host} to open ${o.client} with")
+
+    fun open(o: Wire.Open): Wire.Report.Builder = when (o.client) {
+@OPEN@        else -> unsupported("open ${o.client}")
+    }
+
+    suspend fun call(c: Wire.Call): Wire.Report.Builder = when (c.export) {
+@CALL@        else -> unsupported("export ${c.export}")
+    }
+
+    suspend fun op(o: Wire.HandleOp): Wire.Report.Builder {
+        val entry = handles[o.handle] ?: return unsupported("handle ${o.handle}")
+        return when (o.kind) {
+            Wire.HandleOp.Kind.NEXT -> item(entry.next())
+            Wire.HandleOp.Kind.CANCEL -> {
+                entry.cancel()
+                unit()
+            }
+            Wire.HandleOp.Kind.DROP -> {
+                handles.remove(o.handle)
+                entry.drop()
+                unit()
+            }
+            Wire.HandleOp.Kind.SPAN -> if (entry is Walk<*>) span(entry.span()) else unsupported("span")
+            Wire.HandleOp.Kind.PREFETCH -> if (entry is Walk<*>) {
+                entry.withPrefetch(o.arg.toUInt())
+                unit()
+            } else {
+                unsupported("prefetch")
+            }
+            Wire.HandleOp.Kind.FIRST_PAGE -> if (entry is Walk<*>) item(entry.firstPage()) else unsupported("first page")
+            else -> unsupported("handle op ${o.kind}")
+        }
+    }
+
+    fun gc(): Wire.Report.Builder {
+        System.gc()
+        return unit()
+    }
+
+    /** The report of one command: a typed error of the service, or a crash for anything else. */
+    suspend fun dispatch(cmd: Wire.Command): Wire.Report.Builder =
+        try {
+            when (cmd.opCase) {
+                Wire.Command.OpCase.OPEN -> open(cmd.open)
+                Wire.Command.OpCase.CALL -> call(cmd.call)
+                Wire.Command.OpCase.HANDLE -> op(cmd.handle)
+                Wire.Command.OpCase.GC -> gc()
+                else -> unsupported("command ${cmd.opCase}")
+            }
+        } catch (e: @ERROR@) {
+            failure(e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            crash(e)
+        }
+}
+
+/** `args[0]` is the file that holds the encoded configuration of the harness run. */
+fun main(args: Array<String>): Unit = runBlocking {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    registerLaneRunner()
+    val h = LaneHarness(File(args[0]).readBytes())
+    val lane = Lane(h, scope)
+    var report = hello()
+    while (true) {
+        val cmd = Wire.Command.parseFrom(h.next(report.build().toByteArray()) ?: break)
+        report = pull()
+        if (cmd.opCase == Wire.Command.OpCase.FINISH) exitProcess(cmd.finish.exitCode)
+        scope.launch { h.next(lane.dispatch(cmd).setId(cmd.id).build().toByteArray()) }
+    }
+}

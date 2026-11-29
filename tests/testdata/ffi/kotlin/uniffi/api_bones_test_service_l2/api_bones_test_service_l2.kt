@@ -876,13 +876,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_list_widget_parts() != 12570) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_api_bones_test_service_l2_checksum_constructor_eventsclientffi_new() != 28901) {
+    if (lib.uniffi_api_bones_test_service_l2_checksum_constructor_eventsclientffi_new() != 33923) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_api_bones_test_service_l2_checksum_constructor_numbersclientffi_new() != 27106) {
+    if (lib.uniffi_api_bones_test_service_l2_checksum_constructor_numbersclientffi_new() != 33740) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_api_bones_test_service_l2_checksum_constructor_widgetsclientffi_new() != 6947) {
+    if (lib.uniffi_api_bones_test_service_l2_checksum_constructor_widgetsclientffi_new() != 13495) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
 }
@@ -1283,12 +1283,12 @@ open class EventsClientFfi: Disposable, AutoCloseable, EventsClientFfiInterface
         this.handle = 0
         this.cleanable = null
     }
-    constructor(`baseUrl`: kotlin.String, `host`: FfiHost, `options`: kotlin.ByteArray) :
+    constructor(`baseUrl`: kotlin.String?, `host`: FfiHost, `options`: kotlin.ByteArray) :
         this(UniffiWithHandle, 
     uniffiRustCallWithError(FfiExceptionExternalErrorHandler) { _status ->
     UniffiLib.uniffi_api_bones_test_service_l2_fn_constructor_eventsclientffi_new(
     
-        FfiConverterString.lower(`baseUrl`),FfiConverterTypeFfiHost.lower(`host`),FfiConverterByteArray.lower(`options`),_status)
+        FfiConverterOptionalString.lower(`baseUrl`),FfiConverterTypeFfiHost.lower(`host`),FfiConverterByteArray.lower(`options`),_status)
 }
     )
 
@@ -1526,12 +1526,12 @@ open class NumbersClientFfi: Disposable, AutoCloseable, NumbersClientFfiInterfac
         this.handle = 0
         this.cleanable = null
     }
-    constructor(`baseUrl`: kotlin.String, `host`: FfiHost, `options`: kotlin.ByteArray) :
+    constructor(`baseUrl`: kotlin.String?, `host`: FfiHost, `options`: kotlin.ByteArray) :
         this(UniffiWithHandle, 
     uniffiRustCallWithError(FfiExceptionExternalErrorHandler) { _status ->
     UniffiLib.uniffi_api_bones_test_service_l2_fn_constructor_numbersclientffi_new(
     
-        FfiConverterString.lower(`baseUrl`),FfiConverterTypeFfiHost.lower(`host`),FfiConverterByteArray.lower(`options`),_status)
+        FfiConverterOptionalString.lower(`baseUrl`),FfiConverterTypeFfiHost.lower(`host`),FfiConverterByteArray.lower(`options`),_status)
 }
     )
 
@@ -1769,12 +1769,12 @@ open class WidgetsClientFfi: Disposable, AutoCloseable, WidgetsClientFfiInterfac
         this.handle = 0
         this.cleanable = null
     }
-    constructor(`baseUrl`: kotlin.String, `host`: FfiHost, `options`: kotlin.ByteArray) :
+    constructor(`baseUrl`: kotlin.String?, `host`: FfiHost, `options`: kotlin.ByteArray) :
         this(UniffiWithHandle, 
     uniffiRustCallWithError(FfiExceptionExternalErrorHandler) { _status ->
     UniffiLib.uniffi_api_bones_test_service_l2_fn_constructor_widgetsclientffi_new(
     
-        FfiConverterString.lower(`baseUrl`),FfiConverterTypeFfiHost.lower(`host`),FfiConverterByteArray.lower(`options`),_status)
+        FfiConverterOptionalString.lower(`baseUrl`),FfiConverterTypeFfiHost.lower(`host`),FfiConverterByteArray.lower(`options`),_status)
 }
     )
 
@@ -1884,6 +1884,38 @@ public object FfiConverterTypeWidgetsClientFfi: FfiConverter<WidgetsClientFfi, L
 
     override fun write(value: WidgetsClientFfi, buf: ByteBuffer) {
         buf.putLong(lower(value))
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?> {
+    override fun read(buf: ByteBuffer): kotlin.String? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterString.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.String?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterString.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.String?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterString.write(value, buf)
+        }
     }
 }
 

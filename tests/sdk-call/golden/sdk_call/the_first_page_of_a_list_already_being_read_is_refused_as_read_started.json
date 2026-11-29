@@ -1,0 +1,171 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "94e27aa3acd3a27e533ade39b0b390f82ed3aaa6b60ce66347c9b6a5a2f01f47",
+  "fixture_sha256": "c913017e41c11eaf99a04cc1db3926f1e6b96da25bc991747ad738a116d4d5fa",
+  "feature": "sdk_call",
+  "line": 341,
+  "title": "The first page of a list already being read is refused as READ_STARTED",
+  "steps": [
+    {
+      "text": "the numbers server has the pages \"1,2|3,4|5\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "op": "pages",
+            "pages": [
+              [
+                1,
+                2
+              ],
+              [
+                3,
+                4
+              ],
+              [
+                5
+              ]
+            ]
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller has opened a list of the numbers without fetching ahead through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "list.open",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "numbers",
+          "method": "list",
+          "args": {},
+          "prefetch": 0
+        },
+        {
+          "op": "list.span",
+          "id": "o3",
+          "of": "o2"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "opened"
+        },
+        "o3": {
+          "kind": "span",
+          "traceparent": "@tp1"
+        }
+      }
+    },
+    {
+      "text": "the caller has read the first page of the list",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "list.next",
+          "id": "o4",
+          "of": "o2"
+        }
+      ],
+      "outcome": {
+        "o4": {
+          "kind": "page",
+          "page": {
+            "from_cache": false,
+            "has_next": true,
+            "items": [
+              1,
+              2
+            ],
+            "revision": true
+          }
+        }
+      }
+    },
+    {
+      "text": "the caller reads the first page of the opened list",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "list.first_page",
+          "id": "o5",
+          "of": "o2"
+        }
+      ],
+      "outcome": {
+        "o5": {
+          "kind": "refused",
+          "refusal": {
+            "class": "call",
+            "code": "READ_STARTED",
+            "connect": "failed_precondition",
+            "formatted": {
+              "en": {
+                "hint": "This change conflicts with another update. Please refresh and try again.",
+                "text": "Conflict"
+              },
+              "fr": {
+                "hint": "Ce changement est en conflit avec une autre mise à jour. Veuillez actualiser et réessayer.",
+                "text": "Conflit"
+              }
+            },
+            "message": "a read of this list has already begun",
+            "platform": "CONFLICT",
+            "retryable": false
+          }
+        }
+      }
+    },
+    {
+      "text": "the call is refused with the code \"READ_STARTED\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.error",
+          "of": "o5",
+          "code": "READ_STARTED"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the server saw 1 request(s)",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": 1,
+            "op": "count"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

@@ -8,7 +8,10 @@ Feature: The SDK under Node reaches the fleet with its workload identity and the
   `.svc.cluster.local`) is called over https with the caller's workload
   identity, or not at all: no call to the fleet falls back to the public net.
   Any other URL is called with the host's default roots and never presents a
-  client certificate. Aborting a call resets its stream with CANCEL.
+  client certificate. Aborting a call resets its stream with CANCEL. The SDK
+  never holds its host process: a response body the caller dropped unread, or
+  a session left idle after the last call, does not keep the process from
+  exiting.
 
   @state:error
   Scenario: A call to the fleet over plain http is refused before it is sent
@@ -115,3 +118,23 @@ Feature: The SDK under Node reaches the fleet with its workload identity and the
     When the caller cancels the list
     Then the peer saw its stream reset with CANCEL
     And the abandoned read gives no page
+
+  @state:happy
+  Scenario: A response body dropped unread leaves the SDK holding no handle that keeps the host process alive
+    Given the caller is anonymous
+    And a public peer that answers every call with a body it never ends
+    And the caller has opened a list of the numbers without fetching ahead through the SDK
+    And a read of the first page of the list from that peer is pending
+    When the caller cancels the list
+    Then the peer served 1 request
+    And the abandoned read gives no page
+    And the SDK holds no handle that keeps the host process alive
+
+  @state:happy
+  Scenario: A session left idle after the last call leaves the SDK holding no handle that keeps the host process alive
+    Given the caller is anonymous
+    And a public peer that answers every call with 404
+    When the caller gets the widget "w1" through the SDK
+    Then the peer served 1 request
+    And the call is refused with the Connect code "unimplemented"
+    And the SDK holds no handle that keeps the host process alive

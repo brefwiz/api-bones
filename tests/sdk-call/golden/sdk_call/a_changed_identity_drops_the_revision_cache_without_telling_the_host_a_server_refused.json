@@ -1,0 +1,260 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "94e27aa3acd3a27e533ade39b0b390f82ed3aaa6b60ce66347c9b6a5a2f01f47",
+  "fixture_sha256": "c913017e41c11eaf99a04cc1db3926f1e6b96da25bc991747ad738a116d4d5fa",
+  "feature": "sdk_call",
+  "line": 551,
+  "title": "A changed identity drops the revision cache without telling the host a server refused",
+  "steps": [
+    {
+      "text": "the widgets server has the widget \"w1\" named \"Anvil\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "id": "w1",
+            "name": "Anvil",
+            "op": "widget"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the numbers server has the pages \"1,2|3\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "op": "pages",
+            "pages": [
+              [
+                1,
+                2
+              ],
+              [
+                3
+              ]
+            ]
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the revision cache holds the numbers list",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "list.open",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "numbers",
+          "method": "list",
+          "args": {}
+        },
+        {
+          "op": "list.span",
+          "id": "o3",
+          "of": "o2"
+        },
+        {
+          "op": "walk",
+          "id": "o4",
+          "of": "o2",
+          "by": "pages",
+          "scoped": "none"
+        },
+        {
+          "op": "expect.no_error",
+          "of": "o4"
+        },
+        {
+          "op": "fixture",
+          "json": {
+            "op": "forget"
+          }
+        },
+        {
+          "op": "host.forget"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "opened"
+        },
+        "o3": {
+          "kind": "span",
+          "traceparent": "@tp1"
+        },
+        "o4": {
+          "items": [
+            1,
+            2,
+            3
+          ],
+          "kind": "walk",
+          "over": true,
+          "pages": [
+            {
+              "from_cache": false,
+              "has_next": true,
+              "items": [
+                1,
+                2
+              ],
+              "revision": true
+            },
+            {
+              "from_cache": false,
+              "has_next": false,
+              "items": [
+                3
+              ],
+              "revision": true
+            }
+          ],
+          "refusal": null
+        }
+      }
+    },
+    {
+      "text": "the caller's identity changes to \"bob\" before the first send",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.source",
+          "mode": "changes_before_send",
+          "subject": "bob",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller gets the widget \"w1\" through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o5",
+          "base": "server"
+        },
+        {
+          "op": "call",
+          "id": "o6",
+          "sdk": "o5",
+          "client": "widgets",
+          "method": "get_widget",
+          "args": {
+            "id": "w1"
+          }
+        }
+      ],
+      "outcome": {
+        "o5": {
+          "kind": "opened"
+        },
+        "o6": {
+          "kind": "refused",
+          "refusal": {
+            "class": "call",
+            "code": "IDENTITY_CHANGED",
+            "connect": "unauthenticated",
+            "formatted": {
+              "en": {
+                "hint": "Your session has expired. Please sign in again.",
+                "text": "Sign in required"
+              },
+              "fr": {
+                "hint": "Votre session a expiré. Veuillez vous reconnecter.",
+                "text": "Connexion requise"
+              }
+            },
+            "message": "the caller identity changed during the call",
+            "platform": "UNAUTHORIZED",
+            "retryable": false
+          }
+        }
+      }
+    },
+    {
+      "text": "the call is refused with the code \"IDENTITY_CHANGED\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.error",
+          "of": "o6",
+          "code": "IDENTITY_CHANGED"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the server saw 0 request(s)",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": 0,
+            "op": "count"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the host was told 0 time(s) that a server refused the caller as unauthenticated",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "expect.host",
+          "told": 0
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller's revision cache is empty",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.cache",
+          "client": "numbers",
+          "method": "list",
+          "args": {},
+          "holds": false,
+          "who": {
+            "subject": "ada",
+            "org": "acme"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

@@ -23,6 +23,13 @@ type Entries = BTreeMap<String, String>;
 /// The `(locale, json)` pairs of `catalogs/errors`, sorted by locale.
 const EMBEDDED: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/error_catalogs.rs"));
 
+/// The platform's own `(locale, json)` catalogs, sorted by locale: what a host
+/// that renders error text without this crate registers for `bones`.
+#[must_use]
+pub fn platform_catalogs() -> &'static [(&'static str, &'static str)] {
+    EMBEDDED
+}
+
 /// One emitter's compile-time catalogs, as [`error_catalogs!`](crate::error_catalogs)
 /// submits them.
 #[doc(hidden)]
@@ -155,6 +162,16 @@ mod tests {
                 "{locale}"
             );
         }
+    }
+
+    #[test]
+    fn the_platform_catalogs_are_the_embedded_ones() {
+        assert_eq!(platform_catalogs(), EMBEDDED);
+        assert!(
+            platform_catalogs()
+                .iter()
+                .any(|(locale, _)| *locale == "en")
+        );
     }
 
     #[test]

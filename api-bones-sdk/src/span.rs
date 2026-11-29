@@ -311,6 +311,12 @@ impl Tracer {
         }
     }
 
+    /// The sink the tracer reports to, if any.
+    #[cfg(all(feature = "testkit", not(target_arch = "wasm32")))]
+    pub(crate) fn sink(&self) -> Option<Arc<dyn SpanSink>> {
+        self.sink.clone()
+    }
+
     fn is_quiet(&self, traceparent: &Traceparent) -> bool {
         self.quiet
             .lock()

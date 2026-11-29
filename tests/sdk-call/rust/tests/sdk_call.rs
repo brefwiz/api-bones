@@ -20,8 +20,7 @@ use api_bones_contract_rust::{
     BatchGetWidgetsRequest, BatchGetWidgetsResponse, EventsServiceExt, GetWidgetRequest,
     GetWidgetResponse, ListIdempotentRequest, ListIdempotentResponse, ListNoSideEffectsRequest,
     ListNoSideEffectsResponse, ListRequest, ListResponse, ListWidgetPartsRequest,
-    ListWidgetPartsResponse, NumbersService, NumbersServiceExt, PageResponse, Widget,
-    WidgetsService, WidgetsServiceExt,
+    ListWidgetPartsResponse, NumbersService, NumbersServiceExt, WidgetsService, WidgetsServiceExt,
 };
 use api_bones_page::{Page, RevisionCache};
 use api_bones_sdk::call::CallEnv;
@@ -29,16 +28,21 @@ use api_bones_sdk::{
     CallCtx, Error, Handle, PageKind, SpanEnd, SpanKind, SpanSink, SpanStart, SpanStarted,
     SpanStatus, Traceparent, Tracer,
 };
+use api_bones_sdk_call_fixture::paging::{
+    Numbered, NumbersBody, header, numbered, numbers_body, paged_index, parts_response, unchanged,
+    widget, widget_response,
+};
 use api_bones_test_service_l2::{ApiBonesSdk, Number, Tick, Widget as L2Widget, WidgetPart};
 use brefwiz_cucumber_steps::TwoPass;
-use bytes::Bytes;
 use connectrpc::{
-    CodecFormat, ConnectError, Encodable, ErrorCode, RequestContext, Response, Router,
-    ServiceRequest, ServiceResult,
+    ConnectError, Encodable, ErrorCode, RequestContext, Response, Router, ServiceRequest,
+    ServiceResult,
 };
 use cucumber::{given, then, when};
 use http::{HeaderMap, HeaderValue};
 
+#[path = "steps/first_page.rs"]
+mod first_page;
 #[path = "steps/stream.rs"]
 mod stream;
 #[path = "../../../rust/tests/steps/support.rs"]
@@ -281,13 +285,6 @@ impl Shared {
     }
 }
 
-fn header(ctx: &RequestContext, name: &str) -> String {
-    ctx.header(name)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default()
-        .to_owned()
-}
-
 fn as_subject(credential: &Credential, subject: &str) -> Credential {
     let mut changed = credential.clone();
     changed.identity.subject = subject.to_owned();
@@ -336,15 +333,7 @@ impl WidgetsService for Service {
             .get(&asked.id)
             .cloned()
             .ok_or_else(|| ConnectError::not_found("no such widget"))?;
-        Response::ok(GetWidgetResponse {
-            widget: Widget {
-                id: asked.id.clone(),
-                name,
-                ..Default::default()
-            }
-            .into(),
-            ..Default::default()
-        })
+        Response::ok(widget_response(&asked.id, &name))
     }
 
     async fn batch_get_widgets<'a>(
@@ -358,11 +347,7 @@ impl WidgetsService for Service {
         let response = {
             let widgets = lock(&self.0.widgets);
             batch_response(&asked.ids, |id| {
-                widgets.get(id).map(|name| Widget {
-                    id: id.to_owned(),
-                    name: name.clone(),
-                    ..Default::default()
-                })
+                widgets.get(id).map(|name| widget(id, name))
             })
         };
         Response::ok(response)
@@ -389,81 +374,13 @@ impl WidgetsService for Service {
             .get(&asked.widget_id)
             .cloned()
             .unwrap_or_default();
-        Response::ok(ListWidgetPartsResponse {
-            items: pages.get(index).cloned().unwrap_or_default(),
-            page: PageResponse {
-                next_cursor: next_cursor(index, pages.len()),
-                revision: REVISION.into(),
-                ..Default::default()
-            }
-            .into(),
-            ..Default::default()
-        })
+        Response::ok(parts_response(&pages, index))
     }
 
     unserved_widget_methods!(
         "the feature serves only GetWidget, BatchGetWidgets and ListWidgetParts",
         serving list_widget_parts
     );
-}
-
-/// The revision every page of the numbers list carries.
-const REVISION: &str = "r1";
-
-/// Whether a first-page read carries the current revision's validator, so the
-/// answer is "not modified".
-fn unchanged(ctx: &RequestContext, cursor: &str) -> bool {
-    cursor.is_empty()
-        && header(ctx, "bones-list-cache") == "1"
-        && header(ctx, "if-none-match") == format!("\"{REVISION}\"")
-}
-
-/// The zero-based index of the page a cursor `cN` names; the first page for
-/// an empty cursor.
-fn paged_index(cursor: &str) -> usize {
-    cursor
-        .strip_prefix('c')
-        .and_then(|index| index.parse::<usize>().ok())
-        .unwrap_or(0)
-}
-
-/// The cursor of the page after `index` in a list of `pages` pages; empty at
-/// the end.
-fn next_cursor(index: usize, pages: usize) -> String {
-    if index + 1 < pages {
-        format!("c{}", index + 1)
-    } else {
-        String::new()
-    }
-}
-
-/// What the numbers server answers a list with: the page as the response
-/// message `R` of the RPC that was called, or bytes no decoder reads.
-enum NumbersBody<R> {
-    Page(R),
-    Undecodable,
-}
-
-impl<R: Encodable<R>> Encodable<R> for NumbersBody<R> {
-    fn encode(&self, codec: CodecFormat) -> Result<Bytes, ConnectError> {
-        match self {
-            Self::Page(page) => Encodable::<R>::encode(page, codec),
-            // A varint tag whose continuation never ends.
-            Self::Undecodable => Ok(Bytes::from_static(&[0xff, 0xff, 0xff])),
-        }
-    }
-}
-
-/// The numbers of one page and the page metadata that goes with them.
-struct Numbered {
-    items: Vec<u32>,
-    page: PageResponse,
-}
-
-/// The numbers body for a list RPC, the page built into the response
-/// message by `page`; a `None` page is the bytes no decoder reads.
-fn numbers_body<R>(numbered: Option<Numbered>, page: impl FnOnce(Numbered) -> R) -> NumbersBody<R> {
-    numbered.map_or(NumbersBody::Undecodable, |n| NumbersBody::Page(page(n)))
 }
 
 /// Records a page read the server was dropped from while it waited to answer:
@@ -510,14 +427,7 @@ impl NumbersServer {
             return Ok(None);
         }
         let pages = lock(&self.0.pages).clone();
-        Ok(Some(Numbered {
-            items: pages.get(index).cloned().unwrap_or_default(),
-            page: PageResponse {
-                next_cursor: next_cursor(index, pages.len()),
-                revision: REVISION.into(),
-                ..Default::default()
-            },
-        }))
+        Ok(Some(numbered(&pages, index)))
     }
 }
 
@@ -651,8 +561,6 @@ struct SdkCallWorld {
     items_read: Vec<u32>,
     /// The first page the caller read on its own.
     first_page: Option<Page<Number>>,
-    /// Whether the list the first page came from gave nothing after it.
-    ended_after_first: Option<bool>,
     /// The list the caller opened and reads page by page.
     list: Option<Arc<Handle<Page<Number>>>>,
     /// The read of the next page of the list that is still waiting for its
@@ -1434,6 +1342,18 @@ async fn when_caller_waits(_world: &mut SdkCallWorld, millis: u64) {
     tokio::time::sleep(Duration::from_millis(millis)).await;
 }
 
+/// Returns once a window of `millis` has passed with no new request.
+#[when(expr = "the server has been quiet for {int} ms")]
+async fn when_server_quiet(world: &mut SdkCallWorld, millis: u64) {
+    loop {
+        let before = lock(&world.shared.seen).len();
+        tokio::time::sleep(Duration::from_millis(millis)).await;
+        if lock(&world.shared.seen).len() == before {
+            break;
+        }
+    }
+}
+
 /// Starts a read of the next page of the list that the caller does not wait
 /// for, and returns once the numbers server has the request: the list is then
 /// busy with that read.
@@ -2113,8 +2033,7 @@ async fn read_first_page_alone(world: &mut SdkCallWorld, prefetch: Option<u8>) {
     })
     .await;
     world.first_page = Some(list.first_page().await.expect("the first page of the list"));
-    world.ended_after_first = Some(matches!(list.next().await, Ok(None)));
-    list.cancel();
+    world.list = Some(Arc::new(list));
 }
 
 /// Reading one page alone wins over a choice to fetch ahead.
@@ -2126,8 +2045,9 @@ async fn when_first_page_asked_ahead(world: &mut SdkCallWorld) {
 }
 
 #[then("the list ends after its first page")]
-fn then_list_ends_after_first(world: &mut SdkCallWorld) {
-    assert_eq!(world.ended_after_first, Some(true));
+async fn then_list_ends_after_first(world: &mut SdkCallWorld) {
+    let list = world.list.clone().expect("a Given opened the list");
+    assert!(matches!(list.next().await, Ok(None)));
 }
 
 #[then(expr = "the caller received the items {string}")]
@@ -2292,12 +2212,9 @@ fn then_static_answer(world: &mut SdkCallWorld, expected: u32) {
 
 #[tokio::main]
 async fn main() {
-    let features = format!(
-        "{}/../features/sdk_call.feature",
-        env!("CARGO_MANIFEST_DIR")
-    );
+    let features = concat!(env!("CARGO_MANIFEST_DIR"), "/../features/sdk_call.feature");
     let two_pass = TwoPass {
-        skip_tags: vec!["wip".into()],
+        skip_tags: vec!["wip".into(), "ts-sdk-only".into()],
         isolated_tag: "isolated".into(),
         parallel: 1,
     };

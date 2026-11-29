@@ -1,0 +1,976 @@
+@HEADER@/*
+ * The native host kit of the generated sdk-call suite (Kotlin, JVM and Android).
+ *
+ * Template values: HEADER (the SPDX and generated-by lines, newline-ended) and
+ * PACKAGE (the package of the generated wrapper, which this file shares so it
+ * sees CallTrace). Nothing else is filled: the kit holds no expected value.
+ * Uses only the JVM, kotlin stdlib, kotlinx-coroutines-core, protobuf-java and
+ * the generated wrapper; it parses and renders JSON by hand and talks to the
+ * fixture through HttpURLConnection, so one file runs on the JVM and under
+ * AndroidJUnitRunner.
+ *
+ * Public API called by the generated tests (one test class per feature file):
+ *
+ *   SdkCallKit.pin(programSha256, goldenSetSha256)    once per class, before any scenario;
+ *                                                     a different pin later fails the test
+ *   SdkCallKit.scenario(title, slug, opsExpected, designated = null) { ... }
+ *       one JUnit test body: opens the fixture scenario (POST /scenario), runs the
+ *       suspend body under a 30 s bound, always closes it (POST /scenario/end, red
+ *       fails the test), records the evidence, then fails the test unless every
+ *       expected op ran and passed (a canary: unless the designated op went red by
+ *       assertion). designated is the index of a canary's wrong expectation.
+ *   SdkCallKit.assertJson(actual, golden)             structural JSON compare; AssertionError
+ *   SdkCallKit.obj("k" to v, ...)                     ordered projection object
+ *   SdkCallKit.bearer(subject, org, tag = null)       "Bearer bones:<subject>:<org>[:<tag>]"
+ *   SdkCallKit.gc()                                   System.gc()
+ *
+ *   inside the body, whose receiver is the Scenario (written sc below):
+ *     sc.host                      NativeHost, the FfiHost the SDK under test is opened with
+ *     sc.baseUrl / sc.altBaseUrl   from POST /scenario
+ *     sc.op(ref) { ... }           run one op, record pass or fail; the body's value is returned
+ *     sc.fixture(ref, """{"op":..}""")   fixture op: POST /op; returns the query value (parsed
+ *                                  JSON: Map, List, String, BigDecimal, Boolean, null) or null;
+ *                                  ok:false throws FixtureRefused (an AssertionError)
+ *     sc.query("""{"op":..}""")    the same fixture op sent inside another op, recorded by none
+ *     sc.expect(ref, actual, golden)     the scenario's shared assertion against a golden
+ *                                  inlined as JSON text (kind "expect")
+ *     sc.canary(ref) { ... }       the designated op of a canary: the body holds the wrong
+ *                                  expectation; it must throw an AssertionError
+ *     sc.unsupported(ref, why)     records the op as unsupported (red) and fails
+ *     OpRef(step, stepText, index, op, kind, member = null, idiom = null)
+ *                                  kind is fixture, host, sdk or expect
+ *
+ *   NativeHost (sc.host), an FfiHost mirroring the Rust ffi host:
+ *     caller(subject, org, bearer = null)   sign in; the default bearer is bearer(subject, org)
+ *     anonymousCaller()                      the caller presents no credential
+ *     source(mode, ms, subject, org)         mode is the SourceMode tag: answers_after (ms),
+ *                                            rejects, cannot_answer, sign_out, refresh_same,
+ *                                            refresh_to (subject, org),
+ *                                            changes_before_send (subject, org)
+ *     trace(trace, span): CallTrace          the caller's trace context, sampled
+ *     tracer(records)                        false: the tracer gives no span
+ *     forget()                               clears told, refreshed, reads and spans
+ *     told, refreshed: Long                  unauthenticated() and refresh credential() counts
+ *     spans(): List<SpanRecord>              name, status (ok, error, unset, null while open),
+ *                                            parent, traceparent
+ *
+ * Settings come from the environment, then JVM system properties (Android
+ * instrumentation arguments): SDK_CALL_FIXTURE, BREFWIZ_SDK_EVIDENCE,
+ * SDK_CALL_TARGET, SDK_CALL_PACKAGE, SDK_CALL_PACKAGE_VERSION,
+ * SDK_CALL_ARTIFACT_KIND, SDK_CALL_ARTIFACT_SHA256, SDK_CALL_GENERATED_SHA256,
+ * SDK_CALL_MANIFEST_SHA256, SDK_CALL_COMMIT and optionally SDK_CALL_DEVICE.
+ * The evidence (bones.sdk.evidence.v2) is rewritten after every scenario and at
+ * JVM exit, to $BREFWIZ_SDK_EVIDENCE/sdk-provenance.jsonl.
+ */
+package @PACKAGE@
+
+import bones.sdk.v1.Boundary
+import com.google.protobuf.InvalidProtocolBufferException
+import java.math.BigDecimal
+import java.math.BigInteger
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.security.SecureRandom
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import uniffi.api_bones_sdk_ffi.FfiHost
+
+/** The kind of an op, as the evidence names it. */
+private val OP_KINDS = setOf("fixture", "host", "sdk", "expect")
+
+/**
+ * The bound of one scenario: 30 s of work plus one fixture bound, the longest a
+ * stream scenario waits on the fixture. It stays below the runner's own
+ * `--test-timeout`, so the kit reports the scenario before the runner kills it.
+ */
+private const val SCENARIO_LIMIT_MS = 30_000L + 30_000L
+
+/** The longest text a failed comparison shows whole, and how much of a longer one it shows around the first difference. */
+private const val SHOWN_LIMIT = 4096
+private const val SHOWN_AROUND = 200
+
+/** The authorization a refreshing credential source answers. */
+private const val RENEWED_BEARER = "Bearer refreshed"
+
+/** One op of a scenario, as the manifest and the evidence name it. */
+data class OpRef(
+    val step: Int,
+    val stepText: String,
+    val index: Int,
+    val op: String,
+    val kind: String,
+    val member: String? = null,
+    val idiom: String? = null,
+) {
+    init {
+        require(kind in OP_KINDS) { "op kind `$kind` is none of $OP_KINDS" }
+    }
+}
+
+/** The fixture refused an op or the closing of a scenario: an expectation not met. */
+class FixtureRefused(text: String) : AssertionError(text)
+
+/** A span the tracer recorded. */
+data class SpanRecord(
+    val name: String,
+    val status: String?,
+    val parent: String?,
+    val traceparent: String,
+)
+
+/** The values of the host, the fixture and the evidence of one run. */
+object SdkCallKit {
+    private val pinLock = Any()
+    private var pinned: Pair<String, String>? = null
+    private var fixtureClient: FixtureClient? = null
+
+    /** Pins the program and the goldens the suite was generated from. */
+    fun pin(programSha256: String, goldenSetSha256: String) = synchronized(pinLock) {
+        val now = programSha256 to goldenSetSha256
+        val before = pinned
+        check(before == null || before == now) { "the suite pins two different programs or golden sets" }
+        pinned = now
+    }
+
+    /**
+     * Runs one scenario: the body of one test. Fails the test when the body
+     * throws, the fixture closes red, or the evidence of the scenario is not green.
+     */
+    fun scenario(
+        title: String,
+        slug: String,
+        opsExpected: Int,
+        designated: Int? = null,
+        body: suspend Scenario.() -> Unit,
+    ) {
+        val pins = synchronized(pinLock) { pinned } ?: error("the suite never pinned its program")
+        val record = Evidence.begin(title, slug, opsExpected, designated, pins.first, pins.second)
+        val started = System.nanoTime()
+        var failure: Throwable? = null
+        runBlocking {
+            var opened: FixtureScenario? = null
+            try {
+                val fx = fixture().begin(slug, pins.first)
+                opened = fx
+                val scenario = Scenario(fx, NativeHost(), record)
+                withTimeout(SCENARIO_LIMIT_MS) { scenario.body() }
+            } catch (thrown: Throwable) {
+                failure = thrown
+            }
+            val fx = opened
+            if (fx != null) {
+                try {
+                    fx.end()
+                } catch (thrown: Throwable) {
+                    val first = failure
+                    if (first == null) failure = thrown else first.addSuppressed(thrown)
+                }
+            }
+        }
+        Evidence.end(record, (System.nanoTime() - started) / 1_000_000)
+        val thrown = failure
+        if (thrown is TimeoutCancellationException) {
+            throw AssertionError("the scenario `$title` ran past ${SCENARIO_LIMIT_MS / 1000} s", thrown)
+        }
+        if (thrown != null) throw thrown
+        record.verdict()?.let { throw AssertionError("the scenario `$title` is red: $it") }
+    }
+
+    /** The scenario's assertion: `actual` equals the JSON `golden`, keys in any order. */
+    fun assertJson(actual: Any?, golden: String) {
+        val want = Json.canonical(Segments.expand(Json.parse(golden)))
+        val got = Json.canonical(actual)
+        if (want != got) {
+            val (wanted, gave) = excerpts(want, got)
+            throw AssertionError("expected $wanted\n but got $gave")
+        }
+    }
+
+    /**
+     * `want` and `got` as a message shows them: whole when short, otherwise
+     * their length, sha256 and the text around the first difference, never the
+     * whole body.
+     */
+    internal fun excerpts(want: String, got: String): Pair<String, String> {
+        if (want.length <= SHOWN_LIMIT && got.length <= SHOWN_LIMIT) return want to got
+        var at = 0
+        while (at < want.length && at < got.length && want[at] == got[at]) at++
+        fun excerpt(text: String): String {
+            val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(StandardCharsets.UTF_8))
+            val from = maxOf(at - SHOWN_AROUND, 0)
+            val to = minOf(at + SHOWN_AROUND, text.length)
+            return "${text.length} chars, sha256 ${digest.joinToString("") { "%02x".format(it) }}, " +
+                "first difference at $at: ${text.substring(minOf(from, text.length), to)}"
+        }
+        return excerpt(want) to excerpt(got)
+    }
+
+    /** An object of a projection, keys in the order given. */
+    fun obj(vararg fields: Pair<String, Any?>): Map<String, Any?> = linkedMapOf(*fields)
+
+    /** The authorization of a caller, in the grammar the fixture checks. */
+    fun bearer(subject: String, org: String, tag: String? = null): String =
+        "Bearer bones:$subject:$org" + (if (tag == null) "" else ":$tag")
+
+    /** Collects what can be collected: caches, never object death, are asserted. */
+    fun gc() = System.gc()
+
+    private fun fixture(): FixtureClient = synchronized(pinLock) {
+        fixtureClient ?: FixtureClient(Settings.required("SDK_CALL_FIXTURE")).also { fixtureClient = it }
+    }
+}
+
+/** What a scenario's body drives. */
+class Scenario internal constructor(
+    private val fx: FixtureScenario,
+    val host: NativeHost,
+    private val record: ScenarioRecord,
+) {
+    val baseUrl: String get() = fx.baseUrl
+    val altBaseUrl: String get() = fx.altBaseUrl
+
+    /** Runs one op and records it; the failure is rethrown, ending the scenario. */
+    suspend fun <T> op(ref: OpRef, body: suspend () -> T): T {
+        try {
+            val out = body()
+            record.add(ref, "pass", null)
+            return out
+        } catch (thrown: Throwable) {
+            record.add(ref, "fail", describe(thrown), failureKind(thrown))
+            throw thrown
+        }
+    }
+
+    /** Sends one fixture op, a JSON object, verbatim. */
+    suspend fun fixture(ref: OpRef, opJson: String): Any? = op(ref) { fx.op(opJson) }
+
+    /** Sends one fixture op inside another op, which records it. */
+    suspend fun query(opJson: String): Any? = fx.op(opJson)
+
+    /** Compares `actual` to the golden inlined by the generated test. */
+    suspend fun expect(ref: OpRef, actual: Any?, golden: String) =
+        op(ref) { SdkCallKit.assertJson(actual, golden) }
+
+    /** The designated op of a canary: the wrong expectation must go red by assertion. */
+    suspend fun canary(ref: OpRef, body: suspend () -> Unit) {
+        var red: String? = null
+        var carried: Throwable? = null
+        try {
+            body()
+        } catch (thrown: Throwable) {
+            red = failureKind(thrown)
+            if (thrown !is AssertionError) carried = thrown
+        }
+        record.canaryOp(ref, red)
+        if (carried is CancellationException) throw carried
+    }
+
+    /** The target has no way to run the op: red. */
+    fun unsupported(ref: OpRef, why: String): Nothing {
+        record.add(ref, "unsupported", why)
+        throw AssertionError("unsupported op `${ref.op}`: $why")
+    }
+}
+
+private fun failureKind(thrown: Throwable): String = when (thrown) {
+    is AssertionError -> "assertion"
+    is CancellationException -> "timeout"
+    else -> "crash"
+}
+
+private fun describe(thrown: Throwable): String {
+    val text = thrown.message ?: thrown.javaClass.name
+    val named = if (thrown is AssertionError) text else "${thrown.javaClass.name}: $text"
+    return if (named.length > 2000) named.substring(0, 2000) else named
+}
+
+/** One scenario the fixture opened. */
+class FixtureScenario internal constructor(
+    private val client: FixtureClient,
+    private val token: String,
+    val baseUrl: String,
+    val altBaseUrl: String,
+) {
+    /** POST /op: the value a query op answers, if any; the fixture's text when it says no. */
+    suspend fun op(opJson: String): Any? {
+        val answer = client.post("/op", "{\"token\":${Json.quote(token)},\"op\":$opJson}")
+        if (answer["ok"] != true) throw FixtureRefused(answer["text"]?.toString() ?: "the fixture refused an op")
+        return answer["value"]
+    }
+
+    /** POST /scenario/end: red on an unscripted request or a gate still held. */
+    suspend fun end() {
+        val answer = client.post("/scenario/end", "{\"token\":${Json.quote(token)}}")
+        if (answer["ok"] != true) throw FixtureRefused(answer["text"]?.toString() ?: "the fixture closed red")
+    }
+}
+
+/** The fixture's control plane over HTTP. */
+class FixtureClient internal constructor(base: String) {
+    private val base = base.trimEnd('/')
+
+    /** POST /scenario. */
+    suspend fun begin(slug: String, programSha256: String): FixtureScenario {
+        val answer = post(
+            "/scenario",
+            "{\"slug\":${Json.quote(slug)},\"program_sha256\":${Json.quote(programSha256)}}",
+        )
+        fun text(key: String): String =
+            answer[key] as? String ?: throw FixtureRefused(answer["text"]?.toString() ?: "the fixture sent no $key")
+        return FixtureScenario(this, text("token"), text("base_url"), text("alt_base_url"))
+    }
+
+    /** POSTs a JSON body; the fixture answers a JSON object, a refusal included. */
+    internal suspend fun post(path: String, body: String): Map<String, Any?> = withContext(Dispatchers.IO) {
+        val connection = URL(base + path).openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.doOutput = true
+            connection.connectTimeout = 10_000
+            connection.readTimeout = 30_000
+            connection.setRequestProperty("content-type", "application/json")
+            connection.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }
+            val status = connection.responseCode
+            val stream = if (status >= 400) connection.errorStream else connection.inputStream
+            val text = stream?.use { String(it.readBytes(), StandardCharsets.UTF_8) } ?: ""
+            val answer = Json.parse(text) as? Map<*, *>
+                ?: throw FixtureRefused("the fixture answered $status with no JSON object")
+            answer.entries.associate { (key, value) -> key.toString() to value }
+        } finally {
+            connection.disconnect()
+        }
+    }
+}
+
+/** The caller, credential source and tracer the SDK under test calls back into. */
+class NativeHost : FfiHost {
+    private class Identity(val subject: String, val org: String)
+
+    private sealed class Refresh {
+        object Unchanged : Refresh()
+        object Renew : Refresh()
+        class Another(val identity: Identity) : Refresh()
+    }
+
+    private val lock = Any()
+    private var identity = Identity("", "")
+    private var bearer: String? = null
+    private var signedOut = false
+    private var delayMs = 0L
+    private var broken = false
+    private var onRefresh: Refresh = Refresh.Renew
+    private var changeBeforeSend: Identity? = null
+    private var reads = 0L
+    private var refreshCount = 0L
+    private var toldCount = 0L
+    private var records = true
+    private val recorded = ArrayList<SpanRecord>()
+
+    /** What the host was told: servers that refused the caller its credential could not cure. */
+    val told: Long get() = synchronized(lock) { toldCount }
+
+    /** How often the core asked the source to refresh. */
+    val refreshed: Long get() = synchronized(lock) { refreshCount }
+
+    /** Switches the caller and signs it in. */
+    fun caller(subject: String, org: String, bearer: String? = null) = synchronized(lock) {
+        identity = Identity(subject, org)
+        this.bearer = bearer ?: SdkCallKit.bearer(subject, org)
+        changeBeforeSend = null
+        broken = false
+        signedOut = false
+    }
+
+    /** The caller presents no credential. */
+    fun anonymousCaller() = synchronized(lock) { signedOut = true }
+
+    /** Sets what the credential source does, by the tag of the program's source mode. */
+    fun source(mode: String, ms: Long? = null, subject: String? = null, org: String? = null) =
+        synchronized(lock) {
+            fun who() = Identity(
+                subject ?: throw IllegalArgumentException("source `$mode` names a subject"),
+                org ?: throw IllegalArgumentException("source `$mode` names an org"),
+            )
+            when (mode) {
+                "answers_after" -> {
+                    delayMs = ms ?: throw IllegalArgumentException("source `$mode` names ms")
+                }
+                "rejects", "cannot_answer", "sign_out" -> {
+                    broken = true
+                }
+                "refresh_same" -> {
+                    onRefresh = Refresh.Unchanged
+                }
+                "refresh_to" -> {
+                    onRefresh = Refresh.Another(who())
+                }
+                "changes_before_send" -> {
+                    changeBeforeSend = who()
+                }
+                else -> throw IllegalArgumentException("`$mode` is no source mode")
+            }
+        }
+
+    /** The caller is inside this trace, sampled. */
+    fun trace(trace: String, span: String): CallTrace = CallTrace("00-$trace-$span-01")
+
+    /** Whether the tracer gives a span to each one the core starts. */
+    fun tracer(records: Boolean) = synchronized(lock) { this.records = records }
+
+    /** Forgets what the host was told and asked, and the spans recorded. */
+    fun forget() = synchronized(lock) {
+        toldCount = 0
+        reads = 0
+        refreshCount = 0
+        recorded.clear()
+    }
+
+    /** The spans the tracer recorded. */
+    fun spans(): List<SpanRecord> = synchronized(lock) { recorded.toList() }
+
+    override fun credential(refresh: Boolean): ByteArray {
+        val delay = synchronized(lock) { delayMs }
+        if (delay > 0) Thread.sleep(delay)
+        return synchronized(lock) {
+            if (broken) throw IllegalStateException("the credential source is down")
+            if (refresh) {
+                refreshCount += 1
+                when (val next = onRefresh) {
+                    Refresh.Unchanged -> {}
+                    Refresh.Renew -> {
+                        bearer = RENEWED_BEARER
+                    }
+                    is Refresh.Another -> {
+                        bearer = RENEWED_BEARER
+                        identity = next.identity
+                    }
+                }
+                answer(identity)
+            } else {
+                val read = reads
+                reads += 1
+                val changed = changeBeforeSend
+                answer(if (changed != null && read >= 1) changed else identity)
+            }
+        }
+    }
+
+    override fun anonymous(): Boolean = synchronized(lock) { signedOut }
+
+    override fun unauthenticated() = synchronized(lock) { toldCount += 1 }
+
+    override fun spanStart(start: ByteArray): ByteArray = synchronized(lock) {
+        val none = Boundary.SpanStarted.getDefaultInstance().toByteArray()
+        if (!records) return@synchronized none
+        val wire = try {
+            Boundary.SpanStart.parseFrom(start)
+        } catch (undecodable: InvalidProtocolBufferException) {
+            return@synchronized none
+        }
+        val parent = if (wire.hasParent()) wire.parent else null
+        val traceparent = Traceparent.mint(Traceparent.parse(parent))
+        recorded.add(SpanRecord(wire.name, null, parent, traceparent))
+        Boundary.SpanStarted.newBuilder().setTraceparent(traceparent).setRecording(true).build().toByteArray()
+    }
+
+    override fun spanEnd(end: ByteArray) {
+        val wire = try {
+            Boundary.SpanEnd.parseFrom(end)
+        } catch (undecodable: InvalidProtocolBufferException) {
+            return
+        }
+        val status = when (wire.status) {
+            Boundary.SpanEnd.Status.STATUS_OK -> "ok"
+            Boundary.SpanEnd.Status.STATUS_ERROR -> "error"
+            else -> "unset"
+        }
+        synchronized(lock) {
+            val at = recorded.indexOfFirst { it.traceparent == wire.traceparent }
+            if (at >= 0) recorded[at] = recorded[at].copy(status = status)
+        }
+    }
+
+    private fun answer(who: Identity): ByteArray {
+        val credential = Boundary.Credential.newBuilder().setSubject(who.subject).setOrg(who.org)
+        bearer?.let { credential.putHeaders("authorization", it) }
+        return Boundary.CredentialAnswer.newBuilder().setCredential(credential).build().toByteArray()
+    }
+}
+
+/** W3C `traceparent` of version 00, minted the way the core mints one. */
+private object Traceparent {
+    private val random = SecureRandom()
+    private val hex = Regex("[0-9a-f]+")
+
+    /** The trace id and flags of a well-formed traceparent. */
+    fun parse(text: String?): Pair<String, String>? {
+        val parts = text?.split('-') ?: return null
+        if (parts.size != 4 || parts[0] != "00") return null
+        val (_, trace, span, flags) = parts
+        val valid = trace.length == 32 && span.length == 16 && flags.length == 2 &&
+            listOf(trace, span, flags).all { hex.matches(it) } &&
+            trace.any { it != '0' } && span.any { it != '0' }
+        return if (valid) trace to flags else null
+    }
+
+    fun mint(parent: Pair<String, String>?): String =
+        "00-${parent?.first ?: id(16)}-${id(8)}-${parent?.second ?: "01"}"
+
+    private fun id(bytes: Int): String {
+        while (true) {
+            val raw = ByteArray(bytes).also { random.nextBytes(it) }
+            if (raw.any { it.toInt() != 0 }) return raw.joinToString("") { "%02x".format(it) }
+        }
+    }
+}
+
+/** The settings of the run. */
+private object Settings {
+    fun optional(name: String): String? = System.getenv(name) ?: System.getProperty(name)
+
+    fun required(name: String): String =
+        optional(name)?.takeIf { it.isNotEmpty() } ?: throw IllegalStateException("$name is not set")
+}
+
+/** An op, as the evidence keeps it. */
+internal class OpLine(val ref: OpRef, var result: String, var error: String?, val failureKind: String? = null)
+
+/** A scenario, as the evidence keeps it. */
+class ScenarioRecord internal constructor(
+    internal val title: String,
+    internal val slug: String,
+    internal val opsExpected: Int,
+    internal val designated: Int?,
+) {
+    internal val ops = ArrayList<OpLine>()
+    internal var redAt: Pair<Int, String>? = null
+    internal var ms = 0L
+
+    @Synchronized
+    internal fun add(ref: OpRef, result: String, error: String?, failureKind: String? = null) {
+        ops.add(OpLine(ref, result, error, failureKind))
+    }
+
+    /** Records the designated op: it passes only when it went red by assertion. */
+    @Synchronized
+    internal fun canaryOp(ref: OpRef, red: String?) {
+        val line = when (red) {
+            "assertion" -> OpLine(ref, "pass", null)
+            null -> OpLine(ref, "fail", "the wrong expectation passed")
+            else -> OpLine(ref, "fail", "the wrong expectation went red by a $red", red)
+        }
+        if (red != null) redAt = ref.index to red
+        ops.add(line)
+    }
+
+    @Synchronized
+    internal fun sdkOps(): Int = ops.count { it.ref.kind == "sdk" }
+
+    @Synchronized
+    internal fun canaryIsRed(): Boolean = when (val index = designated) {
+        null -> true
+        else -> redAt == (index to "assertion")
+    }
+
+    @Synchronized
+    internal fun passed(): Boolean = ops.size == opsExpected && sdkOps() >= 1 &&
+        ops.all { it.result == "pass" } && canaryIsRed()
+
+    /** Why the scenario is red, or null. */
+    @Synchronized
+    internal fun verdict(): String? {
+        if (passed()) return null
+        val reasons = ArrayList<String>()
+        if (ops.size != opsExpected) reasons.add("ran ${ops.size} of $opsExpected ops")
+        if (sdkOps() == 0) reasons.add("ran no sdk op")
+        ops.filter { it.result != "pass" }.forEach { reasons.add("${it.result} ${it.ref.op}: ${it.error}") }
+        if (!canaryIsRed()) reasons.add("its canary did not go red at op $designated by assertion")
+        return reasons.joinToString("; ")
+    }
+}
+
+/** The bones.sdk.evidence.v2 writer of the run. */
+internal object Evidence {
+    private const val SCHEMA = "bones.sdk.evidence.v2"
+    private const val FILE = "sdk-provenance.jsonl"
+
+    private val finished = ArrayList<ScenarioRecord>()
+    private var program = ""
+    private var goldenSet = ""
+    private var hooked = false
+
+    @Synchronized
+    fun begin(
+        title: String,
+        slug: String,
+        opsExpected: Int,
+        designated: Int?,
+        programSha256: String,
+        goldenSetSha256: String,
+    ): ScenarioRecord {
+        Settings.required("BREFWIZ_SDK_EVIDENCE")
+        for (name in REQUIRED) Settings.required(name)
+        program = programSha256
+        goldenSet = goldenSetSha256
+        if (!hooked) {
+            hooked = true
+            Runtime.getRuntime().addShutdownHook(Thread {
+                try {
+                    flush()
+                } catch (failed: Exception) {
+                    System.err.println("sdk-call: the evidence was not written: $failed")
+                }
+            })
+        }
+        return ScenarioRecord(title, slug, opsExpected, designated)
+    }
+
+    @Synchronized
+    fun end(record: ScenarioRecord, ms: Long) {
+        record.ms = ms
+        finished.add(record)
+        flush()
+    }
+
+    private val REQUIRED = listOf(
+        "SDK_CALL_TARGET", "SDK_CALL_PACKAGE", "SDK_CALL_PACKAGE_VERSION", "SDK_CALL_ARTIFACT_KIND",
+        "SDK_CALL_ARTIFACT_SHA256", "SDK_CALL_GENERATED_SHA256", "SDK_CALL_MANIFEST_SHA256", "SDK_CALL_COMMIT",
+    )
+
+    private fun q(text: String?): String = if (text == null) "null" else Json.quote(text)
+
+    private fun osName(): String {
+        val name = System.getProperty("os.name", "").lowercase()
+        return when {
+            name.startsWith("mac") -> "macos"
+            name.startsWith("windows") -> "windows"
+            else -> name.split(' ').first()
+        }
+    }
+
+    private fun archName(): String = when (val arch = System.getProperty("os.arch", "").lowercase()) {
+        "amd64", "x86_64" -> "x86_64"
+        "aarch64", "arm64" -> "aarch64"
+        else -> arch
+    }
+
+    private fun runLine(): String {
+        val device = Settings.optional("SDK_CALL_DEVICE")?.takeIf { it.isNotEmpty() }
+            ?.let { ",\"device\":${Json.quote(it)}" } ?: ""
+        fun s(name: String) = Json.quote(Settings.required(name))
+        return "{\"line\":\"run\",\"schema\":${Json.quote(SCHEMA)},\"surface\":\"sdk-call\"," +
+            "\"target\":${s("SDK_CALL_TARGET")},\"lane_kind\":\"generated-native\"," +
+            "\"package\":${s("SDK_CALL_PACKAGE")},\"version\":${s("SDK_CALL_PACKAGE_VERSION")}," +
+            "\"artifact\":{\"kind\":${s("SDK_CALL_ARTIFACT_KIND")},\"sha256\":${s("SDK_CALL_ARTIFACT_SHA256")}}," +
+            "\"runtime\":{\"name\":\"jvm\",\"version\":${Json.quote(System.getProperty("java.version", ""))}," +
+            "\"os\":${Json.quote(osName())},\"arch\":${Json.quote(archName())}$device}," +
+            "\"generated_sha256\":${s("SDK_CALL_GENERATED_SHA256")},\"program_sha256\":${Json.quote(program)}," +
+            "\"golden_set_sha256\":${Json.quote(goldenSet)},\"manifest_sha256\":${s("SDK_CALL_MANIFEST_SHA256")}," +
+            "\"commit\":${s("SDK_CALL_COMMIT")}}"
+    }
+
+    private fun opLine(scenario: ScenarioRecord, op: OpLine): String =
+        "{\"line\":\"op\",\"scenario\":${q(scenario.title)},\"slug\":${q(scenario.slug)},\"step\":${op.ref.step}," +
+            "\"step_text\":${q(op.ref.stepText)},\"op_index\":${op.ref.index},\"op\":${q(op.ref.op)}," +
+            "\"op_kind\":${q(op.ref.kind)},\"member\":${q(op.ref.member)},\"idiom\":${q(op.ref.idiom)}," +
+            "\"result\":${q(op.result)},\"error\":${q(op.error)},\"failure_kind\":${q(op.failureKind)}}"
+
+    /** Rewrites the whole evidence file, atomically. */
+    @Synchronized
+    fun flush() {
+        if (finished.isEmpty()) return
+        val text = StringBuilder(runLine()).append('\n')
+        var passed = 0
+        var canaryExpected = 0
+        var canaryRed = 0
+        for (scenario in finished) {
+            for (op in scenario.ops) text.append(opLine(scenario, op)).append('\n')
+            val ok = scenario.passed()
+            if (ok) passed += 1
+            text.append("{\"line\":\"scenario\",\"scenario\":${q(scenario.title)},\"slug\":${q(scenario.slug)},")
+                .append("\"result\":\"${if (ok) "pass" else "fail"}\",\"ops_expected\":${scenario.opsExpected},")
+                .append("\"ops_seen\":${scenario.ops.size},\"sdk_ops\":${scenario.sdkOps()},\"ms\":${scenario.ms}}\n")
+            val designated = scenario.designated
+            val failed = scenario.redAt
+            if (designated != null) {
+                canaryExpected += 1
+                if (scenario.canaryIsRed()) canaryRed += 1
+                if (failed != null) {
+                    text.append("{\"line\":\"canary\",\"slug\":${q(scenario.slug)},\"designated_op\":$designated,")
+                        .append("\"failed_op\":${failed.first},\"failure_kind\":${q(failed.second)}}\n")
+                }
+            }
+        }
+        text.append("{\"line\":\"summary\",\"declared\":${finished.size},\"passed\":$passed,")
+            .append("\"canary_expected\":$canaryExpected,\"canary_red_by_assertion\":$canaryRed}\n")
+        val directory = File(Settings.required("BREFWIZ_SDK_EVIDENCE"))
+        directory.mkdirs()
+        val scratch = File.createTempFile(FILE, ".part", directory)
+        scratch.writeText(text.toString(), StandardCharsets.UTF_8)
+        Files.move(
+            scratch.toPath(),
+            File(directory, FILE).toPath(),
+            StandardCopyOption.REPLACE_EXISTING,
+            StandardCopyOption.ATOMIC_MOVE,
+        )
+    }
+}
+
+/**
+ * An `items` array of a golden is a list of segments: a bare value, or
+ * `{"seq":[from,to]}` for the integers `from` to `to`, both included, typed
+ * as the bounds are.
+ */
+internal object Segments {
+    private const val RUN_MAX = 1_000_000L
+    private val INTEGER = Regex("0|-?[1-9][0-9]*")
+
+    fun expand(value: Any?): Any? = when (value) {
+        is List<*> -> value.map { expand(it) }
+        is Map<*, *> -> value.entries.associate { (key, item) ->
+            key to if (key == "items" && item is List<*>) item.flatMap { segment(it) } else expand(item)
+        }
+        else -> value
+    }
+
+    private fun segment(item: Any?): List<Any?> {
+        if (item !is Map<*, *> || item.keys != setOf("seq")) return listOf(expand(item))
+        val bounds = item["seq"] as? List<*>
+        if (bounds == null || bounds.size != 2 || (bounds[0] is String) != (bounds[1] is String)) malformed(item)
+        val from = integer(bounds[0]) ?: malformed(item)
+        val to = integer(bounds[1]) ?: malformed(item)
+        if (to < from || to.toBigInteger() - from.toBigInteger() >= RUN_MAX.toBigInteger()) malformed(item)
+        val run = (from..to).toList()
+        return if (bounds[0] is String) run.map { it.toString() } else run
+    }
+
+    /** A bound written as a plain integer, as text or as a number: no `01`, `-0`, `1.0` or `1e2`. */
+    private fun integer(bound: Any?): Long? {
+        if (bound !is String && (bound !is BigDecimal || bound is Inexact)) return null
+        val text = bound.toString()
+        return if (INTEGER.matches(text)) text.toLongOrNull() else null
+    }
+
+    private fun malformed(item: Any?): Nothing = throw AssertionError("malformed segment ${Json.render(item)}")
+}
+
+/** A number the text did not write as a plain integer; `1e0` would otherwise equal `1`. */
+internal class Inexact(text: String) : BigDecimal(text) {
+    override fun toByte(): Byte = toInt().toByte()
+    override fun toShort(): Short = toInt().toShort()
+}
+
+/** A hand-rolled JSON codec: no library is baked beyond protobuf. */
+internal object Json {
+    fun parse(text: String): Any? = Parser(text).document()
+
+    /** The text of `value`, objects keeping their order. */
+    fun render(value: Any?): String = StringBuilder().also { write(it, value, false) }.toString()
+
+    /** The text of `value` with sorted keys and plain numbers: equal values give equal text. */
+    fun canonical(value: Any?): String = StringBuilder().also { write(it, value, true) }.toString()
+
+    fun quote(text: String): String {
+        val out = StringBuilder(text.length + 2).append('"')
+        for (c in text) {
+            when {
+                c == '"' -> out.append("\\\"")
+                c == '\\' -> out.append("\\\\")
+                c == '\n' -> out.append("\\n")
+                c == '\r' -> out.append("\\r")
+                c == '\t' -> out.append("\\t")
+                c == '\b' -> out.append("\\b")
+                c == '\u000c' -> out.append("\\f")
+                c < ' ' -> out.append("\\u%04x".format(c.code))
+                else -> out.append(c)
+            }
+        }
+        return out.append('"').toString()
+    }
+
+    private fun number(value: BigDecimal): String = value.stripTrailingZeros().toPlainString()
+
+    private fun write(out: StringBuilder, value: Any?, sorted: Boolean) {
+        when (value) {
+            null -> out.append("null")
+            is Boolean -> out.append(value.toString())
+            is CharSequence -> out.append(quote(value.toString()))
+            is Char -> out.append(quote(value.toString()))
+            is BigDecimal -> out.append(number(value))
+            is BigInteger -> out.append(value.toString())
+            is UByte, is UShort, is UInt, is ULong -> out.append(value.toString())
+            is Double -> {
+                finite(value)
+                out.append(number(BigDecimal(value.toString())))
+            }
+            is Float -> {
+                finite(value.toDouble())
+                out.append(number(BigDecimal(value.toString())))
+            }
+            is Number -> out.append(number(BigDecimal(value.toString())))
+            is Map<*, *> -> {
+                val entries = value.entries.map { it.key.toString() to it.value }
+                out.append('{')
+                (if (sorted) entries.sortedBy { it.first } else entries).forEachIndexed { at, (key, item) ->
+                    if (at > 0) out.append(',')
+                    out.append(quote(key)).append(':')
+                    write(out, item, sorted)
+                }
+                out.append('}')
+            }
+            is Iterable<*> -> list(out, value.toList(), sorted)
+            is Array<*> -> list(out, value.toList(), sorted)
+            else -> throw IllegalArgumentException("${value.javaClass.name} is not a JSON value")
+        }
+    }
+
+    private fun finite(value: Double) {
+        require(value.isFinite()) { "$value is not a JSON number" }
+    }
+
+    private fun list(out: StringBuilder, items: List<Any?>, sorted: Boolean) {
+        out.append('[')
+        items.forEachIndexed { at, item ->
+            if (at > 0) out.append(',')
+            write(out, item, sorted)
+        }
+        out.append(']')
+    }
+
+    private class Parser(private val text: String) {
+        private var at = 0
+
+        fun document(): Any? {
+            val value = value()
+            blank()
+            if (at != text.length) fail("trailing text")
+            return value
+        }
+
+        private fun fail(why: String): Nothing = throw IllegalArgumentException("JSON: $why at $at")
+
+        private fun blank() {
+            while (at < text.length && text[at].isWhitespace()) at++
+        }
+
+        private fun expect(c: Char) {
+            blank()
+            if (at >= text.length || text[at] != c) fail("expected '$c'")
+            at++
+        }
+
+        private fun value(): Any? {
+            blank()
+            if (at >= text.length) fail("unexpected end")
+            return when (val c = text[at]) {
+                '{' -> obj()
+                '[' -> arr()
+                '"' -> str()
+                't' -> literal("true", true)
+                'f' -> literal("false", false)
+                'n' -> literal("null", null)
+                else -> if (c == '-' || c.isDigit()) num() else fail("unexpected '$c'")
+            }
+        }
+
+        private fun literal(word: String, value: Any?): Any? {
+            if (!text.startsWith(word, at)) fail("expected $word")
+            at += word.length
+            return value
+        }
+
+        private fun num(): BigDecimal {
+            val from = at
+            while (at < text.length && text[at] in "+-0123456789.eE") at++
+            val raw = text.substring(from, at)
+            return try {
+                if (raw == "-0" || raw.any { it in ".eE" }) Inexact(raw) else BigDecimal(raw)
+            } catch (bad: NumberFormatException) {
+                fail("bad number")
+            }
+        }
+
+        private fun obj(): Map<String, Any?> {
+            val out = LinkedHashMap<String, Any?>()
+            expect('{')
+            blank()
+            if (at < text.length && text[at] == '}') {
+                at++
+                return out
+            }
+            while (true) {
+                blank()
+                val key = str()
+                expect(':')
+                out[key] = value()
+                blank()
+                if (at < text.length && text[at] == ',') {
+                    at++
+                    continue
+                }
+                expect('}')
+                return out
+            }
+        }
+
+        private fun arr(): List<Any?> {
+            val out = ArrayList<Any?>()
+            expect('[')
+            blank()
+            if (at < text.length && text[at] == ']') {
+                at++
+                return out
+            }
+            while (true) {
+                out.add(value())
+                blank()
+                if (at < text.length && text[at] == ',') {
+                    at++
+                    continue
+                }
+                expect(']')
+                return out
+            }
+        }
+
+        private fun str(): String {
+            if (at >= text.length || text[at] != '"') fail("expected a string")
+            at++
+            val out = StringBuilder()
+            while (true) {
+                if (at >= text.length) fail("unterminated string")
+                val c = text[at++]
+                when (c) {
+                    '"' -> return out.toString()
+                    '\\' -> {
+                        if (at >= text.length) fail("unterminated escape")
+                        when (val e = text[at++]) {
+                            '"', '\\', '/' -> out.append(e)
+                            'n' -> out.append('\n')
+                            'r' -> out.append('\r')
+                            't' -> out.append('\t')
+                            'b' -> out.append('\b')
+                            'f' -> out.append('\u000c')
+                            'u' -> {
+                                if (at + 4 > text.length) fail("short \\u escape")
+                                out.append(text.substring(at, at + 4).toIntOrNull(16)?.toChar() ?: fail("bad \\u escape"))
+                                at += 4
+                            }
+                            else -> fail("bad escape '\\$e'")
+                        }
+                    }
+                    else -> out.append(c)
+                }
+            }
+        }
+    }
+}

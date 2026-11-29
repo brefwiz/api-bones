@@ -3,14 +3,15 @@
 //! generation over the test service's crate and fixture SPEC, and refusals
 //! that leave no package behind.
 //!
-//! A test that includes this file also declares `mod common` and `mod options`
+//! A test that includes this file also declares `mod common`, `mod generated` and `mod options`
 //! at its root, and uses every item here.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
-use crate::common::{descriptor, descriptors, repo, wrapper};
+use crate::common::{descriptor, repo};
+use crate::generated::wrapper;
 use crate::options::{add_option_field, copy_dir};
 
 /// What differs between the native languages a wrapper is generated for.
@@ -40,7 +41,7 @@ pub fn descriptor_edited(name: &str, edit: impl FnOnce(&Path)) -> PathBuf {
     let contract = scratch(&format!("{name}-protos"));
     copy_dir(&repo().join("tests/l2/proto"), &contract);
     edit(&contract);
-    descriptors::compile(&contract, &scratch(&format!("{name}-shipped")))
+    api_bones_descriptor_support::compile(&contract, &scratch(&format!("{name}-shipped")))
 }
 
 /// The descriptor set of the test service's contract with the optional string

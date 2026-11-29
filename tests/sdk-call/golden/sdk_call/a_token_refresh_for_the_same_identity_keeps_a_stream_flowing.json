@@ -1,0 +1,189 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "94e27aa3acd3a27e533ade39b0b390f82ed3aaa6b60ce66347c9b6a5a2f01f47",
+  "fixture_sha256": "c913017e41c11eaf99a04cc1db3926f1e6b96da25bc991747ad738a116d4d5fa",
+  "feature": "sdk_call",
+  "line": 522,
+  "title": "A token refresh for the same identity keeps a stream flowing",
+  "steps": [
+    {
+      "text": "the events server streams 3 ticks",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "count": 3,
+            "op": "ticks"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"alice\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "alice",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller has opened a watch of the events through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "watch.open",
+          "id": "o2",
+          "sdk": "o1",
+          "ticks": 3
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "opened"
+        }
+      }
+    },
+    {
+      "text": "the caller has read the first tick of the watch",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "watch.next",
+          "id": "o3",
+          "of": "o2"
+        }
+      ],
+      "outcome": {
+        "o3": {
+          "kind": "static",
+          "value": 0
+        }
+      }
+    },
+    {
+      "text": "the caller's token is refreshed",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "alice",
+          "org": "acme",
+          "bearer": "Bearer refreshed"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller has read the next tick of the watch",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "watch.next",
+          "id": "o4",
+          "of": "o2"
+        }
+      ],
+      "outcome": {
+        "o4": {
+          "kind": "static",
+          "value": 1
+        }
+      }
+    },
+    {
+      "text": "the caller has read the next tick of the watch",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "watch.next",
+          "id": "o5",
+          "of": "o2"
+        }
+      ],
+      "outcome": {
+        "o5": {
+          "kind": "static",
+          "value": 2
+        }
+      }
+    },
+    {
+      "text": "the caller reads the next tick of the watch",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "watch.next",
+          "id": "o6",
+          "of": "o2"
+        }
+      ],
+      "outcome": {
+        "o6": {
+          "kind": "end"
+        }
+      }
+    },
+    {
+      "text": "the caller received the ticks \"0,1,2\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.ticks",
+          "of": "o2",
+          "eq": [
+            0,
+            1,
+            2
+          ]
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the watch was not refused",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.no_error",
+          "of": "o6"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the watch has ended",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "watch.next",
+          "id": "o7",
+          "of": "o2"
+        },
+        {
+          "op": "expect.over",
+          "of": "o2"
+        }
+      ],
+      "outcome": {
+        "o7": {
+          "kind": "end"
+        }
+      }
+    }
+  ]
+}

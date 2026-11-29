@@ -1,0 +1,111 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "94e27aa3acd3a27e533ade39b0b390f82ed3aaa6b60ce66347c9b6a5a2f01f47",
+  "fixture_sha256": "c913017e41c11eaf99a04cc1db3926f1e6b96da25bc991747ad738a116d4d5fa",
+  "feature": "sdk_call",
+  "line": 477,
+  "title": "Leaving a stream early releases it",
+  "steps": [
+    {
+      "text": "the events server streams 5 ticks",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "count": 5,
+            "op": "ticks"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller watches the events through the SDK and leaves after 2 ticks",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "watch.open",
+          "id": "o2",
+          "sdk": "o1",
+          "ticks": 5
+        },
+        {
+          "op": "watch.collect",
+          "id": "o3",
+          "of": "o2",
+          "leave_after": 2
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "opened"
+        },
+        "o3": {
+          "kind": "ticks",
+          "refusal": null,
+          "ticks": [
+            0,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "text": "the caller received the ticks \"0,1\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.ticks",
+          "of": "o2",
+          "eq": [
+            0,
+            1
+          ]
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the watch gives nothing after the caller left",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "watch.next",
+          "id": "o4",
+          "of": "o2"
+        },
+        {
+          "op": "expect.over",
+          "of": "o2"
+        }
+      ],
+      "outcome": {
+        "o4": {
+          "kind": "end"
+        }
+      }
+    }
+  ]
+}

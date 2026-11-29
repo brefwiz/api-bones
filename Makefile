@@ -1,6 +1,6 @@
 # Makefile for api-bones
 
-.PHONY: help fmt ci-format ci-lint ci-no-std ci-wasm ci-wasm-test ci-ffi-golden ci-test ci-e2e-rust ci-coverage \
+.PHONY: help fmt ci-format ci-lint ci-no-std ci-wasm ci-wasm-test ci-ffi-golden ci-e2e-ffi-lane ci-e2e-kotlin-lane ci-test ci-e2e-rust e2e-lane-rust e2e-lane-kotlin ci-coverage \
 	ci-sdk-publish-rust-dry-run ci-sdk-publish-typescript-dry-run ci-audit ci-deny build clean \
 	proto-lint proto-breaking ci-release-readiness spec-check \
 	ci-build-check library-darwin-tree-check sdk-e2e-check sdk-e2e-prebuild sc-001-check ci-doc \
@@ -23,7 +23,13 @@ include build/brefwiz-codegen.mk
 # coverage-build and coverage). Both fragments are vendored byte-for-byte and
 # never edited here; ci-workflows revendor-build-fragments.py refreshes them.
 # The two cucumber lanes are harness = false, which nextest cannot enumerate,
-# so they stay out of the archive and ci-e2e-rust runs them in gate-e2e-rust.
+# so they stay out of the archive; the e2e-prebuild job builds them once and the
+# gate-e2e-<n> jobs run them (mk/e2e-fanout.mk).
+# The lane crate holds the same steps behind a lane harness; its runs are the
+# ci-e2e-ffi-lane and ci-e2e-kotlin-lane targets, which the rust and kotlin lanes chain. Its
+# unit tests (the reference dispatcher, the runner contract) are ordinary lib
+# tests and stay in the archive; the steps it includes are test code, which
+# cargo-llvm-cov leaves out of the report for sitting under `tests/`.
 COVERAGE_EXCLUDE := api-bones-contract-rust api-bones-sdk-call-contract-rust api-bones-internal-bdd api-bones-library-roots api-bones-wasm-test-server api-bones-test-service-l2
 COVERAGE_ALL_FEATURES := true
 COVERAGE_FAIL_UNDER_LINES := 96
@@ -34,6 +40,16 @@ COVERAGE_IGNORE_REGEX := api-bones-sdk-ffi/src/bin/
 
 include build/brefwiz-coverage-common.mk
 include build/brefwiz-coverage-split.mk
+
+# The release guard of the lane harness; it adds itself to ci-ffi-golden.
+include mk/testkit-guard.mk
+
+# The e2e prebuild, the per-language lanes and their join; its tool variables
+# are read by the lane recipes below and by mk/sdk-call.mk.
+include mk/e2e-fanout.mk
+
+# The proof of each target of the sdk-call surface and the nightly mutation canary.
+include mk/sdk-call.mk
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2}'
@@ -51,8 +67,8 @@ ci-lint: ci-no-std ci-wasm library-darwin-tree-check ## Run Clippy (CI — zero 
 	# ci-wasm is what compiles the crates for the browser.
 	# Without --all-features, where tls-native-roots would win, so the bundled
 	# webpki root source compiles in each library crate.
-	cargo check --locked -p api-bones-sdk -p api-bones-batch -p api-bones-page
-	cargo clippy --locked --workspace --all-targets --all-features --no-deps -- -D warnings
+	cargo check --locked --keep-going -p api-bones-sdk -p api-bones-batch -p api-bones-page
+	cargo clippy --locked --keep-going --workspace --all-targets --all-features --no-deps -- -D warnings
 
 ci-doc: ## Check documentation builds with no broken intra-doc links (CI)
 	# Nothing else in this repo compiles documentation: ci-lint is clippy, which
@@ -60,15 +76,15 @@ ci-doc: ## Check documentation builds with no broken intra-doc links (CI)
 	# invisibly until the rustdoc JSON emit in the test job started failing on
 	# them — and because rustdoc aborts at the first crate that fails, they
 	# surfaced one crate per CI round. This checks the whole workspace at once.
-	RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps
+	RUSTDOCFLAGS="-D warnings" cargo doc --locked --keep-going --workspace --all-features --no-deps
 
 ci-no-std: ## Verify no_std compilation (core-only, alloc, alloc+serde regression guard for issue 80)
-	cargo check --locked --no-default-features
-	cargo check --locked --no-default-features --features alloc
-	cargo check --locked --no-default-features --features alloc,serde
+	cargo check --locked --keep-going --no-default-features
+	cargo check --locked --keep-going --no-default-features --features alloc
+	cargo check --locked --keep-going --no-default-features --features alloc,serde
 
 ci-wasm: ## Build the runtime seam, the browser transport and the crates on them for wasm32-unknown-unknown (CI)
-	cargo build --locked --target wasm32-unknown-unknown -p api-bones-rt -p api-bones-transport -p api-bones-stream -p api-bones-page -p api-bones-batch -p api-bones-sdk --features wasm
+	cargo build --locked --keep-going --target wasm32-unknown-unknown -p api-bones-rt -p api-bones-transport -p api-bones-stream -p api-bones-page -p api-bones-batch -p api-bones-sdk --features wasm
 
 ci-wasm-test: ## Run the api-bones-rt, fetch-transport and Node-exchange wasm-bindgen-test suites in Node (CI)
 	# The runner is wasm-bindgen-test-runner from the CI image, which executes
@@ -77,7 +93,7 @@ ci-wasm-test: ## Run the api-bones-rt, fetch-transport and Node-exchange wasm-bi
 	# stopped here: it writes its base URL to the address file once it listens,
 	# and the suite reads the URL from API_BONES_TEST_SERVER. The trap stops
 	# that one process by the pid this recipe recorded.
-	cargo build --locked -p api-bones-wasm-test-server
+	cargo build --locked --keep-going -p api-bones-wasm-test-server
 	set -eu; \
 	dir=$$(mktemp -d); \
 	"$${CARGO_TARGET_DIR:-target}/debug/api-bones-wasm-test-server" --addr-file "$$dir/addr" & \
@@ -201,7 +217,75 @@ ci-ffi-golden: ## Generate the uniffi bindings, compare them with the tracked go
 	done; \
 	exit $$status
 
-ci-test: ci-e2e-rust ## Run tests with nextest (local one-shot; CI runs the coverage archive)
+# ─── The sdk-call lanes ──────────────────────────────────────────────────────
+# One run of the Rust cucumber steps per lane. The steps are the only test
+# logic: a lane carries each call they make to a dispatcher over the lane
+# harness, and the census of the run fails when a lane left an export or an
+# idiom unexercised. Each lane writes its evidence to
+# $(LANE_EVIDENCE)/<lane>/sdk-provenance.jsonl and tars it to
+# target/sdk-evidence-<lane>.tar.gz whether the run passed or not, so the CI
+# step that uploads it always finds a file.
+LANE_CRATE := api-bones-sdk-lane
+LANE_FEATURES_FILE := tests/sdk-call/features/sdk_call.feature
+LANE_DISPATCH := tests/sdk-call/kotlin/LaneDispatch.kt
+LANE_WORK := target/sdk-lane
+LANE_EVIDENCE := $(or $(BREFWIZ_SDK_EVIDENCE),target/sdk-evidence)
+# The ten pinned jars of both Kotlin proofs, baked into the CI image so no job
+# contacts a registry. Compiling and running read them by this one directory.
+LANE_JARS ?= /opt/jvm-sdk-lane
+LANE_CP = $(shell printf '%s:' $(LANE_JARS)/*.jar)
+# The SPEC of the wrapper the lane drives: this repo's SPEC.md declares no
+# Kotlin package, so the wrapper golden's fixture SPEC names it.
+LANE_WRAPPER_SPEC := api-bones-sdk-gen/tests/fixtures/wrapper-kotlin/spec.fixture.md
+LANE_DESCRIPTOR := api-bones-test-service-ts/dist/contract.binpb
+# Every proto the Kotlin messages are generated from, with its imports.
+LANE_PROTO_ROOTS := tests/l2/proto tests/shared/proto api-bones-protos/proto api-bones-sdk-testkit/proto
+# One library carries the four uniffi namespaces the Kotlin side loads.
+LANE_NAMESPACES := api_bones_test_service_l2 api_bones_sdk_ffi api_bones_sdk_testkit api_bones_sdk_lane
+LANE_LIB = $(E2E_LANE_LIB)
+# Set LANE_REGENERATE=1 to rewrite $(LANE_DISPATCH) instead of checking it.
+LANE_DISPATCH_MODE = $(if $(LANE_REGENERATE),,--check)
+
+ci-e2e-ffi-lane: export CARGO_PROFILE_DEV_DEBUG := 0
+ci-e2e-ffi-lane: export CARGO_PROFILE_TEST_DEBUG := 0
+ci-e2e-ffi-lane: ## Run the sdk-call steps through the Rust reference dispatcher over the uniffi exports (SDK_LANE=ffi)
+	mkdir -p $(LANE_EVIDENCE)/ffi
+	@set -u; status=0; \
+	SDK_LANE=ffi BREFWIZ_SDK_EVIDENCE=$(LANE_EVIDENCE)/ffi SDK_LANE_FEATURES="$(CURDIR)/$(LANE_FEATURES_FILE)" \
+		$(SDK_LANE_FFI) || status=$$?; \
+	tar -czf target/sdk-evidence-ffi.tar.gz -C $(LANE_EVIDENCE)/ffi . ; \
+	exit $$status
+
+# The lane library is built once, bound to Kotlin in library mode so the one
+# directory holds every namespace, wrapped by the generator, and run under
+# java with each namespace pointed at that library. The generated dispatch is
+# compared with the committed file before anything compiles, so a wrapper that
+# moved without it fails here and not in a scenario. Needs the test service's
+# contract descriptor, which ci-sdk-autogenerate writes.
+ci-e2e-kotlin-lane: export CARGO_PROFILE_DEV_DEBUG := 0
+ci-e2e-kotlin-lane: export CARGO_PROFILE_TEST_DEBUG := 0
+ci-e2e-kotlin-lane: ## Run the sdk-call steps through the generated Kotlin dispatch over the Kotlin wrapper (SDK_LANE=kotlin)
+	@test -f $(LANE_DESCRIPTOR) || { echo "ci-e2e-kotlin-lane: $(LANE_DESCRIPTOR) is missing; ci-sdk-autogenerate writes it"; exit 1; }
+	@test "$$(ls $(LANE_JARS)/*.jar 2>/dev/null | wc -l)" = 10 || { echo "ci-e2e-kotlin-lane: $(LANE_JARS) does not hold the ten pinned jars the CI image bakes"; exit 1; }
+	rm -rf $(LANE_WORK)/kotlin
+	mkdir -p $(LANE_WORK)/kotlin/classes $(LANE_WORK)/kotlin/proto-java $(LANE_WORK)/kotlin/proto-kotlin $(LANE_EVIDENCE)/kotlin
+	$(E2E_COMPILE_SKIP) cargo build --locked --keep-going -p $(LANE_CRATE) --features testkit --lib
+	$(UNIFFI_BINDGEN) generate --library $(LANE_LIB) --language kotlin --out-dir $(LANE_WORK)/kotlin/bindings
+	$(SDK_GEN) wrapper kotlin --crate tests/l2 --spec $(LANE_WRAPPER_SPEC) --descriptor $(LANE_DESCRIPTOR) --bindings $(LANE_WORK)/kotlin/bindings --out $(LANE_WORK)/kotlin/wrapper
+	$(SDK_CALL_GEN) lane kotlin $(LANE_DISPATCH_MODE) --crate tests/l2 --descriptor $(LANE_DESCRIPTOR) --methods $(LANE_WORK)/kotlin/wrapper/l2-methods.json --lane-crate tests/sdk-call/lane --out $(LANE_DISPATCH)
+	protoc $(foreach root,$(LANE_PROTO_ROOTS),-I $(root)) --java_out=$(LANE_WORK)/kotlin/proto-java --kotlin_out=$(LANE_WORK)/kotlin/proto-kotlin $$(find $(LANE_PROTO_ROOTS) -name '*.proto')
+	javac -nowarn -cp "$(LANE_CP)" -d $(LANE_WORK)/kotlin/classes $$(find $(LANE_WORK)/kotlin/proto-java -name '*.java')
+	JAVA_OPTS=-Xmx3g kotlinc -nowarn -cp "$(LANE_CP)$(LANE_WORK)/kotlin/classes" -d $(LANE_WORK)/kotlin/classes $(LANE_WORK)/kotlin/wrapper/src/main/kotlin $(LANE_WORK)/kotlin/proto-kotlin $(LANE_DISPATCH)
+	printf 'features: "%s"\n' "$(CURDIR)/$(LANE_FEATURES_FILE)" | protoc $(foreach root,$(LANE_PROTO_ROOTS),-I $(root)) --encode=bones.sdk.testkit.v1.LaneConfig bones/sdk/testkit/v1/lane.proto > $(LANE_WORK)/kotlin/lane.config
+	@set -u; status=0; \
+	version=$$(sed -n 's/^version = "\(.*\)"/\1/p' $(LANE_WORK)/kotlin/wrapper/build.gradle.kts); \
+	SDK_LANE=kotlin BREFWIZ_SDK_EVIDENCE=$(LANE_EVIDENCE)/kotlin LANE_WRAPPER_VERSION="$$version" LANE_DISPATCH_SHA256="$$(sha256sum $(LANE_DISPATCH) | cut -d' ' -f1)" \
+		java -cp "$(LANE_CP)$(LANE_WORK)/kotlin/classes" $(foreach ns,$(LANE_NAMESPACES),-Duniffi.component.$(ns).libraryOverride=$(LANE_LIB)) \
+		com.brefwiz.apibones.testservice.lane.LaneDispatchKt $(LANE_WORK)/kotlin/lane.config || status=$$?; \
+	tar -czf target/sdk-evidence-kotlin.tar.gz -C $(LANE_EVIDENCE)/kotlin . ; \
+	exit $$status
+
+ci-test: ci-e2e-rust sdk-call-tracked-guard ## Run tests with nextest (local one-shot; CI runs the coverage archive)
 	# Both cucumber lanes are excluded: their test targets are harness = false,
 	# and nextest enumerates targets with `--list`, which such a binary does
 	# not accept. ci-e2e-rust runs them. The wasm test server is the wasm32
@@ -214,14 +298,33 @@ ci-test: ci-e2e-rust ## Run tests with nextest (local one-shot; CI runs the cove
 # recipe that replaces RUSTFLAGS, as the platform's own build actions rely on.
 ci-e2e-rust: export CARGO_PROFILE_DEV_DEBUG := 0
 ci-e2e-rust: export CARGO_PROFILE_TEST_DEBUG := 0
+e2e-lane-rust: export CARGO_PROFILE_DEV_DEBUG := 0
+e2e-lane-rust: export CARGO_PROFILE_TEST_DEBUG := 0
 # Each two-pass cucumber suite writes JUnit beside this path, one file per pass
 # (cucumber-junit-serial.xml, cucumber-junit-isolated-<shard>.xml). A later suite
 # overwrites them, so after a failure they hold the failing suite's passes.
 ci-e2e-rust: export CUCUMBER_OUT_JUNIT := $(CURDIR)/target/cucumber-junit.xml
+e2e-lane-rust: export CUCUMBER_OUT_JUNIT := $(CURDIR)/target/cucumber-junit.xml
 # The sdk_wasm_integrity lane alters a copy of the built test-service wrapper
 # package, so the wrapper build (ci-sdk-autogenerate ends in `wrapper build-ts`)
-# comes first; a missing build fails the lane rather than skipping it.
-ci-e2e-rust: ci-sdk-autogenerate ## Run what nextest cannot carry: the Gherkin contracts and doctests
+# comes first; a missing build fails the lane rather than skipping it. In CI
+# the e2e-prebuild job runs it and ships the packages in the archive.
+# The local one-shot: every lane, one after the other. CI runs the same
+# targets as gate-e2e-0 (rust) and gate-e2e-1 (kotlin).
+ci-e2e-rust: ci-sdk-autogenerate ## Run what nextest cannot carry: the Gherkin contracts and doctests (local one-shot; CI fans these out)
+	$(MAKE) e2e-doctest-stream
+	$(MAKE) e2e-lane-rust
+	$(MAKE) e2e-lane-kotlin
+
+e2e-lane-kotlin: ci-e2e-kotlin-lane ## The Kotlin sdk-call lane (gate-e2e-1 also runs the Kotlin proof)
+
+# sdk-call-record comes first, so the goldens and generated suites exist and are
+# tarred before any gate below can stop the run. This target does not hold them
+# to the committed state: sdk-call-tracked-guard does, as the join of the gate-e2e-<n> jobs
+# and as a prerequisite of ci-test and ci-coverage.
+# The rust lane compiles its own cargo tests (gate-e2e-0 restores warm caches);
+# only the kotlin and typescript lanes run from the prebuilt archive.
+e2e-lane-rust: sdk-call-record ## The Gherkin contracts, then the ffi sdk-call lane (gate-e2e-0)
 	# The job has a fixed ceiling and these runs share it. Compile and link a
 	# package's test targets before its runs, so its binaries link in parallel
 	# rather than one per serial run. The prebuild is per package and directly
@@ -231,6 +334,9 @@ ci-e2e-rust: ci-sdk-autogenerate ## Run what nextest cannot carry: the Gherkin c
 	# builds other artifacts than the runs below and they would relink (and it
 	# would give api-bones-library-roots the operating system roots it exists to
 	# exclude).
+	# The contract's literal steps over the Layer 2 clients, against their own
+	# loopback server. First, so no later gate's failure keeps them from running.
+	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call_steps
 	# A cucumber suite is its own harness (harness = false), so nextest cannot
 	# carry it. Both contracts are pure classification/config assertions, so
 	# neither needs a live stack and both run synchronously.
@@ -255,12 +361,14 @@ ci-e2e-rust: ci-sdk-autogenerate ## Run what nextest cannot carry: the Gherkin c
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_fleet_connect_bound
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_anchored_peer
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_root_store
-	cargo test --no-fail-fast -p api-bones-contract-rust --test connect_pagination --locked
-	cargo test --no-fail-fast -p api-bones-contract-rust --test connect_batch --locked
-	cargo test --no-fail-fast -p api-bones-contract-rust --test connect_batch_identity_guard --locked
-	cargo test --no-fail-fast -p api-bones-contract-rust --test connect_batch_fleet_transport --locked
-	cargo test --no-fail-fast -p api-bones-contract-rust --test connect_paged_without_batch --locked
-	cargo test --no-fail-fast -p api-bones-contract-rust --test connect_rate_limit_retry --locked
+	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_pagination
+	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --lib
+	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call_ffi
+	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_batch
+	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_batch_identity_guard
+	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_batch_fleet_transport
+	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_paged_without_batch
+	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_rate_limit_retry
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_retry_after
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test typed_fields
 	cargo test --locked --no-run --timings -p api-bones-library-roots --tests
@@ -270,11 +378,6 @@ ci-e2e-rust: ci-sdk-autogenerate ## Run what nextest cannot carry: the Gherkin c
 	# Its unit tests run here, in the one feature combination that compiles it.
 	cargo test --locked --no-run --timings -p api-bones --lib --no-default-features --features tls-webpki-roots
 	cargo test --locked --no-fail-fast -p api-bones --lib --no-default-features --features tls-webpki-roots
-	# nextest runs no doctests. The rotating client refuses a response type
-	# without stream control at compile time, and a compile_fail example on
-	# rotating_stream is the proof, so that crate's doctests run here, where
-	# gate-e2e-rust reaches them.
-	cargo test --locked --doc --no-fail-fast -p api-bones-stream --all-features
 	cargo test --locked --no-run --timings -p api-bones-internal-bdd --tests
 	cargo test --locked --no-fail-fast -p api-bones-internal-bdd --test connect_code
 	cargo test --locked --no-fail-fast -p api-bones-internal-bdd --test error_type_mode
@@ -291,23 +394,28 @@ ci-e2e-rust: ci-sdk-autogenerate ## Run what nextest cannot carry: the Gherkin c
 	cargo test --locked --no-fail-fast -p api-bones-internal-bdd --test sdk_ffi_layer
 	cargo test --locked --no-run --timings -p api-bones-sdk-call-contract-rust --tests
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call
+	# The ffi exports through a Rust host, and one canary per form of expectation
+	# through the direct and the ffi lane.
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test ffi_call
+	# The same steps once more through the ffi lane; the cdylib it loads is built
+	# here, after every gate above, so a lane failure never hides a contract one.
+	$(MAKE) ci-e2e-ffi-lane
 
-ci-coverage: ci-e2e-rust ## Enforce the line and function floor (one-shot local run with the same gate knobs CI reads)
+ci-coverage: ci-e2e-rust sdk-call-tracked-guard ## Enforce the line and function floor (one-shot local run with the same gate knobs CI reads)
 	cargo llvm-cov nextest --locked --no-fail-fast --workspace $(foreach c,$(COVERAGE_EXCLUDE),--exclude $(c)) --all-features --profile $(COVERAGE_NEXTEST_PROFILE) $(_COVERAGE_IGNORE) $(_COVERAGE_LINE_GATE) $(_COVERAGE_FUNCTION_GATE)
 
 # Publish rehearsals, one per declared SDK language: the release operation
 # minus the upload, so a broken include or files list fails at PR time rather
 # than after a tag.
 ci-sdk-publish-rust-dry-run: ## Rehearse the crate publish without uploading
-	cargo package --locked -p api-bones-connect --allow-dirty --no-verify
+	cargo package --locked --keep-going -p api-bones-connect --allow-dirty --no-verify
 
 ci-sdk-publish-typescript-dry-run: ts-types-generate ## Rehearse the npm publish without uploading
 	cd api-bones-connect-ts && npm install --no-audit --no-fund && npm publish --dry-run
 	cd api-bones-types && npm install --no-audit --no-fund && npm run build && npm publish --dry-run
 
 build: ## Build the crate
-	cargo build --locked --release
+	cargo build --locked --keep-going
 
 ci-audit: ## Run cargo audit (PLATFORM-008 — strict, no default ignores). Pass ADVISORY_DB=... to use a local clone.
 	cargo audit $(if $(ADVISORY_DB),--db $(ADVISORY_DB),)
@@ -378,9 +486,9 @@ sc-001-check: ## SC-001: ban tracing_subscriber::fmt in main/bin entry points
 
 .PHONY: ci-build-check
 ci-build-check: ## Compile-check all feature combinations
-	cargo check --locked --workspace --all-targets --all-features
-	cargo check --locked --no-default-features
-	cargo check --locked --no-default-features --features tls-webpki-roots
+	cargo check --locked --keep-going --workspace --all-targets --all-features
+	cargo check --locked --keep-going --no-default-features
+	cargo check --locked --keep-going --no-default-features --features tls-webpki-roots
 
 # A binary linking a client library cross-links to macOS from a Linux host, so
 # the library crates' dependency trees carry no Apple framework, platform

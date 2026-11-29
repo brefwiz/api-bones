@@ -1,7 +1,7 @@
 [package]
 name = "api-bones-sdk-gen"
 version = "7.0.1"
-publish = false
+publish = ["brefwiz"]
 edition = "2024"
 authors = ["Gregoire Salingue"]
 license = "LicenseRef-Brefwiz-Proprietary"
@@ -9,11 +9,16 @@ description = "CLI for generating Brefwiz Rust + TypeScript SDKs with default-on
 repository = "https://github.com/brefwiz/api-bones"
 readme = "README.md"
 
+[lib]
+name = "api_bones_sdk_gen"
+path = "src/lib.rs"
+
 [[bin]]
 name = "api-bones-sdk-gen"
 path = "src/main.rs"
 
 [dependencies]
+api-bones-i18n = { path = "../api-bones-i18n", version = "^0.2.1", registry = "brefwiz" }
 api-bones-progenitor = { path = "../api-bones-progenitor", version = "^4.4.2", registry = "brefwiz" }
 api-bones-sdk-model = { version = "0.4.0", path = "../api-bones-sdk-model", registry = "brefwiz" }
 brotli = { version = "8", default-features = false, features = ["std"] }
@@ -27,5 +32,5 @@ serde_json = "1"
 serde_yaml = "0.9"
 
 [dev-dependencies]
-api-bones-protos = { path = "../api-bones-protos", version = "^0.11.0", registry = "brefwiz" }
+api-bones-descriptor-support = { path = "../api-bones-descriptor-support" }
 protox = "0.9"

@@ -26,6 +26,8 @@ pub mod call;
 mod ctx;
 mod error;
 mod handle;
+#[cfg(all(feature = "testkit", not(target_arch = "wasm32")))]
+pub mod lane;
 mod span;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod test_pages;

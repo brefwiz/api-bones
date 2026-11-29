@@ -87,3 +87,45 @@ Feature: Error catalog strings match the arguments their code declares
       | arguments                | problem                                                  |
       | Seat:string              | declared argument name `Seat` is not `^[a-z][a-z0-9_]{0,63}$` |
       | seat:string, seat:int64  | argument `seat` is declared twice                        |
+
+  @state:happy
+  Scenario: The platform ships an error catalog for every platform locale
+    When the platform error catalogs are listed
+    Then the platform catalogs cover every platform locale
+
+  @state:happy
+  Scenario Outline: The platform catalog of a locale passes the declaration check
+    When the error-catalog check runs over the platform catalog of "<locale>"
+    Then the error-catalog check passes
+
+    Examples:
+      | locale |
+      | en |
+      | fr |
+      | de |
+      | es |
+      | it |
+      | pt-BR |
+      | nl |
+      | sv |
+      | da |
+      | fi |
+      | nb |
+      | pl |
+      | cs |
+      | sk |
+      | sl |
+      | hr |
+      | hu |
+      | ro |
+      | bg |
+      | el |
+      | et |
+      | lv |
+      | lt |
+      | tr |
+      | ja |
+      | ko |
+      | zh-Hans |
+      | he |
+      | ar |

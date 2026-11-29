@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
+#
+# The library a foreign dispatcher loads to run the sdk-call steps over its own
+# wrapper. It links the Rust steps, the test service's Layer 2 and the lane
+# harness into one cdylib, so every uniffi namespace (the test service, the
+# host boundary, the harness) resolves to the same library. The `sdk-lane-ffi`
+# binary runs the same steps through the Rust reference dispatcher. Never
+# published, never part of a release build.
+[package]
+name = "api-bones-sdk-lane"
+version = "0.0.0"
+edition = "2024"
+publish = false
+# Unpublished; depends on the proprietary steps of the contract.
+license = "LicenseRef-Brefwiz-Proprietary"
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["testkit"]
+# The Rust steps call the Layer 2 clients through the lane proxies.
+testkit = ["api-bones-test-service-l2/testkit"]
+
+[dependencies]
+# The steps of the contract, shared with the direct lane's test.
+api-bones-sdk-call-contract-rust = { path = "../rust" }
+# The test service's Layer 2: the surface the lane goes through.
+api-bones-test-service-l2 = { path = "../../l2", features = ["uniffi", "sdk-all"] }
+# The wrapper codec the constant export's answer is decoded with.
+api-bones-sdk = { path = "../../../api-bones-sdk" }
+# The native host boundary the uniffi exports of the test service are driven through.
+api-bones-sdk-ffi = { path = "../../../api-bones-sdk-ffi" }
+# The harness a foreign dispatcher pumps.
+api-bones-sdk-testkit = { path = "../../../api-bones-sdk-testkit", features = ["runtime"] }
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync"] }
+serde_json = "1"
+# The export the foreign side registers the runner of the steps through.
+uniffi = "0.31"
+
+[[bin]]
+name = "sdk-lane-ffi"
+path = "src/main.rs"

@@ -12,11 +12,16 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import type { Patch, Seen } from "@brefwiz/api-bones-test-service";
 
 const SERVER = fileURLToPath(import.meta.resolve("@brefwiz/api-bones-test-service/bin"));
+
+/** How long the server may take to go quiet, and the pause between two looks at what it saw. */
+const QUIET_BOUND_MS = 10_000;
+const QUIET_POLL_MS = 20;
 
 /** A change of the caller the server scripts while it handles a request. */
 export interface CallerChange {
@@ -106,6 +111,23 @@ export class Provider {
     const response = await fetch(`${this.#control}/seen`);
     if (!response.ok) throw new Error(`the sdk-call server refused /seen: ${await response.text()}`);
     return (await response.json()) as Seen[];
+  }
+
+  /** Waits until the server has admitted no request for `quietMs`; fails when it has not gone quiet within the bound. */
+  async quiet(quietMs: number): Promise<void> {
+    if (quietMs > QUIET_BOUND_MS) throw new Error(`a quiet of ${quietMs} ms exceeds ${QUIET_BOUND_MS} ms`);
+    const deadline = Date.now() + QUIET_BOUND_MS;
+    let count = (await this.seen()).length;
+    let since = Date.now();
+    while (Date.now() - since < quietMs) {
+      if (Date.now() >= deadline) throw new Error(`the server was not quiet for ${quietMs} ms within ${QUIET_BOUND_MS} ms`);
+      await delay(QUIET_POLL_MS);
+      const now = (await this.seen()).length;
+      if (now !== count) {
+        count = now;
+        since = Date.now();
+      }
+    }
   }
 
   async clearSeen(): Promise<void> {

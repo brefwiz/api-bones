@@ -9,18 +9,20 @@
 //! altered by the scenario's steps.
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::PathBuf;
+use std::process::Output;
 
+use api_bones_descriptor_support::repo;
 use cucumber::{World, given, then, when};
 
-#[path = "../../../api-bones-sdk-gen/tests/common/descriptors.rs"]
-mod descriptors;
+#[path = "common/generator.rs"]
+mod generator;
 #[path = "../../../api-bones-sdk-gen/tests/common/options.rs"]
 mod options;
 #[path = "common/scratch.rs"]
 mod scratch;
 
+use generator::generator_command;
 use scratch::Scratch;
 
 /// What differs between the native languages a wrapper is generated for.
@@ -94,10 +96,6 @@ fn language_of(key: &str) -> &'static Language {
     }
 }
 
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
 #[derive(Default, World)]
 struct NativeWorld {
     language: Option<&'static Language>,
@@ -158,7 +156,7 @@ impl NativeWorld {
             assert_ne!(text, altered, "the field `{from}` is not declared");
             fs::write(&numbers, altered).expect("an altered proto");
         }
-        descriptors::compile(&contract, &dir.join("shipped"))
+        api_bones_descriptor_support::compile(&contract, &dir.join("shipped"))
     }
 }
 
@@ -302,9 +300,8 @@ fn when_generated(world: &mut NativeWorld, key: String) {
     let spec = world.dir().join("SPEC.md");
     fs::write(&spec, &world.spec).expect("a SPEC");
     let out = world.out();
-    let mut command = Command::new(env!("CARGO"));
+    let mut command = generator_command();
     command
-        .args(["run", "--locked", "-q", "-p", "api-bones-sdk-gen", "--"])
         .args(["wrapper", world.language().key, "--crate"])
         .arg(repo().join("tests/l2"))
         .arg("--spec")
@@ -392,6 +389,69 @@ fn then_refused(world: &mut NativeWorld, message: String) {
 fn then_says(world: &mut NativeWorld, message: String) {
     let stderr = world.stderr();
     assert!(stderr.contains(&message), "{stderr}");
+}
+
+/// The generated source `file` from its `pages()` walk up to its `items()`
+/// walk, whitespace collapsed.
+fn walk_by_pages(world: &mut NativeWorld, file: &str) -> String {
+    let source = fs::read_to_string(world.out().join(file)).expect("a source");
+    let (_, from_pages) = source.split_once(" pages()").expect("a walk by pages");
+    let (walk, _) = from_pages
+        .split_once(" items()")
+        .expect("a walk by items after the walk by pages");
+    walk.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[then(expr = "the walk by pages in {string} holds {string}")]
+fn then_walk_holds(world: &mut NativeWorld, file: String, text: String) {
+    let walk = walk_by_pages(world, &file);
+    assert!(walk.contains(&text), "{walk}");
+}
+
+/// Counts the walk's own cancels of the list; `task.cancel()` ends the task
+/// that reads it, not the list.
+#[then(expr = "the walk by pages in {string} cancels the list {int} time\\(s\\)")]
+fn then_walk_cancels(world: &mut NativeWorld, file: String, times: usize) {
+    let walk = walk_by_pages(world, &file);
+    let cancels = walk.matches("cancel()").count() - walk.matches("task.cancel()").count();
+    assert_eq!(cancels, times, "{walk}");
+}
+
+/// Counts the walk's own leaves of the list through the core.
+#[then(expr = "the walk by pages in {string} leaves the list {int} time\\(s\\)")]
+fn then_walk_leaves(world: &mut NativeWorld, file: String, times: usize) {
+    let walk = walk_by_pages(world, &file);
+    assert_eq!(walk.matches("ffi.leave()").count(), times, "{walk}");
+}
+
+/// The generated `Reader` class of `file`, whitespace collapsed.
+fn list_reader(world: &mut NativeWorld, file: &str) -> String {
+    let source = fs::read_to_string(world.out().join(file)).expect("a source");
+    let (_, from_reader) = source
+        .split_once("final class Reader")
+        .expect("a list reader");
+    let (reader, _) = from_reader
+        .split_once("\n    }\n")
+        .expect("the end of the list reader");
+    reader.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[then(expr = "the list reader in {string} holds {string}")]
+fn then_reader_holds(world: &mut NativeWorld, file: String, text: String) {
+    let reader = list_reader(world, &file);
+    assert!(reader.contains(&text), "{reader}");
+}
+
+#[then(expr = "the list reader in {string} leaves the list through the core {int} time\\(s\\)")]
+fn then_reader_leaves(world: &mut NativeWorld, file: String, times: usize) {
+    let reader = list_reader(world, &file);
+    assert_eq!(reader.matches("ffi?.leave()").count(), times, "{reader}");
+}
+
+#[then(expr = "the list reader in {string} cancels the list {int} time\\(s\\)")]
+fn then_reader_cancels(world: &mut NativeWorld, file: String, times: usize) {
+    let reader = list_reader(world, &file);
+    assert_eq!(reader.matches("cancel()").count(), times, "{reader}");
 }
 
 #[tokio::main]

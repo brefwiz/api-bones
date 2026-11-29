@@ -12,10 +12,9 @@
 /// The host's credential answer is not usable: it is not a function, not
 /// bytes, or ends before it names an answer. The call fails closed with
 /// nothing sent as an unknown caller.
-#[doc(hidden)]
-#[must_use]
-pub fn unreadable(why: &str) -> connectrpc::ConnectError {
-    connectrpc::ConnectError::failed_precondition(format!("the host's credential {why}"))
+#[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+pub(crate) fn unreadable(why: &str) -> connectrpc::ConnectError {
+    crate::error::sdk_refusal(format!("the host's credential {why}"))
 }
 
 /// The host's `credential()` threw or rejected: the source could not answer.
@@ -209,6 +208,7 @@ mod tests {
     fn an_unreadable_answer_is_a_failed_precondition_naming_why() {
         let error = unreadable("is not bytes");
         assert_eq!(error.code, ErrorCode::FailedPrecondition);
+        assert!(crate::error::is_sdk_refusal(&error), "{error:?}");
         assert!(
             error
                 .message

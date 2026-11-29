@@ -78,6 +78,9 @@ pub type Number = generated::contract::sdk::v1::Number;
 /// The eight-field request of `NumbersClient::echo_fields`.
 pub type EightFields = generated::contract::sdk::v1::EightFields;
 
+/// The options message of `NumbersClient`: what a lane hands its client.
+pub type NumbersOptions = generated::contract::sdk::v1::NumbersOptions;
+
 /// One widget of the `Widgets` service.
 pub type Widget = generated::contract::v1::Widget;
 

@@ -26,6 +26,8 @@ use connectrpc::{
 };
 use tokio::io::AsyncReadExt;
 
+#[path = "steps/canary.rs"]
+mod canary;
 #[path = "../../../rust/tests/steps/support.rs"]
 mod support;
 #[path = "steps/ticks.rs"]
@@ -359,6 +361,8 @@ struct TestHost {
     spans: Mutex<Vec<String>>,
     /// The bytes of every span report, as the core handed them over.
     span_bytes: Mutex<Vec<Vec<u8>>>,
+    /// Holds the process's ffi revision cache shared for as long as the host lives.
+    _cache: api_bones_sdk_call_contract_rust::SharedCache,
 }
 
 impl TestHost {
@@ -374,6 +378,7 @@ impl TestHost {
             unauthenticated: AtomicUsize::new(0),
             spans: Mutex::new(Vec::new()),
             span_bytes: Mutex::new(Vec::new()),
+            _cache: api_bones_sdk_call_contract_rust::shared_cache(),
         })
     }
 
@@ -427,11 +432,11 @@ impl FfiHost for TestHost {
 // ---- helpers over the exports --------------------------------------------------
 
 async fn widgets(url: &str, host: &Arc<TestHost>) -> Arc<l2::WidgetsClientFfi> {
-    l2::WidgetsClientFfi::new(url.to_owned(), host.clone(), Vec::new()).expect("a client")
+    l2::WidgetsClientFfi::new(Some(url.to_owned()), host.clone(), Vec::new()).expect("a client")
 }
 
 async fn numbers(url: &str, host: &Arc<TestHost>) -> Arc<l2::NumbersClientFfi> {
-    l2::NumbersClientFfi::new(url.to_owned(), host.clone(), Vec::new()).expect("a client")
+    l2::NumbersClientFfi::new(Some(url.to_owned()), host.clone(), Vec::new()).expect("a client")
 }
 
 async fn get_widget(client: &Arc<l2::WidgetsClientFfi>, id: &str) -> Result<Vec<u8>, FfiError> {
@@ -564,8 +569,8 @@ async fn a_batch_answers_one_outcome_per_id_in_request_order() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stream_cancelled_mid_flight_ends_with_none() {
     let (_shared, url) = serve().await;
-    let client =
-        l2::EventsClientFfi::new(url, TestHost::new("principal-a"), Vec::new()).expect("a client");
+    let client = l2::EventsClientFfi::new(Some(url), TestHost::new("principal-a"), Vec::new())
+        .expect("a client");
     let ticks = [0x08, 5].to_vec();
 
     let handle = l2::api_bones_eventsclient_watch(client, ticks, FfiCallCtx::default())
@@ -712,7 +717,7 @@ async fn a_list_and_a_stream_continue_the_trace_of_their_own_context() {
     let client = numbers(&url, &host).await;
     pages(&list_in(&client, tracing(FIRST_TRACE))).await;
 
-    let events = l2::EventsClientFfi::new(url, host.clone(), Vec::new()).expect("a client");
+    let events = l2::EventsClientFfi::new(Some(url), host.clone(), Vec::new()).expect("a client");
     let stream =
         l2::api_bones_eventsclient_watch(events, [0x08, 1].to_vec(), tracing(SECOND_TRACE))
             .await
@@ -797,15 +802,32 @@ async fn a_list_fetches_ahead_unless_its_context_says_none() {
 async fn cleartext_to_a_public_host_is_refused_before_any_credential_is_read() {
     let host = TestHost::new("principal-a");
 
-    let error =
-        l2::WidgetsClientFfi::new("http://example.com".to_owned(), host.clone(), Vec::new())
-            .err()
-            .expect("refused");
+    let error = l2::WidgetsClientFfi::new(
+        Some("http://example.com".to_owned()),
+        host.clone(),
+        Vec::new(),
+    )
+    .err()
+    .expect("refused");
 
     assert_eq!(
         call_error(&error).connect_code,
         ConnectCode::InvalidArgument
     );
+    assert_eq!(host.reads.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_absent_base_address_is_refused_before_any_credential_is_read() {
+    let host = TestHost::new("principal-a");
+
+    let error = l2::WidgetsClientFfi::new(None, host.clone(), Vec::new())
+        .err()
+        .expect("refused");
+
+    let error = call_error(&error);
+    assert_eq!(error.connect_code, ConnectCode::InvalidArgument);
+    assert!(error.message.contains("no page origin; pass baseUrl"));
     assert_eq!(host.reads.load(Ordering::SeqCst), 0);
 }
 
@@ -968,7 +990,7 @@ async fn a_failed_refresh_leaks_nothing() {
 async fn a_cancelled_stream_leaks_nothing_through_its_span() {
     let (_shared, url) = serve().await;
     let host = TestHost::new("principal-a");
-    let client = l2::EventsClientFfi::new(url, host.clone(), Vec::new()).expect("a client");
+    let client = l2::EventsClientFfi::new(Some(url), host.clone(), Vec::new()).expect("a client");
 
     let handle =
         l2::api_bones_eventsclient_watch(client, [0x08, 5].to_vec(), FfiCallCtx::default())

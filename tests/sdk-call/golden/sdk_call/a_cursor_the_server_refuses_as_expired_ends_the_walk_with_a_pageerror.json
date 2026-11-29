@@ -1,0 +1,194 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "94e27aa3acd3a27e533ade39b0b390f82ed3aaa6b60ce66347c9b6a5a2f01f47",
+  "fixture_sha256": "c913017e41c11eaf99a04cc1db3926f1e6b96da25bc991747ad738a116d4d5fa",
+  "feature": "sdk_call",
+  "line": 249,
+  "title": "A cursor the server refuses as expired ends the walk with a PageError",
+  "steps": [
+    {
+      "text": "the numbers server has the pages \"1,2|3,4|5\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "op": "pages",
+            "pages": [
+              [
+                1,
+                2
+              ],
+              [
+                3,
+                4
+              ],
+              [
+                5
+              ]
+            ]
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the numbers server refuses the cursor of page 3 as expired",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "op": "expire_cursor",
+            "page": 3,
+            "service": "numbers"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller walks the numbers list by pages through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "list.open",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "numbers",
+          "method": "list",
+          "args": {}
+        },
+        {
+          "op": "list.span",
+          "id": "o3",
+          "of": "o2"
+        },
+        {
+          "op": "walk",
+          "id": "o4",
+          "of": "o2",
+          "by": "pages",
+          "scoped": "none"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "opened"
+        },
+        "o3": {
+          "kind": "span",
+          "traceparent": "@tp1"
+        },
+        "o4": {
+          "items": [
+            1,
+            2,
+            3,
+            4
+          ],
+          "kind": "walk",
+          "over": false,
+          "pages": [
+            {
+              "from_cache": false,
+              "has_next": true,
+              "items": [
+                1,
+                2
+              ],
+              "revision": true
+            },
+            {
+              "from_cache": false,
+              "has_next": true,
+              "items": [
+                3,
+                4
+              ],
+              "revision": true
+            }
+          ],
+          "refusal": {
+            "class": "page",
+            "code": "CURSOR_EXPIRED",
+            "connect": "invalid_argument",
+            "delivered_items": 4,
+            "delivered_pages": 2,
+            "formatted": {
+              "en": {
+                "hint": "Please review the highlighted fields and try again.",
+                "text": "Validation failed"
+              },
+              "fr": {
+                "hint": "Veuillez vérifier les champs indiqués et réessayer.",
+                "text": "Échec de la validation"
+              }
+            },
+            "message": "the list cursor expired",
+            "page_kind": "cursor_expired",
+            "platform": "VALIDATION_FAILED",
+            "retryable": false
+          }
+        }
+      }
+    },
+    {
+      "text": "the caller received the pages \"1,2|3,4\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.pages",
+          "of": "o2",
+          "eq": [
+            [
+              1,
+              2
+            ],
+            [
+              3,
+              4
+            ]
+          ]
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the walk is refused with a PageError of kind \"cursor_expired\" after 2 pages and 4 items",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.error",
+          "of": "o4",
+          "class": "page",
+          "kind": "cursor_expired",
+          "pages": 2,
+          "items": 4
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

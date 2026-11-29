@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
+//
+// The wire of the test lane: the commands the Rust steps send to a foreign
+// dispatcher (Kotlin, Swift, ...) and the reports it answers with. Every
+// payload that is itself a boundary message crosses as bytes, so the lane
+// never re-describes a `bones.sdk.v1` message.
+syntax = "proto3";
+
+package bones.sdk.testkit.v1;
+
+import "bones/sdk/v1/boundary.proto";
+
+// One command of the Rust steps. `id` is above zero and unique within a run.
+message Command {
+  uint64 id = 1;
+  oneof op {
+    Open open = 2;
+    Call call = 3;
+    HandleOp handle = 4;
+    Gc gc = 5;
+    Finish finish = 6;
+  }
+}
+
+// Constructs a client; answered with a `Report.kept`. `host` names the host
+// the client's `FfiHost` forwards to (`LaneHarness.host`). The SDK entry
+// (`client` names the SDK) is answered with a `Report.opened_sdk`.
+message Open {
+  string client = 1;
+  // Absent opens with no base address: the open itself decides the refusal,
+  // as it does for a native caller that has no page origin.
+  optional string base_url = 2;
+  uint64 host = 3;
+  // The client's options message; empty for a client without options.
+  bytes options = 4;
+}
+
+// Calls one export; client 0 is a static, with no client.
+message Call {
+  uint64 client = 1;
+  string export = 2;
+  bytes args = 3;
+  CallCtx ctx = 4;
+}
+
+// What the caller chose around one call.
+message CallCtx {
+  string traceparent = 1;
+  string tracestate = 2;
+  // Absent leaves the choice to the wrapper; present is the pages to read
+  // ahead (0 reads none).
+  optional uint32 prefetch = 3;
+  reserved 4;
+}
+
+// One operation on a handle a call returned.
+message HandleOp {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    NEXT = 1;
+    CANCEL = 2;
+    SPAN = 3;
+    DROP = 4;
+    // Reads `arg` pages ahead from the next read on.
+    PREFETCH = 5;
+    // Reads the first page of a list alone and ends its walk; answered with
+    // the page as an `Item`, or the refusal.
+    FIRST_PAGE = 6;
+  }
+
+  uint64 handle = 1;
+  Kind kind = 2;
+  uint32 arg = 3;
+}
+
+// Collects the garbage of the foreign runtime.
+message Gc {}
+
+// Ends the run; the foreign process exits with `exit_code`.
+message Finish {
+  int32 exit_code = 1;
+}
+
+// What the foreign side answers. `id` is the command's; 0 for `hello` and
+// `pull`.
+message Report {
+  reserved 6;
+  uint64 id = 1;
+  oneof outcome {
+    Hello hello = 2;
+    Pull pull = 3;
+    // The wrapper's re-encoded result message.
+    bytes ok = 4;
+    // The client or handle the command made.
+    uint64 kept = 5;
+    Item item = 7;
+    bones.sdk.v1.CallError error = 8;
+    Unit unit = 9;
+    Span span = 10;
+    Unsupported unsupported = 11;
+    Crash crash = 12;
+    // The clients an `Open` of the SDK constructed together.
+    OpenedSdk opened_sdk = 13;
+  }
+}
+
+// The clients of one SDK, by the name each is opened under.
+message OpenedSdk {
+  repeated OpenedClient clients = 1;
+}
+
+// One client of an opened SDK.
+message OpenedClient {
+  string client = 1;
+  uint64 id = 2;
+}
+
+// The first report: who the foreign side is and what it carries.
+message Hello {
+  string lane = 1;
+  string package = 2;
+  string version = 3;
+  string runtime = 4;
+  string dispatch_sha256 = 5;
+  repeated string exports = 6;
+  repeated string idioms = 7;
+}
+
+// One read of a handle. Absent is an exhausted handle. A list carries a
+// `bones.sdk.v1.Page`, a batch a `bones.sdk.v1.BatchChunk`, a stream its item.
+message Item {
+  optional bytes value = 1;
+}
+
+// A handle's span id.
+message Span {
+  optional string id = 1;
+}
+
+// The command completed and carries nothing.
+message Unit {}
+
+// Asks for the next command.
+message Pull {}
+
+// The foreign side lacks what the command asked for.
+message Unsupported {
+  string idiom = 1;
+}
+
+// The foreign side failed with something other than a typed error.
+message Crash {
+  string message = 1;
+  string stack = 2;
+}
+
+// The configuration of a harness run.
+message LaneConfig {
+  // The Gherkin features the run reads.
+  string features = 1;
+  // The tag expression of the run.
+  string tags = 2;
+  // The directory evidence is written to; empty reads `BREFWIZ_SDK_EVIDENCE`.
+  string evidence_dir = 3;
+}

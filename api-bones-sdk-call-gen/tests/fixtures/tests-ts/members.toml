@@ -1,0 +1,31 @@
+schema = "bones.sdk.members.v1"
+surface = "sdk-call"
+targets = ["typescript"]
+
+[surface_member]
+
+[typescript."open"]
+member = "apiBonesSdk"
+sig = "apiBonesSdk(session, { baseUrl?, defaultPageSize? })"
+src = "C1"
+
+[typescript."client.widgets"]
+member = "widgetsClient"
+sig = "widgetsClient"
+src = "C1"
+
+[typescript."idiom.unary"]
+member = "await"
+sig = "await ..."
+src = "C1"
+
+[typescript."call.get_widget"]
+member = "getWidget"
+sig = "getWidget(id)"
+src = "C1"
+
+[typescript."page.items"]
+owed = "A3"
+issue = 242
+proposed = "items"
+gap = "no SDKSpec cell names the items of a page"

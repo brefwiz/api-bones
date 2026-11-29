@@ -5,8 +5,9 @@
 //! gets an object `TFfi` and each export becomes a free function, over the same
 //! protobuf messages the wasm exports use:
 //!
-//! - The constructor is `TFfi::new(base_url, host, options)`. It refuses a
-//!   `base_url` the host boundary does not allow, and an `options` that does not
+//! - The constructor is `TFfi::new(base_url, host, options)`, where `base_url`
+//!   is optional. It refuses an absent `base_url` (a native process has no page
+//!   origin), a `base_url` the host boundary does not allow, and an `options` that does not
 //!   fit the client, before `T::from_ffi_host(base_url, host[, options])` runs;
 //!   so no credential is read for a refused address. `host` is an
 //!   `api_bones_sdk_ffi::FfiHost`, and `options` is empty for a client without
@@ -145,11 +146,12 @@ fn object(
         impl #ffi {
             #[::uniffi::constructor]
             pub fn new(
-                base_url: ::std::string::String,
+                base_url: ::core::option::Option<::std::string::String>,
                 host: ::std::sync::Arc<dyn ::api_bones_sdk_ffi::FfiHost>,
                 options: ::std::vec::Vec<u8>,
             ) -> ::core::result::Result<::std::sync::Arc<Self>, ::api_bones_sdk_ffi::FfiError> {
                 (|| -> ::core::result::Result<#self_ty, ::api_bones_sdk::Error> {
+                    let base_url = ::api_bones_sdk_ffi::require_base_url(base_url)?;
                     ::api_bones_sdk_ffi::check_base_url(&base_url)?;
                     #options
                     <#self_ty>::from_ffi_host(base_url, host #options_arg)
@@ -503,7 +505,15 @@ mod tests {
     #[test]
     fn the_constructor_checks_the_address_before_it_builds_the_client() {
         let text = text();
+        assert!(
+            text.contains("base_url:::core::option::Option<::std::string::String>"),
+            "{text}"
+        );
+        let required = text
+            .find("letbase_url=::api_bones_sdk_ffi::require_base_url(base_url)?;")
+            .expect("a required address");
         let check = text.find("check_base_url(&base_url)?;").expect("a check");
+        assert!(required < check, "{text}");
         let build = text.find("from_ffi_host(base_url,host").expect("a build");
         assert!(check < build, "{text}");
         assert!(

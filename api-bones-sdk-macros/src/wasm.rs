@@ -68,7 +68,7 @@ use api_bones_sdk_model::{
 };
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
-use syn::{FnArg, Ident, Pat, Signature, Type};
+use syn::{FnArg, Ident, ImplItem, ItemImpl, Pat, Signature, Type};
 
 use crate::common::{head, private, upper_camel};
 
@@ -228,24 +228,26 @@ fn scoped(reads: &TokenStream, body: &TokenStream) -> TokenStream {
     }
 }
 
-/// What the shell of an export reads of its Rust item: the name, the names of
-/// its parameters and the type it returns. A method, a function and a constant
-/// are all read through it.
+/// What the shell of an export reads of its Rust item: the name, the parameters
+/// after the receiver with their types, whether it is `async` and the type it
+/// returns. A method, a function and a constant are all read through it.
 pub(crate) struct Member {
     pub(crate) ident: Ident,
     pub(crate) params: Vec<Ident>,
+    pub(crate) inputs: Vec<(Ident, Type)>,
+    pub(crate) asyncness: bool,
     pub(crate) output: Option<Type>,
 }
 
 impl Member {
     /// A method or function, from its signature.
     pub(crate) fn of_fn(sig: &Signature) -> Self {
-        let params = sig
+        let inputs: Vec<(Ident, Type)> = sig
             .inputs
             .iter()
             .filter_map(|input| match input {
                 FnArg::Typed(typed) => match &*typed.pat {
-                    Pat::Ident(ident) => Some(ident.ident.clone()),
+                    Pat::Ident(ident) => Some((ident.ident.clone(), (*typed.ty).clone())),
                     _ => None,
                 },
                 FnArg::Receiver(_) => None,
@@ -257,18 +259,41 @@ impl Member {
         };
         Self {
             ident: sig.ident.clone(),
-            params,
+            params: inputs.iter().map(|(name, _)| name.clone()).collect(),
+            inputs,
+            asyncness: sig.asyncness.is_some(),
             output,
         }
     }
 
-    /// A constant: no parameter, its type is what it returns.
+    /// A constant: no parameter, never `async`, its type is what it returns.
     pub(crate) fn of_const(ident: &Ident, ty: &Type) -> Self {
         Self {
             ident: ident.clone(),
             params: Vec::new(),
+            inputs: Vec::new(),
+            asyncness: false,
             output: Some(ty.clone()),
         }
+    }
+
+    /// The exported members of `item`, in source order, the same members and
+    /// the same order as the model's exports.
+    pub(crate) fn of_impl(item: &ItemImpl) -> Vec<Self> {
+        let marked =
+            |attrs: &[syn::Attribute]| api_bones_sdk_model::attrs::find(attrs, "export").is_some();
+        item.items
+            .iter()
+            .filter_map(|member| match member {
+                ImplItem::Fn(function) if marked(&function.attrs) => {
+                    Some(Self::of_fn(&function.sig))
+                }
+                ImplItem::Const(constant) if marked(&constant.attrs) => {
+                    Some(Self::of_const(&constant.ident, &constant.ty))
+                }
+                _ => None,
+            })
+            .collect()
     }
 }
 

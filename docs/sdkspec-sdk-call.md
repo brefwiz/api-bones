@@ -110,10 +110,10 @@ architecture or QA verdict.
 - Amendment A3: sdk-architect native-tests contract lock of 2026-11-28 (R9).
   It was read at feat/testkit-lane 54bea654
   (`api-bones-sdk-testkit/src/{program,table/rows,interp/direct}.rs`,
-  `api-bones-sdk-gen/src/tests/members.rs`,
+  `api-bones-sdk-call-gen/src/tests/members.rs`,
   `tests/sdk-call/features/sdk_call.feature` with 83 scenarios) and against
   rc e69de97d (A2 merged; wrapper fixtures `wrapper-kotlin/Pages.kt`,
-  `wrapper_swift.rs`, `wrapper-ts/{client,types}.ts`,
+  `wrapper_swift.rs`, `wrapper-ts/{client,types}.ts.golden`,
   `api-bones-sdk-runtime-ts/src/spans.ts`), and folded into C1, C5, C12, C14,
   C15, R9 and the parity matrix. The member names are in
   `docs/sdkspec-sdk-call.members.toml` (schema `bones.sdk.members.v1`), the
@@ -398,7 +398,7 @@ refuses `IDENTITY_CHANGED`; a late answer is awaited before the first send; a
 credential source that cannot answer or rejects fails the call closed with
 `SERVICE_UNAVAILABLE` before anything is sent, a read that fails later in the
 call (before a send attempt, after an answer, before an item, in a refresh;
-C15 K1, K4) fails it with the same fixed error, none of the source's text in the error (the Rust native pass-through is a code defect owed a fix, custody D2, C16); after sign-out (reject or no
+C15 K1, K4) fails it with the same fixed error, none of the source's text in the error (the one exception: a refusal the SDK itself authored about a host answer it cannot read, custody D2); after sign-out (reject or no
 credential) every page the session held is dropped; an anonymous caller sends
 no credential and still carries a trace context; a stream refused before its
 first tick is renewed and replayed once, a watch that delivered a tick is never
@@ -596,7 +596,7 @@ Idiom table (lock §3; Java is owed to A4, D2, and has no column):
 | leave early | `walk` leave | drop / cancel | `break` | `take(n).collect { }` | `break` | `break` | `break` in `aclosing` | `break` (yield false) |
 | scoped close | `walk` scoped | drop | no member (B2) | `lc.use { }` | scope end releases the last reference (deinit) | no member (B2) | `async with lc:` | `defer lc.Close()` |
 | stream collect | `batch.open` `watch.open` | handle | `for await (const t of stream) / break` | `flow.collect { } / take(n).collect { }` | `for try await t in stream / break` | `await for (final t in stream) / break` | `async for` over `Walk` | `range` over `iter.Seq2` |
-| stream next | `watch.next` | `next().await` | `stream[Symbol.asyncIterator]().next()` | `flow.produceIn(scope).receiveCatching()` | `var it = stream.makeAsyncIterator(); try await it.next()` | `StreamIterator(stream).moveNext() / current` | `anext()` | `iter.Pull2` |
+| stream next | `watch.next` | `next().await` | `stream[Symbol.asyncIterator]().next()` | `flow.pullIn(scope).receiveCatching()` | `var it = stream.makeAsyncIterator(); try await it.next()` | `StreamIterator(stream).moveNext() / current` | `anext()` | `iter.Pull2` |
 | concurrent | `call.concurrent` | `join_all` | `Promise.all` | `coroutineScope { List(n) { async { } }.awaitAll() }` | `withThrowingTaskGroup` | `Future.wait` | `asyncio.gather` | goroutines + `WaitGroup` |
 | spawn / join | `spawn` `join` | `tokio::spawn` / `.await` | un-awaited Promise / `await <pending>` | `async { }` / `await()` | `Task { }` / `await task.value` | un-awaited Future / `await <pending>` | `create_task` / `await` | goroutine + chan |
 | error class | `expect.error` | `Error` + `PageKind` | `PageError` / `BonesError` | `ApiBonesError.ListFailed` / `.Call` | `.call(e, bytes:)` / `.undecodable` | `ListFailed` / `CallFailed` | `ApiBonesListFailed` / `ApiBonesError` | `errors.As(err, &e)`; `e.ListFailed()` |
@@ -836,7 +836,7 @@ empty; a step is undefined or pending; a skip tag is present; the executed
 scenario set differs from the 90 declared; a toolchain, emulator or simulator
 is missing; regenerated output differs from the committed golden; a generated
 native test suite, a golden or a census manifest differs from its
-regeneration (`api-bones-sdk-gen tests <lang> --check`, `git diff
+regeneration (`api-bones-sdk-call-gen tests <lang> --check`, `git diff
 --exit-code`); any code links a golden writer outside the Rust direct runner;
 an evidence `op` line is `unsupported`; a canary scenario is not red by
 assertion at its designated op; the closure runner finds a target not green
@@ -901,7 +901,7 @@ row is used, (2) each row builds only ops of its own kind, (3) every scenario
 has at least one `sdk` op and (4) `expect.cache` comes after every fixture
 count observation. Test emitters take call-argument order from the proto request-message field order (the source the wrappers render their positional signatures from) and, for sync calls, from the closed `SyncFn` signature; an argument the signature lacks or omits is an emit error. Recorded per principal-engineer verdict on the testkit PR.
 
-Golden. `tests/sdk-call/golden/{sdk_call,lane_canary}/<slug>.json`,
+Golden. `tests/sdk-call/golden/sdk_call/<slug>.json`,
 committed: header `{schema:"bones.sdk.golden.v1", recorded_by:"direct",
 program_sha256, fixture_sha256, feature, line, title}`, body
 `steps[{text, kind, ops, outcome:{<op id>: Projection}}]`. Projections are
@@ -921,7 +921,7 @@ re-records and diffs; any difference is red. Emitters inline golden values
 into each generated test as typed accessor checks, the accessor names from
 each L1 generator's naming rule over the proto descriptor, never from a
 wrapper emitter; each generated file's header carries `program_sha256` and
-`golden_set_sha256`, and `api-bones-sdk-gen tests <lang> --check` plus `git
+`golden_set_sha256`, and `api-bones-sdk-call-gen tests <lang> --check` plus `git
 diff --exit-code` catch staleness (C14). No runtime asset.
 
 Fixture bin and native host kit. Step kinds render as: `fixture` as
@@ -994,9 +994,13 @@ Missing evidence, empty discovery or any skip is red. Anti-tautology:
 templates hold no value literal (values come from the Gherkin through ops or
 from goldens), natives cannot write goldens, members come only from the
 members file, and the fixture witnesses requests independently. Canary:
-`lane_canary.feature` holds one scenario per expectation form (17), each with
-one wrong literal, compiled into every suite; the wire-only "the lane is the
-lane the run asked for" scenario becomes rule 1. Nightly mutation canary: the
+`api_bones_sdk_testkit::canary` cuts one scenario per expectation form (17)
+from `sdk_call.feature`: a source scenario up to a named step, then one wrong
+expectation, which must go red by assertion. Every generated suite and both
+Rust lanes run them under the feature name `canary`. They have no golden of
+their own: each one's is cut from its source's, and the outcome of the wrong
+expectation is compared with nothing. That the lane is the lane the run asked
+for is rule 1. Nightly mutation canary: the
 package is rebuilt from mutated generated wrapper sources and each mutation
 turns at least one scenario red (`mutation-report.json`): M1 leave does not
 cancel, M2 code dropped, M3 `withPrefetch` ignored, M4 items reordered, M5
@@ -1139,7 +1143,11 @@ The Rust native pass-through is a code defect, not a contract (custody D2,
 #328, principal-engineer verdict, 2026-11-28): C4 stands. The rule holds once,
 at the source-read boundary: every `CredentialSource` read error becomes the
 fixed `unanswered()` (`call/host.rs`), `SERVICE_UNAVAILABLE` "could not
-answer" with no source text. Reads today passing the source error through,
+answer" with no source text. The one exception is a refusal the SDK itself
+authored about a host answer it cannot read (`unreadable`, `credential_read`:
+`FAILED_PRECONDITION`, SDK-built text): it carries a crate-private marker no
+source can set and passes through as itself; a source's own error, a
+`FAILED_PRECONDITION` included, never does. Reads today passing the source error through,
 the five read sites of the SDK: `call/identity.rs` l.283 (`capture`, the
 first read of a unary call, a batch chunk or a stream open, returned raw by
 `call/run.rs` l.190, and of a list walk, through `started`'s

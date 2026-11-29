@@ -1,0 +1,165 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "94e27aa3acd3a27e533ade39b0b390f82ed3aaa6b60ce66347c9b6a5a2f01f47",
+  "fixture_sha256": "c913017e41c11eaf99a04cc1db3926f1e6b96da25bc991747ad738a116d4d5fa",
+  "feature": "sdk_call",
+  "line": 497,
+  "title": "A stream that cannot open is refused when it opens",
+  "steps": [
+    {
+      "text": "the events server streams 3 ticks",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "count": 3,
+            "op": "ticks"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the events server refuses the first 2 requests as unauthenticated",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "first": 2,
+            "kind": "unauthenticated",
+            "op": "refuse",
+            "service": "events"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller watches the events through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "watch.open",
+          "id": "o2",
+          "sdk": "o1",
+          "ticks": 3
+        },
+        {
+          "op": "watch.collect",
+          "id": "o3",
+          "of": "o2"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "opened"
+        },
+        "o3": {
+          "kind": "ticks",
+          "refusal": {
+            "class": "call",
+            "code": "UNAUTHORIZED",
+            "connect": "unauthenticated",
+            "formatted": {
+              "en": {
+                "hint": "Your session has expired. Please sign in again.",
+                "text": "Sign in required"
+              },
+              "fr": {
+                "hint": "Votre session a expiré. Veuillez vous reconnecter.",
+                "text": "Connexion requise"
+              }
+            },
+            "message": "the caller is not signed in",
+            "platform": "UNAUTHORIZED",
+            "retryable": false
+          },
+          "ticks": []
+        }
+      }
+    },
+    {
+      "text": "the caller received the ticks \"\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.ticks",
+          "of": "o2",
+          "eq": []
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the call is refused as unauthenticated",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.error",
+          "of": "o3",
+          "unauthenticated": true
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the server saw 2 request(s)",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": 2,
+            "op": "count"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the credential source was asked to refresh 1 time(s)",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "expect.host",
+          "refreshed": 1
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the host was told 1 time(s) that a server refused the caller as unauthenticated",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "expect.host",
+          "told": 1
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

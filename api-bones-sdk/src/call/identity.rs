@@ -16,8 +16,31 @@ use futures_util::future::{FutureExt as _, Shared};
 use futures_util::lock::Mutex as Gate;
 use futures_util::{StreamExt as _, stream};
 
+use super::host::unanswered;
 use super::{CallEnv, refusal};
-use crate::error::Error;
+use crate::error::{Error, is_sdk_refusal};
+
+/// One read of the credential source: the one place a read error becomes the
+/// fixed `unanswered()` refusal, so none of the source's text reaches the
+/// caller. Only the SDK's own refusals of a host answer it cannot read, which
+/// carry the crate-private marker no source can set, pass through unchanged.
+///
+/// # Errors
+/// The SDK's own `FAILED_PRECONDITION` refusal; `SERVICE_UNAVAILABLE` ("could
+/// not answer") when the source fails with anything else, a source's own
+/// `FAILED_PRECONDITION` included.
+async fn read(
+    source: &dyn CredentialSource,
+    ask: CredentialAsk,
+) -> Result<Credential, ConnectError> {
+    source.current(ask).await.map_err(|error| {
+        if is_sdk_refusal(&error) {
+            error
+        } else {
+            unanswered()
+        }
+    })
+}
 
 /// What a refresh of the credential a server refused came to.
 pub(crate) enum Refreshed {
@@ -96,7 +119,7 @@ impl RefreshFlights {
         }
         let source = Arc::clone(source);
         let read: BoxFuture<'static, _> =
-            Box::pin(async move { source.current(CredentialAsk { refresh: true }).await });
+            Box::pin(async move { read(&*source, CredentialAsk { refresh: true }).await });
         let running = Arc::new(Running {
             renewal: read.shared(),
             told: AtomicBool::new(false),
@@ -130,7 +153,7 @@ impl RefreshFlights {
         let joined = if let Some(joined) = self.join(refused) {
             joined
         } else {
-            let current = source.current(CredentialAsk::default()).await?;
+            let current = read(&**source, CredentialAsk::default()).await?;
             if current != *refused {
                 guard.check(&current)?;
                 return Ok(Refreshed::Replay(current));
@@ -152,7 +175,7 @@ impl RefreshFlights {
             guard.check(&renewed)?;
             return Ok(Refreshed::Replay(renewed));
         }
-        let current = source.current(CredentialAsk::default()).await?;
+        let current = read(&**source, CredentialAsk::default()).await?;
         if current != *refused {
             guard.check(&current)?;
             return Ok(Refreshed::Replay(current));
@@ -280,7 +303,7 @@ impl IdentityGuard {
         source: &dyn CredentialSource,
         batch: bool,
     ) -> Result<Self, ConnectError> {
-        let credential = source.current(CredentialAsk::default()).await?;
+        let credential = read(source, CredentialAsk::default()).await?;
         let guard = CredentialGuard::capture(&credential).map_err(|e| own_refusal(e, batch))?;
         Ok(Self { guard, batch })
     }
@@ -302,7 +325,7 @@ impl IdentityGuard {
         &self,
         source: &dyn CredentialSource,
     ) -> Result<Credential, ConnectError> {
-        let credential = source.current(CredentialAsk::default()).await?;
+        let credential = read(source, CredentialAsk::default()).await?;
         self.check(&credential)?;
         Ok(credential)
     }
@@ -439,6 +462,43 @@ mod tests {
         IdentityGuard::capture(&source(credential), false)
             .await
             .expect("captured")
+    }
+
+    #[tokio::test]
+    async fn a_read_keeps_the_sdks_own_refusal_and_hides_every_other_failure() {
+        let refusing = |_: CredentialAsk| async {
+            Err::<Credential, _>(crate::error::sdk_refusal("the answer is unreadable"))
+        };
+        let refused = read(&refusing, CredentialAsk::default())
+            .await
+            .expect_err("refused");
+        assert_eq!(refused.code, connectrpc::ErrorCode::FailedPrecondition);
+        assert!(
+            refused
+                .message
+                .as_deref()
+                .is_some_and(|text| text.contains("unreadable"))
+        );
+
+        let native = |_: CredentialAsk| async {
+            Err::<Credential, _>(ConnectError::failed_precondition(
+                "secret detail of the source",
+            ))
+        };
+        let own = read(&native, CredentialAsk::default())
+            .await
+            .expect_err("unanswered");
+        assert_eq!(own.code, connectrpc::ErrorCode::Unavailable);
+        assert!(!format!("{own:?}").contains("secret detail"));
+
+        let hidden = |_: CredentialAsk| async {
+            Err::<Credential, _>(ConnectError::internal("secret detail of the source"))
+        };
+        let masked = read(&hidden, CredentialAsk::default())
+            .await
+            .expect_err("unanswered");
+        assert_eq!(masked.code, connectrpc::ErrorCode::Unavailable);
+        assert!(!format!("{masked:?}").contains("secret detail"));
     }
 
     #[tokio::test]

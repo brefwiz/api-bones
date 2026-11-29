@@ -1,0 +1,16 @@
+@HEADER@package @PACKAGE@
+
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import org.junit.BeforeClass
+import org.junit.Test
+
+/** The scenarios of the feature `@FEATURE@`: one test each, run by the host kit. */
+class @CLASS@ {
+    companion object {
+        @JvmStatic
+        @BeforeClass
+        fun pin() = SdkCallKit.pin("@PROGRAM_SHA256@", "@GOLDEN_SHA256@")
+    }
+
+@TESTS@}

@@ -1,0 +1,31 @@
+schema = "bones.sdk.members.v1"
+surface = "sdk-call"
+targets = ["kotlin"]
+
+[surface_member]
+
+[kotlin."open"]
+member = "ApiBonesSdk"
+sig = "ApiBonesSdk(baseUrl: String?, host: FfiHost)"
+src = "C1"
+
+[kotlin."client.widgets"]
+member = "widgetsClient"
+sig = "val widgetsClient: WidgetsClient"
+src = "C1"
+
+[kotlin."idiom.unary"]
+member = "runBlocking { <suspend call> }"
+sig = "`runBlocking { <suspend call> }`"
+src = "C1"
+
+[kotlin."call.get_widget"]
+member = "getWidget"
+sig = "suspend fun getWidget(id: String, trace: CallTrace? = null): Widget"
+src = "C1"
+
+[kotlin."page.items"]
+owed = "A3"
+issue = 242
+proposed = "items"
+gap = "no SDKSpec cell names the items of a page"

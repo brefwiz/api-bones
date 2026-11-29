@@ -1,0 +1,253 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "94e27aa3acd3a27e533ade39b0b390f82ed3aaa6b60ce66347c9b6a5a2f01f47",
+  "fixture_sha256": "c913017e41c11eaf99a04cc1db3926f1e6b96da25bc991747ad738a116d4d5fa",
+  "feature": "sdk_call",
+  "line": 685,
+  "title": "A signed-out session drops its held pages",
+  "steps": [
+    {
+      "text": "the numbers server has the pages \"1,2|3\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "op": "pages",
+            "pages": [
+              [
+                1,
+                2
+              ],
+              [
+                3
+              ]
+            ]
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller's session holds the numbers list",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "list.open",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "numbers",
+          "method": "list",
+          "args": {}
+        },
+        {
+          "op": "list.span",
+          "id": "o3",
+          "of": "o2"
+        },
+        {
+          "op": "walk",
+          "id": "o4",
+          "of": "o2",
+          "by": "pages",
+          "scoped": "none"
+        },
+        {
+          "op": "expect.no_error",
+          "of": "o4"
+        },
+        {
+          "op": "fixture",
+          "json": {
+            "op": "forget"
+          }
+        },
+        {
+          "op": "host.forget"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "opened"
+        },
+        "o3": {
+          "kind": "span",
+          "traceparent": "@tp1"
+        },
+        "o4": {
+          "items": [
+            1,
+            2,
+            3
+          ],
+          "kind": "walk",
+          "over": true,
+          "pages": [
+            {
+              "from_cache": false,
+              "has_next": true,
+              "items": [
+                1,
+                2
+              ],
+              "revision": true
+            },
+            {
+              "from_cache": false,
+              "has_next": false,
+              "items": [
+                3
+              ],
+              "revision": true
+            }
+          ],
+          "refusal": null
+        }
+      }
+    },
+    {
+      "text": "the caller signs out",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.source",
+          "mode": "sign_out"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller reads the numbers list through the same session",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "list.open",
+          "id": "o5",
+          "sdk": "o1",
+          "client": "numbers",
+          "method": "list",
+          "args": {}
+        },
+        {
+          "op": "list.span",
+          "id": "o6",
+          "of": "o5"
+        },
+        {
+          "op": "walk",
+          "id": "o7",
+          "of": "o5",
+          "by": "pages",
+          "scoped": "none"
+        }
+      ],
+      "outcome": {
+        "o5": {
+          "kind": "opened"
+        },
+        "o6": {
+          "kind": "span",
+          "traceparent": "@tp2"
+        },
+        "o7": {
+          "items": [],
+          "kind": "walk",
+          "over": false,
+          "pages": [],
+          "refusal": {
+            "class": "call",
+            "code": "SERVICE_UNAVAILABLE",
+            "connect": "unavailable",
+            "formatted": {
+              "en": {
+                "hint": "The service is temporarily unavailable. Please try again later.",
+                "text": "Service unavailable"
+              },
+              "fr": {
+                "hint": "Le service est temporairement indisponible. Veuillez réessayer ultérieurement.",
+                "text": "Service indisponible"
+              }
+            },
+            "message": "the host's credential source could not answer",
+            "platform": "SERVICE_UNAVAILABLE",
+            "retryable": true
+          }
+        }
+      }
+    },
+    {
+      "text": "the caller signs in again",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the call is refused with the platform code \"SERVICE_UNAVAILABLE\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.error",
+          "of": "o7",
+          "platform": "SERVICE_UNAVAILABLE"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the host was told 0 time(s) that a server refused the caller as unauthenticated",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "expect.host",
+          "told": 0
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller's revision cache is empty",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.cache",
+          "client": "numbers",
+          "method": "list",
+          "args": {},
+          "holds": false,
+          "who": {
+            "subject": "ada",
+            "org": "acme"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

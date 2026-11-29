@@ -16,13 +16,18 @@ Feature: A Layer 2 crate generates the Kotlin package that fronts its native bui
   when a client's options message declares a field that names an entry
   parameter or a trust, pin, verifier or transport setting.
 
+  After any read of the walk by pages, whether the list ran out or the read
+  failed, the wrapper does not leave the list: the core already ended it, or a
+  pending read still owns it. Leaving the walk early, or a page that does not
+  decode, leaves it through the core's `leave()`.
+
   @state:happy
   Scenario: The test service generates its Kotlin package and client
     Given the test service's Layer 2 crate, its SPEC and its kotlin bindgen output
     When the Kotlin wrapper is generated
     Then the generation succeeded
     And the package writes the file "build.gradle.kts"
-    And the client entry takes only "baseUrl: String, host: FfiHost, numbersClientOptions: contract.sdk.v1.Numbers.NumbersOptions? = null"
+    And the client entry takes only "baseUrl: String?, host: FfiHost, options: ApiBonesSdkOptions = ApiBonesSdkOptions()"
     And no written source names a root, pin or verifier
 
   @state:happy
@@ -47,6 +52,26 @@ Feature: A Layer 2 crate generates the Kotlin package that fronts its native bui
     When the Kotlin wrapper is generated
     Then the generation succeeded
     And the client source declares "fun echoFields(name: String, quantity: UInt, active: Boolean, ratio: Double, offset: Long, note: String, limit: Int, serial: ULong): contract.sdk.v1.Numbers.EightFields"
+
+  @state:happy
+  Scenario: The walk by pages leaves a list that ran out or whose read failed to the core
+    Given the test service's Layer 2 crate, its SPEC and its kotlin bindgen output
+    When the Kotlin wrapper is generated
+    Then the generation succeeded
+    And the walk by pages in "src/main/kotlin/com/brefwiz/apibones/testservice/Pages.kt" holds "catch (e: ApiBonesError) { owned = false throw e }"
+    And the walk by pages in "src/main/kotlin/com/brefwiz/apibones/testservice/Pages.kt" holds "if (bytes == null) { owned = false break }"
+    And the walk by pages in "src/main/kotlin/com/brefwiz/apibones/testservice/Pages.kt" leaves the list 1 time(s)
+    And the walk by pages in "src/main/kotlin/com/brefwiz/apibones/testservice/Pages.kt" cancels the list 0 time(s)
+
+  @state:error
+  Scenario: A walk by pages left early or meeting a page that does not decode cancels the list
+    Given the test service's Layer 2 crate, its SPEC and its kotlin bindgen output
+    When the Kotlin wrapper is generated
+    Then the generation succeeded
+    And the walk by pages in "src/main/kotlin/com/brefwiz/apibones/testservice/Pages.kt" holds "var owned = true try {"
+    And the walk by pages in "src/main/kotlin/com/brefwiz/apibones/testservice/Pages.kt" holds "emit(pageOf(bytes, decode)) } } finally { if (owned) ffi.leave() }"
+    And the walk by pages in "src/main/kotlin/com/brefwiz/apibones/testservice/Pages.kt" leaves the list 1 time(s)
+    And the walk by pages in "src/main/kotlin/com/brefwiz/apibones/testservice/Pages.kt" cancels the list 0 time(s)
 
   @state:error
   Scenario: A SPEC that declares no kotlin package is refused

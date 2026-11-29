@@ -47,7 +47,7 @@ CONSUMER="$OUT/consumer"
 rm -rf "$OUT"
 mkdir -p "$OUT/bindings" "$PKG" "$CONSUMER/Tests/SmokeTests"
 
-cargo build --locked -p api-bones-test-service-l2 --features uniffi,sdk-all
+cargo build --locked --keep-going -p api-bones-test-service-l2 --features uniffi,sdk-all
 LIB="$TARGET_DIR/debug/libapi_bones_test_service_l2.so"
 test -f "$LIB" || { echo "swift-sdk-smoke: $LIB was not built" >&2; exit 1; }
 cargo run --locked -q -p api-bones-sdk-ffi --features bindgen-cli --bin uniffi-bindgen -- \

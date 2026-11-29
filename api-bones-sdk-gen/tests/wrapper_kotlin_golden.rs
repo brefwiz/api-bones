@@ -9,12 +9,14 @@
 use std::fs;
 
 mod common;
+#[path = "common/generated.rs"]
+mod generated;
 #[path = "common/native_wrapper.rs"]
 mod native_wrapper;
 #[path = "common/options.rs"]
 mod options;
 
-use common::read;
+use generated::read;
 use native_wrapper::{Language, descriptor_with_option, scratch};
 
 const GOLDEN_CLIENT: &str = include_str!("fixtures/wrapper-kotlin/ApiBonesClient.kt");
@@ -229,7 +231,7 @@ fn the_members_the_package_reads_are_declared_by_the_bindgen_output() {
         "{client}"
     );
     assert!(BINDGEN_L2.contains(
-        "constructor(`baseUrl`: kotlin.String, `host`: FfiHost, `options`: kotlin.ByteArray)"
+        "constructor(`baseUrl`: kotlin.String?, `host`: FfiHost, `options`: kotlin.ByteArray)"
     ));
 }
 
@@ -321,12 +323,12 @@ fn no_written_file_names_a_root_pin_or_verifier() {
     }
     let client = &files[0];
     assert_eq!(
-        client.matches("baseUrl: String").count(),
+        client.matches("baseUrl: String?").count(),
         1,
         "the address is taken only by the entry's constructor"
     );
     assert!(
-        client.contains("class ApiBonesSdk(baseUrl: String, host: FfiHost"),
+        client.contains("class ApiBonesSdk(baseUrl: String?, host: FfiHost"),
         "{client}"
     );
 }

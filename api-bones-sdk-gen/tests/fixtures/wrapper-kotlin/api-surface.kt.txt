@@ -1,3 +1,9 @@
+data class ApiBonesSdkOptions(val defaultPageSize: UInt? = null)
+class ApiBonesSdk(baseUrl: String?, host: FfiHost, options: ApiBonesSdkOptions = ApiBonesSdkOptions()) {
+    val numbersClient: NumbersClient
+    val widgetsClient: WidgetsClient
+    val eventsClient: EventsClient
+}
 fun maxPageSize(): UInt
 fun clamp(value: UInt, low: UInt, high: UInt): UInt
 fun echoFields(name: String, quantity: UInt, active: Boolean, ratio: Double, offset: Long, note: String, limit: Int, serial: ULong): contract.sdk.v1.Numbers.EightFields

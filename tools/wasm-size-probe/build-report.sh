@@ -90,7 +90,7 @@ for entry in "${spec[@]}"; do
   IFS='|' read -r name profile features opt <<<"$entry"
   out="$variants/$name"
   mkdir -p "$out/bindgen"
-  cargo build --locked "${profile_config[@]}" -p "$package" --lib \
+  cargo build --locked --keep-going "${profile_config[@]}" -p "$package" --lib \
     --target wasm32-unknown-unknown \
     --profile "$profile" --no-default-features --features "$features"
   wasm-bindgen --target web --out-dir "$out/bindgen" \
