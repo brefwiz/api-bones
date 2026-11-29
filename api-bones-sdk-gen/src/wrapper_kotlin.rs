@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! `wrapper kotlin`: the Kotlin package that fronts the native build of a
 //! Layer 2 crate.
 //!

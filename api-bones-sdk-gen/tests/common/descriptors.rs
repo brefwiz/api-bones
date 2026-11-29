@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! Descriptor-set helpers over explicit paths, shared by the generator's
 //! integration tests and the internal BDD lane; nothing here reads the
 //! including crate's manifest directory or binaries.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! Diffs the tree `wrapper swift` emits for `tests/l2` against
 //! `fixtures/wrapper-swift`, and asserts each refusal.
 //!

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! `wrapper size`: what an SDK package ships, as the `api-bones.sdk-size/v1`
 //! document: the raw, gzip and brotli bytes of the wasm module, of its
 //! wasm-bindgen glue and of the generated TypeScript. It measures; it gates

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! `features --crate <dir> [--check]`: the Cargo features that gate the wasm
 //! exports of a Layer 2 crate.
 //!

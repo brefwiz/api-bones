@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! The refusal every wrapper applies to a client's options message: options
 //! carry no transport trust and never name the server.
 //!

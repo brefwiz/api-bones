@@ -168,6 +168,9 @@ ci-ffi-golden: ## Generate the uniffi bindings, compare them with the tracked go
 			generate --library "$$lib" --language "$$lang" --out-dir "$(FFI_OUT_ROOT)/$$lang"; \
 		test -n "$$(find "$(FFI_OUT_ROOT)/$$lang" -type f -size +0 2>/dev/null)" || { echo "ci-ffi-golden: no $$lang output"; exit 1; }; \
 	done; \
+	for f in "$(FFI_OUT_ROOT)"/python/*.py; do \
+		{ echo "# SPDX-License-Identifier: MIT"; cat "$$f"; } > "$$f.spdx" && mv "$$f.spdx" "$$f"; \
+	done; \
 	tar -czf "$(FFI_OUT_ROOT).tar.gz" -C "$(FFI_OUT_ROOT)" . ; \
 	status=0; \
 	for lang in $(FFI_LANGUAGES); do \

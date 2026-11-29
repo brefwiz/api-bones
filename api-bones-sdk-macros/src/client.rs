@@ -61,7 +61,7 @@ fn kept(attrs: &[syn::Attribute]) -> Vec<syn::Attribute> {
     let mut out = without(attrs, "export");
     if marked {
         // An export's parameters mirror the fields of its proto args message; the contract sets the count.
-        // golden-lint: justified: parameter count is fixed by the proto args message (api-bones #289)
+        // golden-lint: justified: parameter count is fixed by the proto args message
         out.push(parse_quote!(#[allow(clippy::too_many_arguments)]));
     }
     out

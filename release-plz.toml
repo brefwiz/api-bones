@@ -45,3 +45,18 @@ name = "api-bones-sdk-ffi"
 
 [[package]]
 name = "api-bones-test-service-l2"
+
+[[package]]
+name = "api-bones-batch"
+
+[[package]]
+name = "api-bones-page"
+
+[[package]]
+name = "api-bones-sdk"
+
+[[package]]
+name = "api-bones-sdk-macros"
+
+[[package]]
+name = "api-bones-sdk-model"

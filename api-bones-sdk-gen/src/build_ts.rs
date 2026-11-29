@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! `wrapper build-ts`: the wasm build of a Layer 2 crate, its wasm-bindgen
 //! glue, the generated TypeScript sources and the compiled package.
 //!

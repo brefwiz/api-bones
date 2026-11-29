@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! `wrapper typescript` against the test service's Layer 2 crate: the client
 //! it writes is the golden one, and the manifest, `l2-methods.json` and
 //! `api-surface.d.ts` it writes are the ones tracked beside the package.

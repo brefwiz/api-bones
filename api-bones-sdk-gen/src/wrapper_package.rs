@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! Which npm package a wrapper is, and the refusals that keep one crate to one
 //! package: the package is the `name` of the `package.json` tracked beside the
 //! wrapper, every export belongs to a surface that lists it, every endpoint of

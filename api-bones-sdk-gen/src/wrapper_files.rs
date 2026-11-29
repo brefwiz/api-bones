@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! Writing generated wrapper files: the files are written under the package
 //! directory only after the snapshot already tracked there has been read back.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! `wrapper typescript`: the TypeScript package that fronts the wasm build of
 //! a Layer 2 crate.
 //!

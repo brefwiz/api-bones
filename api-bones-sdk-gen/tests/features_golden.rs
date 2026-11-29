@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! `features --crate <dir> [--check]` against a Layer 2 crate written to a
 //! scratch directory: the block it writes is the golden one, `--check` accepts
 //! it and refuses a stale one.

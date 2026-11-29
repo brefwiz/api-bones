@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! What every wrapper generator reads the same way: the descriptor set that
 //! declares the messages the exports cross as, the parameters of an export
 //! bound to the fields of its args message, the options of the clients, the

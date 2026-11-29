@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! Edits of a copy of the test service's contract protos, shared by the
 //! wrapper generator's Kotlin test and the internal BDD lane; nothing here
 //! reads the including crate's manifest directory or binaries.

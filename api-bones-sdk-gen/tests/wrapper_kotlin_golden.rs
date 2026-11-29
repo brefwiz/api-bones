@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! `wrapper kotlin` against the test service's Layer 2 crate: the files it
 //! writes equal the goldens under `fixtures/wrapper-kotlin`, the bindgen
 //! output it is given is copied into the package unchanged, every symbol the

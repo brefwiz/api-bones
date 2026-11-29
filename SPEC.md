@@ -689,8 +689,10 @@ duplication_baseline:
   test_clone_tokens: 309
 ci_checks:
   license_headers:
-    # Cargo metadata is authoritative here: these crates are MIT, and the
-    # check's default expects the proprietary identifier every other repo uses.
+    # Cargo metadata is authoritative here: each crate carries its own Cargo
+    # `license`. The publishable SDK crates are MIT; api-bones-sdk-gen is
+    # LicenseRef-Brefwiz-Proprietary and unpublished. The check's default
+    # expects the proprietary identifier for every crate, which does not fit.
     mode: cargo-per-crate
 migration_baseline:
   utoipa_handler_count: 0

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! The runs of `wrapper <language>` the Kotlin and Swift golden tests share:
 //! generation over the test service's crate and fixture SPEC, and refusals
 //! that leave no package behind.

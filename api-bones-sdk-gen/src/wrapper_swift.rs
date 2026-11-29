@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! `wrapper swift`: the Swift package that fronts the uniffi build of a Layer 2
 //! crate.
 //!
