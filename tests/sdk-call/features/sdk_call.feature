@@ -41,6 +41,10 @@ Feature: Every Layer 2 call runs through one helper
   a call and names when it will be ready is waited out and asked again, inside
   the same budget; a wait longer than five seconds is not sat out, and the call
   is refused as rate limited.
+  A static export and a constant export need no client and no server: the
+  function is called by its name and the constant is read through a function
+  that takes nothing, the same in Rust and in the generated package once its
+  module is loaded.
 
   @state:happy
   Scenario: The parts of a widget are listed page by page through the SDK
@@ -127,6 +131,18 @@ Feature: Every Layer 2 call runs through one helper
     And the SDK caller is "ada" of organization "acme"
     When the caller gets the widget "w1" through the SDK
     Then the response is the widget "w1" named "Anvil"
+    And every request the server saw stated a call budget above 29000 ms and at most 30000 ms
+
+  @state:happy
+  Scenario: A batch's call budget starts when the batch is first read
+    Given the widgets server has the widget "w1" named "Anvil"
+    And the widgets server has the widget "w2" named "Bolt"
+    And the SDK caller is "ada" of organization "acme"
+    And the caller has opened a batch of the widgets "w1,w2" through the SDK
+    When the caller waits 1100 ms
+    And the caller reads the batch
+    Then the batch delivered the widgets "w1=Anvil,w2=Bolt" in request order
+    And the server saw 1 request(s)
     And every request the server saw stated a call budget above 29000 ms and at most 30000 ms
 
   @state:happy
@@ -387,6 +403,7 @@ Feature: Every Layer 2 call runs through one helper
     And the watch was not refused
     And the server saw 1 request(s)
     And the request the server saw stated no call budget
+    And the wrapper lists "watch" as a "stream" method of the surface "sdk-call"
 
   @state:happy
   Scenario: A stream keeps delivering ticks after the call budget has passed
@@ -822,3 +839,31 @@ Feature: Every Layer 2 call runs through one helper
     When the caller opens the Api Bones SDK from the caller's session without a base address
     Then the call is refused with the platform code "VALIDATION_FAILED"
     And the refusal says "no page origin; pass baseUrl"
+
+  @state:happy
+  Scenario: A static function of the SDK answers without a client or a server
+    When the caller clamps 5 between 1 and 10 through the SDK
+    Then the static answer is 5
+    And the wrapper lists "clamp" as a "sync" method of the surface "sdk-call"
+
+  @state:happy
+  Scenario: A static function holds a value above its bounds at the upper one
+    When the caller clamps 50 between 1 and 10 through the SDK
+    Then the static answer is 10
+
+  @state:happy
+  Scenario: A static function holds a value below its bounds at the lower one
+    When the caller clamps 0 between 1 and 10 through the SDK
+    Then the static answer is 1
+
+  @state:happy
+  Scenario: An export that takes its request whole is called through the wrapper and echoes every field
+    When the caller echoes eight fields through the SDK
+    Then the echoed fields are the eight the caller sent
+    And the wrapper lists "echo_fields" as a "sync" method of the surface "sdk-call"
+
+  @state:happy
+  Scenario: A constant of the SDK is read through a function that takes nothing
+    When the caller reads the largest page size through the SDK
+    Then the static answer is 1000
+    And the wrapper lists "MAX_PAGE_SIZE" as a "sync" method of the surface "sdk-call"

@@ -25,6 +25,9 @@ generated_paths:
   - api-bones-sdk-runtime-ts/src/generated/bones/v1/pagination_pb.ts
   - api-bones-sdk-runtime-ts/src/generated/bones/sdk/v1/boundary_pb.ts
   - api-bones-connect-ts/src/error-catalogs/*.generated.ts  # embedded from api-bones-i18n/catalogs/errors by `npm run embed-catalogs`, committed so the module resolves before a build
+  - tests/testdata/ffi/python/*.py  # uniffi output, compared byte for byte by ci-ffi-golden
+  - tests/testdata/ffi/kotlin/uniffi/*/*.kt  # uniffi output, compared byte for byte by ci-ffi-golden
+  - tests/testdata/ffi/swift/*  # uniffi output, compared byte for byte by ci-ffi-golden
 # The union of every sdk_surfaces target below, which the schema requires it
 # to equal.
 sdk_languages: [rust, typescript]
@@ -284,6 +287,18 @@ sdk_surfaces:
       rust:
         delivery: package
         packages: [api-bones-transport, api-bones-connect]
+  # Server-only TLS to a foreign peer whose CA certificates a Rust caller
+  # supplies (HttpTransport::anchored, ServerAnchor, and the four refusal codes
+  # re-exported by api-bones-sdk). TypeScript is absent because nothing
+  # TypeScript-side can pass a ServerAnchor: no call reachable from the
+  # generated wrapper hands the wasm core one, so the Node exchange's own checks
+  # are covered by the package's unit tests until a surface can reach them.
+  connect-anchored-peer:
+    contract: tests/features/connect_anchored_peer.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones-transport, api-bones-sdk]
   # Page iteration on generated platform clients in Rust and TypeScript. The
   # Rust paging glue of a generated client is emitted by api-bones-automation
   # (emit_rust_paging), so that crate ships this surface's Rust target too.
@@ -304,12 +319,15 @@ sdk_surfaces:
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-connect"]
+  # The batch kind of a generated client (ids or message items) is derived by
+  # api-bones-automation (method_shape), so that crate ships this surface's
+  # Rust target too.
   connect-batch:
     contract: tests/features/connect_batch.feature
     targets:
       rust:
         delivery: package
-        packages: [api-bones-batch, api-bones-protos]
+        packages: [api-bones-batch, api-bones-protos, api-bones-automation]
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-connect"]
@@ -470,6 +488,34 @@ sdk_surfaces:
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-test-service-sdk"]
+  # The package exports the schema and enum value of every message its
+  # signatures name; a Rust caller names the generated messages by their crate
+  # path, so this surface is TS alone. No `l2_methods:`: the sdk-call surface
+  # owns the wrapper's methods.
+  sdk-package-values:
+    contract: tests/sdk-call/features/sdk_package_values.feature
+    targets:
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-test-service-sdk"]
+  # The host exchange for workload identity exists only in wasm under Node, so
+  # this surface is TS alone. No `l2_methods:`: the sdk-call surface owns the
+  # wrapper's methods.
+  sdk-node-transport:
+    contract: tests/sdk-call/features/sdk_node_transport.feature
+    targets:
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-test-service-sdk"]
+  # A process that starts without the host exchange runs in its own cucumber
+  # profile, so this surface is TS alone. No `l2_methods:`: the sdk-call
+  # surface owns the wrapper's methods.
+  sdk-node-bare-host:
+    contract: tests/sdk-call/features/sdk_node_bare_host.feature
+    targets:
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-test-service-sdk"]
 internal_behavior_owners:
   # The TypeScript test service is the loopback server a browser page under
   # test calls: it answers a preflight for loopback origins only, and its
@@ -551,9 +597,48 @@ internal_behavior_owners:
   # The package a generated wrapper publishes is the name in the
   # `package.json` tracked beside it; the generator refuses a crate whose
   # exports or listing surfaces disagree with that package. It is build
-  # tooling, so no SDK call can reach it.
-  - paths: [api-bones-sdk-gen/src/wrapper_package.rs, api-bones-sdk-gen/src/build_ts.rs]
+  # tooling, so no SDK call can reach it. The `l2-methods.json` it writes
+  # (per-surface endpoint resolution, refusal of an unreadable tracked
+  # snapshot) is built and read by api-bones-sdk-model.
+  # The manifest it writes derives its registry access from the package
+  # license and its files from the exports.
+  - paths:
+      - api-bones-sdk-gen/src/wrapper_package.rs
+      - api-bones-sdk-gen/src/wrapper_ts.rs
+      - api-bones-sdk-gen/src/wrapper_common.rs
+      - api-bones-sdk-gen/src/wrapper_files.rs
+      - api-bones-sdk-gen/src/build_ts.rs
+      - api-bones-sdk-gen/src/option_guard.rs
+      - api-bones-sdk-gen/src/main.rs
+      - api-bones-sdk-model/src/l2.rs
     feature: tests/internal-bdd/tests/features/sdk_wrapper_package.feature
+  # The layer the generated native bindings are built from: the host, handle
+  # and error types and the message formatter, plus the per-call context
+  # (ctx.rs) that carries each call's deadline and identity. Library layer; no
+  # SDK call reaches it; language bindings are generated from it. The
+  # formatted-error message of the boundary proto and the transport's
+  # connection failure are shipped by declared surfaces (field-labels and
+  # connect-fleet-connect-bound), which prove them.
+  - paths:
+      - api-bones-sdk-ffi/src/ctx.rs
+      - api-bones-sdk-ffi/src/error.rs
+      - api-bones-sdk-ffi/src/format.rs
+      - api-bones-sdk-ffi/src/handle.rs
+      - api-bones-sdk-ffi/src/host.rs
+      - api-bones-sdk-ffi/src/transport.rs
+    feature: tests/internal-bdd/tests/features/sdk_ffi_layer.feature
+  # Build tooling; no SDK call reaches it; Kotlin targets are declared by
+  # consumer repos.
+  - paths:
+      - api-bones-sdk-gen/src/wrapper_kotlin.rs
+      - api-bones-sdk-gen/src/wrapper_common.rs
+    feature: tests/internal-bdd/tests/features/sdk_wrapper_kotlin.feature
+  # build tooling; no SDK call reaches it; Swift targets are declared by
+  # consumer repos.
+  - paths:
+      - api-bones-sdk-gen/src/wrapper_swift.rs
+      - api-bones-sdk-gen/src/wrapper_common.rs
+    feature: tests/internal-bdd/tests/features/sdk_wrapper_swift.feature
 library_crates:
   - api-bones
   - api-bones-automation
@@ -568,7 +653,7 @@ library_crates:
   - api-bones-reqwest
   - api-bones-rt
   - api-bones-sdk
-  - api-bones-sdk-gen
+  - api-bones-sdk-ffi
   - api-bones-sdk-macros
   - api-bones-sdk-model
   - api-bones-stream
@@ -603,8 +688,10 @@ duplication_baseline:
   test_clone_tokens: 309
 ci_checks:
   license_headers:
-    # Cargo metadata is authoritative here: these crates are MIT, and the
-    # check's default expects the proprietary identifier every other repo uses.
+    # Cargo metadata is authoritative here: each crate carries its own Cargo
+    # `license`. The publishable SDK crates are MIT; api-bones-sdk-gen is
+    # LicenseRef-Brefwiz-Proprietary and unpublished. The check's default
+    # expects the proprietary identifier for every crate, which does not fit.
     mode: cargo-per-crate
 migration_baseline:
   utoipa_handler_count: 0

@@ -1,12 +1,16 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! `wrapper typescript` against the test service's Layer 2 crate: the client
 //! it writes is the golden one, and the manifest, `l2-methods.json` and
 //! `api-surface.d.ts` it writes are the ones tracked beside the package.
 
 use std::fs;
 use std::path::{Path, PathBuf};
+
 use std::process::Command;
-use std::sync::OnceLock;
+
+mod common;
+
+use common::{descriptor, read, repo, wrapper};
 
 /// The digest the generator is told the module has; the golden `init.ts`
 /// states it.
@@ -21,57 +25,8 @@ const TRACKED_METHODS: &str = include_str!("../../api-bones-test-service-sdk-ts/
 const TRACKED_SURFACE: &str = include_str!("../../api-bones-test-service-sdk-ts/api-surface.d.ts");
 const TRACKED_MANIFEST: &str = include_str!("../../api-bones-test-service-sdk-ts/package.json");
 
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
-}
-
 fn generate(name: &str) -> PathBuf {
     generate_from(name, &repo().join("SPEC.md"))
-}
-
-/// The descriptor set of the test service's contract protos, with the shipped
-/// `bones` protos they import, written once to a file.
-fn descriptor() -> &'static Path {
-    static FILE: OnceLock<PathBuf> = OnceLock::new();
-    FILE.get_or_init(|| {
-        let root = std::env::temp_dir().join(format!(
-            "api-bones-sdk-gen-wrapper-{}-protos",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&root);
-        for (relative, bytes) in api_bones_protos::files() {
-            let path = root.join(relative);
-            fs::create_dir_all(path.parent().expect("a directory")).expect("created");
-            fs::write(path, bytes).expect("a proto");
-        }
-        let contract = repo().join("tests/l2/proto");
-        let mut files = Vec::new();
-        protos_under(&contract, &contract, &mut files);
-        let mut compiler = protox::Compiler::new([&contract, &root]).expect("include paths");
-        compiler.include_imports(true);
-        compiler
-            .open_files(&files)
-            .expect("the contract protos compile");
-        let file = root.join("l2.fds");
-        fs::write(&file, compiler.encode_file_descriptor_set()).expect("a descriptor set");
-        file
-    })
-}
-
-fn protos_under(root: &Path, dir: &Path, out: &mut Vec<String>) {
-    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
-        .expect("a proto directory")
-        .map(|entry| entry.expect("an entry").path())
-        .collect();
-    entries.sort();
-    for path in entries {
-        if path.is_dir() {
-            protos_under(root, &path, out);
-        } else if path.extension().is_some_and(|ext| ext == "proto") {
-            let relative = path.strip_prefix(root).expect("under the root");
-            out.push(relative.to_string_lossy().replace('\\', "/"));
-        }
-    }
 }
 
 /// The package the SPEC lists for the test service's Layer 2 crate.
@@ -93,16 +48,9 @@ fn track_manifest(out: &Path, name: &str) {
     }
 }
 
-fn wrapper_run(krate: &Path, spec: &Path, out: &Path) -> std::process::Output {
-    Command::new(env!("CARGO_BIN_EXE_api-bones-sdk-gen"))
-        .args(["wrapper", "typescript", "--crate"])
-        .arg(krate)
-        .arg("--spec")
-        .arg(spec)
-        .args(["--wasm-sha256", STAMP, "--descriptor"])
-        .arg(descriptor())
-        .arg("--out")
-        .arg(out)
+fn wrapper_run(spec: &Path, out: &Path) -> std::process::Output {
+    wrapper("typescript", spec, descriptor(), out)
+        .args(["--wasm-sha256", STAMP])
         .output()
         .expect("the generator runs")
 }
@@ -114,7 +62,7 @@ fn run_from(name: &str, spec: &Path) -> (std::process::Output, PathBuf) {
     ));
     let _ = fs::remove_dir_all(&out);
     track_manifest(&out, PACKAGE);
-    let output = wrapper_run(&repo().join("tests/l2"), spec, &out);
+    let output = wrapper_run(spec, &out);
     (output, out)
 }
 
@@ -128,14 +76,35 @@ fn generate_from(name: &str, spec: &Path) -> PathBuf {
     out
 }
 
-fn read(out: &Path, path: &str) -> String {
-    fs::read_to_string(out.join(path)).expect("a generated file")
-}
-
 #[test]
 fn the_client_written_is_the_golden_one() {
     let out = generate("client");
     assert_eq!(read(&out, "src/generated/client.ts"), GOLDEN_CLIENT);
+    fs::remove_dir_all(&out).expect("cleaned");
+}
+
+#[test]
+fn a_tracked_snapshot_missing_a_field_is_refused_and_left_untouched() {
+    let out = std::env::temp_dir().join(format!(
+        "api-bones-sdk-gen-wrapper-{}-drift",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&out);
+    track_manifest(&out, PACKAGE);
+    let tracked = fs::read_to_string(repo().join("api-bones-test-service-sdk-ts/l2-methods.json"))
+        .expect("the tracked snapshot");
+    let stripped: String = tracked
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("\"kind\":"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert_ne!(stripped, tracked);
+    fs::write(out.join("l2-methods.json"), &stripped).expect("a drifted snapshot");
+    let output = wrapper_run(&repo().join("SPEC.md"), &out);
+    assert!(!output.status.success(), "a drifted snapshot was replaced");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("missing field `kind`"), "{stderr}");
+    assert_eq!(read(&out, "l2-methods.json"), stripped);
     fs::remove_dir_all(&out).expect("cleaned");
 }
 
@@ -261,7 +230,7 @@ fn refusal(name: &str, spec: &Path, package: Option<&str>, tracked: bool) -> Str
             assert!(status.success());
         }
     }
-    let output = wrapper_run(&repo().join("tests/l2"), spec, &out);
+    let output = wrapper_run(spec, &out);
     assert!(!output.status.success());
     let _ = fs::remove_dir_all(&out);
     String::from_utf8_lossy(&output.stderr).into_owned()

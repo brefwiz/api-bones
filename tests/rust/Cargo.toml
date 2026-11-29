@@ -155,6 +155,10 @@ name = "connect_fleet_connect_bound"
 harness = false
 
 [[test]]
+name = "connect_anchored_peer"
+harness = false
+
+[[test]]
 name = "connect_failure_reach"
 harness = false
 

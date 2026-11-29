@@ -43,6 +43,8 @@ use http::{HeaderMap, HeaderValue};
 mod stream;
 #[path = "../../../rust/tests/steps/support.rs"]
 mod support;
+#[path = "steps/ticks.rs"]
+mod ticks;
 
 use support::{batch_response, serve_loopback, unserved_widget_methods};
 
@@ -68,6 +70,9 @@ fn page_kind_name(kind: PageKind) -> &'static str {
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().expect("the recorder is never poisoned")
 }
+
+/// A batch the caller opened and has not read yet.
+type OpenedBatch = Arc<Handle<Vec<Result<L2Widget, Error>>>>;
 
 /// What one request carried.
 #[derive(Debug, Clone)]
@@ -296,7 +301,11 @@ impl SpanSink for Recorder {
         }
         lock(&self.0.starts).push(span.clone());
         let parent = span.parent.as_deref().and_then(Traceparent::parse);
-        SpanStarted::recording(Traceparent::mint(parent.as_ref()).to_string())
+        SpanStarted::recording(
+            Traceparent::mint(parent.as_ref())
+                .expect("the test host has a secure random source")
+                .to_string(),
+        )
     }
 
     fn end(&self, end: &SpanEnd) {
@@ -597,6 +606,8 @@ struct SdkCallWorld {
     widget: Option<L2Widget>,
     /// The per-id results of the batch the caller got.
     batch: Vec<Result<L2Widget, Error>>,
+    /// The batch the caller opened and has not read yet.
+    opened_batch: Option<OpenedBatch>,
     /// The results of the widget calls the caller made at once.
     concurrent: Vec<Result<L2Widget, Error>>,
     /// The pages of numbers the caller read, in order.
@@ -644,6 +655,10 @@ struct SdkCallWorld {
     pages_cached: Vec<bool>,
     /// Why the call, the chunk, a page or a tick was refused.
     refusal: Option<Error>,
+    /// What the last static function or constant the caller used answered.
+    static_answer: Option<u32>,
+    /// What the whole-message export answered to the eight fields it was sent.
+    echoed: Option<api_bones_test_service_l2::EightFields>,
     /// The page size the caller's numbers client asks for when a call names
     /// none.
     default_page_size: Option<u32>,
@@ -672,7 +687,7 @@ async fn serve(world: &mut SdkCallWorld) {
     let shared = &world.shared;
     let router = WidgetsServiceExt::register(Arc::new(Service(shared.clone())), Router::new());
     let router = NumbersServiceExt::register(Arc::new(NumbersServer(shared.clone())), router);
-    let router = EventsServiceExt::register(Arc::new(stream::EventsServer(shared.clone())), router);
+    let router = EventsServiceExt::register(Arc::new(ticks::EventsServer(shared.clone())), router);
     let (server, address) = serve_loopback(router).await;
     world.address = Some(address);
     world.server = Some(server);
@@ -952,7 +967,7 @@ async fn given_cached_parts(world: &mut SdkCallWorld, id: String) {
     world.cache_owners.push(owner);
     let client = api_bones_test_service_l2::WidgetsClient::new(&base_url(world), call_env(world))
         .expect("the lane's server address is a URI");
-    let list = client.list_widget_parts(id, None).await;
+    let list = client.list_widget_parts(id, None);
     let pages = hold_filling_walk(world, &list, true).await;
     world.held_parts.extend(pages);
 }
@@ -979,7 +994,7 @@ async fn given_session_holds_numbers(world: &mut SdkCallWorld) {
     let client = api_bones_test_service_l2::NumbersClient::new(&base_url(world), call_env(world))
         .expect("the lane's server address is a URI")
         .with_default_page_size(world.default_page_size);
-    let list = client.list(None).await;
+    let list = client.list(None);
     let pages = hold_filling_walk(world, &list, true).await;
     world.held.extend(pages);
     world.session = Some(Session(client));
@@ -1003,7 +1018,7 @@ async fn when_read_through_session(world: &mut SdkCallWorld) {
         .expect("a Given opened the caller's session")
         .0
         .clone();
-    let list = client.list(None).await;
+    let list = client.list(None);
     world.refusal = list.next().await.err();
 }
 
@@ -1111,7 +1126,7 @@ async fn list_and_read(
     client: &api_bones_test_service_l2::NumbersClient,
     size: Option<u32>,
 ) {
-    let list = client.list(size).await;
+    let list = client.list(size);
     read_every_page(world, &list).await;
 }
 
@@ -1143,7 +1158,28 @@ async fn when_batch_get(world: &mut SdkCallWorld, ids: String) {
     let ids: Vec<String> = ids.split(',').map(str::to_owned).collect();
     let client = api_bones_test_service_l2::WidgetsClient::new(&base_url(world), call_env(world))
         .expect("the lane's server address is a URI");
-    let batch = client.batch_get_widgets(ids).await;
+    let batch = client.batch_get_widgets(ids);
+    match batch.next().await {
+        Ok(Some(chunk)) => world.batch = chunk,
+        Ok(None) => panic!("the batch delivered no chunk"),
+        Err(error) => world.refusal = Some(error),
+    }
+}
+
+#[given(expr = "the caller has opened a batch of the widgets {string} through the SDK")]
+fn given_batch_opened(world: &mut SdkCallWorld, ids: String) {
+    let ids: Vec<String> = ids.split(',').map(str::to_owned).collect();
+    let client = api_bones_test_service_l2::WidgetsClient::new(&base_url(world), call_env(world))
+        .expect("the lane's server address is a URI");
+    world.opened_batch = Some(Arc::new(client.batch_get_widgets(ids)));
+}
+
+#[when("the caller reads the batch")]
+async fn when_batch_read(world: &mut SdkCallWorld) {
+    let batch = world
+        .opened_batch
+        .clone()
+        .expect("a Given opened the batch");
     match batch.next().await {
         Ok(Some(chunk)) => world.batch = chunk,
         Ok(None) => panic!("the batch delivered no chunk"),
@@ -1170,7 +1206,7 @@ async fn list_parts(world: &mut SdkCallWorld, id: String) {
 async fn list_parts_sized(world: &mut SdkCallWorld, id: String, size: Option<u32>) {
     let client = api_bones_test_service_l2::WidgetsClient::new(&base_url(world), call_env(world))
         .expect("the lane's server address is a URI");
-    let list = client.list_widget_parts(id, size).await;
+    let list = client.list_widget_parts(id, size);
     loop {
         match list.next().await {
             Ok(Some(page)) => {
@@ -1212,7 +1248,6 @@ async fn open_numbers_ahead(
             .expect("the lane's server address is a URI")
             .with_default_page_size(world.default_page_size)
             .list(None)
-            .await
     })
     .await
 }
@@ -1909,7 +1944,6 @@ async fn read_first_page_alone(world: &mut SdkCallWorld, prefetch: Option<u8>) {
             .expect("the lane's server address is a URI")
             .with_default_page_size(world.default_page_size)
             .list(None)
-            .await
     })
     .await;
     world.first_page = Some(
@@ -2039,6 +2073,60 @@ fn then_list_span(world: &mut SdkCallWorld) {
 fn then_list_no_span(world: &mut SdkCallWorld) {
     let span = world.list.as_ref().expect("a Given opened the list").span();
     assert_eq!(span, None);
+}
+
+#[when(expr = "the caller clamps {int} between {int} and {int} through the SDK")]
+fn when_clamp(world: &mut SdkCallWorld, value: u32, low: u32, high: u32) {
+    world.static_answer = Some(api_bones_test_service_l2::NumbersClient::clamp(
+        value, low, high,
+    ));
+}
+
+#[when("the caller reads the largest page size through the SDK")]
+fn when_read_largest_page_size(world: &mut SdkCallWorld) {
+    // The constant is read through the SDK's clamp, with the widest bounds, so
+    // the answer is the constant itself.
+    let largest = api_bones_test_service_l2::NumbersClient::clamp(
+        api_bones_test_service_l2::NumbersClient::MAX_PAGE_SIZE,
+        0,
+        u32::MAX,
+    );
+    world.static_answer = Some(largest);
+}
+
+#[when("the caller echoes eight fields through the SDK")]
+fn when_echo_eight_fields(world: &mut SdkCallWorld) {
+    world.echoed = Some(api_bones_test_service_l2::NumbersClient::echo_fields(
+        api_bones_test_service_l2::EightFields {
+            name: "ada".to_owned(),
+            quantity: 7,
+            active: true,
+            ratio: 2.5,
+            offset: -42,
+            note: "kept".to_owned(),
+            limit: -3,
+            serial: 9_007_199_254_740_993,
+            ..Default::default()
+        },
+    ));
+}
+
+#[then("the echoed fields are the eight the caller sent")]
+fn then_echoed_eight_fields(world: &mut SdkCallWorld) {
+    let echoed = world.echoed.as_ref().expect("a When echoed the fields");
+    assert_eq!(echoed.name, "ada");
+    assert_eq!(echoed.quantity, 7);
+    assert!(echoed.active);
+    assert!((echoed.ratio - 2.5).abs() < f64::EPSILON);
+    assert_eq!(echoed.offset, -42);
+    assert_eq!(echoed.note, "kept");
+    assert_eq!(echoed.limit, -3);
+    assert_eq!(echoed.serial, 9_007_199_254_740_993);
+}
+
+#[then(expr = "the static answer is {int}")]
+fn then_static_answer(world: &mut SdkCallWorld, expected: u32) {
+    assert_eq!(world.static_answer, Some(expected));
 }
 
 #[tokio::main]

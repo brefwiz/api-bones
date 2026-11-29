@@ -129,7 +129,10 @@ async fn when_call(world: &mut FleetConnectBoundWorld) {
     )
     .await;
     world.elapsed = Some(started.elapsed());
-    world.failure = Some(result.expect_err("the call must fail"));
+    let Err(failure) = result else {
+        panic!("the call must fail");
+    };
+    world.failure = Some(failure);
 }
 
 #[then("the call fails within one second")]
@@ -146,6 +149,16 @@ fn then_connect_failure(world: &mut FleetConnectBoundWorld) {
     let failure = world.failure.as_ref().expect("no failure");
     let connecting = failed_to_connect(failure);
     assert!(connecting, "not a connect failure: {failure:?}");
+}
+
+#[then("the failure message names no peer address")]
+fn then_no_address(world: &mut FleetConnectBoundWorld) {
+    let failure = world.failure.as_ref().expect("no failure");
+    let message = failure.message.as_deref().unwrap_or_default();
+    assert!(
+        !message.contains("127.0.0.1") && !message.contains(&world.port.to_string()),
+        "the failure message names the peer: {message:?}"
+    );
 }
 
 #[then("the failure is not reported as a failure to connect")]

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! `features --crate <dir> [--check]`: the Cargo features that gate the wasm
 //! exports of a Layer 2 crate.
 //!
@@ -132,7 +132,7 @@ mod tests {
         #[client(surface = "connect-pagination")]
         impl NumbersClient {
             #[export]
-            pub async fn list(&self) -> ListCall<generated::sdk::v1::Number> { body() }
+            pub fn list(&self) -> ListCall<generated::sdk::v1::Number> { body() }
         }
 
         #[client(surface = "connect-batch", proto = generated::sdk::v1)]

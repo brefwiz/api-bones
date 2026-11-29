@@ -1,0 +1,179 @@
+# SPDX-License-Identifier: MIT
+@library @connect @rust-sdk-only
+Feature: Anchored peer
+
+  A Rust caller that must reach a peer outside the fleet, one that holds no
+  SVID of the caller's trust domain, supplies the CA certificates that vouch
+  for that peer. Those certificates are the only trust of the connection: the
+  peer's chain must lead to a live one of them, and a subjectAltName of its
+  leaf must name the host of the URL. No client certificate and none of the
+  caller's credentials leave the process, TLS sessions are never resumed, and
+  an address that is loopback, link-local or a cloud metadata address is
+  refused before any connection is made. A refusal names its code.
+
+  Scenario: A peer the anchor vouches for is served over one connection
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for its address issued by the CA "root"
+    And an HTTP transport on the server anchor of the CAs "root"
+    When the workload sends 20 concurrent calls to the peer "the peer"
+    Then every call succeeds
+    And the peer "the peer" accepted 1 connection
+
+  Scenario: A chain the anchor does not vouch for is refused
+    Given the CA "served by"
+    And the CA "unrelated"
+    And a peer "the peer" presenting a certificate for its address issued by the CA "served by"
+    And an HTTP transport on the server anchor of the CAs "unrelated"
+    When the workload calls the peer "the peer"
+    Then the call is refused with "PEER_ANCHOR_REFUSED" as "unavailable"
+    And the peer "the peer" handled no request
+
+  Scenario: A certificate naming a DNS host does not serve an address URL
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for the DNS name "peer.test" issued by the CA "root"
+    And an HTTP transport on the server anchor of the CAs "root"
+    When the workload calls the peer "the peer"
+    Then the call is refused with "PEER_ANCHOR_REFUSED" as "unavailable"
+    And the peer "the peer" handled no request
+
+  Scenario: A certificate that allows any usage but not server authentication is refused
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for any usage but not server authentication issued by the CA "root"
+    And an HTTP transport on the server anchor of the CAs "root"
+    When the workload calls the peer "the peer"
+    Then the call is refused with "PEER_ANCHOR_REFUSED" as "unavailable"
+    And the peer "the peer" handled no request
+
+  Scenario Outline: A loopback or link-local destination is refused before any connection is made
+    Given the CA "root"
+    And a peer "the peer" on loopback presenting a certificate for 127.0.0.1 issued by the CA "root"
+    And an HTTP transport on the server anchor of the CAs "root"
+    When the workload calls the peer "the peer" at "<url>"
+    Then the call is refused with "PEER_DESTINATION_REFUSED" as "failed_precondition"
+    And the peer "the peer" accepted 0 connections
+
+    Examples: destinations that are never dialed
+      | url                                          |
+      | https://127.0.0.1:$PORT/test.v1.Echo/Call    |
+      | https://localhost:$PORT/test.v1.Echo/Call    |
+      | https://[::1]:$PORT/test.v1.Echo/Call        |
+      | https://169.254.169.254:$PORT/test.v1.Echo/Call |
+      | https://0.0.0.0:$PORT/test.v1.Echo/Call      |
+
+  Scenario Outline: A cleartext URL or one with userinfo is refused before any socket is opened
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for its address issued by the CA "root"
+    And an HTTP transport on the server anchor of the CAs "root"
+    When the workload calls the peer "the peer" at "<url>"
+    Then the call is refused with "INSECURE_ANCHORED_PEER" as "failed_precondition"
+    And the peer "the peer" accepted 0 connections
+
+    Examples: URLs that are not an anchored peer
+      | url                                         |
+      | http://$IP:$PORT/test.v1.Echo/Call          |
+      | https://user:secret@$IP:$PORT/test.v1.Echo/Call |
+
+  Scenario: An anchor with no live certificate is unusable when the call is made
+    Given the CA "expired" that expired in 2001
+    And the CA "root"
+    And a peer "the peer" presenting a certificate for its address issued by the CA "root"
+    And an HTTP transport on the server anchor of the CAs "expired"
+    When the workload calls the peer "the peer"
+    Then the call is refused with "UNUSABLE_ANCHOR" as "failed_precondition"
+    And the peer "the peer" accepted 0 connections
+
+  Scenario: An anchor holding both generations serves either, and a rotated anchor drops the old
+    Given the CA "old"
+    And the CA "new"
+    And a peer "old peer" presenting a certificate for its address issued by the CA "old"
+    And a peer "new peer" presenting a certificate for its address issued by the CA "new"
+    And an HTTP transport on the server anchor of the CAs "old,new"
+    When the workload calls the peer "old peer"
+    Then every call succeeds
+    When the workload calls the peer "new peer"
+    Then every call succeeds
+    When the workload rotates its HTTP transport to the server anchor of the CAs "new"
+    And the workload calls the peer "old peer"
+    Then the call is refused with "PEER_ANCHOR_REFUSED" as "unavailable"
+    When the workload calls the peer "new peer"
+    Then every call succeeds
+
+  Scenario: None of the caller's credentials reach the peer
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for its address issued by the CA "root"
+    And an HTTP transport on the server anchor of the CAs "root"
+    When the workload calls the peer "the peer" carrying its credentials
+    Then every call succeeds
+    And the peer "the peer" received none of the caller's credentials
+    And the peer "the peer" received the header "x-request-id"
+
+  Scenario: A session is never resumed
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for its address issued by the CA "root"
+    And the peer "the peer" closes each connection after one call
+    And an HTTP transport on the server anchor of the CAs "root"
+    When the workload calls the peer "the peer" 3 times in sequence
+    Then every call succeeds
+    And the peer "the peer" completed at least 2 full handshakes and no resumed one
+
+  Scenario: A decoy root that only carries the issuer's name does not make an anchor
+    Given the CA "root"
+    And an intermediate CA "mid" issued by the CA "root"
+    And a CA "decoy" that only carries the subject name of the CA "root"
+    When the workload builds a server anchor from the CAs "mid,decoy"
+    Then the anchor is refused as unusable
+
+  Scenario: An intermediate is an anchor together with the root that signed it
+    Given the CA "root"
+    And an intermediate CA "mid" issued by the CA "root"
+    When the workload builds a server anchor from the CAs "mid,root"
+    Then the anchor is accepted
+
+  Scenario: An intermediate alone is not an anchor
+    Given the CA "root"
+    And an intermediate CA "mid" issued by the CA "root"
+    When the workload builds a server anchor from the CAs "mid"
+    Then the anchor is refused as unusable
+
+  Scenario: A peer under an intermediate is served when the anchor holds the intermediate and its root
+    Given the CA "root"
+    And an intermediate CA "mid" issued by the CA "root"
+    And a peer "the peer" presenting a certificate for its address issued by the CA "mid"
+    And an HTTP transport on the server anchor of the CAs "mid,root"
+    When the workload calls the peer "the peer"
+    Then every call succeeds
+
+  Scenario: An expired root takes its live intermediate with it
+    Given the CA "expired" that expired in 2001
+    And an intermediate CA "mid" issued by the CA "expired"
+    And a peer "the peer" presenting a certificate for its address issued by the CA "mid"
+    And an HTTP transport on the server anchor of the CAs "mid,expired"
+    When the workload calls the peer "the peer"
+    Then the call is refused with "UNUSABLE_ANCHOR" as "failed_precondition"
+    And the peer "the peer" accepted 0 connections
+
+  Scenario: The address range a root vouches for binds the chain below its intermediates
+    Given the CA "root" that only vouches for addresses within the range 192.0.2.0 to 192.0.2.255
+    And an intermediate CA "mid" issued by the CA "root"
+    And a peer "the peer" presenting a certificate for its address issued by the CA "mid"
+    And an HTTP transport on the server anchor of the CAs "mid,root"
+    When the workload calls the peer "the peer"
+    Then the call is refused with "PEER_ANCHOR_REFUSED" as "unavailable"
+    And the peer "the peer" handled no request
+
+  Scenario: A root limited to no intermediate refuses a peer under its intermediate
+    Given the CA "root" that allows 0 intermediates below it
+    And an intermediate CA "mid" issued by the CA "root"
+    And a peer "the peer" presenting a certificate for its address issued by the CA "mid"
+    And an HTTP transport on the server anchor of the CAs "mid,root"
+    When the workload calls the peer "the peer"
+    Then the call is refused with "PEER_ANCHOR_REFUSED" as "unavailable"
+    And the peer "the peer" handled no request
+
+  Scenario: A root limited to one intermediate serves a peer under one intermediate
+    Given the CA "root" that allows 1 intermediate below it
+    And an intermediate CA "mid" issued by the CA "root"
+    And a peer "the peer" presenting a certificate for its address issued by the CA "mid"
+    And an HTTP transport on the server anchor of the CAs "mid,root"
+    When the workload calls the peer "the peer"
+    Then every call succeeds

@@ -47,9 +47,13 @@ import { connectNodeAdapter } from "@connectrpc/connect-node";
 import { encodeErrorInfo } from "@brefwiz/api-bones-connect";
 import { contractRegistry } from "./contract.js";
 import { refuse } from "./control-guard.js";
+import { Listener, type Handle } from "./listener.js";
 import { preflight } from "./cors.js";
 import { expiring, failing, throttled } from "./throttle.js";
 import type { Patch, Seen } from "./types.js";
+
+/** The request header that names the scenario a request was sent for. */
+export const SCENARIO_TOKEN_HEADER = "x-sdk-call-scenario";
 
 /** The scenario the server last heard of; every line it narrates names it. */
 let scenario = "";
@@ -126,9 +130,15 @@ class SdkCallServer {
   expireAtPage: { page: number; count: number } | undefined;
   /** Whether the numbers server answers with bytes no decoder reads. */
   garble = false;
-  #server: Server | undefined;
-  #alias: Server | undefined;
-  #handle: ((request: IncomingMessage, response: ServerResponse) => void) | undefined;
+  #server: Listener | undefined;
+  #alias: Listener | undefined;
+  #handle: Handle | undefined;
+  /**
+   * The token of the scenario that runs; `undefined` between a reset and the next configure. A request
+   * that carries a scenario token other than this one belongs to a closed scenario and is not served
+   * as part of the running one; a request that carries none (the other lanes) is always admitted.
+   */
+  #token: string | undefined;
 
   get url(): string {
     const address = this.#server?.address() as AddressInfo | null | undefined;
@@ -139,6 +149,7 @@ class SdkCallServer {
   /** Forgets everything one scenario scripted or recorded, and closes what it left open. */
   async reset(): Promise<void> {
     note("reset", { seen: this.seen.length });
+    this.#token = undefined;
     this.widgets.clear();
     this.parts.clear();
     this.pages = [];
@@ -170,6 +181,7 @@ class SdkCallServer {
 
   /** Applies what a scenario scripts; a `null` clears a scripted change. */
   configure(patch: Patch): void {
+    if (patch.token !== undefined) this.#token = patch.token;
     scenario = patch.scenario ?? scenario;
     for (const [id, name] of Object.entries(patch.widgets ?? {})) this.widgets.set(id, name);
     for (const [id, pages] of Object.entries(patch.parts ?? {})) this.parts.set(id, pages);
@@ -201,6 +213,13 @@ class SdkCallServer {
   }
 
   async #admit(requestHeader: Headers, pageSize = 0): Promise<void> {
+    const carried = requestHeader.get(SCENARIO_TOKEN_HEADER);
+    if (carried !== null && carried !== this.#token) {
+      // A closed scenario's late request is refused here, before any handler body runs: it is not
+      // recorded, spends no script, and publishes no caller change.
+      note("stray", { token: carried, cursor: requestHeader.get("bones-list-cache") ?? "" });
+      throw new ConnectError("the scenario that sent this request is closed", Code.Aborted);
+    }
     this.seen.push({
       traceparent: requestHeader.get("traceparent") ?? "",
       authorization: requestHeader.get("authorization") ?? "",
@@ -319,7 +338,9 @@ class SdkCallServer {
         );
       },
     });
-    this.#handle = (request, response) => {
+    this.#handle = (request, answered) => {
+      // The HTTP/2 compatibility response answers the calls this handler makes, so one type serves both.
+      const response = answered as ServerResponse;
       const answer = preflight(request.method, request.headers.origin, request.headers["access-control-request-headers"]);
       if (answer !== undefined) {
         note("preflight", { origin: request.headers.origin, status: answer.status });
@@ -334,7 +355,7 @@ class SdkCallServer {
       }
       handler(request, response);
     };
-    this.#server = createServer(this.#handle);
+    this.#server = new Listener(this.#handle);
     await new Promise<void>((resolve) => this.#server!.listen(0, "127.0.0.1", resolve));
   }
 
@@ -342,7 +363,7 @@ class SdkCallServer {
   async startAlias(): Promise<string> {
     if (this.#server === undefined || this.#handle === undefined) throw new Error("the lane's server is not started");
     if (this.#alias !== undefined) throw new Error("the lane's server already has another address");
-    const alias = createServer(this.#handle);
+    const alias = new Listener(this.#handle);
     this.#alias = alias;
     await new Promise<void>((resolve) => alias.listen(0, "127.0.0.1", resolve));
     return `http://127.0.0.1:${(alias.address() as AddressInfo).port}`;

@@ -1,10 +1,10 @@
 [package]
 name = "api-bones-sdk-gen"
 version = "7.0.1"
-publish = ["brefwiz"]
+publish = false
 edition = "2024"
 authors = ["Gregoire Salingue"]
-license = "MIT"
+license = "LicenseRef-Brefwiz-Proprietary"
 description = "CLI for generating Brefwiz Rust + TypeScript SDKs with default-on ApiResponse envelope handling"
 repository = "https://github.com/brefwiz/api-bones"
 readme = "README.md"

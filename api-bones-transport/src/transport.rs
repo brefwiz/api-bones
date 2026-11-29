@@ -17,6 +17,7 @@ use connectrpc::client::{
 use connectrpc::rustls::ClientConfig;
 use http::{Request, Response, Uri};
 
+use crate::anchor::{self, ServerAnchor};
 use crate::body::ResponseBody;
 use crate::connector::Connector;
 use crate::pool::Pool;
@@ -77,6 +78,36 @@ impl HttpTransport {
         Self::build(Mode::H2c, None)
     }
 
+    /// Server-only TLS to a peer whose CA certificates are `anchor`, for
+    /// `https://` URIs without userinfo.
+    ///
+    /// The peer's chain must lead to a live certificate of the anchor and one of
+    /// its subjectAltNames must name the URL host (RFC 6125, no common-name
+    /// fallback). No client certificate is offered, TLS sessions are never
+    /// resumed, and HTTP/2 is negotiated through ALPN. A destination that is
+    /// loopback, unspecified, link-local, multicast or a cloud metadata address
+    /// (after IPv4-mapped and NAT64 decoding) is refused before the handshake
+    /// with `PEER_DESTINATION_REFUSED`. Rotation is a new transport from the new
+    /// anchor.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the process driver runtime, started on the first
+    /// construction, cannot start its threads.
+    #[must_use]
+    pub fn anchored(anchor: &ServerAnchor) -> Self {
+        driver::handle();
+        let (tcp, establishment) = Mode::Anchored.bounds();
+        Self {
+            mode: Mode::Anchored,
+            pool: Arc::new(Pool::new(Connector::anchored(
+                Arc::new(anchor.clone()),
+                tcp,
+                establishment,
+            ))),
+        }
+    }
+
     /// The one constructor every public one funnels into.
     fn build(mode: Mode, tls: Option<Arc<ClientConfig>>) -> Self {
         driver::handle();
@@ -115,6 +146,9 @@ impl ClientTransport for HttpTransport {
             return Box::pin(std::future::ready(Err(refusal)));
         }
         let (mut head, body) = request.into_parts();
+        if self.mode == Mode::Anchored {
+            crate::strip_identifying(&mut head.headers);
+        }
         let remaining = match deadline::bound(&mut head.headers, &head.extensions) {
             Ok(remaining) => remaining,
             Err(expired) => return Box::pin(std::future::ready(Err(expired))),
@@ -131,6 +165,7 @@ impl ClientTransport for HttpTransport {
 enum Mode {
     Fleet,
     Tls,
+    Anchored,
     H2c,
 }
 
@@ -139,6 +174,7 @@ impl Mode {
         match self {
             Self::Fleet => "fleet",
             Self::Tls => "tls",
+            Self::Anchored => "anchored",
             Self::H2c => "h2c",
         }
     }
@@ -147,7 +183,9 @@ impl Mode {
     const fn bounds(self) -> (Duration, Duration) {
         match self {
             Self::Fleet => (FLEET_CONNECT_BOUND, FLEET_CONNECT_BOUND),
-            Self::Tls | Self::H2c => (DEFAULT_TCP_CONNECT_TIMEOUT, DEFAULT_ESTABLISHMENT_TIMEOUT),
+            Self::Tls | Self::Anchored | Self::H2c => {
+                (DEFAULT_TCP_CONNECT_TIMEOUT, DEFAULT_ESTABLISHMENT_TIMEOUT)
+            }
         }
     }
 
@@ -156,6 +194,14 @@ impl Mode {
     /// endpoint.
     fn refuse(self, uri: &Uri) -> Option<ConnectError> {
         let scheme = uri.scheme_str();
+        if self == Self::Anchored {
+            let authority = uri.authority().map_or("", |authority| authority.as_str());
+            return anchor::check_anchored_url(scheme.unwrap_or(""), authority)
+                .err()
+                .map(|refusal| {
+                    refusal.into_error("an anchored peer is reached over https without userinfo")
+                });
+        }
         match self {
             Self::H2c if scheme == Some("https") => Some(ConnectError::invalid_argument(
                 "HttpTransport::h2c() received an https:// URI; use HttpTransport::tls or fleet",
@@ -192,6 +238,27 @@ mod tests {
         assert!(Mode::Fleet.refuse(&http).is_some());
         assert!(Mode::Tls.refuse(&http).is_some());
         assert!(Mode::Tls.refuse(&https).is_none());
+    }
+
+    #[test]
+    fn an_anchored_mode_refuses_http_and_userinfo_with_its_code() {
+        for refused in ["http://peer.test:8443", "https://user:pass@peer.test:8443"] {
+            let uri: Uri = refused.parse().expect("uri");
+            let error = Mode::Anchored.refuse(&uri).expect("refused");
+            assert_eq!(
+                error.code,
+                connectrpc::ErrorCode::FailedPrecondition,
+                "{refused}"
+            );
+            let info = api_bones::connect::error_info(&error).expect("info");
+            assert_eq!(
+                (info.code.as_str(), info.emitter.as_str()),
+                (crate::identity::INSECURE_ANCHORED_PEER, "bones")
+            );
+        }
+        let https: Uri = "https://peer.test:8443".parse().expect("uri");
+        assert!(Mode::Anchored.refuse(&https).is_none());
+        assert_eq!(Mode::Anchored.as_str(), "anchored");
     }
 
     #[test]

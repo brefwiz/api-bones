@@ -74,6 +74,36 @@ pub async fn gzip_call(base: String) -> Result<String, JsError> {
     Ok(reply.into_owned().value)
 }
 
+/// The same RPC with the Node host exchange and workload identity policy
+/// linked in, so the variant's size over the floor is their cost. The call
+/// takes the exchange path under Node and `fetch` elsewhere.
+///
+/// # Errors
+/// The RPC's failure.
+#[cfg(feature = "node-identity")]
+#[wasm_bindgen]
+pub async fn node_identity_call(base: String) -> Result<String, JsError> {
+    let client = Probe1Client::new(HttpTransport::fetch(), config(&base)?);
+    let reply = client.echo(request(&base)).await.map_err(fail)?;
+    Ok(reply.into_owned().value)
+}
+
+/// One unary RPC to an anchored peer: the anchor parse, host name match and
+/// destination classifier are linked in, so the variant's size over the floor
+/// is their cost.
+///
+/// # Errors
+/// An unusable anchor, or the RPC's failure.
+#[cfg(feature = "anchored")]
+#[wasm_bindgen]
+pub async fn anchored_call(base: String, anchor_pem: String) -> Result<String, JsError> {
+    let anchor = api_bones_transport::anchor::ServerAnchor::from_pem(anchor_pem.as_bytes())
+        .map_err(|error| JsError::new(&error.to_string()))?;
+    let client = Probe1Client::new(HttpTransport::anchored(&anchor), config(&base)?);
+    let reply = client.echo(request(&base)).await.map_err(fail)?;
+    Ok(reply.into_owned().value)
+}
+
 /// One unary RPC on a second service, next to the first.
 ///
 /// # Errors

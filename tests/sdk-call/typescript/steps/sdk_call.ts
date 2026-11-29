@@ -11,6 +11,8 @@
  */
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
@@ -24,7 +26,7 @@ import { BasicTracerProvider, SamplingDecision } from "@opentelemetry/sdk-trace-
 import type { ReadableSpan, Sampler, SpanProcessor } from "@opentelemetry/sdk-trace-base";
 import type { Credential, CredentialAsk, SdkSession } from "@brefwiz/api-bones-sdk-runtime";
 import type { Patch } from "@brefwiz/api-bones-test-service";
-import { apiBonesSdk } from "@brefwiz/api-bones-test-service-sdk";
+import { apiBonesSdk, clamp, echoFields, init, maxPageSize } from "@brefwiz/api-bones-test-service-sdk";
 
 import { Provider } from "./provider_process.ts";
 import type { CallerChange } from "./provider_process.ts";
@@ -75,7 +77,7 @@ type Chunk = readonly unknown[];
 /** The outcome of a promise that did not throw into the step. */
 type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
 
-function settle<T>(promise: Promise<T>): Promise<Settled<T>> {
+export function settle<T>(promise: Promise<T>): Promise<Settled<T>> {
   return promise.then(
     (value) => ({ ok: true as const, value }),
     (error: unknown) => ({ ok: false as const, error }),
@@ -120,6 +122,8 @@ export class SdkCallWorld extends World {
   readonly provider = provider;
   /** Who the caller is, as its credential source answers. */
   caller = { subject: "", org: "", authorization: "Bearer caller" };
+  /** Names this scenario on every request it sends, so the server drops a late request of a closed one. */
+  readonly token = randomUUID();
   anonymous = false;
   /** The page size the numbers client asks for when a call names none. */
   defaultPageSize: number | undefined;
@@ -152,6 +156,8 @@ export class SdkCallWorld extends World {
   /** What each of the widget calls the caller made at once gave back. */
   concurrent: PromiseSettledResult<{ id: string; name: string }>[] = [];
   batch: Chunk | undefined;
+  /** The batch the caller opened and has not read yet. */
+  openedBatch: AsyncIterator<Chunk> | undefined;
   list: NumbersList | undefined;
   walk: AsyncIterator<NumbersPage> | undefined;
   walkSpan: Span | undefined;
@@ -159,6 +165,8 @@ export class SdkCallWorld extends World {
   pagesRead: number[][] = [];
   pagesCached: boolean[] = [];
   partPages: string[][] = [];
+  /** The parts of those pages as the SDK returned them. */
+  receivedParts: Array<{ $typeName: string; kind: number }> = [];
   /** The pages of the walk that filled the revision cache, while the caller still holds them. */
   held: unknown[] = [];
   walkOver = false;
@@ -171,6 +179,12 @@ export class SdkCallWorld extends World {
   /** Milliseconds from the start of the watch to each tick it delivered. */
   tickAt: number[] = [];
   refusal: unknown;
+  /** What the last static function or constant the caller used answered. */
+  staticAnswer: number | undefined;
+  /** What the whole-message export answered to the eight fields it was sent. */
+  echoed: ReturnType<typeof echoFields> | undefined;
+  /** What a fresh process answered to a static call made before the SDK's init. */
+  fresh: { before: string } | undefined;
   /** The items the caller walked, and the first page it read alone. */
   items: number[] = [];
   first: NumbersPage | undefined;
@@ -210,8 +224,8 @@ export class SdkCallWorld extends World {
 
   /** A fresh credential object, so a host never sees one it answered before mutated in place. */
   private answers(subject: string, org: string, authorization: string): Credential {
-    this.answered = { subject, org, headers: { authorization } };
-    return { subject, org, headers: { authorization } };
+    this.answered = { subject, org, headers: { authorization, "x-sdk-call-scenario": this.token } };
+    return { subject, org, headers: { authorization, "x-sdk-call-scenario": this.token } };
   }
 
   /**
@@ -235,7 +249,7 @@ setWorldConstructor(SdkCallWorld);
 
 /** The context manager and propagator a host registers, and a clean record of the tracer. */
 Before({ tags: "@sdk-call" }, async function (this: SdkCallWorld, { pickle }) {
-  await provider.configure({ scenario: pickle.name });
+  await provider.configure({ scenario: pickle.name, token: this.token });
   context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
   propagation.setGlobalPropagator(new W3CTraceContextPropagator());
   spans.started.length = 0;
@@ -548,37 +562,58 @@ When("the caller gets the widgets {string} through the SDK", async function (thi
   if (this.refusal === undefined) assert.ok(this.batch, "the batch delivered no chunk");
 });
 
+Given("the caller has opened a batch of the widgets {string} through the SDK", async function (this: SdkCallWorld, ids: string) {
+  const sdk = this.opened ?? (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize }));
+  this.opened = sdk;
+  this.openedBatch = sdk.widgetsClient.batchGetWidgets(ids.split(","))[Symbol.asyncIterator]();
+});
+
+When("the caller reads the batch", async function (this: SdkCallWorld) {
+  const items = this.openedBatch;
+  assert.ok(items, "a Given opened the batch");
+  try {
+    const outcome = await items.next();
+    this.batch = outcome.done ? undefined : outcome.value;
+    await items.return?.();
+  } catch (error) {
+    this.refusal = error;
+  }
+  if (this.refusal === undefined) assert.ok(this.batch, "the batch delivered no chunk");
+});
+
 Given("the widget {string} has the parts {string}", async function (this: SdkCallWorld, id: string, pages: string) {
   await this.provider.configure({ parts: { [id]: pages.split("|").map((page) => page.split(",").filter((part) => part !== "")) } });
 });
 
-/** Walks the parts of a widget by pages until the list ends or is refused. */
-When("the caller lists the parts of the widget {string} through the SDK", async function (this: SdkCallWorld, id: string) {
-  const sdk = this.opened ?? (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize }));
-  this.opened = sdk;
+type PartPage = { fromCache: boolean; items: Array<{ name: string; $typeName: string; kind: number }> };
+
+/** Walks the pages to the end or the first refusal, returning what arrived. */
+async function walkParts(pages: AsyncIterable<PartPage>) {
+  const walked = { cached: [] as boolean[], names: [] as string[][], parts: [] as PartPage["items"], refusal: undefined as unknown };
   try {
-    for await (const page of sdk.widgetsClient.listWidgetParts(id).pages()) {
-      this.pagesCached = [...this.pagesCached, page.fromCache];
-      this.partPages = [...this.partPages, page.items.map((part) => part.name)];
+    for await (const page of pages) {
+      walked.cached.push(page.fromCache);
+      walked.names.push(page.items.map((part) => part.name));
+      walked.parts.push(...page.items);
     }
   } catch (error) {
-    this.refusal = error;
+    walked.refusal = error;
   }
-});
+  return walked;
+}
 
+/** Walks the parts of a widget by pages until the list ends or is refused. */
 When(
-  "the caller lists the parts of the widget {string} with the page size {int} through the SDK",
-  async function (this: SdkCallWorld, id: string, size: number) {
+  /^the caller lists the parts of the widget "([^"]*)"(?: with the page size (\d+))? through the SDK$/,
+  async function (this: SdkCallWorld, id: string, size?: string) {
     const sdk = this.opened ?? (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize }));
     this.opened = sdk;
-    try {
-      for await (const page of sdk.widgetsClient.listWidgetParts(id, { pageSize: size }).pages()) {
-        this.pagesCached = [...this.pagesCached, page.fromCache];
-        this.partPages = [...this.partPages, page.items.map((part) => part.name)];
-      }
-    } catch (error) {
-      this.refusal = error;
-    }
+    const pages = sdk.widgetsClient.listWidgetParts(id, size === undefined ? undefined : { pageSize: Number(size) }).pages();
+    const walked = await walkParts(pages);
+    this.pagesCached = [...this.pagesCached, ...walked.cached];
+    this.partPages = [...this.partPages, ...walked.names];
+    this.receivedParts = [...this.receivedParts, ...walked.parts];
+    this.refusal = walked.refusal ?? this.refusal;
   },
 );
 
@@ -996,6 +1031,19 @@ Then("the watch was not refused", function (this: SdkCallWorld) {
   assert.equal(this.refusal, undefined, `the watch was refused: ${String(this.refusal)}`);
 });
 
+Then(
+  "the wrapper lists {string} as a {string} method of the surface {string}",
+  function (this: SdkCallWorld, method: string, kind: string, surface: string) {
+    const snapshot = JSON.parse(
+      readFileSync(new URL("../../../../api-bones-test-service-sdk-ts/l2-methods.json", import.meta.url), "utf8"),
+    ) as { methods: { rust: string; kind: string; surface: string }[] };
+    const listed = snapshot.methods.filter((m) => m.rust === method);
+    assert.equal(listed.length, 1, `${method} is listed once`);
+    assert.equal(listed[0].kind, kind);
+    assert.equal(listed[0].surface, surface);
+  },
+);
+
 Then("the watch has ended", function (this: SdkCallWorld) {
   assert.ok(this.watchOver, "the watch gave more after it ended");
 });
@@ -1231,4 +1279,40 @@ Then("the revision cache still holds the numbers list of the other caller", asyn
   this.opened = sdk;
   const first = await sdk.numbersClient.list().firstPage();
   assert.equal(first.fromCache, true, `the refusal emptied the other caller's cache; ${await seenNote(this)}`);
+});
+
+// --- the static exports of the SDK ---
+
+When("the caller clamps {int} between {int} and {int} through the SDK", async function (this: SdkCallWorld, value: number, low: number, high: number) {
+  await init();
+  const answer = clamp(value, low, high);
+  this.staticAnswer = answer;
+});
+
+When("the caller reads the largest page size through the SDK", async function (this: SdkCallWorld) {
+  await init();
+  const largest = maxPageSize();
+  this.staticAnswer = largest;
+});
+
+When("the caller echoes eight fields through the SDK", async function (this: SdkCallWorld) {
+  await init();
+  const echoed = echoFields("ada", 7, true, 2.5, -42n, "kept", -3, 9007199254740993n);
+  this.echoed = echoed;
+});
+
+Then("the echoed fields are the eight the caller sent", function (this: SdkCallWorld) {
+  assert.ok(this.echoed, "a When echoed the fields");
+  assert.equal(this.echoed.name, "ada");
+  assert.equal(this.echoed.quantity, 7);
+  assert.equal(this.echoed.active, true);
+  assert.equal(this.echoed.ratio, 2.5);
+  assert.equal(this.echoed.offset, -42n);
+  assert.equal(this.echoed.note, "kept");
+  assert.equal(this.echoed.limit, -3);
+  assert.equal(this.echoed.serial, 9007199254740993n);
+});
+
+Then("the static answer is {int}", function (this: SdkCallWorld, expected: number) {
+  assert.equal(this.staticAnswer, expected);
 });

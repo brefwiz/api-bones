@@ -24,19 +24,31 @@ use connectrpc::client::ClientConfig;
 use connectrpc::{ConnectError, ErrorCode};
 use futures_util::stream;
 
-/// The transport of the target: cleartext HTTP/2 to the loopback test server
-/// natively, the host's `fetch` in the browser.
-#[cfg(not(target_arch = "wasm32"))]
-fn transport() -> HttpTransport {
+/// The transport of the target: the host's `fetch` in the browser.
+#[cfg(target_arch = "wasm32")]
+fn transport(_config: &ClientConfig) -> HttpTransport {
+    HttpTransport::fetch()
+}
+
+/// The transport of the target: cleartext HTTP/2 to the loopback test server.
+#[cfg(all(not(target_arch = "wasm32"), not(feature = "uniffi")))]
+fn transport(_config: &ClientConfig) -> HttpTransport {
     HttpTransport::h2c()
 }
 
-/// The transport of the target: cleartext HTTP/2 to the loopback test server
-/// natively, the host's `fetch` in the browser.
-#[cfg(target_arch = "wasm32")]
-fn transport() -> HttpTransport {
-    HttpTransport::fetch()
+/// The transport of the target: the binding's own choice for the base URI,
+/// TLS over the bundled roots to `https`, cleartext to the loopback. The URI
+/// was checked when the client was opened; a refusal here falls back to TLS,
+/// so a URI the binding refused never travels in the clear.
+#[cfg(all(not(target_arch = "wasm32"), feature = "uniffi"))]
+fn transport(config: &ClientConfig) -> HttpTransport {
+    api_bones_sdk_ffi::transport(&config.base_uri().to_string())
+        .unwrap_or_else(|_| HttpTransport::tls(api_bones::connect::client_tls_config()))
 }
+
+// The uniffi scaffolding of this crate's exports, generated once.
+#[cfg(all(feature = "uniffi", not(target_arch = "wasm32")))]
+uniffi::setup_scaffolding!("api_bones_test_service_l2");
 
 /// Layer 1: generated at build time from the contract protos.
 #[expect(
@@ -62,6 +74,9 @@ pub type Tick = generated::contract::v1::Tick;
 
 /// One number of the `Numbers` list.
 pub type Number = generated::contract::sdk::v1::Number;
+
+/// The eight-field request of `NumbersClient::echo_fields`.
+pub type EightFields = generated::contract::sdk::v1::EightFields;
 
 /// One widget of the `Widgets` service.
 pub type Widget = generated::contract::v1::Widget;
@@ -134,6 +149,24 @@ macro_rules! from_host {
     };
 }
 
+/// The native constructor of a client: the host says how to authenticate and
+/// where to report spans.
+macro_rules! from_ffi_host {
+    ($name:ident) => {
+        #[cfg(all(feature = "uniffi", not(target_arch = "wasm32")))]
+        impl $name {
+            /// # Errors
+            /// `invalid_argument` when `base_url` is not a URI.
+            pub fn from_ffi_host(
+                base_url: String,
+                host: std::sync::Arc<dyn api_bones_sdk_ffi::FfiHost>,
+            ) -> Result<Self, Error> {
+                Self::new(&base_url, api_bones_sdk_ffi::call_env(host))
+            }
+        }
+    };
+}
+
 /// A page request that walks a list: a request message whose cursor and page
 /// size the walk sets.
 macro_rules! page_request {
@@ -162,12 +195,14 @@ macro_rules! page_request {
 /// A stream that fails with `error` on its first `next()`: what a stream that
 /// could not open hands its caller, so the failure arrives through the handle.
 fn refused<T: MaybeSend + 'static>(error: Error) -> Stream<T> {
-    let span = Tracer::default().start(
+    let Ok(span) = Tracer::default().start(
         &format!("{EVENTS}/Watch"),
         SpanKind::Internal,
         &CallCtx::default(),
         Attributes::new(),
-    );
+    ) else {
+        return Handle::refused(error);
+    };
     Handle::new(Box::pin(stream::once(std::future::ready(Err(error)))), span)
 }
 
@@ -254,7 +289,7 @@ pub fn widget_parts_send(
               -> BoxFuture<'static, Result<ListResponse<WidgetPartsPage>, ConnectError>> {
             let config = config.clone();
             Box::pin(async move {
-                let rpc = WidgetsRpc::new(attempt.transport(transport()), config);
+                let rpc = WidgetsRpc::new(attempt.transport(transport(&config)), config);
                 let response = rpc
                     .list_widget_parts_with_options(request.0, attempt.options()?)
                     .await?;
@@ -277,7 +312,7 @@ pub fn list_send(config: ClientConfig) -> PageSend<NumbersPageRequest, NumbersPa
               -> BoxFuture<'static, Result<ListResponse<NumbersPage>, ConnectError>> {
             let config = config.clone();
             Box::pin(async move {
-                let rpc = NumbersRpc::new(attempt.transport(transport()), config);
+                let rpc = NumbersRpc::new(attempt.transport(transport(&config)), config);
                 let response = rpc
                     .list_no_side_effects_with_options(request.0, attempt.options()?)
                     .await?;
@@ -340,12 +375,28 @@ impl NumbersClient {
         })
     }
 
+    /// The native constructor: the host says how to authenticate and where to
+    /// report spans, and the options message may set the page size a list asks
+    /// for by default.
+    ///
+    /// # Errors
+    /// `invalid_argument` when `base_url` is not a URI.
+    #[cfg(all(feature = "uniffi", not(target_arch = "wasm32")))]
+    pub fn from_ffi_host(
+        base_url: String,
+        host: std::sync::Arc<dyn api_bones_sdk_ffi::FfiHost>,
+        options: generated::contract::sdk::v1::NumbersOptions,
+    ) -> Result<Self, Error> {
+        let client = Self::new(&base_url, api_bones_sdk_ffi::call_env(host))?;
+        Ok(Self {
+            default_page_size: options.default_page_size,
+            ..client
+        })
+    }
+
     /// The numbers, one page per `next()`.
     #[export(args = generated::contract::sdk::v1::ListNumbersArgs)]
-    pub async fn list(
-        &self,
-        page_size: Option<u32>,
-    ) -> ListCall<generated::contract::sdk::v1::Number> {
+    pub fn list(&self, page_size: Option<u32>) -> ListCall<generated::contract::sdk::v1::Number> {
         let send = list_send(self.conn.config.clone());
         let options = PageOptions {
             page_size: page_size.or(self.default_page_size),
@@ -357,6 +408,30 @@ impl NumbersClient {
             send,
             options,
         )
+    }
+
+    /// The largest page size the test service's clients ask for. A constant
+    /// export: the TypeScript package reads it through a function that takes
+    /// nothing.
+    #[export(sync)]
+    pub const MAX_PAGE_SIZE: u32 = 1000;
+
+    /// `value` held within `low..=high`; `low` wins when the bounds cross. A
+    /// static export: it needs no client, so it runs without a server.
+    #[export(sync)]
+    #[must_use]
+    pub fn clamp(value: u32, low: u32, high: u32) -> u32 {
+        value.min(high).max(low)
+    }
+
+    /// The request, answered as it came. The export takes its arguments
+    /// message whole, so the eight fields arrive as one value.
+    #[export(sync, args = generated::contract::sdk::v1::EightFields)]
+    #[must_use]
+    pub fn echo_fields(
+        request: generated::contract::sdk::v1::EightFields,
+    ) -> generated::contract::sdk::v1::EightFields {
+        request
     }
 }
 
@@ -370,7 +445,7 @@ pub async fn get_widget_send(
         id,
         ..Default::default()
     };
-    let rpc = WidgetsRpc::new(attempt.transport(transport()), config);
+    let rpc = WidgetsRpc::new(attempt.transport(transport(&config)), config);
     let response = rpc
         .get_widget_with_options(request, attempt.options()?)
         .await?;
@@ -392,7 +467,7 @@ pub async fn batch_get_widgets_send(
         ids,
         ..Default::default()
     };
-    let rpc = WidgetsRpc::new(attempt.transport(transport()), config);
+    let rpc = WidgetsRpc::new(attempt.transport(transport(&config)), config);
     let response = rpc
         .batch_get_widgets_with_options(request, attempt.options()?)
         .await?
@@ -426,6 +501,7 @@ impl WidgetsClient {
 }
 
 from_host!(WidgetsClient);
+from_ffi_host!(WidgetsClient);
 
 #[client(surface = "sdk-call", proto = generated::contract::sdk::v1)]
 impl WidgetsClient {
@@ -444,7 +520,7 @@ impl WidgetsClient {
 
     /// The parts of one widget, one page per `next()`.
     #[export]
-    pub async fn list_widget_parts(
+    pub fn list_widget_parts(
         &self,
         widget_id: String,
         page_size: Option<u32>,
@@ -469,10 +545,7 @@ impl WidgetsClient {
     /// Several widgets by id, delivered as one chunk of per-id results in
     /// request order.
     #[export]
-    pub async fn batch_get_widgets(
-        &self,
-        ids: Vec<String>,
-    ) -> Batch<generated::contract::v1::Widget> {
+    pub fn batch_get_widgets(&self, ids: Vec<String>) -> Batch<generated::contract::v1::Widget> {
         let config = self.0.config.clone();
         self.0
             .env
@@ -489,7 +562,7 @@ pub async fn watch_open(
     ticks: u32,
     attempt: Attempt,
 ) -> Result<impl stream::Stream<Item = Result<Tick, ConnectError>>, ConnectError> {
-    let rpc = EventsRpc::new(attempt.transport(transport()), config);
+    let rpc = EventsRpc::new(attempt.transport(transport(&config)), config);
     let upstream = rpc
         .watch_with_options(
             WatchRequest {
@@ -526,6 +599,7 @@ impl EventsClient {
 }
 
 from_host!(EventsClient);
+from_ffi_host!(EventsClient);
 
 #[client(surface = "sdk-call", proto = generated::contract::sdk::v1)]
 impl EventsClient {
@@ -549,6 +623,21 @@ impl EventsClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clamp_holds_a_value_within_its_bounds_and_the_lower_bound_wins_a_crossed_pair() {
+        assert_eq!(NumbersClient::clamp(5, 1, 10), 5);
+        assert_eq!(NumbersClient::clamp(0, 1, 10), 1);
+        assert_eq!(NumbersClient::clamp(50, 1, 10), 10);
+        assert_eq!(NumbersClient::clamp(5, 8, 3), 8);
+    }
+
+    #[test]
+    fn the_largest_page_size_is_a_page_the_clamp_leaves_alone() {
+        let size = NumbersClient::MAX_PAGE_SIZE;
+        assert_eq!(NumbersClient::clamp(size, 1, size), size);
+        assert_eq!(NumbersClient::clamp(size + 1, 1, size), size);
+    }
 
     #[test]
     fn every_client_opens_against_the_base_address() {

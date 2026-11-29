@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! `wrapper build-ts`: the wasm build of a Layer 2 crate, its wasm-bindgen
 //! glue, the generated TypeScript sources and the compiled package.
 //!
@@ -21,8 +21,10 @@ use std::process::Command;
 use anyhow::{Context, ensure};
 use sha2::{Digest, Sha256};
 
+use crate::wrapper_common::Contract;
+use crate::wrapper_files;
 use crate::wrapper_package;
-use crate::wrapper_ts::{self, Contract, SOURCE_DIR};
+use crate::wrapper_ts::{self, SOURCE_DIR};
 
 /// The cargo profile the wasm is built under.
 pub const WASM_PROFILE_NAME: &str = "api-bones-wasm";
@@ -243,7 +245,7 @@ pub fn build(
     })?;
     package.wasm_sha256 = sha256_hex(&tools.read(&bound)?);
     let model = crate::features::read_model(krate)?;
-    wrapper_ts::write(out, &wrapper_ts::generate(&model, &package, contract)?)?;
+    wrapper_files::write(out, &wrapper_ts::generate(&model, &package, contract)?)?;
     ensure!(
         out.join("package-lock.json").is_file(),
         "{} has no package-lock.json; run `npm install --package-lock-only` there and commit it",
@@ -378,7 +380,7 @@ mod tests {
             out,
             Path::new("/target"),
             &Descriptors {
-                contract: &wrapper_ts::testkit::contract(),
+                contract: &crate::wrapper_common::testkit::contract(),
                 path: Path::new("/descriptor.binpb"),
             },
         )
@@ -596,7 +598,7 @@ mod tests {
             &repo().join("tests/l2"),
             &out,
             Path::new("/target"),
-            &wrapper_ts::testkit::descriptor_file("absent-surface"),
+            &crate::wrapper_common::testkit::descriptor_file("absent-surface"),
         )
         .expect_err("no package.json");
         assert!(!out.exists());

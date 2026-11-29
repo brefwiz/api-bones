@@ -14,6 +14,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use api_bones_rt as rt;
+use api_bones_transport::anchor::ServerAnchor;
+use api_bones_transport::identity::{
+    INSECURE_ANCHORED_PEER, PEER_ANCHOR_REFUSED, PEER_DESTINATION_REFUSED, UNUSABLE_ANCHOR,
+};
 use api_bones_transport::{Deadline, HttpTransport, failed_to_connect, never_ran};
 use bytes::Bytes;
 use connectrpc::ConnectError;
@@ -64,6 +68,8 @@ struct State {
     connections: AtomicUsize,
     /// Request id to the `connect-timeout-ms` each attempt carried.
     attempts: Mutex<HashMap<String, Vec<Option<String>>>>,
+    /// The headers of every request that arrived.
+    headers: Mutex<Vec<http::HeaderMap>>,
 }
 
 impl State {
@@ -75,6 +81,10 @@ impl State {
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_owned)
         };
+        self.headers
+            .lock()
+            .expect("headers")
+            .push(request.headers().clone());
         let id = header("x-request-id").unwrap_or_default();
         let mut attempts = self.attempts.lock().expect("attempts");
         let seen = attempts.entry(id).or_default();
@@ -94,12 +104,17 @@ impl Server {
     }
 
     async fn start_with(policy: Policy, tls: Option<tokio_rustls::TlsAcceptor>) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        Self::start_on("127.0.0.1", policy, tls).await
+    }
+
+    async fn start_on(ip: &str, policy: Policy, tls: Option<tokio_rustls::TlsAcceptor>) -> Self {
+        let listener = TcpListener::bind((ip, 0)).await.expect("bind");
         let addr = listener.local_addr().expect("addr");
         let state = Arc::new(State {
             policy,
             connections: AtomicUsize::new(0),
             attempts: Mutex::default(),
+            headers: Mutex::default(),
         });
         let accepting = Arc::clone(&state);
         tokio::spawn(async move {
@@ -140,6 +155,10 @@ impl Server {
             .get(id)
             .cloned()
             .unwrap_or_default()
+    }
+
+    fn headers(&self) -> Vec<http::HeaderMap> {
+        self.state.headers.lock().expect("headers").clone()
     }
 
     fn max_attempts(&self) -> usize {
@@ -822,13 +841,7 @@ fn tls_pair_offering(alpn: Vec<Vec<u8>>) -> (tokio_rustls::TlsAcceptor, Arc<rust
     let key = rustls::pki_types::PrivatePkcs8KeyDer::from(certified.key_pair.serialize_der());
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
 
-    let mut server = rustls::ServerConfig::builder_with_provider(Arc::clone(&provider))
-        .with_safe_default_protocol_versions()
-        .expect("versions")
-        .with_no_client_auth()
-        .with_single_cert(vec![cert.clone()], key.into())
-        .expect("server config");
-    server.alpn_protocols = alpn;
+    let server = server_config(Arc::clone(&provider), cert.clone(), key, alpn);
 
     let mut roots = rustls::RootCertStore::empty();
     roots.add(cert).expect("root");
@@ -837,8 +850,286 @@ fn tls_pair_offering(alpn: Vec<Vec<u8>>) -> (tokio_rustls::TlsAcceptor, Arc<rust
         .expect("versions")
         .with_root_certificates(roots)
         .with_no_client_auth();
-    (
-        tokio_rustls::TlsAcceptor::from(Arc::new(server)),
-        Arc::new(client),
+    (tokio_rustls::TlsAcceptor::from(server), Arc::new(client))
+}
+
+/// A server config presenting `cert` under `key` and offering `alpn`.
+fn server_config(
+    provider: Arc<rustls::crypto::CryptoProvider>,
+    cert: rustls::pki_types::CertificateDer<'static>,
+    key: rustls::pki_types::PrivatePkcs8KeyDer<'static>,
+    alpn: Vec<Vec<u8>>,
+) -> Arc<rustls::ServerConfig> {
+    let mut server = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("versions")
+        .with_no_client_auth()
+        .with_single_cert(vec![cert], key.into())
+        .expect("server config");
+    server.alpn_protocols = alpn;
+    Arc::new(server)
+}
+
+/// The address of the interface the default route leaves by: a destination an
+/// anchored peer may be dialed at, unlike loopback.
+fn routable_ip() -> std::net::IpAddr {
+    let probe = std::net::UdpSocket::bind("0.0.0.0:0").expect("udp socket");
+    probe
+        .connect("192.0.2.1:9")
+        .expect("a route to a public address");
+    probe.local_addr().expect("local address").ip()
+}
+
+/// A TLS acceptor whose leaf names `ip` in an iPAddress SAN (and `dns` in a
+/// DNS SAN), issued by a fresh CA; the CA's PEM is the anchor.
+fn anchored_pair(ip: std::net::IpAddr, dns: &[&str]) -> (tokio_rustls::TlsAcceptor, String) {
+    let ca_key = rcgen::KeyPair::generate().expect("ca key");
+    let mut ca = rcgen::CertificateParams::new(Vec::new()).expect("ca params");
+    ca.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    ca.key_usages = vec![rcgen::KeyUsagePurpose::KeyCertSign];
+    let ca = ca.self_signed(&ca_key).expect("ca");
+    let leaf_key = rcgen::KeyPair::generate().expect("leaf key");
+    let mut leaf = rcgen::CertificateParams::new(Vec::new()).expect("leaf params");
+    leaf.subject_alt_names = dns
+        .iter()
+        .map(|name| rcgen::SanType::DnsName((*name).try_into().expect("dns")))
+        .chain(
+            [rcgen::SanType::IpAddress(ip)]
+                .into_iter()
+                .filter(|_| dns.is_empty()),
+        )
+        .collect();
+    let leaf_cert = leaf.signed_by(&leaf_key, &ca, &ca_key).expect("leaf");
+    let key = rustls::pki_types::PrivatePkcs8KeyDer::from(leaf_key.serialize_der());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let server = server_config(provider, leaf_cert.der().clone(), key, vec![b"h2".to_vec()]);
+    (tokio_rustls::TlsAcceptor::from(server), ca.pem())
+}
+
+fn anchored_uri(ip: std::net::IpAddr, server: &Server) -> String {
+    format!("https://{ip}:{}/test.v1.Echo/Call", server.addr.port())
+}
+
+fn refused_with(error: &ConnectError, code: &str, class: connectrpc::ErrorCode) {
+    assert_eq!(error.code, class, "{error:?}");
+    let info = api_bones::connect::error_info(error).expect("a typed refusal");
+    assert_eq!((info.code.as_str(), info.emitter.as_str()), (code, "bones"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_anchored_transport_serves_a_peer_its_anchor_vouches_for_and_shares_one_connection() {
+    let ip = routable_ip();
+    let (acceptor, pem) = anchored_pair(ip, &[]);
+    let server = Server::start_on(&ip.to_string(), Policy::Answer, Some(acceptor)).await;
+    let anchor = ServerAnchor::from_pem(pem.as_bytes()).expect("anchor");
+    let results = burst(
+        &HttpTransport::anchored(&anchor),
+        &anchored_uri(ip, &server),
+        20,
     )
+    .await;
+    all_ok(&results);
+    assert_eq!(server.connections(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_anchor_holding_both_generations_serves_either_and_a_rotated_anchor_drops_the_old() {
+    let ip = routable_ip();
+    let (old_acceptor, old_pem) = anchored_pair(ip, &[]);
+    let (new_acceptor, new_pem) = anchored_pair(ip, &[]);
+    let old = Server::start_on(&ip.to_string(), Policy::Answer, Some(old_acceptor)).await;
+    let new = Server::start_on(&ip.to_string(), Policy::Answer, Some(new_acceptor)).await;
+    let overlap =
+        ServerAnchor::from_pem(format!("{old_pem}{new_pem}").as_bytes()).expect("overlap");
+    let transport = HttpTransport::anchored(&overlap);
+    for server in [&old, &new] {
+        let status = call(
+            &transport,
+            request(&anchored_uri(ip, server), "overlap", None),
+        )
+        .await;
+        assert_eq!(status.expect("served"), 200);
+    }
+    let rotated =
+        HttpTransport::anchored(&ServerAnchor::from_pem(new_pem.as_bytes()).expect("new"));
+    let refused = call(&rotated, request(&anchored_uri(ip, &old), "rotated", None))
+        .await
+        .expect_err("the old CA is no longer trusted");
+    refused_with(
+        &refused,
+        PEER_ANCHOR_REFUSED,
+        connectrpc::ErrorCode::Unavailable,
+    );
+    assert_eq!(
+        call(&rotated, request(&anchored_uri(ip, &new), "rotated", None))
+            .await
+            .expect("served"),
+        200
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chain_the_anchor_does_not_vouch_for_is_refused_with_its_code() {
+    let ip = routable_ip();
+    let (acceptor, _served_by) = anchored_pair(ip, &[]);
+    let (_unused, other_pem) = anchored_pair(ip, &[]);
+    let server = Server::start_on(&ip.to_string(), Policy::Answer, Some(acceptor)).await;
+    let anchor = ServerAnchor::from_pem(other_pem.as_bytes()).expect("anchor");
+    let error = call(
+        &HttpTransport::anchored(&anchor),
+        request(&anchored_uri(ip, &server), "x", None),
+    )
+    .await
+    .expect_err("refused");
+    refused_with(
+        &error,
+        PEER_ANCHOR_REFUSED,
+        connectrpc::ErrorCode::Unavailable,
+    );
+    assert_eq!(server.attempts("x").len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_leaf_naming_a_dns_host_does_not_serve_an_ip_url() {
+    let ip = routable_ip();
+    let (acceptor, pem) = anchored_pair(ip, &["peer.test"]);
+    let server = Server::start_on(&ip.to_string(), Policy::Answer, Some(acceptor)).await;
+    let anchor = ServerAnchor::from_pem(pem.as_bytes()).expect("anchor");
+    let error = call(
+        &HttpTransport::anchored(&anchor),
+        request(&anchored_uri(ip, &server), "x", None),
+    )
+    .await
+    .expect_err("refused");
+    refused_with(
+        &error,
+        PEER_ANCHOR_REFUSED,
+        connectrpc::ErrorCode::Unavailable,
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_loopback_destination_is_refused_before_any_connection_is_made() {
+    let ip: std::net::IpAddr = "127.0.0.1".parse().expect("ip");
+    let (acceptor, pem) = anchored_pair(ip, &[]);
+    let server = Server::start_on("127.0.0.1", Policy::Answer, Some(acceptor)).await;
+    let anchor = ServerAnchor::from_pem(pem.as_bytes()).expect("anchor");
+    let transport = HttpTransport::anchored(&anchor);
+    for host in ["127.0.0.1", "localhost"] {
+        let uri = format!("https://{host}:{}/test.v1.Echo/Call", server.addr.port());
+        let error = call(&transport, request(&uri, "x", None))
+            .await
+            .expect_err("refused");
+        refused_with(
+            &error,
+            PEER_DESTINATION_REFUSED,
+            connectrpc::ErrorCode::FailedPrecondition,
+        );
+    }
+    assert_eq!(server.connections(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_anchored_transport_refuses_http_and_userinfo_before_any_socket() {
+    let ip = routable_ip();
+    let (acceptor, pem) = anchored_pair(ip, &[]);
+    let server = Server::start_on(&ip.to_string(), Policy::Answer, Some(acceptor)).await;
+    let transport =
+        HttpTransport::anchored(&ServerAnchor::from_pem(pem.as_bytes()).expect("anchor"));
+    for uri in [
+        format!("http://{ip}:{}/test.v1.Echo/Call", server.addr.port()),
+        format!(
+            "https://user:secret@{ip}:{}/test.v1.Echo/Call",
+            server.addr.port()
+        ),
+    ] {
+        let error = call(&transport, request(&uri, "x", None))
+            .await
+            .expect_err("refused");
+        refused_with(
+            &error,
+            INSECURE_ANCHORED_PEER,
+            connectrpc::ErrorCode::FailedPrecondition,
+        );
+    }
+    assert_eq!(server.connections(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_anchor_with_no_live_certificate_is_unusable_at_dial_time() {
+    let key = rcgen::KeyPair::generate().expect("key");
+    let mut params = rcgen::CertificateParams::new(Vec::new()).expect("params");
+    params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    params.key_usages = vec![rcgen::KeyUsagePurpose::KeyCertSign];
+    params.not_before = rcgen::date_time_ymd(2000, 1, 1);
+    params.not_after = rcgen::date_time_ymd(2001, 1, 1);
+    let expired = params.self_signed(&key).expect("expired");
+    let anchor = ServerAnchor::from_pem(expired.pem().as_bytes()).expect("a well-formed anchor");
+    let ip = routable_ip();
+    let (acceptor, _pem) = anchored_pair(ip, &[]);
+    let server = Server::start_on(&ip.to_string(), Policy::Answer, Some(acceptor)).await;
+    let error = call(
+        &HttpTransport::anchored(&anchor),
+        request(&anchored_uri(ip, &server), "x", None),
+    )
+    .await
+    .expect_err("refused");
+    refused_with(
+        &error,
+        UNUSABLE_ANCHOR,
+        connectrpc::ErrorCode::FailedPrecondition,
+    );
+}
+
+const CREDENTIALS: [&str; 4] = [
+    "authorization",
+    "cookie",
+    "brefwiz-relayed-credential",
+    "x-csrf-token",
+];
+
+fn with_credentials(uri: &str, id: &str) -> Request<ClientBody> {
+    let mut request = request(uri, id, None);
+    for name in CREDENTIALS {
+        request
+            .headers_mut()
+            .insert(name, http::HeaderValue::from_static("opaque-test-value"));
+    }
+    request
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_anchored_transport_sends_a_foreign_peer_none_of_the_callers_credentials() {
+    let ip = routable_ip();
+    let (acceptor, pem) = anchored_pair(ip, &[]);
+    let server = Server::start_on(&ip.to_string(), Policy::Answer, Some(acceptor)).await;
+    let anchor = ServerAnchor::from_pem(pem.as_bytes()).expect("anchor");
+    let status = call(
+        &HttpTransport::anchored(&anchor),
+        with_credentials(&anchored_uri(ip, &server), "creds"),
+    )
+    .await;
+    assert_eq!(status.expect("served"), 200);
+    let seen = server.headers();
+    assert_eq!(seen.len(), 1);
+    for name in CREDENTIALS {
+        assert!(!seen[0].contains_key(name), "{name} reached the peer");
+    }
+    assert_eq!(seen[0].get("x-request-id").expect("kept"), "creds");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fleet_transport_still_carries_the_callers_credentials() {
+    let (acceptor, client) = tls_pair();
+    let server = Server::start_with(Policy::Answer, Some(acceptor)).await;
+    let status = call(
+        &HttpTransport::fleet(client),
+        with_credentials(&server.uri("https"), "creds"),
+    )
+    .await;
+    assert_eq!(status.expect("served"), 200);
+    let seen = server.headers();
+    for name in CREDENTIALS {
+        assert!(seen[0].contains_key(name), "{name} was stripped");
+    }
 }

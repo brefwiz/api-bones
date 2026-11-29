@@ -142,6 +142,18 @@ impl TransportError {
         )
     }
 
+    /// The typed refusal this failure carries, when the connector refused the
+    /// peer itself (an anchored peer's destination or chain): it reaches the
+    /// caller as it is, not wrapped as a transport failure.
+    pub(crate) fn refusal(&self) -> Option<connectrpc::ConnectError> {
+        self.source
+            .downcast_ref::<connectrpc::ConnectError>()
+            .filter(|error| {
+                api_bones::connect::error_info(error).is_some_and(|info| info.emitter == "bones")
+            })
+            .cloned()
+    }
+
     pub(crate) const fn never_ran(&self) -> Option<NeverRan> {
         self.never_ran
     }

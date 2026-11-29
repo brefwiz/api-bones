@@ -1,8 +1,13 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 mod build_ts;
 mod features;
+mod option_guard;
 mod size;
+mod wrapper_common;
+mod wrapper_files;
+mod wrapper_kotlin;
 mod wrapper_package;
+mod wrapper_swift;
 mod wrapper_ts;
 
 use anyhow::Context;
@@ -115,6 +120,11 @@ struct WrapperArgs {
     /// fails the command
     #[arg(long)]
     descriptor: PathBuf,
+    /// The directory of the uniffi bindgen output a Kotlin, Swift, Pigeon or
+    /// Python wrapper copies verbatim as its Layer 1; the TypeScript commands
+    /// ignore it
+    #[arg(long)]
+    bindings: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -128,6 +138,11 @@ enum Wrapper {
         #[arg(long)]
         wasm_sha256: String,
     },
+    /// Write the Kotlin package that carries the uniffi bindings as its Layer 1
+    Kotlin(WrapperArgs),
+    /// Write the Swift package: its wrapper sources, manifest and
+    /// `l2-methods.json`, and the uniffi bindings copied as they are
+    Swift(WrapperArgs),
     /// Build the wasm, bind it and compile the package
     BuildTs {
         #[command(flatten)]
@@ -135,6 +150,15 @@ enum Wrapper {
         /// Cargo target directory of the wasm build
         #[arg(long, default_value = "target")]
         target_dir: PathBuf,
+    },
+    /// Print the one package the SPEC declares for a uniffi-bound language
+    Package {
+        /// The SPEC whose front matter lists `sdk_surfaces`
+        #[arg(long, default_value = "SPEC.md")]
+        spec: PathBuf,
+        /// The language whose package is wanted
+        #[arg(long)]
+        language: wrapper_package::FfiLanguage,
     },
     /// Print the `api-bones.sdk-size/v1` document of a built SDK package
     Size {
@@ -197,22 +221,32 @@ fn main() -> anyhow::Result<()> {
 fn cmd_wrapper(command: Wrapper) -> anyhow::Result<()> {
     match command {
         Wrapper::Typescript { args, wasm_sha256 } => {
+            refuse_bindings(&args)?;
             let mut package = wrapper_package::package_of(&args.spec, &args.krate, &args.out)?;
             package.wasm_sha256 = wasm_sha256;
             let model = features::read_model(&args.krate)?;
-            let contract = wrapper_ts::Contract::read(&args.descriptor)?;
-            wrapper_ts::write(
+            let contract = wrapper_common::Contract::read(&args.descriptor)?;
+            wrapper_files::write(
                 &args.out,
                 &wrapper_ts::generate(&model, &package, &contract)?,
             )
         }
-        Wrapper::BuildTs { args, target_dir } => build_ts::run_build(
-            &args.spec,
-            &args.krate,
-            &args.out,
-            &target_dir,
-            &args.descriptor,
-        ),
+        Wrapper::Swift(args) => wrapper_swift::run(&args),
+        Wrapper::BuildTs { args, target_dir } => {
+            refuse_bindings(&args)?;
+            build_ts::run_build(
+                &args.spec,
+                &args.krate,
+                &args.out,
+                &target_dir,
+                &args.descriptor,
+            )
+        }
+        Wrapper::Package { spec, language } => {
+            println!("{}", wrapper_package::ffi_package(&spec, language)?);
+            Ok(())
+        }
+        Wrapper::Kotlin(args) => wrapper_kotlin::run(&args),
         Wrapper::Size {
             wasm,
             glue,
@@ -226,6 +260,16 @@ fn cmd_wrapper(command: Wrapper) -> anyhow::Result<()> {
             Ok(())
         }
     }
+}
+
+/// The TypeScript wrapper binds no uniffi output, so a `--bindings` there is a
+/// mistake.
+fn refuse_bindings(args: &WrapperArgs) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        args.bindings.is_none(),
+        "--bindings is the uniffi output of the Kotlin, Swift, Pigeon and Python wrappers; the TypeScript wrapper binds wasm"
+    );
+    Ok(())
 }
 
 fn cmd_schema(server_bin: &str, out: &Path) -> anyhow::Result<()> {

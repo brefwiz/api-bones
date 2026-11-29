@@ -12,34 +12,16 @@ use std::process::{Command, Output};
 
 use cucumber::{World, given, then, when};
 
-/// A scratch directory holding one service: its SPEC, its crates and the
-/// output directory of each crate's wrapper.
-struct Service(PathBuf);
+#[path = "common/scratch.rs"]
+mod scratch;
 
-impl Service {
-    fn new() -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "api-bones-sdk-wrapper-package-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("a clock")
-                .as_nanos()
-        ));
-        fs::create_dir_all(&dir).expect("a scratch directory");
-        Self(dir)
-    }
-}
-
-impl Drop for Service {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
+use scratch::Scratch;
 
 #[derive(Default, World)]
 struct WrapperWorld {
-    service: Option<Service>,
+    /// A scratch directory holding one service: its SPEC, its crates and the
+    /// output directory of each crate's wrapper.
+    service: Option<Scratch>,
     /// Each crate with the package its tracked manifest names.
     crates: BTreeMap<String, String>,
     /// The packages the SPEC lists, when it lists fewer than the crates name.
@@ -49,7 +31,20 @@ struct WrapperWorld {
     retargeted: BTreeMap<String, String>,
     /// Endpoints a surface names that its crate does not serve.
     unserved: BTreeMap<String, String>,
+    /// Async exports of a crate: (Type, surface, Rust method), by crate.
+    exports: BTreeMap<String, Vec<(String, String, String)>>,
+    /// Endpoints a surface serves: (endpoint, Rust method), by surface.
+    served: BTreeMap<String, Vec<(String, String)>>,
     outcomes: BTreeMap<String, Output>,
+    /// The proto of the options message of the client of a crate, by crate.
+    options: BTreeMap<String, String>,
+    /// The directory a TypeScript generation is told to bind, when one is.
+    bindings: Option<String>,
+    /// The language and package of each surface of a native-language SPEC.
+    native_packages: Vec<(String, String)>,
+    /// Per crate, the static export that takes the eight-field message whole:
+    /// (Rust method, message).
+    whole: BTreeMap<String, (String, String)>,
 }
 
 impl std::fmt::Debug for WrapperWorld {
@@ -60,7 +55,9 @@ impl std::fmt::Debug for WrapperWorld {
 
 impl WrapperWorld {
     fn root(&mut self) -> PathBuf {
-        self.service.get_or_insert_with(Service::new).0.clone()
+        self.service
+            .get_or_insert_with(|| Scratch::new("api-bones-sdk-wrapper-package"))
+            .path()
     }
 
     fn git(dir: &Path, args: &[&str]) {
@@ -87,15 +84,27 @@ impl WrapperWorld {
             {
                 continue;
             }
-            spec.push_str(&format!("  {surface}:\n"));
-            if let Some(endpoint) = self.unserved.get(&surface) {
-                spec.push_str(&format!(
-                    "    l2_methods:\n      {endpoint}:\n        rust: [unserved]\n        typescript: [unserved]\n"
-                ));
+            spec.push_str(&self.surface_entry(&surface, target));
+        }
+        // A surface an export names beyond the crate's own default.
+        let mut extra: Vec<(String, String)> = Vec::new();
+        for (name, list) in &self.exports {
+            for (_, surface, _) in list {
+                if !self
+                    .crates
+                    .keys()
+                    .any(|krate| format!("s-{krate}") == *surface)
+                {
+                    extra.push((surface.clone(), self.crates[name].clone()));
+                }
             }
-            spec.push_str(&format!(
-                "    targets:\n      typescript:\n        packages: [\"{target}\"]\n"
-            ));
+        }
+        let mut seen = Vec::new();
+        for (surface, package) in extra {
+            if !seen.contains(&surface) {
+                spec.push_str(&self.surface_entry(&surface, &package));
+                seen.push(surface);
+            }
         }
         // A surface that does not export keeps the crate's own package listed.
         for (name, package) in &self.crates {
@@ -108,6 +117,44 @@ impl WrapperWorld {
         spec.push_str("---\n");
         let root = self.root();
         fs::write(root.join("SPEC.md"), spec).expect("a SPEC");
+    }
+
+    fn surface_entry(&self, surface: &str, target: &str) -> String {
+        let mut entry = format!("  {surface}:\n");
+        let served = self.served.get(surface);
+        if self.unserved.contains_key(surface) || served.is_some() {
+            entry.push_str("    l2_methods:\n");
+            if let Some(endpoint) = self.unserved.get(surface) {
+                entry.push_str(&format!(
+                    "      {endpoint}:\n        rust: [unserved]\n        typescript: [unserved]\n"
+                ));
+            }
+            for (endpoint, method) in served.into_iter().flatten() {
+                entry.push_str(&format!(
+                    "      {endpoint}:\n        rust: [{method}]\n        typescript: [{method}]\n"
+                ));
+            }
+        }
+        entry.push_str(&format!(
+            "    targets:\n      typescript:\n        packages: [\"{target}\"]\n"
+        ));
+        entry
+    }
+
+    fn write_exports(&mut self, name: &str) {
+        let Some(list) = self.exports.get(name).cloned() else {
+            return;
+        };
+        let source: String = list
+            .iter()
+            .map(|(ty, surface, method)| {
+                format!(
+                    "#[client(surface = \"{surface}\")]\nimpl {ty} {{\n    #[export]\n    pub async fn {method}(&self) -> Result<generated::acme::v1::Empty, Error> {{ body() }}\n}}\n"
+                )
+            })
+            .collect();
+        let path = self.root().join("crates").join(name).join("src/lib.rs");
+        fs::write(path, source).expect("a source");
     }
 
     fn write_crate(&mut self, name: &str, wasm_of: Option<&str>) {
@@ -141,7 +188,41 @@ impl WrapperWorld {
         self.root().join(format!("{name}-sdk"))
     }
 
+    /// A `from_host` taking the options message the crate declares.
+    fn write_options_constructor(&mut self, name: &str) {
+        if !self.options.contains_key(name) {
+            return;
+        }
+        let path = self.root().join("crates").join(name).join("src/lib.rs");
+        let source = fs::read_to_string(&path).expect("a source");
+        let source = source.replace(
+            "{\n    #[export(sync)]",
+            "{\n    pub fn from_host(base_url: String, host: JsValue, options: generated::acme::v1::ClientOptions) -> Result<Self, Error> { body() }\n    #[export(sync)]",
+        );
+        fs::write(path, source).expect("a source");
+    }
+
+    /// The crate's one client declares only the static export that takes its
+    /// arguments message whole.
+    fn write_whole(&mut self, name: &str) {
+        let Some((method, message)) = self.whole.get(name).cloned() else {
+            return;
+        };
+        let client = format!("{}Client", name.to_uppercase());
+        let path = self.root().join("crates").join(name).join("src/lib.rs");
+        fs::write(
+            path,
+            format!(
+                "#[client(surface = \"s-{name}\")]\nimpl {client} {{\n    #[export(sync, args = generated::acme::v1::{message})]\n    pub fn {method}(request: generated::acme::v1::{message}) -> generated::acme::v1::{message} {{ request }}\n}}\n"
+            ),
+        )
+        .expect("a source");
+    }
+
     fn generate(&mut self, name: &str) {
+        self.write_exports(name);
+        self.write_whole(name);
+        self.write_options_constructor(name);
         self.write_spec();
         let root = self.root();
         let descriptor = root.join("contract.fds");
@@ -149,7 +230,13 @@ impl WrapperWorld {
         fs::create_dir_all(protos.join("acme/v1")).expect("a proto directory");
         fs::write(
             protos.join("acme/v1/acme.proto"),
-            "syntax = \"proto3\";\npackage acme.v1;\nimport \"google/protobuf/empty.proto\";\nimport \"google/protobuf/wrappers.proto\";\nmessage Empty {}\n",
+            format!(
+                "syntax = \"proto3\";\npackage acme.v1;\nimport \"google/protobuf/empty.proto\";\nimport \"google/protobuf/wrappers.proto\";\nmessage Empty {{}}\n{}{}",
+                self.options.get(name).map_or("", String::as_str),
+                self.whole.get(name).map_or_else(String::new, |(_, message)| format!(
+                    "message {message} {{\n  string name = 1;\n  uint32 quantity = 2;\n  bool active = 3;\n  double ratio = 4;\n  int64 offset = 5;\n  string note = 6;\n  int32 limit = 7;\n  uint64 serial = 8;\n}}\n"
+                ))
+            ),
         )
         .expect("a proto");
         let mut compiler = protox::Compiler::new([&protos]).expect("include paths");
@@ -158,7 +245,8 @@ impl WrapperWorld {
             .open_file("acme/v1/acme.proto")
             .expect("a valid proto");
         fs::write(&descriptor, compiler.encode_file_descriptor_set()).expect("a descriptor set");
-        let output = Command::new(env!("CARGO"))
+        let mut command = Command::new(env!("CARGO"));
+        command
             .args(["run", "--locked", "-q", "-p", "api-bones-sdk-gen", "--"])
             .args(["wrapper", "typescript", "--crate"])
             .arg(root.join("crates").join(name))
@@ -172,9 +260,11 @@ impl WrapperWorld {
             .arg(&descriptor)
             .arg("--out")
             .arg(self.out(name))
-            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-            .output()
-            .expect("the generator runs");
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+        if let Some(bindings) = &self.bindings {
+            command.args(["--bindings", bindings]);
+        }
+        let output = command.output().expect("the generator runs");
         self.outcomes.insert(name.to_owned(), output);
     }
 }
@@ -193,6 +283,77 @@ fn given_crate(world: &mut WrapperWorld, name: String, package: String) {
     WrapperWorld::git(&out, &["init", "-q"]);
     WrapperWorld::git(&out, &["add", "package.json"]);
     world.crates.insert(name, package);
+}
+
+/// Writes `text` at `relative` in the output of the crate `name` and tracks it.
+fn track_in_output(world: &mut WrapperWorld, name: &str, relative: &str, text: &str) {
+    let out = world.out(name);
+    let target = out.join(relative);
+    fs::create_dir_all(target.parent().expect("a parent")).expect("a directory");
+    fs::write(&target, text).expect("a file");
+    WrapperWorld::git(&out, &["add", relative]);
+}
+
+#[given(expr = "the output of the crate {string} tracks the hand-written file {string}")]
+fn given_hand_written(world: &mut WrapperWorld, name: String, relative: String) {
+    track_in_output(world, &name, &relative, "export const written = 1;\n");
+}
+
+#[given(expr = "the output of the crate {string} tracks the generated file {string}")]
+fn given_generated(world: &mut WrapperWorld, name: String, relative: String) {
+    track_in_output(
+        world,
+        &name,
+        &relative,
+        "// SPDX-License-Identifier: MIT\n// Generated by api-bones-sdk-gen; do not edit.\nexport {};\n",
+    );
+}
+
+#[given(expr = "the crate {string} is licensed {string} and publishes to a registry")]
+fn given_published(world: &mut WrapperWorld, name: String, license: String) {
+    let root = world.root();
+    let cargo = root.join("crates").join(&name).join("Cargo.toml");
+    let text = fs::read_to_string(&cargo).expect("a crate manifest");
+    let text = text
+        .replace("license = \"MIT\"", &format!("license = \"{license}\""))
+        .replace("publish = false\n", "");
+    fs::write(&cargo, text).expect("a crate manifest");
+    let runtime = root.join("api-bones-sdk-runtime-ts");
+    fs::create_dir_all(&runtime).expect("a runtime directory");
+    fs::write(
+        runtime.join("package.json"),
+        "{\"name\":\"@brefwiz/api-bones-sdk-runtime\",\"publishConfig\":{\"registry\":\"https://registry.acme.test/npm/\"}}",
+    )
+    .expect("a runtime manifest");
+}
+
+#[given(expr = "the client options of the crate {string} declare the field {string}")]
+fn given_options_field(world: &mut WrapperWorld, name: String, field: String) {
+    world.options.insert(
+        name,
+        format!("message ClientOptions {{\n  string {field} = 1;\n}}\n"),
+    );
+}
+
+#[given(expr = "the client options of the crate {string} nest a message with the field {string}")]
+fn given_options_nested(world: &mut WrapperWorld, name: String, field: String) {
+    world.options.insert(
+        name,
+        format!(
+            "message Extras {{\n  string {field} = 1;\n}}\nmessage ClientOptions {{\n  Extras extras = 1;\n}}\n"
+        ),
+    );
+}
+
+#[given(expr = "the generator is given the bindings directory {string}")]
+fn given_bindings(world: &mut WrapperWorld, directory: String) {
+    world.bindings = Some(directory);
+}
+
+#[given(expr = "a SPEC listing the Kotlin package {string}")]
+#[given(expr = "the SPEC also lists the Kotlin package {string}")]
+fn given_native_package(world: &mut WrapperWorld, package: String) {
+    world.native_packages.push(("kotlin".to_owned(), package));
 }
 
 #[given(expr = "the SPEC lists only the package {string}")]
@@ -228,6 +389,70 @@ fn given_foreign_wasm(world: &mut WrapperWorld, name: String, other: String) {
     world.write_crate(&name, Some(&other));
 }
 
+#[given(expr = "the crate {string} exports {string} on the Type {string} of the surface {string}")]
+fn given_export(
+    world: &mut WrapperWorld,
+    name: String,
+    method: String,
+    ty: String,
+    surface: String,
+) {
+    world
+        .exports
+        .entry(name)
+        .or_default()
+        .push((ty, surface, method));
+}
+
+#[given(expr = "the crate {string} exports {string} taking the eight-field message {string} whole")]
+fn given_whole(world: &mut WrapperWorld, name: String, method: String, message: String) {
+    world.whole.insert(name, (method, message));
+}
+
+#[given(expr = "the surface {string} serves the endpoint {string} through {string}")]
+fn given_served(world: &mut WrapperWorld, surface: String, endpoint: String, method: String) {
+    world
+        .served
+        .entry(surface)
+        .or_default()
+        .push((endpoint, method));
+}
+
+/// A complete snapshot document, as a JSON value, for the crate `name`.
+fn snapshot(world: &WrapperWorld, name: &str, schema: &str) -> serde_json::Value {
+    serde_json::json!({
+        "schema": schema,
+        "service": "acme",
+        "crate": name,
+        "package": world.crates[name],
+        "methods": [{
+            "export": "acme__Device__authorize",
+            "type": "Device",
+            "rust": "authorize",
+            "typescript": "authorize",
+            "surface": "s-device",
+            "kind": "unary",
+            "endpoints": ["acme.v1.Device/Authorize"]
+        }]
+    })
+}
+
+#[given(expr = "the crate {string} tracks an l2-methods.json of the schema {string}")]
+fn given_snapshot_schema(world: &mut WrapperWorld, name: String, schema: String) {
+    let text = snapshot(world, &name, &schema).to_string();
+    fs::write(world.out(&name).join("l2-methods.json"), text).expect("a snapshot");
+}
+
+#[given(expr = "the crate {string} tracks an l2-methods.json without the field {string}")]
+fn given_snapshot_without(world: &mut WrapperWorld, name: String, field: String) {
+    let mut value = snapshot(world, &name, "api-bones.l2-methods/v1");
+    value["methods"][0]
+        .as_object_mut()
+        .expect("an object")
+        .remove(&field);
+    fs::write(world.out(&name).join("l2-methods.json"), value.to_string()).expect("a snapshot");
+}
+
 #[when("the wrapper is generated for every crate")]
 fn when_every(world: &mut WrapperWorld) {
     let names: Vec<String> = world.crates.keys().cloned().collect();
@@ -239,6 +464,35 @@ fn when_every(world: &mut WrapperWorld) {
 #[when(expr = "the wrapper is generated for the crate {string}")]
 fn when_one(world: &mut WrapperWorld, name: String) {
     world.generate(&name);
+}
+
+#[when(expr = "the package of the language {string} is printed")]
+fn when_package_printed(world: &mut WrapperWorld, language: String) {
+    let mut spec = String::from("---\nservice: acme\nsdk_surfaces:\n");
+    for (index, (lang, package)) in world.native_packages.iter().enumerate() {
+        spec.push_str(&format!(
+            "  s-{index}:\n    targets:\n      {lang}:\n        packages: [\"{package}\"]\n"
+        ));
+    }
+    spec.push_str("---\n");
+    let path = world.root().join("SPEC.md");
+    fs::write(&path, spec).expect("a SPEC");
+    let output = Command::new(env!("CARGO"))
+        .args(["run", "--locked", "-q", "-p", "api-bones-sdk-gen", "--"])
+        .args(["wrapper", "package", "--spec"])
+        .arg(&path)
+        .args(["--language", &language])
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .output()
+        .expect("the generator runs");
+    world.outcomes.insert("package".to_owned(), output);
+}
+
+#[then(expr = "the package printed is {string}")]
+fn then_package_printed(world: &mut WrapperWorld, package: String) {
+    let output = world.outcomes.get("package").expect("a package was asked");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), package);
 }
 
 #[then("every generation succeeded")]
@@ -265,12 +519,77 @@ fn then_package(world: &mut WrapperWorld, name: String, package: String) {
     assert_eq!(manifest["name"], package.as_str());
 }
 
+#[then(
+    expr = "the snapshot of the crate {string} has {string} on the Type {string} serving only {string}"
+)]
+fn then_serving(
+    world: &mut WrapperWorld,
+    name: String,
+    method: String,
+    ty: String,
+    endpoint: String,
+) {
+    let out = world.out(&name);
+    let snapshot: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(out.join("l2-methods.json")).expect("a snapshot"))
+            .expect("json");
+    let found = snapshot["methods"]
+        .as_array()
+        .expect("methods")
+        .iter()
+        .find(|m| m["type"] == ty.as_str() && m["rust"] == method.as_str())
+        .unwrap_or_else(|| panic!("no `{method}` on `{ty}`: {snapshot}"));
+    assert_eq!(found["endpoints"], serde_json::json!([endpoint]));
+}
+
+#[then(expr = "the TypeScript client of the crate {string} declares {string}")]
+fn then_declares(world: &mut WrapperWorld, name: String, signature: String) {
+    let client =
+        fs::read_to_string(world.out(&name).join("src/generated/client.ts")).expect("a client");
+    assert!(client.contains(&signature), "{client}");
+}
+
+fn written_manifest(world: &mut WrapperWorld, name: &str) -> serde_json::Value {
+    let text = fs::read_to_string(world.out(name).join("package.json")).expect("a manifest");
+    serde_json::from_str(&text).expect("json")
+}
+
+#[then(expr = "the manifest of the crate {string} publishes with the access {string}")]
+fn then_access(world: &mut WrapperWorld, name: String, access: String) {
+    let manifest = written_manifest(world, &name);
+    assert_eq!(manifest["publishConfig"]["access"], access.as_str());
+    assert_eq!(
+        manifest["publishConfig"]["registry"],
+        "https://registry.acme.test/npm/"
+    );
+}
+
+#[then(expr = "the manifest of the crate {string} ships exactly {string}")]
+fn then_files(world: &mut WrapperWorld, name: String, directory: String) {
+    let manifest = written_manifest(world, &name);
+    assert_eq!(manifest["files"], serde_json::json!([directory]));
+}
+
 #[then(expr = "the generation is refused with {string}")]
 fn then_refused(world: &mut WrapperWorld, message: String) {
     let output = world.outcomes.values().next().expect("a generation ran");
     assert!(!output.status.success(), "the generation succeeded");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains(&message), "{stderr}");
+}
+
+#[then(expr = "the refusal names {string}")]
+fn then_names(world: &mut WrapperWorld, path: String) {
+    let output = world.outcomes.values().next().expect("a generation ran");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains(&path), "{stderr}");
+}
+
+#[then(expr = "the refusal does not name {string}")]
+fn then_does_not_name(world: &mut WrapperWorld, path: String) {
+    let output = world.outcomes.values().next().expect("a generation ran");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains(&path), "{stderr}");
 }
 
 #[tokio::main]

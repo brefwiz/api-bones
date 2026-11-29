@@ -594,7 +594,7 @@ impl<Req: PagedRequest, Resp: PagedResponse> Walk<Req, Resp> {
     async fn guard(&mut self) -> Option<PageError> {
         let resolving = (self.cache.as_ref()?.identity)(());
         let Ok(current) = resolving.await else {
-            return Some(self.refuse(true));
+            return Some(self.refuse(true, None));
         };
         let binding = self.cache.as_ref()?;
         binding.cache.identity(current.as_str());
@@ -614,12 +614,30 @@ impl<Req: PagedRequest, Resp: PagedResponse> Walk<Req, Resp> {
         if !moved && self.generation == binding.cache.generation(current.as_str()) {
             return None;
         }
-        Some(self.refuse(moved))
+        let refused = if moved {
+            None
+        } else {
+            self.fetched_ahead_refusal().await
+        };
+        Some(self.refuse(moved, refused))
     }
 
-    /// Ends the walk as unauthenticated. A walk that outlives its caller drops
-    /// the chains of the identity it started as, and of no other.
-    fn refuse(&mut self, drop_started_as: bool) -> PageError {
+    /// The unauthenticated refusal the page fetched ahead ended with, if it
+    /// did. A refused fetch clears the cache slot of the walk, which is what
+    /// the next boundary sees as a moved generation; the refusal itself names
+    /// the cause, so the host hears it whether the fetch finished before the
+    /// boundary or after.
+    async fn fetched_ahead_refusal(&mut self) -> Option<ConnectError> {
+        match self.pending.take()?.finish().await {
+            Some(Err(error)) if error.code == connectrpc::ErrorCode::Unauthenticated => Some(error),
+            _ => None,
+        }
+    }
+
+    /// Ends the walk as unauthenticated, with `refused` as the cause when the
+    /// walk knows one. A walk that outlives its caller drops the chains of the
+    /// identity it started as, and of no other.
+    fn refuse(&mut self, drop_started_as: bool, refused: Option<ConnectError>) -> PageError {
         if drop_started_as && let (Some(binding), Some(started_as)) = (&self.cache, &self.identity)
         {
             binding.cache.clear_identity(started_as.as_str());
@@ -630,7 +648,9 @@ impl<Req: PagedRequest, Resp: PagedResponse> Walk<Req, Resp> {
         self.pending = None;
         self.measurement.finish(false, false);
         PageError::from_connect(
-            ConnectError::unauthenticated("list cache identity or session changed"),
+            refused.unwrap_or_else(|| {
+                ConnectError::unauthenticated("list cache identity or session changed")
+            }),
             self.pages,
             self.items,
         )
@@ -663,7 +683,7 @@ async fn fetch_page<Req: Clone, Resp>(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Duration;
 
     use super::*;
@@ -1175,5 +1195,132 @@ mod tests {
                 .is_none()
         );
         assert!(walk.next().await.is_none());
+    }
+
+    /// What the second page of a test walk does once it is asked for: it gets
+    /// the cache the walk is bound to and a gate the test opens.
+    type SecondPage =
+        fn(crate::RevisionCache, Arc<AtomicBool>) -> BoxFuture<'static, Result<(), ConnectError>>;
+
+    type PageWalk = api_bones_rt::BoxStream<'static, Result<Page<u32>, PageError>>;
+
+    const IDENTITY_CHANGED: &str = "the caller identity changed during the call";
+
+    /// A walk of two pages whose second page runs `answer`, with the cache the
+    /// walk is bound to and the gate `answer` may wait on.
+    fn walk_with_second_page(
+        answer: SecondPage,
+    ) -> (crate::RevisionCache, Arc<AtomicBool>, PageWalk) {
+        let cache = crate::RevisionCache::default();
+        let gate = Arc::new(AtomicBool::new(false));
+        let (held, opened) = (cache.clone(), Arc::clone(&gate));
+        let fetch: MetadataFetch<Cursor, TwoPages> = Arc::new(move |request, _| {
+            let (held, opened) = (held.clone(), Arc::clone(&opened));
+            Box::pin(async move {
+                if !request.0.is_empty() {
+                    answer(held, opened).await?;
+                }
+                Ok(ListResponse {
+                    body: TwoPages(request.0),
+                    not_modified: false,
+                })
+            })
+        });
+        let walk = ListCall::generated(
+            "/contract.v1.Numbers/List",
+            Idempotency::NoSideEffects,
+            fetch,
+            Cursor(String::new()),
+            cache.clone(),
+            named("alice"),
+            &[],
+        )
+        .pages();
+        let walk: PageWalk = Box::pin(walk);
+        (cache, gate, walk)
+    }
+
+    /// Waits until the page fetched ahead has run and left the cache slot of
+    /// `alice` cleared.
+    async fn until_slot_cleared(cache: &crate::RevisionCache) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while cache.generation("alice").is_some() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("the page fetched ahead cleared the slot");
+    }
+
+    /// The unauthenticated refusal the next page of `walk` ends with, after
+    /// the first page was delivered.
+    async fn next_refusal(walk: &mut PageWalk) -> ConnectError {
+        let refusal = walk.next().await.expect("a refusal").expect_err("refused");
+        assert_eq!(refusal.delivered_pages, 1);
+        let PageErrorKind::Rpc(error) = refusal.kind else {
+            panic!("the refusal is an RPC refusal: {:?}", refusal.kind);
+        };
+        assert_eq!(error.code, connectrpc::ErrorCode::Unauthenticated);
+        assert!(walk.next().await.is_none());
+        error
+    }
+
+    /// Clears the walk's slot, as a refused fetch does, then refuses; a
+    /// fetch that `waits` keeps running until the gate opens.
+    fn refusing(waits: bool) -> SecondPage {
+        if waits {
+            |cache, gate| {
+                Box::pin(async move {
+                    cache.clear_identity("alice");
+                    while !gate.load(Ordering::SeqCst) {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                    Err(ConnectError::unauthenticated(IDENTITY_CHANGED))
+                })
+            }
+        } else {
+            |cache, _| {
+                Box::pin(async move {
+                    cache.clear_identity("alice");
+                    Err(ConnectError::unauthenticated(IDENTITY_CHANGED))
+                })
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_fetched_ahead_that_finished_refused_names_its_refusal_at_the_next_boundary() {
+        let (cache, _, mut walk) = walk_with_second_page(refusing(false));
+        walk.next().await.expect("a page").expect("delivered");
+        until_slot_cleared(&cache).await;
+        let error = next_refusal(&mut walk).await;
+        assert_eq!(error.message.as_deref(), Some(IDENTITY_CHANGED));
+    }
+
+    #[tokio::test]
+    async fn a_page_fetched_ahead_still_running_when_refused_names_its_refusal_at_the_next_boundary()
+     {
+        let (cache, gate, mut walk) = walk_with_second_page(refusing(true));
+        walk.next().await.expect("a page").expect("delivered");
+        until_slot_cleared(&cache).await;
+        // The boundary runs while the fetch still waits on the gate; the
+        // second future opens the gate once the boundary is waiting on it.
+        let (error, ()) = tokio::join!(next_refusal(&mut walk), async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            gate.store(true, Ordering::SeqCst);
+        });
+        assert_eq!(error.message.as_deref(), Some(IDENTITY_CHANGED));
+    }
+
+    #[tokio::test]
+    async fn a_cache_cleared_under_a_healthy_page_fetched_ahead_refuses_the_walk_plainly() {
+        let (cache, _, mut walk) = walk_with_second_page(|_, _| Box::pin(async { Ok(()) }));
+        walk.next().await.expect("a page").expect("delivered");
+        cache.clear();
+        let error = next_refusal(&mut walk).await;
+        assert_eq!(
+            error.message.as_deref(),
+            Some("list cache identity or session changed")
+        );
     }
 }

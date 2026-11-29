@@ -42,7 +42,7 @@ pub struct GetPlan<Get, Tmpl, T> {
     /// Calls the single RPC.
     pub single: SingleFn<Get, T>,
     /// Calls the batch RPC.
-    pub batch: BatchFn<Tmpl, T>,
+    pub batch: BatchFn<Tmpl, String, T>,
     /// The id a Get asks for.
     pub id_of: fn(&Get) -> String,
     /// Set the id of a Get.
@@ -861,7 +861,7 @@ mod tests {
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
         let elapsed = started.elapsed();
         assert!(
-            (Duration::from_millis(2050)..Duration::from_millis(2100)).contains(&elapsed),
+            (Duration::from_millis(2050)..=Duration::from_millis(2100)).contains(&elapsed),
             "{elapsed:?} is outside the retry-after plus jitter bounds"
         );
     }

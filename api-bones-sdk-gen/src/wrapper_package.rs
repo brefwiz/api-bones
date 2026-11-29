@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! Which npm package a wrapper is, and the refusals that keep one crate to one
 //! package: the package is the `name` of the `package.json` tracked beside the
 //! wrapper, every export belongs to a surface that lists it, every endpoint of
@@ -30,61 +30,16 @@ use crate::wrapper_ts::{Package, runtime_dependency};
 /// it and names an endpoint no export serves; a manifest whose features enable
 /// the `wasm` feature of a dependency other than the SDK runtime; a manifest
 /// `cargo metadata` rejects or that declares no license; an `out` path that
-/// cannot be resolved.
+/// cannot be resolved; a tracked `api-surface.d.ts` or `src/` file the
+/// generator did not write.
 pub(crate) fn package_of(spec: &Path, krate: &Path, out: &Path) -> anyhow::Result<Package> {
     let name = tracked_package_name(out)?;
-    let text =
-        std::fs::read_to_string(spec).with_context(|| format!("cannot read {}", spec.display()))?;
-    let front = text
-        .strip_prefix("---\n")
-        .and_then(|rest| rest.split("\n---").next())
-        .ok_or_else(|| anyhow!("{} has no front matter", spec.display()))?;
-    let document: serde_yaml::Value = serde_yaml::from_str(front)?;
-    let service = document["service"]
-        .as_str()
-        .ok_or_else(|| anyhow!("the SPEC names no service"))?
-        .to_owned();
-    let surfaces = document["sdk_surfaces"]
-        .as_mapping()
-        .ok_or_else(|| anyhow!("the SPEC lists no sdk_surfaces"))?;
-    let mut spec_l2 = SpecL2Methods::default();
-    let mut listed = BTreeMap::new();
-    for (id, entry) in surfaces {
-        let id = id.as_str().unwrap_or_default().to_owned();
-        spec_l2.surfaces.insert(id.clone());
-        let lists_package = entry["targets"]["typescript"]["packages"]
-            .as_sequence()
-            .into_iter()
-            .flatten()
-            .any(|package| package.as_str() == Some(name.as_str()));
-        if !lists_package {
-            continue;
-        }
-        let mut endpoints = Vec::new();
-        if let Some(mapping) = entry["l2_methods"].as_mapping() {
-            for (endpoint, languages) in mapping {
-                let endpoint = endpoint.as_str().unwrap_or_default().to_owned();
-                let rust = spec_l2.endpoints.entry(endpoint.clone()).or_default();
-                for method in languages["rust"]
-                    .as_sequence()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|m| m.as_str())
-                {
-                    if !rust.iter().any(|known| known == method) {
-                        rust.push(method.to_owned());
-                    }
-                }
-                endpoints.push(endpoint);
-            }
-        }
-        listed.insert(id, endpoints);
-    }
-    if listed.is_empty() {
-        return Err(anyhow!(
-            "no sdk_surfaces entry lists `{name}` as a typescript target package"
-        ));
-    }
+    refuse_foreign(out)?;
+    let SurfaceWalk {
+        service,
+        spec: spec_l2,
+        listed,
+    } = walk_surfaces(spec, "typescript", &name)?;
     let manifest_path = krate.join("Cargo.toml");
     let output = Command::new("cargo")
         .args([
@@ -136,6 +91,164 @@ pub(crate) fn package_of(spec: &Path, krate: &Path, out: &Path) -> anyhow::Resul
     Ok(package)
 }
 
+/// What a SPEC's surfaces say about one package of one target language.
+pub(crate) struct SurfaceWalk {
+    pub(crate) service: String,
+    pub(crate) spec: SpecL2Methods,
+    pub(crate) listed: BTreeMap<String, Vec<String>>,
+}
+
+/// Walks the SPEC front matter: every surface is recorded, and the surfaces
+/// whose `targets.<target>.packages` list `name` contribute their `l2_methods`
+/// endpoints.
+///
+/// # Errors
+///
+/// An unreadable SPEC, one without front matter, a service or `sdk_surfaces`;
+/// no surface that lists `name` for `target`.
+pub(crate) fn walk_surfaces(spec: &Path, target: &str, name: &str) -> anyhow::Result<SurfaceWalk> {
+    let text =
+        std::fs::read_to_string(spec).with_context(|| format!("cannot read {}", spec.display()))?;
+    walk_surfaces_in(&text, target, name).with_context(|| format!("in the SPEC {}", spec.display()))
+}
+
+/// [`walk_surfaces`] over the text of a SPEC already read.
+///
+/// # Errors
+///
+/// As [`walk_surfaces`], without the read.
+pub(crate) fn walk_surfaces_in(
+    text: &str,
+    target: &str,
+    name: &str,
+) -> anyhow::Result<SurfaceWalk> {
+    let front = text
+        .strip_prefix("---\n")
+        .and_then(|rest| rest.split("\n---").next())
+        .ok_or_else(|| anyhow!("the SPEC has no front matter"))?;
+    let document: serde_yaml::Value = serde_yaml::from_str(front)?;
+    let service = document["service"]
+        .as_str()
+        .ok_or_else(|| anyhow!("the SPEC names no service"))?
+        .to_owned();
+    let surfaces = document["sdk_surfaces"]
+        .as_mapping()
+        .ok_or_else(|| anyhow!("the SPEC lists no sdk_surfaces"))?;
+    let mut spec_l2 = SpecL2Methods::default();
+    let mut listed = BTreeMap::new();
+    for (id, entry) in surfaces {
+        let id = id.as_str().unwrap_or_default().to_owned();
+        spec_l2.surfaces.insert(id.clone());
+        let lists_package = entry["targets"][target]["packages"]
+            .as_sequence()
+            .into_iter()
+            .flatten()
+            .any(|package| package.as_str() == Some(name));
+        if !lists_package {
+            continue;
+        }
+        let mut endpoints = Vec::new();
+        let by_endpoint = spec_l2.endpoints.entry(id.clone()).or_default();
+        if let Some(mapping) = entry["l2_methods"].as_mapping() {
+            for (endpoint, languages) in mapping {
+                let endpoint = endpoint.as_str().unwrap_or_default().to_owned();
+                let rust = by_endpoint.entry(endpoint.clone()).or_default();
+                for method in languages["rust"]
+                    .as_sequence()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|m| m.as_str())
+                {
+                    if !rust.iter().any(|known| known == method) {
+                        rust.push(method.to_owned());
+                    }
+                }
+                endpoints.push(endpoint);
+            }
+        }
+        listed.insert(id, endpoints);
+    }
+    if listed.is_empty() {
+        return Err(anyhow!(
+            "no sdk_surfaces entry lists `{name}` as a {target} target package"
+        ));
+    }
+    Ok(SurfaceWalk {
+        service,
+        spec: spec_l2,
+        listed,
+    })
+}
+
+/// A language whose package is bound through the uniffi output: the mobile
+/// wrappers and Python (which is not mobile; the helper is shared).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub(crate) enum FfiLanguage {
+    Kotlin,
+    Swift,
+    Pigeon,
+    Python,
+}
+
+impl FfiLanguage {
+    /// The key of the language under a surface's `targets`.
+    pub(crate) const fn key(self) -> &'static str {
+        match self {
+            Self::Kotlin => "kotlin",
+            Self::Swift => "swift",
+            Self::Pigeon => "pigeon",
+            Self::Python => "python",
+        }
+    }
+}
+
+/// The one package the SPEC declares for `lang` across its surfaces'
+/// `targets.<lang>.packages`.
+///
+/// # Errors
+///
+/// A SPEC without front matter or `sdk_surfaces`; no package declared for the
+/// language; more than one distinct package declared.
+pub(crate) fn ffi_package(spec: &Path, lang: FfiLanguage) -> anyhow::Result<String> {
+    let text =
+        std::fs::read_to_string(spec).with_context(|| format!("cannot read {}", spec.display()))?;
+    ffi_package_in(&text, lang)
+}
+
+pub(crate) fn ffi_package_in(text: &str, lang: FfiLanguage) -> anyhow::Result<String> {
+    let front = text
+        .strip_prefix("---\n")
+        .and_then(|rest| rest.split("\n---").next())
+        .ok_or_else(|| anyhow!("the SPEC has no front matter"))?;
+    let document: serde_yaml::Value = serde_yaml::from_str(front)?;
+    let surfaces = document["sdk_surfaces"]
+        .as_mapping()
+        .ok_or_else(|| anyhow!("the SPEC lists no sdk_surfaces"))?;
+    let mut names = std::collections::BTreeSet::new();
+    for (_, entry) in surfaces {
+        for package in entry["targets"][lang.key()]["packages"]
+            .as_sequence()
+            .into_iter()
+            .flatten()
+            .filter_map(|package| package.as_str())
+        {
+            names.insert(package.to_owned());
+        }
+    }
+    let mut names = names.into_iter();
+    match (names.next(), names.next()) {
+        (Some(name), None) => Ok(name),
+        (None, _) => Err(anyhow!(
+            "no sdk_surfaces entry lists a {} target package",
+            lang.key()
+        )),
+        (Some(_), Some(_)) => Err(anyhow!(
+            "the SPEC declares more than one {} package; a wrapper is one package",
+            lang.key()
+        )),
+    }
+}
+
 /// The `name` of the `package.json` that `out` tracks in git.
 fn tracked_package_name(out: &Path) -> anyhow::Result<String> {
     let path = out.join("package.json");
@@ -167,15 +280,92 @@ fn tracked_package_name(out: &Path) -> anyhow::Result<String> {
         .ok_or_else(|| anyhow!("{} names no package", path.display()))
 }
 
+/// The lines a generated TypeScript file opens with: the header of the files
+/// this generator writes, and the one `protoc-gen-es` writes.
+const OWNED_MARKERS: [&str; 2] = [
+    "Generated by api-bones-sdk-gen; do not edit.",
+    "@generated by protoc-gen-es",
+];
+
+/// Whether the file at `path` opens with an [`OWNED_MARKERS`] line. A file that
+/// is gone is not in the way.
+fn is_generated(path: &Path) -> bool {
+    std::fs::read(path).ok().is_none_or(|bytes| {
+        String::from_utf8_lossy(&bytes)
+            .lines()
+            .take(3)
+            .any(|line| OWNED_MARKERS.iter().any(|marker| line.contains(marker)))
+    })
+}
+
+/// The wrapper takes the package over: it writes `api-surface.d.ts` and
+/// everything under `src/`. A git-tracked file there that is not generated is
+/// somebody's source, so it is refused rather than written over or left
+/// beside the wrapper.
+fn refuse_foreign(out: &Path) -> anyhow::Result<()> {
+    let listed = Command::new("git")
+        .arg("-C")
+        .arg(out)
+        .args(["ls-files", "-z", "--", "api-surface.d.ts", "src"])
+        .output()
+        .context("cannot start `git`")?;
+    ensure!(
+        listed.status.success(),
+        "`git ls-files` failed in {}: {}",
+        out.display(),
+        String::from_utf8_lossy(&listed.stderr).trim()
+    );
+    let foreign: Vec<String> = String::from_utf8_lossy(&listed.stdout)
+        .split('\0')
+        .filter(|path| !path.is_empty() && !is_generated(&out.join(path)))
+        .map(|path| out.join(path).display().to_string())
+        .collect();
+    ensure!(
+        foreign.is_empty(),
+        "the wrapper package {} tracks files the generator does not own: {}; the wrapper writes the package's declaration snapshot and its generated sources, so a package with its own source cannot become one",
+        out.display(),
+        foreign.join(", ")
+    );
+    Ok(())
+}
+
 /// Every export names a surface that lists the package, and every endpoint of
 /// every surface that lists it is served by an export of the crate.
 fn verify(model: &Model, package: &Package) -> anyhow::Result<()> {
+    verify_listing(
+        model,
+        &Listing {
+            target: "typescript",
+            name: &package.name,
+            crate_name: &package.crate_name,
+            service: &package.service,
+            spec: &package.spec,
+            listed: &package.listed,
+        },
+    )
+}
+
+/// What a wrapper package says about the surfaces that list it.
+pub(crate) struct Listing<'a> {
+    /// The target key the surfaces list the package under, for messages.
+    pub(crate) target: &'a str,
+    pub(crate) name: &'a str,
+    pub(crate) crate_name: &'a str,
+    pub(crate) service: &'a str,
+    pub(crate) spec: &'a SpecL2Methods,
+    pub(crate) listed: &'a BTreeMap<String, Vec<String>>,
+}
+
+/// Every export names a surface that lists the package, and every endpoint of
+/// every surface that lists it is served by an export of the crate.
+pub(crate) fn verify_listing(model: &Model, package: &Listing<'_>) -> anyhow::Result<()> {
     for client in &model.clients {
         for export in &client.exports {
             ensure!(
                 package.listed.contains_key(&export.surface),
-                "package `{}` is not a typescript target of surface `{}`, which the exports of `{}` name",
+                "package `{}` is not a {} target of surface `{}`, which the exports of `{}` name",
                 package.name,
+                package.target,
                 export.surface,
                 package.crate_name
             );
@@ -183,18 +373,18 @@ fn verify(model: &Model, package: &Package) -> anyhow::Result<()> {
     }
     let document = l2_methods(
         model,
-        &package.spec,
-        &package.service,
-        &package.crate_name,
-        &package.name,
+        package.spec,
+        package.service,
+        package.crate_name,
+        package.name,
     )?;
-    for (surface, endpoints) in &package.listed {
+    for (surface, endpoints) in package.listed {
         for endpoint in endpoints {
             ensure!(
                 document
                     .methods
                     .iter()
-                    .any(|method| method.endpoints.contains(endpoint)),
+                    .any(|method| method.surface == *surface && method.endpoints.contains(endpoint)),
                 "surface `{surface}` lists package `{}` and names endpoint `{endpoint}`, which no export of `{}` serves",
                 package.name,
                 package.crate_name
@@ -277,10 +467,10 @@ fn foreign_wasm(features: &serde_json::Value) -> Option<(String, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wrapper_ts::RUNTIME_FLOOR;
-    use crate::wrapper_ts::testkit::{
+    use crate::wrapper_common::testkit::{
         REGISTRY_RUNTIME_JSON, RUNTIME_JSON, TEST_REGISTRY, runtime_at, scratch,
     };
+    use crate::wrapper_ts::RUNTIME_FLOOR;
 
     const SPEC: &str = "---\nservice: svc\nsdk_surfaces:\n  s:\n    targets:\n      typescript:\n        packages: [\"@x/y\"]\n---\n";
 
@@ -460,6 +650,99 @@ mod tests {
         std::fs::remove_dir_all(&dir).expect("cleaned");
     }
 
+    /// Writes `text` at `relative` under `out` and tracks it.
+    fn track_file(out: &Path, relative: &str, text: &str) {
+        let target = out.join(relative);
+        std::fs::create_dir_all(target.parent().expect("a parent")).expect("directory");
+        std::fs::write(&target, text).expect("file");
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(out)
+            .args(["add", relative])
+            .status()
+            .expect("git runs");
+        assert!(status.success(), "git add {relative}");
+    }
+
+    const GENERATED: &str = "// SPDX-License-Identifier: MIT\n// Generated by api-bones-sdk-gen; do not edit.\nexport {};\n";
+
+    #[test]
+    fn tracked_files_the_generator_does_not_own_are_refused_each_by_name() {
+        let dir = scratch("foreign");
+        track_manifest(&dir, "@x/y");
+        track_file(&dir, "api-surface.d.ts", "export declare const a: 1;\n");
+        track_file(&dir, "src/index.ts", "export const b = 2;\n");
+        track_file(
+            &dir,
+            "src/lib/util.ts",
+            "// Generated by hand\nexport {};\n",
+        );
+        let error = format!("{:#}", refuse_foreign(&dir).expect_err("refused"));
+        for name in ["api-surface.d.ts", "src/index.ts", "src/lib/util.ts"] {
+            assert!(
+                error.contains(&dir.join(name).display().to_string()),
+                "{name} in {error}"
+            );
+        }
+        assert!(error.contains("does not own"), "{error}");
+        assert!(!error.contains("package.json"), "{error}");
+        std::fs::remove_dir_all(&dir).expect("cleaned");
+    }
+
+    #[test]
+    fn generated_tracked_files_and_the_ones_that_are_gone_are_not_in_the_way() {
+        let dir = scratch("owned");
+        track_manifest(&dir, "@x/y");
+        track_file(&dir, "api-surface.d.ts", GENERATED);
+        track_file(&dir, "src/generated/index.ts", GENERATED);
+        track_file(
+            &dir,
+            "src/generated/proto/a_pb.ts",
+            "// @generated by protoc-gen-es v2.2.0 with parameter \"target=ts\"\n",
+        );
+        track_file(&dir, "src/gone.ts", "export const hand = 1;\n");
+        std::fs::remove_file(dir.join("src/gone.ts")).expect("removed");
+        refuse_foreign(&dir).expect("nothing foreign");
+        std::fs::remove_dir_all(&dir).expect("cleaned");
+    }
+
+    #[test]
+    fn the_marker_counts_only_in_the_opening_lines() {
+        let dir = scratch("marker-late");
+        track_manifest(&dir, "@x/y");
+        track_file(
+            &dir,
+            "src/late.ts",
+            "export const a = 1;\nexport const b = 2;\nexport const c = 3;\n// Generated by api-bones-sdk-gen; do not edit.\n",
+        );
+        let error = format!("{:#}", refuse_foreign(&dir).expect_err("refused"));
+        assert!(error.contains("src/late.ts"), "{error}");
+        std::fs::remove_dir_all(&dir).expect("cleaned");
+    }
+
+    #[test]
+    fn a_directory_outside_git_cannot_be_checked() {
+        let dir = scratch("no-git");
+        let error = refuse_foreign(&dir).expect_err("not a work tree");
+        assert!(
+            error.to_string().contains("`git ls-files` failed"),
+            "{error}"
+        );
+        std::fs::remove_dir_all(&dir).expect("cleaned");
+    }
+
+    #[test]
+    fn the_package_is_refused_before_anything_else_when_it_holds_foreign_source() {
+        let dir = scratch("package-foreign");
+        track_manifest(&dir, "@x/y");
+        track_file(&dir, "src/index.ts", "export const b = 2;\n");
+        let Err(error) = package_of(&dir.join("SPEC.md"), &dir, &dir) else {
+            panic!("a package with foreign source must be refused");
+        };
+        assert!(error.to_string().contains("src/index.ts"), "{error}");
+        std::fs::remove_dir_all(&dir).expect("cleaned");
+    }
+
     #[test]
     fn a_tracked_package_json_gives_its_name_or_is_refused_when_it_has_none() {
         let dir = scratch("tracked");
@@ -483,10 +766,8 @@ mod tests {
             .err()
             .expect("unlisted");
         assert!(
-            error
-                .to_string()
-                .contains("no sdk_surfaces entry lists `@x/other`"),
-            "{error}"
+            format!("{error:#}").contains("no sdk_surfaces entry lists `@x/other`"),
+            "{error:#}"
         );
         std::fs::remove_dir_all(&dir).expect("cleaned");
     }
@@ -518,6 +799,8 @@ mod tests {
                 package
                     .spec
                     .endpoints
+                    .entry((*surface).to_owned())
+                    .or_default()
                     .insert((*endpoint).to_owned(), vec!["ping".to_owned()]);
             }
         }
@@ -537,16 +820,49 @@ mod tests {
     }
 
     #[test]
+    fn the_refusal_names_the_target_language_of_the_listing() {
+        let package = listing(&[("other", &[])]);
+        let error = verify_listing(
+            &model_of(PINGING),
+            &Listing {
+                target: "kotlin",
+                name: &package.name,
+                crate_name: &package.crate_name,
+                service: &package.service,
+                spec: &package.spec,
+                listed: &package.listed,
+            },
+        )
+        .expect_err("unlisted surface");
+        assert_eq!(
+            error.to_string(),
+            "package `@x/y` is not a kotlin target of surface `s`, which the exports of `c` name"
+        );
+    }
+
+    #[test]
     fn a_listing_surface_with_an_endpoint_no_export_serves_is_refused() {
         let mut package = listing(&[("s", &["p.S/Ping"]), ("t", &["p.S/Other"])]);
         package
             .spec
             .endpoints
+            .entry("t".to_owned())
+            .or_default()
             .insert("p.S/Other".to_owned(), vec!["other".to_owned()]);
         let error = verify(&model_of(PINGING), &package).expect_err("uncovered");
         assert_eq!(
             error.to_string(),
             "surface `t` lists package `@x/y` and names endpoint `p.S/Other`, which no export of `c` serves"
+        );
+    }
+
+    #[test]
+    fn an_endpoint_is_served_only_by_an_export_of_its_own_surface() {
+        let package = listing(&[("s", &["p.S/Ping"]), ("t", &["p.S/Ping"])]);
+        let error = verify(&model_of(PINGING), &package).expect_err("t has no export");
+        assert_eq!(
+            error.to_string(),
+            "surface `t` lists package `@x/y` and names endpoint `p.S/Ping`, which no export of `c` serves"
         );
     }
 
@@ -567,10 +883,14 @@ mod tests {
         package
             .spec
             .endpoints
+            .entry("alpha".to_owned())
+            .or_default()
             .insert("p.S/E1".to_owned(), vec!["ping".to_owned()]);
         package
             .spec
             .endpoints
+            .entry("beta".to_owned())
+            .or_default()
             .insert("p.S/E2".to_owned(), vec!["pong".to_owned()]);
         package
     }
@@ -629,5 +949,44 @@ mod tests {
             let error = crate_metadata(&json, Path::new("/w/Cargo.toml")).expect_err(message);
             assert!(error.to_string().contains(message), "{error}");
         }
+    }
+
+    fn ffi_spec(lang: &str, packages: &[&str]) -> String {
+        let list = packages
+            .iter()
+            .map(|p| format!("\"{p}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!(
+            "---\nservice: svc\nsdk_surfaces:\n  s:\n    targets:\n      {lang}:\n        packages: [{list}]\n---\n"
+        )
+    }
+
+    #[test]
+    fn the_one_declared_package_of_each_ffi_language_is_found() {
+        for lang in [
+            FfiLanguage::Kotlin,
+            FfiLanguage::Swift,
+            FfiLanguage::Pigeon,
+            FfiLanguage::Python,
+        ] {
+            let name = ffi_package_in(&ffi_spec(lang.key(), &["pkg"]), lang).expect("a package");
+            assert_eq!(name, "pkg");
+        }
+    }
+
+    #[test]
+    fn zero_or_two_ffi_packages_and_a_missing_front_matter_are_refused() {
+        let none = ffi_package_in(&ffi_spec("kotlin", &["a"]), FfiLanguage::Python)
+            .expect_err("none declared");
+        assert!(none.to_string().contains("no sdk_surfaces entry"), "{none}");
+        let two = ffi_package_in(&ffi_spec("python", &["a", "b"]), FfiLanguage::Python)
+            .expect_err("two declared");
+        assert!(two.to_string().contains("more than one"), "{two}");
+        let bare = ffi_package_in("no front matter", FfiLanguage::Swift).expect_err("bare");
+        assert!(bare.to_string().contains("no front matter"), "{bare}");
+        let missing = ffi_package(Path::new("/nonexistent/SPEC.md"), FfiLanguage::Swift)
+            .expect_err("unreadable");
+        assert!(missing.to_string().contains("cannot read"), "{missing}");
     }
 }

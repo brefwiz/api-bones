@@ -33,6 +33,9 @@
 //!   returns a `Promise`. The call runs inside `CallCtx::scope`, so the call
 //!   helper reads the caller's trace fields. The promise resolves to the
 //!   result bytes and rejects with `bones.sdk.v1.CallError` bytes.
+//! - A list or batch export is a plain `fn` that returns the handle, which opens
+//!   its call on first use; `async` on one is refused. A stream export is
+//!   `async`, because opening a stream awaits the call.
 //! - An export that returns a handle returns, at once, a class with `next()`,
 //!   `cancel()` and `span()`; the call that opens the handle runs on the first
 //!   `next()`, an abort of `signal` cancels the handle, and `span()` is
@@ -51,15 +54,15 @@
 use std::collections::BTreeSet;
 
 use api_bones_sdk_model::{
-    Client, Export, HandleKind, ProtoRef, Return, Wire, export_name, gate_features,
+    Client, Export, HandleKind, Input, ProtoRef, Return, Shape, Wire, export_name, gate_features,
 };
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
-use syn::{FnArg, ImplItemFn, Pat, Type};
+use syn::{FnArg, Ident, Pat, Signature, Type};
 
 use crate::common::{head, private, upper_camel};
 
-fn named(error: &(impl ToString + ?Sized)) -> syn::Error {
+pub(crate) fn named(error: &(impl ToString + ?Sized)) -> syn::Error {
     syn::Error::new(Span::call_site(), error.to_string())
 }
 
@@ -125,14 +128,14 @@ fn rejection(error: &TokenStream) -> TokenStream {
 }
 
 /// The Rust path of a message the model recorded.
-fn message_path(message: &ProtoRef) -> syn::Result<syn::Path> {
+pub(crate) fn message_path(message: &ProtoRef) -> syn::Result<syn::Path> {
     syn::parse_str(&message.path).map_err(|error| named(&error))
 }
 
 /// The bytes of the value behind `value`, an expression of type `&T`, as the
 /// message `wire` names: a message as itself, a scalar in its
 /// `google.protobuf` wrapper, and no value as the empty message.
-fn encode(wire: &Wire, value: &TokenStream) -> TokenStream {
+pub(crate) fn encode(wire: &Wire, value: &TokenStream) -> TokenStream {
     let private = private();
     match wire {
         Wire::Empty => quote!({
@@ -147,7 +150,7 @@ fn encode(wire: &Wire, value: &TokenStream) -> TokenStream {
 /// A constant that does not compile unless the generated type at `message`'s
 /// path is the proto message the model recorded, so the Rust side and the
 /// descriptor the generator reads cannot name different messages.
-fn guard(gate: &TokenStream, message: &ProtoRef) -> syn::Result<TokenStream> {
+pub(crate) fn guard(gate: &TokenStream, message: &ProtoRef) -> syn::Result<TokenStream> {
     let private = private();
     let path = message_path(message)?;
     let name = &message.full_name;
@@ -161,7 +164,7 @@ fn guard(gate: &TokenStream, message: &ProtoRef) -> syn::Result<TokenStream> {
 }
 
 /// The guards of every message `wires` name.
-fn guards<'a>(
+pub(crate) fn guards<'a>(
     gate: &TokenStream,
     wires: impl IntoIterator<Item = &'a Wire>,
 ) -> syn::Result<TokenStream> {
@@ -228,14 +231,125 @@ fn scoped(list: bool, reads: &TokenStream, body: &TokenStream) -> TokenStream {
     }
 }
 
+/// What the shell of an export reads of its Rust item: the name, the names of
+/// its parameters and the type it returns. A method, a function and a constant
+/// are all read through it.
+pub(crate) struct Member {
+    pub(crate) ident: Ident,
+    pub(crate) params: Vec<Ident>,
+    pub(crate) output: Option<Type>,
+}
+
+impl Member {
+    /// A method or function, from its signature.
+    pub(crate) fn of_fn(sig: &Signature) -> Self {
+        let params = sig
+            .inputs
+            .iter()
+            .filter_map(|input| match input {
+                FnArg::Typed(typed) => match &*typed.pat {
+                    Pat::Ident(ident) => Some(ident.ident.clone()),
+                    _ => None,
+                },
+                FnArg::Receiver(_) => None,
+            })
+            .collect();
+        let output = match &sig.output {
+            syn::ReturnType::Type(_, ty) => Some((**ty).clone()),
+            syn::ReturnType::Default => None,
+        };
+        Self {
+            ident: sig.ident.clone(),
+            params,
+            output,
+        }
+    }
+
+    /// A constant: no parameter, its type is what it returns.
+    pub(crate) fn of_const(ident: &Ident, ty: &Type) -> Self {
+        Self {
+            ident: ident.clone(),
+            params: Vec::new(),
+            output: Some(ty.clone()),
+        }
+    }
+}
+
+/// Where a client's receiver-less exports live: an associated item of the
+/// impl's type, or an item of the client module.
+pub(crate) enum Home<'a> {
+    /// The type of a `#[client]` impl.
+    Impl(&'a Type),
+    /// The name of a `#[client]` module, a sibling of the expansion.
+    Module(&'a Ident),
+}
+
+/// The call of the Rust item an export wraps: a method of the shared instance,
+/// an associated function or constant of the client type, or an item of the
+/// client module.
+pub(crate) fn call_of(
+    home: &Home<'_>,
+    function: &Member,
+    export: &Export,
+    args: &[TokenStream],
+) -> TokenStream {
+    let method = &function.ident;
+    let path = match home {
+        Home::Impl(self_ty) => quote!(<#self_ty>::#method),
+        Home::Module(module) => quote!(self::#module::#method),
+    };
+    match export.shape {
+        Shape::Method => quote!(__client.#method(#(#args),*)),
+        Shape::Function => quote!(#path(#(#args),*)),
+        Shape::Constant => path,
+    }
+}
+
+/// The messages an export's arguments and its result cross as.
+pub(crate) fn messages_of(export: &Export) -> Vec<&Wire> {
+    let result = match &export.ret {
+        Return::Unit => None,
+        Return::Value(wire) => Some(wire),
+        Return::Result { ok, .. } => Some(ok),
+        Return::Handle { item, .. } => Some(item),
+    };
+    std::iter::once(&export.args).chain(result).collect()
+}
+
+/// The statements that run a sync export's `call` and encode what it returns.
+pub(crate) fn sync_outcome_of(export: &Export, call: &TokenStream) -> syn::Result<TokenStream> {
+    match &export.ret {
+        Return::Unit => Ok(quote! {
+            #call;
+            ::core::result::Result::Ok(::std::vec::Vec::new())
+        }),
+        Return::Result { ok, .. } => {
+            let encoded = encode(ok, &quote!(&__out));
+            Ok(quote! {
+                let __out = #call.map_err(::core::convert::Into::<::api_bones_sdk::Error>::into)?;
+                ::core::result::Result::Ok(#encoded)
+            })
+        }
+        Return::Value(wire) => {
+            let encoded = encode(wire, &quote!(&__out));
+            Ok(quote! {
+                let __out = #call;
+                ::core::result::Result::Ok(#encoded)
+            })
+        }
+        Return::Handle { .. } => Err(named("a sync export never returns a handle")),
+    }
+}
+
 /// What the expansion of one export needs to know.
 struct Shell<'a> {
     service: &'a str,
     client: &'a Client,
+    home: &'a Home<'a>,
     class_ident: &'a syn::Ident,
     class: &'a str,
     export: &'a Export,
-    function: &'a ImplItemFn,
+    function: &'a Member,
 }
 
 /// The wasm items of one client: its class, its constructor, boundary version
@@ -249,8 +363,8 @@ struct Shell<'a> {
 pub(crate) fn expand(
     service: &str,
     client: &Client,
-    self_ty: &Type,
-    functions: &[&ImplItemFn],
+    home: &Home<'_>,
+    functions: &[Member],
 ) -> syn::Result<TokenStream> {
     let new_js = export_name(service, &client.ty, "new").map_err(|error| named(&error))?;
     let class = new_js.trim_end_matches("__new").to_owned();
@@ -263,6 +377,7 @@ pub(crate) fn expand(
         let shell = Shell {
             service,
             client,
+            home,
             class_ident: &class_ident,
             class: &class,
             export,
@@ -287,56 +402,70 @@ pub(crate) fn expand(
             guard(&TokenStream::new(), message)?,
         ),
     };
-    let rejected = rejection(&quote!(&__error));
-    let build_info = uint8(&quote! {
-        #private::encode_build_info(
-            ::core::env!("CARGO_PKG_NAME"),
-            ::core::env!("CARGO_PKG_VERSION"),
-        )
-    });
+    let class_items = match home {
+        Home::Impl(self_ty) => {
+            let rejected = rejection(&quote!(&__error));
+            let build_info = uint8(&quote! {
+                #private::encode_build_info(
+                    ::core::env!("CARGO_PKG_NAME"),
+                    ::core::env!("CARGO_PKG_VERSION"),
+                )
+            });
+            quote! {
+                #options_guard
+
+                #struct_attr
+                pub struct #class_ident {
+                    inner: ::std::sync::Arc<#self_ty>,
+                }
+
+                #impl_attr
+                impl #class_ident {
+                    #[#method(js_name = #new_js)]
+                    pub fn new_js(
+                        base_url: ::std::string::String,
+                        host: #private::wasm_bindgen::JsValue,
+                        options: #private::js_sys::Uint8Array,
+                        wrapper: u32,
+                        runtime: u32,
+                    ) -> ::core::result::Result<Self, #private::wasm_bindgen::JsValue> {
+                        (|| -> ::core::result::Result<#self_ty, ::api_bones_sdk::Error> {
+                            #private::check_boundary(wrapper, runtime)?;
+                            let __options = options.to_vec();
+                            #options
+                            <#self_ty>::from_host(base_url, host #options_arg)
+                                .map_err(::core::convert::Into::<::api_bones_sdk::Error>::into)
+                        })()
+                        .map(|__client| Self { inner: ::std::sync::Arc::new(__client) })
+                        .map_err(|__error| #rejected)
+                    }
+
+                    #[#method(js_name = "__api_bones_sdk_boundary")]
+                    pub fn boundary_js() -> u32 {
+                        ::api_bones_sdk::BOUNDARY
+                    }
+
+                    #[#method(js_name = "__api_bones_sdk_build_info")]
+                    pub fn build_info_js() -> #private::js_sys::Uint8Array {
+                        #build_info
+                    }
+                }
+            }
+        }
+        // A module has no instance: its class only carries the static exports,
+        // and the `Default` derive is the one place the empty struct is built.
+        Home::Module(_) => quote! {
+            #[derive(::core::default::Default)]
+            #struct_attr
+            pub struct #class_ident {}
+        },
+    };
     Ok(quote! {
         #class_gate
         const _: () = {
         use #private::wasm_bindgen;
 
-        #options_guard
-
-        #struct_attr
-        pub struct #class_ident {
-            inner: ::std::sync::Arc<#self_ty>,
-        }
-
-        #impl_attr
-        impl #class_ident {
-            #[#method(js_name = #new_js)]
-            pub fn new_js(
-                base_url: ::std::string::String,
-                host: #private::wasm_bindgen::JsValue,
-                options: #private::js_sys::Uint8Array,
-                wrapper: u32,
-                runtime: u32,
-            ) -> ::core::result::Result<Self, #private::wasm_bindgen::JsValue> {
-                (|| -> ::core::result::Result<#self_ty, ::api_bones_sdk::Error> {
-                    #private::check_boundary(wrapper, runtime)?;
-                    let __options = options.to_vec();
-                    #options
-                    <#self_ty>::from_host(base_url, host #options_arg)
-                        .map_err(::core::convert::Into::<::api_bones_sdk::Error>::into)
-                })()
-                .map(|__client| Self { inner: ::std::sync::Arc::new(__client) })
-                .map_err(|__error| #rejected)
-            }
-
-            #[#method(js_name = "__api_bones_sdk_boundary")]
-            pub fn boundary_js() -> u32 {
-                ::api_bones_sdk::BOUNDARY
-            }
-
-            #[#method(js_name = "__api_bones_sdk_build_info")]
-            pub fn build_info_js() -> #private::js_sys::Uint8Array {
-                #build_info
-            }
-        }
+        #class_items
 
         #(#methods)*
         };
@@ -351,18 +480,21 @@ impl Shell<'_> {
             .into_iter()
             .collect();
         let gate = gate(&features);
-        let method = &self.function.sig.ident;
+        let method = &self.function.ident;
         let impl_attr = impl_attr(self.class);
         let class_ident = self.class_ident;
         let decode = self.decode()?;
         let call_args = self.call_args();
         let parts = Parts {
             js,
-            shell: format_ident!("{}_js", method),
+            shell: match self.export.shape {
+                Shape::Constant => format_ident!("{}_const_js", method.to_string().to_lowercase()),
+                Shape::Method | Shape::Function => format_ident!("{}_js", method),
+            },
             reads: quote! {
                 #decode
             },
-            call: quote!(__client.#method(#(#call_args),*)),
+            call: self.call(&call_args),
         };
         let (shell, extra) = if self.export.sync {
             (self.sync_shell(&parts)?, TokenStream::new())
@@ -385,15 +517,16 @@ impl Shell<'_> {
         })
     }
 
+    /// The call of the Rust item: a method of the shared instance, an
+    /// associated function or constant of the client type, or an item of the
+    /// client module.
+    fn call(&self, args: &[TokenStream]) -> TokenStream {
+        call_of(self.home, self.function, self.export, args)
+    }
+
     /// The messages the export's arguments and its result cross as.
     fn messages(&self) -> Vec<&Wire> {
-        let result = match &self.export.ret {
-            Return::Unit => None,
-            Return::Value(wire) => Some(wire),
-            Return::Result { ok, .. } => Some(ok),
-            Return::Handle { item, .. } => Some(item),
-        };
-        std::iter::once(&self.export.args).chain(result).collect()
+        messages_of(self.export)
     }
 
     /// The statement that reads the arguments message: each parameter is bound
@@ -405,6 +538,11 @@ impl Shell<'_> {
             Wire::Empty => Ok(quote!(#private::no_args(&__args.to_vec())?;)),
             Wire::Message(message) => {
                 let path = message_path(message)?;
+                if matches!(self.export.input, Input::Message(_)) {
+                    return Ok(quote! {
+                        let __req = #private::decode_strict::<#path>(&__args.to_vec())?;
+                    });
+                }
                 let names = self.parameters();
                 Ok(quote! {
                     let #path { #(#names,)* .. } =
@@ -420,26 +558,22 @@ impl Shell<'_> {
 
     /// The names of the method's typed parameters.
     fn parameters(&self) -> Vec<&syn::Ident> {
-        self.function
-            .sig
-            .inputs
-            .iter()
-            .filter_map(|input| match input {
-                FnArg::Typed(typed) => match &*typed.pat {
-                    Pat::Ident(ident) => Some(&ident.ident),
-                    _ => None,
-                },
-                FnArg::Receiver(_) => None,
-            })
-            .collect()
+        self.function.params.iter().collect()
     }
 
     /// The arguments of the call: `&field` for a reference parameter, the
-    /// field otherwise.
+    /// field otherwise; a message taken whole is `__req` or `&__req`.
     fn call_args(&self) -> Vec<TokenStream> {
+        if let Input::Message(param) = &self.export.input {
+            return vec![if param.by_ref {
+                quote!(&__req)
+            } else {
+                quote!(__req)
+            }];
+        }
         self.parameters()
             .into_iter()
-            .zip(&self.export.params)
+            .zip(self.export.input.params())
             .map(|(name, param)| {
                 if param.by_ref {
                     quote!(&#name)
@@ -452,10 +586,7 @@ impl Shell<'_> {
 
     /// The type a method returns, as written.
     fn declared(&self) -> Option<&Type> {
-        match &self.function.sig.output {
-            syn::ReturnType::Type(_, ty) => Some(ty),
-            syn::ReturnType::Default => None,
-        }
+        self.function.output.as_ref()
     }
 
     /// The shell of a synchronous export: the arguments in, the result out.
@@ -472,13 +603,17 @@ impl Shell<'_> {
         let outcome = self.sync_outcome(call)?;
         let delivered = uint8(&quote!(__bytes));
         let rejected = rejection(&quote!(&__error));
+        let (receiver, instance) = match self.export.shape {
+            Shape::Method => (quote!(&self,), quote!(let __client = &self.inner;)),
+            Shape::Function | Shape::Constant => (TokenStream::new(), TokenStream::new()),
+        };
         Ok(quote! {
             #[#wasm_bindgen(js_name = #js)]
             pub fn #shell(
-                &self,
+                #receiver
                 __args: #private::js_sys::Uint8Array,
             ) -> ::core::result::Result<#private::js_sys::Uint8Array, #js_value> {
-                let __client = &self.inner;
+                #instance
                 (|| -> ::core::result::Result<::std::vec::Vec<u8>, ::api_bones_sdk::Error> {
                     #reads
                     #outcome
@@ -530,7 +665,13 @@ impl Shell<'_> {
         let item = self.handle_item(wire)?;
         let handle_items = self.handle_class(kind, &item, wire, js);
         let handle_ident = self.handle_ident();
-        let body = quote!(::core::result::Result::Ok(#call.await));
+        // A list or a batch export is a plain `fn` that returns its handle; a
+        // stream export awaits the call that opens the stream.
+        let body = if kind.is_async() {
+            quote!(::core::result::Result::Ok(#call.await))
+        } else {
+            quote!(::core::result::Result::Ok(#call))
+        };
         let scoped = scoped(kind == HandleKind::List, reads, &body);
         let shell = quote! {
             #[#wasm_bindgen(js_name = #js)]
@@ -546,27 +687,7 @@ impl Shell<'_> {
     }
 
     fn sync_outcome(&self, call: &TokenStream) -> syn::Result<TokenStream> {
-        match &self.export.ret {
-            Return::Unit => Ok(quote! {
-                #call;
-                ::core::result::Result::Ok(::std::vec::Vec::new())
-            }),
-            Return::Result { ok, .. } => {
-                let encoded = encode(ok, &quote!(&__out));
-                Ok(quote! {
-                    let __out = #call.map_err(::core::convert::Into::<::api_bones_sdk::Error>::into)?;
-                    ::core::result::Result::Ok(#encoded)
-                })
-            }
-            Return::Value(wire) => {
-                let encoded = encode(wire, &quote!(&__out));
-                Ok(quote! {
-                    let __out = #call;
-                    ::core::result::Result::Ok(#encoded)
-                })
-            }
-            Return::Handle { .. } => Err(named("a sync export never returns a handle")),
-        }
+        sync_outcome_of(self.export, call)
     }
 
     /// The Rust item type a handle export yields, and what it crosses as.
@@ -682,33 +803,23 @@ impl Shell<'_> {
 mod tests {
     use api_bones_sdk_model::Model;
     use quote::ToTokens;
+    use syn::ImplItemFn;
 
     use super::*;
-    use crate::common::flat;
+    use crate::common::{expand_first_impl, flat};
 
-    const SOURCE: &str = r#"
-        #[client(surface = "connect-pagination", proto = generated::contract::sdk::v1)]
-        impl NumbersClient {
+    const SOURCE: &str = crate::common::numbers_client!(
+        "(&self, limit: u32, since: Option<SystemTime>)",
+        r#"#[export(surface = "connect-batch")]"#,
+        r#"
             #[export]
-            pub async fn list(&self, limit: u32, since: Option<SystemTime>) -> ListCall<generated::contract::sdk::v1::Number> { body() }
-            #[export]
-            pub async fn watch(&self) -> Stream<generated::contract::sdk::v1::Number> { body() }
-            #[export]
-            pub async fn get_all(&self, ids: Vec<String>) -> Batch<generated::contract::sdk::v1::Number> { body() }
-            #[export(surface = "connect-batch")]
-            pub async fn get(&self, id: String) -> Result<generated::contract::sdk::v1::Number, Error> { body() }
-            #[export]
-            pub async fn clear(&self) -> Result<(), Error> { body() }
-            #[export(sync)]
-            pub fn label(&self, kind: &str) -> String { body() }
-            #[export(sync)]
-            pub fn reset(&self) { body() }
-            #[export(sync)]
-            pub fn check(&self) -> Result<(), Error> { body() }
+            pub async fn clear(&self) -> Result<(), Error> { body() }"#,
+        r#"
             #[export(sync, args = generated::contract::v1::ParseRequest)]
             pub fn parse(&self, text: String) -> Result<generated::contract::sdk::v1::Number, Error> { body() }
         }
-    "#;
+    "#
+    );
 
     fn built(service: &str) -> syn::Result<TokenStream> {
         built_from(SOURCE, service)
@@ -725,30 +836,9 @@ mod tests {
         service: &str,
         change: impl FnOnce(&mut Client),
     ) -> syn::Result<TokenStream> {
-        let file: syn::File = syn::parse_str(source).expect("a file");
-        let mut model = Model::from_files([&file]).expect("a model");
-        change(&mut model.clients[0]);
-        let item = file
-            .items
-            .iter()
-            .find_map(|item| match item {
-                syn::Item::Impl(item) => Some(item),
-                _ => None,
-            })
-            .expect("an impl");
-        let functions: Vec<&ImplItemFn> = item
-            .items
-            .iter()
-            .filter_map(|member| match member {
-                syn::ImplItem::Fn(function)
-                    if api_bones_sdk_model::attrs::find(&function.attrs, "export").is_some() =>
-                {
-                    Some(function)
-                }
-                _ => None,
-            })
-            .collect();
-        expand(service, &model.clients[0], &item.self_ty, &functions)
+        expand_first_impl(source, change, |client, home, functions| {
+            expand(service, client, home, functions)
+        })
     }
 
     fn text() -> String {
@@ -965,6 +1055,7 @@ mod tests {
         };
         let client = Client {
             ty: "C".to_owned(),
+            module: false,
             surface: "s".to_owned(),
             proto: None,
             exports: Vec::new(),
@@ -973,7 +1064,7 @@ mod tests {
                 full_name: "a.B".to_owned(),
             }),
         };
-        expand("svc", &client, &item.self_ty, &[]).expect_err("refused");
+        expand("svc", &client, &Home::Impl(&item.self_ty), &[]).expect_err("refused");
     }
 
     #[test]
@@ -1055,6 +1146,25 @@ mod tests {
         let text = text();
         assert!(text.contains("letgenerated::contract::v1::ParseRequest{text,..}=::api_bones_sdk::__private::decode_strict::<generated::contract::v1::ParseRequest>(&__args.to_vec())?;"), "{text}");
         assert!(text.contains("__client.parse(text)"), "{text}");
+    }
+
+    #[test]
+    fn an_export_taking_its_message_whole_decodes_once_and_passes_it() {
+        let text = flat(
+            &built_from(&crate::common::whole_message_client(""), "api-bones").expect("expanded"),
+        );
+        assert!(text.contains("let__req=::api_bones_sdk::__private::decode_strict::<generated::contract::sdk::v1::DeriveArgs>(&__args.to_vec())?;"), "{text}");
+        assert!(text.contains("__client.derive(__req)"), "{text}");
+        assert!(!text.contains("DeriveArgs{request"), "{text}");
+    }
+
+    #[test]
+    fn a_whole_message_taken_by_reference_is_passed_by_reference() {
+        let text = flat(
+            &built_from(&crate::common::whole_message_client(""), "api-bones").expect("expanded"),
+        );
+        assert!(text.contains("let__req=::api_bones_sdk::__private::decode_strict::<generated::contract::v1::Inspect>(&__args.to_vec())?;"), "{text}");
+        assert!(text.contains("__client.inspect(&__req)"), "{text}");
     }
 
     #[test]
@@ -1173,6 +1283,16 @@ mod tests {
             text.contains("::core::result::Result::Ok(__client.watch().await)"),
             "{text}"
         );
+        assert!(
+            text.contains("::core::result::Result::Ok(__client.list(limit,since))"),
+            "{text}"
+        );
+        assert!(
+            text.contains("::core::result::Result::Ok(__client.get_all(ids))"),
+            "{text}"
+        );
+        assert!(!text.contains("__client.list(limit,since).await"), "{text}");
+        assert!(!text.contains("__client.get_all(ids).await"), "{text}");
         assert!(text.contains("let__cancel=__lazy.clone();::api_bones_sdk::__private::on_abort(&__signal,move||__cancel.cancel());ApiBonesJsNumbersClientListHandle{inner:__lazy}"), "{text}");
         assert!(
             text.contains("js_name=\"api_bones__NumbersClient__list__Handle\""),
@@ -1304,16 +1424,21 @@ mod tests {
         let syn::Item::Impl(item) = &file.items[0] else {
             return;
         };
-        let functions: Vec<&ImplItemFn> = item
+        let functions: Vec<Member> = item
             .items
             .iter()
             .filter_map(|member| match member {
-                syn::ImplItem::Fn(function) => Some(function),
+                syn::ImplItem::Fn(function) => Some(Member::of_fn(&function.sig)),
                 _ => None,
             })
             .collect();
-        let error =
-            expand("svc", &model.clients[0], &item.self_ty, &functions).expect_err("refused");
+        let error = expand(
+            "svc",
+            &model.clients[0],
+            &Home::Impl(&item.self_ty),
+            &functions,
+        )
+        .expect_err("refused");
         assert!(error.to_string().contains("method"), "{error}");
     }
 
@@ -1325,7 +1450,9 @@ mod tests {
         let syn::Item::Impl(item) = &file.items[0] else {
             return;
         };
-        let text = flat(&expand("svc", &model.clients[0], &item.self_ty, &[]).expect("expanded"));
+        let text = flat(
+            &expand("svc", &model.clients[0], &Home::Impl(&item.self_ty), &[]).expect("expanded"),
+        );
         assert!(
             text.contains("any(feature=\"sdk-all\",feature=\"sdk-s\")"),
             "{text}"
@@ -1351,14 +1478,16 @@ mod tests {
             .expect("a fn");
         let export = Export {
             method: "f".to_owned(),
+            shape: Shape::Method,
             sync: false,
             surface: "s".to_owned(),
-            params: Vec::new(),
+            input: Input::Fields(Vec::new()),
             args: Wire::Empty,
             ret: Return::Value(Wire::Wrapper(api_bones_sdk_model::Wrapper::UInt32)),
         };
         let client = Client {
             ty: "C".to_owned(),
+            module: false,
             surface: "s".to_owned(),
             proto: None,
             exports: vec![export],
@@ -1366,9 +1495,14 @@ mod tests {
         };
         assert_eq!(model.clients.len(), 0);
         let refused = |client: &Client| {
-            expand("svc", client, &item.self_ty, &[function])
-                .expect_err("refused")
-                .to_string()
+            expand(
+                "svc",
+                client,
+                &Home::Impl(&item.self_ty),
+                &[Member::of_fn(&function.sig)],
+            )
+            .expect_err("refused")
+            .to_string()
         };
         let error = refused(&client);
         assert!(error.contains("async export returns"), "{error}");

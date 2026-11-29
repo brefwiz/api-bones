@@ -18,6 +18,8 @@ export interface Seen {
 export interface Patch {
   /** The scenario that runs; the server names it on every line it narrates. */
   scenario?: string;
+  /** The token the running scenario's requests carry in `x-sdk-call-scenario`; a request carrying another is dropped as a stray of a closed scenario. */
+  token?: string;
   widgets?: Record<string, string>;
   parts?: Record<string, string[][]>;
   pages?: number[][];
