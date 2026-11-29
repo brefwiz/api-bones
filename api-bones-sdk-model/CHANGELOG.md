@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-29
+
+### Added
+
+- *(sdk)* uniffi foundation for native language bindings
+- *(sdk-macros)* [**breaking**] an export takes its request message whole
+- *(sdk-macros)* &mut self refusal names the Arc-shared-state remedy
+- *(sdk-macros)* [**breaking**] handle-returning exports are plain functions
+- *(sdk-macros)* [**breaking**] export free and associated sync functions and constants
+- *(sdk-model)* [**breaking**] l2-methods carries type, rust, surface and kind; names and endpoints scope per surface and Type
+
 ## [0.3.0] - 2026-11-27
 
 ### Added

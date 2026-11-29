@@ -7,11 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.11.1] - 2026-11-28
+## [0.12.0] - 2026-11-28
 
 ### Other
 
 - updated the following local packages: api-bones-protos, api-bones, api-bones, api-bones-transport, api-bones-page
+
+### Breaking changes merged after the version was prepared
+
+- feat(sdk)!: polyglot SDK foundation with TypeScript, Kotlin and Swift wrappers (epic #242 stage 1)
+- feat(batch)!: fixed 768 KiB request limit and explicit batches of message items
+- feat(sdk-macros)!: an export takes its request message whole
 
 ## [0.11.0] - 2026-11-27
 

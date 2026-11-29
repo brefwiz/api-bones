@@ -7,11 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [25.1.0] - 2026-11-28
+## [26.0.0] - 2026-11-28
 
 ### Added
 
 - *(protos)* ServiceOptions declares invitation reference namespaces
+
+### Breaking changes merged after the version was prepared
+
+- feat(sdk)!: polyglot SDK foundation with TypeScript, Kotlin and Swift wrappers (epic #242 stage 1)
+- feat(sdk)!: anchored-peer profile with connect-time destination refusal
+- feat(sdk)!: Node host exchange for workload identity
+- feat(batch)!: fixed 768 KiB request limit and explicit batches of message items
+- feat(sdk-macros)!: an export takes its request message whole
+- fix(sdk-call)!: a batch's budget starts at its first read
+- fix(sdk-gen)!: package manifest derives access, files and toolchain ranges from the package
+- feat(sdk-macros)!: handle-returning exports are plain functions
+- feat(sdk-macros)!: export free and associated sync functions and constants
+- feat(sdk-gen)!: refuse a package that tracks source the generator does not own; re-export the enum and schema values of signature types
+- feat(sdk-model)!: l2-methods carries type, rust, surface and kind; names and endpoints scope per surface and Type
 
 ## [25.0.0] - 2026-11-27
 

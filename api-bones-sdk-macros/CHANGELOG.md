@@ -7,11 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.4.4] - 2026-11-28
+## [0.5.0] - 2026-11-28
 
 ### Other
 
 - updated the following local packages: api-bones-sdk
+
+### Breaking changes merged after the version was prepared
+
+- feat(sdk)!: polyglot SDK foundation with TypeScript, Kotlin and Swift wrappers (epic #242 stage 1)
+- feat(sdk)!: anchored-peer profile with connect-time destination refusal
+- feat(sdk-macros)!: an export takes its request message whole
+- feat(sdk-macros)!: handle-returning exports are plain functions
+- feat(sdk-macros)!: export free and associated sync functions and constants
 
 ## [0.4.3] - 2026-11-27
 

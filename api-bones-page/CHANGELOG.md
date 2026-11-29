@@ -7,11 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.11.1] - 2026-11-28
+## [0.12.0] - 2026-11-28
 
 ### Other
 
 - updated the following local packages: api-bones, api-bones
+
+### Breaking changes merged after the version was prepared
+
+- feat(sdk)!: polyglot SDK foundation with TypeScript, Kotlin and Swift wrappers (epic #242 stage 1)
 
 ## [0.11.0] - 2026-11-27
 

@@ -6,7 +6,7 @@
 # must build for wasm32, which tests/rust (testcontainers, tokio net) cannot.
 [package]
 name = "api-bones-test-service-l2"
-version = "0.4.1"
+version = "0.5.0"
 publish = ["brefwiz"]
 edition = "2024"
 authors = ["Gregoire Salingue"]
@@ -41,12 +41,12 @@ wasm = ["api-bones-sdk/wasm"]
 uniffi = ["dep:api-bones-sdk-ffi", "dep:uniffi", "api-bones/tls-webpki-roots"]
 
 [dependencies]
-api-bones = { version = "^25.1.0", path = "../..", registry = "brefwiz", default-features = false, features = ["connect-core"] }
-api-bones-page = { version = "0.11.1", path = "../../api-bones-page", registry = "brefwiz" }
-api-bones-rt = { version = "0.1.0", path = "../../api-bones-rt", registry = "brefwiz" }
-api-bones-sdk = { version = "0.6.1", path = "../../api-bones-sdk", registry = "brefwiz" }
-api-bones-sdk-macros = { version = "0.4.4", path = "../../api-bones-sdk-macros", registry = "brefwiz" }
-api-bones-transport = { version = "0.6.1", path = "../../api-bones-transport", registry = "brefwiz" }
+api-bones = { version = "^26.0.0", path = "../..", registry = "brefwiz", default-features = false, features = ["connect-core"] }
+api-bones-page = { version = "0.12.0", path = "../../api-bones-page", registry = "brefwiz" }
+api-bones-rt = { version = "0.2.0", path = "../../api-bones-rt", registry = "brefwiz" }
+api-bones-sdk = { version = "0.7.0", path = "../../api-bones-sdk", registry = "brefwiz" }
+api-bones-sdk-macros = { version = "0.5.0", path = "../../api-bones-sdk-macros", registry = "brefwiz" }
+api-bones-transport = { version = "0.7.0", path = "../../api-bones-transport", registry = "brefwiz" }
 connectrpc = { version = "0.9.1", default-features = false }
 buffa = { version = "0.9", features = ["json"] }
 buffa-types = { version = "0.9", features = ["json"] }
@@ -63,6 +63,6 @@ uniffi = { version = "0.31", features = ["tokio"], optional = true }
 connectrpc = { version = "0.9.1", default-features = false, features = ["client"] }
 
 [build-dependencies]
-api-bones-protos = { version = "0.10.1", path = "../../api-bones-protos", registry = "brefwiz" }
+api-bones-protos = { version = "0.11.0", path = "../../api-bones-protos", registry = "brefwiz" }
 connectrpc-build = { version = "0.9", default-features = false }
 protox = "0.9"

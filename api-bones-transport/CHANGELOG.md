@@ -7,11 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.6.1] - 2026-11-28
+## [0.7.0] - 2026-11-28
 
 ### Added
 
 - *(protos)* ServiceOptions declares invitation reference namespaces
+
+### Breaking changes merged after the version was prepared
+
+- feat(sdk)!: polyglot SDK foundation with TypeScript, Kotlin and Swift wrappers (epic #242 stage 1)
+- feat(sdk)!: anchored-peer profile with connect-time destination refusal
+- feat(sdk)!: Node host exchange for workload identity
 
 ## [0.6.0] - 2026-11-27
 

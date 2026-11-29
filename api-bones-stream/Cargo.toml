@@ -1,6 +1,6 @@
 [package]
 name = "api-bones-stream"
-version = "0.1.4"
+version = "0.2.0"
 publish = ["brefwiz"]
 edition = "2024"
 rust-version = "1.85"
@@ -22,7 +22,7 @@ path = "src/lib.rs"
 # Depends on neither api-bones nor api-bones-connect, so a consumer on any
 # api-bones major can use the codec and the rotation driver.
 [dependencies]
-api-bones-rt = { version = "0.1.0", path = "../api-bones-rt", registry = "brefwiz" }
+api-bones-rt = { version = "0.2.0", path = "../api-bones-rt", registry = "brefwiz" }
 serde_json = "1.0"
 futures-core = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
