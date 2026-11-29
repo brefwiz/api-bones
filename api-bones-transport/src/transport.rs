@@ -19,6 +19,7 @@ use http::{Request, Response, Uri};
 
 use crate::anchor::{self, ServerAnchor};
 use crate::body::ResponseBody;
+use crate::conn::Lifecycle;
 use crate::connector::Connector;
 use crate::pool::Pool;
 use crate::{FLEET_CONNECT_BOUND, deadline, driver, replay};
@@ -40,7 +41,10 @@ impl HttpTransport {
     ///
     /// `tls` is cloned and its ALPN list replaced by `h2` alone; its
     /// certificate resolver and verifier are shared with the clone, so
-    /// rotation through them is unaffected. Only `https://` URIs are served.
+    /// rotation through them is unaffected. TLS sessions are never resumed:
+    /// every handshake is a full one, so a rotated or revoked client
+    /// certificate is presented on each successor and never lives on through
+    /// a resumed ticket. Only `https://` URIs are served.
     ///
     /// # Panics
     ///
@@ -100,11 +104,10 @@ impl HttpTransport {
         let (tcp, establishment) = Mode::Anchored.bounds();
         Self {
             mode: Mode::Anchored,
-            pool: Arc::new(Pool::new(Connector::anchored(
-                Arc::new(anchor.clone()),
-                tcp,
-                establishment,
-            ))),
+            pool: Arc::new(Pool::new(
+                Connector::anchored(Arc::new(anchor.clone()), tcp, establishment),
+                Mode::Anchored.lifecycle(),
+            )),
         }
     }
 
@@ -116,12 +119,18 @@ impl HttpTransport {
             // and verifier.
             let mut config = (*config).clone();
             config.alpn_protocols = vec![b"h2".to_vec()];
+            if mode == Mode::Fleet {
+                config.resumption = connectrpc::rustls::client::Resumption::disabled();
+            }
             Arc::new(config)
         });
         let (tcp, establishment) = mode.bounds();
         Self {
             mode,
-            pool: Arc::new(Pool::new(Connector::new(tls, tcp, establishment))),
+            pool: Arc::new(Pool::new(
+                Connector::new(tls, tcp, establishment),
+                mode.lifecycle(),
+            )),
         }
     }
 }
@@ -176,6 +185,15 @@ impl Mode {
             Self::Tls => "tls",
             Self::Anchored => "anchored",
             Self::H2c => "h2c",
+        }
+    }
+
+    /// How the mode's connections end: a fleet connection is kept and
+    /// replaced before it ends, every other one closes when unused.
+    const fn lifecycle(self) -> Lifecycle {
+        match self {
+            Self::Fleet => Lifecycle::Pinned,
+            Self::Tls | Self::Anchored | Self::H2c => Lifecycle::IdleClose,
         }
     }
 
@@ -259,6 +277,14 @@ mod tests {
         let https: Uri = "https://peer.test:8443".parse().expect("uri");
         assert!(Mode::Anchored.refuse(&https).is_none());
         assert_eq!(Mode::Anchored.as_str(), "anchored");
+    }
+
+    #[test]
+    fn only_fleet_keeps_its_connection_past_the_idle_timeout() {
+        assert_eq!(Mode::Fleet.lifecycle(), Lifecycle::Pinned);
+        for mode in [Mode::Tls, Mode::Anchored, Mode::H2c] {
+            assert_eq!(mode.lifecycle(), Lifecycle::IdleClose, "{}", mode.as_str());
+        }
     }
 
     #[test]

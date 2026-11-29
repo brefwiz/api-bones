@@ -62,6 +62,7 @@ miette = "7"
 brefwiz-cucumber-steps = { version = "0.4.26", registry = "brefwiz" }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
 rcgen = "0.13"
+h2 = "0.4"
 hyper = { version = "1", features = ["http2", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 

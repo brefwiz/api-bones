@@ -224,6 +224,7 @@ dependencies = [
  "connectrpc-build",
  "cucumber",
  "futures-util",
+ "h2",
  "http",
  "http-body-util",
  "hyper",

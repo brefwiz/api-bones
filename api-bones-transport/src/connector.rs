@@ -36,6 +36,22 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
 /// A connection's byte stream, cleartext or TLS.
 pub(crate) type Io = Box<dyn Stream>;
 
+/// A boxed future, as the pool awaits a dial.
+pub(crate) type BoxFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// What opens the byte stream of one connection: the [`Connector`] for real
+/// peers, an in-memory peer in the pool's tests.
+pub(crate) trait Dial: Send + Sync {
+    /// Opens a stream to the peer `uri` names.
+    fn connect<'a>(&'a self, uri: &'a Uri) -> BoxFuture<'a, Result<Io, ConnectError>>;
+}
+
+impl Dial for Connector {
+    fn connect<'a>(&'a self, uri: &'a Uri) -> BoxFuture<'a, Result<Io, ConnectError>> {
+        Box::pin(Self::connect(self, uri))
+    }
+}
+
 /// The one place a stream becomes an [`Io`].
 pub(crate) fn erase(stream: impl Stream + 'static) -> Io {
     Box::new(stream)
@@ -479,13 +495,13 @@ fn is_certificate_refusal(error: &std::io::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicU64;
 
     use connectrpc::rustls::RootCertStore;
     use connectrpc::rustls::crypto::aws_lc_rs::default_provider;
     use tokio::net::TcpListener;
 
     use super::*;
+    use crate::capture::Capture;
 
     struct Issued {
         cert: rcgen::Certificate,
@@ -704,42 +720,6 @@ mod tests {
             "{message}"
         );
         silent.abort();
-    }
-
-    /// Records every event's fields as `name=value` text.
-    struct Capture(Arc<Mutex<Vec<String>>>);
-
-    struct Fields(String);
-
-    impl tracing::field::Visit for Fields {
-        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
-            let _ = write!(self.0, "{}={value:?} ", field.name());
-        }
-    }
-
-    impl tracing::Subscriber for Capture {
-        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
-            true
-        }
-
-        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
-            static NEXT: AtomicU64 = AtomicU64::new(1);
-            tracing::span::Id::from_u64(NEXT.fetch_add(1, Ordering::Relaxed))
-        }
-
-        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
-
-        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
-
-        fn event(&self, event: &tracing::Event<'_>) {
-            let mut fields = Fields(String::new());
-            event.record(&mut fields);
-            self.0.lock().expect("events").push(fields.0);
-        }
-
-        fn enter(&self, _: &tracing::span::Id) {}
-
-        fn exit(&self, _: &tracing::span::Id) {}
     }
 
     #[tokio::test]
