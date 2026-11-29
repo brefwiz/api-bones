@@ -11,6 +11,7 @@
  */
 
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
@@ -19,8 +20,7 @@ import { runInNewContext } from "node:vm";
 
 import { After, AfterAll, Before, BeforeAll, Given, Then, When, World, setWorldConstructor } from "@cucumber/cucumber";
 import { ROOT_CONTEXT, SpanKind, context, propagation, trace } from "@opentelemetry/api";
-import type { Context, Span } from "@opentelemetry/api";
-import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
+import type { Context, ContextManager, Span } from "@opentelemetry/api";
 import { W3CTraceContextPropagator } from "@opentelemetry/core";
 import { BasicTracerProvider, SamplingDecision } from "@opentelemetry/sdk-trace-base";
 import type { ReadableSpan, Sampler, SpanProcessor } from "@opentelemetry/sdk-trace-base";
@@ -54,6 +54,47 @@ const processor: SpanProcessor = {
 // The wrapper's span sink is module-level on the global tracer, so the global
 // provider is registered once for the whole run.
 trace.setGlobalTracerProvider(new BasicTracerProvider({ sampler, spanProcessors: [processor] }));
+
+// --- the caller's context ---
+
+/** A host context manager that can also make a context ambient for the statements that follow. */
+class AmbientContextManager implements ContextManager {
+  private readonly storage = new AsyncLocalStorage<Context>();
+
+  active(): Context {
+    return this.storage.getStore() ?? ROOT_CONTEXT;
+  }
+
+  with<A extends unknown[], F extends (...args: A) => ReturnType<F>>(ctx: Context, fn: F, thisArg?: ThisParameterType<F>, ...args: A): ReturnType<F> {
+    return this.storage.run(ctx, () => fn.apply(thisArg, args));
+  }
+
+  /** Binds a function to the context; any other target is returned as it is. */
+  bind<T>(ctx: Context, target: T): T {
+    if (typeof target !== "function") return target;
+    const manager = this;
+    const bound = function (this: unknown, ...args: unknown[]): unknown {
+      return manager.with(ctx, () => target.apply(this, args));
+    };
+    Object.defineProperty(bound, "length", { configurable: true, value: target.length });
+    return bound as T;
+  }
+
+  enable(): this {
+    return this;
+  }
+
+  disable(): this {
+    this.storage.disable();
+    return this;
+  }
+
+  enter(ctx: Context): void {
+    this.storage.enterWith(ctx);
+  }
+}
+
+const ambient = new AmbientContextManager();
 
 // --- the server process ---
 
@@ -161,6 +202,8 @@ export class SdkCallWorld extends World {
   list: NumbersList | undefined;
   walk: AsyncIterator<NumbersPage> | undefined;
   walkSpan: Span | undefined;
+  /** Aborts the per-call signal the list was opened with. */
+  abort: AbortController | undefined;
   pending: Promise<Settled<IteratorResult<NumbersPage>>> | undefined;
   pagesRead: number[][] = [];
   pagesCached: boolean[] = [];
@@ -250,7 +293,7 @@ setWorldConstructor(SdkCallWorld);
 /** The context manager and propagator a host registers, and a clean record of the tracer. */
 Before({ tags: "@sdk-call" }, async function (this: SdkCallWorld, { pickle }) {
   await provider.configure({ scenario: pickle.name, token: this.token });
-  context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
+  context.setGlobalContextManager(ambient.enable());
   propagation.setGlobalPropagator(new W3CTraceContextPropagator());
   spans.started.length = 0;
   spans.ended.length = 0;
@@ -587,6 +630,17 @@ Given("the widget {string} has the parts {string}", async function (this: SdkCal
 
 type PartPage = { fromCache: boolean; items: Array<{ name: string; $typeName: string; kind: number }> };
 
+/** Walks the number pages to the end or the first refusal, returning what arrived. */
+async function walkNumbers(pages: AsyncIterable<NumbersPage>) {
+  const walked = { pages: [] as number[][], refusal: undefined as unknown };
+  try {
+    for await (const page of pages) walked.pages.push(page.items.map((number) => number.value));
+  } catch (error) {
+    walked.refusal = error;
+  }
+  return walked;
+}
+
 /** Walks the pages to the end or the first refusal, returning what arrived. */
 async function walkParts(pages: AsyncIterable<PartPage>) {
   const walked = { cached: [] as boolean[], names: [] as string[][], parts: [] as PartPage["items"], refusal: undefined as unknown };
@@ -683,6 +737,100 @@ Given(
   },
 );
 
+Given("the caller has walked the opened list by pages to its end", async function (this: SdkCallWorld) {
+  assert.ok(this.list, "a Given opened the list");
+  for await (const page of this.list.pages()) this.pagesRead = [...this.pagesRead, page.items.map((number) => number.value)];
+});
+
+Given("the caller's walk of the opened list by pages has been refused", async function (this: SdkCallWorld) {
+  assert.ok(this.list, "a Given opened the list");
+  const walk = this.list.pages();
+  await assert.rejects(async () => {
+    for await (const page of walk) this.pagesRead = [...this.pagesRead, page.items.map((number) => number.value)];
+  }, "the walk was not refused");
+});
+
+When("the caller reads the first page of the opened list", async function (this: SdkCallWorld) {
+  assert.ok(this.list, "a Given opened the list");
+  try {
+    this.first = await this.list.firstPage();
+  } catch (error) {
+    this.refusal = error;
+  }
+});
+
+/** The list's own choice to fetch nothing ahead replaces what the call chose. */
+Given(
+  "the caller has opened a list of the numbers fetching ahead and then asked it not to fetch ahead through the SDK",
+  async function (this: SdkCallWorld) {
+    const sdk = this.opened ?? (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize }));
+    this.opened = sdk;
+    const list = sdk.numbersClient.list({ prefetch: 1 }).withPrefetch(0);
+    this.list = list;
+    this.walk = list.pages()[Symbol.asyncIterator]();
+  },
+);
+
+Given("the caller has opened a list of the numbers with an abort signal without fetching ahead through the SDK", async function (this: SdkCallWorld) {
+  const sdk = this.opened ?? (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize }));
+  this.opened = sdk;
+  this.abort = new AbortController();
+  const list = sdk.numbersClient.list({ prefetch: 0, signal: this.abort.signal });
+  this.list = list;
+  this.walk = list.pages()[Symbol.asyncIterator]();
+});
+
+Given("the caller has aborted the signal of the list", function (this: SdkCallWorld) {
+  assert.ok(this.abort, "a Given opened the list with a signal");
+  this.abort.abort();
+});
+
+Given("the read after the abort has been refused as CANCELED", async function (this: SdkCallWorld) {
+  assert.ok(this.walk, "a Given opened the list");
+  await assert.rejects(this.walk.next(), { code: "CANCELED" });
+});
+
+When("the caller reads the next page of a new walk of the opened list", async function (this: SdkCallWorld) {
+  assert.ok(this.list, "a Given opened the list");
+  try {
+    const step = await this.list.pages()[Symbol.asyncIterator]().next();
+    if (step.done) this.walkOver = true;
+    else this.pagesRead = [...this.pagesRead, step.value.items.map((number) => number.value)];
+  } catch (error) {
+    this.refusal = error;
+  }
+});
+
+Given("the caller has walked the opened list by items and left after {int} item\\(s\\)", async function (this: SdkCallWorld, limit: number) {
+  assert.ok(this.list, "a Given opened the list");
+  for await (const item of this.list.items()) {
+    this.items = [...this.items, item.value];
+    if (this.items.length === limit) break;
+  }
+  assert.equal(this.items.length, limit, "the list ran out before the caller left");
+});
+
+Given("the caller has opened a list of the numbers inside that trace through the SDK", async function (this: SdkCallWorld) {
+  assert.ok(this.trace, "a Given put the caller inside a trace");
+  const sdk = this.opened ?? (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize }));
+  this.opened = sdk;
+  const outer = context.active();
+  ambient.enter(this.trace);
+  try {
+    const list = sdk.numbersClient.list();
+    this.list = list;
+  } finally {
+    ambient.enter(outer);
+  }
+});
+
+When("the caller walks the opened list by pages outside that trace", async function (this: SdkCallWorld) {
+  assert.ok(this.list, "a Given opened the list");
+  const walked = await walkNumbers(this.list.pages());
+  this.pagesRead = [...this.pagesRead, ...walked.pages];
+  this.refusal = walked.refusal ?? this.refusal;
+});
+
 When("the caller waits {int} ms", async function (this: SdkCallWorld, millis: number) {
   await delay(millis);
 });
@@ -731,14 +879,24 @@ Given("a read of the next page of the list is pending", async function (this: Sd
   this.walkSpan ??= this.list?.span;
 });
 
+/** The same read, once the server has its request: `requests` counts the pages read before it too. */
+Given("a read of the next page of the list has reached the server as request {int}", async function (this: SdkCallWorld, requests: number) {
+  assert.ok(this.walk, "a Given opened the list");
+  this.pending = settle(this.walk.next());
+  await until(`the server has request ${requests}`, async () => (await this.provider.seen()).length >= requests);
+  this.walkSpan ??= this.list?.span;
+});
+
 Given("the caller has cancelled the list", async function (this: SdkCallWorld) {
   assert.ok(this.walk, "a Given opened the list");
-  await this.walk.return?.();
+  assert.ok(this.list);
+  this.list.cancel();
 });
 
 When("the caller cancels the list", async function (this: SdkCallWorld) {
   assert.ok(this.walk, "a Given opened the list");
-  await this.walk.return?.();
+  assert.ok(this.list);
+  this.list.cancel();
 });
 
 /** The page after the first is fetched ahead once the spans of both pages have ended. */
@@ -1101,6 +1259,15 @@ async function seenNote(world: SdkCallWorld): Promise<string> {
   return `caller ${caller}; cache owners ${world.cacheOwners.map((owner) => `${owner.subject}/${owner.org}`)}; requests the server saw: ${JSON.stringify(await world.provider.seen())}`;
 }
 
+/** Polls until `met`, and fails naming `what` after four seconds. */
+async function until(what: string, met: () => boolean | Promise<boolean>): Promise<void> {
+  const deadline = performance.now() + 4_000;
+  while (!(await met())) {
+    assert.ok(performance.now() < deadline, `timed out waiting until ${what}`);
+    await delay(10);
+  }
+}
+
 Then("the server saw {int} request\\(s)", async function (this: SdkCallWorld, count: number) {
   assert.equal((await this.provider.seen()).length, count);
 });
@@ -1168,6 +1335,12 @@ Then("the requests the server saw carried the credentials {string} in order", as
 
 Then("no request the server saw carried a credential", async function (this: SdkCallWorld) {
   for (const request of await seenRequests(this)) assert.equal(request.authorization, "", "the request carried a credential");
+});
+
+Then("the server saw the request for cursor {string} aborted before it answered", async function (this: SdkCallWorld, cursor: string) {
+  const noted = (event: string): boolean => this.provider.notes.some((note) => note.event === event && note.cursor === cursor);
+  await until(`the server saw cursor ${cursor} aborted`, () => noted("list-aborted"));
+  assert.equal(noted("list"), false, "the server answered the aborted request");
 });
 
 // --- what the tracer recorded ---

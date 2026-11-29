@@ -50,7 +50,7 @@ public struct FormatErrorOptionError: Error, Sendable {
 /// `error` rendered in `locale` with times in `timeZone` (UTC when nil). The only error it throws is `FormatErrorOptionError`.
 public func formatError(_ error: ApiBonesError, locale: String, timeZone: String? = nil) throws -> FormattedError {
     let answer = ApiBonesTestServiceFFI.formatError(error: error.bytes, locale: locale, timeZone: timeZone)
-    guard let result = try? Bones_Sdk_V1_FormatResult(serializedBytes: answer), let outcome = result.result else {
+    guard let result = try? Bones_Sdk_V1_FormatResult(serializedBytes: answer), let outcome = result.outcome else {
         throw FormatErrorOptionError(rule: "unreadable_result")
     }
     switch outcome {

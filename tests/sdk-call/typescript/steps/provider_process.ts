@@ -24,7 +24,15 @@ export interface CallerChange {
   authorization?: string;
 }
 
+/** What the server narrates on stderr about a request it handled. */
+export interface ServerNote {
+  event: string;
+  cursor?: string;
+}
+
 export class Provider {
+  /** What the server narrated since the last reset. */
+  readonly notes: ServerNote[] = [];
   /** The base URL of the services the wrapper calls. */
   url = "";
   /** Applies a change of the caller the server published; set by the scenario that holds the caller. */
@@ -35,8 +43,13 @@ export class Provider {
 
   /** Starts the server process and returns once it listens. */
   async start(): Promise<void> {
-    const child = spawn("node", [SERVER], { stdio: ["pipe", "pipe", "inherit"] });
+    const child = spawn("node", [SERVER], { stdio: ["pipe", "pipe", "pipe"] });
     this.#child = child;
+    createInterface({ input: child.stderr! }).on("line", (line) => {
+      const narrated = /^sdk-call-server (.*)$/.exec(line);
+      if (narrated) this.notes.push(JSON.parse(narrated[1]!) as ServerNote);
+      process.stderr.write(`${line}\n`);
+    });
     await new Promise<void>((resolve, reject) => {
       child.once("error", reject);
       child.once("exit", (code) => reject(new Error(`the sdk-call server exited with ${code} before it was ready`)));
@@ -85,6 +98,7 @@ export class Provider {
   /** Forgets what the last scenario scripted and recorded, and closes what it left open. */
   async reset(): Promise<void> {
     await this.#post("/reset");
+    this.notes.length = 0;
     await Promise.allSettled([...this.#acks]);
   }
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! The handle a call returns when its result arrives over time.
+//! The handle a stream or a batch returns when its results arrive over time.
 
 use std::sync::Arc;
 
@@ -39,11 +39,12 @@ where
     }
 }
 
-/// A list, a stream or a batch, read with `next`, ended with `cancel`.
+/// A stream or a batch, read with `next`, ended with `cancel`. A list is an
+/// [`FfiListCall`](crate::FfiListCall).
 ///
-/// `next` gives the encoded `bones.sdk.v1.Page`, item message or
-/// `bones.sdk.v1.BatchChunk`, `None` once the source ran out, and fails with
-/// the `bones.sdk.v1.CallError` bytes of an [`FfiError`].
+/// `next` gives the encoded item message or `bones.sdk.v1.BatchChunk`, `None`
+/// once the source ran out, and fails with the `bones.sdk.v1.CallError` bytes
+/// of an [`FfiError`].
 #[derive(uniffi::Object)]
 pub struct FfiHandle {
     source: Arc<dyn Source>,

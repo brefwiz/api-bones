@@ -14,15 +14,16 @@
 //! - An async export is a free `async fn <symbol>(client, args, ctx)` on the
 //!   tokio runtime, returning the result bytes or an
 //!   `api_bones_sdk_ffi::FfiError`.
-//! - A list or batch export is a plain function that returns an
-//!   `api_bones_sdk_ffi::FfiHandle`; a stream export is async, because opening
-//!   a stream awaits the call. Each takes `(client, args, ctx)`.
+//! - A list export is a plain function that returns an
+//!   `api_bones_sdk_ffi::FfiListCall`; a batch export one that returns an
+//!   `api_bones_sdk_ffi::FfiHandle`; a stream export is async and returns an
+//!   `FfiHandle`, because opening a stream awaits the call. Each takes
+//!   `(client, args, ctx)`.
 //! - A sync export and a constant are plain functions; a constant takes no
 //!   arguments, and neither has a context parameter.
 //!
 //! `ctx` is an `api_bones_sdk_ffi::FfiCallCtx`: the call's trace fields and,
-//! for a list, its prefetch and first-page-only reads, the same fields the wasm
-//! export takes as parameters. It belongs to the call, never to the client or
+//! for a list, its prefetch. It belongs to the call, never to the client or
 //! the host. The call runs under `CallCtx` built from it.
 //!
 //! `<symbol>` is the wasm export name in lower case with single underscores.
@@ -394,16 +395,21 @@ impl Shell<'_> {
                 quote!(#[::uniffi::export]),
             )
         };
+        let object = if list {
+            quote!(FfiListCall)
+        } else {
+            quote!(FfiHandle)
+        };
         Ok(quote! {
             #runtime
             pub #asyncness fn #name(#params)
-                -> ::core::result::Result<::std::sync::Arc<::api_bones_sdk_ffi::FfiHandle>, #failed>
+                -> ::core::result::Result<::std::sync::Arc<::api_bones_sdk_ffi::#object>, #failed>
             {
                 #instance
                 let __ctx = ctx.call_ctx(#list);
                 #reads
                 let __handle = #opened;
-                ::core::result::Result::Ok(::api_bones_sdk_ffi::FfiHandle::new(
+                ::core::result::Result::Ok(::api_bones_sdk_ffi::#object::new(
                     __handle,
                     |__page| #next,
                 ))
@@ -584,6 +590,10 @@ mod tests {
             text.contains("::api_bones_sdk_ffi::FfiHandle::new(__handle,|__page|"),
             "{text}"
         );
+        assert!(
+            text.contains("::api_bones_sdk_ffi::FfiListCall::new(__handle,|__page|"),
+            "{text}"
+        );
         assert!(text.contains("encode_page(__page,"), "{text}");
         assert!(text.contains("encode_batch_chunk(__page,"), "{text}");
     }
@@ -613,6 +623,28 @@ mod tests {
             .find("#[::uniffi::export")
             .map_or(rest.len(), |at| at + name.len());
         rest[..end].to_owned()
+    }
+
+    #[test]
+    fn only_a_list_returns_the_list_call_object() {
+        let text = text();
+        let list = export_of(&text, "api_bones_numbersclient_list(");
+        assert!(
+            list.contains("Arc<::api_bones_sdk_ffi::FfiListCall>"),
+            "{list}"
+        );
+        assert!(!list.contains("FfiHandle"), "{list}");
+        for name in [
+            "api_bones_numbersclient_get_all(",
+            "api_bones_numbersclient_watch(",
+        ] {
+            let export = export_of(&text, name);
+            assert!(
+                export.contains("Arc<::api_bones_sdk_ffi::FfiHandle>"),
+                "{export}"
+            );
+            assert!(!export.contains("FfiListCall"), "{export}");
+        }
     }
 
     #[test]

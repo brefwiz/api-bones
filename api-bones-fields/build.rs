@@ -30,6 +30,7 @@ fn main() {
         .descriptor_set(&descriptor)
         .generate_json(false)
         .emit_register_fn(false)
+        .emit_rerun_directives(false)
         .include_file("_fields.rs")
         .compile()
         .expect("generate canonical field messages");

@@ -5,7 +5,7 @@ import { createClient } from "@connectrpc/connect";
 import { describe, expect, it, vi } from "vitest";
 import { batchedClient } from "./batch.js";
 import { list_stream_of } from "./generated/bones/v1/annotations_pb.js";
-import { listCall, pagedClient, PagingPolicyError, type ListCall, type Page } from "./page.js";
+import { listCall, pagedClient, PagingPolicyError, type PagedList, type Page } from "./page.js";
 import { anonymousSession, createPlatformClient, preparedTransport } from "./platform-client.js";
 import type { GeneratedMethodPolicy, GeneratedMethodPolicyDocument } from "./policy.js";
 import { RevisionCache } from "./revision-cache.js";
@@ -57,7 +57,7 @@ const policy: GeneratedMethodPolicyDocument = { schemaVersion: 3, methods: [
   entry("Scalars", { idempotency: "UNSPECIFIED", paging: { ...paging, itemField: "items" } }),
   entry("StreamWidgets", { procedure: "streaming", paging: { ...paging, kind: "stream", streamOf: "ListWidgets" } }),
 ] };
-const call = <T = { id: string }>(value: unknown) => value as (request: Record<string, unknown>) => ListCall<T>;
+const call = <T = { id: string }>(value: unknown) => value as (request: Record<string, unknown>) => PagedList<T>;
 function transport() {
   const unary = vi.fn(async (method, _signal, _timeout, headers) => {
     const requestHeaders = new Headers(headers);
@@ -122,7 +122,7 @@ describe("list prefetch choice", () => {
     });
     return { fetchPage };
   };
-  const walk = async (call: ListCall<{ id: string }>) => (await collect(call.pages())).flatMap(page => page.items.map(item => item.id));
+  const walk = async (call: PagedList<{ id: string }>) => (await collect(call.pages())).flatMap(page => page.items.map(item => item.id));
 
   it.each([[0, 1], [1, 2]] as const)("withPrefetch(%s) reads %s fetch(es) by the first page and wins over the call's prefetch", async (chosen, fetched) => {
     const { fetchPage } = twoPages();

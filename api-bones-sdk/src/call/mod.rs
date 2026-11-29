@@ -393,8 +393,7 @@ impl Call {
     /// never delivered to a caller who switched after it was fetched.
     ///
     /// The pages fetched ahead are the caller's choice when [`CallCtx::prefetch`]
-    /// names one, else `options.prefetch`. When [`CallCtx::first_only`] is set
-    /// the list delivers its first page alone, as `ListCall::first_page` does.
+    /// names one, else `options.prefetch`.
     ///
     /// An env that carries a revision cache makes the walk revalidate: the
     /// first page asks the server to confirm the cached revision, and a
@@ -421,7 +420,6 @@ impl Call {
         };
         let record = walk.recorded_traceparent().is_some();
         let ctx = walk.ctx();
-        let first_only = self.ctx.first_only;
         let options = PageOptions {
             prefetch: self
                 .ctx
@@ -503,22 +501,12 @@ impl Call {
         .options(options);
         // The prefetch a caller sets on the handle is read when the first page
         // is requested.
-        let ahead = Arc::new(AtomicU8::new(options.prefetch));
+        // Held to 0 or 1: the cell's top values mean "unset" and "first page".
+        let ahead = Arc::new(AtomicU8::new(options.prefetch.min(1)));
         let (env, identity, abort) = checks;
         let (own_env, own_identity) = (env.clone(), Arc::clone(&identity));
-        let pages = handle::opened_late(Arc::clone(&ahead), move |chosen| {
-            let pages: api_bones_rt::BoxStream<'static, Result<Page<Resp::Item>, Error>> =
-                if first_only {
-                    // The core's own first-page rule: one request, no cursor
-                    // followed, nothing fetched ahead.
-                    Box::pin(stream::once(pages.first_page()).map(|page| page.map_err(Error::from)))
-                } else {
-                    let pages = match chosen {
-                        Some(chosen) => pages.prefetch(chosen),
-                        None => pages,
-                    };
-                    Box::pin(pages.pages().map(|page| page.map_err(Error::from)))
-                };
+        let pages = handle::opened_late(Arc::clone(&ahead), move |reading| {
+            let pages = handle::read_pages(pages, reading);
             Box::pin(stream::once(started(own_env, own_identity, abort, pages)).flatten())
         });
         // A page fetched ahead was fetched as whoever the caller was then.

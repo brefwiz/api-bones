@@ -2,13 +2,13 @@ fun maxPageSize(): UInt
 fun clamp(value: UInt, low: UInt, high: UInt): UInt
 fun echoFields(name: String, quantity: UInt, active: Boolean, ratio: Double, offset: Long, note: String, limit: Int, serial: ULong): contract.sdk.v1.Numbers.EightFields
 class NumbersClient {
-    fun list(pageSize: UInt? = null): Flow<Page<contract.sdk.v1.Numbers.Number>>
+    fun list(pageSize: UInt? = null, prefetch: UInt? = null, trace: CallTrace? = null): ListCall<contract.sdk.v1.Numbers.Number>
 }
 class WidgetsClient {
-    suspend fun getWidget(id: String): contract.v1.Widgets.Widget
-    fun listWidgetParts(widgetId: String, pageSize: UInt? = null): Flow<Page<contract.sdk.v1.Widgets.WidgetPart>>
-    fun batchGetWidgets(ids: List<String>): Flow<List<BatchItem<contract.v1.Widgets.Widget>>>
+    suspend fun getWidget(id: String, trace: CallTrace? = null): contract.v1.Widgets.Widget
+    fun listWidgetParts(widgetId: String, pageSize: UInt? = null, prefetch: UInt? = null, trace: CallTrace? = null): ListCall<contract.sdk.v1.Widgets.WidgetPart>
+    fun batchGetWidgets(ids: List<String>, trace: CallTrace? = null): Flow<List<BatchItem<contract.v1.Widgets.Widget>>>
 }
 class EventsClient {
-    fun watch(ticks: UInt): Flow<contract.v1.Events.Tick>
+    fun watch(ticks: UInt, trace: CallTrace? = null): Flow<contract.v1.Events.Tick>
 }

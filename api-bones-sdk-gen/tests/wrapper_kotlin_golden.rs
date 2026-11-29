@@ -199,6 +199,27 @@ fn the_members_the_package_reads_are_declared_by_the_bindgen_output() {
         assert!(pages.contains(member), "{member}");
         assert!(BINDGEN_FFI.contains(declaration), "{declaration}");
     }
+    for (member, declaration) in [
+        ("ffi.next()", "suspend fun `next`(): kotlin.ByteArray?"),
+        (
+            "ffi.firstPage()",
+            "suspend fun `firstPage`(): kotlin.ByteArray",
+        ),
+        (
+            "ffi.withPrefetch(",
+            "fun `withPrefetch`(`pages`: kotlin.UByte)",
+        ),
+        ("ffi.cancel()", "fun `cancel`()"),
+        ("ffi.leave()", "fun `leave`()"),
+        ("ffi.span()", "fun `span`(): kotlin.String?"),
+        (
+            "private val ffi: FfiListCall",
+            "open class FfiListCall: Disposable, AutoCloseable",
+        ),
+    ] {
+        assert!(pages.contains(member), "{member}");
+        assert!(BINDGEN_FFI.contains(declaration), "{declaration}");
+    }
     let errors = read(&out, &format!("{ROOT}/Errors.kt"));
     assert!(errors.contains("is FfiException.Call -> bytes"), "{errors}");
     assert!(BINDGEN_FFI.contains("val `bytes`: kotlin.ByteArray"));
@@ -242,6 +263,45 @@ fn bindings_that_lack_the_format_function_are_refused() {
         &altered,
         &["the bindings declare no `formatError` in a Kotlin package"],
     );
+}
+
+#[test]
+fn bindings_that_lack_the_list_call_object_are_refused() {
+    let altered = KOTLIN.altered_bindings(
+        "lacks-list-call",
+        "uniffi/api_bones_sdk_ffi/api_bones_sdk_ffi.kt",
+        "open class FfiListCall:",
+        "open class FfiListCalls:",
+    );
+    KOTLIN.refuses(
+        "lacks-list-call",
+        SPEC,
+        &altered,
+        &["the bindings declare no `FfiListCall` in a Kotlin package"],
+    );
+}
+
+#[test]
+fn a_list_opens_its_call_at_once_and_a_batch_or_a_stream_stays_a_flow() {
+    let out = KOTLIN.generate("list-call");
+    let client = read(&out, &format!("{ROOT}/ApiBonesClient.kt"));
+    assert_eq!(client.matches("): ListCall<").count(), 2, "{client}");
+    assert_eq!(client.matches("return ListCall(").count(), 2, "{client}");
+    assert!(!client.contains("pagesOf"), "{client}");
+    let pages = read(&out, &format!("{ROOT}/Pages.kt"));
+    for member in [
+        "val span: String? get()",
+        "suspend fun next(): Page<T>?",
+        "suspend fun firstPage(): Page<T>",
+        "fun withPrefetch(pages: UInt): ListCall<T>",
+        "fun pages(): Flow<Page<T>>",
+        "fun items(): Flow<T>",
+        "if (owned) ffi.leave()",
+        "fun cancel() = ffi.cancel()",
+        "override fun close() = cancel()",
+    ] {
+        assert!(pages.contains(member), "{member}");
+    }
 }
 
 #[test]

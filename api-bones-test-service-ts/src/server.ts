@@ -133,6 +133,8 @@ class SdkCallServer {
   #server: Listener | undefined;
   #alias: Listener | undefined;
   #handle: Handle | undefined;
+  /** Counts the resets, so a request tells whether its scenario was closed while it ran. */
+  #epoch = 0;
   /**
    * The token of the scenario that runs; `undefined` between a reset and the next configure. A request
    * that carries a scenario token other than this one belongs to a closed scenario and is not served
@@ -149,6 +151,7 @@ class SdkCallServer {
   /** Forgets everything one scenario scripted or recorded, and closes what it left open. */
   async reset(): Promise<void> {
     note("reset", { seen: this.seen.length });
+    this.#epoch += 1;
     this.#token = undefined;
     this.widgets.clear();
     this.parts.clear();
@@ -177,6 +180,14 @@ class SdkCallServer {
       alias.closeAllConnections();
       await new Promise<void>((resolve) => alias.close(() => resolve()));
     }
+  }
+
+  /** A `note` for a request that starts now: silent once a reset has closed its scenario. */
+  #narrator(): typeof note {
+    const epoch = this.#epoch;
+    return (event, fields) => {
+      if (epoch === this.#epoch) note(event, fields);
+    };
   }
 
   /** Applies what a scenario scripts; a `null` clears a scripted change. */
@@ -255,7 +266,7 @@ class SdkCallServer {
    * Serves one configured page. The fixture publishes its pages itself: the cursor `cN` names page `N`
    * and the request's page size is recorded, not applied, so every list serves the same pages.
    */
-  async #page<T>(pages: T[][], cursor: string, emitter: string): Promise<{ items: T[]; page: { nextCursor: string; revision: string } }> {
+  async #page<T>(pages: T[][], cursor: string, emitter: string, signal: AbortSignal): Promise<{ items: T[]; page: { nextCursor: string; revision: string } }> {
     const index = /^c(\d+)$/.exec(cursor)?.[1] === undefined ? 0 : Number(cursor.slice(1));
     if (this.switchOnPage?.index === index) {
       const { subject } = this.switchOnPage;
@@ -268,7 +279,7 @@ class SdkCallServer {
       expired.details.push({ type: "bones.v1.ErrorInfo", value: encodeErrorInfo({ code: "CURSOR_EXPIRED", emitter }) });
       throw expired;
     }
-    if (this.pageDelayMs > 0) await delay(this.pageDelayMs);
+    if (this.pageDelayMs > 0) await delay(this.pageDelayMs, undefined, { signal });
     return {
       items: pages[index] ?? [],
       page: { nextCursor: index + 1 < pages.length ? `c${index + 1}` : "", revision: this.revision },
@@ -312,24 +323,25 @@ class SdkCallServer {
             context.responseHeader.set("bones-not-modified", "1");
             return create(listParts.output);
           }
-          const answer = await this.#page(this.parts.get(asked.widgetId) ?? [], cursor, "widgets");
+          const answer = await this.#page(this.parts.get(asked.widgetId) ?? [], cursor, "widgets", context.signal);
           return create(listParts.output, answer as never);
         });
         const list = method<DescMethodUnary>(numbers, "ListNoSideEffects");
         router.rpc(list, async (request, context) => {
+          const narrate = this.#narrator();
           const page = (request as unknown as { page?: { cursor: string; pageSize: number } }).page;
           const cursor = page?.cursor ?? "";
           const began = performance.now();
           const asked = { cursor, listCache: context.requestHeader.get("bones-list-cache"), ifNoneMatch: context.requestHeader.get("if-none-match") };
-          context.signal.addEventListener("abort", () => note("list-aborted", { ...asked, ms: Math.round(performance.now() - began) }), { once: true });
+          context.signal.addEventListener("abort", () => narrate("list-aborted",{ ...asked, ms: Math.round(performance.now() - began) }), { once: true });
           await this.#admit(context.requestHeader, page?.pageSize ?? 0);
           if (this.#unchanged(cursor, context.requestHeader)) {
             context.responseHeader.set("bones-not-modified", "1");
-            note("list", { ...asked, answer: "not-modified", ms: Math.round(performance.now() - began) });
+            narrate("list", { ...asked, answer: "not-modified", ms: Math.round(performance.now() - began) });
             return create(list.output);
           }
-          const answer = await this.#page(this.pages, cursor, "numbers");
-          note("list", { ...asked, answer: "page", items: answer.items.length, next: answer.page.nextCursor, revision: answer.page.revision, ms: Math.round(performance.now() - began) });
+          const answer = await this.#page(this.pages, cursor, "numbers", context.signal);
+          narrate("list",{ ...asked, answer: "page", items: answer.items.length, next: answer.page.nextCursor, revision: answer.page.revision, ms: Math.round(performance.now() - began) });
           return create(list.output, answer as never);
         });
         const watch = method<DescMethodServerStreaming>(events, "Watch");
@@ -370,9 +382,10 @@ class SdkCallServer {
   }
 
   async *#ticks(count: number, requestHeader: Headers, watch: DescMethodServerStreaming, signal: AbortSignal): AsyncGenerator<MessageShape<DescMessage>> {
+    const narrate = this.#narrator();
     const began = performance.now();
     const elapsed = (): number => Math.round(performance.now() - began);
-    signal.addEventListener("abort", () => note("watch-aborted", { ms: elapsed() }), { once: true });
+    signal.addEventListener("abort", () => narrate("watch-aborted",{ ms: elapsed() }), { once: true });
     let sent = 0;
     try {
       await this.#admit(requestHeader);
@@ -380,12 +393,12 @@ class SdkCallServer {
         await delay(this.tickMs);
         if (signal.aborted) return;
         if (this.unauthenticatedAfterTick && next === 1) throw new ConnectError("the caller is not signed in", Code.Unauthenticated);
-        note("tick", { sequence: next, ms: elapsed() });
+        narrate("tick",{ sequence: next, ms: elapsed() });
         sent = next + 1;
         yield create(watch.output, { tick: { sequence: next } } as never);
       }
     } finally {
-      note("watch-end", { count, sent, aborted: signal.aborted, tickMs: this.tickMs, ms: elapsed() });
+      narrate("watch-end",{ count, sent, aborted: signal.aborted, tickMs: this.tickMs, ms: elapsed() });
     }
   }
 }

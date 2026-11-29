@@ -735,11 +735,11 @@ fn three_pages(
 
 /// A three-page list started under `ctx`, its first page read and a fetch
 /// ahead given time to start.
-async fn first_page_read_under(
+async fn list_under(
     ctx: CallCtx,
     deadlines: &Arc<Mutex<Vec<api_bones_transport::Deadline>>>,
 ) -> api_bones_sdk::ListCall<u32> {
-    let list = CallCtx::scope(ctx, async {
+    CallCtx::scope(ctx, async {
         steady().call(SERVICE, "ListWidgets").list(
             Idempotency::NoSideEffects,
             PageReq {
@@ -749,7 +749,14 @@ async fn first_page_read_under(
             PageOptions::default(),
         )
     })
-    .await;
+    .await
+}
+
+async fn first_page_read_under(
+    ctx: CallCtx,
+    deadlines: &Arc<Mutex<Vec<api_bones_transport::Deadline>>>,
+) -> api_bones_sdk::ListCall<u32> {
+    let list = list_under(ctx, deadlines).await;
     let first = list.next().await.expect("page 1").expect("a page");
     assert_eq!(&*first.items, &[1]);
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -923,13 +930,34 @@ async fn the_prefetch_a_caller_chose_decides_how_many_pages_are_read() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_out_of_range_prefetch_of_a_list_method_still_walks_every_page() {
+    for prefetch in [u8::MAX - 1, u8::MAX] {
+        let deadlines = Arc::default();
+        let list = steady().call(SERVICE, "ListWidgets").list(
+            Idempotency::NoSideEffects,
+            PageReq {
+                cursor: String::new(),
+            },
+            two_pages(Duration::from_millis(5), Arc::clone(&deadlines)),
+            PageOptions {
+                prefetch,
+                ..PageOptions::default()
+            },
+        );
+        list.next().await.expect("page 1").expect("a page");
+        list.next().await.expect("page 2").expect("a page");
+        assert!(list.next().await.expect("the end").is_none());
+        assert_eq!(deadlines.lock().expect("deadlines").len(), 2);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_first_page_call_makes_one_request_and_fetches_nothing_ahead() {
     let deadlines = Arc::default();
-    let ctx = CallCtx {
-        first_only: true,
-        ..CallCtx::default()
-    };
-    let list = first_page_read_under(ctx, &deadlines).await;
+    let list = list_under(CallCtx::default(), &deadlines).await;
+    let first = list.first_page().await.expect("the first page");
+    assert_eq!(&*first.items, &[1]);
+    tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(deadlines.lock().expect("deadlines").len(), 1);
     assert!(list.next().await.expect("the walk ended").is_none());
     assert_eq!(deadlines.lock().expect("deadlines").len(), 1);

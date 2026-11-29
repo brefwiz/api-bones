@@ -500,6 +500,18 @@ def _uniffi_check_api_checksums(lib):
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_sdk_ffi_checksum_method_ffihost_span_end() != 35788:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    if lib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_cancel() != 63833:
+        raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    if lib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_first_page() != 16370:
+        raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    if lib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_leave() != 29329:
+        raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    if lib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_next() != 62524:
+        raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    if lib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_span() != 59000:
+        raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    if lib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_with_prefetch() != 61053:
+        raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
 
 # A ctypes library to expose the extern-C FFI definitions.
 # This is an implementation detail which will be called internally by the public API.
@@ -783,6 +795,16 @@ _UniffiLib.uniffi_api_bones_sdk_ffi_fn_free_ffihost.argtypes = (
     ctypes.POINTER(_UniffiRustCallStatus),
 )
 _UniffiLib.uniffi_api_bones_sdk_ffi_fn_free_ffihost.restype = None
+_UniffiLib.uniffi_api_bones_sdk_ffi_fn_clone_ffilistcall.argtypes = (
+    ctypes.c_uint64,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_api_bones_sdk_ffi_fn_clone_ffilistcall.restype = ctypes.c_uint64
+_UniffiLib.uniffi_api_bones_sdk_ffi_fn_free_ffilistcall.argtypes = (
+    ctypes.c_uint64,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_api_bones_sdk_ffi_fn_free_ffilistcall.restype = None
 _UNIFFI_CALLBACK_INTERFACE_API_BONES_SDK_FFI_FFI_HOST_METHOD0 = ctypes.CFUNCTYPE(None,ctypes.c_uint64,ctypes.c_int8,ctypes.POINTER(_UniffiRustBuffer),
     ctypes.POINTER(_UniffiRustCallStatus),
 )
@@ -869,6 +891,35 @@ _UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffihost_span_end.argtypes = (
     ctypes.POINTER(_UniffiRustCallStatus),
 )
 _UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffihost_span_end.restype = None
+_UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_cancel.argtypes = (
+    ctypes.c_uint64,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_cancel.restype = None
+_UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_first_page.argtypes = (
+    ctypes.c_uint64,
+)
+_UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_first_page.restype = ctypes.c_uint64
+_UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_leave.argtypes = (
+    ctypes.c_uint64,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_leave.restype = None
+_UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_next.argtypes = (
+    ctypes.c_uint64,
+)
+_UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_next.restype = ctypes.c_uint64
+_UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_span.argtypes = (
+    ctypes.c_uint64,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_span.restype = _UniffiRustBuffer
+_UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_with_prefetch.argtypes = (
+    ctypes.c_uint64,
+    ctypes.c_uint8,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_with_prefetch.restype = None
 _UniffiLib.ffi_api_bones_sdk_ffi_uniffi_contract_version.argtypes = (
 )
 _UniffiLib.ffi_api_bones_sdk_ffi_uniffi_contract_version.restype = ctypes.c_uint32
@@ -902,6 +953,24 @@ _UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffihost_span_start.restype =
 _UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffihost_span_end.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffihost_span_end.restype = ctypes.c_uint16
+_UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_cancel.argtypes = (
+)
+_UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_cancel.restype = ctypes.c_uint16
+_UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_first_page.argtypes = (
+)
+_UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_first_page.restype = ctypes.c_uint16
+_UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_leave.argtypes = (
+)
+_UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_leave.restype = ctypes.c_uint16
+_UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_next.argtypes = (
+)
+_UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_next.restype = ctypes.c_uint16
+_UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_span.argtypes = (
+)
+_UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_span.restype = ctypes.c_uint16
+_UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_with_prefetch.argtypes = (
+)
+_UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_with_prefetch.restype = ctypes.c_uint16
 
 _uniffi_check_contract_api_version(_UniffiLib)
 # _uniffi_check_api_checksums(_UniffiLib)
@@ -1068,39 +1137,18 @@ class _UniffiFfiConverterOptionalUInt8(_UniffiConverterRustBuffer):
         else:
             raise InternalError("Unexpected flag byte for optional type")
 
-class _UniffiFfiConverterBoolean:
-    @classmethod
-    def check_lower(cls, value):
-        return not not value
-
-    @classmethod
-    def lower(cls, value):
-        return 1 if value else 0
-
-    @staticmethod
-    def lift(value):
-        return value != 0
-
-    @classmethod
-    def read(cls, buf):
-        return cls.lift(buf.read_u8())
-
-    @classmethod
-    def write(cls, value, buf):
-        buf.write_u8(value)
-
 @dataclass
 class FfiCallCtx:
     """
     What a host says about one call: the trace fields it continues and, for a
-    list, the reads it chooses.
+    list, the pages it reads ahead.
 
     The record belongs to the call, never to the client: two calls of one
     client carry their own trace fields. Every async export, list, batch and
     stream accepts one; `FfiCallCtx::default()` is a call that starts a new trace
-    and leaves the reads to the Layer 2 method.
+    and leaves the prefetch to the Layer 2 method.
 """
-    def __init__(self, *, traceparent:typing.Optional[str] = _DEFAULT, tracestate:typing.Optional[str] = _DEFAULT, prefetch:typing.Optional[int] = _DEFAULT, first_only:bool = False):
+    def __init__(self, *, traceparent:typing.Optional[str] = _DEFAULT, tracestate:typing.Optional[str] = _DEFAULT, prefetch:typing.Optional[int] = _DEFAULT):
         if traceparent is _DEFAULT:
             self.traceparent = None
         else:
@@ -1113,21 +1161,18 @@ class FfiCallCtx:
             self.prefetch = None
         else:
             self.prefetch = prefetch
-        self.first_only = first_only
         
         
 
     
     def __str__(self):
-        return "FfiCallCtx(traceparent={}, tracestate={}, prefetch={}, first_only={})".format(self.traceparent, self.tracestate, self.prefetch, self.first_only)
+        return "FfiCallCtx(traceparent={}, tracestate={}, prefetch={})".format(self.traceparent, self.tracestate, self.prefetch)
     def __eq__(self, other):
         if self.traceparent != other.traceparent:
             return False
         if self.tracestate != other.tracestate:
             return False
         if self.prefetch != other.prefetch:
-            return False
-        if self.first_only != other.first_only:
             return False
         return True
 
@@ -1138,7 +1183,6 @@ class _UniffiFfiConverterTypeFfiCallCtx(_UniffiConverterRustBuffer):
             traceparent=_UniffiFfiConverterOptionalString.read(buf),
             tracestate=_UniffiFfiConverterOptionalString.read(buf),
             prefetch=_UniffiFfiConverterOptionalUInt8.read(buf),
-            first_only=_UniffiFfiConverterBoolean.read(buf),
         )
 
     @staticmethod
@@ -1146,14 +1190,12 @@ class _UniffiFfiConverterTypeFfiCallCtx(_UniffiConverterRustBuffer):
         _UniffiFfiConverterOptionalString.check_lower(value.traceparent)
         _UniffiFfiConverterOptionalString.check_lower(value.tracestate)
         _UniffiFfiConverterOptionalUInt8.check_lower(value.prefetch)
-        _UniffiFfiConverterBoolean.check_lower(value.first_only)
 
     @staticmethod
     def write(value, buf):
         _UniffiFfiConverterOptionalString.write(value.traceparent, buf)
         _UniffiFfiConverterOptionalString.write(value.tracestate, buf)
         _UniffiFfiConverterOptionalUInt8.write(value.prefetch, buf)
-        _UniffiFfiConverterBoolean.write(value.first_only, buf)
 
 class _UniffiFfiConverterBytes(_UniffiConverterRustBuffer):
     @staticmethod
@@ -1269,11 +1311,12 @@ class _UniffiFfiConverterOptionalBytes(_UniffiConverterRustBuffer):
 
 class FfiHandleProtocol(typing.Protocol):
     """
-    A list, a stream or a batch, read with `next`, ended with `cancel`.
+    A stream or a batch, read with `next`, ended with `cancel`. A list is an
+    [`FfiListCall`](crate::FfiListCall).
 
-    `next` gives the encoded `bones.sdk.v1.Page`, item message or
-    `bones.sdk.v1.BatchChunk`, `None` once the source ran out, and fails with
-    the `bones.sdk.v1.CallError` bytes of an [`FfiError`].
+    `next` gives the encoded item message or `bones.sdk.v1.BatchChunk`, `None`
+    once the source ran out, and fails with the `bones.sdk.v1.CallError` bytes
+    of an [`FfiError`].
 """
     
     def cancel(self, ) -> None:
@@ -1300,11 +1343,12 @@ class FfiHandleProtocol(typing.Protocol):
 
 class FfiHandle(FfiHandleProtocol):
     """
-    A list, a stream or a batch, read with `next`, ended with `cancel`.
+    A stream or a batch, read with `next`, ended with `cancel`. A list is an
+    [`FfiListCall`](crate::FfiListCall).
 
-    `next` gives the encoded `bones.sdk.v1.Page`, item message or
-    `bones.sdk.v1.BatchChunk`, `None` once the source ran out, and fails with
-    the `bones.sdk.v1.CallError` bytes of an [`FfiError`].
+    `next` gives the encoded item message or `bones.sdk.v1.BatchChunk`, `None`
+    once the source ran out, and fails with the `bones.sdk.v1.CallError` bytes
+    of an [`FfiError`].
 """
     
     _handle: ctypes.c_uint64
@@ -1411,6 +1455,27 @@ class _UniffiFfiConverterTypeFfiHandle:
     @classmethod
     def write(cls, value: FfiHandle, buf: _UniffiRustBuffer):
         buf.write_u64(cls.lower(value))
+
+class _UniffiFfiConverterBoolean:
+    @classmethod
+    def check_lower(cls, value):
+        return not not value
+
+    @classmethod
+    def lower(cls, value):
+        return 1 if value else 0
+
+    @staticmethod
+    def lift(value):
+        return value != 0
+
+    @classmethod
+    def read(cls, buf):
+        return cls.lift(buf.read_u8())
+
+    @classmethod
+    def write(cls, value, buf):
+        buf.write_u8(value)
 
 
 class FfiHost():
@@ -1740,6 +1805,241 @@ class _UniffiFfiConverterTypeFfiHost:
     @classmethod
     def write(cls, value: FfiHost, buf: _UniffiRustBuffer):
         buf.write_u64(cls.lower(value))
+
+
+class FfiListCallProtocol(typing.Protocol):
+    """
+    A list the host reads page by page.
+
+    Every read is a thin call into one Rust walk, and every rule stays in Rust:
+    `HANDLE_BUSY`, `CANCELED`, `READ_STARTED`, the late binding of the
+    prefetch and the end of the walk. A page crosses as the encoded
+    `bones.sdk.v1.Page`; a failure as the `bones.sdk.v1.CallError` bytes of an
+    [`FfiError`].
+"""
+    
+    def cancel(self, ) -> None:
+        """
+        Ends the walk, abandoning a pending read; idempotent. A `next` asked
+        before that read has ended is refused `HANDLE_BUSY`; a `first_page` is
+        refused `canceled`.
+"""
+        raise NotImplementedError
+    async def first_page(self, ) -> bytes:
+        """
+        The first page alone, read with prefetch 0 whatever was asked; the walk
+        then ends and every later `next` is `None` with no request.
+
+        # Errors
+        `canceled` after `cancel` (checked first, whether or not a read began),
+        else `READ_STARTED` once any read has begun, or the walk's own failure.
+"""
+        raise NotImplementedError
+    def leave(self, ) -> None:
+        """
+        For a generated adapter whose consumer leaves the list: `cancel` while
+        the walk is open, nothing once it has ended. Not called after
+        `HANDLE_BUSY`: the pending read owns the walk.
+"""
+        raise NotImplementedError
+    async def next(self, ) -> typing.Optional[bytes]:
+        """
+        The next page; `None` once the walk ended or was canceled.
+
+        # Errors
+        `HANDLE_BUSY` while another read is pending, `canceled` when this one
+        was abandoned by `cancel`, or the walk's own failure.
+"""
+        raise NotImplementedError
+    def span(self, ) -> typing.Optional[str]:
+        """
+        The `traceparent` of the span covering the walk; none when it is not
+        recording.
+"""
+        raise NotImplementedError
+    def with_prefetch(self, pages: int) -> None:
+        """
+        The pages read ahead of the host: 0 reads only the pages asked for, any
+        larger value one ahead. Taken at the first page request; later it
+        changes nothing.
+"""
+        raise NotImplementedError
+
+class FfiListCall(FfiListCallProtocol):
+    """
+    A list the host reads page by page.
+
+    Every read is a thin call into one Rust walk, and every rule stays in Rust:
+    `HANDLE_BUSY`, `CANCELED`, `READ_STARTED`, the late binding of the
+    prefetch and the end of the walk. A page crosses as the encoded
+    `bones.sdk.v1.Page`; a failure as the `bones.sdk.v1.CallError` bytes of an
+    [`FfiError`].
+"""
+    
+    _handle: ctypes.c_uint64
+    
+    def __init__(self, *args, **kwargs):
+        raise ValueError("This class has no default constructor")
+
+    def __del__(self):
+        # In case of partial initialization of instances.
+        handle = getattr(self, "_handle", None)
+        if handle is not None:
+            _uniffi_rust_call(_UniffiLib.uniffi_api_bones_sdk_ffi_fn_free_ffilistcall, handle)
+
+    def _uniffi_clone_handle(self):
+        return _uniffi_rust_call(_UniffiLib.uniffi_api_bones_sdk_ffi_fn_clone_ffilistcall, self._handle)
+
+    # Used by alternative constructors or any methods which return this type.
+    @classmethod
+    def _uniffi_make_instance(cls, handle):
+        # Lightly yucky way to bypass the usual __init__ logic
+        # and just create a new instance with the required handle.
+        inst = cls.__new__(cls)
+        inst._handle = handle
+        return inst
+    def cancel(self, ) -> None:
+        """
+        Ends the walk, abandoning a pending read; idempotent. A `next` asked
+        before that read has ended is refused `HANDLE_BUSY`; a `first_page` is
+        refused `canceled`.
+"""
+        _uniffi_lowered_args = (
+            self._uniffi_clone_handle(),
+        )
+        _uniffi_lift_return = lambda val: None
+        _uniffi_error_converter = None
+        _uniffi_ffi_result = _uniffi_rust_call_with_error(
+            _uniffi_error_converter,
+            _UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_cancel,
+            *_uniffi_lowered_args,
+        )
+        return _uniffi_lift_return(_uniffi_ffi_result)
+    async def first_page(self, ) -> bytes:
+        """
+        The first page alone, read with prefetch 0 whatever was asked; the walk
+        then ends and every later `next` is `None` with no request.
+
+        # Errors
+        `canceled` after `cancel` (checked first, whether or not a read began),
+        else `READ_STARTED` once any read has begun, or the walk's own failure.
+"""
+        _uniffi_lowered_args = (
+            self._uniffi_clone_handle(),
+        )
+        _uniffi_lift_return = _UniffiFfiConverterBytes.lift
+        _uniffi_error_converter = _UniffiFfiConverterTypeFfiError
+        return await _uniffi_rust_call_async(
+            _UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_first_page(*_uniffi_lowered_args),
+            _UniffiLib.ffi_api_bones_sdk_ffi_rust_future_poll_rust_buffer,
+            _UniffiLib.ffi_api_bones_sdk_ffi_rust_future_complete_rust_buffer,
+            _UniffiLib.ffi_api_bones_sdk_ffi_rust_future_free_rust_buffer,
+            _uniffi_lift_return,
+            _uniffi_error_converter,
+        )
+    def leave(self, ) -> None:
+        """
+        For a generated adapter whose consumer leaves the list: `cancel` while
+        the walk is open, nothing once it has ended. Not called after
+        `HANDLE_BUSY`: the pending read owns the walk.
+"""
+        _uniffi_lowered_args = (
+            self._uniffi_clone_handle(),
+        )
+        _uniffi_lift_return = lambda val: None
+        _uniffi_error_converter = None
+        _uniffi_ffi_result = _uniffi_rust_call_with_error(
+            _uniffi_error_converter,
+            _UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_leave,
+            *_uniffi_lowered_args,
+        )
+        return _uniffi_lift_return(_uniffi_ffi_result)
+    async def next(self, ) -> typing.Optional[bytes]:
+        """
+        The next page; `None` once the walk ended or was canceled.
+
+        # Errors
+        `HANDLE_BUSY` while another read is pending, `canceled` when this one
+        was abandoned by `cancel`, or the walk's own failure.
+"""
+        _uniffi_lowered_args = (
+            self._uniffi_clone_handle(),
+        )
+        _uniffi_lift_return = _UniffiFfiConverterOptionalBytes.lift
+        _uniffi_error_converter = _UniffiFfiConverterTypeFfiError
+        return await _uniffi_rust_call_async(
+            _UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_next(*_uniffi_lowered_args),
+            _UniffiLib.ffi_api_bones_sdk_ffi_rust_future_poll_rust_buffer,
+            _UniffiLib.ffi_api_bones_sdk_ffi_rust_future_complete_rust_buffer,
+            _UniffiLib.ffi_api_bones_sdk_ffi_rust_future_free_rust_buffer,
+            _uniffi_lift_return,
+            _uniffi_error_converter,
+        )
+    def span(self, ) -> typing.Optional[str]:
+        """
+        The `traceparent` of the span covering the walk; none when it is not
+        recording.
+"""
+        _uniffi_lowered_args = (
+            self._uniffi_clone_handle(),
+        )
+        _uniffi_lift_return = _UniffiFfiConverterOptionalString.lift
+        _uniffi_error_converter = None
+        _uniffi_ffi_result = _uniffi_rust_call_with_error(
+            _uniffi_error_converter,
+            _UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_span,
+            *_uniffi_lowered_args,
+        )
+        return _uniffi_lift_return(_uniffi_ffi_result)
+    def with_prefetch(self, pages: int) -> None:
+        """
+        The pages read ahead of the host: 0 reads only the pages asked for, any
+        larger value one ahead. Taken at the first page request; later it
+        changes nothing.
+"""
+        
+        _UniffiFfiConverterUInt8.check_lower(pages)
+        _uniffi_lowered_args = (
+            self._uniffi_clone_handle(),
+            _UniffiFfiConverterUInt8.lower(pages),
+        )
+        _uniffi_lift_return = lambda val: None
+        _uniffi_error_converter = None
+        _uniffi_ffi_result = _uniffi_rust_call_with_error(
+            _uniffi_error_converter,
+            _UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_with_prefetch,
+            *_uniffi_lowered_args,
+        )
+        return _uniffi_lift_return(_uniffi_ffi_result)
+
+
+
+
+
+class _UniffiFfiConverterTypeFfiListCall:
+    @staticmethod
+    def lift(value: int) -> FfiListCall:
+        return FfiListCall._uniffi_make_instance(value)
+
+    @staticmethod
+    def check_lower(value: FfiListCall):
+        if not isinstance(value, FfiListCall):
+            raise TypeError("Expected FfiListCall instance, {} found".format(type(value).__name__))
+
+    @staticmethod
+    def lower(value: FfiListCall) -> ctypes.c_uint64:
+        return value._uniffi_clone_handle()
+
+    @classmethod
+    def read(cls, buf: _UniffiRustBuffer) -> FfiListCall:
+        ptr = buf.read_u64()
+        if ptr == 0:
+            raise InternalError("Raw handle value was null")
+        return cls.lift(ptr)
+
+    @classmethod
+    def write(cls, value: FfiListCall, buf: _UniffiRustBuffer):
+        buf.write_u64(cls.lower(value))
 def api_bones_sdk_build_info() -> bytes:
     """
     The `bones.sdk.v1.BuildInfo` bytes of this core, stamped with the boundary
@@ -1794,4 +2094,6 @@ __all__ = [
     "FfiHandleProtocol",
     "FfiHostImpl",
     "FfiHost",
+    "FfiListCall",
+    "FfiListCallProtocol",
 ]

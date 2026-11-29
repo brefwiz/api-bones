@@ -103,6 +103,7 @@ pub(crate) fn generate(
         (format!("{SOURCE_DIR}/types.ts"), types_ts()),
         (format!("{SOURCE_DIR}/errors.ts"), errors_ts(model)),
         (format!("{SOURCE_DIR}/init.ts"), init_ts(package, &glue)),
+        (format!("{SOURCE_DIR}/pages.ts"), pages_ts()),
         (format!("{SOURCE_DIR}/client.ts"), rendered.client.clone()),
         (format!("{SOURCE_DIR}/index.ts"), index_ts(model, &rendered)),
         (SURFACE_FILE.to_owned(), surface_dts(&rendered)),
@@ -116,7 +117,7 @@ pub(crate) const RUNTIME_PACKAGE: &str = "@brefwiz/api-bones-sdk-runtime";
 
 /// The lowest runtime release the emitted code runs against. Raised when the
 /// emitted code uses a runtime export a lower release lacks.
-pub(crate) const RUNTIME_FLOOR: &str = "0.3.0";
+pub(crate) const RUNTIME_FLOOR: &str = "0.5.0";
 
 /// The runtime dependency of the package written to `out`: a `file:` link to
 /// the runtime package next to the SPEC when `spec_dir` holds it, the floor
@@ -798,7 +799,7 @@ fn method_ts(
                 HandleKind::List => (
                     format!("ListCall<{item_ty}>"),
                     format!(
-                        "  {name}({params}): ListCall<{item_ty}> {{\n    {ctx}const request = {request};\n    return listCallOf<{item_ty}, Uint8Array>({{\n      openPages: (prefetch, firstOnly) => {call}({tail}, prefetch ?? opts?.prefetch, firstOnly ?? false),\n      decodePage: (delivered) => decodePage(delivered, {item_ty}Schema),\n      mapError,\n      sink,\n    }});\n  }}\n"
+                        "  {name}({params}): ListCall<{item_ty}> {{\n    {ctx}const request = {request};\n    return listCall<{item_ty}>({{\n      walk: {call}({tail}),\n      prefetch: opts?.prefetch,\n      decodePage: (delivered) => decodePage(delivered, {item_ty}Schema),\n      mapError,\n      sink,\n    }});\n  }}\n"
                     ),
                 ),
                 HandleKind::Stream => (
@@ -902,7 +903,7 @@ const TAKEN: [&str; 24] = [
     "hostOf",
     "iterableOf",
     "JsSpanSink",
-    "listCallOf",
+    "listCall",
     "mapCallError",
     "pageOrigin",
     "RUNTIME_BOUNDARY",
@@ -1086,7 +1087,7 @@ fn client_ts(
     );
     let mut client = String::from(HEADER);
     client.push_str(
-        "import { create, fromBinary, toBinary } from \"@bufbuild/protobuf\";\nimport {\n  callCtx,\n  decodeBatchChunk,\n  decodePage,\n  hostOf,\n  iterableOf,\n  JsSpanSink,\n  listCallOf,\n  mapCallError,\n  pageOrigin,\n  RUNTIME_BOUNDARY,\n  type BatchItem,\n  type ListCall,\n  type SdkSession,\n} from \"@brefwiz/api-bones-sdk-runtime\";\n",
+        "import { create, fromBinary, toBinary } from \"@bufbuild/protobuf\";\nimport {\n  callCtx,\n  decodeBatchChunk,\n  decodePage,\n  hostOf,\n  iterableOf,\n  JsSpanSink,\n  mapCallError,\n  pageOrigin,\n  RUNTIME_BOUNDARY,\n  type BatchItem,\n  type ListCall,\n  type SdkSession,\n} from \"@brefwiz/api-bones-sdk-runtime\";\n",
     );
     let init_names = if functions.is_empty() {
         "init, WRAPPER_BOUNDARY"
@@ -1095,7 +1096,7 @@ fn client_ts(
     };
     let _ = writeln!(
         client,
-        "import type * as glue from \"./{glue}.js\";\nimport {{ {init_names} }} from \"./init.js\";\nimport type {{ CallOptions, ListOptions }} from \"./types.js\";"
+        "import type * as glue from \"./{glue}.js\";\nimport {{ {init_names} }} from \"./init.js\";\nimport {{ listCall }} from \"./pages.js\";\nimport type {{ CallOptions, ListOptions }} from \"./types.js\";"
     );
     client.push_str(&imports.lines("./", false));
     client.push_str(
@@ -1206,6 +1207,137 @@ fn errors_ts(model: &Model) -> String {
         );
     }
     out
+}
+
+/// The adapters from the wasm list class to `ListCall`. One list is one walk
+/// of the Rust core: every member forwards to it, and the core decides what a
+/// read gives or refuses. The adapters call `leave()` when their consumer
+/// leaves a walk early or a page does not decode; they do not call it after
+/// `HANDLE_BUSY`, whose pending read owns the walk.
+const PAGES_TS: &str = r#"import type { JsSpanSink, ListCall, Page } from "@brefwiz/api-bones-sdk-runtime";
+
+/** The wasm class of one list: one walk of the Rust core, each page delivered as its protobuf bytes. */
+export interface ListWalk {
+  next(): Promise<Uint8Array | undefined>;
+  firstPage(): Promise<Uint8Array>;
+  setPrefetch(pages: number): void;
+  cancel(): void;
+  leave(): void;
+  span(): string | undefined;
+}
+
+/** What a client method supplies to build a `ListCall`. */
+export interface ListSource<T> {
+  readonly walk: ListWalk;
+  /** The `prefetch` the caller named in the list options. */
+  readonly prefetch: number | undefined;
+  decodePage(delivered: Uint8Array): Page<T>;
+  mapError(rejection: unknown): unknown;
+  /** Resolves the walk's span to the live span. */
+  readonly sink: JsSpanSink;
+}
+
+function pagesOf<T>(source: ListSource<T>): AsyncIterableIterator<Page<T>> {
+  const { walk } = source;
+  let over = false;
+  const leave = (): void => {
+    if (over) return;
+    over = true;
+    walk.leave();
+  };
+  const ended: IteratorResult<Page<T>, undefined> = { done: true, value: undefined };
+  return {
+    async next(): Promise<IteratorResult<Page<T>, undefined>> {
+      if (over) return ended;
+      let delivered: Uint8Array | undefined;
+      try {
+        delivered = await walk.next();
+      } catch (rejection) {
+        const error = source.mapError(rejection);
+        // A busy refusal is about the overlapping call; the pending read still owns the walk.
+        if ((error as { code?: unknown } | null)?.code !== "HANDLE_BUSY") over = true;
+        throw error;
+      }
+      if (delivered === undefined) {
+        over = true;
+        return ended;
+      }
+      try {
+        return { done: false, value: source.decodePage(delivered) };
+      } catch (failure) {
+        leave();
+        throw failure;
+      }
+    },
+    async return(): Promise<IteratorResult<Page<T>, undefined>> {
+      leave();
+      return ended;
+    },
+    [Symbol.asyncIterator]() {
+      return this;
+    },
+  };
+}
+
+function itemsOf<T>(pages: AsyncIterableIterator<Page<T>>): AsyncIterableIterator<T> {
+  let buffered: readonly T[] = [];
+  let at = 0;
+  return {
+    async next(): Promise<IteratorResult<T, undefined>> {
+      while (at >= buffered.length) {
+        const step = await pages.next();
+        if (step.done) return { done: true, value: undefined };
+        buffered = step.value.items;
+        at = 0;
+      }
+      return { done: false, value: buffered[at++] };
+    },
+    async return(): Promise<IteratorResult<T, undefined>> {
+      buffered = [];
+      at = 0;
+      await pages.return?.();
+      return { done: true, value: undefined };
+    },
+    [Symbol.asyncIterator]() {
+      return this;
+    },
+  };
+}
+
+/** The `ListCall` over one walk of the Rust core. */
+export function listCall<T>(source: ListSource<T>): ListCall<T> {
+  const { walk } = source;
+  if (source.prefetch !== undefined) walk.setPrefetch(source.prefetch);
+  const call: ListCall<T> = {
+    get span(): ListCall<T>["span"] {
+      const traceparent = walk.span();
+      return traceparent === undefined ? undefined : source.sink.lookup(traceparent);
+    },
+    pages: () => pagesOf(source),
+    items: () => itemsOf(pagesOf(source)),
+    async firstPage(): Promise<Page<T>> {
+      let delivered: Uint8Array;
+      try {
+        delivered = await walk.firstPage();
+      } catch (rejection) {
+        throw source.mapError(rejection);
+      }
+      return source.decodePage(delivered);
+    },
+    withPrefetch(pages) {
+      walk.setPrefetch(pages);
+      return call;
+    },
+    cancel(): void {
+      walk.cancel();
+    },
+  };
+  return call;
+}
+"#;
+
+fn pages_ts() -> String {
+    format!("{HEADER}{PAGES_TS}")
 }
 
 /// The module that loads the wasm once and states its digest. `@GLUE@`,
@@ -1781,13 +1913,28 @@ impl Widgets {
             client.contains("create(ListNumbersArgsSchema, { limit, pageSize: opts?.pageSize })")
         );
         assert!(client.contains(
-            "openPages: (prefetch, firstOnly) => this.#wasm.svc__Widgets__list_numbers(request, ctx.traceparent, ctx.tracestate, ctx.signal, prefetch ?? opts?.prefetch, firstOnly ?? false),"
+            "walk: this.#wasm.svc__Widgets__list_numbers(request, ctx.traceparent, ctx.tracestate, ctx.signal),\n      prefetch: opts?.prefetch,\n      decodePage: "
         ));
         assert!(
             client.contains("decodePage: (delivered) => decodePage(delivered, t_v1_NumberSchema),")
         );
+        assert!(client.contains("import { listCall } from \"./pages.js\";"));
         assert!(!client.contains("GetNumbersOptions"));
         assert!(!client.contains("ListNumbersOptions"));
+    }
+
+    #[test]
+    fn the_list_adapter_cancels_only_when_asked_and_leaves_through_the_core() {
+        let files = generated(WIDGETS, PROTO).expect("generated");
+        let pages = &files["src/generated/pages.ts"];
+        assert!(
+            pages.contains("if (source.prefetch !== undefined) walk.setPrefetch(source.prefetch);")
+        );
+        assert!(!pages.contains("signal?.aborted"));
+        assert_eq!(pages.matches("walk.leave()").count(), 1);
+        assert_eq!(pages.matches("walk.cancel()").count(), 1);
+        assert!(pages.contains("cancel(): void {\n      walk.cancel();\n    },"));
+        assert!(!pages.contains("addEventListener"));
     }
 
     #[test]

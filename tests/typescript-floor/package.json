@@ -3,12 +3,12 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Compiles and bundles the generated test-service wrapper against the published runtime at the generator's floor version.",
+  "description": "Compiles and bundles the generated test-service wrapper against the runtime at the generator's floor version.",
   "scripts": {
     "test": "tsc -p tsconfig.json --noEmit && node check-bundle.mjs"
   },
   "devDependencies": {
-    "@brefwiz/api-bones-sdk-runtime": "0.3.0",
+    "@brefwiz/api-bones-sdk-runtime": "0.5.0",
     "@bufbuild/protobuf": "^2.2.0",
     "@opentelemetry/api": "^1.9.0",
     "@types/node": "^22.20.1",

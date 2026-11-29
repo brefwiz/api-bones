@@ -903,8 +903,8 @@ public func apiBonesNumbersclientEchoFields(args: Data)throws  -> Data  {
     )
 })
 }
-public func apiBonesNumbersclientList(client: NumbersClientFfi, args: Data, ctx: FfiCallCtx)throws  -> FfiHandle  {
-    return try  FfiConverterTypeFfiHandle_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+public func apiBonesNumbersclientList(client: NumbersClientFfi, args: Data, ctx: FfiCallCtx)throws  -> FfiListCall  {
+    return try  FfiConverterTypeFfiListCall_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
     uniffi_api_bones_test_service_l2_fn_func_api_bones_numbersclient_list(
         FfiConverterTypeNumbersClientFfi_lower(client),
         FfiConverterData.lower(args),
@@ -941,8 +941,8 @@ public func apiBonesWidgetsclientGetWidget(client: WidgetsClientFfi, args: Data,
             errorHandler: FfiConverterTypeFfiError_lift
         )
 }
-public func apiBonesWidgetsclientListWidgetParts(client: WidgetsClientFfi, args: Data, ctx: FfiCallCtx)throws  -> FfiHandle  {
-    return try  FfiConverterTypeFfiHandle_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+public func apiBonesWidgetsclientListWidgetParts(client: WidgetsClientFfi, args: Data, ctx: FfiCallCtx)throws  -> FfiListCall  {
+    return try  FfiConverterTypeFfiListCall_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
     uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetsclient_list_widget_parts(
         FfiConverterTypeWidgetsClientFfi_lower(client),
         FfiConverterData.lower(args),
@@ -975,7 +975,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_echo_fields() != 13258) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_list() != 28726) {
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_list() != 29881) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_max_page_size() != 34452) {
@@ -987,7 +987,7 @@ private let initializationResult: InitializationResult = {
     if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_get_widget() != 23712) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_list_widget_parts() != 26136) {
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_list_widget_parts() != 12570) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_api_bones_test_service_l2_checksum_constructor_eventsclientffi_new() != 28901) {

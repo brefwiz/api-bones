@@ -153,7 +153,7 @@ export {
 
 export { RevisionCache } from "./revision-cache.js";
 export { PageError, PagingPolicyError, isCursorRejected, listCall, mapListCall, pages, items, pagedClient,
-  type Page, type PageOptions, type Total, type PageErrorKind, type ListCall,
+  type Page, type PageOptions, type Total, type PageErrorKind, type PagedList,
   type ListConfig, type PageFetch, type PagedClient } from "./page.js";
 export { type GeneratedPagingPolicy, type GeneratedBatchPolicy } from "./policy.js";
 export * from "./fields.js";

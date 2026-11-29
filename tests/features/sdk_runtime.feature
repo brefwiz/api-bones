@@ -1,16 +1,16 @@
 # SPDX-License-Identifier: MIT
 @library @sdk-runtime @ts-sdk-only
-Feature: The TypeScript SDK runtime revives errors, formats them and walks lists
+Feature: The TypeScript SDK runtime revives errors and formats them
 
   Every generated TypeScript SDK wrapper imports one runtime package. The Rust
-  core reports a failed call as `bones.sdk.v1.CallError` protobuf bytes and a
-  list as a handle that yields one `bones.sdk.v1.Page` at a time; the runtime
-  revives the error into `BonesError` or `PageError`, formats it from a
-  registered catalog, opens the core's spans live in OpenTelemetry from
-  `SpanStart` and `SpanEnd` bytes and walks a list handle as async iterables.
-  The runtime makes no network call and decides nothing. The list walk is
-  proven in the runtime's unit tests and through the generated wrapper over
-  the real core, never through a hand-written handle.
+  core reports a failed call as `bones.sdk.v1.CallError` protobuf bytes; the
+  runtime revives it into `BonesError` or `PageError`, formats it from a
+  registered catalog and opens the core's spans live in OpenTelemetry from
+  `SpanStart` and `SpanEnd` bytes. The runtime does not walk lists: the
+  generated wrapper builds each list over the Rust core's handle. The runtime
+  makes no network call and decides nothing. The list walk is proven in the
+  runtime's unit tests and through the generated wrapper over the real core,
+  never through a hand-written handle.
 
   Rust callers use `api-bones-sdk` directly; the runtime is the TypeScript face
   alone, so the surface is TypeScript only.

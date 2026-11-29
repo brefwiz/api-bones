@@ -30,6 +30,7 @@ fn main() {
         .descriptor_set(&descriptor_set)
         .generate_json(false)
         .emit_register_fn(false)
+        .emit_rerun_directives(false)
         .include_file("_connectrpc.rs")
         .compile()
         .expect("generate the boundary messages");

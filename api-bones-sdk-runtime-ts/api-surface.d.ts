@@ -2214,17 +2214,31 @@ export type OffsetPageResponse = Message<"bones.v1.OffsetPageResponse"> & {
 export declare const OffsetPageResponseSchema: GenMessage<OffsetPageResponse>;
 // ===== ./index.d.ts =====
 export { BonesError, PageError, isCursorRejected, type BonesErrorInit, type ErrorArg, type PageDetail, type PageErrorKind } from "./errors.js";
-export { iterableOf, iterateHandle, listCallOf, type ErrorMapper, type Handle, type ListCall, type ListCallSource, type Page, type PageOptions, type Total } from "./list-call.js";
+export type { ListCall, Page, PagedList, PageOptions, Total } from "./list-call.js";
+export { iterableOf, type ErrorMapper, type Handle } from "./iterable.js";
 export { FormatErrorOptionError, formatError, registerErrorCatalog, type ErrorCatalog, type FormatErrorOptions, type FormattableError, type FormattedError } from "./format-error.js";
 export { JsSpanSink, callCtx, type CallCtx } from "./spans.js";
 export { mapCallError } from "./call-error.js";
 export * from "./codec.js";
 export * from "./session.js";
 export { lazyOnce, wasmInput } from "./loader.js";
+// ===== ./iterable.d.ts =====
+/** A Rust-side cursor over a sequence of messages, each delivered as its protobuf bytes. */
+export interface Handle<Raw = Uint8Array> {
+    /** The next message, or `undefined` when the sequence has ended. */
+    next(): Promise<Raw | undefined>;
+    /** Releases the Rust side, dropping anything it read ahead. */
+    cancel(): void;
+    /** The `traceparent` of the handle's open iteration span, or `undefined` when it is not recording. */
+    span(): string | undefined;
+}
+/** What turns a handle's rejection into the error the caller sees. */
+export type ErrorMapper = (rejection: unknown) => unknown;
+/** A sequence that opens a fresh handle for every walk, such as a server stream. */
+export declare function iterableOf<T, Raw = Uint8Array>(open: () => Handle<Raw>, decode: (raw: Raw) => T, mapError?: ErrorMapper): AsyncIterable<T>;
 // ===== ./list-call.d.ts =====
 import type { Span } from "@opentelemetry/api";
-import type { JsSpanSink } from "./spans.js";
-/** Options a caller passes to a list method; the Rust core acts on them. */
+/** Options a caller passes to a list method. */
 export interface PageOptions {
     pageSize?: number;
     prefetch?: 0 | 1;
@@ -2243,55 +2257,35 @@ export interface Page<T> {
     /** True exactly when the response carried a non-empty next cursor. */
     readonly hasNext: boolean;
 }
-/** A list a caller can walk page by page, item by item, or read the first page of. */
-export interface ListCall<T> {
+/**
+ * A list a caller can read page by page, item by item, or read the first page
+ * of, with no way to abandon it from outside a walk.
+ */
+export interface PagedList<T> {
     pages(): AsyncIterable<Page<T>>;
     items(): AsyncIterable<T>;
+    /** Reads the first page alone and ends its walk. */
     firstPage(): Promise<Page<T>>;
     /**
-     * The same list reading `pages` ahead of the consumer: 0 reads only the
-     * pages asked for, 1 reads one ahead; the Rust core reads one ahead for any
-     * larger value. It wins over the `prefetch` the list was called with.
+     * The list reading `pages` ahead of the consumer: 0 reads only the pages
+     * asked for, 1 reads one ahead. It wins over the `prefetch` the list was
+     * called with. Use the returned value: it may be this list or another one.
      */
-    withPrefetch(pages: 0 | 1): ListCall<T>;
+    withPrefetch(pages: 0 | 1): PagedList<T>;
     /** Active iteration span, usable by the UI for first-row measurements. */
     readonly span?: Span;
 }
-/** A Rust-side cursor over a sequence of messages, each delivered as its protobuf bytes. */
-export interface Handle<Raw = Uint8Array> {
-    /** The next message, or `undefined` when the sequence has ended. */
-    next(): Promise<Raw | undefined>;
-    /** Releases the Rust side, dropping anything it read ahead. */
-    cancel(): void;
-    /** The `traceparent` of the handle's open iteration span, or `undefined` when it is not recording. */
-    span(): string | undefined;
-}
-/** What turns a handle's rejection into the error the caller sees. */
-export type ErrorMapper = (rejection: unknown) => unknown;
+
 /**
- * Walks a handle as an async iterator. The handle is cancelled exactly once:
- * when the sequence ends, when `next()` fails, or when the consumer calls
- * `return()` (a `break`, an unmount or an abort), whichever comes first.
+ * The list a generated wrapper returns: one walk of the Rust core. Its
+ * operations read, refuse and end the same walk, and every refusal
+ * (`HANDLE_BUSY`, `CANCELED`, `READ_STARTED`) is the core's.
  */
-export declare function iterateHandle<T, Raw = Uint8Array>(handle: Handle<Raw>, decode: (raw: Raw) => T, mapError?: ErrorMapper): AsyncIterableIterator<T>;
-/** A sequence that opens a fresh handle for every walk, such as a server stream. */
-export declare function iterableOf<T, Raw = Uint8Array>(open: () => Handle<Raw>, decode: (raw: Raw) => T, mapError?: ErrorMapper): AsyncIterable<T>;
-/** What a generated wrapper supplies to build a {@link ListCall}. */
-export interface ListCallSource<T, Raw = Uint8Array> {
-    /**
-     * Opens a handle over the list's pages. Called once per walk. A `prefetch`
-     * names the pages the Rust core fetches ahead and wins over the caller's
-     * option; `undefined` leaves the caller's option. `firstOnly` asks the core
-     * for its first-page read: the host forwards it and keeps no prefetch rule.
-     */
-    openPages(prefetch?: 0 | 1, firstOnly?: boolean): Handle<Raw>;
-    decodePage(raw: Raw): Page<T>;
-    mapError?: ErrorMapper;
-    /** Resolves a handle's iteration span to the live span. */
-    sink: JsSpanSink;
+export interface ListCall<T> extends PagedList<T> {
+    withPrefetch(pages: 0 | 1): ListCall<T>;
+    /** Abandons the list; idempotent. */
+    cancel(): void;
 }
-/** A {@link ListCall} over Rust page handles. */
-export declare function listCallOf<T, Raw = Uint8Array>(source: ListCallSource<T, Raw>): ListCall<T>;
 // ===== ./loader.d.ts =====
 /**
  * Starts something once, on first use. Concurrent callers share the one start.

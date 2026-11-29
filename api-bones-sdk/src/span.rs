@@ -441,7 +441,6 @@ impl ActiveSpan {
             traceparent: Some(self.traceparent()),
             tracestate: self.tracestate.clone(),
             prefetch: None,
-            first_only: false,
         }
     }
 
@@ -603,7 +602,6 @@ mod tests {
             traceparent: traceparent.map(str::to_owned),
             tracestate: tracestate.map(str::to_owned),
             prefetch: None,
-            first_only: false,
         }
     }
 

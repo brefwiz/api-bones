@@ -516,6 +516,15 @@ sdk_surfaces:
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-test-service-sdk"]
+  # An abort signal as a per-call option exists on the TypeScript wrapper alone
+  # (a Rust caller cancels or drops the list), so this surface is TS alone. No
+  # `l2_methods:`: the sdk-call surface owns the wrapper's methods.
+  sdk-list-abort:
+    contract: tests/sdk-call/features/sdk_list_abort.feature
+    targets:
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-test-service-sdk"]
 internal_behavior_owners:
   # The TypeScript test service is the loopback server a browser page under
   # test calls: it answers a preflight for loopback origins only, and its
@@ -728,6 +737,14 @@ It publishes on two ecosystems, and they release on separate lineages:
   `l2-methods.json`, `api-surface.d.ts` and `LICENSE` are tracked. Its version is
   the fixed placeholder `0.0.0`; the package lane stamps the tag version into
   `package.json` at pack time.
+- The generator's runtime floor is the lowest runtime release the wrapper runs
+  against, and `tests/typescript-floor` compiles and bundles the generated
+  wrapper against exactly that version. While the registry serves it, the lane
+  installs it from there. Otherwise the floor must equal the version
+  `brefwiz ci release-gates package-lane plan` gives the runtime lane, and the
+  lane installs the in-tree runtime that `package-lane pack` packs at that
+  version. A failed registry or planner read fails the lane. The runtime is not
+  in the lane's tracked lockfile.
 
 ## Coverage
 

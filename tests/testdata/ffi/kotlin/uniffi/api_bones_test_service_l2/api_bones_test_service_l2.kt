@@ -43,13 +43,16 @@ import uniffi.api_bones_sdk_ffi.FfiConverterTypeFfiCallCtx
 import uniffi.api_bones_sdk_ffi.FfiConverterTypeFfiError
 import uniffi.api_bones_sdk_ffi.FfiConverterTypeFfiHandle
 import uniffi.api_bones_sdk_ffi.FfiConverterTypeFfiHost
+import uniffi.api_bones_sdk_ffi.FfiConverterTypeFfiListCall
 import uniffi.api_bones_sdk_ffi.FfiException
 import uniffi.api_bones_sdk_ffi.FfiHandle
 import uniffi.api_bones_sdk_ffi.FfiHost
+import uniffi.api_bones_sdk_ffi.FfiListCall
 import uniffi.api_bones_sdk_ffi.RustBuffer as RustBufferFfiCallCtx
 import uniffi.api_bones_sdk_ffi.RustBuffer as RustBufferFfiError
 import uniffi.api_bones_sdk_ffi.RustBuffer as RustBufferFfiHandle
 import uniffi.api_bones_sdk_ffi.RustBuffer as RustBufferFfiHost
+import uniffi.api_bones_sdk_ffi.RustBuffer as RustBufferFfiListCall
 
 // This is a helper for safely working with byte buffers returned from the Rust code.
 // A rust-owned buffer is represented by its capacity, its current length, and a
@@ -858,7 +861,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_echo_fields() != 13258) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_list() != 28726) {
+    if (lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_list() != 29881) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_max_page_size() != 34452) {
@@ -870,7 +873,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_get_widget() != 23712) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_list_widget_parts() != 26136) {
+    if (lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_list_widget_parts() != 12570) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_api_bones_test_service_l2_checksum_constructor_eventsclientffi_new() != 28901) {
@@ -1892,6 +1895,8 @@ public object FfiConverterTypeWidgetsClientFfi: FfiConverter<WidgetsClientFfi, L
 
 
 
+
+
 object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiException> {
     override fun lift(error_buf: RustBuffer.ByValue): FfiException =
         uniffi.api_bones_sdk_ffi.FfiException.ErrorHandler.lift(
@@ -1947,8 +1952,8 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
     }
     
 
-    @Throws(FfiException::class) fun `apiBonesNumbersclientList`(`client`: NumbersClientFfi, `args`: kotlin.ByteArray, `ctx`: FfiCallCtx): FfiHandle {
-            return FfiConverterTypeFfiHandle.lift(
+    @Throws(FfiException::class) fun `apiBonesNumbersclientList`(`client`: NumbersClientFfi, `args`: kotlin.ByteArray, `ctx`: FfiCallCtx): FfiListCall {
+            return FfiConverterTypeFfiListCall.lift(
     uniffiRustCallWithError(FfiExceptionExternalErrorHandler) { _status ->
     UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_numbersclient_list(
     
@@ -1994,8 +1999,8 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
     )
     }
 
-    @Throws(FfiException::class) fun `apiBonesWidgetsclientListWidgetParts`(`client`: WidgetsClientFfi, `args`: kotlin.ByteArray, `ctx`: FfiCallCtx): FfiHandle {
-            return FfiConverterTypeFfiHandle.lift(
+    @Throws(FfiException::class) fun `apiBonesWidgetsclientListWidgetParts`(`client`: WidgetsClientFfi, `args`: kotlin.ByteArray, `ctx`: FfiCallCtx): FfiListCall {
+            return FfiConverterTypeFfiListCall.lift(
     uniffiRustCallWithError(FfiExceptionExternalErrorHandler) { _status ->
     UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetsclient_list_widget_parts(
     

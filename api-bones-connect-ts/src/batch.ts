@@ -3,14 +3,14 @@ import { create, fromBinary, toBinary, ScalarType, type DescField, type DescMess
 import { Code, ConnectError, type Client } from "@connectrpc/connect";
 import { trace, SpanKind, SpanStatusCode } from "@opentelemetry/api";
 import { assertSupportedPolicySchema, indexGeneratedPolicy, type GeneratedBatchPolicy, type GeneratedMethodPolicy, type GeneratedMethodPolicyDocument } from "./policy.js";
-import { hasPagingShape, listCall, type ListCall } from "./page.js";
+import { hasPagingShape, listCall, type PagedList } from "./page.js";
 import { platformBinding, prepareHeaders, dispatchPrepared, captureSession, inheritPlatformBinding } from "./platform-client.js";
 import { BatchScheduler } from "./batch-scheduler.js";
 import { batchError, batchHash, captureBatchHeaders, checkBatchIdentity, itemErrorToConnect, planBatch, planItems, sameBatchKey, BATCH_MAX_ITEMS, BATCH_MAX_REQUEST_BYTES, type CapturedBatchHeaders, type CapturedBatchKey, type ItemError, type ItemResult, type BatchResults } from "./batch-primitives.js";
 export { BATCH_MAX_ITEMS, BATCH_MAX_REQUEST_BYTES, allOk, authorizeBatchResults, serveBatchRequest, itemErrorToConnect, type ItemResult, type BatchResults } from "./batch-primitives.js";
 export { MAX_WIRE_IN_FLIGHT, MAX_QUEUED_CHUNKS } from "./batch-scheduler.js";
 export interface BatchCallOptions { signal?: AbortSignal; headers?: HeadersInit; timeoutMs?: number; }
-export interface BatchGroup<T> { readonly parentId: string; readonly call?: ListCall<T>; readonly error?: ConnectError; }
+export interface BatchGroup<T> { readonly parentId: string; readonly call?: PagedList<T>; readonly error?: ConnectError; }
 type OutcomeItem<T> = T extends { outcome: infer O } ? O extends { case: "item"; value: infer V } ? V : never : never;
 type BatchedMethod<F> = F extends (request: infer R, ...args: never[]) => Promise<infer O>
   ? O extends { results: readonly (infer E)[] } ? (R extends { items: readonly (infer I)[] } ? I extends string ? (ids: readonly string[], template?: Partial<R>, options?: BatchCallOptions) => Promise<BatchResults<OutcomeItem<E>>> : (items: readonly Partial<I>[], template?: Partial<R>, options?: BatchCallOptions) => Promise<BatchResults<OutcomeItem<E>>> : (ids: readonly string[], template?: Partial<R>, options?: BatchCallOptions) => Promise<BatchResults<OutcomeItem<E>>>)

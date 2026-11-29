@@ -10,11 +10,11 @@ import assert from "node:assert/strict";
 
 import { Given, Then, When, World } from "@cucumber/cucumber";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { listCall, mapListCall, PageError, Total_Kind, type ListCall, type Page } from "@brefwiz/api-bones-connect";
+import { listCall, mapListCall, PageError, Total_Kind, type PagedList, type Page } from "@brefwiz/api-bones-connect";
 
 interface MapWorld extends World {
   served: number;
-  source?: ListCall<number>;
+  source?: PagedList<number>;
   mappedItems?: number[];
   mappedPages?: Page<number>[];
   mappedSpans?: unknown[];
@@ -69,7 +69,7 @@ When("the caller maps each item to its doubled value and reads the items", async
   this.failure = result.error;
 });
 /** Reads every page, noting the mapped and source spans live at each delivery. */
-async function readPages(mapped: ListCall<number>, source: ListCall<number>) {
+async function readPages(mapped: PagedList<number>, source: PagedList<number>) {
   const values: Page<number>[] = [];
   const mappedSpans: unknown[] = [];
   const sourceSpans: unknown[] = [];

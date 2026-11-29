@@ -33,17 +33,27 @@
 //!   returns a `Promise`. The call runs inside `CallCtx::scope`, so the call
 //!   helper reads the caller's trace fields. The promise resolves to the
 //!   result bytes and rejects with `bones.sdk.v1.CallError` bytes.
-//! - A list or batch export is a plain `fn` that returns the handle, which opens
-//!   its call on first use; `async` on one is refused. A stream export is
-//!   `async`, because opening a stream awaits the call.
+//! - A list or batch export is a plain `fn` that returns the handle; `async` on
+//!   one is refused. A stream export is `async`, because opening a stream awaits
+//!   the call.
 //! - An export that returns a handle returns, at once, a class with `next()`,
-//!   `cancel()` and `span()`; the call that opens the handle runs on the first
-//!   `next()`, an abort of `signal` cancels the handle, and `span()` is
-//!   undefined until the handle opened. A list export has two more typed
-//!   parameters, `prefetch` (undefined or a count; a value above 1 reads one
-//!   ahead), which the call helper reads back from `CallCtx` as the pages the
-//!   list fetches ahead, and `firstOnly`, which makes the list deliver its
-//!   first page alone. `next()` resolves to `bones.sdk.v1.Page` bytes for a list, the item message for a stream and
+//!   `cancel()` and `span()`. An abort of `signal` cancels a stream or batch
+//!   handle; a list takes it as below. For
+//!   a stream or a batch the call that opens the handle runs on the first
+//!   `next()`, and `span()` is undefined until the handle opened.
+//! - A list is opened at once and sends nothing until it is read, so every list
+//!   rule is the core's: its class forwards `next()`, `firstPage()`,
+//!   `setPrefetch(pages)`, `cancel()`, `leave()` (for the generated adapter
+//!   only) and `span()` to the kept list, which has
+//!   taken a read when `next()` or `firstPage()` returns its promise. Arguments
+//!   that do not read are what the first read rejects with. An abort of
+//!   `signal` aborts the list in the core, which records why the walk ended:
+//!   a pending read, or else the next one, rejects with `canceled`, once;
+//!   every later `next()` resolves to undefined and `firstPage()` rejects
+//!   with `canceled`. Under a `signal` already aborted no call is made. The
+//!   class has no abort member: `cancel()` ends a list with nothing to
+//!   reject.
+//! - `next()` resolves to `bones.sdk.v1.Page` bytes for a list, the item message for a stream and
 //!   `bones.sdk.v1.BatchChunk` bytes for a batch.
 //! - A sync export takes `args` and returns the result bytes or throws the
 //!   `CallError` bytes.
@@ -185,43 +195,30 @@ struct Parts {
     call: TokenStream,
 }
 
-/// The parameters of an async shell: the arguments, the trace fields, the
-/// signal, and for a list the two reads it chooses.
-fn async_params(list: bool) -> TokenStream {
+/// The parameters of an async shell: the arguments, the trace fields and the
+/// signal.
+fn async_params() -> TokenStream {
     let private = private();
     let signal = quote!(#private::web_sys::AbortSignal);
     let bytes = quote!(#private::js_sys::Uint8Array);
-    let list = list.then(|| {
-        quote! {
-            __prefetch: ::core::option::Option<u8>,
-            __first_only: bool,
-        }
-    });
     quote! {
         &self,
         __args: #bytes,
         __traceparent: ::core::option::Option<::std::string::String>,
         __tracestate: ::core::option::Option<::std::string::String>,
         __signal: ::core::option::Option<#signal>,
-        #list
     }
 }
 
-/// The call of an async export, run under the caller's trace fields and, for a
-/// list, the reads it chose: `reads` parse the arguments, then `body` runs.
-fn scoped(list: bool, reads: &TokenStream, body: &TokenStream) -> TokenStream {
-    let (prefetch, first_only) = if list {
-        (quote!(__prefetch), quote!(__first_only))
-    } else {
-        (quote!(::core::option::Option::None), quote!(false))
-    };
+/// The call of an async export, run under the caller's trace fields: `reads`
+/// parse the arguments, then `body` runs.
+fn scoped(reads: &TokenStream, body: &TokenStream) -> TokenStream {
     quote! {
         ::api_bones_sdk::CallCtx::scope(
             ::api_bones_sdk::CallCtx {
                 traceparent: __traceparent,
                 tracestate: __tracestate,
-                prefetch: #prefetch,
-                first_only: #first_only,
+                prefetch: ::core::option::Option::None,
             },
             async move {
                 #reads
@@ -635,8 +632,8 @@ impl Shell<'_> {
         let wasm_bindgen = method_attr();
         let private = private();
         let promise = quote!(#private::js_sys::Promise);
-        let params = async_params(false);
-        let scoped = scoped(false, reads, &self.async_outcome(call)?);
+        let params = async_params();
+        let scoped = scoped(reads, &self.async_outcome(call)?);
         Ok(quote! {
             #[#wasm_bindgen(js_name = #js)]
             pub fn #shell(#params) -> #promise {
@@ -661,18 +658,21 @@ impl Shell<'_> {
         } = parts;
         let wasm_bindgen = method_attr();
         let private = private();
-        let params = async_params(kind == HandleKind::List);
+        let params = async_params();
         let item = self.handle_item(wire)?;
         let handle_items = self.handle_class(kind, &item, wire, js);
         let handle_ident = self.handle_ident();
-        // A list or a batch export is a plain `fn` that returns its handle; a
-        // stream export awaits the call that opens the stream.
+        if kind == HandleKind::List {
+            return Ok((list_shell(parts, &handle_ident), handle_items));
+        }
+        // A batch export is a plain `fn` that returns its handle; a stream
+        // export awaits the call that opens the stream.
         let body = if kind.is_async() {
             quote!(::core::result::Result::Ok(#call.await))
         } else {
             quote!(::core::result::Result::Ok(#call))
         };
-        let scoped = scoped(kind == HandleKind::List, reads, &body);
+        let scoped = scoped(reads, &body);
         let shell = quote! {
             #[#wasm_bindgen(js_name = #js)]
             pub fn #shell(#params) -> #handle_ident {
@@ -745,9 +745,18 @@ impl Shell<'_> {
         let each = encode(wire, &quote!(__item));
         let delivered = js_bytes(&quote!(__bytes));
         let next = match kind {
-            HandleKind::List => quote! {
-                #private::encode_page(&__page, |__item| #each)
-            },
+            HandleKind::List => {
+                let encoded = quote!(#private::encode_page(&__page, |__item| #each));
+                let class = ListClass {
+                    ident,
+                    item,
+                    encoded,
+                    gate,
+                    struct_attr,
+                    impl_attr,
+                };
+                return class.tokens();
+            }
             HandleKind::Stream => encode(wire, &quote!(&__page)),
             HandleKind::Batch => quote! {
                 #private::encode_batch_chunk(&__page, |__item| #each)
@@ -788,6 +797,126 @@ impl Shell<'_> {
                 #[#wasm_bindgen(js_name = "cancel")]
                 pub fn cancel_js(&self) {
                     self.inner.cancel();
+                }
+
+                #[#wasm_bindgen(js_name = "span")]
+                pub fn span_js(&self) -> ::core::option::Option<::std::string::String> {
+                    self.inner.span()
+                }
+            }
+        }
+    }
+}
+
+/// The shell of a list export: the call is made now, under the caller's trace
+/// fields, and the class keeps the list.
+fn list_shell(parts: &Parts, handle: &syn::Ident) -> TokenStream {
+    let Parts {
+        js,
+        shell,
+        reads,
+        call,
+    } = parts;
+    let wasm_bindgen = method_attr();
+    let private = private();
+    let params = async_params();
+    quote! {
+        #[#wasm_bindgen(js_name = #js)]
+        pub fn #shell(#params) -> #handle {
+            let __client = self.inner.clone();
+            let __list = #private::open_list(&__signal, || {
+                ::api_bones_sdk::CallCtx::with(
+                    ::api_bones_sdk::CallCtx {
+                        traceparent: __traceparent,
+                        tracestate: __tracestate,
+                        prefetch: ::core::option::Option::None,
+                    },
+                    || -> ::core::result::Result<_, ::api_bones_sdk::Error> {
+                        #reads
+                        ::core::result::Result::Ok(#call)
+                    },
+                )
+            });
+            #handle { inner: __list }
+        }
+    }
+}
+
+/// The class a list export returns. Each member is the core's own operation on
+/// the kept list.
+struct ListClass<'a> {
+    ident: syn::Ident,
+    item: &'a Type,
+    /// The `bones.sdk.v1.Page` bytes of the page bound to `__page`.
+    encoded: TokenStream,
+    gate: TokenStream,
+    struct_attr: TokenStream,
+    impl_attr: TokenStream,
+}
+
+impl ListClass<'_> {
+    fn tokens(self) -> TokenStream {
+        let Self {
+            ident,
+            item,
+            encoded,
+            gate,
+            struct_attr,
+            impl_attr,
+        } = self;
+        let private = private();
+        let js_value = quote!(#private::wasm_bindgen::JsValue);
+        let wasm_bindgen = method_attr();
+        let delivered = js_bytes(&quote!(__bytes));
+        let page = quote! {
+            let __bytes: ::std::vec::Vec<u8> = #encoded;
+            ::core::result::Result::Ok(#delivered)
+        };
+        quote! {
+            #gate
+            #struct_attr
+            pub struct #ident {
+                inner: ::std::rc::Rc<::api_bones_sdk::ListCall<#item>>,
+            }
+
+            #gate
+            #impl_attr
+            impl #ident {
+                #[#wasm_bindgen(js_name = "next")]
+                pub fn next_js(&self) -> #private::js_sys::Promise {
+                    let __list = self.inner.clone();
+                    #private::promise_started(async move {
+                        match __list.next().await? {
+                            ::core::option::Option::None => {
+                                ::core::result::Result::Ok(#js_value::UNDEFINED)
+                            }
+                            ::core::option::Option::Some(__page) => { #page }
+                        }
+                    })
+                }
+
+                #[#wasm_bindgen(js_name = "firstPage")]
+                pub fn first_page_js(&self) -> #private::js_sys::Promise {
+                    let __list = self.inner.clone();
+                    #private::promise_started(async move {
+                        let __page = __list.first_page().await?;
+                        #page
+                    })
+                }
+
+                #[#wasm_bindgen(js_name = "setPrefetch")]
+                pub fn set_prefetch_js(&self, pages: u8) {
+                    self.inner.set_prefetch(pages);
+                }
+
+                #[#wasm_bindgen(js_name = "cancel")]
+                pub fn cancel_js(&self) {
+                    self.inner.cancel();
+                }
+
+                #[#wasm_bindgen(js_name = "leave")]
+                pub fn leave_js(&self) {
+                    #private::leave(&self.inner);
                 }
 
                 #[#wasm_bindgen(js_name = "span")]
@@ -1115,7 +1244,7 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("pubfnget_js(&self,__args:::api_bones_sdk::__private::js_sys::Uint8Array,__traceparent:::core::option::Option<::std::string::String>,__tracestate:::core::option::Option<::std::string::String>,__signal:::core::option::Option<::api_bones_sdk::__private::web_sys::AbortSignal>,)->::api_bones_sdk::__private::js_sys::Promise"), "{text}");
-        assert!(text.contains("::api_bones_sdk::__private::promise(__signal,::api_bones_sdk::CallCtx::scope(::api_bones_sdk::CallCtx{traceparent:__traceparent,tracestate:__tracestate,prefetch:::core::option::Option::None,first_only:false,}"), "{text}");
+        assert!(text.contains("::api_bones_sdk::__private::promise(__signal,::api_bones_sdk::CallCtx::scope(::api_bones_sdk::CallCtx{traceparent:__traceparent,tracestate:__tracestate,prefetch:::core::option::Option::None,}"), "{text}");
     }
 
     #[test]
@@ -1275,10 +1404,10 @@ mod tests {
     }
 
     #[test]
-    fn a_handle_export_returns_its_class_at_once_and_opens_on_the_first_read() {
+    fn a_handle_export_returns_its_class_at_once() {
         let text = text();
         assert!(text.contains("__signal:::core::option::Option<::api_bones_sdk::__private::web_sys::AbortSignal>,)->ApiBonesJsNumbersClientWatchHandle{"), "{text}");
-        assert!(text.contains("let__lazy=::api_bones_sdk::__private::Lazy::new(::api_bones_sdk::CallCtx::scope(::api_bones_sdk::CallCtx{traceparent:__traceparent,tracestate:__tracestate,prefetch:::core::option::Option::None,first_only:false,},asyncmove{"), "{text}");
+        assert!(text.contains("let__lazy=::api_bones_sdk::__private::Lazy::new(::api_bones_sdk::CallCtx::scope(::api_bones_sdk::CallCtx{traceparent:__traceparent,tracestate:__tracestate,prefetch:::core::option::Option::None,},asyncmove{"), "{text}");
         assert!(
             text.contains("::core::result::Result::Ok(__client.watch().await)"),
             "{text}"
@@ -1293,12 +1422,12 @@ mod tests {
         );
         assert!(!text.contains("__client.list(limit,since).await"), "{text}");
         assert!(!text.contains("__client.get_all(ids).await"), "{text}");
-        assert!(text.contains("let__cancel=__lazy.clone();::api_bones_sdk::__private::on_abort(&__signal,move||__cancel.cancel());ApiBonesJsNumbersClientListHandle{inner:__lazy}"), "{text}");
+        assert!(text.contains("let__cancel=__lazy.clone();::api_bones_sdk::__private::on_abort(&__signal,move||__cancel.cancel());ApiBonesJsNumbersClientGetAllHandle{inner:__lazy}"), "{text}");
         assert!(
             text.contains("js_name=\"api_bones__NumbersClient__list__Handle\""),
             "{text}"
         );
-        for kind in ["ListCall", "Stream", "Batch"] {
+        for kind in ["Stream", "Batch"] {
             assert!(
                 text.contains(&format!(
                     "inner:::api_bones_sdk::__private::Lazy<::api_bones_sdk::{kind}<generated::contract::sdk::v1::Number>>"
@@ -1309,17 +1438,101 @@ mod tests {
     }
 
     #[test]
-    fn a_list_takes_prefetch_and_first_only_as_typed_parameters() {
+    fn a_list_export_opens_at_once_under_the_callers_context_and_keeps_the_list() {
         let text = text();
-        assert!(text.contains("pubfnlist_js(&self,__args:::api_bones_sdk::__private::js_sys::Uint8Array,__traceparent:::core::option::Option<::std::string::String>,__tracestate:::core::option::Option<::std::string::String>,__signal:::core::option::Option<::api_bones_sdk::__private::web_sys::AbortSignal>,__prefetch:::core::option::Option<u8>,__first_only:bool,)->ApiBonesJsNumbersClientListHandle"), "{text}");
-        assert!(text.contains("::api_bones_sdk::CallCtx{traceparent:__traceparent,tracestate:__tracestate,prefetch:__prefetch,first_only:__first_only,}"), "{text}");
-        let stream = text
-            .split("pubfnwatch_js(")
+        let shell = text
+            .split("pubfnlist_js(")
             .nth(1)
-            .and_then(|rest| rest.split("->").next())
-            .expect("the watch shell");
-        assert!(!stream.contains("__prefetch"), "{stream}");
-        assert!(!stream.contains("__first_only"), "{stream}");
+            .and_then(|rest| rest.split("pubfn").next())
+            .expect("the list shell");
+        assert!(
+            shell.contains("let__list=::api_bones_sdk::__private::open_list(&__signal,||{::api_bones_sdk::CallCtx::with("),
+            "{shell}"
+        );
+        assert!(
+            shell.contains("::core::result::Result::Ok(__client.list(limit,since))"),
+            "{shell}"
+        );
+        assert!(
+            shell.contains("ApiBonesJsNumbersClientListHandle{inner:__list}"),
+            "{shell}"
+        );
+        assert!(!shell.contains("Lazy"), "{shell}");
+        assert!(!shell.contains("CallCtx::scope"), "{shell}");
+        // The signal is the core's to act on: the shell wires no cancel.
+        assert!(!shell.contains("on_abort"), "{shell}");
+        assert!(!shell.contains("cancel"), "{shell}");
+        let reads = shell.find("decode_strict").expect("the arguments");
+        let opened = shell.find("open_list(").expect("the opening");
+        assert!(
+            opened < reads,
+            "a refused argument reaches the handle: {shell}"
+        );
+        assert!(
+            text.contains("inner:::std::rc::Rc<::api_bones_sdk::ListCall<generated::contract::sdk::v1::Number>>"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_list_class_forwards_every_operation_to_the_core() {
+        let text = text();
+        let class = list_class_of(&text);
+        for name in [
+            "next",
+            "firstPage",
+            "setPrefetch",
+            "cancel",
+            "leave",
+            "span",
+        ] {
+            assert!(
+                class.contains(&format!("js_name=\"{name}\"")),
+                "{name} {class}"
+            );
+        }
+        for forwarded in [
+            "::api_bones_sdk::__private::promise_started(asyncmove{match__list.next().await?{",
+            "::api_bones_sdk::__private::promise_started(asyncmove{let__page=__list.first_page().await?;",
+            "pubfnset_prefetch_js(&self,pages:u8){self.inner.set_prefetch(pages);}",
+            "pubfncancel_js(&self){self.inner.cancel();}",
+            "pubfnleave_js(&self){::api_bones_sdk::__private::leave(&self.inner);}",
+            "self.inner.span()}",
+        ] {
+            assert!(class.contains(forwarded), "{forwarded} {class}");
+        }
+        assert!(!class.contains("js_name=\"abort\""), "{class}");
+        assert!(!class.contains("Lazy"), "{class}");
+        assert!(!class.contains("Cell<"), "no state of its own: {class}");
+    }
+
+    #[test]
+    fn only_a_list_class_reads_a_first_page_takes_a_prefetch_and_can_be_left() {
+        let text = text();
+        for js in ["firstPage", "setPrefetch", "leave"] {
+            assert_eq!(
+                text.matches(&format!("js_name=\"{js}\"")).count(),
+                1,
+                "{js} {text}"
+            );
+        }
+    }
+
+    /// The list's class, from its fields to its last member, `span()`.
+    fn list_class_of(text: &str) -> &str {
+        text.split("pubstructApiBonesJsNumbersClientListHandle")
+            .nth(1)
+            .and_then(|rest| rest.split_inclusive("self.inner.span()}").next())
+            .expect("the list class")
+    }
+
+    #[test]
+    fn a_list_export_takes_no_read_choice_of_its_own() {
+        let text = text();
+        assert!(text.contains("pubfnlist_js(&self,__args:::api_bones_sdk::__private::js_sys::Uint8Array,__traceparent:::core::option::Option<::std::string::String>,__tracestate:::core::option::Option<::std::string::String>,__signal:::core::option::Option<::api_bones_sdk::__private::web_sys::AbortSignal>,)->ApiBonesJsNumbersClientListHandle"), "{text}");
+        assert!(text.contains("::api_bones_sdk::CallCtx{traceparent:__traceparent,tracestate:__tracestate,prefetch:::core::option::Option::None,}"), "{text}");
+        assert!(!text.contains("__prefetch"), "{text}");
+        assert!(!text.contains("first_only"), "{text}");
     }
 
     #[test]

@@ -11,7 +11,7 @@ use std::cell::RefCell;
 use std::future::{Future, poll_fn};
 use std::pin::pin;
 
-/// The caller's W3C trace fields and the prefetch or first-page read it chose for a list.
+/// The caller's W3C trace fields and the prefetch it chose for a list.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CallCtx {
     /// The caller's `traceparent`; absent for a call that starts a new trace.
@@ -22,9 +22,6 @@ pub struct CallCtx {
     /// larger value reads one ahead; absent leaves the Layer 2 method's own
     /// choice.
     pub prefetch: Option<u8>,
-    /// A list delivers its first page only: one request, `next_cursor` never
-    /// followed, nothing fetched ahead.
-    pub first_only: bool,
 }
 
 thread_local! {
@@ -81,7 +78,6 @@ mod tests {
             traceparent: Some(parent.to_owned()),
             tracestate: Some(format!("k={parent}")),
             prefetch: None,
-            first_only: false,
         }
     }
 

@@ -530,11 +530,12 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 
 
 /**
- * A list, a stream or a batch, read with `next`, ended with `cancel`.
+ * A stream or a batch, read with `next`, ended with `cancel`. A list is an
+ * [`FfiListCall`](crate::FfiListCall).
  *
- * `next` gives the encoded `bones.sdk.v1.Page`, item message or
- * `bones.sdk.v1.BatchChunk`, `None` once the source ran out, and fails with
- * the `bones.sdk.v1.CallError` bytes of an [`FfiError`].
+ * `next` gives the encoded item message or `bones.sdk.v1.BatchChunk`, `None`
+ * once the source ran out, and fails with the `bones.sdk.v1.CallError` bytes
+ * of an [`FfiError`].
  */
 public protocol FfiHandleProtocol: AnyObject, Sendable {
     
@@ -561,11 +562,12 @@ public protocol FfiHandleProtocol: AnyObject, Sendable {
     
 }
 /**
- * A list, a stream or a batch, read with `next`, ended with `cancel`.
+ * A stream or a batch, read with `next`, ended with `cancel`. A list is an
+ * [`FfiListCall`](crate::FfiListCall).
  *
- * `next` gives the encoded `bones.sdk.v1.Page`, item message or
- * `bones.sdk.v1.BatchChunk`, `None` once the source ran out, and fails with
- * the `bones.sdk.v1.CallError` bytes of an [`FfiError`].
+ * `next` gives the encoded item message or `bones.sdk.v1.BatchChunk`, `None`
+ * once the source ran out, and fails with the `bones.sdk.v1.CallError` bytes
+ * of an [`FfiError`].
  */
 open class FfiHandle: FfiHandleProtocol, @unchecked Sendable {
     fileprivate let handle: UInt64
@@ -1102,14 +1104,282 @@ public func FfiConverterTypeFfiHost_lower(_ value: FfiHost) -> UInt64 {
 
 
 
+
+
+/**
+ * A list the host reads page by page.
+ *
+ * Every read is a thin call into one Rust walk, and every rule stays in Rust:
+ * `HANDLE_BUSY`, `CANCELED`, `READ_STARTED`, the late binding of the
+ * prefetch and the end of the walk. A page crosses as the encoded
+ * `bones.sdk.v1.Page`; a failure as the `bones.sdk.v1.CallError` bytes of an
+ * [`FfiError`].
+ */
+public protocol FfiListCallProtocol: AnyObject, Sendable {
+    
+    /**
+     * Ends the walk, abandoning a pending read; idempotent. A `next` asked
+     * before that read has ended is refused `HANDLE_BUSY`; a `first_page` is
+     * refused `canceled`.
+     */
+    func cancel() 
+    
+    /**
+     * The first page alone, read with prefetch 0 whatever was asked; the walk
+     * then ends and every later `next` is `None` with no request.
+     *
+     * # Errors
+     * `canceled` after `cancel` (checked first, whether or not a read began),
+     * else `READ_STARTED` once any read has begun, or the walk's own failure.
+     */
+    func firstPage() async throws  -> Data
+    
+    /**
+     * For a generated adapter whose consumer leaves the list: `cancel` while
+     * the walk is open, nothing once it has ended. Not called after
+     * `HANDLE_BUSY`: the pending read owns the walk.
+     */
+    func leave() 
+    
+    /**
+     * The next page; `None` once the walk ended or was canceled.
+     *
+     * # Errors
+     * `HANDLE_BUSY` while another read is pending, `canceled` when this one
+     * was abandoned by `cancel`, or the walk's own failure.
+     */
+    func next() async throws  -> Data?
+    
+    /**
+     * The `traceparent` of the span covering the walk; none when it is not
+     * recording.
+     */
+    func span()  -> String?
+    
+    /**
+     * The pages read ahead of the host: 0 reads only the pages asked for, any
+     * larger value one ahead. Taken at the first page request; later it
+     * changes nothing.
+     */
+    func withPrefetch(pages: UInt8) 
+    
+}
+/**
+ * A list the host reads page by page.
+ *
+ * Every read is a thin call into one Rust walk, and every rule stays in Rust:
+ * `HANDLE_BUSY`, `CANCELED`, `READ_STARTED`, the late binding of the
+ * prefetch and the end of the walk. A page crosses as the encoded
+ * `bones.sdk.v1.Page`; a failure as the `bones.sdk.v1.CallError` bytes of an
+ * [`FfiError`].
+ */
+open class FfiListCall: FfiListCallProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_api_bones_sdk_ffi_fn_clone_ffilistcall(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_api_bones_sdk_ffi_fn_free_ffilistcall(handle, $0) }
+    }
+
+    
+
+    
+    /**
+     * Ends the walk, abandoning a pending read; idempotent. A `next` asked
+     * before that read has ended is refused `HANDLE_BUSY`; a `first_page` is
+     * refused `canceled`.
+     */
+open func cancel()  {try! rustCall() {
+    uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_cancel(
+            self.uniffiCloneHandle(),$0
+    )
+}
+}
+    
+    /**
+     * The first page alone, read with prefetch 0 whatever was asked; the walk
+     * then ends and every later `next` is `None` with no request.
+     *
+     * # Errors
+     * `canceled` after `cancel` (checked first, whether or not a read began),
+     * else `READ_STARTED` once any read has begun, or the walk's own failure.
+     */
+open func firstPage()async throws  -> Data  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_first_page(
+                    self.uniffiCloneHandle()
+                    
+                )
+            },
+            pollFunc: ffi_api_bones_sdk_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_api_bones_sdk_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_api_bones_sdk_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterData.lift,
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
+    
+    /**
+     * For a generated adapter whose consumer leaves the list: `cancel` while
+     * the walk is open, nothing once it has ended. Not called after
+     * `HANDLE_BUSY`: the pending read owns the walk.
+     */
+open func leave()  {try! rustCall() {
+    uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_leave(
+            self.uniffiCloneHandle(),$0
+    )
+}
+}
+    
+    /**
+     * The next page; `None` once the walk ended or was canceled.
+     *
+     * # Errors
+     * `HANDLE_BUSY` while another read is pending, `canceled` when this one
+     * was abandoned by `cancel`, or the walk's own failure.
+     */
+open func next()async throws  -> Data?  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_next(
+                    self.uniffiCloneHandle()
+                    
+                )
+            },
+            pollFunc: ffi_api_bones_sdk_ffi_rust_future_poll_rust_buffer,
+            completeFunc: ffi_api_bones_sdk_ffi_rust_future_complete_rust_buffer,
+            freeFunc: ffi_api_bones_sdk_ffi_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterOptionData.lift,
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
+    
+    /**
+     * The `traceparent` of the span covering the walk; none when it is not
+     * recording.
+     */
+open func span() -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_span(
+            self.uniffiCloneHandle(),$0
+    )
+})
+}
+    
+    /**
+     * The pages read ahead of the host: 0 reads only the pages asked for, any
+     * larger value one ahead. Taken at the first page request; later it
+     * changes nothing.
+     */
+open func withPrefetch(pages: UInt8)  {try! rustCall() {
+    uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_with_prefetch(
+            self.uniffiCloneHandle(),
+        FfiConverterUInt8.lower(pages),$0
+    )
+}
+}
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeFfiListCall: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = FfiListCall
+
+    public static func lift(_ handle: UInt64) throws -> FfiListCall {
+        return FfiListCall(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: FfiListCall) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> FfiListCall {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: FfiListCall, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiListCall_lift(_ handle: UInt64) throws -> FfiListCall {
+    return try FfiConverterTypeFfiListCall.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeFfiListCall_lower(_ value: FfiListCall) -> UInt64 {
+    return FfiConverterTypeFfiListCall.lower(value)
+}
+
+
+
+
 /**
  * What a host says about one call: the trace fields it continues and, for a
- * list, the reads it chooses.
+ * list, the pages it reads ahead.
  *
  * The record belongs to the call, never to the client: two calls of one
  * client carry their own trace fields. Every async export, list, batch and
  * stream accepts one; `FfiCallCtx::default()` is a call that starts a new trace
- * and leaves the reads to the Layer 2 method.
+ * and leaves the prefetch to the Layer 2 method.
  */
 public struct FfiCallCtx: Equatable, Hashable {
     /**
@@ -1126,11 +1396,6 @@ public struct FfiCallCtx: Equatable, Hashable {
      * Read by a list only.
      */
     public var prefetch: UInt8?
-    /**
-     * A list delivers its first page only: one request, no page fetched
-     * ahead. Read by a list only.
-     */
-    public var firstOnly: Bool
 
     // Default memberwise initializers are never public by default, so we
     // declare one manually.
@@ -1145,15 +1410,10 @@ public struct FfiCallCtx: Equatable, Hashable {
          * The pages a list fetches ahead of its consumer: 0 reads none, any
          * larger value reads one ahead; none leaves the Layer 2 method's choice.
          * Read by a list only.
-         */prefetch: UInt8? = nil, 
-        /**
-         * A list delivers its first page only: one request, no page fetched
-         * ahead. Read by a list only.
-         */firstOnly: Bool = false) {
+         */prefetch: UInt8? = nil) {
         self.traceparent = traceparent
         self.tracestate = tracestate
         self.prefetch = prefetch
-        self.firstOnly = firstOnly
     }
 
     
@@ -1174,8 +1434,7 @@ public struct FfiConverterTypeFfiCallCtx: FfiConverterRustBuffer {
             try FfiCallCtx(
                 traceparent: FfiConverterOptionString.read(from: &buf), 
                 tracestate: FfiConverterOptionString.read(from: &buf), 
-                prefetch: FfiConverterOptionUInt8.read(from: &buf), 
-                firstOnly: FfiConverterBool.read(from: &buf)
+                prefetch: FfiConverterOptionUInt8.read(from: &buf)
         )
     }
 
@@ -1183,7 +1442,6 @@ public struct FfiConverterTypeFfiCallCtx: FfiConverterRustBuffer {
         FfiConverterOptionString.write(value.traceparent, into: &buf)
         FfiConverterOptionString.write(value.tracestate, into: &buf)
         FfiConverterOptionUInt8.write(value.prefetch, into: &buf)
-        FfiConverterBool.write(value.firstOnly, into: &buf)
     }
 }
 
@@ -1477,6 +1735,24 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_api_bones_sdk_ffi_checksum_method_ffihost_span_end() != 35788) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_cancel() != 63833) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_first_page() != 16370) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_leave() != 29329) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_next() != 62524) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_span() != 59000) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_with_prefetch() != 61053) {
         return InitializationResult.apiChecksumMismatch
     }
 

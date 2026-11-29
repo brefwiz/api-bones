@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The sdk-call contract lives beside this lane, at ../features. The Rust lane
-// answers the same file; the wasm-load, package-values and node-transport contracts are this lane's alone. This lane
+// answers the same file; the wasm-load, package-values, node-transport and list-abort contracts are this lane's alone. This lane
 // drives the generated wrapper of the test service over its wasm Layer 2 and
 // nothing else.
 module.exports = {
@@ -10,6 +10,7 @@ module.exports = {
       "../features/sdk_wasm_load.feature",
       "../features/sdk_package_values.feature",
       "../features/sdk_node_transport.feature",
+      "../features/sdk_list_abort.feature",
     ],
     import: ["steps/sdk_call.ts", "steps/sdk_wasm_load.ts", "steps/sdk_package_values.ts", "steps/sdk_node_transport.ts"],
     strict: true,

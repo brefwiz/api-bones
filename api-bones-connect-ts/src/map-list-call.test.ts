@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it } from "vitest";
 
-import { mapListCall, type ListCall, type Page } from "./page.js";
+import { mapListCall, type PagedList, type Page } from "./page.js";
 
 const page = (items: number[], hasNext: boolean): Page<number> => ({
   items, revision: "r1", fromCache: false, hasNext, total: { value: 5n, kind: "exact" },
 });
 
-function source(pagesOut: Page<number>[], fail?: Error, chosen?: (pages: 0 | 1) => void): ListCall<number> & { pulled: number } {
+function source(pagesOut: Page<number>[], fail?: Error, chosen?: (pages: 0 | 1) => void): PagedList<number> & { pulled: number } {
   const state = { pulled: 0 };
   async function* gen() {
     for (const p of pagesOut) { state.pulled++; yield p; }

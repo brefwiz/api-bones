@@ -11,7 +11,7 @@ import { After, AfterAll, Given, Then, When, World } from "@cucumber/cucumber";
 import { startWidgetsProvider, stopWidgetsProvider, stopWidgetPostgres, storedWidgetOwner, type WidgetDatabase } from "../provider/widgets.ts";
 import { trace } from "@opentelemetry/api";
 import { BasicTracerProvider } from "@opentelemetry/sdk-trace-base";
-import { batchedClient, createPlatformClient, errorInfoOf, PageError, serveBatchRequest, type BatchResults, type GeneratedMethodPolicyDocument, type ListCall } from "@brefwiz/api-bones-connect";
+import { batchedClient, createPlatformClient, errorInfoOf, PageError, serveBatchRequest, type BatchResults, type GeneratedMethodPolicyDocument, type PagedList } from "@brefwiz/api-bones-connect";
 import { configureConnectTransport } from "@brefwiz/api-bones-connect/web";
 import { contractRegistry } from "@brefwiz/api-bones-test-service";
 import { listSpans } from "./list-observability.ts";
@@ -48,12 +48,12 @@ export type Result = BatchResults<Widget>[number];
 type Session = { subject: string; org: string; serial: string };
 type CredentialFault = "missing bearer" | "missing relay" | "malformed bearer" | "malformed relay";
 type Seen = { rpc: string; ids: string[]; trace: string; authorization: string; cursor: string; pageSize?: number; bytes: number; timeout: string | null; cache: string | null; revision: string | null; lane: string };
-export type BatchClient = { getWidget(request: { id: string; kind?: string }, options?: CallOptions): Promise<Widget>; batchGetWidgets(ids: readonly string[], template?: object, options?: CallOptions): Promise<BatchResults<Widget>>; batchDescribeWidgets(items: readonly { id: string; note: string }[], template?: object, options?: CallOptions): Promise<BatchResults<Widget & { note: string }>>; batchListWidgetParts(ids: readonly string[], template?: object, options?: CallOptions): Promise<readonly { parentId: string; call?: ListCall<string>; error?: ConnectError }[]> };
+export type BatchClient = { getWidget(request: { id: string; kind?: string }, options?: CallOptions): Promise<Widget>; batchGetWidgets(ids: readonly string[], template?: object, options?: CallOptions): Promise<BatchResults<Widget>>; batchDescribeWidgets(items: readonly { id: string; note: string }[], template?: object, options?: CallOptions): Promise<BatchResults<Widget & { note: string }>>; batchListWidgetParts(ids: readonly string[], template?: object, options?: CallOptions): Promise<readonly { parentId: string; call?: PagedList<string>; error?: ConnectError }[]> };
 export interface BatchState extends WidgetDatabase {
   fixtures: { org: string; id: string; parts: string[]; owner?: string }[]; generated: string[];
   session: Session; permissions: string[]; expires: number; keyPair: { privateKey: KeyObject; publicKey: KeyObject }; requests: Seen[];
   groups: { parentId: string; items: string[]; error?: ConnectError }[];
-  groupCalls?: (ListCall<string> | undefined)[];
+  groupCalls?: (PagedList<string> | undefined)[];
   events: EventEmitter; delay: number; active: number; peak: number; pageSize: number;
   reverse: boolean; failures: { carrying?: string; code: Code; remaining: number }[];
   authorizationFault?: { id: string; message: string };
@@ -65,7 +65,7 @@ export interface BatchState extends WidgetDatabase {
   release?: () => void;
   identityFailure?: boolean; failIdentityOnRequest?: boolean; metadata?: string; transport?: Transport; fetch?: typeof globalThis.fetch;
   malformed?: "order" | "count"; malformedErrors?: ConnectError[][]; continuationError?: ConnectError;
-  continuation?: ListCall<string>;
+  continuation?: PagedList<string>;
   includeRelay?: boolean; sourceFault?: CredentialFault; sourceFaultOnRequest?: CredentialFault; batchHeaders?: HeadersInit;
 }
 export interface BatchWorld extends World {

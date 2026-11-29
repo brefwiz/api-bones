@@ -4,12 +4,12 @@
 use api_bones_sdk::CallCtx;
 
 /// What a host says about one call: the trace fields it continues and, for a
-/// list, the reads it chooses.
+/// list, the pages it reads ahead.
 ///
 /// The record belongs to the call, never to the client: two calls of one
 /// client carry their own trace fields. Every async export, list, batch and
 /// stream accepts one; `FfiCallCtx::default()` is a call that starts a new trace
-/// and leaves the reads to the Layer 2 method.
+/// and leaves the prefetch to the Layer 2 method.
 #[derive(Debug, Clone, Default, PartialEq, Eq, uniffi::Record)]
 pub struct FfiCallCtx {
     /// The caller's W3C `traceparent`; none starts a new trace.
@@ -23,21 +23,16 @@ pub struct FfiCallCtx {
     /// Read by a list only.
     #[uniffi(default = None)]
     pub prefetch: Option<u8>,
-    /// A list delivers its first page only: one request, no page fetched
-    /// ahead. Read by a list only.
-    #[uniffi(default = false)]
-    pub first_only: bool,
 }
 
 impl FfiCallCtx {
-    /// The core's context for a call; the list reads only matter to a `list`.
+    /// The core's context for a call; the prefetch only matters to a `list`.
     #[must_use]
     pub fn call_ctx(self, list: bool) -> CallCtx {
         CallCtx {
             traceparent: self.traceparent,
             tracestate: self.tracestate,
             prefetch: if list { self.prefetch } else { None },
-            first_only: list && self.first_only,
         }
     }
 }
@@ -51,7 +46,6 @@ mod tests {
             traceparent: Some("00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01".to_owned()),
             tracestate: Some("k=v".to_owned()),
             prefetch: Some(0),
-            first_only: true,
         }
     }
 
@@ -67,7 +61,6 @@ mod tests {
         assert_eq!(ctx.traceparent, chosen().traceparent);
         assert_eq!(ctx.tracestate, chosen().tracestate);
         assert_eq!(ctx.prefetch, Some(0));
-        assert!(ctx.first_only);
     }
 
     #[test]
@@ -76,6 +69,5 @@ mod tests {
         assert_eq!(ctx.traceparent, chosen().traceparent);
         assert_eq!(ctx.tracestate, chosen().tracestate);
         assert_eq!(ctx.prefetch, None);
-        assert!(!ctx.first_only);
     }
 }

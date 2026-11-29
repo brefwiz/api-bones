@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { filesUnder } from "./files-under.js";
 
@@ -52,6 +53,15 @@ describe("the package holds no decision logic", () => {
     const manifest = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as Record<string, Record<string, string> | undefined>;
     const names = ["dependencies", "peerDependencies", "devDependencies"].flatMap((group) => Object.keys(manifest[group] ?? {}));
     expect(names.filter((name) => /axios|connect|fetch|got$|undici|ky$/.test(name))).toEqual([]);
+  });
+});
+
+describe("the list module is types only", () => {
+  it("emits no runtime code from list-call.ts: a list is built by the generated wrapper over the Rust core", () => {
+    const { outputText } = ts.transpileModule(readFileSync(join(sourceDir, "list-call.ts"), "utf8"), {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020, removeComments: true },
+    });
+    expect(outputText.trim()).toBe("export {};");
   });
 });
 

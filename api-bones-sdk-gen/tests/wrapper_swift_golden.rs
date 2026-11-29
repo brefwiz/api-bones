@@ -137,6 +137,28 @@ fn an_export_that_takes_its_message_whole_has_one_parameter_per_field() {
 }
 
 #[test]
+fn a_list_is_a_list_call_and_a_batch_or_a_stream_stays_a_sequence() {
+    let out = SWIFT.generate("list-call");
+    let client = read(&out, "Sources/ApiBonesTestService/ApiBonesClient.swift");
+    assert_eq!(client.matches("-> ListCall<").count(), 2, "{client}");
+    assert_eq!(client.matches("return ListCall(").count(), 2, "{client}");
+    assert_eq!(client.matches("return streamOf(").count(), 2, "{client}");
+    let pages = read(&out, "Sources/ApiBonesTestService/Pages.swift");
+    for member in [
+        "public var span: String?",
+        "public func next() async throws -> Page<Item>?",
+        "public func firstPage() async throws -> Page<Item>",
+        "public func withPrefetch(_ pages: UInt8) -> ListCall<Item>",
+        "public func pages() -> AsyncThrowingStream<Page<Item>, Error>",
+        "public func items() -> AsyncThrowingStream<Item, Error>",
+        "public func cancel()",
+        "list.ffi?.leave()",
+    ] {
+        assert!(pages.contains(member), "{member}");
+    }
+}
+
+#[test]
 fn no_wrapper_api_takes_roots_pins_or_a_verifier() {
     for (file, text) in [("client", CLIENT), ("api surface", SURFACE)] {
         let lowered = text.to_lowercase();
@@ -406,7 +428,15 @@ fn every_symbol_the_package_calls_is_declared_by_the_bindgen_output() {
                     declared_labels(&real, "init").contains(&wanted),
                     "{word}{wanted:?} is not constructed by the bindgen output"
                 );
-            } else if ["FfiHost", "FfiError", "FfiHandle", "FfiCallCtx"].contains(&word) {
+            } else if [
+                "FfiHost",
+                "FfiError",
+                "FfiHandle",
+                "FfiListCall",
+                "FfiCallCtx",
+            ]
+            .contains(&word)
+            {
                 types.insert(word.to_owned());
             }
         }
@@ -423,12 +453,22 @@ fn every_symbol_the_package_calls_is_declared_by_the_bindgen_output() {
     }
     assert_eq!(
         types,
-        BTreeSet::from(["FfiCallCtx", "FfiError", "FfiHandle", "FfiHost"].map(str::to_owned))
+        BTreeSet::from(
+            [
+                "FfiCallCtx",
+                "FfiError",
+                "FfiHandle",
+                "FfiHost",
+                "FfiListCall"
+            ]
+            .map(str::to_owned)
+        )
     );
     for (keyword, name) in [
         ("struct", "FfiCallCtx"),
         ("enum", "FfiError"),
         ("class", "FfiHandle"),
+        ("class", "FfiListCall"),
         ("protocol", "FfiHost"),
     ] {
         assert!(declares_type(&real, keyword, name), "{keyword} {name}");
@@ -436,4 +476,12 @@ fn every_symbol_the_package_calls_is_declared_by_the_bindgen_output() {
     assert!(real.contains("case Call("), "the FfiError case");
     assert!(real.contains("func next()"), "the handle's next");
     assert!(real.contains("func cancel()"), "the handle's cancel");
+    for method in [
+        "func firstPage()",
+        "func withPrefetch(pages:",
+        "func leave()",
+        "func span()",
+    ] {
+        assert!(real.contains(method), "the list call's {method}");
+    }
 }
