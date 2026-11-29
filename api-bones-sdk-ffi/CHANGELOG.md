@@ -6,3 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.2.0] - 2026-11-29
+
+### Other
+
+- updated the following local packages: api-bones, api-bones-transport, api-bones-page, api-bones-batch, api-bones-sdk
+
+### Breaking changes merged after the version was prepared
+
+- feat(sdk)!: polyglot SDK foundation with TypeScript, Kotlin and Swift wrappers (epic #242 stage 1)
+
