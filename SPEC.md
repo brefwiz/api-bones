@@ -654,7 +654,6 @@ library_crates:
   - api-bones-rt
   - api-bones-sdk
   - api-bones-sdk-ffi
-  - api-bones-sdk-gen
   - api-bones-sdk-macros
   - api-bones-sdk-model
   - api-bones-stream
