@@ -181,7 +181,11 @@ credential) every page the session held is dropped; an anonymous caller sends
 no credential and still carries a trace context; a stream refused before its
 first tick is renewed and replayed once, a watch that delivered a tick is never
 replayed. A panic or exception thrown by a host method is contained in Rust
-(`UNAVAILABLE`, no host text crosses). Per-call credential over a shared
+(`UNAVAILABLE`, no host text crosses). The generated Kotlin wrapper opens
+every client with a host adapter that catches `Throwable` in each hook and
+answers a fixed value, so a throwing hook never reaches uniffi, where its text
+would be printed by the process panic hook; no SDK source installs or replaces
+that hook. Per-call credential over a shared
 transport is #319.
 
 Dart: no Dart API takes or returns a credential, key, token or refresh

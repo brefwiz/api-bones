@@ -20,9 +20,30 @@ import kotlinx.coroutines.flow.Flow
 
 /** Every client of the service, opened from one host. */
 class ApiBonesSdk(baseUrl: String, host: FfiHost, numbersClientOptions: contract.sdk.v1.Numbers.NumbersOptions? = null) {
-    val numbersClient: NumbersClient = NumbersClient(NumbersClientFfi(baseUrl, host, numbersClientOptions?.toByteArray() ?: ByteArray(0)))
-    val widgetsClient: WidgetsClient = WidgetsClient(WidgetsClientFfi(baseUrl, host, ByteArray(0)))
-    val eventsClient: EventsClient = EventsClient(EventsClientFfi(baseUrl, host, ByteArray(0)))
+    private val hostGuard = GuardedHost(host)
+    val numbersClient: NumbersClient = NumbersClient(NumbersClientFfi(baseUrl, hostGuard, numbersClientOptions?.toByteArray() ?: ByteArray(0)))
+    val widgetsClient: WidgetsClient = WidgetsClient(WidgetsClientFfi(baseUrl, hostGuard, ByteArray(0)))
+    val eventsClient: EventsClient = EventsClient(EventsClientFfi(baseUrl, hostGuard, ByteArray(0)))
+}
+
+/** The app's host with every hook held to a fixed answer: nothing it throws crosses to the core. */
+private class GuardedHost(private val host: FfiHost) : FfiHost {
+    override fun credential(refresh: Boolean): ByteArray =
+        try { host.credential(refresh) } catch (refused: Throwable) { throw FfiException.Call(ByteArray(0)) }
+
+    override fun anonymous(): Boolean =
+        try { host.anonymous() } catch (refused: Throwable) { false }
+
+    override fun unauthenticated() {
+        try { host.unauthenticated() } catch (refused: Throwable) { }
+    }
+
+    override fun spanStart(start: ByteArray): ByteArray =
+        try { host.spanStart(start) } catch (refused: Throwable) { ByteArray(0) }
+
+    override fun spanEnd(end: ByteArray) {
+        try { host.spanEnd(end) } catch (refused: Throwable) { }
+    }
 }
 
 class NumbersClient internal constructor(private val ffi: NumbersClientFfi) {

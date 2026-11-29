@@ -204,7 +204,7 @@ fn the_members_the_package_reads_are_declared_by_the_bindgen_output() {
     assert!(BINDGEN_FFI.contains("val `bytes`: kotlin.ByteArray"));
     let client = read(&out, &format!("{ROOT}/ApiBonesClient.kt"));
     assert!(
-        client.contains("NumbersClientFfi(baseUrl, host, "),
+        client.contains("NumbersClientFfi(baseUrl, hostGuard, "),
         "{client}"
     );
     assert!(BINDGEN_L2.contains(
@@ -269,6 +269,87 @@ fn no_written_file_names_a_root_pin_or_verifier() {
         client.contains("class ApiBonesSdk(baseUrl: String, host: FfiHost"),
         "{client}"
     );
+}
+
+/// The hooks the bindgen output declares on its `FfiHost` interface.
+fn host_hooks() -> Vec<String> {
+    let declaration = BINDGEN_FFI
+        .split_once("public interface FfiHost {")
+        .expect("the FfiHost interface")
+        .1;
+    let body = declaration
+        .split_once("companion object")
+        .expect("the end of the interface")
+        .0;
+    body.lines()
+        .filter_map(|line| line.trim().strip_prefix("fun `"))
+        .map(|rest| rest.split_once('`').expect("a closing quote").0.to_owned())
+        .collect()
+}
+
+#[test]
+fn every_hook_of_the_host_runs_inside_a_guard_that_answers_a_fixed_value() {
+    let out = KOTLIN.generate("host-guard");
+    let client = read(&out, &format!("{ROOT}/ApiBonesClient.kt"));
+    let adapter = client
+        .split_once("private class GuardedHost(")
+        .expect("the host adapter")
+        .1
+        .split_once("\n}\n")
+        .expect("the end of the adapter")
+        .0;
+    let hooks = host_hooks();
+    assert_eq!(hooks.len(), 5, "{hooks:?}");
+    for hook in &hooks {
+        let override_of = format!("override fun {hook}(");
+        assert_eq!(adapter.matches(&override_of).count(), 1, "{hook}");
+        let at = adapter.find(&override_of).expect("the override");
+        let rest = &adapter[at..];
+        let end = rest[1..]
+            .find("override fun ")
+            .map_or(rest.len(), |next| next + 1);
+        let hook_text = &rest[..end];
+        assert!(hook_text.contains("try { host."), "{hook}: {hook_text}");
+        assert!(
+            hook_text.contains("catch (refused: Throwable)"),
+            "{hook}: {hook_text}"
+        );
+    }
+    assert_eq!(adapter.matches("catch (").count(), hooks.len());
+    assert!(
+        !client.contains("refused."),
+        "the failure of a hook is never read"
+    );
+    assert!(
+        client.contains("throw FfiException.Call(ByteArray(0))"),
+        "the credential hook refuses with a fixed answer"
+    );
+    assert_eq!(
+        client
+            .matches("NumbersClientFfi(baseUrl, hostGuard, ")
+            .count(),
+        1,
+        "the host a client opens with is the guarded one"
+    );
+    assert!(!client.contains("Ffi(baseUrl, host,"), "{client}");
+}
+
+#[test]
+fn no_written_source_installs_or_replaces_a_process_failure_handler() {
+    let out = KOTLIN.generate("panic-hook");
+    for file in ["ApiBonesClient.kt", "Errors.kt", "Pages.kt"] {
+        let text = read(&out, &format!("{ROOT}/{file}"));
+        for word in [
+            "UncaughtExceptionHandler",
+            "setDefaultUncaught",
+            "panic",
+            "Thread.setDefault",
+            "System.setErr",
+            "printStackTrace",
+        ] {
+            assert!(!text.contains(word), "{file} uses `{word}`");
+        }
+    }
 }
 
 #[test]

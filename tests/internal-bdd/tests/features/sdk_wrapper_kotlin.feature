@@ -6,7 +6,9 @@ Feature: A Layer 2 crate generates the Kotlin package that fronts its native bui
   a kotlin target. It copies the bindgen output as Layer 1 and writes a client
   entry that takes only the server's `baseUrl` and a host, plus the error and
   paging sources, the Gradle and buf files and the API surface. No symbol it
-  writes takes a trust root, pin or verifier. Generation is refused, and no
+  writes takes a trust root, pin or verifier. Every hook of the host runs in a
+  guard that answers a fixed value when it throws, so no host text reaches the
+  core. Generation is refused, and no
   package is written, when the SPEC declares no kotlin package or more than
   one, when the package is not a lower-case dotted name, when an export belongs
   to a surface that is not a kotlin target, when the bindgen output is missing,
@@ -22,6 +24,22 @@ Feature: A Layer 2 crate generates the Kotlin package that fronts its native bui
     And the package writes the file "build.gradle.kts"
     And the client entry takes only "baseUrl: String, host: FfiHost, numbersClientOptions: contract.sdk.v1.Numbers.NumbersOptions? = null"
     And no written source names a root, pin or verifier
+
+  @state:happy
+  Scenario: A host hook that throws answers a fixed refusal and its text never crosses
+    Given the test service's Layer 2 crate, its SPEC and its kotlin bindgen output
+    When the Kotlin wrapper is generated
+    Then the generation succeeded
+    And the client source declares "private class GuardedHost(private val host: FfiHost) : FfiHost"
+    And the client source declares "try { host.credential(refresh) } catch (refused: Throwable) { throw FfiException.Call(ByteArray(0)) }"
+    And the client source declares "try { host.anonymous() } catch (refused: Throwable) { false }"
+    And the client source declares "try { host.unauthenticated() } catch (refused: Throwable) { }"
+    And the client source declares "try { host.spanStart(start) } catch (refused: Throwable) { ByteArray(0) }"
+    And the client source declares "try { host.spanEnd(end) } catch (refused: Throwable) { }"
+    And the client source declares "NumbersClientFfi(baseUrl, hostGuard, "
+    And the client source never names "refused."
+    And the client source never names "UncaughtExceptionHandler"
+    And the client source never names "printStackTrace"
 
   @state:happy
   Scenario: An export that takes its arguments message whole has one parameter per field
