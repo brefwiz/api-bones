@@ -357,6 +357,12 @@ fn then_declares(world: &mut NativeWorld, signature: String) {
     assert!(client.contains(&signature), "{client}");
 }
 
+#[then(expr = "the client source never names {string}")]
+fn then_never_names(world: &mut NativeWorld, text: String) {
+    let client = client_source(world);
+    assert!(!client.contains(&text), "the client names `{text}`");
+}
+
 #[then("no written source names a root, pin or verifier")]
 fn then_no_custody(world: &mut NativeWorld) {
     let language = world.language();
