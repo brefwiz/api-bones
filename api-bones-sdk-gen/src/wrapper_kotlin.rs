@@ -112,8 +112,9 @@ const KEYWORDS: [&str; 28] = [
     "while",
 ];
 
-/// Names the generated bodies declare themselves.
-const RESERVED: [&str; 3] = ["ffi", "request", "builder"];
+/// Names the generated bodies declare themselves; `trace` and `prefetch` are
+/// the trailing parameters of a call.
+const RESERVED: [&str; 5] = ["ffi", "request", "builder", "trace", "prefetch"];
 
 /// What the SPEC says about the one Kotlin package.
 struct Package {
@@ -535,7 +536,8 @@ const GUARD: &str =
 /// The Kotlin member for `export`. `imports` collects what the bindings
 /// declare that it calls. The call has the arity of the scaffolding function:
 /// the client for a method, the arguments unless the export is a constant, and
-/// the call's context unless the export is sync.
+/// the call's context unless the export is sync. A call with a context ends
+/// with `trace`, and a list with `prefetch` before it.
 fn method_kt(
     contract: &Contract,
     service: &str,
@@ -549,12 +551,23 @@ fn method_kt(
     let args = args_of(contract, export)?;
     let function = kotlin_name(&ffi_symbol(service, &client.ty, &export.method)?);
     imports.insert(bindings.import(&function)?);
+    let traced = export.shape == Shape::Method && !export.sync;
+    let list = traced
+        && matches!(
+            export.ret,
+            Return::Handle {
+                kind: HandleKind::List,
+                ..
+            }
+        );
+    let context = if list {
+        "callCtx(trace, prefetch)"
+    } else {
+        "callCtx(trace)"
+    };
     let call = match export.shape {
         Shape::Method if export.sync => format!("{function}(ffi, request)"),
-        Shape::Method => {
-            imports.insert(bindings.import("FfiCallCtx")?);
-            format!("{function}(ffi, request, FfiCallCtx())")
-        }
+        Shape::Method => format!("{function}(ffi, request, {context})"),
         Shape::Function => format!("{function}(request)"),
         Shape::Constant => format!("{function}()"),
     };
@@ -574,6 +587,8 @@ fn method_kt(
             .filter(|arg| arg.optional)
             .map(|arg| format!("{}: {}? = null", arg.name, arg.ty)),
     );
+    params.extend(list.then(|| "prefetch: UInt? = null".to_owned()));
+    params.extend(traced.then(|| "trace: CallTrace? = null".to_owned()));
     let params = params.join(", ");
     let request = if export.shape == Shape::Constant {
         String::new()
@@ -582,50 +597,64 @@ fn method_kt(
     };
     let (suspend, ret, body) = match &export.ret {
         Return::Handle { kind, item } => {
-            let (flow, shape) = match kind {
-                HandleKind::List => {
-                    let class = item_class(contract, item, &at)?;
-                    (
-                        format!("Flow<Page<{class}>>"),
-                        format!("pagesOf({{ {call} }}, {{ {class}.parseFrom(it) }})"),
-                    )
-                }
-                HandleKind::Batch => {
-                    let class = item_class(contract, item, &at)?;
-                    (
-                        format!("Flow<List<BatchItem<{class}>>>"),
-                        format!("batchesOf({{ {call} }}, {{ {class}.parseFrom(it) }})"),
-                    )
-                }
-                HandleKind::Stream => {
-                    let (ty, read) = decoded(contract, item, "it")?
-                        .ok_or_else(|| anyhow!("{at}: a stream yields a value"))?;
-                    (
-                        format!("Flow<{ty}>"),
-                        format!("itemsOf({{ {call} }}, {{ {read} }})"),
-                    )
-                }
-            };
-            (
-                false,
-                format!(": {flow}"),
-                format!("{request}        return {shape}\n"),
-            )
+            let (ret, body) = handle_kt(contract, kind, item, &call, &request, &at)?;
+            (false, format!(": {ret}"), body)
         }
         Return::Result { ok, .. } if !export.sync => call_kt(contract, ok, &call, &request, true)?,
         Return::Value(wire) | Return::Result { ok: wire, .. } => {
             call_kt(contract, wire, &call, &request, false)?
         }
-        Return::Unit => (
-            false,
-            String::new(),
-            format!("{request}        try {{\n            {call}\n{GUARD}"),
-        ),
+        Return::Unit => (false, String::new(), guarded(&request, &call)),
     };
     let lead = if suspend { "suspend fun" } else { "fun" };
     Ok(Method {
         text: format!("    {lead} {name}({params}){ret} {{\n{body}    }}\n"),
         signature: format!("{lead} {name}({params}){ret}"),
+    })
+}
+
+/// `request`, then `statement` inside the guard that turns a failed native
+/// call into the typed error of the service.
+fn guarded(request: &str, statement: &str) -> String {
+    format!("{request}        try {{\n            {statement}\n{GUARD}")
+}
+
+/// The return type and body of a call that opens a handle: a list is a
+/// `ListCall` opened at once, a batch or a stream a cold `Flow`.
+fn handle_kt(
+    contract: &Contract,
+    kind: &HandleKind,
+    item: &Wire,
+    call: &str,
+    request: &str,
+    at: &str,
+) -> anyhow::Result<(String, String)> {
+    let flow = |adapter: &str, read: &str| {
+        format!("{request}        return {adapter}({{ {call} }}, {{ {read} }})\n")
+    };
+    Ok(match kind {
+        HandleKind::List => {
+            let class = item_class(contract, item, at)?;
+            (
+                format!("ListCall<{class}>"),
+                guarded(
+                    request,
+                    &format!("return ListCall({call}, {{ {class}.parseFrom(it) }})"),
+                ),
+            )
+        }
+        HandleKind::Batch => {
+            let class = item_class(contract, item, at)?;
+            (
+                format!("Flow<List<BatchItem<{class}>>>"),
+                flow("batchesOf", &format!("{class}.parseFrom(it)")),
+            )
+        }
+        HandleKind::Stream => {
+            let (ty, read) = decoded(contract, item, "it")?
+                .ok_or_else(|| anyhow!("{at}: a stream yields a value"))?;
+            (format!("Flow<{ty}>"), flow("itemsOf", &read))
+        }
     })
 }
 
@@ -641,13 +670,9 @@ fn call_kt(
         Some((ty, read)) => (
             suspend,
             format!(": {ty}"),
-            format!("{request}        try {{\n            return {read}\n{GUARD}"),
+            guarded(request, &format!("return {read}")),
         ),
-        None => (
-            suspend,
-            String::new(),
-            format!("{request}        try {{\n            {call}\n{GUARD}"),
-        ),
+        None => (suspend, String::new(), guarded(request, call)),
     })
 }
 
@@ -793,7 +818,10 @@ fn generate(
             format!("{root}/Errors.kt"),
             errors_kt(model, package, &service, bindings)?,
         ),
-        (format!("{root}/Pages.kt"), pages_kt(package, bindings)?),
+        (
+            format!("{root}/Pages.kt"),
+            pages_kt(&package.name, &service, bindings)?,
+        ),
     ];
     for (path, text) in &bindings.files {
         files.push((format!("{root}/ffi/{path}"), text.clone()));
@@ -863,13 +891,16 @@ fn errors_kt(
     Ok(out)
 }
 
-fn pages_kt(package: &Package, bindings: &Bindings) -> anyhow::Result<String> {
-    Ok(format!(
-        "{HEADER}package {}\n\nimport {}\nimport {}\nimport kotlinx.coroutines.flow.Flow\nimport kotlinx.coroutines.flow.flow\n{PAGES_BODY}",
-        package.name,
-        bindings.import("FfiException")?,
-        bindings.import("FfiHandle")?
-    ))
+fn pages_kt(package: &str, service: &str, bindings: &Bindings) -> anyhow::Result<String> {
+    let mut out = format!("{HEADER}package {package}\n\n");
+    for name in ["FfiCallCtx", "FfiException", "FfiHandle", "FfiListCall"] {
+        let _ = writeln!(out, "import {}", bindings.import(name)?);
+    }
+    out.push_str(
+        "import kotlinx.coroutines.flow.Flow\nimport kotlinx.coroutines.flow.flow\nimport kotlinx.coroutines.flow.transform\n",
+    );
+    out.push_str(&PAGES_BODY.replace("{ERROR}", &format!("{service}Error")));
+    Ok(out)
 }
 
 const PAGES_BODY: &str = r#"
@@ -888,6 +919,20 @@ sealed class BatchItem<out T> {
 
     class Failed(val call: bones.sdk.v1.Boundary.CallError) : BatchItem<Nothing>()
 }
+
+/** The caller's W3C trace context a call continues; null starts a new trace. */
+data class CallTrace(val traceparent: String, val tracestate: String? = null)
+
+/** The pages a list fetches ahead, at most 255. */
+private fun ahead(pages: UInt): UByte = minOf(pages, 255u).toUByte()
+
+/** What a call tells the core: its trace and, for a list, the pages fetched ahead. */
+internal fun callCtx(trace: CallTrace?, prefetch: UInt? = null): FfiCallCtx =
+    FfiCallCtx(
+        traceparent = trace?.traceparent,
+        tracestate = trace?.tracestate,
+        prefetch = prefetch?.let(::ahead),
+    )
 
 /** Runs a native call; a failure leaves as the typed error of the service. */
 private suspend fun <T> mapped(block: suspend () -> T): T =
@@ -911,17 +956,76 @@ private fun <R> deliveries(open: suspend () -> FfiHandle, decode: (ByteArray) ->
     }
 }
 
-internal fun <T> pagesOf(open: suspend () -> FfiHandle, decode: (ByteArray) -> T): Flow<Page<T>> =
-    deliveries(open) { bytes ->
-        val page = bones.sdk.v1.Boundary.Page.parseFrom(bytes)
-        Page(
-            items = page.itemsList.map { decode(it.toByteArray()) },
-            revision = page.revision,
-            fromCache = page.fromCache,
-            hasNext = page.hasNext,
-            total = if (page.hasTotal()) page.total else null,
-        )
+private fun <T> pageOf(bytes: ByteArray, decode: (ByteArray) -> T): Page<T> {
+    val page = bones.sdk.v1.Boundary.Page.parseFrom(bytes)
+    return Page(
+        items = page.itemsList.map { decode(it.toByteArray()) },
+        revision = page.revision,
+        fromCache = page.fromCache,
+        hasNext = page.hasNext,
+        total = if (page.hasTotal()) page.total else null,
+    )
+}
+
+/**
+ * A list read page by page. The walk is open as soon as the call returns and
+ * sends nothing: its first request is made by the first read. The core decides
+ * every rule: a read while another is pending, a read after `cancel`, a first
+ * page asked after a read began, and the end of the walk.
+ */
+class ListCall<T> internal constructor(
+    private val ffi: FfiListCall,
+    private val decode: (ByteArray) -> T,
+) : AutoCloseable {
+    /** The `traceparent` of the span covering the walk; null when it is not recording. */
+    val span: String? get() = ffi.span()
+
+    /** The next page; null once the walk ended or was cancelled. */
+    suspend fun next(): Page<T>? = mapped { ffi.next() }?.let { pageOf(it, decode) }
+
+    /** The first page alone, read with no page ahead; refused once a read began. */
+    suspend fun firstPage(): Page<T> = pageOf(mapped { ffi.firstPage() }, decode)
+
+    /** The pages fetched ahead, at most 255; taken at the first read. Returns this list. */
+    fun withPrefetch(pages: UInt): ListCall<T> {
+        ffi.withPrefetch(ahead(pages))
+        return this
     }
+
+    /**
+     * The pages in order. A collector that leaves, is cancelled or fails, or a
+     * page that does not decode, leaves the walk. A walk that ran out, or whose
+     * read the core refused or failed, is not left.
+     */
+    fun pages(): Flow<Page<T>> = flow {
+        var owned = true
+        try {
+            while (true) {
+                val bytes = try {
+                    mapped { ffi.next() }
+                } catch (e: {ERROR}) {
+                    owned = false
+                    throw e
+                }
+                if (bytes == null) {
+                    owned = false
+                    break
+                }
+                emit(pageOf(bytes, decode))
+            }
+        } finally {
+            if (owned) ffi.leave()
+        }
+    }
+
+    /** The items of every page, in order. */
+    fun items(): Flow<T> = pages().transform { page -> page.items.forEach { emit(it) } }
+
+    /** Ends the walk and abandons a pending read; idempotent. */
+    fun cancel() = ffi.cancel()
+
+    override fun close() = cancel()
+}
 
 internal fun <T> itemsOf(open: suspend () -> FfiHandle, decode: (ByteArray) -> T): Flow<T> =
     deliveries(open, decode)
@@ -963,6 +1067,8 @@ mod tests {
     fn a_keyword_or_a_name_the_bodies_own_is_refused() {
         assert!(ident("when".to_owned()).is_err());
         assert!(ident("request".to_owned()).is_err());
+        assert!(ident("trace".to_owned()).is_err());
+        assert!(ident("prefetch".to_owned()).is_err());
         assert_eq!(ident("widgetId".to_owned()).expect("spelled"), "widgetId");
     }
 
@@ -1269,9 +1375,7 @@ mod tests {
         let bindings = Bindings {
             files: vec![(
                 "t.kt".to_owned(),
-                format!(
-                    "package p\nclass FfiCallCtx\nsuspend fun `{function}`(`client`: TClientFfi)\n"
-                ),
+                format!("package p\nsuspend fun `{function}`(`client`: TClientFfi)\n"),
             )],
         };
         let refused = method_kt(
@@ -1375,7 +1479,7 @@ mod tests {
         let bindings = Bindings {
             files: vec![(
                 "t.kt".to_owned(),
-                format!("package p\nclass FfiCallCtx\nfun `{function}`(`client`: TFfi)\n"),
+                format!("package p\nfun `{function}`(`client`: TFfi)\n"),
             )],
         };
         method_kt(
@@ -1396,10 +1500,10 @@ mod tests {
             &contract,
             &export_of("ping", &[], Wire::Empty, Return::Unit),
         );
-        assert_eq!(unit.signature, "fun ping()");
+        assert_eq!(unit.signature, "fun ping(trace: CallTrace? = null)");
         assert!(
             unit.text.contains(&format!(
-                "        try {{\n            {}(ffi, request, FfiCallCtx())\n",
+                "        try {{\n            {}(ffi, request, callCtx(trace))\n",
                 symbol_of("ping")
             )),
             "{}",
@@ -1417,7 +1521,10 @@ mod tests {
                 },
             ),
         );
-        assert_eq!(empty.signature, "suspend fun stop()");
+        assert_eq!(
+            empty.signature,
+            "suspend fun stop(trace: CallTrace? = null)"
+        );
     }
 
     #[test]
@@ -1431,7 +1538,10 @@ mod tests {
             &contract,
             &export_of("size", &[], Wire::Empty, result.clone()),
         );
-        assert_eq!(asynchronous.signature, "suspend fun size(): UInt");
+        assert_eq!(
+            asynchronous.signature,
+            "suspend fun size(trace: CallTrace? = null): UInt"
+        );
         let synchronous = member_of(
             &contract,
             &Export {
@@ -1448,7 +1558,7 @@ mod tests {
             synchronous.text
         );
         assert!(
-            !synchronous.text.contains("FfiCallCtx"),
+            !synchronous.text.contains("callCtx"),
             "{}",
             synchronous.text
         );
@@ -1479,7 +1589,7 @@ mod tests {
         let member = member_of(&contract, &export);
         assert_eq!(
             member.signature,
-            "fun put(ids: List<UInt>, tags: List<String>, data: ByteArray, serial: ULong, limit: UInt? = null)"
+            "fun put(ids: List<UInt>, tags: List<String>, data: ByteArray, serial: ULong, limit: UInt? = null, trace: CallTrace? = null)"
         );
     }
 

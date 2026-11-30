@@ -12,8 +12,11 @@ use buffa_types::google::protobuf::{
     StringValue, Timestamp, UInt32Value, UInt64Value,
 };
 
+use api_bones_rt::{MaybeSend, MaybeSync};
+
 use crate::BOUNDARY;
 use crate::error::Error;
+use crate::handle::{Handle, ListCall};
 
 pub use buffa::MessageName;
 pub use serde_json;
@@ -170,11 +173,33 @@ pub fn encode_wrapped<T: Wrapped>(value: &T) -> Vec<u8> {
     value.wrap().encode_to_vec()
 }
 
+/// The handle of a list opened as soon as its export is called. `open` reads
+/// the arguments and makes the call; its refusal is what the handle's first
+/// read fails with. When the abort signal had already fired, `open` never runs
+/// and the handle is canceled from the start.
+#[must_use]
+pub fn opened_at_once<T: MaybeSend + 'static>(
+    aborted: bool,
+    open: impl FnOnce() -> Result<Handle<T>, Error>,
+) -> Handle<T> {
+    if aborted {
+        return Handle::born_aborted();
+    }
+    open().unwrap_or_else(Handle::refused)
+}
+
+/// What a generated adapter does when its consumer leaves a list: cancels the
+/// walk if it is still open and does nothing once it has ended. An adapter
+/// does not call it after `HANDLE_BUSY`: the pending read owns the walk.
+pub fn leave<Item: MaybeSend + MaybeSync + 'static>(list: &ListCall<Item>) {
+    list.leave();
+}
+
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 pub use {js_sys, wasm_bindgen, web_sys};
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
-pub use browser::{Lazy, Opened, on_abort, promise};
+pub use browser::{Lazy, Opened, on_abort, open_list, promise, promise_started};
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 mod browser {
@@ -183,13 +208,52 @@ mod browser {
     use std::mem;
     use std::pin::Pin;
     use std::rc::Rc;
+    use std::task::{Context, Poll};
 
+    use api_bones_rt::MaybeSend;
     use futures_util::future::{Either, select};
+    use futures_util::task::noop_waker_ref;
     use wasm_bindgen::JsValue;
 
     use crate::call::AbortFlag;
     use crate::error::Error;
     use crate::handle::Handle;
+
+    /// The list a list export returns, opened now. An abort of `signal` ends
+    /// the walk as `cancel()` does, except that when no read is pending the
+    /// next one is refused `canceled`, once; under a `signal` already aborted
+    /// the call is never made, as [`super::opened_at_once`] says.
+    pub fn open_list<T: MaybeSend + 'static>(
+        signal: &Option<web_sys::AbortSignal>,
+        open: impl FnOnce() -> Result<Handle<T>, Error>,
+    ) -> Rc<Handle<T>> {
+        let flag = AbortFlag::from_signal(signal.as_ref());
+        let aborted = flag.is_aborted();
+        let handle = Rc::new(super::opened_at_once(aborted, open).watching(flag));
+        let list = Rc::clone(&handle);
+        on_abort(signal, move || list.abort());
+        handle
+    }
+
+    /// A promise for one read of a list. `read` is polled once before this
+    /// returns, so the handle takes the read when the host asks for it: a
+    /// `cancel()` the host calls next abandons it, and it rejects with
+    /// `canceled`.
+    pub fn promise_started(
+        read: impl Future<Output = Result<JsValue, Error>> + 'static,
+    ) -> js_sys::Promise {
+        let mut read = Box::pin(read);
+        // The task the promise runs on polls again and leaves its own waker.
+        let first = read
+            .as_mut()
+            .poll(&mut Context::from_waker(noop_waker_ref()));
+        promise(None, async move {
+            match first {
+                Poll::Ready(outcome) => outcome,
+                Poll::Pending => read.await,
+            }
+        })
+    }
 
     /// What the host can do to an opened handle.
     pub trait Opened {
@@ -379,6 +443,32 @@ mod tests {
         assert!(no_options(&[]).is_ok());
         let error = no_options(&bytes).expect_err("a client without options");
         assert!(error.message.contains("no options"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_list_born_aborted_is_never_opened_and_every_first_read_says_canceled() {
+        let list = opened_at_once::<api_bones_page::Page<u8>>(true, || {
+            panic!("an aborted call is never made")
+        });
+        let refusal = list.next().await.expect_err("aborted");
+        assert_eq!(refusal.code, crate::error::CANCELED);
+        let refusal = list.first_page().await.expect_err("aborted");
+        assert_eq!(refusal.code, crate::error::CANCELED);
+        assert!(list.next().await.expect("ended").is_none());
+
+        let list = opened_at_once::<api_bones_page::Page<u8>>(true, || {
+            panic!("an aborted call is never made")
+        });
+        let refusal = list.first_page().await.expect_err("aborted");
+        assert_eq!(refusal.code, crate::error::CANCELED);
+    }
+
+    #[tokio::test]
+    async fn a_refusal_to_open_is_what_the_first_read_fails_with() {
+        let list = opened_at_once::<u8>(false, || Err(Error::invalid_argument("bad arguments")));
+        let refusal = list.next().await.expect_err("refused");
+        assert!(refusal.message.contains("bad arguments"), "{refusal}");
+        assert!(list.next().await.expect("ended").is_none());
     }
 
     #[test]

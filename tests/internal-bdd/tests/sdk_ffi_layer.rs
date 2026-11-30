@@ -319,10 +319,9 @@ fn given_host_trace(world: &mut FfiWorld, traceparent: String, tracestate: Strin
     world.host_ctx.tracestate = Some(tracestate);
 }
 
-#[given(expr = "a host context asking to fetch {int} pages ahead and to read the first page only")]
+#[given(expr = "a host context asking to fetch {int} pages ahead")]
 fn given_host_reads(world: &mut FfiWorld, ahead: u8) {
     world.host_ctx.prefetch = Some(ahead);
-    world.host_ctx.first_only = true;
 }
 
 #[given("a host context that names nothing")]
@@ -342,18 +341,16 @@ fn then_call_trace(world: &mut FfiWorld, traceparent: String, tracestate: String
     assert_eq!(ctx.tracestate, Some(tracestate));
 }
 
-#[then(expr = "the call fetches {int} pages ahead and reads the first page only")]
+#[then(expr = "the call fetches {int} pages ahead")]
 fn then_call_reads(world: &mut FfiWorld, ahead: u8) {
     let ctx = world.core_ctx.as_ref().expect("a context was read");
     assert_eq!(ctx.prefetch, Some(ahead));
-    assert!(ctx.first_only);
 }
 
 #[then("the call leaves the reads to the SDK")]
 fn then_call_leaves_reads(world: &mut FfiWorld) {
     let ctx = world.core_ctx.as_ref().expect("a context was read");
     assert_eq!(ctx.prefetch, None);
-    assert!(!ctx.first_only);
 }
 
 #[then("the call starts a new trace")]

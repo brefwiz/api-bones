@@ -23,6 +23,8 @@ use connectrpc::ConnectError;
 pub const EMITTER: &str = "bones";
 /// A handle's `next()` was called while another `next()` was still pending.
 pub const HANDLE_BUSY: &str = "HANDLE_BUSY";
+/// A list was asked for its first page alone after a read of it had begun.
+pub const READ_STARTED: &str = "READ_STARTED";
 /// The caller's identity changed between the start of a call and its answer.
 pub const IDENTITY_CHANGED: &str = "IDENTITY_CHANGED";
 /// A call did not finish within its call budget.
@@ -249,6 +251,17 @@ impl Error {
             HANDLE_BUSY,
             "CONFLICT",
             "a next() call is already pending on this handle",
+        )
+    }
+
+    /// A list was asked for its first page alone after a read of it had begun.
+    #[must_use]
+    pub fn read_started() -> Self {
+        Self::local(
+            ConnectCode::FailedPrecondition,
+            READ_STARTED,
+            "CONFLICT",
+            "a read of this list has already begun",
         )
     }
 
@@ -617,6 +630,12 @@ mod tests {
                 Error::handle_busy(),
                 "failed_precondition",
                 HANDLE_BUSY,
+                "CONFLICT",
+            ),
+            (
+                Error::read_started(),
+                "failed_precondition",
+                READ_STARTED,
                 "CONFLICT",
             ),
             (

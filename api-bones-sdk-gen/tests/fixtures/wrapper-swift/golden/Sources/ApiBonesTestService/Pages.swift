@@ -30,6 +30,158 @@ public enum BatchItem<Item: Sendable>: Sendable {
     case failed(ApiBonesError)
 }
 
+/// The caller's W3C trace context a call continues; `nil` starts a new trace.
+public struct CallTrace: Sendable {
+    public let traceparent: String
+    public let tracestate: String?
+
+    public init(traceparent: String, tracestate: String? = nil) {
+        self.traceparent = traceparent
+        self.tracestate = tracestate
+    }
+}
+
+/// What a call tells the core: its trace and, for a list, the pages fetched ahead.
+func callCtx(trace: CallTrace?, prefetch: UInt8? = nil) -> FfiCallCtx {
+    FfiCallCtx(traceparent: trace?.traceparent, tracestate: trace?.tracestate, prefetch: prefetch)
+}
+
+/// One walk of a list: its pages in order, read one at a time or as a sequence.
+///
+/// The walk is open as soon as the list call returns and sends nothing: its first request is made by the first read. Every rule of a walk is the native layer's: a read made while another is pending is refused `HANDLE_BUSY`, `firstPage` is refused `READ_STARTED` once a read began, and `cancel` ends the walk. A list the native layer refused to open fails its first read with that refusal.
+public final class ListCall<Item: Sendable>: @unchecked Sendable {
+    private let walk: Result<FfiListCall, Error>
+    private let decode: @Sendable (Data) throws -> Page<Item>
+
+    init(open: () throws -> FfiListCall, decode: @escaping @Sendable (Data) throws -> Page<Item>) {
+        walk = Result {
+            do {
+                return try open()
+            } catch {
+                throw ApiBonesError.mapped(error)
+            }
+        }
+        self.decode = decode
+    }
+
+    deinit {
+        cancel()
+    }
+
+    private var ffi: FfiListCall? {
+        try? walk.get()
+    }
+
+    /// The `traceparent` of the span covering the walk; `nil` when the tracer does not record.
+    public var span: String? {
+        ffi?.span()
+    }
+
+    /// The next page; `nil` once the walk ended or was canceled.
+    public func next() async throws -> Page<Item>? {
+        guard let bytes = try await read({ try await $0.next() }) else {
+            return nil
+        }
+        return try decode(bytes)
+    }
+
+    /// The first page alone, read with no page fetched ahead; the walk then ends. Refused once a read began.
+    public func firstPage() async throws -> Page<Item> {
+        try decode(try await read { try await $0.firstPage() })
+    }
+
+    /// The pages fetched ahead of the reader: 0 reads only the pages asked for, any larger value one ahead. Taken at the first read.
+    @discardableResult
+    public func withPrefetch(_ pages: UInt8) -> ListCall<Item> {
+        ffi?.withPrefetch(pages: pages)
+        return self
+    }
+
+    /// The pages in order, each read when it is asked for. A reader that leaves or is cancelled, or a page that does not decode, leaves the walk. A walk that ran out, or whose read the native layer refused or failed, is not left.
+    public func pages() -> AsyncThrowingStream<Page<Item>, Error> {
+        let reader = Reader(self)
+        return AsyncThrowingStream(unfolding: { try await reader.page() })
+    }
+
+    /// The items of every page, in order; the walk is read and left as `pages` does.
+    public func items() -> AsyncThrowingStream<Item, Error> {
+        let reader = Reader(self)
+        return AsyncThrowingStream(unfolding: { try await reader.item() })
+    }
+
+    /// Ends the walk and abandons a pending read; idempotent.
+    public func cancel() {
+        ffi?.cancel()
+    }
+
+    /// One read of the walk: cancelling the task abandons it.
+    private func read<Output>(_ call: (FfiListCall) async throws -> Output) async throws -> Output {
+        let ffi = try walk.get()
+        do {
+            return try await withTaskCancellationHandler {
+                try await call(ffi)
+            } onCancel: {
+                ffi.cancel()
+            }
+        } catch {
+            throw ApiBonesError.mapped(error)
+        }
+    }
+
+    /// What one sequence over the walk holds. The sequence drops it when its consumer leaves, which leaves a walk it still reads.
+    private final class Reader: @unchecked Sendable {
+        private let list: ListCall<Item>
+        private var reading = false
+        private var buffered: ArraySlice<Item> = []
+
+        init(_ list: ListCall<Item>) {
+            self.list = list
+        }
+
+        deinit {
+            leave()
+        }
+
+        func page() async throws -> Page<Item>? {
+            reading = true
+            let bytes: Data?
+            do {
+                bytes = try await list.read { try await $0.next() }
+            } catch let error as ApiBonesError {
+                reading = false
+                throw error
+            }
+            guard let bytes else {
+                reading = false
+                return nil
+            }
+            do {
+                return try list.decode(bytes)
+            } catch {
+                leave()
+                throw ApiBonesError.mapped(error)
+            }
+        }
+
+        func item() async throws -> Item? {
+            while buffered.isEmpty {
+                guard let page = try await page() else {
+                    return nil
+                }
+                buffered = page.items[...]
+            }
+            return buffered.popFirst()
+        }
+
+        private func leave() {
+            if reading {
+                reading = false
+                list.ffi?.leave()
+            }
+        }
+    }
+}
+
 func decodePage<Item: SwiftProtobuf.Message & Sendable>(_ bytes: Data, as type: Item.Type) throws -> Page<Item> {
     let page = try Bones_Sdk_V1_Page(serializedBytes: bytes)
     let total: Total? = page.hasTotal ? Total(value: page.total.value, kind: page.total.kind == .exact ? .exact : .estimate) : nil
@@ -37,7 +189,7 @@ func decodePage<Item: SwiftProtobuf.Message & Sendable>(_ bytes: Data, as type: 
         items: try page.items.map { try Item(serializedBytes: $0) },
         revision: page.revision,
         fromCache: page.fromCache,
-        hasNext: page.hasNext,
+        hasNext: page.hasNext_p,
         total: total
     )
 }

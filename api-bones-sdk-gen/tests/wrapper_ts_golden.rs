@@ -21,6 +21,7 @@ const GOLDEN_TYPES: &str = include_str!("fixtures/wrapper-ts/types.ts");
 const GOLDEN_ERRORS: &str = include_str!("fixtures/wrapper-ts/errors.ts");
 const GOLDEN_INDEX: &str = include_str!("fixtures/wrapper-ts/index.ts");
 const GOLDEN_INIT: &str = include_str!("fixtures/wrapper-ts/init.ts");
+const GOLDEN_PAGES: &str = include_str!("fixtures/wrapper-ts/pages.ts");
 const TRACKED_METHODS: &str = include_str!("../../api-bones-test-service-sdk-ts/l2-methods.json");
 const TRACKED_SURFACE: &str = include_str!("../../api-bones-test-service-sdk-ts/api-surface.d.ts");
 const TRACKED_MANIFEST: &str = include_str!("../../api-bones-test-service-sdk-ts/package.json");
@@ -118,7 +119,7 @@ fn the_snapshot_and_manifest_written_are_the_tracked_ones() {
     assert_eq!(written, tracked);
     assert_eq!(
         written["peerDependencies"]["@brefwiz/api-bones-sdk-runtime"],
-        ">=0.3.0"
+        ">=0.5.0"
     );
     assert!(written.get("private").is_none());
     let link = tracked_runtime
@@ -192,6 +193,7 @@ fn the_support_files_written_are_the_golden_ones() {
         ("errors.ts", GOLDEN_ERRORS),
         ("index.ts", GOLDEN_INDEX),
         ("init.ts", GOLDEN_INIT),
+        ("pages.ts", GOLDEN_PAGES),
     ] {
         assert_eq!(
             read(&out, &format!("src/generated/{file}")),

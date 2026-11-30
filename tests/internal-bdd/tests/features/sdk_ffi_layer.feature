@@ -81,14 +81,14 @@ Feature: The native binding layer speaks bytes a host can carry
       | unary  |
 
   @state:happy
-  Scenario: A list takes the reads its host chose
-    Given a host context asking to fetch 0 pages ahead and to read the first page only
+  Scenario: A list takes the prefetch its host chose
+    Given a host context asking to fetch 0 pages ahead
     When the host context is read for the list call
-    Then the call fetches 0 pages ahead and reads the first page only
+    Then the call fetches 0 pages ahead
 
   @state:happy
   Scenario Outline: A call that is no list leaves the reads to the SDK
-    Given a host context asking to fetch 0 pages ahead and to read the first page only
+    Given a host context asking to fetch 0 pages ahead
     When the host context is read for the <call> call
     Then the call leaves the reads to the SDK
 

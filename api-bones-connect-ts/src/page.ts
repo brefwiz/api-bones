@@ -2,7 +2,7 @@
 import { getExtension, type DescMessage, type DescMethod, type DescService } from "@bufbuild/protobuf";
 import type { BatchedClient } from "./batch.js";
 import { Code, ConnectError, type CallOptions, type Client } from "@connectrpc/connect";
-import type { ListCall, Page, PageErrorKind, PageOptions, Total } from "@brefwiz/api-bones-sdk-runtime";
+import type { Page, PagedList, PageErrorKind, PageOptions, Total } from "@brefwiz/api-bones-sdk-runtime";
 import { trace, SpanKind, SpanStatusCode, type Span } from "@opentelemetry/api";
 import { BonesError } from "./error-info.js";
 import { assertSupportedPolicySchema, indexGeneratedPolicy, type GeneratedMethodPolicyDocument, type GeneratedPagingPolicy } from "./policy.js";
@@ -29,7 +29,7 @@ export function hasPagingShape(method: DescMethod): boolean {
     method.output.fields.filter(field => field.fieldKind === "list").length === 1;
 }
 
-export type { ListCall, Page, PageErrorKind, PageOptions, Total };
+export type { PagedList, Page, PageErrorKind, PageOptions, Total };
 export class PageError extends BonesError {
   override name = "PageError";
   readonly kind: PageErrorKind;
@@ -43,7 +43,7 @@ export function isCursorRejected(error: unknown): boolean {
 }
 
 /** Lazily map each item of a list call; page metadata, cache flags and the iteration span pass through unchanged. */
-export function mapListCall<T, U>(call: ListCall<T>, f: (item: T) => U): ListCall<U> {
+export function mapListCall<T, U>(call: PagedList<T>, f: (item: T) => U): PagedList<U> {
   const mapPage = (page: Page<T>): Page<U> => ({ ...page, items: page.items.map((item) => f(item)) });
   return {
     get span() { return call.span; },
@@ -85,7 +85,7 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 /** Bind one generated unary method; transport owns retry policy. */
-export function listCall<T>(fetchPage: PageFetch, request: Record<string, unknown>, config: ListConfig<T>, options: PageOptions = {}): ListCall<T> {
+export function listCall<T>(fetchPage: PageFetch, request: Record<string, unknown>, config: ListConfig<T>, options: PageOptions = {}): PagedList<T> {
   let activeSpan: Span | undefined;
   async function* iterate(prefetch: 0 | 1, retain: boolean): AsyncGenerator<Page<T>> {
     const controller = new AbortController();
@@ -249,9 +249,9 @@ type ListItem<R> = { [K in keyof R]: R[K] extends readonly (infer T)[] ? T : nev
 type HasPage<R> = Extract<R[keyof R], { nextCursor: string; revision: string }> extends never ? false : true;
 export type PagedClient<S extends DescService, C = Client<S>> = {
   [K in keyof C]: C[K] extends (request: infer R, ...args: never[]) => Promise<infer O>
-    ? HasPage<O> extends true ? (request: R, options?: PageOptions) => ListCall<ListItem<O>> : C[K]
+    ? HasPage<O> extends true ? (request: R, options?: PageOptions) => PagedList<ListItem<O>> : C[K]
     : C[K] extends (request: infer R, ...args: never[]) => AsyncIterable<infer O>
-      ? HasPage<O> extends true ? (request: R, options?: PageOptions) => ListCall<ListItem<O>> : C[K]
+      ? HasPage<O> extends true ? (request: R, options?: PageOptions) => PagedList<ListItem<O>> : C[K]
       : C[K];
 };
 export function pagedClient<S extends DescService, C extends Client<S> | BatchedClient<S> = Client<S>>(client: C, policy: GeneratedMethodPolicyDocument, cache?: RevisionCache): PagedClient<S, C> {

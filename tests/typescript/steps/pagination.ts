@@ -8,7 +8,7 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import { create, fromBinary, fromJson, toBinary, toJson } from "@bufbuild/protobuf";
 import { TotalSchema, type TotalMessage as Total } from "@brefwiz/api-bones-connect";
 import { After, Given, Then, When } from "@cucumber/cucumber";
-import { createPlatformClient, encodeErrorInfo, isCursorRejected, listCall, pagedClient, PageError, RevisionCache, type Page, type ListCall, type ListConfig, type PageFetch } from "@brefwiz/api-bones-connect";
+import { createPlatformClient, encodeErrorInfo, isCursorRejected, listCall, pagedClient, PageError, RevisionCache, type Page, type PagedList, type ListConfig, type PageFetch } from "@brefwiz/api-bones-connect";
 import { storedWidgetOwner, storedWidgetParts, lockWidgetReads, unlockWidgetReads, waitForBlockedWidgetRead, startWidgetsListener, stopWidgetsListener } from "../provider/widgets.ts";
 import { prepareBatch, state, split, type BatchState, type BatchWorld } from "./batch.ts";
 import { CONNECT_CODE_NAMES } from "./support.ts";
@@ -43,7 +43,7 @@ Then("the total kind travels as {int} on the wire and {string} in JSON", functio
   assert.deepEqual(fromBinary(TotalSchema, wire), total);
 });
 const pagingPolicy = { kind: "unary" as const, itemField: "items", pageField: "page", requestPageField: "page" };
-type PartList = (request: object, options?: object) => ListCall<string>;
+type PartList = (request: object, options?: object) => PagedList<string>;
 type PartsResponse = { items: string[]; page?: { nextCursor: string; revision: string } };
 interface PagingWorld extends BatchWorld {
   reportedTotal?: Total;

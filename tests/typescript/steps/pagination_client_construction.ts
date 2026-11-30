@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { After, Given, Then, When } from "@cucumber/cucumber";
-import { createPlatformClient, pagedClient, PagingPolicyError, type Page, type ListCall, type GeneratedMethodPolicyDocument } from "@brefwiz/api-bones-connect";
+import { createPlatformClient, pagedClient, PagingPolicyError, type Page, type PagedList, type GeneratedMethodPolicyDocument } from "@brefwiz/api-bones-connect";
 import { compileContract } from "./descriptor_contract.ts";
 import { prepareBatch, state, split, type BatchWorld, type BatchClient } from "./batch.ts";
 
@@ -21,7 +21,7 @@ service Entries {
     option (bones.v1.call_shape) = CALL_SHAPE_FINITE_STREAM;
   }
 }`;
-type ComposedClient = BatchClient & { listWidgetParts(request: { widgetId: string }, options?: { prefetch: 0 }): ListCall<string> };
+type ComposedClient = BatchClient & { listWidgetParts(request: { widgetId: string }, options?: { prefetch: 0 }): PagedList<string> };
 interface PaginationConstructionWorld extends BatchWorld {
   missingPagingMethod?: string;
   pagingConstructionError?: unknown;

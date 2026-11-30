@@ -16,7 +16,8 @@
 
 ### Added
 
-- Add `mapListCall(call, f)`: a lazy `ListCall<T>` to `ListCall<U>` adapter so SDK wrappers return domain types from `pagedClient` lists. Page metadata, cache flags and `span` pass through; nothing is buffered.
+- **BREAKING** `listCall`, `pagedClient` lists, `mapListCall` and `BatchGroup.call` are typed `PagedList<T>` of `@brefwiz/api-bones-sdk-runtime`, which this package re-exports in place of `ListCall<T>`. Code that names `ListCall<T>` for these lists names `PagedList<T>`. `ListCall<T>` now extends `PagedList<T>` with `cancel()` and is the list a generated wrapper returns.
+- Add `mapListCall(call, f)`: a lazy `PagedList<T>` to `PagedList<U>` adapter so SDK wrappers return domain types from `pagedClient` lists. Page metadata, cache flags and `span` pass through; nothing is buffered.
 - Add `createPlatformClient(service, transport, policy)` and `PlatformClient` for generated SDK composition: batching, paging and one identity-bound revision cache per client. Preserve the two-argument raw constructor.
 - Export the generated `bones.v1.Total` schema as `TotalSchema`, `Total_Kind` and `TotalMessage` from the package root.
 

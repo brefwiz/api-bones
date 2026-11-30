@@ -60,6 +60,7 @@ pub fn generate(manifest: &Path, out_dir: &Path) -> Result<PathBuf, String> {
         .out_dir(out_dir)
         .generate_json(true)
         .emit_register_fn(false)
+        .emit_rerun_directives(false)
         .include_file("_connectrpc.rs")
         .compile()
         .map_err(|e| format!("generate the probe clients: {e}"))?;

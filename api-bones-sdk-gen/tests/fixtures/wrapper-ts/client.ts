@@ -8,7 +8,6 @@ import {
   hostOf,
   iterableOf,
   JsSpanSink,
-  listCallOf,
   mapCallError,
   pageOrigin,
   RUNTIME_BOUNDARY,
@@ -18,6 +17,7 @@ import {
 } from "@brefwiz/api-bones-sdk-runtime";
 import type * as glue from "./api_bones_test_service_l2.js";
 import { init, loaded, WRAPPER_BOUNDARY } from "./init.js";
+import { listCall } from "./pages.js";
 import type { CallOptions, ListOptions } from "./types.js";
 import { WatchArgsSchema, type WatchArgs } from "./proto/contract/sdk/v1/events_pb.js";
 import { ClampArgsSchema, EightFieldsSchema, ListNumbersArgsSchema, NumberSchema as contract_sdk_v1_NumberSchema, NumbersOptionsSchema, type ClampArgs, type EightFields, type ListNumbersArgs, type Number as contract_sdk_v1_Number, type NumbersOptions } from "./proto/contract/sdk/v1/numbers_pb.js";
@@ -58,8 +58,9 @@ export class NumbersClient {
   list(opts?: ListOptions): ListCall<contract_sdk_v1_Number> {
     const ctx = callCtx(opts?.signal);
     const request = toBinary(ListNumbersArgsSchema, create(ListNumbersArgsSchema, { pageSize: opts?.pageSize }));
-    return listCallOf<contract_sdk_v1_Number, Uint8Array>({
-      openPages: (prefetch, firstOnly) => this.#wasm.api_bones__NumbersClient__list(request, ctx.traceparent, ctx.tracestate, ctx.signal, prefetch ?? opts?.prefetch, firstOnly ?? false),
+    return listCall<contract_sdk_v1_Number>({
+      walk: this.#wasm.api_bones__NumbersClient__list(request, ctx.traceparent, ctx.tracestate, ctx.signal),
+      prefetch: opts?.prefetch,
       decodePage: (delivered) => decodePage(delivered, contract_sdk_v1_NumberSchema),
       mapError,
       sink,
@@ -89,8 +90,9 @@ export class WidgetsClient {
   listWidgetParts(widgetId: string, opts?: ListOptions): ListCall<WidgetPart> {
     const ctx = callCtx(opts?.signal);
     const request = toBinary(ListWidgetPartsArgsSchema, create(ListWidgetPartsArgsSchema, { widgetId, pageSize: opts?.pageSize }));
-    return listCallOf<WidgetPart, Uint8Array>({
-      openPages: (prefetch, firstOnly) => this.#wasm.api_bones__WidgetsClient__list_widget_parts(request, ctx.traceparent, ctx.tracestate, ctx.signal, prefetch ?? opts?.prefetch, firstOnly ?? false),
+    return listCall<WidgetPart>({
+      walk: this.#wasm.api_bones__WidgetsClient__list_widget_parts(request, ctx.traceparent, ctx.tracestate, ctx.signal),
+      prefetch: opts?.prefetch,
       decodePage: (delivered) => decodePage(delivered, WidgetPartSchema),
       mapError,
       sink,

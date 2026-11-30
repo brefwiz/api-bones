@@ -7,6 +7,7 @@ import {
   type Page,
   type PageError,
   type PageErrorKind,
+  type PagedList,
 } from "../src/index.js";
 
 /** `true` only when each type is assignable to the other. */
@@ -29,8 +30,12 @@ interface ConsumedListCall<T> {
   items(): AsyncIterable<T>;
   firstPage(): Promise<ConsumedPage<T>>;
   withPrefetch(pages: 0 | 1): ConsumedListCall<T>;
+  cancel(): void;
   readonly span?: Span;
 }
+type ConsumedPagedList<T> = Omit<ConsumedListCall<T>, "cancel" | "withPrefetch"> & {
+  withPrefetch(pages: 0 | 1): ConsumedPagedList<T>;
+};
 type ConsumedPageError = {
   readonly kind: "cursor_invalid" | "cursor_expired" | "cursor_query_mismatch" | "rpc";
   readonly deliveredPages: number;
@@ -46,6 +51,13 @@ describe("the list surface is structurally the one a paged-list consumer reads",
     const consumed: Same<ListCall<Row>, ConsumedListCall<Row>> = true;
     const page: Same<Page<Row>, ConsumedPage<Row>> = true;
     expect([consumed, page]).toEqual([true, true]);
+  });
+
+  it("PagedList is the list without cancel, and every ListCall is one", () => {
+    const consumed: Same<PagedList<Row>, ConsumedPagedList<Row>> = true;
+    const widens: ListCall<Row> extends PagedList<Row> ? true : false = true;
+    const cancels: "cancel" extends keyof PagedList<Row> ? true : false = false;
+    expect([consumed, widens, cancels]).toEqual([true, true, false]);
   });
 
   it("PageError and its kinds", () => {

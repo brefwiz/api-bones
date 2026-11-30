@@ -38,7 +38,9 @@
 # Every row is locked by SDKSpec amendment A3 (epic #242; D4 Dart formatError
 # over Pigeon, C12); the Python and Go rows read the merged A2 text (#332) of
 # C1, C5 and C12 and the A3 additions there. No row is owed in this lock:
-# custody K1-K8 (`host.fault`, #329/#330) is the S84+ re-lock and has no row.
+# custody K1-K8 (`host.fault`, #329/#330) is the S91+ re-lock and has no row.
+# The A4 scenarios S86-S90 read only members locked here; the TypeScript
+# abort signal (surface `sdk-list-abort`) is outside the lock and has no row.
 #
 # `sync.owner` is the qualifier a test writes before a `sync.*` member
 # (`<owner>.<member>`): a class (`NumbersClient`), a package or module
@@ -50,7 +52,7 @@
 # scope end) rather than an emittable name.
 #
 # Targets: rust, typescript, kotlin, swift, dart, python, go (the SDKSpec
-# `SDK targets`, 7; SPEC.md blob fb6561934e240b057e6e00d9358a63caf4b5e0fb).
+# `SDK targets`, 7; SPEC.md blob a453667a66b76fbace55381d64c2956549792fdf).
 # rust has no emitter and no table (direct backend, cucumber); each of the
 # six others has one table. kotlin, swift, python and go carry the 57 row keys;
 # typescript and dart carry 55, with no `list_call.close` and no
@@ -60,7 +62,7 @@
 schema = "bones.sdk.members.v1"
 surface = "sdk-call"
 spec = "docs/sdkspec-sdk-call.md"
-spec_lock_blob = "fb6561934e240b057e6e00d9358a63caf4b5e0fb"
+spec_lock_blob = "a453667a66b76fbace55381d64c2956549792fdf"
 targets = ["kotlin", "typescript", "swift", "dart", "python", "go"]
 
 # `expect.surface{member, kind}`: the Gherkin names a member by its Rust name

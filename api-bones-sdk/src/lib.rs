@@ -4,8 +4,8 @@
 //! Every language binding speaks through these types:
 //!
 //! - [`Error`]: the `api-bones.error/v1` wire error, with the local refusals
-//!   the core makes itself (`HANDLE_BUSY`, `CANCELED`, `IDENTITY_CHANGED`,
-//!   `CALL_BUDGET_ELAPSED`).
+//!   the core makes itself (`HANDLE_BUSY`, `READ_STARTED`, `CANCELED`,
+//!   `IDENTITY_CHANGED`, `CALL_BUDGET_ELAPSED`).
 //! - The protobuf boundary: every value that crosses between a host and the
 //!   core is the encoding of a `bones.sdk.v1` message, never text. The
 //!   encoders a binding needs are reached through `__private`.
@@ -27,6 +27,8 @@ mod ctx;
 mod error;
 mod handle;
 mod span;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod test_pages;
 
 /// The version of the boundary this core speaks: the messages of
 /// `bones.sdk.v1` and the export shapes of the generated wrappers. A wrapper
@@ -40,8 +42,8 @@ pub use ctx::CallCtx;
 pub use error::{
     Arg, CALL_BUDGET_ELAPSED, CANCELED, EMITTER, Error, HANDLE_BUSY, IDENTITY_CHANGED,
     INSECURE_ANCHORED_PEER, INSECURE_IN_FLEET, PEER_ANCHOR_REFUSED, PEER_DESTINATION_REFUSED,
-    PEER_IDENTITY_REFUSED, PageDetail, PageKind, SDK_BOUNDARY_MISMATCH, UNUSABLE_ANCHOR,
-    UNUSABLE_PEER_IDENTITY, WORKLOAD_IDENTITY_UNAVAILABLE, platform_of_connect,
+    PEER_IDENTITY_REFUSED, PageDetail, PageKind, READ_STARTED, SDK_BOUNDARY_MISMATCH,
+    UNUSABLE_ANCHOR, UNUSABLE_PEER_IDENTITY, WORKLOAD_IDENTITY_UNAVAILABLE, platform_of_connect,
 };
 pub use handle::{Batch, Handle, ListCall, Stream};
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]

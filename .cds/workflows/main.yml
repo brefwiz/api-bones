@@ -273,11 +273,55 @@ jobs:
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/rust-cache-restore@main
         with:
           job-class: gate-e2e-rust
+      # A report the restored target directory carries is not this run's.
+      - id: e2e-rust-junit-clear
+        run: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          rm -f target/cucumber-junit-*.xml
       - id: e2e-rust
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/make-target@main
         with:
           checkout: "false"
           make-target: ci-e2e-rust
+      # The cucumber reports for the verdict. stage_junit.py redacts them and
+      # names each verdict-junit__gate-e2e-rust__e2e-rust__scenario__<n>.xml.
+      - id: verdict-junit-stage
+        if: ${{ always() }}
+        run: |
+          #!/usr/bin/env bash
+          set -uo pipefail
+          STAGE_JUNIT=/opt/ci-workflows/ci-scripts/verdict/stage_junit.py
+          if [ -r "$STAGE_JUNIT" ]; then
+            python3 "$STAGE_JUNIT" --glob 'target/cucumber-junit-*.xml' \
+              --job gate-e2e-rust --action e2e-rust --kind scenario
+          else
+            echo "::warning::verdict: this image predates $STAGE_JUNIT; this job's JUnit is not staged for the verdict manifest" >&2
+          fi
+      - id: verdict-junit-upload
+        if: ${{ always() }}
+        uses: actions/uploadArtifact
+        with:
+          path: /tmp/verdict-junit-stage/verdict-junit__*.xml
+          if-no-files-found: ignore
+      # The job cgroup's peak memory and OOM counters, in the job log and an
+      # artifact.
+      - id: e2e-rust-memory
+        if: ${{ always() }}
+        run: |
+          #!/usr/bin/env bash
+          set -uo pipefail
+          mkdir -p /tmp/e2e-rust-memory
+          for f in /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.events; do
+            echo "== $f"
+            cat "$f" 2>/dev/null || echo "unavailable"
+          done | tee /tmp/e2e-rust-memory/e2e-rust-memory__gate-e2e-rust.log
+      - id: upload-e2e-rust-memory
+        if: ${{ always() }}
+        uses: actions/uploadArtifact
+        with:
+          path: /tmp/e2e-rust-memory/e2e-rust-memory__*.log
+          if-no-files-found: ignore
       - id: sccache-stats
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/sccache-stats@main
       - id: rust-cache-save
@@ -312,9 +356,19 @@ jobs:
       # api-bones-types generates its sources with cargo, whose config
       # requires the brefwiz registry.
       CARGO_REGISTRIES_BREFWIZ_TOKEN: ${{ vars.brefwiz-pr-readonly.CARGO_REGISTRIES_BREFWIZ_TOKEN }}
+      RUSTC_WRAPPER: sccache
+      SCCACHE_REDIS: ${{ vars.brefwiz-vars.SCCACHE_REDIS }}
+      CARGO_INCREMENTAL: "0"
+      CI_CACHE_S3_URL: ${{ vars.brefwiz-vars.CI_CACHE_S3_URL }}
+      CI_CACHE_KEY_ID: ${{ vars.brefwiz-pr-readonly.CI_CACHE_KEY_ID }}
+      CI_CACHE_KEY_SECRET: ${{ vars.brefwiz-pr-readonly.CI_CACHE_KEY_SECRET }}
     steps:
+      # History is read here: the runtime floor lane asks the package-lane
+      # planner, which reads each lane's commits since its last tag.
       - id: checkout
         uses: actions/checkout
+        with:
+          depth: 0
       - id: npm-auth
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/npm-auth@main
         with:
@@ -341,6 +395,13 @@ jobs:
             echo "::error::ts: the postgres service this job declares is not reachable at postgres:5432." >&2
             exit 1
           fi
+      # The Rust builds of the two steps below run outside any composite that
+      # embeds a target-dir cache, so this job restores and saves its own
+      # snapshot beside sccache.
+      - id: rust-cache-restore
+        uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/rust-cache-restore@main
+        with:
+          job-class: ts
       - id: ts
         run: |
           #!/usr/bin/env bash
@@ -348,6 +409,22 @@ jobs:
           python3 /opt/ci-workflows/ci-scripts/ts-command.py \
             --kind build --timeout-seconds 1800 --log-file /tmp/ci-ts.log \
             -- make ci-ts
+      # The Kotlin host of the generated-list smoke cases. In this job because
+      # it runs against the test service ci-ts has just built; the compiler and
+      # jars are the image's, so nothing resolves from Maven here.
+      - id: jvm-sdk-smoke
+        run: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          make ci-jvm-sdk-smoke
+      # The Swift host of the generated-list smoke cases, in this job for the
+      # same reason. The toolchain, protoc-gen-swift and the swift-protobuf
+      # source are the image's, so nothing is downloaded here.
+      - id: swift-sdk-smoke
+        run: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          make ci-swift-sdk-smoke
       # Emitted here rather than in the analysing job because the producer asks
       # the type checker which classes satisfy a port, so it needs the resolved
       # program this job just built. Run before the install and half the imports
@@ -357,6 +434,36 @@ jobs:
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/typerel-typescript-emit@main
         with:
           artifact-name: typerel-typescript
+      - id: sccache-stats
+        uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/sccache-stats@main
+      - id: rust-cache-save
+        if: ${{ always() }}
+        uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/rust-cache-save@main
+        with:
+          job-class: ts
+      # The ts step's log, for the verdict. Only the bounded, redacted excerpt
+      # that stage_log.py writes is uploaded.
+      - id: verdict-log-stage
+        if: ${{ always() }}
+        run: |
+          #!/usr/bin/env bash
+          set -uo pipefail
+          if [ -f /tmp/ci-ts.log ]; then
+            mkdir -p /tmp/ci-step-logs/ts
+            cp /tmp/ci-ts.log /tmp/ci-step-logs/ts/ts.log
+          fi
+          STAGE_LOG=/opt/ci-workflows/ci-scripts/verdict/stage_log.py
+          if [ -r "$STAGE_LOG" ]; then
+            python3 "$STAGE_LOG" --job ts --step 'ts=${{ steps.ts.outcome }}'
+          else
+            echo "::warning::verdict: this image predates $STAGE_LOG; this job's failed-step logs are not staged for the verdict manifest" >&2
+          fi
+      - id: verdict-log-upload
+        if: ${{ always() }}
+        uses: actions/uploadArtifact
+        with:
+          path: /tmp/verdict-log-stage/verdict-log__*.txt
+          if-no-files-found: ignore
 
   # What the browser module of a Connect client weighs, per capability.
   # DAG contract: requirement = the probe builds in every variant and the

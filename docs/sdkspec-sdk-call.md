@@ -72,6 +72,41 @@ architecture or QA verdict.
   Scope: principal-engineer verdict B on #323 (comment 458718): #323 merged at
   five targets, this follow-up adds `python` and `go` (78 × 7 cells) doc-only
   into rc, the five existing targets' rows unchanged.
+- Amendment A4: sdk-architect lock of 2026-11-29 (#336): `pages()` leaves a
+  walk Rust ended uncanceled (the `pages` rows below; `Handle::next` and
+  `Handle::first_page` in `api-bones-sdk/src/handle.rs`). Amended 2026-11-29 for
+  A4: 85 scenarios × 7 targets = 595 cells; S84 (first page after a `pages()`
+  walk ran out) and S85 (first page after a `pages()` walk was refused) are
+  appended after S83 in `sdk_call.feature`; the 581 earlier cells are
+  byte-identical; K1-K8 move to S86 … S93.
+  Amended again 2026-11-29 for A4 (#338 review, principal-engineer fold of
+  the TypeScript list smoke cases into `sdk_call.feature`): 90 scenarios × 7
+  targets = 630 cells; S86 (first page after a cancel that followed a read:
+  `CANCELED`, not `READ_STARTED`), S87 (a cancel during a pending read drops
+  its request at the server), S88 (first page after an item walk was left:
+  `CANCELED`), S89 (`withPrefetch(0)` over the call's prefetch) and S90 (a
+  list opened inside a caller trace carries it on every page) are appended
+  after S85 in file order; the 595 earlier cells are byte-identical; K1-K8
+  move to S91 … S98. Each is a C5 or C1/C9 rule this lock already states,
+  read through members it already locks, so no member row is added. The
+  three per-call abort-signal smoke cases are not canonical `sdk-call`
+  scenarios: only TypeScript takes an abort signal (the FFI list has no
+  `abort` and `FfiCallCtx` no signal; a Go done `ctx` is host cancellation,
+  answered `ctx.Err()`, C5), and this lock has no N/A cell and treats any
+  skip as red (C15 green rules (2) and (4)). They form the TypeScript-only
+  surface `sdk-list-abort` (`tests/sdk-call/features/sdk_list_abort.feature`,
+  feature-tagged `@ts-sdk-only`, as the other TypeScript-only surfaces of
+  this lane), outside this lock, with no member row and no cell on any other
+  target.
+  The adapter leaves through `leave()` (core, and the `FfiListCall` and wasm
+  list-class exports): it is `cancel()` on a walk still open, a pending read
+  included, and nothing on a walk that has ended. Only generated adapters call
+  it; no SDK gains a public member. They never call it after `HANDLE_BUSY`
+  (the pending read owns the walk). There is no first-only read choice:
+  `FfiCallCtx` has no `first_only`, a wasm list export takes no `prefetch` or
+  `firstOnly` parameter, and `firstPage()` and `withPrefetch()` (`setPrefetch`
+  on the wasm class) are the one way. Dart `withPrefetch(int)` refuses a
+  negative value with `ArgumentError` and passes a value above 255 as 255.
 - Amendment A3: sdk-architect native-tests contract lock of 2026-11-28 (R9).
   It was read at feat/testkit-lane 54bea654
   (`api-bones-sdk-testkit/src/{program,table/rows,interp/direct}.rs`,
@@ -125,17 +160,25 @@ architecture or QA verdict.
 ## SDKSpec
 
 Status: locked
-Open questions: 0 for the 581 cells (Q1 decided, C15); owed to the S84+
+Open questions: 0 for the 630 cells (Q1 decided, C15); owed to the S91+
 re-lock (#329): K1-K8, the Result-returning `FfiHost` hooks FFI
 change (#330), the custody D2 Rust fix (#328) and the custody D1 Swift check
 (#327; Kotlin guard merged #331) (C15, C16), none a cell of this lock.
-SPEC revision: the commit that adds A3, whose parent is
-e69de97d (rc, A2 #332 merged); `SPEC.md` blob
-fb6561934e240b057e6e00d9358a63caf4b5e0fb (`git rev-parse HEAD:SPEC.md` at
-apply time, unchanged since A2). The lock is valid only while
-`git rev-parse <reviewed commit>:SPEC.md` equals that blob, except for the
-additions and the testkit-change `SPEC.md` path entries C15 names (one target
-per implementing change).
+SPEC revision: the #338 commit (feat/runtime-list-pages, parent 78734986,
+rc); `SPEC.md` blob a453667a66b76fbace55381d64c2956549792fdf
+(`git hash-object SPEC.md` at apply time). It is the A3 blob
+fb6561934e240b057e6e00d9358a63caf4b5e0fb plus two additions: one packaging
+paragraph (the generator's runtime floor, `tests/typescript-floor`,
+l.740-747), outside `sdk_surfaces`, and the TypeScript-only `sdk-list-abort`
+surface stanza (A4: contract `tests/sdk-call/features/sdk_list_abort.feature`,
+target `typescript` with package `"@brefwiz/api-bones-test-service-sdk"`, no
+`l2_methods`), which this lock does not cover. The `sdk-call` stanza (l.446)
+and its `l2_methods` (l.448) are byte-identical, so no cell changes with the
+re-pin. The lock is valid only while `git rev-parse <reviewed commit>:SPEC.md`
+equals that blob, except for the additions and the testkit-change `SPEC.md`
+path entries C15 names (one target per implementing change). Any other
+`SPEC.md` change
+needs a re-pin by sdk-architect before the lock is used.
 Amended 2026-11-28 for the evidence-harness ruling (C15). Re-locked
 2026-11-28 after #322 reached rc (parent was b7d8af5d, blob 03c8ba88): 78
 scenarios, amendment A1 (Kotlin/Swift `ListCall`, per-call trace, prefetch;
@@ -148,6 +191,8 @@ targets byte-identical; no `SPEC.md` change. Amended 2026-11-28 for A3
 first-page scenarios S28-S32 are new, and S28 … S78 became S33 … S83; the 546
 earlier cells are byte-identical except for their renumbered Contract ID and
 the Proof column (C15).
+Amendment A1 (Kotlin and Swift, D1 and D2) lands in #338; C1's nullable
+`baseUrl` stays with #325.
 SDK targets: [rust, typescript, kotlin, swift, dart, python, go]
 SDK surfaces:
   - id: sdk-call
@@ -155,7 +200,7 @@ SDK surfaces:
     targets: [rust, typescript, kotlin, swift, dart, python, go]
     packages: {rust: [api-bones-test-service-l2], typescript: ["@brefwiz/api-bones-test-service-sdk"], kotlin: [com.brefwiz.apibones.testservice], swift: [ApiBonesTestService], dart: [api_bones_test_service_sdk], python: [brefwiz_apibones_testservice], go: [github.com/brefwiz/apibones/testservice]}
     canonical_endpoints: []
-    canonical_scenarios: [S01 … S83, listed in the parity matrix]
+    canonical_scenarios: [S01 … S90, listed in the parity matrix]
 
 Normalized by `spec-load --sdk-surfaces` at that blob: `languages: [rust,
 typescript]`, `ownership: {}`, surface `sdk-call` with `owns: []`, targets
@@ -167,7 +212,7 @@ names for `NumbersService/ListNoSideEffects`, `WidgetsService/ListWidgetParts`,
 `WidgetsService/GetWidget`, `WidgetsService/BatchGetWidgets`,
 `EventsService/Watch`), read from `SPEC.md` directly, not from the helper.
 The surface owns no RPC endpoint (it is a library with no image), so the
-matrix has scenario rows only: 83 scenarios × 7 targets = 581 cells, each
+matrix has scenario rows only: 90 scenarios × 7 targets = 630 cells, each
 once. Kotlin, Swift, Dart, Python and Go are declared by this lock and enter
 `SPEC.md` per C15. No mobile pilot
 allowlist, no deferred endpoint, no deferred cell. Against the 72 of the first
@@ -261,7 +306,7 @@ Per-call trace (A1 D1): every non-sync Kotlin and Swift member takes a
 trailing `trace: CallTrace? = null` / `nil`, `data class CallTrace(val
 traceparent: String, val tracestate: String? = null)` (Swift `struct
 CallTrace: Sendable` with the same two fields); `null` starts a new trace. It
-maps to `FfiCallCtx { traceparent, tracestate, prefetch, first_only: false }`
+maps to `FfiCallCtx { traceparent, tracestate, prefetch }`
 in one generated helper; the wrapper never validates a `traceparent` (Rust
 rule). It is an argument, not a `CoroutineContext` element or task-local,
 because `list()` is non-suspending and binds its trace at call time, as Rust
@@ -269,8 +314,8 @@ because `list()` is non-suspending and binds its trace at call time, as Rust
 ctx for them). Dart takes no trace argument: Dart traces on the native side
 (C9). The generator reserves `trace` and `prefetch` as names (an `Args` field
 so named is refused). Prefetch (A1 D2) is on every list member of every
-target and on `ListCall.withPrefetch`; `firstOnly` is never an argument, only
-`ListCall.firstPage()`. Kotlin and Swift sync exports are synchronous
+target and on `ListCall.withPrefetch`; the first page alone is never an
+argument, only `ListCall.firstPage()`. Kotlin and Swift sync exports are synchronous
 FFI calls; Dart reaches them through one Pigeon HostApi, hence `Future`
 (a platform channel has no synchronous call). The Kotlin golden's private
 `pagesOf` adapter is deleted (no dead code); `deliveries`, `itemsOf` and
@@ -389,11 +434,13 @@ refusal, prefetch late binding, walk end):
 |---|---|---|---|---|---|
 | next page | none: `pages()[Symbol.asyncIterator]().next()` | `suspend fun next(): Page<T>?` | `func next() async throws -> Page<T>?` | `Future<Page<T>?> next()` | `null` after the end, as often as asked; a second `next()` while one is pending refuses `HANDLE_BUSY`, the pending one unaffected |
 | first page | `firstPage(): Promise<Page<T>>` | `suspend fun firstPage(): Page<T>` | `func firstPage() async throws -> Page<T>` | `Future<Page<T>> firstPage()` | reads exactly one page with prefetch 0 whatever was asked, then drains so the walk span ends `ok` once and a later `next()` is `null` with no request; `hasNext` says whether a next page follows; refused `CANCELED` once `cancel()` was called, whether or not a read started (the canceled flag every `cancel()` sets is checked first), else `READ_STARTED` (Connect `FAILED_PRECONDITION`, platform `CONFLICT`) once any read has started |
-| pages | `pages(): AsyncIterable<Page<T>>` | `fun pages(): Flow<Page<T>>` | `func pages() -> AsyncThrowingStream<Page<T>, Error>` | `Stream<Page<T>> pages()` | adapter pumping `next()`; cancelling, leaving or failing the collector, task or subscription calls `cancel()`, except on `HANDLE_BUSY` (the pending read owns the walk; list-call.ts rule) |
+| pages | `pages(): AsyncIterable<Page<T>>` | `fun pages(): Flow<Page<T>>` | `func pages() -> AsyncThrowingStream<Page<T>, Error>` | `Stream<Page<T>> pages()` | adapter pumping `next()`; leaving, cancelling or failing the collector, task or subscription early, or a page that does not decode, calls `leave()` (A4); a walk that ran out (`next()` `null`) or whose `next()` failed in Rust does not (Rust has ended the span and dropped the source), so a later `firstPage()` refuses `READ_STARTED`, not `CANCELED`; never on `HANDLE_BUSY` (the pending read owns the walk; list-call.ts rule) |
 | items | `items(): AsyncIterable<T>` | `fun items(): Flow<T>` | `func items() -> AsyncThrowingStream<T, Error>` | `Stream<T> items()` | adapter flattening `pages()` in order; leaving early cancels the walk |
 | prefetch | `withPrefetch(pages: 0 \| 1): ListCall<T>` | `fun withPrefetch(pages: UInt): ListCall<T>` (clamped to 255) | `@discardableResult func withPrefetch(_ pages: UInt8) -> ListCall<T>` | `ListCall<T> withPrefetch(int pages)` | in place, returns the same list; 0 reads only pages asked, any larger value one ahead; wins over the call's `prefetch`; takes effect at the first page request, changes nothing after |
 | span | `readonly span?: Span` (OTel) | `val span: String?` | `var span: String? { get }` | `Future<String?> span()` | `traceparent` of the walk span, readable right after the list call and unchanged after the walk ends or is canceled, `null` when the tracer does not record |
 | cancel | `cancel(): void` | `fun cancel()`; `AutoCloseable.close()` = `cancel()` | `func cancel()`; `deinit` cancels | `Future<void> cancel()`; a `Finalizer` cancels | idempotent: a second `cancel()` neither throws nor changes anything, `span` included; abandons a pending read (`CANCELED`), a `next()` asked before that read has ended refusing `HANDLE_BUSY` as any second read does; every later `next()` gives `null`; the walk span ends exactly once, `unset` |
+
+An aborted per-call `signal` (TypeScript only), whether aborted before the list call, after it but before any read, or between reads, ends the walk as `cancel()` does, except that the next read refuses `CANCELED` exactly once (a pending read refuses `CANCELED`), never an empty end, and `firstPage()` refuses `CANCELED`; every later `next()` gives `null`; Rust records the cause (the wasm list export) and the wrapper decides nothing. That behavior is the TypeScript-only surface `sdk-list-abort`, outside this lock (A4). No FFI target has it: `FfiListCall` has no `abort` and `FfiCallCtx` no signal. A done Go `ctx` is the host's own cancellation, not this abort: the wrapper calls `Cancel()` and answers `ctx.Err()` (G2-G4 below, I5).
 
 TypeScript (A3, members `list_call.*`): the released `ListCall<T>` of
 `list-call.ts` with `pages()[Symbol.asyncIterator]().next()` as its next page
@@ -423,7 +470,7 @@ binds them unchanged, one `ListCall` = one `FfiListCall` = one Rust walk):
 |---|---|---|
 | next page | `async def next(self) -> Optional[Page[T]]` | `func (l *ListCall[T]) Next() (*Page[T], error)`, `(nil, nil)` at the end |
 | first page | `async def first_page(self) -> Page[T]` | `func (l *ListCall[T]) FirstPage() (*Page[T], error)` |
-| pages | `def pages(self) -> AsyncIterator[Page[T]]`, async generator over `next()`; its `finally` calls `cancel()` unless the error is `HANDLE_BUSY` | `func (l *ListCall[T]) Pages() iter.Seq2[*Page[T], error]`; yield `false` or an error calls `Cancel()` unless `HANDLE_BUSY`; ranging again continues the same walk |
+| pages | `def pages(self) -> AsyncIterator[Page[T]]`, async generator over `next()`; its `finally` calls `leave()` (A4) on early exit (`aclose()`, GC, `CancelledError`) or a page that does not decode, never after `next()` gave `None` or raised a Rust error, never on `HANDLE_BUSY` | `func (l *ListCall[T]) Pages() iter.Seq2[*Page[T], error]`; yield `false` or a page that does not decode calls the core's `leave()` (A4); `(nil, nil)` from `Next()`, a Rust error and `HANDLE_BUSY` do not; ranging again continues the same walk |
 | items | `def items(self) -> AsyncIterator[T]`, flattens `pages()` in order | `func (l *ListCall[T]) Items() iter.Seq2[*T, error]` |
 | prefetch | `def with_prefetch(self, pages: int) -> ListCall[T]`, in place, returns `self`; above 255 clamped to 255, below 0 `ValueError` | `func (l *ListCall[T]) WithPrefetch(pages uint8) *ListCall[T]`, in place, returns `l` |
 | span | `span` property, `Optional[str]` | `func (l *ListCall[T]) Span() *string` |
@@ -431,8 +478,7 @@ binds them unchanged, one `ListCall` = one `FfiListCall` = one Rust walk):
 
 Both forward every operation to `FfiListCall` and decide nothing: no lock or
 mutex around reads (it would mask `HANDLE_BUSY`, S73), no wrapper canceled
-flag, never a reopened handle, a re-walk or a first page built from
-`first_only` (always `false`); after `cancel()` every call still reaches
+flag, never a reopened handle, a re-walk or a first page of their own; after `cancel()` every call still reaches
 Rust, so a `next()` before the abandoned read ends refuses `HANDLE_BUSY`, a
 later one gives `None` / `nil`, and `first_page()` refuses `CANCELED` even
 after the walk ended or a read started. A second `cancel()` returns `None` /
@@ -497,7 +543,7 @@ Option<bytes>`, `async first_page() -> bytes`, `with_prefetch(u8)`,
 `cancel()`, `span() -> Option<String>`, Rust-only ctor
 `FfiListCall::new(ListCall<T>, encode)`); the uniffi handle export returns
 `Arc<FfiListCall>` for lists, `FfiHandle` stays for batch and stream.
-`FfiCallCtx { traceparent, tracestate, prefetch, first_only }` is reused on
+`FfiCallCtx { traceparent, tracestate, prefetch }` is reused on
 every async, list, batch and stream export.
 
 `Page<T>`: `items`, `revision`, `total` (`value`, `kind` estimate|exact),
@@ -508,7 +554,8 @@ every async, list, batch and stream export.
 ends the walk with the page error (kind `cursor_invalid`, `cursor_expired`,
 `cursor_query_mismatch`, `rpc`, pages and items delivered); a page the core
 cannot decode ends it too. `withPrefetch(int)` in Dart refuses a negative
-value with `RangeError` (representability, not policy). TypeScript keeps its
+value with `ArgumentError` and passes a value above 255 as 255
+(representability, not policy; A4). TypeScript keeps its
 released `ListCall<T>` and `Handle` (list-call.ts); Rust keeps
 `ListCall<T> = Handle<Page<T>>` (handle.rs).
 
@@ -786,7 +833,7 @@ kotlin|swift|pigeon|python|go`, uniffi-bindgen, the uniffi-bindgen-go fork,
 buf, Pigeon) is missing; a declared
 output root is absent or empty; a target is unsupported; scenario discovery is
 empty; a step is undefined or pending; a skip tag is present; the executed
-scenario set differs from the 83 declared; a toolchain, emulator or simulator
+scenario set differs from the 90 declared; a toolchain, emulator or simulator
 is missing; regenerated output differs from the committed golden; a generated
 native test suite, a golden or a census manifest differs from its
 regeneration (`api-bones-sdk-gen tests <lang> --check`, `git diff
@@ -796,9 +843,9 @@ assertion at its designated op; the closure runner finds a target not green
 by the seven C15 rules; a
 Kotlin, Python or Go wrapper lacks its generated host guard on every hook
 (C16; Python and Go from #298 / #297, Kotlin from #331, before
-the S84+ re-lock, custody D1); from the S84+ re-lock change on, a
+the S91+ re-lock, custody D1); from the S91+ re-lock change on, a
 not-applicable-by-construction cell's signature golden (C15, Q1) differs; from
-the S84+ re-lock change on, a K scenario lacks its `host.fault` op (C15). Lane
+the S91+ re-lock change on, a K scenario lacks its `host.fault` op (C15). Lane
 integrity follows #318.
 
 ### C15. Evidence and gate interpretation
@@ -839,7 +886,7 @@ is asserted, never object death), `wait{ms}` (real time only where elapsed
 time is the meaning, S10), `host.caller{subject, org}`, `host.anonymous`,
 `host.source{mode}` (answers_after|rejects|cannot_answer|refresh_same|
 refresh_to|sign_out), `host.trace` / `host.tracer`, `host.fault{hook, form:
-channel|outside}` (reserved for K1-K8 at the S84+ re-lock, #329; no row in
+channel|outside}` (reserved for K1-K8 at the S91+ re-lock, #329; no row in
 this lock) and `fixture{json}` (opaque to emitters, sent verbatim). 17
 expectation forms, each one native assertion: `expect.value`, `values`,
 `static`, `pages`, `items`, `page`, `from_cache`, `over`, `ticks`, `batch`,
@@ -969,7 +1016,7 @@ evidence until brefwiz closure v2) plus `make sdk-call-typescript`
 closure v2 (D8).
 
 Draft custody tests. The drafts' custody tests (`test_secret_custody.py`,
-`boundary_test.go`) keep running in CI until the S84+ re-lock change deletes
+`boundary_test.go`) keep running in CI until the S91+ re-lock change deletes
 them; a reviewer rejects any wrapper change that removes them early. Every
 other hand-written test file of the drafts (Python draft bb5257be:
 `test_sdk_call.py`, `conftest.py`, `sdk_call_host.py`; Go draft 0bf3f2ac:
@@ -981,7 +1028,7 @@ the custody tests run on, which stays, trimmed, while they run: Python
 `conftest.py`'s `world` and `provider` fixtures and `sdk_call_host.py`'s
 `Host` modes `down` / `rejects` and `SENTINEL`; Go `steps_test.go`'s
 `TestMain` and `serving`, `host_test.go`'s `host`, `identity`, `newHost`,
-the seven `faultKind`s and `sentinel`, and `provider_test.go`. None of the 83
+the seven `faultKind`s and `sentinel`, and `provider_test.go`. None of the 90
 scenarios is owed or skipped (C14): S73 drives `Next` from two goroutines,
 S78 forwards `""` as `None` (C1).
 
@@ -996,8 +1043,8 @@ Today it is covered per language only by the drafts' hand-written tests
 refused bearer; Go `boundary_test.go`: a credential source erroring or
 panicking with no request sent, each other hook panicking with survival
 only, a refused bearer) and in Rust by the units C16 names, which prove a
-Rust-implemented host only. Owed to the S84+ re-lock (#329): eight
-canonical scenarios appended after S83 in this order (S84 … S91), K1-K8 here,
+Rust-implemented host only. Owed to the S91+ re-lock (#329): eight
+canonical scenarios appended after S90 in this order (S91 … S98), K1-K8 here,
 on every declared target, the secret minted by the program at run time; their
 Given becomes `host.fault{hook, form}` ops at that re-lock, raised by the native
 host kit in the target's own failure form, so
@@ -1054,7 +1101,7 @@ point per hook (C16); Rust has no such failure form (Q1).
 
 The `RENDER` dispatch arm of the first reading is retired (R9). Every
 refusal's golden projection already carries the `formatted` facet (en and fr
-`formatError` text and hint, C12) on every target; the S84+ re-lock adds one
+`formatError` text and hint, C12) on every target; the S91+ re-lock adds one
 expectation over the native error renderings, which the generated test
 renders into every form below and checks for the secret: Rust `Display`,
 `{:?}`, `{:#?}`, each `source()` link; TypeScript `String(e)`, `e.message`,
@@ -1070,13 +1117,13 @@ each `cause` link, the `CallError`'s `toString()`; Swift
 every `errors.Unwrap` link (`Unwrap() []error` included), `FormatError`.
 
 Q1, decided (principal-engineer verdict, 2026-11-28, hybrid; it blocks the
-S84+ re-lock, not this lock): 14 of the K cells have no failure form to raise
+S91+ re-lock, not this lock): 14 of the K cells have no failure form to raise
 today. (1) Every `FfiHost` hook returns `Result<_, FfiError>` (Swift `throws`;
 Kotlin and Python exceptions convert through
 `From<UnexpectedUniFFICallbackError>` without a Rust panic; Go a returned
 `error`). That is a separate FFI contract change, #330 (api-bones-sdk-ffi
 plus the regenerated wrappers on every FFI target),
-landing before the S84+ re-lock and blocking it; this 83-scenario lock never
+landing before the S91+ re-lock and blocking it; this 90-scenario lock never
 touches hook signatures. Once it lands, the 8 cells K5-K8 on swift and, on iOS,
 on dart become raisable K scenarios. (2) The 6 cells K2, K5-K8 on rust and K5
 on typescript are locked "not applicable by construction": their types have no
@@ -1105,15 +1152,15 @@ after the refresh, returned raw by `call/run.rs` l.241-246 and
 `call/reopen.rs` l.193-195) and l.99 (the `refresh: true` read, returned raw
 through `Refreshed::Ended` by `call/run.rs` l.253 and `call/reopen.rs`
 l.198). K1 and K4 fail each site on each of these paths (above). The #328
-code fix lands before the S84+ re-lock; every call of K1 and K4 on rust goes
+code fix lands before the S91+ re-lock; every call of K1 and K4 on rust goes
 red without it, so neither scenario bakes the pass-through in.
 
 Merge rule (principal-engineer verdict, relayed by the epic #242 owner): the
-Python (#298) and Go (#297) wrapper changes may merge at this 83-scenario lock
+Python (#298) and Go (#297) wrapper changes may merge at this 90-scenario lock
 only if the drafts' hand-written custody tests (`test_secret_custody.py`;
 `boundary_test.go`) and what they run on (listed above under draft custody
 tests)
-remain in the change and keep running in its CI lane until the S84+ re-lock
+remain in the change and keep running in its CI lane until the S91+ re-lock
 change, which adds K1-K8, replaces them; that change alone deletes them. A
 reviewer rejects any wrapper change that removes, skips or stops running
 them earlier. Each also merges only with its generated host guard on every
@@ -1141,10 +1188,11 @@ testkit `internal_behavior_owners`; no surface, target, package or
 `l2_methods` entry changes. A `SPEC.md` change other than those additions and
 path entries invalidates the lock.
 
-Landing order: scenarios S28-S32 (first page) and the S33-S83 renumbering of
+Landing order: S84-S90 (A4) land in #338; scenarios S28-S32 (first page)
+and the S33-S83 renumbering of
 `tests/sdk-call/features/sdk_call.feature` ship in the testkit PR
 (feat/testkit-lane), on the same landing train as this lock. Green rule (2)
-above (the executed scenario set equals the declared 83) is checked only once
+above (the executed scenario set equals the declared 90) is checked only once
 that PR is on rc, and no `sdk_targets` entry for Kotlin, Swift, Dart, Python
 or Go exists before then.
 
@@ -1179,7 +1227,7 @@ Custody D1 (principal-engineer verdict, 2026-11-28, live security defect): on Py
 secret text reaches uniffi 0.31.2 `handle_callback_unexpected_error`, whose
 `panic!("Callback interface failure: {e}")` is printed to stderr by the
 default panic hook before `guarded` catches it. Kotlin shipped at #323 with the
-defect, now fixed; its guard merged in #331 (097d61a2, refs #327) before the S84+
+defect, now fixed; its guard merged in #331 (097d61a2, refs #327) before the S91+
 re-lock; the Python guard lands in #298 and Go's `guardedHost` in #297. Each
 wrapper change carries its host guard on every hook, and C14 gates it. A
 security check is owed in #327 on whether a Swift (and Dart-on-iOS)
@@ -1193,7 +1241,7 @@ l.190 and `call/mod.rs` l.594-597; l.305, returned raw by `call/run.rs` l.262 an
 `call/identity.rs` l.99, l.133 and l.155, returned raw by `call/run.rs`
 l.241-246 and l.253 and `call/reopen.rs` l.193-195 and l.198) against C4's
 fixed `SERVICE_UNAVAILABLE`; owed the #328 code fix at the source-read
-boundary, before the S84+ re-lock (C15), and proven by K1 and K4, which fail
+boundary, before the S91+ re-lock (C15), and proven by K1 and K4, which fail
 each site on each of these paths (C15).
 
 What the Rust units prove: `host.rs` l.192-300 show that a Rust-implemented
@@ -1257,9 +1305,9 @@ whose calls fail each read site on each path out of it.
   `boundary_test.go`, `surface_test.go`, `owed_test.go`, replaced by the
   generated native suite, the native host kit and the fixture bin (R9);
   the custody checks of `test_secret_custody.py` and `boundary_test.go`
-  become canonical scenarios owed to the S84+ re-lock (C15).
+  become canonical scenarios owed to the S91+ re-lock (C15).
   The drafts' custody tests (`test_secret_custody.py`, `boundary_test.go`)
-  keep running in CI until the S84+ re-lock change deletes them; a reviewer
+  keep running in CI until the S91+ re-lock change deletes them; a reviewer
   rejects any wrapper change that removes them early. The Go draft's
   owed-scenario skips for S73 and S78 are dropped (C14). The Go `ctx.Err()`
   answer once `ctx` is done is host cancellation, as R7 keeps
@@ -1886,14 +1934,63 @@ re-lock that adds scenarios adds seven rows per scenario by the same rule.
 | sdk-call | dart | scenario | S83 A constant of the SDK is read through a function that takes nothing | true | false | false | C1: constant `MAX_PAGE_SIZE` (1000) read through a function that takes nothing; census lists it sync | `ApiBonesError (CallFailed / ListFailed)`: none (sync export, nothing sent) | n/a: no client, no session, nothing sent | Future (Pigeon HostApi) | n/a | n/a: nothing sent | n/a | lowerCamelCase, named params, int range-checked, throws ApiBonesError | protoc_plugin lib/src/generated/ + pigeons/api_bones_test_service.dart | `api_bones_test_service_sdk` `NumbersClient.maxPageSize` | n/a: Pigeon needs a Flutter host; device lanes only | `make sdk-call-dart-android` (emulator API 26, 36) | `make sdk-call-dart-ios` (Simulator iOS 16, 26), unproven until bw-m-1-host is in mobile_custody_runners | `make sdk-call-dart-android sdk-call-dart-ios` |
 | sdk-call | python | scenario | S83 A constant of the SDK is read through a function that takes nothing | true | false | false | C1: constant `MAX_PAGE_SIZE` (1000) read through a function that takes nothing; census lists it sync | `ApiBonesError / ApiBonesListFailed`: none (sync export, nothing sent) | n/a: no client, no session, nothing sent | sync def (module-level) | n/a | n/a: nothing sent | n/a | snake_case, int range-checked, raises ApiBonesError | protobuf python (buf.gen.yaml) + uniffi api_bones_test_service_l2.py | `brefwiz_apibones_testservice` `max_page_size` | `make sdk-call-python` (Linux host) | n/a: not a mobile target | n/a: not a mobile target | `make sdk-call-python` |
 | sdk-call | go | scenario | S83 A constant of the SDK is read through a function that takes nothing | true | false | false | C1: constant `MAX_PAGE_SIZE` (1000) read through a function that takes nothing; census lists it sync | `*Error` (errors.As): none (sync export, nothing sent) | n/a: no client, no session, nothing sent | sync func (package-level), (T, error) | n/a | n/a: nothing sent | n/a | MixedCaps, Go initialisms, uint32/uint8, returns *Error | protoc-gen-go (buf.gen.yaml) + uniffi-bindgen-go fork api_bones_test_service_l2.go | `github.com/brefwiz/apibones/testservice` `MaxPageSize` | `make sdk-call-go` (Linux host) | n/a: not a mobile target | n/a: not a mobile target | `make sdk-call-go` |
+| sdk-call | rust | scenario | S84 The first page of a list walked by its pages to the end is refused as READ_STARTED | true | false | false | C5: firstPage() after pages() ran out refuses READ_STARTED; pages() leaves the handle uncanceled; 2 requests | `api_bones_sdk::Error` code READ_STARTED | CallEnv credential source | async fn / Handle::next | Rust PageWalk; `ListCall<T>` | Rust: 30 s budget per send | n/a | snake_case, Result | contract.v1 prost (buf) + api-bones-sdk-macros | `api_bones_test_service_l2` `list` | n/a: native Rust | n/a: not a mobile target | n/a: not a mobile target | `cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call` |
+| sdk-call | typescript | scenario | S84 The first page of a list walked by its pages to the end is refused as READ_STARTED | true | false | false | C5: firstPage() after pages() ran out refuses READ_STARTED; pages() leaves the handle uncanceled; 2 requests | `BonesError / PageError` code READ_STARTED | SdkSession | Promise / AsyncIterable | Rust PageWalk; `ListCall<T>` | Rust: 30 s budget per send | n/a | camelCase, throws | `generated/contract/v1/*_pb.ts` + wasm binding | `@brefwiz/api-bones-test-service-sdk` `list` | n/a: Node + browser lane | n/a: not a mobile target | n/a: not a mobile target | `make ts-test` (tests/sdk-call/typescript) + `make sdk-call-typescript` |
+| sdk-call | kotlin | scenario | S84 The first page of a list walked by its pages to the end is refused as READ_STARTED | true | false | false | C5: firstPage() after pages() ran out refuses READ_STARTED; pages() leaves the handle uncanceled; 2 requests | `ApiBonesError.Call / .ListFailed` code READ_STARTED | FfiHost credential/anonymous/unauthenticated | suspend / Flow | Rust PageWalk; `ListCall<T>` (C5) | Rust: 30 s budget per send | n/a | lowerCamelCase, UInt, throws ApiBonesError | protobuf-kotlin-lite (buf.gen.yaml) + uniffi.api_bones_test_service_l2 | `com.brefwiz.apibones.testservice` `list` | `make sdk-call-kotlin` (JVM) | `make sdk-call-kotlin-android` (emulator API 26, 36) | n/a: Kotlin cell is Android | `make sdk-call-kotlin sdk-call-kotlin-android` |
+| sdk-call | swift | scenario | S84 The first page of a list walked by its pages to the end is refused as READ_STARTED | true | false | false | C5: firstPage() after pages() ran out refuses READ_STARTED; pages() leaves the handle uncanceled; 2 requests | `ApiBonesError.call / .undecodable` code READ_STARTED | FfiHost credential/anonymous/unauthenticated | async throws / AsyncThrowingStream | Rust PageWalk; `ListCall<T>` (C5) | Rust: 30 s budget per send | n/a | lowerCamelCase labels, UInt32, throws ApiBonesError | swift-protobuf (buf.gen.yaml) + uniffi api_bones_test_service_l2.swift | `ApiBonesTestService` `list` | `make sdk-call-swift` (Linux) | n/a: Swift cell is iOS | `make sdk-call-swift-ios` (Simulator iOS 16, 26), unproven until bw-m-1-host is in mobile_custody_runners | `make sdk-call-swift sdk-call-swift-ios` |
+| sdk-call | dart | scenario | S84 The first page of a list walked by its pages to the end is refused as READ_STARTED | true | false | false | C5: firstPage() after pages() ran out refuses READ_STARTED; pages() leaves the handle uncanceled; 2 requests | `ApiBonesError (CallFailed / ListFailed)` code READ_STARTED | native FfiHost on the platform side; Dart passes no credential (C11) | Future / Stream (Pigeon HostApi + EventChannel) | Rust PageWalk; `ListCall<T> over handle id` (C5, C11) | Rust: 30 s budget per send | n/a | lowerCamelCase, named params, int range-checked, throws ApiBonesError | protoc_plugin lib/src/generated/ + pigeons/api_bones_test_service.dart | `api_bones_test_service_sdk` `list` | n/a: Pigeon needs a Flutter host; device lanes only | `make sdk-call-dart-android` (emulator API 26, 36) | `make sdk-call-dart-ios` (Simulator iOS 16, 26), unproven until bw-m-1-host is in mobile_custody_runners | `make sdk-call-dart-android sdk-call-dart-ios` |
+| sdk-call | python | scenario | S84 The first page of a list walked by its pages to the end is refused as READ_STARTED | true | false | false | C5: firstPage() after pages() ran out refuses READ_STARTED; pages() leaves the handle uncanceled; 2 requests | `ApiBonesError / ApiBonesListFailed` code READ_STARTED | FfiHost credential/anonymous/unauthenticated | async def (asyncio) / async generator | Rust PageWalk; `ListCall[T]` (C5) | Rust: 30 s budget per send | n/a | snake_case, int range-checked, raises ApiBonesError | protobuf python (buf.gen.yaml) + uniffi api_bones_test_service_l2.py | `brefwiz_apibones_testservice` `list` | `make sdk-call-python` (Linux host) | n/a: not a mobile target | n/a: not a mobile target | `make sdk-call-python` |
+| sdk-call | go | scenario | S84 The first page of a list walked by its pages to the end is refused as READ_STARTED | true | false | false | C5: firstPage() after pages() ran out refuses READ_STARTED; pages() leaves the handle uncanceled; 2 requests | `*Error` (errors.As) code READ_STARTED | FfiHost credential/anonymous/unauthenticated | blocking call bound to ctx / iter.Seq2 | Rust PageWalk; `*ListCall[T]` (C5) | Rust: 30 s budget per send | n/a | MixedCaps, Go initialisms, uint32/uint8, returns *Error | protoc-gen-go (buf.gen.yaml) + uniffi-bindgen-go fork api_bones_test_service_l2.go | `github.com/brefwiz/apibones/testservice` `List` | `make sdk-call-go` (Linux host) | n/a: not a mobile target | n/a: not a mobile target | `make sdk-call-go` |
+| sdk-call | rust | scenario | S85 The first page of a list whose walk by pages was refused is refused as READ_STARTED | true | false | false | C5: firstPage() after a cursor_expired pages() walk refuses READ_STARTED; pages() leaves the handle uncanceled; 2 requests | `api_bones_sdk::Error` code READ_STARTED | CallEnv credential source | async fn / Handle::next | Rust PageWalk; `ListCall<T>` | Rust: 30 s budget per send | n/a | snake_case, Result | contract.v1 prost (buf) + api-bones-sdk-macros | `api_bones_test_service_l2` `list` | n/a: native Rust | n/a: not a mobile target | n/a: not a mobile target | `cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call` |
+| sdk-call | typescript | scenario | S85 The first page of a list whose walk by pages was refused is refused as READ_STARTED | true | false | false | C5: firstPage() after a cursor_expired pages() walk refuses READ_STARTED; pages() leaves the handle uncanceled; 2 requests | `BonesError / PageError` code READ_STARTED | SdkSession | Promise / AsyncIterable | Rust PageWalk; `ListCall<T>` | Rust: 30 s budget per send | n/a | camelCase, throws | `generated/contract/v1/*_pb.ts` + wasm binding | `@brefwiz/api-bones-test-service-sdk` `list` | n/a: Node + browser lane | n/a: not a mobile target | n/a: not a mobile target | `make ts-test` (tests/sdk-call/typescript) + `make sdk-call-typescript` |
+| sdk-call | kotlin | scenario | S85 The first page of a list whose walk by pages was refused is refused as READ_STARTED | true | false | false | C5: firstPage() after a cursor_expired pages() walk refuses READ_STARTED; pages() leaves the handle uncanceled; 2 requests | `ApiBonesError.Call / .ListFailed` code READ_STARTED | FfiHost credential/anonymous/unauthenticated | suspend / Flow | Rust PageWalk; `ListCall<T>` (C5) | Rust: 30 s budget per send | n/a | lowerCamelCase, UInt, throws ApiBonesError | protobuf-kotlin-lite (buf.gen.yaml) + uniffi.api_bones_test_service_l2 | `com.brefwiz.apibones.testservice` `list` | `make sdk-call-kotlin` (JVM) | `make sdk-call-kotlin-android` (emulator API 26, 36) | n/a: Kotlin cell is Android | `make sdk-call-kotlin sdk-call-kotlin-android` |
+| sdk-call | swift | scenario | S85 The first page of a list whose walk by pages was refused is refused as READ_STARTED | true | false | false | C5: firstPage() after a cursor_expired pages() walk refuses READ_STARTED; pages() leaves the handle uncanceled; 2 requests | `ApiBonesError.call / .undecodable` code READ_STARTED | FfiHost credential/anonymous/unauthenticated | async throws / AsyncThrowingStream | Rust PageWalk; `ListCall<T>` (C5) | Rust: 30 s budget per send | n/a | lowerCamelCase labels, UInt32, throws ApiBonesError | swift-protobuf (buf.gen.yaml) + uniffi api_bones_test_service_l2.swift | `ApiBonesTestService` `list` | `make sdk-call-swift` (Linux) | n/a: Swift cell is iOS | `make sdk-call-swift-ios` (Simulator iOS 16, 26), unproven until bw-m-1-host is in mobile_custody_runners | `make sdk-call-swift sdk-call-swift-ios` |
+| sdk-call | dart | scenario | S85 The first page of a list whose walk by pages was refused is refused as READ_STARTED | true | false | false | C5: firstPage() after a cursor_expired pages() walk refuses READ_STARTED; pages() leaves the handle uncanceled; 2 requests | `ApiBonesError (CallFailed / ListFailed)` code READ_STARTED | native FfiHost on the platform side; Dart passes no credential (C11) | Future / Stream (Pigeon HostApi + EventChannel) | Rust PageWalk; `ListCall<T> over handle id` (C5, C11) | Rust: 30 s budget per send | n/a | lowerCamelCase, named params, int range-checked, throws ApiBonesError | protoc_plugin lib/src/generated/ + pigeons/api_bones_test_service.dart | `api_bones_test_service_sdk` `list` | n/a: Pigeon needs a Flutter host; device lanes only | `make sdk-call-dart-android` (emulator API 26, 36) | `make sdk-call-dart-ios` (Simulator iOS 16, 26), unproven until bw-m-1-host is in mobile_custody_runners | `make sdk-call-dart-android sdk-call-dart-ios` |
+| sdk-call | python | scenario | S85 The first page of a list whose walk by pages was refused is refused as READ_STARTED | true | false | false | C5: firstPage() after a cursor_expired pages() walk refuses READ_STARTED; pages() leaves the handle uncanceled; 2 requests | `ApiBonesError / ApiBonesListFailed` code READ_STARTED | FfiHost credential/anonymous/unauthenticated | async def (asyncio) / async generator | Rust PageWalk; `ListCall[T]` (C5) | Rust: 30 s budget per send | n/a | snake_case, int range-checked, raises ApiBonesError | protobuf python (buf.gen.yaml) + uniffi api_bones_test_service_l2.py | `brefwiz_apibones_testservice` `list` | `make sdk-call-python` (Linux host) | n/a: not a mobile target | n/a: not a mobile target | `make sdk-call-python` |
+| sdk-call | go | scenario | S85 The first page of a list whose walk by pages was refused is refused as READ_STARTED | true | false | false | C5: firstPage() after a cursor_expired pages() walk refuses READ_STARTED; pages() leaves the handle uncanceled; 2 requests | `*Error` (errors.As) code READ_STARTED | FfiHost credential/anonymous/unauthenticated | blocking call bound to ctx / iter.Seq2 | Rust PageWalk; `*ListCall[T]` (C5) | Rust: 30 s budget per send | n/a | MixedCaps, Go initialisms, uint32/uint8, returns *Error | protoc-gen-go (buf.gen.yaml) + uniffi-bindgen-go fork api_bones_test_service_l2.go | `github.com/brefwiz/apibones/testservice` `List` | `make sdk-call-go` (Linux host) | n/a: not a mobile target | n/a: not a mobile target | `make sdk-call-go` |
+| sdk-call | rust | scenario | S86 The first page of a list cancelled after a page was read is refused as CANCELED | true | false | false | C5: firstPage() after a read and cancel() refuses CANCELED, not READ_STARTED (the canceled flag is checked first); 1 request | `api_bones_sdk::Error` code CANCELED | CallEnv credential source | async fn / Handle::next | Rust PageWalk; `ListCall<T>` | Rust: 30 s budget per send | n/a | snake_case, Result | contract.v1 prost (buf) + api-bones-sdk-macros | `api_bones_test_service_l2` `list` | n/a: native Rust | n/a: not a mobile target | n/a: not a mobile target | `cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call` |
+| sdk-call | typescript | scenario | S86 The first page of a list cancelled after a page was read is refused as CANCELED | true | false | false | C5: firstPage() after a read and cancel() refuses CANCELED, not READ_STARTED (the canceled flag is checked first); 1 request | `BonesError / PageError` code CANCELED | SdkSession | Promise / AsyncIterable | Rust PageWalk; `ListCall<T>` | Rust: 30 s budget per send | n/a | camelCase, throws | `generated/contract/v1/*_pb.ts` + wasm binding | `@brefwiz/api-bones-test-service-sdk` `list` | n/a: Node + browser lane | n/a: not a mobile target | n/a: not a mobile target | `make ts-test` (tests/sdk-call/typescript) + `make sdk-call-typescript` |
+| sdk-call | kotlin | scenario | S86 The first page of a list cancelled after a page was read is refused as CANCELED | true | false | false | C5: firstPage() after a read and cancel() refuses CANCELED, not READ_STARTED (the canceled flag is checked first); 1 request | `ApiBonesError.Call / .ListFailed` code CANCELED | FfiHost credential/anonymous/unauthenticated | suspend / Flow | Rust PageWalk; `ListCall<T>` (C5) | Rust: 30 s budget per send | n/a | lowerCamelCase, UInt, throws ApiBonesError | protobuf-kotlin-lite (buf.gen.yaml) + uniffi.api_bones_test_service_l2 | `com.brefwiz.apibones.testservice` `list` | `make sdk-call-kotlin` (JVM) | `make sdk-call-kotlin-android` (emulator API 26, 36) | n/a: Kotlin cell is Android | `make sdk-call-kotlin sdk-call-kotlin-android` |
+| sdk-call | swift | scenario | S86 The first page of a list cancelled after a page was read is refused as CANCELED | true | false | false | C5: firstPage() after a read and cancel() refuses CANCELED, not READ_STARTED (the canceled flag is checked first); 1 request | `ApiBonesError.call / .undecodable` code CANCELED | FfiHost credential/anonymous/unauthenticated | async throws / AsyncThrowingStream | Rust PageWalk; `ListCall<T>` (C5) | Rust: 30 s budget per send | n/a | lowerCamelCase labels, UInt32, throws ApiBonesError | swift-protobuf (buf.gen.yaml) + uniffi api_bones_test_service_l2.swift | `ApiBonesTestService` `list` | `make sdk-call-swift` (Linux) | n/a: Swift cell is iOS | `make sdk-call-swift-ios` (Simulator iOS 16, 26), unproven until bw-m-1-host is in mobile_custody_runners | `make sdk-call-swift sdk-call-swift-ios` |
+| sdk-call | dart | scenario | S86 The first page of a list cancelled after a page was read is refused as CANCELED | true | false | false | C5: firstPage() after a read and cancel() refuses CANCELED, not READ_STARTED (the canceled flag is checked first); 1 request | `ApiBonesError (CallFailed / ListFailed)` code CANCELED | native FfiHost on the platform side; Dart passes no credential (C11) | Future / Stream (Pigeon HostApi + EventChannel) | Rust PageWalk; `ListCall<T> over handle id` (C5, C11) | Rust: 30 s budget per send | n/a | lowerCamelCase, named params, int range-checked, throws ApiBonesError | protoc_plugin lib/src/generated/ + pigeons/api_bones_test_service.dart | `api_bones_test_service_sdk` `list` | n/a: Pigeon needs a Flutter host; device lanes only | `make sdk-call-dart-android` (emulator API 26, 36) | `make sdk-call-dart-ios` (Simulator iOS 16, 26), unproven until bw-m-1-host is in mobile_custody_runners | `make sdk-call-dart-android sdk-call-dart-ios` |
+| sdk-call | python | scenario | S86 The first page of a list cancelled after a page was read is refused as CANCELED | true | false | false | C5: firstPage() after a read and cancel() refuses CANCELED, not READ_STARTED (the canceled flag is checked first); 1 request | `ApiBonesError / ApiBonesListFailed` code CANCELED | FfiHost credential/anonymous/unauthenticated | async def (asyncio) / async generator | Rust PageWalk; `ListCall[T]` (C5) | Rust: 30 s budget per send | n/a | snake_case, int range-checked, raises ApiBonesError | protobuf python (buf.gen.yaml) + uniffi api_bones_test_service_l2.py | `brefwiz_apibones_testservice` `list` | `make sdk-call-python` (Linux host) | n/a: not a mobile target | n/a: not a mobile target | `make sdk-call-python` |
+| sdk-call | go | scenario | S86 The first page of a list cancelled after a page was read is refused as CANCELED | true | false | false | C5: firstPage() after a read and cancel() refuses CANCELED, not READ_STARTED (the canceled flag is checked first); 1 request | `*Error` (errors.As) code CANCELED | FfiHost credential/anonymous/unauthenticated | blocking call bound to ctx / iter.Seq2 | Rust PageWalk; `*ListCall[T]` (C5) | Rust: 30 s budget per send | n/a | MixedCaps, Go initialisms, uint32/uint8, returns *Error | protoc-gen-go (buf.gen.yaml) + uniffi-bindgen-go fork api_bones_test_service_l2.go | `github.com/brefwiz/apibones/testservice` `List` | `make sdk-call-go` (Linux host) | n/a: not a mobile target | n/a: not a mobile target | `make sdk-call-go` |
+| sdk-call | rust | scenario | S87 A list cancelled while a page is pending abandons that request at the server | true | false | false | C5: cancel() during a pending read refuses it CANCELED and drops its request; the server sees request 2 (cursor c1) aborted before it answered; 2 requests | `api_bones_sdk::Error` code CANCELED | CallEnv credential source | async fn / Handle::next | Rust PageWalk; `ListCall<T>` | Rust: 30 s budget per send | n/a | snake_case, Result | contract.v1 prost (buf) + api-bones-sdk-macros | `api_bones_test_service_l2` `list` | n/a: native Rust | n/a: not a mobile target | n/a: not a mobile target | `cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call` |
+| sdk-call | typescript | scenario | S87 A list cancelled while a page is pending abandons that request at the server | true | false | false | C5: cancel() during a pending read refuses it CANCELED and drops its request; the server sees request 2 (cursor c1) aborted before it answered; 2 requests | `BonesError / PageError` code CANCELED | SdkSession | Promise / AsyncIterable | Rust PageWalk; `ListCall<T>` | Rust: 30 s budget per send | n/a | camelCase, throws | `generated/contract/v1/*_pb.ts` + wasm binding | `@brefwiz/api-bones-test-service-sdk` `list` | n/a: Node + browser lane | n/a: not a mobile target | n/a: not a mobile target | `make ts-test` (tests/sdk-call/typescript) + `make sdk-call-typescript` |
+| sdk-call | kotlin | scenario | S87 A list cancelled while a page is pending abandons that request at the server | true | false | false | C5: cancel() during a pending read refuses it CANCELED and drops its request; the server sees request 2 (cursor c1) aborted before it answered; 2 requests | `ApiBonesError.Call / .ListFailed` code CANCELED | FfiHost credential/anonymous/unauthenticated | suspend / Flow | Rust PageWalk; `ListCall<T>` (C5) | Rust: 30 s budget per send | n/a | lowerCamelCase, UInt, throws ApiBonesError | protobuf-kotlin-lite (buf.gen.yaml) + uniffi.api_bones_test_service_l2 | `com.brefwiz.apibones.testservice` `list` | `make sdk-call-kotlin` (JVM) | `make sdk-call-kotlin-android` (emulator API 26, 36) | n/a: Kotlin cell is Android | `make sdk-call-kotlin sdk-call-kotlin-android` |
+| sdk-call | swift | scenario | S87 A list cancelled while a page is pending abandons that request at the server | true | false | false | C5: cancel() during a pending read refuses it CANCELED and drops its request; the server sees request 2 (cursor c1) aborted before it answered; 2 requests | `ApiBonesError.call / .undecodable` code CANCELED | FfiHost credential/anonymous/unauthenticated | async throws / AsyncThrowingStream | Rust PageWalk; `ListCall<T>` (C5) | Rust: 30 s budget per send | n/a | lowerCamelCase labels, UInt32, throws ApiBonesError | swift-protobuf (buf.gen.yaml) + uniffi api_bones_test_service_l2.swift | `ApiBonesTestService` `list` | `make sdk-call-swift` (Linux) | n/a: Swift cell is iOS | `make sdk-call-swift-ios` (Simulator iOS 16, 26), unproven until bw-m-1-host is in mobile_custody_runners | `make sdk-call-swift sdk-call-swift-ios` |
+| sdk-call | dart | scenario | S87 A list cancelled while a page is pending abandons that request at the server | true | false | false | C5: cancel() during a pending read refuses it CANCELED and drops its request; the server sees request 2 (cursor c1) aborted before it answered; 2 requests | `ApiBonesError (CallFailed / ListFailed)` code CANCELED | native FfiHost on the platform side; Dart passes no credential (C11) | Future / Stream (Pigeon HostApi + EventChannel) | Rust PageWalk; `ListCall<T> over handle id` (C5, C11) | Rust: 30 s budget per send | n/a | lowerCamelCase, named params, int range-checked, throws ApiBonesError | protoc_plugin lib/src/generated/ + pigeons/api_bones_test_service.dart | `api_bones_test_service_sdk` `list` | n/a: Pigeon needs a Flutter host; device lanes only | `make sdk-call-dart-android` (emulator API 26, 36) | `make sdk-call-dart-ios` (Simulator iOS 16, 26), unproven until bw-m-1-host is in mobile_custody_runners | `make sdk-call-dart-android sdk-call-dart-ios` |
+| sdk-call | python | scenario | S87 A list cancelled while a page is pending abandons that request at the server | true | false | false | C5: cancel() during a pending read refuses it CANCELED and drops its request; the server sees request 2 (cursor c1) aborted before it answered; 2 requests | `ApiBonesError / ApiBonesListFailed` code CANCELED | FfiHost credential/anonymous/unauthenticated | async def (asyncio) / async generator | Rust PageWalk; `ListCall[T]` (C5) | Rust: 30 s budget per send | n/a | snake_case, int range-checked, raises ApiBonesError | protobuf python (buf.gen.yaml) + uniffi api_bones_test_service_l2.py | `brefwiz_apibones_testservice` `list` | `make sdk-call-python` (Linux host) | n/a: not a mobile target | n/a: not a mobile target | `make sdk-call-python` |
+| sdk-call | go | scenario | S87 A list cancelled while a page is pending abandons that request at the server | true | false | false | C5: cancel() during a pending read refuses it CANCELED and drops its request; the server sees request 2 (cursor c1) aborted before it answered; 2 requests | `*Error` (errors.As) code CANCELED | FfiHost credential/anonymous/unauthenticated | blocking call bound to ctx / iter.Seq2 | Rust PageWalk; `*ListCall[T]` (C5) | Rust: 30 s budget per send | n/a | MixedCaps, Go initialisms, uint32/uint8, returns *Error | protoc-gen-go (buf.gen.yaml) + uniffi-bindgen-go fork api_bones_test_service_l2.go | `github.com/brefwiz/apibones/testservice` `List` | `make sdk-call-go` (Linux host) | n/a: not a mobile target | n/a: not a mobile target | `make sdk-call-go` |
+| sdk-call | rust | scenario | S88 The first page of a list left early by its items is refused as CANCELED | true | false | false | C5 (A4): leaving items() early leaves the open walk (leave() = cancel()); firstPage() then refuses CANCELED; 1 request | `api_bones_sdk::Error` code CANCELED | CallEnv credential source | async fn / Handle::next | Rust PageWalk; `ListCall<T>` | Rust: 30 s budget per send | n/a | snake_case, Result | contract.v1 prost (buf) + api-bones-sdk-macros | `api_bones_test_service_l2` `list` | n/a: native Rust | n/a: not a mobile target | n/a: not a mobile target | `cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call` |
+| sdk-call | typescript | scenario | S88 The first page of a list left early by its items is refused as CANCELED | true | false | false | C5 (A4): leaving items() early leaves the open walk (leave() = cancel()); firstPage() then refuses CANCELED; 1 request | `BonesError / PageError` code CANCELED | SdkSession | Promise / AsyncIterable | Rust PageWalk; `ListCall<T>` | Rust: 30 s budget per send | n/a | camelCase, throws | `generated/contract/v1/*_pb.ts` + wasm binding | `@brefwiz/api-bones-test-service-sdk` `list` | n/a: Node + browser lane | n/a: not a mobile target | n/a: not a mobile target | `make ts-test` (tests/sdk-call/typescript) + `make sdk-call-typescript` |
+| sdk-call | kotlin | scenario | S88 The first page of a list left early by its items is refused as CANCELED | true | false | false | C5 (A4): leaving items() early leaves the open walk (leave() = cancel()); firstPage() then refuses CANCELED; 1 request | `ApiBonesError.Call / .ListFailed` code CANCELED | FfiHost credential/anonymous/unauthenticated | suspend / Flow | Rust PageWalk; `ListCall<T>` (C5) | Rust: 30 s budget per send | n/a | lowerCamelCase, UInt, throws ApiBonesError | protobuf-kotlin-lite (buf.gen.yaml) + uniffi.api_bones_test_service_l2 | `com.brefwiz.apibones.testservice` `list` | `make sdk-call-kotlin` (JVM) | `make sdk-call-kotlin-android` (emulator API 26, 36) | n/a: Kotlin cell is Android | `make sdk-call-kotlin sdk-call-kotlin-android` |
+| sdk-call | swift | scenario | S88 The first page of a list left early by its items is refused as CANCELED | true | false | false | C5 (A4): leaving items() early leaves the open walk (leave() = cancel()); firstPage() then refuses CANCELED; 1 request | `ApiBonesError.call / .undecodable` code CANCELED | FfiHost credential/anonymous/unauthenticated | async throws / AsyncThrowingStream | Rust PageWalk; `ListCall<T>` (C5) | Rust: 30 s budget per send | n/a | lowerCamelCase labels, UInt32, throws ApiBonesError | swift-protobuf (buf.gen.yaml) + uniffi api_bones_test_service_l2.swift | `ApiBonesTestService` `list` | `make sdk-call-swift` (Linux) | n/a: Swift cell is iOS | `make sdk-call-swift-ios` (Simulator iOS 16, 26), unproven until bw-m-1-host is in mobile_custody_runners | `make sdk-call-swift sdk-call-swift-ios` |
+| sdk-call | dart | scenario | S88 The first page of a list left early by its items is refused as CANCELED | true | false | false | C5 (A4): leaving items() early leaves the open walk (leave() = cancel()); firstPage() then refuses CANCELED; 1 request | `ApiBonesError (CallFailed / ListFailed)` code CANCELED | native FfiHost on the platform side; Dart passes no credential (C11) | Future / Stream (Pigeon HostApi + EventChannel) | Rust PageWalk; `ListCall<T> over handle id` (C5, C11) | Rust: 30 s budget per send | n/a | lowerCamelCase, named params, int range-checked, throws ApiBonesError | protoc_plugin lib/src/generated/ + pigeons/api_bones_test_service.dart | `api_bones_test_service_sdk` `list` | n/a: Pigeon needs a Flutter host; device lanes only | `make sdk-call-dart-android` (emulator API 26, 36) | `make sdk-call-dart-ios` (Simulator iOS 16, 26), unproven until bw-m-1-host is in mobile_custody_runners | `make sdk-call-dart-android sdk-call-dart-ios` |
+| sdk-call | python | scenario | S88 The first page of a list left early by its items is refused as CANCELED | true | false | false | C5 (A4): leaving items() early leaves the open walk (leave() = cancel()); firstPage() then refuses CANCELED; 1 request | `ApiBonesError / ApiBonesListFailed` code CANCELED | FfiHost credential/anonymous/unauthenticated | async def (asyncio) / async generator | Rust PageWalk; `ListCall[T]` (C5) | Rust: 30 s budget per send | n/a | snake_case, int range-checked, raises ApiBonesError | protobuf python (buf.gen.yaml) + uniffi api_bones_test_service_l2.py | `brefwiz_apibones_testservice` `list` | `make sdk-call-python` (Linux host) | n/a: not a mobile target | n/a: not a mobile target | `make sdk-call-python` |
+| sdk-call | go | scenario | S88 The first page of a list left early by its items is refused as CANCELED | true | false | false | C5 (A4): leaving items() early leaves the open walk (leave() = cancel()); firstPage() then refuses CANCELED; 1 request | `*Error` (errors.As) code CANCELED | FfiHost credential/anonymous/unauthenticated | blocking call bound to ctx / iter.Seq2 | Rust PageWalk; `*ListCall[T]` (C5) | Rust: 30 s budget per send | n/a | MixedCaps, Go initialisms, uint32/uint8, returns *Error | protoc-gen-go (buf.gen.yaml) + uniffi-bindgen-go fork api_bones_test_service_l2.go | `github.com/brefwiz/apibones/testservice` `List` | `make sdk-call-go` (Linux host) | n/a: not a mobile target | n/a: not a mobile target | `make sdk-call-go` |
+| sdk-call | rust | scenario | S89 A list asked not to fetch ahead overrides the call that chose to | true | false | false | C5: withPrefetch(0) wins over the call's prefetch: reading the first page sends 1 request | `api_bones_sdk::Error`: none (call succeeds) | CallEnv credential source | async fn / Handle::next | Rust PageWalk; `ListCall<T>` | Rust: 30 s budget per send | n/a | snake_case, Result | contract.v1 prost (buf) + api-bones-sdk-macros | `api_bones_test_service_l2` `list` | n/a: native Rust | n/a: not a mobile target | n/a: not a mobile target | `cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call` |
+| sdk-call | typescript | scenario | S89 A list asked not to fetch ahead overrides the call that chose to | true | false | false | C5: withPrefetch(0) wins over the call's prefetch: reading the first page sends 1 request | `BonesError / PageError`: none (call succeeds) | SdkSession | Promise / AsyncIterable | Rust PageWalk; `ListCall<T>` | Rust: 30 s budget per send | n/a | camelCase, throws | `generated/contract/v1/*_pb.ts` + wasm binding | `@brefwiz/api-bones-test-service-sdk` `list` | n/a: Node + browser lane | n/a: not a mobile target | n/a: not a mobile target | `make ts-test` (tests/sdk-call/typescript) + `make sdk-call-typescript` |
+| sdk-call | kotlin | scenario | S89 A list asked not to fetch ahead overrides the call that chose to | true | false | false | C5: withPrefetch(0) wins over the call's prefetch: reading the first page sends 1 request | `ApiBonesError.Call / .ListFailed`: none (call succeeds) | FfiHost credential/anonymous/unauthenticated | suspend / Flow | Rust PageWalk; `ListCall<T>` (C5) | Rust: 30 s budget per send | n/a | lowerCamelCase, UInt, throws ApiBonesError | protobuf-kotlin-lite (buf.gen.yaml) + uniffi.api_bones_test_service_l2 | `com.brefwiz.apibones.testservice` `list` | `make sdk-call-kotlin` (JVM) | `make sdk-call-kotlin-android` (emulator API 26, 36) | n/a: Kotlin cell is Android | `make sdk-call-kotlin sdk-call-kotlin-android` |
+| sdk-call | swift | scenario | S89 A list asked not to fetch ahead overrides the call that chose to | true | false | false | C5: withPrefetch(0) wins over the call's prefetch: reading the first page sends 1 request | `ApiBonesError.call / .undecodable`: none (call succeeds) | FfiHost credential/anonymous/unauthenticated | async throws / AsyncThrowingStream | Rust PageWalk; `ListCall<T>` (C5) | Rust: 30 s budget per send | n/a | lowerCamelCase labels, UInt32, throws ApiBonesError | swift-protobuf (buf.gen.yaml) + uniffi api_bones_test_service_l2.swift | `ApiBonesTestService` `list` | `make sdk-call-swift` (Linux) | n/a: Swift cell is iOS | `make sdk-call-swift-ios` (Simulator iOS 16, 26), unproven until bw-m-1-host is in mobile_custody_runners | `make sdk-call-swift sdk-call-swift-ios` |
+| sdk-call | dart | scenario | S89 A list asked not to fetch ahead overrides the call that chose to | true | false | false | C5: withPrefetch(0) wins over the call's prefetch: reading the first page sends 1 request | `ApiBonesError (CallFailed / ListFailed)`: none (call succeeds) | native FfiHost on the platform side; Dart passes no credential (C11) | Future / Stream (Pigeon HostApi + EventChannel) | Rust PageWalk; `ListCall<T> over handle id` (C5, C11) | Rust: 30 s budget per send | n/a | lowerCamelCase, named params, int range-checked, throws ApiBonesError | protoc_plugin lib/src/generated/ + pigeons/api_bones_test_service.dart | `api_bones_test_service_sdk` `list` | n/a: Pigeon needs a Flutter host; device lanes only | `make sdk-call-dart-android` (emulator API 26, 36) | `make sdk-call-dart-ios` (Simulator iOS 16, 26), unproven until bw-m-1-host is in mobile_custody_runners | `make sdk-call-dart-android sdk-call-dart-ios` |
+| sdk-call | python | scenario | S89 A list asked not to fetch ahead overrides the call that chose to | true | false | false | C5: withPrefetch(0) wins over the call's prefetch: reading the first page sends 1 request | `ApiBonesError / ApiBonesListFailed`: none (call succeeds) | FfiHost credential/anonymous/unauthenticated | async def (asyncio) / async generator | Rust PageWalk; `ListCall[T]` (C5) | Rust: 30 s budget per send | n/a | snake_case, int range-checked, raises ApiBonesError | protobuf python (buf.gen.yaml) + uniffi api_bones_test_service_l2.py | `brefwiz_apibones_testservice` `list` | `make sdk-call-python` (Linux host) | n/a: not a mobile target | n/a: not a mobile target | `make sdk-call-python` |
+| sdk-call | go | scenario | S89 A list asked not to fetch ahead overrides the call that chose to | true | false | false | C5: withPrefetch(0) wins over the call's prefetch: reading the first page sends 1 request | `*Error` (errors.As): none (call succeeds) | FfiHost credential/anonymous/unauthenticated | blocking call bound to ctx / iter.Seq2 | Rust PageWalk; `*ListCall[T]` (C5) | Rust: 30 s budget per send | n/a | MixedCaps, Go initialisms, uint32/uint8, returns *Error | protoc-gen-go (buf.gen.yaml) + uniffi-bindgen-go fork api_bones_test_service_l2.go | `github.com/brefwiz/apibones/testservice` `List` | `make sdk-call-go` (Linux host) | n/a: not a mobile target | n/a: not a mobile target | `make sdk-call-go` |
+| sdk-call | rust | scenario | S90 Every page of a list opened inside a caller trace continues that trace | true | false | false | C1, C2, C9: the trace a list is opened inside is carried by every page read, read outside it, each under its own span; 2 requests | `api_bones_sdk::Error`: none (call succeeds) | CallEnv credential source | async fn / Handle::next | Rust PageWalk; `ListCall<T>` | Rust: 30 s budget per send | n/a | snake_case, Result | contract.v1 prost (buf) + api-bones-sdk-macros | `api_bones_test_service_l2` `list` | n/a: native Rust | n/a: not a mobile target | n/a: not a mobile target | `cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call` |
+| sdk-call | typescript | scenario | S90 Every page of a list opened inside a caller trace continues that trace | true | false | false | C1, C2, C9: the trace a list is opened inside is carried by every page read, read outside it, each under its own span; 2 requests | `BonesError / PageError`: none (call succeeds) | SdkSession | Promise / AsyncIterable | Rust PageWalk; `ListCall<T>` | Rust: 30 s budget per send | n/a | camelCase, throws | `generated/contract/v1/*_pb.ts` + wasm binding | `@brefwiz/api-bones-test-service-sdk` `list` | n/a: Node + browser lane | n/a: not a mobile target | n/a: not a mobile target | `make ts-test` (tests/sdk-call/typescript) + `make sdk-call-typescript` |
+| sdk-call | kotlin | scenario | S90 Every page of a list opened inside a caller trace continues that trace | true | false | false | C1, C2, C9: the trace a list is opened inside is carried by every page read, read outside it, each under its own span; 2 requests | `ApiBonesError.Call / .ListFailed`: none (call succeeds) | FfiHost credential/anonymous/unauthenticated | suspend / Flow | Rust PageWalk; `ListCall<T>` (C5) | Rust: 30 s budget per send | n/a | lowerCamelCase, UInt, throws ApiBonesError | protobuf-kotlin-lite (buf.gen.yaml) + uniffi.api_bones_test_service_l2 | `com.brefwiz.apibones.testservice` `list` | `make sdk-call-kotlin` (JVM) | `make sdk-call-kotlin-android` (emulator API 26, 36) | n/a: Kotlin cell is Android | `make sdk-call-kotlin sdk-call-kotlin-android` |
+| sdk-call | swift | scenario | S90 Every page of a list opened inside a caller trace continues that trace | true | false | false | C1, C2, C9: the trace a list is opened inside is carried by every page read, read outside it, each under its own span; 2 requests | `ApiBonesError.call / .undecodable`: none (call succeeds) | FfiHost credential/anonymous/unauthenticated | async throws / AsyncThrowingStream | Rust PageWalk; `ListCall<T>` (C5) | Rust: 30 s budget per send | n/a | lowerCamelCase labels, UInt32, throws ApiBonesError | swift-protobuf (buf.gen.yaml) + uniffi api_bones_test_service_l2.swift | `ApiBonesTestService` `list` | `make sdk-call-swift` (Linux) | n/a: Swift cell is iOS | `make sdk-call-swift-ios` (Simulator iOS 16, 26), unproven until bw-m-1-host is in mobile_custody_runners | `make sdk-call-swift sdk-call-swift-ios` |
+| sdk-call | dart | scenario | S90 Every page of a list opened inside a caller trace continues that trace | true | false | false | C1, C2, C9: the trace a list is opened inside is carried by every page read, read outside it, each under its own span; 2 requests | `ApiBonesError (CallFailed / ListFailed)`: none (call succeeds) | native FfiHost on the platform side; Dart passes no credential (C11) | Future / Stream (Pigeon HostApi + EventChannel) | Rust PageWalk; `ListCall<T> over handle id` (C5, C11) | Rust: 30 s budget per send | n/a | lowerCamelCase, named params, int range-checked, throws ApiBonesError | protoc_plugin lib/src/generated/ + pigeons/api_bones_test_service.dart | `api_bones_test_service_sdk` `list` | n/a: Pigeon needs a Flutter host; device lanes only | `make sdk-call-dart-android` (emulator API 26, 36) | `make sdk-call-dart-ios` (Simulator iOS 16, 26), unproven until bw-m-1-host is in mobile_custody_runners | `make sdk-call-dart-android sdk-call-dart-ios` |
+| sdk-call | python | scenario | S90 Every page of a list opened inside a caller trace continues that trace | true | false | false | C1, C2, C9: the trace a list is opened inside is carried by every page read, read outside it, each under its own span; 2 requests | `ApiBonesError / ApiBonesListFailed`: none (call succeeds) | FfiHost credential/anonymous/unauthenticated | async def (asyncio) / async generator | Rust PageWalk; `ListCall[T]` (C5) | Rust: 30 s budget per send | n/a | snake_case, int range-checked, raises ApiBonesError | protobuf python (buf.gen.yaml) + uniffi api_bones_test_service_l2.py | `brefwiz_apibones_testservice` `list` | `make sdk-call-python` (Linux host) | n/a: not a mobile target | n/a: not a mobile target | `make sdk-call-python` |
+| sdk-call | go | scenario | S90 Every page of a list opened inside a caller trace continues that trace | true | false | false | C1, C2, C9: the trace a list is opened inside is carried by every page read, read outside it, each under its own span; 2 requests | `*Error` (errors.As): none (call succeeds) | FfiHost credential/anonymous/unauthenticated | blocking call bound to ctx / iter.Seq2 | Rust PageWalk; `*ListCall[T]` (C5) | Rust: 30 s budget per send | n/a | MixedCaps, Go initialisms, uint32/uint8, returns *Error | protoc-gen-go (buf.gen.yaml) + uniffi-bindgen-go fork api_bones_test_service_l2.go | `github.com/brefwiz/apibones/testservice` `List` | `make sdk-call-go` (Linux host) | n/a: not a mobile target | n/a: not a mobile target | `make sdk-call-go` |
 
-Open questions: 0 (the 581 cells; Q1 decided, C15)
-Owed to the S84+ re-lock (#329): K1-K8 on every declared target
+Open questions: 0 (the 630 cells; Q1 decided, C15)
+Owed to the S91+ re-lock (#329): K1-K8 on every declared target
 (C15), after the Result-returning `FfiHost` hooks FFI change (#330; Q1, C15),
 the custody D2 Rust native pass-through fix (#328; C16) and the custody D1
 Swift check (#327; Kotlin guard merged #331; C16); none of them is a cell of this lock or blocks it.
 The drafts' custody tests (`test_secret_custody.py`, `boundary_test.go`)
-keep running in CI until the S84+ re-lock change deletes them; a reviewer
+keep running in CI until the S91+ re-lock change deletes them; a reviewer
 rejects any wrapper change that removes them early.
 Contradictions: 0
 Deferred cells: 0

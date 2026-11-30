@@ -6,8 +6,10 @@
 //! `forbid(unsafe_code)`. It adapts the core's ports to a foreign host:
 //!
 //! - [`FfiHost`]: what a native app answers, the credential and the spans.
-//! - [`FfiCallCtx`]: the trace fields and list reads one call carries.
-//! - [`FfiHandle`]: a list, stream or batch the host reads with `next`.
+//! - [`FfiCallCtx`]: the trace fields and list prefetch one call carries.
+//! - [`FfiHandle`]: a stream or batch the host reads with `next`.
+//! - [`FfiListCall`]: a list the host reads page by page, with its first page,
+//!   prefetch and span.
 //! - [`FfiError`]: the `bones.sdk.v1.CallError` bytes of a failed call.
 //! - [`call_env`], [`transport`]: what a generated client's constructor wires.
 //! - [`format_error`]: an error's message in the viewer's language.
@@ -24,6 +26,7 @@ mod error;
 mod format;
 mod handle;
 mod host;
+mod list;
 mod transport;
 
 pub use ctx::FfiCallCtx;
@@ -31,6 +34,7 @@ pub use error::FfiError;
 pub use format::{api_bones_sdk_build_info, format_error};
 pub use handle::FfiHandle;
 pub use host::{FfiHost, call_env};
+pub use list::FfiListCall;
 pub use transport::{check_base_url, transport};
 
 uniffi::setup_scaffolding!("api_bones_sdk_ffi");

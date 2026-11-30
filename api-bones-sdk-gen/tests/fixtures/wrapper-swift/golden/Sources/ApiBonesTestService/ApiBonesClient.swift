@@ -40,14 +40,14 @@ public final class NumbersClient: Sendable {
         }
     }
 
-    public func list(pageSize: UInt32? = nil) -> AsyncThrowingStream<Page<Contract_Sdk_V1_Number>, Error> {
+    public func list(pageSize: UInt32? = nil, prefetch: UInt8? = nil, trace: CallTrace? = nil) -> ListCall<Contract_Sdk_V1_Number> {
         let ffi = self.ffi
-        return streamOf(
+        return ListCall(
             open: {
                 var args = Contract_Sdk_V1_ListNumbersArgs()
                 if let pageSize { args.pageSize = pageSize }
                 let request = try args.serializedData()
-                return try apiBonesNumbersclientList(client: ffi, args: request, ctx: FfiCallCtx())
+                return try apiBonesNumbersclientList(client: ffi, args: request, ctx: callCtx(trace: trace, prefetch: prefetch))
             },
             decode: { bytes in try decodePage(bytes, as: Contract_Sdk_V1_Number.self) }
         )
@@ -109,40 +109,40 @@ public final class WidgetsClient: Sendable {
         }
     }
 
-    public func getWidget(id: String) async throws -> Contract_V1_Widget {
+    public func getWidget(id: String, trace: CallTrace? = nil) async throws -> Contract_V1_Widget {
         var args = Contract_Sdk_V1_GetWidgetArgs()
         args.id = id
         let request = try args.serializedData()
         do {
-            let bytes = try await apiBonesWidgetsclientGetWidget(client: ffi, args: request, ctx: FfiCallCtx())
+            let bytes = try await apiBonesWidgetsclientGetWidget(client: ffi, args: request, ctx: callCtx(trace: trace))
             return try Contract_V1_Widget(serializedBytes: bytes)
         } catch {
             throw ApiBonesError.mapped(error)
         }
     }
 
-    public func listWidgetParts(widgetId: String, pageSize: UInt32? = nil) -> AsyncThrowingStream<Page<Contract_Sdk_V1_WidgetPart>, Error> {
+    public func listWidgetParts(widgetId: String, pageSize: UInt32? = nil, prefetch: UInt8? = nil, trace: CallTrace? = nil) -> ListCall<Contract_Sdk_V1_WidgetPart> {
         let ffi = self.ffi
-        return streamOf(
+        return ListCall(
             open: {
                 var args = Contract_Sdk_V1_ListWidgetPartsArgs()
-                args.widgetId = widgetId
+                args.widgetID = widgetId
                 if let pageSize { args.pageSize = pageSize }
                 let request = try args.serializedData()
-                return try apiBonesWidgetsclientListWidgetParts(client: ffi, args: request, ctx: FfiCallCtx())
+                return try apiBonesWidgetsclientListWidgetParts(client: ffi, args: request, ctx: callCtx(trace: trace, prefetch: prefetch))
             },
             decode: { bytes in try decodePage(bytes, as: Contract_Sdk_V1_WidgetPart.self) }
         )
     }
 
-    public func batchGetWidgets(ids: [String]) -> AsyncThrowingStream<[BatchItem<Contract_V1_Widget>], Error> {
+    public func batchGetWidgets(ids: [String], trace: CallTrace? = nil) -> AsyncThrowingStream<[BatchItem<Contract_V1_Widget>], Error> {
         let ffi = self.ffi
         return streamOf(
             open: {
                 var args = Contract_Sdk_V1_BatchGetWidgetsArgs()
                 args.ids = ids
                 let request = try args.serializedData()
-                return try apiBonesWidgetsclientBatchGetWidgets(client: ffi, args: request, ctx: FfiCallCtx())
+                return try apiBonesWidgetsclientBatchGetWidgets(client: ffi, args: request, ctx: callCtx(trace: trace))
             },
             decode: { bytes in try decodeBatchChunk(bytes, as: Contract_V1_Widget.self) }
         )
@@ -160,14 +160,14 @@ public final class EventsClient: Sendable {
         }
     }
 
-    public func watch(ticks: UInt32) -> AsyncThrowingStream<Contract_V1_Tick, Error> {
+    public func watch(ticks: UInt32, trace: CallTrace? = nil) -> AsyncThrowingStream<Contract_V1_Tick, Error> {
         let ffi = self.ffi
         return streamOf(
             open: {
                 var args = Contract_Sdk_V1_WatchArgs()
                 args.ticks = ticks
                 let request = try args.serializedData()
-                return try await apiBonesEventsclientWatch(client: ffi, args: request, ctx: FfiCallCtx())
+                return try await apiBonesEventsclientWatch(client: ffi, args: request, ctx: callCtx(trace: trace))
             },
             decode: { bytes in try Contract_V1_Tick(serializedBytes: bytes) }
         )

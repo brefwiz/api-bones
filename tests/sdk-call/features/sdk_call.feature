@@ -867,3 +867,83 @@ Feature: Every Layer 2 call runs through one helper
     When the caller reads the largest page size through the SDK
     Then the static answer is 1000
     And the wrapper lists "MAX_PAGE_SIZE" as a "sync" method of the surface "sdk-call"
+
+  @state:error
+  Scenario: The first page of a list walked by its pages to the end is refused as READ_STARTED
+    Given the numbers server has the pages "1,2|3,4"
+    And the SDK caller is "ada" of organization "acme"
+    And the caller has opened a list of the numbers without fetching ahead through the SDK
+    And the caller has walked the opened list by pages to its end
+    When the caller reads the first page of the opened list
+    Then the call is refused with the code "READ_STARTED"
+    And the caller received the pages "1,2|3,4"
+    And the server saw 2 request(s)
+
+  @state:error
+  Scenario: The first page of a list whose walk by pages was refused is refused as READ_STARTED
+    Given the numbers server has the pages "1,2|3,4|5"
+    And the numbers server refuses the cursor of page 2 as expired
+    And the SDK caller is "ada" of organization "acme"
+    And the caller has opened a list of the numbers without fetching ahead through the SDK
+    And the caller's walk of the opened list by pages has been refused
+    When the caller reads the first page of the opened list
+    Then the call is refused with the code "READ_STARTED"
+    And the caller received the pages "1,2"
+    And the server saw 2 request(s)
+
+  @state:error
+  Scenario: The first page of a list cancelled after a page was read is refused as CANCELED
+    Given the numbers server has the pages "1,2|3,4|5"
+    And the SDK caller is "ada" of organization "acme"
+    And the caller has opened a list of the numbers without fetching ahead through the SDK
+    And the caller has read the first page of the list
+    And the caller has cancelled the list
+    When the caller reads the first page of the opened list
+    Then the call is refused with the code "CANCELED"
+    And the server saw 1 request(s)
+
+  @state:error
+  Scenario: A list cancelled while a page is pending abandons that request at the server
+    Given the numbers server has the pages "1,2|3,4|5"
+    And the SDK caller is "ada" of organization "acme"
+    And the caller has opened a list of the numbers without fetching ahead through the SDK
+    And the caller has read the first page of the list
+    And the numbers server takes 10000 ms to answer each page
+    And a read of the next page of the list has reached the server as request 2
+    When the caller cancels the list
+    Then the pending read is refused with the code "CANCELED"
+    And the caller received the pages "1,2"
+    And the server saw the request for cursor "c1" aborted before it answered
+    And the server saw 2 request(s)
+
+  @state:error
+  Scenario: The first page of a list left early by its items is refused as CANCELED
+    Given the numbers server has the pages "1,2|3,4|5"
+    And the SDK caller is "ada" of organization "acme"
+    And the caller has opened a list of the numbers without fetching ahead through the SDK
+    And the caller has walked the opened list by items and left after 1 item(s)
+    When the caller reads the first page of the opened list
+    Then the call is refused with the code "CANCELED"
+    And the caller received the items "1"
+    And the server saw 1 request(s)
+
+  @state:happy
+  Scenario: A list asked not to fetch ahead overrides the call that chose to
+    Given the numbers server has the pages "1,2|3,4|5"
+    And the SDK caller is "ada" of organization "acme"
+    And the caller has opened a list of the numbers fetching ahead and then asked it not to fetch ahead through the SDK
+    When the caller reads the next page of the list
+    And the caller waits 200 ms
+    Then the caller received the pages "1,2"
+    And the server saw 1 request(s)
+
+  @state:happy
+  Scenario: Every page of a list opened inside a caller trace continues that trace
+    Given the numbers server has the pages "1,2|3"
+    And the SDK caller is "ada" of organization "acme"
+    And the caller is inside the trace "0af7651916cd43dd8448eb211c80319c" at the span "b7ad6b7169203331"
+    And the caller has opened a list of the numbers inside that trace through the SDK
+    When the caller walks the opened list by pages outside that trace
+    Then the caller received the pages "1,2|3"
+    And the server saw 2 request(s)
+    And every request the server saw carried a traceparent in the trace "0af7651916cd43dd8448eb211c80319c" under a span other than "b7ad6b7169203331"

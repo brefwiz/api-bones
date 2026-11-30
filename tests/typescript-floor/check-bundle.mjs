@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Bundles the generated test-service wrapper with the runtime resolved from this
-// package's node_modules, the registry release at the generator's floor
-// version. A name the wrapper imports that the release does not export fails
-// the bundle with MISSING_EXPORT.
+// package's node_modules, at the generator's floor version as
+// install-runtime.mjs installed it. A name the wrapper imports that this
+// runtime does not export fails the bundle with MISSING_EXPORT.
 
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";

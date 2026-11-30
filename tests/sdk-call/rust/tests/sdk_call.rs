@@ -98,6 +98,10 @@ struct Shared {
     parts: Mutex<HashMap<String, Vec<Vec<String>>>>,
     /// How long the numbers server takes to answer each page, in milliseconds.
     page_delay_ms: AtomicU64,
+    /// The cursors of the numbers page reads dropped before they were
+    /// answered, and of those answered.
+    pages_aborted: Mutex<Vec<String>>,
+    pages_answered: Mutex<Vec<String>>,
     /// How many ticks the events server sends.
     ticks: AtomicU32,
     /// How long the events server waits before each tick, in milliseconds.
@@ -462,6 +466,25 @@ fn numbers_body<R>(numbered: Option<Numbered>, page: impl FnOnce(Numbered) -> R)
     numbered.map_or(NumbersBody::Undecodable, |n| NumbersBody::Page(page(n)))
 }
 
+/// Records a page read the server was dropped from while it waited to answer:
+/// the server drops the request's future when the caller abandons the request.
+struct AbortWatch<'a> {
+    shared: &'a Shared,
+    cursor: &'a str,
+    answered: bool,
+}
+
+impl Drop for AbortWatch<'_> {
+    fn drop(&mut self) {
+        let list = if self.answered {
+            &self.shared.pages_answered
+        } else {
+            &self.shared.pages_aborted
+        };
+        lock(list).push(self.cursor.to_owned());
+    }
+}
+
 /// The `NumbersService` of the lane's server.
 #[derive(Clone)]
 struct NumbersServer(Arc<Shared>);
@@ -473,9 +496,15 @@ impl NumbersServer {
         let index = paged_index(cursor);
         self.0.switch_if_scripted_on_page(index);
         let delay = self.0.page_delay_ms.load(Ordering::SeqCst);
+        let mut watch = AbortWatch {
+            shared: &self.0,
+            cursor,
+            answered: false,
+        };
         if delay > 0 {
             tokio::time::sleep(Duration::from_millis(delay)).await;
         }
+        watch.answered = true;
         self.0.refuse_expired(index, "numbers")?;
         if self.0.garble.load(Ordering::SeqCst) {
             return Ok(None);
@@ -1295,6 +1324,111 @@ async fn given_list_opened_then_asked_ahead(world: &mut SdkCallWorld) {
     world.list = Some(Arc::new(list));
 }
 
+/// Reads the pages of the opened list until it runs out or a read is refused,
+/// keeping each page's numbers.
+async fn walk_opened_list(world: &mut SdkCallWorld) -> Option<Error> {
+    loop {
+        match world
+            .list
+            .as_ref()
+            .expect("a Given opened the list")
+            .next()
+            .await
+        {
+            Ok(Some(page)) => world
+                .pages_read
+                .push(page.items.iter().map(|number| number.value).collect()),
+            Ok(None) => return None,
+            Err(error) => return Some(error),
+        }
+    }
+}
+
+#[given("the caller has walked the opened list by pages to its end")]
+async fn given_walked_to_end(world: &mut SdkCallWorld) {
+    let refusal = walk_opened_list(world).await;
+    assert!(refusal.is_none(), "{refusal:?}");
+}
+
+#[given("the caller's walk of the opened list by pages has been refused")]
+async fn given_walk_refused(world: &mut SdkCallWorld) {
+    let refusal = walk_opened_list(world).await;
+    assert!(refusal.is_some(), "the walk was not refused");
+}
+
+#[when("the caller reads the first page of the opened list")]
+async fn when_first_page_of_opened_list(world: &mut SdkCallWorld) {
+    let list = world.list.clone().expect("a Given opened the list");
+    match list.first_page().await {
+        Ok(page) => world.first_page = Some(page),
+        Err(error) => world.refusal = Some(error),
+    }
+}
+
+/// The list's own choice to fetch nothing ahead replaces what the call chose.
+#[given(
+    "the caller has opened a list of the numbers fetching ahead and then asked it not to fetch ahead through the SDK"
+)]
+async fn given_list_opened_ahead_then_asked_not(world: &mut SdkCallWorld) {
+    let url = base_url(world);
+    let opened = open_numbers_ahead(world, &url, Some(1)).await;
+    let list = opened.with_prefetch(0);
+    world.walk_span = list.span();
+    world.list = Some(Arc::new(list));
+}
+
+/// A caller leaves an item walk of a Rust list by cancelling it once the items
+/// it wanted were read.
+#[given(expr = "the caller has walked the opened list by items and left after {int} item\\(s\\)")]
+async fn given_left_by_items(world: &mut SdkCallWorld, limit: usize) {
+    read_opened_items(world, limit).await;
+    cancel_list(world);
+}
+
+/// Reads pages of the opened list until `limit` items are kept.
+async fn read_opened_items(world: &mut SdkCallWorld, limit: usize) {
+    while world.items_read.len() < limit {
+        let page = world
+            .list
+            .as_ref()
+            .expect("a Given opened the list")
+            .next()
+            .await
+            .expect("a page of the walk")
+            .expect("the list ran out before the caller left");
+        let room = limit - world.items_read.len();
+        world
+            .items_read
+            .extend(page.items.iter().take(room).map(|number| number.value));
+    }
+}
+
+#[given("the caller has opened a list of the numbers inside that trace through the SDK")]
+async fn given_list_opened_in_trace(world: &mut SdkCallWorld) {
+    let traceparent = world
+        .trace
+        .clone()
+        .expect("a Given put the caller in a trace");
+    let url = base_url(world);
+    let ctx = CallCtx {
+        traceparent: Some(traceparent),
+        ..CallCtx::current()
+    };
+    let list = CallCtx::scope(ctx, async {
+        api_bones_test_service_l2::NumbersClient::new(&url, call_env(world))
+            .expect("the lane's server address is a URI")
+            .list(None)
+    })
+    .await;
+    world.walk_span = list.span();
+    world.list = Some(Arc::new(list));
+}
+
+#[when("the caller walks the opened list by pages outside that trace")]
+async fn when_walk_opened_outside_trace(world: &mut SdkCallWorld) {
+    world.refusal = walk_opened_list(world).await;
+}
+
 #[when(expr = "the caller waits {int} ms")]
 async fn when_caller_waits(_world: &mut SdkCallWorld, millis: u64) {
     tokio::time::sleep(Duration::from_millis(millis)).await;
@@ -1314,6 +1448,41 @@ async fn given_read_pending(world: &mut SdkCallWorld) {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     panic!("the pending read never reached the numbers server");
+}
+
+/// The same read, once the server has its request: `requests` counts the pages
+/// read before it too.
+#[given(expr = "a read of the next page of the list has reached the server as request {int}")]
+async fn given_read_reached_server(world: &mut SdkCallWorld, requests: usize) {
+    let list = world.list.clone().expect("a Given opened the list");
+    world.pending = Some(tokio::spawn(async move { list.as_ref().next().await }));
+    await_requests(world, requests).await;
+}
+
+/// Returns once the server has had `requests` requests.
+async fn await_requests(world: &SdkCallWorld, requests: usize) {
+    for _ in 0..500 {
+        if world.seen().len() >= requests {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the server never had request {requests}");
+}
+
+#[then(expr = "the server saw the request for cursor {string} aborted before it answered")]
+async fn then_request_aborted(world: &mut SdkCallWorld, cursor: String) {
+    for _ in 0..400 {
+        if lock(&world.shared.pages_aborted).contains(&cursor) {
+            assert!(
+                !lock(&world.shared.pages_answered).contains(&cursor),
+                "the server answered the aborted request"
+            );
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the server never saw cursor {cursor} aborted");
 }
 
 /// Cancels the list; shared by the Given and the When that name it.
@@ -1927,15 +2096,12 @@ async fn when_walk_items_and_leave(world: &mut SdkCallWorld, items: usize) {
 
 #[when("the caller reads the first page of the numbers list through the SDK")]
 async fn when_first_page(world: &mut SdkCallWorld) {
-    // The Rust surface has no `first_page`: reading one page alone is a list
-    // opened first-only, which fetches nothing ahead and ends after its page.
     read_first_page_alone(world, None).await;
 }
 
 async fn read_first_page_alone(world: &mut SdkCallWorld, prefetch: Option<u8>) {
     let ctx = CallCtx {
         prefetch,
-        first_only: true,
         ..CallCtx::current()
     };
     let url = base_url(world);
@@ -1946,12 +2112,7 @@ async fn read_first_page_alone(world: &mut SdkCallWorld, prefetch: Option<u8>) {
             .list(None)
     })
     .await;
-    world.first_page = Some(
-        list.next()
-            .await
-            .expect("the first page of the list")
-            .expect("the list had a first page"),
-    );
+    world.first_page = Some(list.first_page().await.expect("the first page of the list"));
     world.ended_after_first = Some(matches!(list.next().await, Ok(None)));
     list.cancel();
 }

@@ -19,7 +19,7 @@ use api_bones_contract_rust::{
     PageResponse, Widget, WidgetsService, WidgetsServiceExt,
 };
 use api_bones_sdk::__private::decode_call_error;
-use api_bones_sdk_ffi::{FfiCallCtx, FfiError, FfiHandle, FfiHost, format_error};
+use api_bones_sdk_ffi::{FfiCallCtx, FfiError, FfiHost, FfiListCall, format_error};
 use api_bones_test_service_l2 as l2;
 use connectrpc::{
     ConnectError, Encodable, RequestContext, Response, Router, ServiceRequest, ServiceResult,
@@ -447,17 +447,17 @@ async fn get_widget_in(
         .await
 }
 
-fn list(client: &Arc<l2::NumbersClientFfi>) -> Arc<FfiHandle> {
+fn list(client: &Arc<l2::NumbersClientFfi>) -> Arc<FfiListCall> {
     list_in(client, FfiCallCtx::default())
 }
 
-fn list_in(client: &Arc<l2::NumbersClientFfi>, ctx: FfiCallCtx) -> Arc<FfiHandle> {
+fn list_in(client: &Arc<l2::NumbersClientFfi>, ctx: FfiCallCtx) -> Arc<FfiListCall> {
     l2::api_bones_numbersclient_list(client.clone(), Vec::new(), ctx).expect("a handle")
 }
 
 /// Every page of a list: the items of each and whether the page came from the
 /// cache.
-async fn pages(handle: &FfiHandle) -> Vec<(Vec<Vec<u8>>, bool)> {
+async fn pages(handle: &FfiListCall) -> Vec<(Vec<Vec<u8>>, bool)> {
     let mut out = Vec::new();
     while let Some(page) = handle.next().await.expect("a page") {
         out.push((
@@ -738,16 +738,15 @@ async fn a_list_and_a_stream_continue_the_trace_of_their_own_context() {
 async fn a_list_asked_for_its_first_page_only_reads_one_page_with_one_request() {
     let (shared, url) = serve().await;
     let client = numbers(&url, &TestHost::new("first-only-a")).await;
-    let ctx = FfiCallCtx {
-        first_only: true,
-        ..FfiCallCtx::default()
-    };
 
-    let handle = list_in(&client, ctx);
-    let read = pages(&handle).await;
+    let handle = list_in(&client, FfiCallCtx::default());
+    let page = handle.first_page().await.expect("the first page");
 
-    assert_eq!(read.len(), 1, "the first page alone");
-    assert_eq!(read[0].0.len(), 2, "the two numbers of the first page");
+    assert_eq!(
+        bytes_of(&page, 1).len(),
+        2,
+        "the two numbers of the first page"
+    );
     assert_eq!(shared.requests(), 1, "next_cursor is never followed");
     assert!(handle.next().await.expect("still ended").is_none());
 }

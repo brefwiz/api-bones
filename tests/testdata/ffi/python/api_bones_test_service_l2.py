@@ -487,7 +487,7 @@ def _uniffi_check_api_checksums(lib):
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_echo_fields() != 13258:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_list() != 28726:
+    if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_list() != 29881:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_max_page_size() != 34452:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
@@ -495,7 +495,7 @@ def _uniffi_check_api_checksums(lib):
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_get_widget() != 23712:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_list_widget_parts() != 26136:
+    if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_list_widget_parts() != 12570:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_test_service_l2_checksum_constructor_eventsclientffi_new() != 28901:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
@@ -1225,6 +1225,8 @@ class _UniffiFfiConverterBytes(_UniffiConverterRustBuffer):
 
 
 
+
+
 class _UniffiFfiConverterString:
     @staticmethod
     def check_lower(value):
@@ -1308,7 +1310,7 @@ def api_bones_numbersclient_echo_fields(args: bytes) -> bytes:
         *_uniffi_lowered_args,
     )
     return _uniffi_lift_return(_uniffi_ffi_result)
-def api_bones_numbersclient_list(client: NumbersClientFfi,args: bytes,ctx: api_bones_sdk_ffi.FfiCallCtx) -> api_bones_sdk_ffi.FfiHandle:
+def api_bones_numbersclient_list(client: NumbersClientFfi,args: bytes,ctx: api_bones_sdk_ffi.FfiCallCtx) -> api_bones_sdk_ffi.FfiListCall:
     
     _UniffiFfiConverterTypeNumbersClientFfi.check_lower(client)
 
@@ -1320,7 +1322,7 @@ def api_bones_numbersclient_list(client: NumbersClientFfi,args: bytes,ctx: api_b
         _UniffiFfiConverterBytes.lower(args),
         api_bones_sdk_ffi._UniffiFfiConverterTypeFfiCallCtx.lower(ctx),
     )
-    _uniffi_lift_return = api_bones_sdk_ffi._UniffiFfiConverterTypeFfiHandle.lift
+    _uniffi_lift_return = api_bones_sdk_ffi._UniffiFfiConverterTypeFfiListCall.lift
     _uniffi_error_converter = api_bones_sdk_ffi._UniffiFfiConverterTypeFfiError
     _uniffi_ffi_result = _uniffi_rust_call_with_error(
         _uniffi_error_converter,
@@ -1381,7 +1383,7 @@ async def api_bones_widgetsclient_get_widget(client: WidgetsClientFfi,args: byte
         _uniffi_lift_return,
         _uniffi_error_converter,
     )
-def api_bones_widgetsclient_list_widget_parts(client: WidgetsClientFfi,args: bytes,ctx: api_bones_sdk_ffi.FfiCallCtx) -> api_bones_sdk_ffi.FfiHandle:
+def api_bones_widgetsclient_list_widget_parts(client: WidgetsClientFfi,args: bytes,ctx: api_bones_sdk_ffi.FfiCallCtx) -> api_bones_sdk_ffi.FfiListCall:
     
     _UniffiFfiConverterTypeWidgetsClientFfi.check_lower(client)
 
@@ -1393,7 +1395,7 @@ def api_bones_widgetsclient_list_widget_parts(client: WidgetsClientFfi,args: byt
         _UniffiFfiConverterBytes.lower(args),
         api_bones_sdk_ffi._UniffiFfiConverterTypeFfiCallCtx.lower(ctx),
     )
-    _uniffi_lift_return = api_bones_sdk_ffi._UniffiFfiConverterTypeFfiHandle.lift
+    _uniffi_lift_return = api_bones_sdk_ffi._UniffiFfiConverterTypeFfiListCall.lift
     _uniffi_error_converter = api_bones_sdk_ffi._UniffiFfiConverterTypeFfiError
     _uniffi_ffi_result = _uniffi_rust_call_with_error(
         _uniffi_error_converter,

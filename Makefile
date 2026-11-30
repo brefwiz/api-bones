@@ -131,9 +131,9 @@ FFI_ALLOWED_TYPES := FfiError
 # members are an allowlist, so it cannot grow one: a member that is not named
 # here fails, whatever it is called. Spelled per language.
 FFI_ALLOWED_RECORDS := FfiCallCtx
-FFI_RECORD_MEMBERS_kotlin := traceparent|tracestate|prefetch|firstOnly
-FFI_RECORD_MEMBERS_swift := traceparent|tracestate|prefetch|firstOnly
-FFI_RECORD_MEMBERS_python := traceparent|tracestate|prefetch|first_only
+FFI_RECORD_MEMBERS_kotlin := traceparent|tracestate|prefetch
+FFI_RECORD_MEMBERS_swift := traceparent|tracestate|prefetch
+FFI_RECORD_MEMBERS_python := traceparent|tracestate|prefetch
 # A member declaration inside the record body, and the prefix that precedes its name.
 FFI_RECORD_MEMBER_kotlin := (^|[[:space:]])(var|val) +`?[A-Za-z0-9_]+
 FFI_RECORD_MEMBER_swift := (^|[[:space:]])(var|let) +[A-Za-z0-9_]+
@@ -146,12 +146,12 @@ FFI_RECORD_swift := public struct +$(FFI_ALLOWED_RECORDS)
 FFI_RECORD_python := @dataclass class +$(FFI_ALLOWED_RECORDS)
 # The only declarations accepted besides a record or an enum, matched against
 # the whole declaration: the error enum itself, the runtime converters
-# (`FfiConverter...`), the handle scaffolding (`FfiHandle`, `NoHandle`) and, in
+# (`FfiConverter...`), the handle scaffolding (`FfiHandle`, `FfiListCall`, `NoHandle`) and, in
 # python, the variants nested under the error's own base `_UniffiTempFfiError`.
 # A record, an enum or a variant of any other base never matches.
 FFI_SCAFFOLD_kotlin := ((public|internal) )?enum class $(FFI_ALLOWED_TYPES)
-FFI_SCAFFOLD_swift := public (struct|enum) +($(FFI_ALLOWED_TYPES)|FfiConverter[A-Za-z0-9_]*|FfiHandle|NoHandle)
-FFI_SCAFFOLD_python := class +($(FFI_ALLOWED_TYPES)|FfiHandle|NoHandle)\([A-Za-z0-9_.]*\)|class +[A-Za-z0-9_]+\(_UniffiTemp$(FFI_ALLOWED_TYPES)\)|class +$(FFI_ALLOWED_TYPES):  \# type: ignore|class +InternalError\(Exception\)
+FFI_SCAFFOLD_swift := public (struct|enum) +($(FFI_ALLOWED_TYPES)|FfiConverter[A-Za-z0-9_]*|FfiHandle|FfiListCall|NoHandle)
+FFI_SCAFFOLD_python := class +($(FFI_ALLOWED_TYPES)|FfiHandle|FfiListCall|NoHandle)\([A-Za-z0-9_.]*\)|class +[A-Za-z0-9_]+\(_UniffiTemp$(FFI_ALLOWED_TYPES)\)|class +$(FFI_ALLOWED_TYPES):  \# type: ignore|class +InternalError\(Exception\)
 
 ci-ffi-golden: ## Generate the uniffi bindings, compare them with the tracked goldens, and assert the core links no uniffi (CI)
 	@if cargo tree --locked -p api-bones-sdk -e normal | grep -qi uniffi; then \
@@ -214,24 +214,29 @@ ci-test: ci-e2e-rust ## Run tests with nextest (local one-shot; CI runs the cove
 # recipe that replaces RUSTFLAGS, as the platform's own build actions rely on.
 ci-e2e-rust: export CARGO_PROFILE_DEV_DEBUG := 0
 ci-e2e-rust: export CARGO_PROFILE_TEST_DEBUG := 0
+# Each two-pass cucumber suite writes JUnit beside this path, one file per pass
+# (cucumber-junit-serial.xml, cucumber-junit-isolated-<shard>.xml). A later suite
+# overwrites them, so after a failure they hold the failing suite's passes.
+ci-e2e-rust: export CUCUMBER_OUT_JUNIT := $(CURDIR)/target/cucumber-junit.xml
 # The sdk_wasm_integrity lane alters a copy of the built test-service wrapper
 # package, so the wrapper build (ci-sdk-autogenerate ends in `wrapper build-ts`)
 # comes first; a missing build fails the lane rather than skipping it.
 ci-e2e-rust: ci-sdk-autogenerate ## Run what nextest cannot carry: the Gherkin contracts and doctests
+	# The job has a fixed ceiling and these runs share it. Compile and link a
+	# package's test targets before its runs, so its binaries link in parallel
+	# rather than one per serial run. The prebuild is per package and directly
+	# before that package's runs because a switch of feature graph invalidates
+	# the binaries prebuilt earlier. One line per feature graph: cargo unifies
+	# features across the packages one command selects, so a combined -p list
+	# builds other artifacts than the runs below and they would relink (and it
+	# would give api-bones-library-roots the operating system roots it exists to
+	# exclude).
 	# A cucumber suite is its own harness (harness = false), so nextest cannot
 	# carry it. Both contracts are pure classification/config assertions, so
 	# neither needs a live stack and both run synchronously.
+	cargo test --locked --no-run --timings -p api-bones-contract-rust --tests
 	# The step lane's own unit tests, over its generated stream response type.
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --lib
-	# The webpki-only root source never builds under --all-features, where
-	# tls-native-roots wins, so the suite and coverage runs cannot reach it.
-	# Its unit tests run here, in the one feature combination that compiles it.
-	cargo test --locked --no-fail-fast -p api-bones --lib --no-default-features --features tls-webpki-roots
-	# nextest runs no doctests. The rotating client refuses a response type
-	# without stream control at compile time, and a compile_fail example on
-	# rotating_stream is the proof, so that crate's doctests run here, where
-	# gate-e2e-rust reaches them.
-	cargo test --locked --doc --no-fail-fast -p api-bones-stream --all-features
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_retry_eligibility
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_precondition
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_failure_reach
@@ -250,10 +255,7 @@ ci-e2e-rust: ci-sdk-autogenerate ## Run what nextest cannot carry: the Gherkin c
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_fleet_connect_bound
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_anchored_peer
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_root_store
-	cargo test --locked --no-fail-fast -p api-bones-library-roots --test connect_root_store
 	cargo test --no-fail-fast -p api-bones-contract-rust --test connect_pagination --locked
-	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call
-	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test ffi_call
 	cargo test --no-fail-fast -p api-bones-contract-rust --test connect_batch --locked
 	cargo test --no-fail-fast -p api-bones-contract-rust --test connect_batch_identity_guard --locked
 	cargo test --no-fail-fast -p api-bones-contract-rust --test connect_batch_fleet_transport --locked
@@ -261,6 +263,21 @@ ci-e2e-rust: ci-sdk-autogenerate ## Run what nextest cannot carry: the Gherkin c
 	cargo test --no-fail-fast -p api-bones-contract-rust --test connect_rate_limit_retry --locked
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_retry_after
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test typed_fields
+	cargo test --locked --no-run --timings -p api-bones-library-roots --tests
+	cargo test --locked --no-fail-fast -p api-bones-library-roots --test connect_root_store
+	# The webpki-only root source never builds under --all-features, where
+	# tls-native-roots wins, so the suite and coverage runs cannot reach it.
+	# Its unit tests run here, in the one feature combination that compiles it.
+	cargo test --locked --no-run --timings -p api-bones --lib --no-default-features --features tls-webpki-roots
+	cargo test --locked --no-fail-fast -p api-bones --lib --no-default-features --features tls-webpki-roots
+	# nextest runs no doctests. The rotating client refuses a response type
+	# without stream control at compile time, and a compile_fail example on
+	# rotating_stream is the proof, so that crate's doctests run here, where
+	# gate-e2e-rust reaches them.
+	cargo test --locked --doc --no-fail-fast -p api-bones-stream --all-features
+	cargo test --locked --no-run --timings -p api-bones-internal-bdd --tests
+	cargo test --locked --no-fail-fast -p api-bones-internal-bdd --test connect_code
+	cargo test --locked --no-fail-fast -p api-bones-internal-bdd --test error_type_mode
 	cargo test --locked --no-fail-fast -p api-bones-internal-bdd --test connect_client_headers
 	cargo test --locked --no-fail-fast -p api-bones-internal-bdd --test connect_domain_error_code
 	cargo test --locked --no-fail-fast -p api-bones-internal-bdd --test pagination_max_limit
@@ -272,6 +289,9 @@ ci-e2e-rust: ci-sdk-autogenerate ## Run what nextest cannot carry: the Gherkin c
 	cargo test --locked --no-fail-fast -p api-bones-internal-bdd --test automation_manifest
 	cargo test --locked --no-fail-fast -p api-bones-internal-bdd --test sdk_wasm_integrity
 	cargo test --locked --no-fail-fast -p api-bones-internal-bdd --test sdk_ffi_layer
+	cargo test --locked --no-run --timings -p api-bones-sdk-call-contract-rust --tests
+	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call
+	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test ffi_call
 
 ci-coverage: ci-e2e-rust ## Enforce the line and function floor (one-shot local run with the same gate knobs CI reads)
 	cargo llvm-cov nextest --locked --no-fail-fast --workspace $(foreach c,$(COVERAGE_EXCLUDE),--exclude $(c)) --all-features --profile $(COVERAGE_NEXTEST_PROFILE) $(_COVERAGE_IGNORE) $(_COVERAGE_LINE_GATE) $(_COVERAGE_FUNCTION_GATE)
@@ -427,8 +447,10 @@ spec-check: ## L1 ADR-0086: SPEC.md exists and wire_surface is valid
 # an omission visible.
 TS_PACKAGES := api-bones-otel api-bones-axios api-bones-sdk-runtime-ts api-bones-connect-ts api-bones-types
 # The contract lane is its own TypeScript package; ts-test runs it where npm
-# credentials already exist. tests/typescript-floor installs the published runtime at
-# the generator's floor version and compiles the generated wrapper against it.
+# credentials already exist. tests/typescript-floor compiles the generated wrapper
+# against the runtime at the generator's floor version: the registry's release, or,
+# while the floor is the runtime lane's next version, the in-tree runtime packed at
+# it. Its install-runtime.mjs picks which and installs.
 # The lanes are excluded from publish/pack, which iterate
 # PUBLISHABLE sets, because it ships nothing.
 TS_TEST_PACKAGES := $(TS_PACKAGES) api-bones-test-service-ts tests/typescript tests/sdk-call/typescript tests/typescript-floor
@@ -459,6 +481,14 @@ cds-lint: ## Validate .cds/workflows/ YAML via cdsctl — catches schema breakag
 
 .PHONY: ci-ts
 ci-ts: ts-lint ts-build ts-test sdk-api-surface ## CI: the whole TypeScript lane in one target
+
+.PHONY: ci-jvm-sdk-smoke
+ci-jvm-sdk-smoke: ## CI: Kotlin smoke cases and list-adapter unit tests of the generated test-service package (needs ci-ts's test service build)
+	tests/jvm/run-smoke.sh
+
+.PHONY: ci-swift-sdk-smoke
+ci-swift-sdk-smoke: ## CI: Swift smoke cases of the generated test-service package, run from a package that depends on it (needs ci-ts's test service build)
+	tests/swift/run-smoke.sh
 
 # Public declaration surface of @brefwiz/api-bones-sdk-runtime: every emitted
 # declaration file of the built package, concatenated in a stable order. The
@@ -544,7 +574,7 @@ ts-test: ts-types-generate ## Test TypeScript packages
 	@set -e; for pkg in $(TS_TEST_PACKAGES); do \
 		echo "==> test $$pkg"; \
 		log=$$(mktemp); rcf=$$(mktemp); \
-		{ ( cd $$pkg && npm install --no-audit --no-fund && BREFWIZ_SDK_EVIDENCE="$$(mktemp -d)" npm run test && npm run --if-present test:bare-host ) 2>&1 && rc=0 || rc=$$?; echo $$rc > "$$rcf"; } | tee "$$log"; \
+		{ ( cd $$pkg && if [ -f install-runtime.mjs ]; then node install-runtime.mjs; else npm install --no-audit --no-fund; fi && BREFWIZ_SDK_EVIDENCE="$$(mktemp -d)" npm run test && npm run --if-present test:bare-host ) 2>&1 && rc=0 || rc=$$?; echo $$rc > "$$rcf"; } | tee "$$log"; \
 		rc=$$(cat "$$rcf"); rm -f "$$rcf"; \
 		if [ "$$rc" = 0 ]; then \
 			rm -f "$$log"; \
