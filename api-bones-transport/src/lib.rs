@@ -39,14 +39,31 @@
 //! A connection therefore outlives the runtime of the caller that opened it,
 //! and a client shared across runtimes keeps working when one of them ends.
 //!
-//! Timings are fixed constants: [`POOL_IDLE_TIMEOUT`],
+//! **A fleet connection is replaced before it ends.** A connection of
+//! [`HttpTransport::fleet`] is never closed for want of use. When its server
+//! announces the end of the connection with a GOAWAY, or the connection
+//! reaches a fixed age (the longest a fleet server keeps one, plus its grace
+//! period), the transport dials the successor at once, off the request path,
+//! and swaps it in when it is ready; the old connection finishes the requests
+//! it has and closes. At most one successor is in flight per peer, and a
+//! request that arrives meanwhile waits for it instead of dialing. The
+//! successor's handshake reads the current client certificate through the TLS
+//! configuration, so it presents rotated material. The first connection to a
+//! peer is still dialed by the first request, and a failed successor is
+//! logged and left to the next request, which dials for itself under
+//! [`FLEET_CONNECT_BOUND`]. [`HttpTransport::tls`], [`HttpTransport::h2c`] and
+//! [`HttpTransport::anchored`] close a connection unused for
+//! [`POOL_IDLE_TIMEOUT`] and open the next one when a request needs it.
+//!
+//! Timings are fixed constants: [`POOL_IDLE_TIMEOUT`] (all but the fleet),
 //! [`KEEPALIVE_INTERVAL`] and [`KEEPALIVE_TIMEOUT`] apply everywhere,
 //! [`FLEET_CONNECT_BOUND`] to [`HttpTransport::fleet`].
 //!
 //! The transport logs `connection_opened` and `connection_closed` per
-//! connection, and `request_failed` and `retry` events carrying the
-//! never-ran classification, so a client shows which requests a server
-//! drain caught and which it replayed.
+//! connection, `connection_replaced` when a fleet successor takes over (with
+//! its `reason`, `drain` or `age_cap`), and `request_failed` and `retry`
+//! events carrying the never-ran classification, so a client shows which
+//! requests a server drain caught and which it replayed.
 //!
 //! **The browser.** On `wasm32` the same type has one constructor,
 //! `HttpTransport::fetch()`, with no arguments: it calls the host's
@@ -81,6 +98,8 @@ pub mod anchor;
 pub mod anchor;
 #[cfg(not(target_arch = "wasm32"))]
 mod body;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod capture;
 #[cfg(not(target_arch = "wasm32"))]
 mod classify;
 #[cfg(not(target_arch = "wasm32"))]
@@ -149,8 +168,27 @@ pub(crate) fn strip_identifying(headers: &mut http::HeaderMap) {
 /// response.
 pub const FLEET_CONNECT_BOUND: Duration = Duration::from_millis(250);
 
-/// How long an unused pooled connection is kept before it is closed.
+/// How long an unused pooled connection is kept before it is closed. A
+/// connection of [`HttpTransport::fleet`] is not closed for want of use.
 pub const POOL_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// The oldest a connection to a fleet server gets before the server ends it:
+/// its 300 s connection age, plus the 20 % jitter the server adds on top.
+#[cfg(not(target_arch = "wasm32"))]
+const SERVER_MAX_AGE: Duration = Duration::from_secs(300 * 120 / 100);
+
+/// How long a fleet server lets the requests of a connection it is ending
+/// finish before it closes the connection.
+#[cfg(not(target_arch = "wasm32"))]
+const SERVER_DRAIN_GRACE: Duration = Duration::from_secs(30);
+
+/// The age at which a connection to a fleet peer is replaced whether or not
+/// the server has announced its end: the server's longest age and its grace.
+/// A connection ends by the server's announcement long before this in
+/// practice; the cap bounds the one that outlives it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const CONNECTION_AGE_CAP: Duration =
+    Duration::from_secs(SERVER_MAX_AGE.as_secs() + SERVER_DRAIN_GRACE.as_secs());
 
 /// Interval between HTTP/2 keepalive PINGs, sent while the connection is idle
 /// too. The value the server side of the fleet uses.

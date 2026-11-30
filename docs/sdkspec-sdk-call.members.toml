@@ -1,0 +1,1772 @@
+# SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
+#
+# Native member names of the sdk-call surface, per target, for the generated
+# native test emitters (lock R9 §3). Authored by sdk-architect from the
+# SDKSpec `docs/sdkspec-sdk-call.md` (C1, C5, C10, C11, C12) only; never from
+# `wrapper_*.rs`, the wrapper goldens or any generated package (anti-tautology,
+# R9 §3 and §6). An emitter reads members from this file and nowhere else.
+#
+# Row key: `[<target>."<concern>.<name>"]`, one flat table per target.
+#   open.*         `open` op (C1 open row, C10)
+#   client.*       client the `call`/`list.open`/`batch.open`/`watch.open` op names
+#   call.*         `call` / `call.concurrent` ops, by proto method (snake case)
+#   list.*         `list.open` op, by proto method
+#   batch.*        `batch.open` op;   watch.*  `watch.open` op
+#   sync.*         `sync` op, by `SyncFn`
+#   arg.*          per-call arguments (`page_size`, `prefetch`, `trace`)
+#   trace.*        the per-call trace value
+#   list_call.*    `list.next`, `list.first_page`, `list.with_prefetch`,
+#                  `list.cancel`, `list.span`, and the walk adapters
+#   page.* total.* `expect.page` / `expect.pages` / `expect.items` /
+#                  `expect.from_cache` / `expect.cache` accessors
+#   batch_item.*   `expect.batch` accessors
+#   error.*        `expect.error` class and fields; `formatted.*` en/fr facet
+#   idiom.*        language constructs the ops lower to (walk, leave, scoped
+#                  close, stream read, concurrent, spawn/join, gc, wait)
+# Not in this file: proto message fields (Widget, Tick, EightFields,
+# bones.sdk.v1.CallError) are L1 accessors named by each L1 generator over the
+# descriptor (R9 §2); host-kit members (`FfiHost`, `SdkSession`) are L1 too;
+# `fixture` and `gate.*` ops render as `fx.op(<json>)` with no member.
+#
+# Row states (exactly one):
+#   locked: `member` + `sig` + `src`. `sig` occurs verbatim in section `src`
+#           of the SDKSpec after collapsing every whitespace run to one space.
+#   owed:   `owed` (amendment) + `issue` (tracking issue, mandatory) +
+#           `proposed` + `gap`. No emitter reads `proposed`; meeting an owed
+#           row, or a missing row, for an op it must render is red
+#           (`unsupported`, C14). There is no skip or allow list.
+# Every row is locked by SDKSpec amendment A3 (epic #242; D4 Dart formatError
+# over Pigeon, C12); the Python and Go rows read the merged A2 text (#332) of
+# C1, C5 and C12 and the A3 additions there. No row is owed in this lock:
+# custody K1-K8 (`host.fault`, #329/#330) is the S84+ re-lock and has no row.
+#
+# `sync.owner` is the qualifier a test writes before a `sync.*` member
+# (`<owner>.<member>`): a class (`NumbersClient`), a package or module
+# qualifier (Kotlin, Python, Go) or, for TypeScript, the gate row of the
+# top-level exports. `idiom.*` members are the construct as the caller writes
+# it; `idiom.scoped_close` is a non-op idiom row: no program op emits a scoped
+# close (C5 B2, census manifest), so no emitter reads it and its member
+# describes the construct the hand-written lifecycle smoke exercises (Swift
+# scope end) rather than an emittable name.
+#
+# Targets: rust, typescript, kotlin, swift, dart, python, go (the SDKSpec
+# `SDK targets`, 7; SPEC.md blob fb6561934e240b057e6e00d9358a63caf4b5e0fb).
+# rust has no emitter and no table (direct backend, cucumber); each of the
+# six others has one table. kotlin, swift, python and go carry the 57 row keys;
+# typescript and dart carry 55, with no `list_call.close` and no
+# `idiom.scoped_close` (C5 B2: no scoped close member). java has no target
+# (G3) and is owed to A4.
+
+schema = "bones.sdk.members.v1"
+surface = "sdk-call"
+spec = "docs/sdkspec-sdk-call.md"
+spec_lock_blob = "fb6561934e240b057e6e00d9358a63caf4b5e0fb"
+targets = ["kotlin", "typescript", "swift", "dart", "python", "go"]
+
+# `expect.surface{member, kind}`: the Gherkin names a member by its Rust name
+# (C1 Rust column); this maps it to the row each target renders.
+[surface_member]
+get_widget = { row = "call.get_widget", kind = "suspend", sig = "`get_widget(id)` async", src = "C1" }
+list = { row = "list.list", kind = "list", sig = "`list(page_size: Option<u32>) -> ListCall<Number>`", src = "C1" }
+list_widget_parts = { row = "list.list_widget_parts", kind = "list", sig = "`list_widget_parts(widget_id, page_size) -> ListCall<WidgetPart>`", src = "C1" }
+batch_get_widgets = { row = "batch.batch_get_widgets", kind = "batch", sig = "`batch_get_widgets(ids) -> Batch<Widget>`", src = "C1" }
+watch = { row = "watch.watch", kind = "stream", sig = "`watch(ticks)` stream handle of `Tick`", src = "C1" }
+clamp = { row = "sync.clamp", kind = "sync", sig = "`NumbersClient::clamp(value, low, high) -> u32`", src = "C1" }
+echo_fields = { row = "sync.echo_fields", kind = "sync", sig = "`NumbersClient::echo_fields(EightFields) -> EightFields`", src = "C1" }
+MAX_PAGE_SIZE = { row = "sync.max_page_size", kind = "sync", sig = "`NumbersClient::MAX_PAGE_SIZE: u32`", src = "C1" }
+
+# --------------------------------------------------------------------------
+# kotlin  (package com.brefwiz.apibones.testservice)
+# --------------------------------------------------------------------------
+[kotlin."open"]
+member = "ApiBonesSdk"
+sig = "`ApiBonesSdk(baseUrl: String?, host: FfiHost, options: ApiBonesSdkOptions = ApiBonesSdkOptions())`"
+src = "C1"
+
+[kotlin."open.options"]
+member = "ApiBonesSdkOptions"
+sig = "options: ApiBonesSdkOptions = ApiBonesSdkOptions()"
+src = "C1"
+
+[kotlin."open.default_page_size"]
+member = "defaultPageSize"
+sig = "`data class ApiBonesSdkOptions(val defaultPageSize: UInt? = null)`"
+src = "C1"
+
+[kotlin."client.numbers"]
+member = "numbersClient"
+sig = "`val numbersClient`"
+src = "C1"
+
+[kotlin."client.widgets"]
+member = "widgetsClient"
+sig = "`val widgetsClient`"
+src = "C1"
+
+[kotlin."client.events"]
+member = "eventsClient"
+sig = "`val eventsClient`"
+src = "C1"
+
+[kotlin."call.get_widget"]
+member = "getWidget"
+sig = "suspend fun getWidget(id: String, trace: CallTrace? = null): Widget"
+src = "C1"
+
+[kotlin."list.list"]
+member = "list"
+sig = "fun list(pageSize: UInt? = null, prefetch: UInt? = null, trace: CallTrace? = null): ListCall<Number>"
+src = "C1"
+
+[kotlin."list.list_widget_parts"]
+member = "listWidgetParts"
+sig = "fun listWidgetParts(widgetId: String, pageSize: UInt? = null, prefetch: UInt? = null, trace: CallTrace? = null): ListCall<WidgetPart>"
+src = "C1"
+
+[kotlin."batch.batch_get_widgets"]
+member = "batchGetWidgets"
+sig = "fun batchGetWidgets(ids: List<String>, trace: CallTrace? = null): Flow<List<BatchItem<Widget>>>"
+src = "C1"
+
+[kotlin."watch.watch"]
+member = "watch"
+sig = "fun watch(ticks: UInt, trace: CallTrace? = null): Flow<Tick>"
+src = "C1"
+
+[kotlin."sync.clamp"]
+member = "clamp"
+sig = "fun clamp(value: UInt, low: UInt, high: UInt): UInt"
+src = "C1"
+
+[kotlin."sync.echo_fields"]
+member = "echoFields"
+sig = "fun echoFields(name, quantity, active, ratio, offset, note, limit, serial): EightFields"
+src = "C1"
+
+[kotlin."sync.max_page_size"]
+member = "maxPageSize"
+sig = "fun maxPageSize(): UInt"
+src = "C1"
+
+[kotlin."sync.owner"]
+member = "com.brefwiz.apibones.testservice"
+sig = "Kotlin the package qualifier `com.brefwiz.apibones.testservice` (a top-level function called by its fully qualified name)"
+src = "C1"
+
+[kotlin."arg.page_size"]
+member = "pageSize"
+sig = "pageSize: UInt? = null"
+src = "C1"
+
+[kotlin."arg.prefetch"]
+member = "prefetch"
+sig = "prefetch: UInt? = null"
+src = "C1"
+
+[kotlin."arg.trace"]
+member = "trace"
+sig = "trace: CallTrace? = null"
+src = "C1"
+
+[kotlin."trace.type"]
+member = "CallTrace"
+sig = "data class CallTrace(val traceparent: String, val tracestate: String? = null)"
+src = "C1"
+
+[kotlin."trace.traceparent"]
+member = "traceparent"
+sig = "data class CallTrace(val traceparent: String"
+src = "C1"
+
+[kotlin."trace.tracestate"]
+member = "tracestate"
+sig = "val tracestate: String? = null"
+src = "C1"
+
+[kotlin."list_call.next"]
+member = "next"
+sig = "suspend fun next(): Page<T>?"
+src = "C5"
+
+[kotlin."list_call.first_page"]
+member = "firstPage"
+sig = "suspend fun firstPage(): Page<T>"
+src = "C5"
+
+[kotlin."list_call.with_prefetch"]
+member = "withPrefetch"
+sig = "fun withPrefetch(pages: UInt): ListCall<T>"
+src = "C5"
+
+[kotlin."list_call.cancel"]
+member = "cancel"
+sig = "fun cancel()"
+src = "C5"
+
+[kotlin."list_call.close"]
+member = "close"
+sig = "AutoCloseable.close()"
+src = "C5"
+
+[kotlin."list_call.span"]
+member = "span"
+sig = "val span: String?"
+src = "C5"
+
+[kotlin."list_call.pages"]
+member = "pages"
+sig = "fun pages(): Flow<Page<T>>"
+src = "C5"
+
+[kotlin."list_call.items"]
+member = "items"
+sig = "fun items(): Flow<T>"
+src = "C5"
+
+[kotlin."page.items"]
+member = "items"
+sig = "`Page<T>`: `items`"
+src = "C5"
+
+[kotlin."page.revision"]
+member = "revision"
+sig = "`revision`"
+src = "C5"
+
+[kotlin."page.total"]
+member = "total"
+sig = "`total` (`value`, `kind` estimate|exact)"
+src = "C5"
+
+[kotlin."total.value"]
+member = "value"
+sig = "`total` (`value`, `kind` estimate|exact)"
+src = "C5"
+
+[kotlin."total.kind"]
+member = "kind"
+sig = "`total` (`value`, `kind` estimate|exact)"
+src = "C5"
+
+[kotlin."page.from_cache"]
+member = "fromCache"
+sig = "`fromCache`"
+src = "C5"
+
+[kotlin."page.has_next"]
+member = "hasNext"
+sig = "`hasNext`"
+src = "C5"
+
+[kotlin."batch_item.ok"]
+member = "BatchItem.Found(item)"
+sig = "`BatchItem.Found(item)` (`class Found<T>(val item: T)`)"
+src = "C1"
+
+[kotlin."batch_item.error"]
+member = "BatchItem.Failed(call)"
+sig = "`BatchItem.Failed(call)` (`class Failed(val call: bones.sdk.v1.Boundary.CallError)`)"
+src = "C1"
+
+[kotlin."error.call"]
+member = "ApiBonesError.Call"
+sig = "`ApiBonesError` (`.Call`, or `.ListFailed` with a page detail)"
+src = "C5"
+
+[kotlin."error.list_failed"]
+member = "ApiBonesError.ListFailed"
+sig = "`ApiBonesError` (`.Call`, or `.ListFailed` with a page detail)"
+src = "C5"
+
+[kotlin."error.undecodable"]
+member = "com.google.protobuf.InvalidProtocolBufferException"
+sig = "`com.google.protobuf.InvalidProtocolBufferException` from `CallError.parseFrom`, propagated unmapped"
+src = "C12"
+
+[kotlin."error.detail"]
+member = "call"
+sig = "`val call: bones.sdk.v1.Boundary.CallError` (fields are L1)"
+src = "C12"
+
+[kotlin."error.format"]
+member = "formatError"
+sig = "`formatError(error: ApiBonesError, locale: String, timeZone: String? = null): FormattedError`"
+src = "C12"
+
+[kotlin."formatted.text"]
+member = "text"
+sig = "`FormattedError` is `text` plus an optional `hint`"
+src = "C12"
+
+[kotlin."formatted.hint"]
+member = "hint"
+sig = "Kotlin and Swift `hint (String?)`"
+src = "C12"
+
+[kotlin."idiom.unary"]
+member = "runBlocking { <suspend call> }"
+sig = "`runBlocking { <suspend call> }`"
+src = "C5"
+
+[kotlin."idiom.walk_pages"]
+member = "lc.pages().collect { }"
+sig = "`lc.pages().collect { }`"
+src = "C5"
+
+[kotlin."idiom.walk_items"]
+member = "lc.items().collect { }"
+sig = "`lc.items().collect { }`"
+src = "C5"
+
+[kotlin."idiom.leave"]
+member = "take(n).collect { }"
+sig = "`take(n).collect { }`"
+src = "C5"
+
+[kotlin."idiom.scoped_close"]
+member = "lc.use { }"
+sig = "`lc.use { }`"
+src = "C5"
+
+[kotlin."idiom.stream_next"]
+member = "flow.produceIn(scope).receiveCatching()"
+sig = "`flow.produceIn(scope).receiveCatching()`"
+src = "C5"
+
+[kotlin."idiom.stream_collect"]
+member = "flow.collect { } / take(n).collect { }"
+sig = "`flow.collect { } / take(n).collect { }`"
+src = "C5"
+
+[kotlin."idiom.concurrent"]
+member = "coroutineScope { List(n) { async { } }.awaitAll() }"
+sig = "`coroutineScope { List(n) { async { } }.awaitAll() }`"
+src = "C5"
+
+[kotlin."idiom.spawn"]
+member = "async { }"
+sig = "`async { }` / `await()`"
+src = "C5"
+
+[kotlin."idiom.join"]
+member = "await()"
+sig = "`async { }` / `await()`"
+src = "C5"
+
+[kotlin."idiom.gc"]
+member = "System.gc(); System.runFinalization()"
+sig = "`System.gc(); System.runFinalization()`"
+src = "C5"
+
+[kotlin."idiom.wait"]
+member = "delay(ms)"
+sig = "`delay(ms)`"
+src = "C5"
+[typescript."open"]
+member = "apiBonesSdk"
+sig = "`apiBonesSdk(session, { baseUrl?, defaultPageSize? })`"
+src = "C1"
+
+[typescript."open.options"]
+member = "{ baseUrl?, defaultPageSize? }"
+sig = "`apiBonesSdk(session, { baseUrl?, defaultPageSize? })`"
+src = "C1"
+
+[typescript."open.default_page_size"]
+member = "defaultPageSize"
+sig = "`apiBonesSdk(session, { baseUrl?, defaultPageSize? })`"
+src = "C1"
+
+[typescript."client.numbers"]
+member = "numbersClient"
+sig = "`readonly numbersClient`"
+src = "C1"
+
+[typescript."client.widgets"]
+member = "widgetsClient"
+sig = "`readonly widgetsClient`"
+src = "C1"
+
+[typescript."client.events"]
+member = "eventsClient"
+sig = "`readonly eventsClient`"
+src = "C1"
+
+[typescript."call.get_widget"]
+member = "getWidget"
+sig = "`getWidget(id: string, opts?: CallOptions): Promise<Widget>`"
+src = "C1"
+
+[typescript."list.list"]
+member = "list"
+sig = "`list(opts?: ListOptions): ListCall<Number>`"
+src = "C1"
+
+[typescript."list.list_widget_parts"]
+member = "listWidgetParts"
+sig = "`listWidgetParts(widgetId: string, opts?: ListOptions): ListCall<WidgetPart>`"
+src = "C1"
+
+[typescript."batch.batch_get_widgets"]
+member = "batchGetWidgets"
+sig = "`batchGetWidgets(ids: readonly string[], opts?: CallOptions): AsyncIterable<BatchItem<Widget>[]>`"
+src = "C1"
+
+[typescript."watch.watch"]
+member = "watch"
+sig = "`watch(ticks: number, opts?: CallOptions): AsyncIterable<Tick>`"
+src = "C1"
+
+[typescript."sync.clamp"]
+member = "clamp"
+sig = "`clamp(value, low, high): number`"
+src = "C1"
+
+[typescript."sync.echo_fields"]
+member = "echoFields"
+sig = "`echoFields(...): EightFields`"
+src = "C1"
+
+[typescript."sync.max_page_size"]
+member = "maxPageSize"
+sig = "`maxPageSize(): number`"
+src = "C1"
+
+[typescript."sync.owner"]
+member = "top-level exports of the package"
+sig = "top-level exports of the package, callable once init() resolved"
+src = "C1"
+
+[typescript."arg.page_size"]
+member = "pageSize"
+sig = "(`ListOptions` = `pageSize`, `prefetch`, `signal`)"
+src = "C1"
+
+[typescript."arg.prefetch"]
+member = "prefetch"
+sig = "(`ListOptions` = `pageSize`, `prefetch`, `signal`)"
+src = "C1"
+
+[typescript."arg.trace"]
+member = "none: the caller trace is the active OTel context"
+sig = "caller trace through the SdkSession span sink / active OTel context (no argument)"
+src = "C1"
+
+[typescript."trace.type"]
+member = "none: no TypeScript trace value"
+sig = "TypeScript has no `CallTrace` type and no trace member"
+src = "C1"
+
+[typescript."trace.traceparent"]
+member = "none: no TypeScript trace value"
+sig = "TypeScript has no `CallTrace` type and no trace member"
+src = "C1"
+
+[typescript."trace.tracestate"]
+member = "none: no TypeScript trace value"
+sig = "TypeScript has no `CallTrace` type and no trace member"
+src = "C1"
+
+[typescript."list_call.next"]
+member = "pages()[Symbol.asyncIterator]().next()"
+sig = "none: `pages()[Symbol.asyncIterator]().next()`"
+src = "C5"
+
+[typescript."list_call.first_page"]
+member = "firstPage"
+sig = "`firstPage(): Promise<Page<T>>`"
+src = "C5"
+
+[typescript."list_call.with_prefetch"]
+member = "withPrefetch"
+sig = "`withPrefetch(pages: 0 | 1): ListCall<T>`"
+src = "C5"
+
+[typescript."list_call.cancel"]
+member = "cancel"
+sig = "`cancel(): void`"
+src = "C5"
+
+[typescript."list_call.span"]
+member = "span?.spanContext()"
+sig = "`readonly span?: Span` (OTel)"
+src = "C5"
+
+[typescript."list_call.pages"]
+member = "pages"
+sig = "`pages(): AsyncIterable<Page<T>>`"
+src = "C5"
+
+[typescript."list_call.items"]
+member = "items"
+sig = "`items(): AsyncIterable<T>`"
+src = "C5"
+
+[typescript."page.items"]
+member = "items"
+sig = "`Page<T>`: `items`"
+src = "C5"
+
+[typescript."page.revision"]
+member = "revision"
+sig = "`revision`"
+src = "C5"
+
+[typescript."page.total"]
+member = "total"
+sig = "`total` (`value`, `kind` estimate|exact)"
+src = "C5"
+
+[typescript."total.value"]
+member = "value"
+sig = "`total` (`value`, `kind` estimate|exact)"
+src = "C5"
+
+[typescript."total.kind"]
+member = "kind"
+sig = "`total` (`value`, `kind` estimate|exact)"
+src = "C5"
+
+[typescript."page.from_cache"]
+member = "fromCache"
+sig = "`fromCache`"
+src = "C5"
+
+[typescript."page.has_next"]
+member = "hasNext"
+sig = "`hasNext`"
+src = "C5"
+
+[typescript."batch_item.ok"]
+member = "ok"
+sig = "`{ ok: T }`"
+src = "C1"
+
+[typescript."batch_item.error"]
+member = "error"
+sig = "`{ error: BonesError }`"
+src = "C1"
+
+[typescript."error.call"]
+member = "BonesError"
+sig = "`BonesError` / `PageError`"
+src = "C12"
+
+[typescript."error.list_failed"]
+member = "PageError"
+sig = "`BonesError` / `PageError`"
+src = "C12"
+
+[typescript."error.undecodable"]
+member = "none: no bytes cross the wasm binding"
+sig = "none: no bytes cross the wasm binding; the program validator refuses an `undecodable` expectation on typescript (C14)"
+src = "C12"
+
+[typescript."error.detail"]
+member = "code, platform, connectCode, retryAfterMs; PageError kind, deliveredPages, deliveredItems"
+sig = "`code`, `platform`, `connectCode`, `retryAfterMs`; `PageError` adds `kind`, `deliveredPages`, `deliveredItems`"
+src = "C12"
+
+[typescript."error.format"]
+member = "formatError"
+sig = "`formatError(error, locale): FormattedError`"
+src = "C12"
+
+[typescript."formatted.text"]
+member = "text"
+sig = "`FormattedError` is `text` plus an optional `hint`"
+src = "C12"
+
+[typescript."formatted.hint"]
+member = "hint?"
+sig = "TypeScript `hint?`"
+src = "C12"
+
+[typescript."idiom.unary"]
+member = "await <call>"
+sig = "`await <call>`"
+src = "C5"
+
+[typescript."idiom.walk_pages"]
+member = "for await (const p of lc.pages())"
+sig = "`for await (const p of lc.pages())`"
+src = "C5"
+
+[typescript."idiom.walk_items"]
+member = "for await (const x of lc.items())"
+sig = "`for await (const x of lc.items())`"
+src = "C5"
+
+[typescript."idiom.leave"]
+member = "break"
+sig = "`break`"
+src = "C5"
+
+[typescript."idiom.stream_next"]
+member = "stream[Symbol.asyncIterator]().next()"
+sig = "`stream[Symbol.asyncIterator]().next()`"
+src = "C5"
+
+[typescript."idiom.stream_collect"]
+member = "for await (const t of stream) / break"
+sig = "`for await (const t of stream) / break`"
+src = "C5"
+
+[typescript."idiom.concurrent"]
+member = "Promise.all"
+sig = "`Promise.all`"
+src = "C5"
+
+[typescript."idiom.spawn"]
+member = "un-awaited Promise"
+sig = "un-awaited Promise / `await <pending>`"
+src = "C5"
+
+[typescript."idiom.join"]
+member = "await <pending>"
+sig = "un-awaited Promise / `await <pending>`"
+src = "C5"
+
+[typescript."idiom.gc"]
+member = "global.gc() under node --expose-gc"
+sig = "`global.gc() under node --expose-gc`"
+src = "C5"
+
+[typescript."idiom.wait"]
+member = "await new Promise(r => setTimeout(r, ms))"
+sig = "`await new Promise(r => setTimeout(r, ms))`"
+src = "C5"
+[swift."open"]
+member = "ApiBonesSdk"
+sig = "`ApiBonesSdk(baseUrl: String?, host: FfiHost, options: ApiBonesSdkOptions = .init()) throws`"
+src = "C1"
+
+[swift."open.options"]
+member = "ApiBonesSdkOptions"
+sig = "options: ApiBonesSdkOptions = .init()"
+src = "C1"
+
+[swift."open.default_page_size"]
+member = "defaultPageSize"
+sig = "`struct ApiBonesSdkOptions: Sendable { var defaultPageSize: UInt32? }`"
+src = "C1"
+
+[swift."client.numbers"]
+member = "numbersClient"
+sig = "`let numbersClient`"
+src = "C1"
+
+[swift."client.widgets"]
+member = "widgetsClient"
+sig = "`let widgetsClient`"
+src = "C1"
+
+[swift."client.events"]
+member = "eventsClient"
+sig = "`let eventsClient`"
+src = "C1"
+
+[swift."call.get_widget"]
+member = "getWidget"
+sig = "`func getWidget(id: String, trace: CallTrace? = nil) async throws -> Contract_V1_Widget`"
+src = "C1"
+
+[swift."list.list"]
+member = "list"
+sig = "`func list(pageSize: UInt32? = nil, prefetch: UInt8? = nil, trace: CallTrace? = nil) -> ListCall<Contract_Sdk_V1_Number>`"
+src = "C1"
+
+[swift."list.list_widget_parts"]
+member = "listWidgetParts"
+sig = "`func listWidgetParts(widgetId: String, pageSize: UInt32? = nil, prefetch: UInt8? = nil, trace: CallTrace? = nil) -> ListCall<Contract_Sdk_V1_WidgetPart>`"
+src = "C1"
+
+[swift."batch.batch_get_widgets"]
+member = "batchGetWidgets"
+sig = "`func batchGetWidgets(ids: [String], trace: CallTrace? = nil) -> AsyncThrowingStream<[BatchItem<Contract_V1_Widget>], Error>`"
+src = "C1"
+
+[swift."watch.watch"]
+member = "watch"
+sig = "`func watch(ticks: UInt32, trace: CallTrace? = nil) -> AsyncThrowingStream<Contract_V1_Tick, Error>`"
+src = "C1"
+
+[swift."sync.clamp"]
+member = "NumbersClient.clamp"
+sig = "`static func clamp(value: UInt32, low: UInt32, high: UInt32) throws -> UInt32` on `NumbersClient`"
+src = "C1"
+
+[swift."sync.echo_fields"]
+member = "NumbersClient.echoFields"
+sig = "`static func echoFields(name:quantity:active:ratio:offset:note:limit:serial:) throws -> Contract_Sdk_V1_EightFields`"
+src = "C1"
+
+[swift."sync.max_page_size"]
+member = "NumbersClient.maxPageSize"
+sig = "`static var maxPageSize: UInt32 { get throws }`"
+src = "C1"
+
+[swift."sync.owner"]
+member = "NumbersClient"
+sig = "throws -> UInt32` on `NumbersClient`"
+src = "C1"
+
+[swift."arg.page_size"]
+member = "pageSize"
+sig = "pageSize: UInt32? = nil"
+src = "C1"
+
+[swift."arg.prefetch"]
+member = "prefetch"
+sig = "prefetch: UInt8? = nil"
+src = "C1"
+
+[swift."arg.trace"]
+member = "trace"
+sig = "trace: CallTrace? = nil"
+src = "C1"
+
+[swift."trace.type"]
+member = "CallTrace"
+sig = "(Swift `struct CallTrace: Sendable` with the same two fields)"
+src = "C1"
+
+[swift."trace.traceparent"]
+member = "traceparent"
+sig = "data class CallTrace(val traceparent: String"
+src = "C1"
+
+[swift."trace.tracestate"]
+member = "tracestate"
+sig = "val tracestate: String? = null"
+src = "C1"
+
+[swift."list_call.next"]
+member = "next"
+sig = "`func next() async throws -> Page<T>?`"
+src = "C5"
+
+[swift."list_call.first_page"]
+member = "firstPage"
+sig = "`func firstPage() async throws -> Page<T>`"
+src = "C5"
+
+[swift."list_call.with_prefetch"]
+member = "withPrefetch"
+sig = "`@discardableResult func withPrefetch(_ pages: UInt8) -> ListCall<T>`"
+src = "C5"
+
+[swift."list_call.cancel"]
+member = "cancel"
+sig = "`func cancel()`; `deinit` cancels"
+src = "C5"
+
+[swift."list_call.close"]
+member = "deinit"
+sig = "`func cancel()`; `deinit` cancels"
+src = "C5"
+
+[swift."list_call.span"]
+member = "span"
+sig = "`var span: String? { get }`"
+src = "C5"
+
+[swift."list_call.pages"]
+member = "pages"
+sig = "`func pages() -> AsyncThrowingStream<Page<T>, Error>`"
+src = "C5"
+
+[swift."list_call.items"]
+member = "items"
+sig = "`func items() -> AsyncThrowingStream<T, Error>`"
+src = "C5"
+
+[swift."page.items"]
+member = "items"
+sig = "`Page<T>`: `items`"
+src = "C5"
+
+[swift."page.revision"]
+member = "revision"
+sig = "`revision`"
+src = "C5"
+
+[swift."page.total"]
+member = "total"
+sig = "`total` (`value`, `kind` estimate|exact)"
+src = "C5"
+
+[swift."total.value"]
+member = "value"
+sig = "`total` (`value`, `kind` estimate|exact)"
+src = "C5"
+
+[swift."total.kind"]
+member = "kind"
+sig = "`total` (`value`, `kind` estimate|exact)"
+src = "C5"
+
+[swift."page.from_cache"]
+member = "fromCache"
+sig = "`fromCache`"
+src = "C5"
+
+[swift."page.has_next"]
+member = "hasNext"
+sig = "`hasNext`"
+src = "C5"
+
+[swift."batch_item.ok"]
+member = "ok"
+sig = "`case ok(Item)`"
+src = "C1"
+
+[swift."batch_item.error"]
+member = "failed"
+sig = "`case failed(ApiBonesError)`"
+src = "C1"
+
+[swift."error.call"]
+member = "call"
+sig = "`call(CallError, bytes:)`"
+src = "C12"
+
+[swift."error.list_failed"]
+member = "call"
+sig = "the page detail inside `CallError`"
+src = "C12"
+
+[swift."error.undecodable"]
+member = "undecodable"
+sig = "`undecodable(bytes:)`"
+src = "C12"
+
+[swift."error.detail"]
+member = "CallError"
+sig = "`call(CallError, bytes:)`"
+src = "C12"
+
+[swift."error.format"]
+member = "formatError"
+sig = "`formatError(_ error: ApiBonesError, locale: String, timeZone: String? = nil) throws -> FormattedError`"
+src = "C12"
+
+[swift."formatted.text"]
+member = "text"
+sig = "`FormattedError` is `text` plus an optional `hint`"
+src = "C12"
+
+[swift."formatted.hint"]
+member = "hint"
+sig = "Kotlin and Swift `hint (String?)`"
+src = "C12"
+
+[swift."idiom.unary"]
+member = "try await <call>"
+sig = "`try await <call>`"
+src = "C5"
+
+[swift."idiom.walk_pages"]
+member = "for try await p in lc.pages()"
+sig = "`for try await p in lc.pages()`"
+src = "C5"
+
+[swift."idiom.walk_items"]
+member = "for try await x in lc.items()"
+sig = "`for try await x in lc.items()`"
+src = "C5"
+
+[swift."idiom.leave"]
+member = "break"
+sig = "`break`"
+src = "C5"
+
+[swift."idiom.scoped_close"]
+member = "scope end releases the last reference (deinit)"
+sig = "scope end releases the last reference (deinit)"
+src = "C5"
+
+[swift."idiom.stream_next"]
+member = "var it = stream.makeAsyncIterator(); try await it.next()"
+sig = "`var it = stream.makeAsyncIterator(); try await it.next()`"
+src = "C5"
+
+[swift."idiom.stream_collect"]
+member = "for try await t in stream / break"
+sig = "`for try await t in stream / break`"
+src = "C5"
+
+[swift."idiom.concurrent"]
+member = "withThrowingTaskGroup"
+sig = "`withThrowingTaskGroup`"
+src = "C5"
+
+[swift."idiom.spawn"]
+member = "Task { }"
+sig = "`Task { }` / `await task.value`"
+src = "C5"
+
+[swift."idiom.join"]
+member = "await task.value"
+sig = "`Task { }` / `await task.value`"
+src = "C5"
+
+[swift."idiom.gc"]
+member = "ARC scope end"
+sig = "`ARC scope end`"
+src = "C5"
+
+[swift."idiom.wait"]
+member = "try await Task.sleep(for: .milliseconds(ms))"
+sig = "`try await Task.sleep(for: .milliseconds(ms))`"
+src = "C5"
+[dart."open"]
+member = "ApiBonesSdk.open"
+sig = "`ApiBonesSdk.open({required String? baseUrl, int? defaultPageSize})`"
+src = "C1"
+
+[dart."open.options"]
+member = "named parameters of ApiBonesSdk.open"
+sig = "`ApiBonesSdk.open({required String? baseUrl, int? defaultPageSize})`"
+src = "C1"
+
+[dart."open.default_page_size"]
+member = "defaultPageSize"
+sig = "`ApiBonesSdk.open({required String? baseUrl, int? defaultPageSize})`"
+src = "C1"
+
+[dart."client.numbers"]
+member = "numbersClient"
+sig = "`final numbersClient`"
+src = "C1"
+
+[dart."client.widgets"]
+member = "widgetsClient"
+sig = "`final widgetsClient`"
+src = "C1"
+
+[dart."client.events"]
+member = "eventsClient"
+sig = "`final eventsClient`"
+src = "C1"
+
+[dart."call.get_widget"]
+member = "getWidget"
+sig = "`Future<Widget> getWidget(String id)`"
+src = "C1"
+
+[dart."list.list"]
+member = "list"
+sig = "`ListCall<Number> list({int? pageSize, int? prefetch})`"
+src = "C1"
+
+[dart."list.list_widget_parts"]
+member = "listWidgetParts"
+sig = "`ListCall<WidgetPart> listWidgetParts(String widgetId, {int? pageSize, int? prefetch})`"
+src = "C1"
+
+[dart."batch.batch_get_widgets"]
+member = "batchGetWidgets"
+sig = "`Stream<List<BatchItem<Widget>>> batchGetWidgets(List<String> ids)`"
+src = "C1"
+
+[dart."watch.watch"]
+member = "watch"
+sig = "`Stream<Tick> watch(int ticks)`"
+src = "C1"
+
+[dart."sync.clamp"]
+member = "NumbersClient.clamp"
+sig = "`static Future<int> clamp(int value, int low, int high)` on `NumbersClient`"
+src = "C1"
+
+[dart."sync.echo_fields"]
+member = "NumbersClient.echoFields"
+sig = "`static Future<EightFields> echoFields(...)` (same eight named params)"
+src = "C1"
+
+[dart."sync.max_page_size"]
+member = "NumbersClient.maxPageSize"
+sig = "`static Future<int> maxPageSize()`"
+src = "C1"
+
+[dart."sync.owner"]
+member = "NumbersClient"
+sig = "`static Future<int> clamp(int value, int low, int high)` on `NumbersClient`"
+src = "C1"
+
+[dart."arg.page_size"]
+member = "pageSize"
+sig = "{int? pageSize, int? prefetch}"
+src = "C1"
+
+[dart."arg.prefetch"]
+member = "prefetch"
+sig = "{int? pageSize, int? prefetch}"
+src = "C1"
+
+[dart."arg.trace"]
+member = "none: the caller trace is set on the native host"
+sig = "Dart takes no trace argument: Dart traces on the native side (C9)."
+src = "C1"
+
+[dart."trace.type"]
+member = "none: no Dart trace value"
+sig = "Dart takes no trace argument: Dart traces on the native side (C9)."
+src = "C1"
+
+[dart."trace.traceparent"]
+member = "none: no Dart trace value"
+sig = "Dart takes no trace argument: Dart traces on the native side (C9)."
+src = "C1"
+
+[dart."trace.tracestate"]
+member = "none: no Dart trace value"
+sig = "Dart takes no trace argument: Dart traces on the native side (C9)."
+src = "C1"
+
+[dart."list_call.next"]
+member = "next"
+sig = "`Future<Page<T>?> next()`"
+src = "C5"
+
+[dart."list_call.first_page"]
+member = "firstPage"
+sig = "`Future<Page<T>> firstPage()`"
+src = "C5"
+
+[dart."list_call.with_prefetch"]
+member = "withPrefetch"
+sig = "`ListCall<T> withPrefetch(int pages)`"
+src = "C5"
+
+[dart."list_call.cancel"]
+member = "cancel"
+sig = "`Future<void> cancel()`; a `Finalizer` cancels"
+src = "C5"
+
+[dart."list_call.span"]
+member = "span"
+sig = "`Future<String?> span()`"
+src = "C5"
+
+[dart."list_call.pages"]
+member = "pages"
+sig = "`Stream<Page<T>> pages()`"
+src = "C5"
+
+[dart."list_call.items"]
+member = "items"
+sig = "`Stream<T> items()`"
+src = "C5"
+
+[dart."page.items"]
+member = "items"
+sig = "`Page<T>`: `items`"
+src = "C5"
+
+[dart."page.revision"]
+member = "revision"
+sig = "`revision`"
+src = "C5"
+
+[dart."page.total"]
+member = "total"
+sig = "`total` (`value`, `kind` estimate|exact)"
+src = "C5"
+
+[dart."total.value"]
+member = "value"
+sig = "`total` (`value`, `kind` estimate|exact)"
+src = "C5"
+
+[dart."total.kind"]
+member = "kind"
+sig = "`total` (`value`, `kind` estimate|exact)"
+src = "C5"
+
+[dart."page.from_cache"]
+member = "fromCache"
+sig = "`fromCache`"
+src = "C5"
+
+[dart."page.has_next"]
+member = "hasNext"
+sig = "`hasNext`"
+src = "C5"
+
+[dart."batch_item.ok"]
+member = "BatchFound"
+sig = "`BatchFound<T>(T item)`"
+src = "C1"
+
+[dart."batch_item.error"]
+member = "BatchFailed"
+sig = "`BatchFailed(ApiBonesError error)`"
+src = "C1"
+
+[dart."error.call"]
+member = "CallFailed"
+sig = "`ApiBonesError implements Exception` (`CallFailed`, `ListFailed`)"
+src = "C12"
+
+[dart."error.list_failed"]
+member = "ListFailed"
+sig = "`ApiBonesError implements Exception` (`CallFailed`, `ListFailed`)"
+src = "C12"
+
+[dart."error.undecodable"]
+member = "InvalidProtocolBufferException"
+sig = "`InvalidProtocolBufferException` from `CallError.fromBuffer`, propagated unmapped"
+src = "C12"
+
+[dart."error.detail"]
+member = "CallError"
+sig = "the `CallError` bytes of C11, decoded from `PlatformException.details` (fields are L1)"
+src = "C12"
+
+[dart."error.format"]
+member = "formatError"
+sig = "`Future<FormattedError> formatError(ApiBonesError error, String locale, {String? timeZone})`"
+src = "C12"
+
+[dart."formatted.text"]
+member = "text"
+sig = "`FormattedError` is `text` plus an optional `hint`"
+src = "C12"
+
+[dart."formatted.hint"]
+member = "hint"
+sig = "Dart `String? hint`"
+src = "C12"
+
+[dart."idiom.unary"]
+member = "await <call>"
+sig = "`await <call>`"
+src = "C5"
+
+[dart."idiom.walk_pages"]
+member = "await for (final p in lc.pages())"
+sig = "`await for (final p in lc.pages())`"
+src = "C5"
+
+[dart."idiom.walk_items"]
+member = "await for (final x in lc.items())"
+sig = "`await for (final x in lc.items())`"
+src = "C5"
+
+[dart."idiom.leave"]
+member = "break"
+sig = "`break`"
+src = "C5"
+
+[dart."idiom.stream_next"]
+member = "StreamIterator(stream).moveNext() / current"
+sig = "`StreamIterator(stream).moveNext() / current`"
+src = "C5"
+
+[dart."idiom.stream_collect"]
+member = "await for (final t in stream) / break"
+sig = "`await for (final t in stream) / break`"
+src = "C5"
+
+[dart."idiom.concurrent"]
+member = "Future.wait"
+sig = "`Future.wait`"
+src = "C5"
+
+[dart."idiom.spawn"]
+member = "un-awaited Future"
+sig = "un-awaited Future / `await <pending>`"
+src = "C5"
+
+[dart."idiom.join"]
+member = "await <pending>"
+sig = "un-awaited Future / `await <pending>`"
+src = "C5"
+
+[dart."idiom.gc"]
+member = "drop every reference, then await Future.delayed(Duration.zero)"
+sig = "drop every reference, then `await Future.delayed(Duration.zero)`"
+src = "C5"
+
+[dart."idiom.wait"]
+member = "await Future.delayed(Duration(milliseconds: ms))"
+sig = "`await Future.delayed(Duration(milliseconds: ms))`"
+src = "C5"
+
+# --------------------------------------------------------------------------
+# python  (module brefwiz_apibones_testservice; A2 C1, C5, C12 plus A3)
+# --------------------------------------------------------------------------
+[python."open"]
+member = "ApiBonesSdk"
+sig = "`ApiBonesSdk(base_url: Optional[str], host: FfiHost, *, default_page_size: Optional[int] = None)`"
+src = "C1"
+
+[python."open.options"]
+member = "keyword-only parameters of ApiBonesSdk"
+sig = "`ApiBonesSdk(base_url: Optional[str], host: FfiHost, *, default_page_size: Optional[int] = None)`"
+src = "C1"
+
+[python."open.default_page_size"]
+member = "default_page_size"
+sig = "default_page_size: Optional[int] = None"
+src = "C1"
+
+[python."client.numbers"]
+member = "numbers_client"
+sig = "Python attributes `numbers_client`, `widgets_client`, `events_client`"
+src = "C1"
+
+[python."client.widgets"]
+member = "widgets_client"
+sig = "Python attributes `numbers_client`, `widgets_client`, `events_client`"
+src = "C1"
+
+[python."client.events"]
+member = "events_client"
+sig = "Python attributes `numbers_client`, `widgets_client`, `events_client`"
+src = "C1"
+
+[python."call.get_widget"]
+member = "get_widget"
+sig = "`async def get_widget(self, id: str) -> Widget`"
+src = "C1"
+
+[python."list.list"]
+member = "list"
+sig = "`def list(self, page_size: Optional[int] = None, *, prefetch: Optional[int] = None) -> ListCall[Number]`"
+src = "C1"
+
+[python."list.list_widget_parts"]
+member = "list_widget_parts"
+sig = "`def list_widget_parts(self, widget_id: str, page_size: Optional[int] = None, *, prefetch: Optional[int] = None) -> ListCall[WidgetPart]`"
+src = "C1"
+
+[python."batch.batch_get_widgets"]
+member = "batch_get_widgets"
+sig = "`def batch_get_widgets(self, ids: List[str]) -> Walk[List[BatchItem[Widget]]]`"
+src = "C1"
+
+[python."watch.watch"]
+member = "watch"
+sig = "`def watch(self, ticks: int) -> Walk[Tick]`"
+src = "C1"
+
+[python."sync.clamp"]
+member = "clamp"
+sig = "module-level `def clamp(value: int, low: int, high: int) -> int`"
+src = "C1"
+
+[python."sync.echo_fields"]
+member = "echo_fields"
+sig = "module-level `def echo_fields(*, name, quantity, active, ratio, offset, note, limit, serial) -> EightFields`"
+src = "C1"
+
+[python."sync.max_page_size"]
+member = "max_page_size"
+sig = "module-level `def max_page_size() -> int`"
+src = "C1"
+
+[python."sync.owner"]
+member = "brefwiz_apibones_testservice"
+sig = "Python the module qualifier `brefwiz_apibones_testservice`"
+src = "C1"
+
+[python."arg.page_size"]
+member = "page_size"
+sig = "page_size: Optional[int] = None"
+src = "C1"
+
+[python."arg.prefetch"]
+member = "prefetch"
+sig = "prefetch: Optional[int] = None"
+src = "C1"
+
+[python."arg.trace"]
+member = "trace"
+sig = "`with trace(traceparent, tracestate=None):`"
+src = "C1"
+
+[python."trace.type"]
+member = "none: no Python trace value"
+sig = "Neither has a `CallTrace` type or a `trace` argument."
+src = "C1"
+
+[python."trace.traceparent"]
+member = "traceparent"
+sig = "`with trace(traceparent, tracestate=None):`"
+src = "C1"
+
+[python."trace.tracestate"]
+member = "tracestate"
+sig = "`with trace(traceparent, tracestate=None):`"
+src = "C1"
+
+[python."list_call.next"]
+member = "next"
+sig = "`async def next(self) -> Optional[Page[T]]`"
+src = "C5"
+
+[python."list_call.first_page"]
+member = "first_page"
+sig = "`async def first_page(self) -> Page[T]`"
+src = "C5"
+
+[python."list_call.with_prefetch"]
+member = "with_prefetch"
+sig = "`def with_prefetch(self, pages: int) -> ListCall[T]`"
+src = "C5"
+
+[python."list_call.cancel"]
+member = "cancel"
+sig = "`def cancel(self) -> None`"
+src = "C5"
+
+[python."list_call.close"]
+member = "async with"
+sig = "`def cancel(self) -> None`; `async with` exit = `cancel()`"
+src = "C5"
+
+[python."list_call.span"]
+member = "span"
+sig = "`span` property, `Optional[str]`"
+src = "C5"
+
+[python."list_call.pages"]
+member = "pages"
+sig = "`def pages(self) -> AsyncIterator[Page[T]]`"
+src = "C5"
+
+[python."list_call.items"]
+member = "items"
+sig = "`def items(self) -> AsyncIterator[T]`"
+src = "C5"
+
+[python."page.items"]
+member = "items"
+sig = "Python `Page[T]` attributes `items`, `revision`, `total` (`value`, `kind`), `from_cache`, `has_next`"
+src = "C5"
+
+[python."page.revision"]
+member = "revision"
+sig = "Python `Page[T]` attributes `items`, `revision`, `total` (`value`, `kind`), `from_cache`, `has_next`"
+src = "C5"
+
+[python."page.total"]
+member = "total"
+sig = "Python `Page[T]` attributes `items`, `revision`, `total` (`value`, `kind`), `from_cache`, `has_next`"
+src = "C5"
+
+[python."total.value"]
+member = "value"
+sig = "Python `Page[T]` attributes `items`, `revision`, `total` (`value`, `kind`), `from_cache`, `has_next`"
+src = "C5"
+
+[python."total.kind"]
+member = "kind"
+sig = "Python `Page[T]` attributes `items`, `revision`, `total` (`value`, `kind`), `from_cache`, `has_next`"
+src = "C5"
+
+[python."page.from_cache"]
+member = "from_cache"
+sig = "Python `Page[T]` attributes `items`, `revision`, `total` (`value`, `kind`), `from_cache`, `has_next`"
+src = "C5"
+
+[python."page.has_next"]
+member = "has_next"
+sig = "Python `Page[T]` attributes `items`, `revision`, `total` (`value`, `kind`), `from_cache`, `has_next`"
+src = "C5"
+
+[python."batch_item.ok"]
+member = "BatchFound"
+sig = "`class BatchFound(Generic[T])` (`item: T`)"
+src = "C1"
+
+[python."batch_item.error"]
+member = "BatchFailed"
+sig = "`class BatchFailed` (`call: CallError`)"
+src = "C1"
+
+[python."error.call"]
+member = "ApiBonesError"
+sig = "`ApiBonesError(Exception)` (`.call`, `.code`, `.platform`, `.connect_code`)"
+src = "C12"
+
+[python."error.list_failed"]
+member = "ApiBonesListFailed"
+sig = "`ApiBonesListFailed(ApiBonesError)` iff a page detail"
+src = "C12"
+
+[python."error.undecodable"]
+member = "google.protobuf.message.DecodeError"
+sig = "`google.protobuf.message.DecodeError` from `CallError.FromString`, propagated unmapped"
+src = "C12"
+
+[python."error.detail"]
+member = "call"
+sig = "`.call`, `.code`, `.platform`, `.connect_code`"
+src = "C12"
+
+[python."error.format"]
+member = "format_error"
+sig = "`format_error(error: ApiBonesError, locale: str, time_zone: Optional[str] = None) -> FormattedError`"
+src = "C12"
+
+[python."formatted.text"]
+member = "text"
+sig = "Python `text: str` and `hint: Optional[str]`"
+src = "C12"
+
+[python."formatted.hint"]
+member = "hint"
+sig = "Python `text: str` and `hint: Optional[str]`"
+src = "C12"
+
+[python."idiom.unary"]
+member = "await <call>"
+sig = "`await <call>`"
+src = "C5"
+
+[python."idiom.walk_pages"]
+member = "async with aclosing(lc.pages()) as ps: async for"
+sig = "`async with aclosing(lc.pages()) as ps: async for`"
+src = "C5"
+
+[python."idiom.walk_items"]
+member = "async for over items() in aclosing"
+sig = "`async for` over `items()` in `aclosing`"
+src = "C5"
+
+[python."idiom.leave"]
+member = "break in aclosing"
+sig = "`break` in `aclosing`"
+src = "C5"
+
+[python."idiom.scoped_close"]
+member = "async with lc:"
+sig = "`async with lc:`"
+src = "C5"
+
+[python."idiom.stream_next"]
+member = "anext()"
+sig = "`anext()`"
+src = "C5"
+
+[python."idiom.stream_collect"]
+member = "async for over Walk"
+sig = "`async for` over `Walk`"
+src = "C5"
+
+[python."idiom.concurrent"]
+member = "asyncio.gather"
+sig = "`asyncio.gather`"
+src = "C5"
+
+[python."idiom.spawn"]
+member = "create_task"
+sig = "`create_task` / `await`"
+src = "C5"
+
+[python."idiom.join"]
+member = "await"
+sig = "`create_task` / `await`"
+src = "C5"
+
+[python."idiom.gc"]
+member = "gc.collect()"
+sig = "`gc.collect()`"
+src = "C5"
+
+[python."idiom.wait"]
+member = "asyncio.sleep"
+sig = "`asyncio.sleep`"
+src = "C5"
+
+# --------------------------------------------------------------------------
+# go  (package testservice of github.com/brefwiz/apibones/testservice; A2 C1, C5, C12 plus A3)
+# --------------------------------------------------------------------------
+[go."open"]
+member = "NewClient"
+sig = "`NewClient(baseURL string, host Host, options ...ClientOption) (*Client, error)`"
+src = "C1"
+
+[go."open.options"]
+member = "ClientOption"
+sig = "options ...ClientOption"
+src = "C1"
+
+[go."open.default_page_size"]
+member = "WithDefaultPageSize"
+sig = "`WithDefaultPageSize(uint32) ClientOption`"
+src = "C1"
+
+[go."client.numbers"]
+member = "NumbersClient"
+sig = "Go exported fields `NumbersClient`, `WidgetsClient`, `EventsClient` of `*Client`"
+src = "C1"
+
+[go."client.widgets"]
+member = "WidgetsClient"
+sig = "Go exported fields `NumbersClient`, `WidgetsClient`, `EventsClient` of `*Client`"
+src = "C1"
+
+[go."client.events"]
+member = "EventsClient"
+sig = "Go exported fields `NumbersClient`, `WidgetsClient`, `EventsClient` of `*Client`"
+src = "C1"
+
+[go."call.get_widget"]
+member = "GetWidget"
+sig = "`GetWidget(ctx, *GetWidgetArgs) (*Widget, error)`"
+src = "C1"
+
+[go."list.list"]
+member = "List"
+sig = "`List(ctx, *ListNumbersArgs, ...ListOption) *ListCall[Number]`"
+src = "C1"
+
+[go."list.list_widget_parts"]
+member = "ListWidgetParts"
+sig = "`ListWidgetParts(ctx, *ListWidgetPartsArgs, ...ListOption) *ListCall[WidgetPart]`"
+src = "C1"
+
+[go."batch.batch_get_widgets"]
+member = "BatchGetWidgets"
+sig = "`BatchGetWidgets(ctx, *BatchGetWidgetsArgs) iter.Seq2[[]BatchItem[Widget], error]`"
+src = "C1"
+
+[go."watch.watch"]
+member = "Watch"
+sig = "`Watch(ctx, *WatchArgs) iter.Seq2[*Tick, error]`"
+src = "C1"
+
+[go."sync.clamp"]
+member = "Clamp"
+sig = "package-level `Clamp(*ClampArgs) (uint32, error)`"
+src = "C1"
+
+[go."sync.echo_fields"]
+member = "EchoFields"
+sig = "package-level `EchoFields(*EightFields) (*EightFields, error)`"
+src = "C1"
+
+[go."sync.max_page_size"]
+member = "MaxPageSize"
+sig = "package-level `MaxPageSize() (uint32, error)`"
+src = "C1"
+
+[go."sync.owner"]
+member = "testservice"
+sig = "Go the package qualifier `testservice`"
+src = "C1"
+
+[go."arg.page_size"]
+member = "PageSize"
+sig = "Go the `PageSize` field of the `*ListNumbersArgs` / `*ListWidgetPartsArgs` L1 message"
+src = "C1"
+
+[go."arg.prefetch"]
+member = "WithPrefetch"
+sig = "`WithPrefetch(pages uint8) ListOption`"
+src = "C1"
+
+[go."arg.trace"]
+member = "WithTrace"
+sig = "`WithTrace(ctx, traceparent, tracestate string) context.Context`"
+src = "C1"
+
+[go."trace.type"]
+member = "none: no Go trace value"
+sig = "Neither has a `CallTrace` type or a `trace` argument."
+src = "C1"
+
+[go."trace.traceparent"]
+member = "traceparent"
+sig = "`WithTrace(ctx, traceparent, tracestate string) context.Context`"
+src = "C1"
+
+[go."trace.tracestate"]
+member = "tracestate"
+sig = "`WithTrace(ctx, traceparent, tracestate string) context.Context`"
+src = "C1"
+
+[go."list_call.next"]
+member = "Next"
+sig = "`func (l *ListCall[T]) Next() (*Page[T], error)`"
+src = "C5"
+
+[go."list_call.first_page"]
+member = "FirstPage"
+sig = "`func (l *ListCall[T]) FirstPage() (*Page[T], error)`"
+src = "C5"
+
+[go."list_call.with_prefetch"]
+member = "WithPrefetch"
+sig = "`func (l *ListCall[T]) WithPrefetch(pages uint8) *ListCall[T]`"
+src = "C5"
+
+[go."list_call.cancel"]
+member = "Cancel"
+sig = "`func (l *ListCall[T]) Cancel()`"
+src = "C5"
+
+[go."list_call.close"]
+member = "Close"
+sig = "`Close() error` = `Cancel()`, always `nil` (`io.Closer`)"
+src = "C5"
+
+[go."list_call.span"]
+member = "Span"
+sig = "`func (l *ListCall[T]) Span() *string`"
+src = "C5"
+
+[go."list_call.pages"]
+member = "Pages"
+sig = "`func (l *ListCall[T]) Pages() iter.Seq2[*Page[T], error]`"
+src = "C5"
+
+[go."list_call.items"]
+member = "Items"
+sig = "`func (l *ListCall[T]) Items() iter.Seq2[*T, error]`"
+src = "C5"
+
+[go."page.items"]
+member = "Items"
+sig = "Go `Page[T]` exported fields `Items`, `Revision`, `Total` (`Value`, `Kind`), `FromCache`, `HasNext`"
+src = "C5"
+
+[go."page.revision"]
+member = "Revision"
+sig = "Go `Page[T]` exported fields `Items`, `Revision`, `Total` (`Value`, `Kind`), `FromCache`, `HasNext`"
+src = "C5"
+
+[go."page.total"]
+member = "Total"
+sig = "Go `Page[T]` exported fields `Items`, `Revision`, `Total` (`Value`, `Kind`), `FromCache`, `HasNext`"
+src = "C5"
+
+[go."total.value"]
+member = "Value"
+sig = "Go `Page[T]` exported fields `Items`, `Revision`, `Total` (`Value`, `Kind`), `FromCache`, `HasNext`"
+src = "C5"
+
+[go."total.kind"]
+member = "Kind"
+sig = "Go `Page[T]` exported fields `Items`, `Revision`, `Total` (`Value`, `Kind`), `FromCache`, `HasNext`"
+src = "C5"
+
+[go."page.from_cache"]
+member = "FromCache"
+sig = "Go `Page[T]` exported fields `Items`, `Revision`, `Total` (`Value`, `Kind`), `FromCache`, `HasNext`"
+src = "C5"
+
+[go."page.has_next"]
+member = "HasNext"
+sig = "Go `Page[T]` exported fields `Items`, `Revision`, `Total` (`Value`, `Kind`), `FromCache`, `HasNext`"
+src = "C5"
+
+[go."batch_item.ok"]
+member = "Item"
+sig = "the fields `Item *T` and `Err *Error`, exactly one non-nil"
+src = "C1"
+
+[go."batch_item.error"]
+member = "Err"
+sig = "the fields `Item *T` and `Err *Error`, exactly one non-nil"
+src = "C1"
+
+[go."error.call"]
+member = "*Error"
+sig = "`*Error`, `ListFailed()` false"
+src = "C12"
+
+[go."error.list_failed"]
+member = "ListFailed"
+sig = "`*Error`, `ListFailed()` true"
+src = "C12"
+
+[go."error.undecodable"]
+member = "proto.Error"
+sig = "the proto error, unwrapped (A2), matched with `errors.Is(err, proto.Error)` (A3)"
+src = "C12"
+
+[go."error.detail"]
+member = "Call"
+sig = "`Code`, `Call *bonessdkv1.CallError`"
+src = "C12"
+
+[go."error.format"]
+member = "FormatError"
+sig = "`FormatError(e *Error, locale, timeZone string) (*FormattedError, error)`"
+src = "C12"
+
+[go."formatted.text"]
+member = "Text"
+sig = "Go `Text string` and `Hint *string`"
+src = "C12"
+
+[go."formatted.hint"]
+member = "Hint"
+sig = "Go `Text string` and `Hint *string`"
+src = "C12"
+
+[go."idiom.unary"]
+member = "GetWidget(ctx, &Args) → (v, err)"
+sig = "`GetWidget(ctx, &Args)` → `(v, err)`"
+src = "C5"
+
+[go."idiom.walk_pages"]
+member = "for p, err := range lc.Pages()"
+sig = "`for p, err := range lc.Pages()`"
+src = "C5"
+
+[go."idiom.walk_items"]
+member = "for x, err := range lc.Items()"
+sig = "`for x, err := range lc.Items()`"
+src = "C5"
+
+[go."idiom.leave"]
+member = "break (yield false)"
+sig = "`break` (yield false)"
+src = "C5"
+
+[go."idiom.scoped_close"]
+member = "defer lc.Close()"
+sig = "`defer lc.Close()`"
+src = "C5"
+
+[go."idiom.stream_next"]
+member = "iter.Pull2"
+sig = "`iter.Pull2`"
+src = "C5"
+
+[go."idiom.stream_collect"]
+member = "range over iter.Seq2"
+sig = "`range` over `iter.Seq2`"
+src = "C5"
+
+[go."idiom.concurrent"]
+member = "goroutines + WaitGroup"
+sig = "goroutines + `WaitGroup`"
+src = "C5"
+
+[go."idiom.spawn"]
+member = "goroutine"
+sig = "goroutine + chan"
+src = "C5"
+
+[go."idiom.join"]
+member = "chan"
+sig = "goroutine + chan"
+src = "C5"
+
+[go."idiom.gc"]
+member = "runtime.GC() ×2"
+sig = "`runtime.GC()` ×2"
+src = "C5"
+
+[go."idiom.wait"]
+member = "time.Sleep"
+sig = "`time.Sleep`"
+src = "C5"

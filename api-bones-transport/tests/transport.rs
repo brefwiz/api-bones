@@ -8,6 +8,7 @@
 //! the request's `x-request-id`.
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -70,6 +71,8 @@ struct State {
     attempts: Mutex<HashMap<String, Vec<Option<String>>>>,
     /// The headers of every request that arrived.
     headers: Mutex<Vec<http::HeaderMap>>,
+    /// Whether each TLS handshake the server completed was a full one.
+    full_handshakes: Mutex<Vec<bool>>,
 }
 
 impl State {
@@ -93,6 +96,36 @@ impl State {
     }
 }
 
+/// A listener bound to an ephemeral port on `ip`, and the fresh server state
+/// its connections report into.
+async fn bind_with_state(ip: &str, policy: Policy) -> (TcpListener, SocketAddr, Arc<State>) {
+    let listener = TcpListener::bind((ip, 0)).await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let state = Arc::new(State {
+        policy,
+        connections: AtomicUsize::new(0),
+        attempts: Mutex::default(),
+        headers: Mutex::default(),
+        full_handshakes: Mutex::default(),
+    });
+    (listener, addr, state)
+}
+
+/// Accepts connections on `listener` for as long as the runtime lives, handing
+/// each one to `on_conn` with its zero-based arrival index and the shared state.
+fn accept_each<F>(listener: TcpListener, state: &Arc<State>, on_conn: F)
+where
+    F: Fn(tokio::net::TcpStream, usize, Arc<State>) + Send + 'static,
+{
+    let accepting = Arc::clone(state);
+    tokio::spawn(async move {
+        while let Ok((tcp, _)) = listener.accept().await {
+            let index = accepting.connections.fetch_add(1, Ordering::SeqCst);
+            on_conn(tcp, index, Arc::clone(&accepting));
+        }
+    });
+}
+
 struct Server {
     addr: SocketAddr,
     state: Arc<State>,
@@ -108,27 +141,15 @@ impl Server {
     }
 
     async fn start_on(ip: &str, policy: Policy, tls: Option<tokio_rustls::TlsAcceptor>) -> Self {
-        let listener = TcpListener::bind((ip, 0)).await.expect("bind");
-        let addr = listener.local_addr().expect("addr");
-        let state = Arc::new(State {
-            policy,
-            connections: AtomicUsize::new(0),
-            attempts: Mutex::default(),
-            headers: Mutex::default(),
-        });
-        let accepting = Arc::clone(&state);
-        tokio::spawn(async move {
-            while let Ok((tcp, _)) = listener.accept().await {
-                let index = accepting.connections.fetch_add(1, Ordering::SeqCst);
-                let state = Arc::clone(&accepting);
-                match tls.clone() {
-                    None => drop(tokio::spawn(serve(tcp, index, state))),
-                    Some(acceptor) => drop(tokio::spawn(async move {
-                        let tls = acceptor.accept(tcp).await.expect("tls handshake");
-                        assert_eq!(tls.get_ref().1.alpn_protocol(), Some(&b"h2"[..]));
-                        serve(tls, index, state).await;
-                    })),
-                }
+        let (listener, addr, state) = bind_with_state(ip, policy).await;
+        accept_each(listener, &state, move |tcp, index, state| {
+            match tls.clone() {
+                None => drop(tokio::spawn(serve(tcp, index, state))),
+                Some(acceptor) => drop(tokio::spawn(async move {
+                    let tls = acceptor.accept(tcp).await.expect("tls handshake");
+                    assert_eq!(tls.get_ref().1.alpn_protocol(), Some(&b"h2"[..]));
+                    serve(tls, index, state).await;
+                })),
             }
         });
         Self { addr, state }
@@ -1132,4 +1153,345 @@ async fn a_fleet_transport_still_carries_the_callers_credentials() {
     for name in CREDENTIALS {
         assert!(seen[0].contains_key(name), "{name} was stripped");
     }
+}
+
+// A fleet connection is replaced before it ends. The server below is the real
+// one over real TLS; what the tests read is the listener's own accept counter,
+// the certificate serial each handshake presented, and the transport's events.
+
+/// The transport's events from every test of this binary, as `name=value`
+/// text. Tests tell theirs apart by the peer's port.
+static EVENTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+struct FieldText(String);
+
+impl tracing::field::Visit for FieldText {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        let _ = write!(self.0, "{}={value:?} ", field.name());
+    }
+}
+
+struct Recorder;
+
+impl tracing::Subscriber for Recorder {
+    fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+        metadata.target() == "api_bones_transport"
+    }
+
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        let mut fields = FieldText(String::new());
+        event.record(&mut fields);
+        EVENTS.lock().expect("events").push(fields.0);
+    }
+
+    fn enter(&self, _: &tracing::span::Id) {}
+
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+fn record_events() {
+    static INSTALLED: std::sync::Once = std::sync::Once::new();
+    INSTALLED.call_once(|| {
+        tracing::subscriber::set_global_default(Recorder).expect("no other subscriber");
+    });
+}
+
+/// The events named `name` that concern the peer on `port`.
+fn events_named(name: &str, port: u16) -> Vec<String> {
+    let (wanted, peer) = (format!("event=\"{name}\""), format!(":{port} "));
+    EVENTS
+        .lock()
+        .expect("events")
+        .iter()
+        .filter(|event| event.contains(&wanted) && event.contains(&peer))
+        .cloned()
+        .collect()
+}
+
+/// Polls `probe` until it answers, failing the test after ten seconds.
+async fn eventually<T>(what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(found) = probe() {
+            return found;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for {what}"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// A certificate authority and the leaves it issues.
+struct Authority {
+    cert: rcgen::Certificate,
+    key: rcgen::KeyPair,
+}
+
+impl Authority {
+    fn new() -> Self {
+        let key = rcgen::KeyPair::generate().expect("ca key");
+        let mut params = rcgen::CertificateParams::new(Vec::new()).expect("ca params");
+        params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        params.key_usages = vec![rcgen::KeyUsagePurpose::KeyCertSign];
+        let cert = params.self_signed(&key).expect("ca");
+        Self { cert, key }
+    }
+
+    /// A leaf naming `localhost`, with the given certificate serial.
+    fn issue(&self, serial: u64) -> (rustls::pki_types::CertificateDer<'static>, rcgen::KeyPair) {
+        let key = rcgen::KeyPair::generate().expect("leaf key");
+        let mut params =
+            rcgen::CertificateParams::new(vec!["localhost".to_owned()]).expect("leaf params");
+        params.serial_number = Some(rcgen::SerialNumber::from(serial));
+        let cert = params.signed_by(&key, &self.cert, &self.key).expect("leaf");
+        (cert.der().clone(), key)
+    }
+
+    fn roots(&self) -> rustls::RootCertStore {
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(self.cert.der().clone()).expect("root");
+        roots
+    }
+}
+
+/// The client certificate the next handshake presents; swapping it is an SVID
+/// rotation.
+#[derive(Debug)]
+struct Rotating(Mutex<Arc<rustls::sign::CertifiedKey>>);
+
+impl Rotating {
+    fn certified(
+        cert: rustls::pki_types::CertificateDer<'static>,
+        key: &rcgen::KeyPair,
+    ) -> Arc<rustls::sign::CertifiedKey> {
+        let key = rustls::pki_types::PrivateKeyDer::Pkcs8(
+            rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der()),
+        );
+        let signer = rustls::crypto::aws_lc_rs::sign::any_supported_type(&key).expect("signer");
+        Arc::new(rustls::sign::CertifiedKey::new(vec![cert], signer))
+    }
+
+    fn rotate_to(&self, next: Arc<rustls::sign::CertifiedKey>) {
+        *self.0.lock().expect("certificate") = next;
+    }
+}
+
+impl rustls::client::ResolvesClientCert for Rotating {
+    fn resolve(
+        &self,
+        _roots: &[&[u8]],
+        _schemes: &[rustls::SignatureScheme],
+    ) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        Some(Arc::clone(&self.0.lock().expect("certificate")))
+    }
+
+    fn has_certs(&self) -> bool {
+        true
+    }
+}
+
+/// The serial of a DER certificate, as a number.
+fn serial_of(cert: &rustls::pki_types::CertificateDer<'_>) -> u64 {
+    let (_, parsed) = x509_parser::parse_x509_certificate(cert).expect("certificate");
+    parsed
+        .raw_serial()
+        .iter()
+        .fold(0, |serial, byte| (serial << 8) | u64::from(*byte))
+}
+
+/// A TLS server that behaves as `policy` says and notes the serial of each
+/// client certificate it is shown. Its `stalled`th accepted connection (when
+/// there is one) is accepted at TCP and then left silent, never handshaking.
+async fn start_listening(
+    policy: Policy,
+    acceptor: tokio_rustls::TlsAcceptor,
+    stalled: Option<usize>,
+    serials: Arc<Mutex<Vec<u64>>>,
+) -> Server {
+    let (listener, addr, state) = bind_with_state("127.0.0.1", policy).await;
+    accept_each(listener, &state, move |tcp, index, state| {
+        if stalled == Some(index) {
+            drop(tokio::spawn(async move {
+                let _silent = tcp;
+                std::future::pending::<()>().await;
+            }));
+            return;
+        }
+        let (acceptor, serials) = (acceptor.clone(), Arc::clone(&serials));
+        drop(tokio::spawn(async move {
+            let tls = acceptor.accept(tcp).await.expect("tls handshake");
+            let shown = tls
+                .get_ref()
+                .1
+                .peer_certificates()
+                .and_then(<[_]>::first)
+                .map(serial_of);
+            let full = tls.get_ref().1.handshake_kind() == Some(rustls::HandshakeKind::Full);
+            state.full_handshakes.lock().expect("kinds").push(full);
+            if let Some(serial) = shown {
+                serials.lock().expect("serials").push(serial);
+            }
+            serve(tls, index, state).await;
+        }));
+    });
+    Server { addr, state }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_goaway_is_answered_by_a_successor_before_any_request_needs_it() {
+    record_events();
+    let (acceptor, client) = tls_pair();
+    let server = Server::start_with(Policy::GoAwayAfter(1), Some(acceptor)).await;
+    let uri = server.uri("https");
+    let transport = HttpTransport::fleet(client);
+
+    let first = call(&transport, request(&uri, "first", None)).await;
+    assert_eq!(first.ok(), Some(200));
+
+    let port = server.addr.port();
+    let replaced = eventually("the successor to take over", || {
+        events_named("connection_replaced", port).pop()
+    })
+    .await;
+    assert!(replaced.contains("reason=\"drain\""), "{replaced}");
+    assert_eq!(
+        server.connections(),
+        2,
+        "the successor was dialed with no request in flight"
+    );
+
+    let next = call(&transport, request(&uri, "next", None)).await;
+    assert_eq!(next.ok(), Some(200));
+    assert_eq!(server.connections(), 2, "the request dialed nothing");
+    assert_eq!(server.attempts("next").len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_successor_handshake_presents_the_certificate_rotated_since_the_first() {
+    record_events();
+    let authority = Authority::new();
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+
+    let (server_cert, server_key) = authority.issue(1);
+    let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+        Arc::new(authority.roots()),
+        Arc::clone(&provider),
+    )
+    .build()
+    .expect("client verifier");
+    let mut server_config = rustls::ServerConfig::builder_with_provider(Arc::clone(&provider))
+        .with_safe_default_protocol_versions()
+        .expect("versions")
+        .with_client_cert_verifier(verifier)
+        .with_single_cert(
+            vec![server_cert],
+            rustls::pki_types::PrivatePkcs8KeyDer::from(server_key.serialize_der()).into(),
+        )
+        .expect("server config");
+    server_config.alpn_protocols = vec![b"h2".to_vec()];
+
+    let (before, before_key) = authority.issue(1001);
+    let (after, after_key) = authority.issue(1002);
+    let svid = Arc::new(Rotating(Mutex::new(Rotating::certified(
+        before,
+        &before_key,
+    ))));
+    let client = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("versions")
+        .with_root_certificates(authority.roots())
+        .with_client_cert_resolver(Arc::clone(&svid) as _);
+
+    let serials = Arc::new(Mutex::new(Vec::new()));
+    let server = start_listening(
+        Policy::GoAwayAfter(2),
+        tokio_rustls::TlsAcceptor::from(Arc::new(server_config)),
+        None,
+        Arc::clone(&serials),
+    )
+    .await;
+    let uri = server.uri("https");
+    let transport = HttpTransport::fleet(Arc::new(client));
+
+    assert_eq!(
+        call(&transport, request(&uri, "before", None)).await.ok(),
+        Some(200)
+    );
+    svid.rotate_to(Rotating::certified(after, &after_key));
+    assert_eq!(
+        call(&transport, request(&uri, "drained", None)).await.ok(),
+        Some(200),
+        "the second request is the one the server answers with a GOAWAY"
+    );
+
+    let port = server.addr.port();
+    eventually("the successor to take over", || {
+        events_named("connection_replaced", port).pop()
+    })
+    .await;
+    assert_eq!(
+        *serials.lock().expect("serials"),
+        [1001, 1002],
+        "the successor presented the rotated certificate"
+    );
+    assert_eq!(
+        *server.state.full_handshakes.lock().expect("kinds"),
+        [true, true],
+        "every fleet handshake is a full one, never a resumed ticket"
+    );
+    assert_eq!(
+        call(&transport, request(&uri, "after", None)).await.ok(),
+        Some(200)
+    );
+    assert_eq!(server.connections(), 2, "the request dialed nothing");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_successor_that_stalls_is_logged_at_the_connect_bound_and_the_next_request_dials() {
+    record_events();
+    let (acceptor, client) = tls_pair();
+    let server = start_listening(Policy::GoAwayAfter(1), acceptor, Some(1), Arc::default()).await;
+    let uri = server.uri("https");
+    let port = server.addr.port();
+    let transport = HttpTransport::fleet(client);
+
+    assert_eq!(
+        call(&transport, request(&uri, "first", None)).await.ok(),
+        Some(200)
+    );
+    let failed = eventually("the failed replacement to be logged", || {
+        events_named("connection_replacement_failed", port).pop()
+    })
+    .await;
+    assert!(failed.contains("reason=\"drain\""), "{failed}");
+    assert!(failed.contains("within"), "{failed}");
+    let bounded = events_named("connection_establishment_bound_exceeded", port);
+    assert_eq!(bounded.len(), 1, "{bounded:?}");
+    assert!(bounded[0].contains("bound_ms=250"), "{bounded:?}");
+    assert_eq!(
+        events_named("connection_replaced", port),
+        Vec::<String>::new(),
+        "a failed successor replaces nothing"
+    );
+    assert_eq!(server.connections(), 2, "one attempt, not retried");
+
+    let started = tokio::time::Instant::now();
+    let next = call(&transport, request(&uri, "next", None)).await;
+    assert_eq!(next.ok(), Some(200));
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "the request dialed within the bound: {:?}",
+        started.elapsed()
+    );
+    assert_eq!(server.connections(), 3, "the request dialed for itself");
 }
