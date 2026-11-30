@@ -302,6 +302,20 @@ impl CallHeaders {
         }
     }
 
+    /// The call options of a client whose transport owns the credential: the
+    /// caller's headers and deadline only. A credential header is refused,
+    /// so the caller can neither add nor replace what the transport sends.
+    pub(crate) fn transport_options(
+        &self,
+    ) -> Result<connectrpc::client::CallOptions, connectrpc::ConnectError> {
+        if !credential_only(&self.pairs).is_empty() {
+            return Err(connectrpc::ConnectError::invalid_argument(
+                "per-call credentials must come from the client's transport",
+            ));
+        }
+        self.call_options(&[])
+    }
+
     /// The call options a generated client takes for these headers plus the
     /// credential headers.
     pub(crate) fn call_options(

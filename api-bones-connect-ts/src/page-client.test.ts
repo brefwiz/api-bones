@@ -146,6 +146,23 @@ describe("list prefetch choice", () => {
   });
 });
 
+describe("list cache opt-in header", () => {
+  const sentHeaders = async (config: { cache?: RevisionCache }, options: { cache?: "bypass" } = {}) => {
+    const fetchPage = vi.fn(async (_request: Record<string, unknown>, _call: { headers: Headers }) => ({ widgets: [{ id: "w1" }], page: { revision: "r1", nextCursor: "" } }));
+    await collect(listCall(fetchPage as never, { page: {} }, { method: "/paging.v1.Widgets/ListWidgets", paging, ...config }, options).pages());
+    return fetchPage.mock.calls.map(([, sent]) => sent.headers.get("bones-list-cache"));
+  };
+
+  it("sends bones-list-cache only when a cache is configured", async () => {
+    expect(await sentHeaders({})).toEqual([null]);
+    expect(await sentHeaders({ cache: new RevisionCache(() => "alice/acme") })).toEqual(["1"]);
+  });
+
+  it("never sends bones-list-cache for a call that bypasses the configured cache", async () => {
+    expect(await sentHeaders({ cache: new RevisionCache(() => "alice/acme") }, { cache: "bypass" })).toEqual([null]);
+  });
+});
+
 describe("platform paging composition", () => {
   it("composes batching beneath paging and retains the two-argument raw constructor", async () => {
     const wire = transport();

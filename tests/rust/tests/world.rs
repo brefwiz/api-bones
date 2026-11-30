@@ -516,6 +516,39 @@ type PagingStream = futures_util::stream::BoxStream<
     Result<api_bones_page::Page<String>, api_bones_page::PageError>,
 >;
 
+/// A transport that adds the bearer of whoever `who` names, as a credential
+/// owner does; the paged client above it never sees the credential.
+#[derive(Clone)]
+pub struct BearerTransport<T> {
+    pub inner: T,
+    pub who: Arc<Mutex<String>>,
+}
+
+impl<T: ClientTransport> ClientTransport for BearerTransport<T> {
+    type ResponseBody = T::ResponseBody;
+    type Error = T::Error;
+
+    fn send(
+        &self,
+        mut request: Request<ClientBody>,
+    ) -> BoxFuture<'static, Result<Response<Self::ResponseBody>, Self::Error>> {
+        let who = self.who.lock().expect("who").clone();
+        request.headers_mut().insert(
+            http::header::AUTHORIZATION,
+            http::HeaderValue::from_str(&format!("Bearer {who}")).expect("a header value"),
+        );
+        self.inner.send(request)
+    }
+}
+
+/// What the list service saw of one list request.
+#[derive(Clone, Debug)]
+pub struct SeenListRequest {
+    pub authorization: String,
+    pub list_cache: String,
+    pub if_none_match: String,
+}
+
 /// A list-only service, the client that pages it and what they returned.
 #[derive(cucumber::World)]
 #[world(init = Self::new)]
@@ -525,6 +558,11 @@ pub struct UnbatchedPagingWorld {
     pub server: Option<tokio::task::JoinHandle<()>>,
     pub items: Vec<u32>,
     pub refusal: Option<ConnectError>,
+    pub who: Arc<Mutex<String>>,
+    pub seen: Arc<Mutex<Vec<SeenListRequest>>>,
+    pub config: Option<connectrpc::client::ClientConfig>,
+    pub cache: Option<api_bones_page::RevisionCache>,
+    pub replayed: usize,
 }
 
 impl std::fmt::Debug for UnbatchedPagingWorld {
@@ -544,6 +582,11 @@ impl UnbatchedPagingWorld {
             server: None,
             items: Vec::new(),
             refusal: None,
+            who: Arc::default(),
+            seen: Arc::default(),
+            config: None,
+            cache: None,
+            replayed: 0,
         }
     }
 }

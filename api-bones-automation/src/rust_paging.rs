@@ -177,6 +177,9 @@ fn item_type(
 /// `package_module` maps a proto package to its generated Rust module path.
 /// Server streams remain available only on the generated raw client.
 ///
+/// Each service with paged lists gets its `<Service>Lists` trait, implemented
+/// for the platform client and for `Paged` over the generated client.
+///
 /// Every path in the output is absolute, so it compiles inside a module.
 /// Include it in its own module and re-export the generated `<Service>Lists`
 /// traits by name, leaving `batch_method!` at the crate root:
@@ -193,7 +196,8 @@ fn item_type(
 ///
 /// # Errors
 /// Refuses unknown or duplicate services, duplicate service names, enum items,
-/// and generated method names that collide with the platform client surface.
+/// generated method names that collide with the platform client surface, and a
+/// selection with no unary paged list.
 ///
 /// # Panics
 /// Panics if the paging policy names fields absent from its own descriptor.
@@ -206,6 +210,7 @@ pub fn emit_rust_paging(
     selected.sort_unstable();
     let mut service_names = BTreeSet::new();
     let mut output = Output::default();
+    let mut paged_services = 0_usize;
     for service_name in selected {
         let service = pool
             .get_service_by_name(service_name)
@@ -248,7 +253,14 @@ pub fn emit_rust_paging(
         }
         if !entries.is_empty() {
             writeln!(output.text, "api_bones_batch::paged_method! {{ ext: {name}Lists, client: {}::{name}Client<api_bones_batch::__private::api_bones_transport::HttpTransport>, lists: [\n{entries}] }}", package_module(service.package_name())).expect("write to String");
+            writeln!(output.text, "api_bones_batch::paged_client_method! {{ ext: {name}Lists, client: {}::{name}Client<T>, transport: T, lists: [\n{entries}] }}", package_module(service.package_name())).expect("write to String");
+            paged_services += 1;
         }
+    }
+    if paged_services == 0 {
+        return Err(RustPagingError(
+            "no unary paged list on the selected services".to_owned(),
+        ));
     }
     Ok(output.text)
 }
@@ -426,6 +438,52 @@ mod tests {
             emit_rust_paging(&pool, &["fixture.v1.Lists"], &module)
                 .expect("bytes emitted")
                 .contains("item: Vec<u8>")
+        );
+    }
+
+    #[test]
+    fn every_platform_list_has_a_paged_client_impl() {
+        let pool = pool(
+            "uint32",
+            "service Zed { rpc Z(Req) returns (Res); } service Alpha { rpc Read(Req) returns (Res); rpc Other(Req) returns (Res); }",
+        );
+        let out = emit_rust_paging(&pool, &["fixture.v1.Zed", "fixture.v1.Alpha"], &module)
+            .expect("emit");
+        assert_eq!(out.matches("paged_method!").count(), 2);
+        assert_eq!(out.matches("paged_client_method!").count(), 2);
+        for service in ["Alpha", "Zed"] {
+            assert!(out.contains(&format!(
+                "paged_client_method! {{ ext: {service}Lists, client: crate::fixture::v1::{service}Client<T>, transport: T, lists: ["
+            )));
+        }
+        let entries = |marker: &str| {
+            let rest = &out[out.find(marker).expect(marker)..];
+            let lists = rest.split_once("lists: [").expect("lists").1;
+            lists.split_once("] }").expect("end").0.to_owned()
+        };
+        assert_eq!(
+            entries("paged_method! { ext: AlphaLists"),
+            entries("paged_client_method! { ext: AlphaLists"),
+        );
+    }
+
+    #[test]
+    fn refuses_a_selection_with_no_unary_paged_list() {
+        let pool = pool(
+            "string",
+            "message Plain {} service Lists { rpc PlainInput(Plain) returns (Res); rpc Watch(Req) returns (stream Res) { option (bones.v1.list_stream_of) = \"PlainInput\"; } }",
+        );
+        assert!(
+            emit_rust_paging(&pool, &["fixture.v1.Lists"], &module)
+                .expect_err("empty discovery refused")
+                .to_string()
+                .contains("no unary paged list")
+        );
+        assert!(
+            emit_rust_paging(&pool, &[], &module)
+                .expect_err("empty selection refused")
+                .to_string()
+                .contains("no unary paged list")
         );
     }
 }

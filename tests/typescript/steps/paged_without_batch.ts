@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import type { DescMethodUnary, DescService } from "@bufbuild/protobuf";
+import { create, type DescMethodUnary, type DescService } from "@bufbuild/protobuf";
 import { After, Given, Then, When, World } from "@cucumber/cucumber";
 import { connectNodeAdapter } from "@connectrpc/connect-node";
-import { anonymousSession, createPlatformClient, type GeneratedMethodPolicyDocument } from "@brefwiz/api-bones-connect";
+import { anonymousSession, createPlatformClient, pagedClient, RevisionCache, type GeneratedMethodPolicyDocument } from "@brefwiz/api-bones-connect";
 import { configureConnectTransport } from "@brefwiz/api-bones-connect/web";
 import { compileContract } from "./descriptor_contract.ts";
 
@@ -37,12 +37,20 @@ const LIST_POLICY: GeneratedMethodPolicyDocument = {
   }],
 };
 
+interface SeenListRequest { authorization: string; listCache: string; ifNoneMatch: string }
+type OwnClient = { list(request: object): { pages(): AsyncIterable<{ items: number[]; fromCache: boolean }> } };
 interface UnbatchedPagingWorld extends World {
-  unbatched?: { pages: number[][]; requests: number; server?: Server; workdir?: string; service?: DescService; items: number[] };
+  unbatched?: {
+    pages: number[][]; requests: number; server?: Server; workdir?: string; service?: DescService;
+    seen: SeenListRequest[]; who: string; baseUrl?: string; cache?: RevisionCache;
+  };
   constructionError?: unknown;
+  items?: number[];
+  walk?: { items: number[]; fromCache: boolean }[];
+  replayed?: number;
 }
 const numbers = (list: string) => list.split(",").filter(Boolean).map(Number);
-const unbatched = (world: UnbatchedPagingWorld) => world.unbatched ??= { pages: [], requests: 0, items: [] };
+const unbatched = (world: UnbatchedPagingWorld) => world.unbatched ??= { pages: [], requests: 0, seen: [], who: "" };
 
 After(async function (this: UnbatchedPagingWorld) {
   const s = this.unbatched;
@@ -50,18 +58,26 @@ After(async function (this: UnbatchedPagingWorld) {
   if (s?.workdir) rmSync(s.workdir, { recursive: true, force: true });
 });
 
-Given("a list-only service whose pages are {string}", function (this: UnbatchedPagingWorld, pages: string) {
-  unbatched(this).pages = pages.split("|").map(numbers);
-});
-When("the caller reads every item of the list-only service through its platform client", async function (this: UnbatchedPagingWorld) {
-  const s = unbatched(this);
+/** Starts the list service for the pages the world holds and names its base URL. */
+async function servePages(s: NonNullable<UnbatchedPagingWorld["unbatched"]>): Promise<string> {
   const compiled = compileContract("bones-paged-without-batch", LIST_ONLY);
   s.workdir = compiled.workdir;
   s.service = compiled.registry.getService("contract.v1.Numbers")!;
+  const method = s.service.methods[0] as DescMethodUnary;
   const handler = connectNodeAdapter({ routes(router) {
-    router.rpc(s.service!.methods[0] as DescMethodUnary, async request => {
+    router.rpc(method, async (request, context) => {
       s.requests++;
       const cursor = (request as unknown as { page?: { cursor: string } }).page?.cursor ?? "";
+      const asked = {
+        authorization: context.requestHeader.get("authorization") ?? "",
+        listCache: context.requestHeader.get("bones-list-cache") ?? "",
+        ifNoneMatch: context.requestHeader.get("if-none-match") ?? "",
+      };
+      s.seen.push(asked);
+      if (!cursor && asked.listCache === "1" && asked.ifNoneMatch === '"r1"') {
+        context.responseHeader.set("bones-not-modified", "1");
+        return create(method.output);
+      }
       const named = /^c(\d+)$/.exec(cursor);
       const index = named ? Number(named[1]) : 0;
       return { items: s.pages[index] ?? [], page: { nextCursor: index + 1 < s.pages.length ? `c${index + 1}` : "", revision: "r1" } } as never;
@@ -69,12 +85,67 @@ When("the caller reads every item of the list-only service through its platform 
   } });
   s.server = createServer(handler);
   await new Promise<void>(resolve => s.server!.listen(0, "127.0.0.1", resolve));
-  const transport = configureConnectTransport({ baseUrl: `http://127.0.0.1:${(s.server.address() as AddressInfo).port}`, profile: "service", policy: LIST_POLICY, session: anonymousSession });
-  const client = createPlatformClient(s.service, transport, LIST_POLICY) as unknown as { list(request: object): { items(): AsyncIterable<number> } };
-  for await (const item of client.list({}).items()) s.items.push(item);
+  return `http://127.0.0.1:${(s.server.address() as AddressInfo).port}`;
+}
+
+Given("a list-only service whose pages are {string}", function (this: UnbatchedPagingWorld, pages: string) {
+  unbatched(this).pages = pages.split("|").map(numbers);
+});
+When("the caller reads every item of the list-only service through its platform client", async function (this: UnbatchedPagingWorld) {
+  const s = unbatched(this);
+  const baseUrl = await servePages(s);
+  const transport = configureConnectTransport({ baseUrl, profile: "service", policy: LIST_POLICY, session: anonymousSession });
+  const client = createPlatformClient(s.service!, transport, LIST_POLICY) as unknown as { list(request: object): { items(): AsyncIterable<number> } };
+  const read: number[] = [];
+  for await (const item of client.list({}).items()) read.push(item);
+  this.items = read;
+});
+
+Given("a client whose transport carries the credential of {string}", async function (this: UnbatchedPagingWorld, who: string) {
+  const s = unbatched(this);
+  s.baseUrl = await servePages(s);
+  s.who = who;
+});
+Given("a client whose transport carries the credential of {string} and whose caller holds a list cache", async function (this: UnbatchedPagingWorld, who: string) {
+  const s = unbatched(this);
+  s.baseUrl = await servePages(s);
+  s.who = who;
+  s.cache = new RevisionCache(() => s.who);
+});
+When("the caller walks the paged list-only service through that client", async function (this: UnbatchedPagingWorld) {
+  const s = unbatched(this);
+  const transport = configureConnectTransport({ baseUrl: s.baseUrl!, profile: "service", policy: LIST_POLICY, getToken: () => s.who });
+  const client = createPlatformClient(s.service!, transport);
+  this.walk = await Array.fromAsync((pagedClient(client, LIST_POLICY, s.cache) as unknown as OwnClient).list({}).pages());
+  this.items = this.walk.flatMap(page => page.items);
+  this.replayed = (this.replayed ?? 0) + this.walk.filter(page => page.fromCache).length;
+});
+When("the credential of that client changes to {string}", function (this: UnbatchedPagingWorld, who: string) {
+  unbatched(this).who = who;
+});
+Then("the list requests carried the credentials {string}", function (this: UnbatchedPagingWorld, expected: string) {
+  assert.equal(unbatched(this).seen.map(request => request.authorization.replace(/^Bearer /, "")).join(","), expected);
+});
+Then("no list request asked for list caching", function (this: UnbatchedPagingWorld) {
+  const { seen } = unbatched(this);
+  assert.ok(seen.length > 0);
+  assert.ok(seen.every(request => request.listCache === ""));
+});
+Then("every list request asked for list caching", function (this: UnbatchedPagingWorld) {
+  const { seen } = unbatched(this);
+  assert.ok(seen.length > 0);
+  assert.ok(seen.every(request => request.listCache === "1"));
+});
+Then("no list request carried if-none-match", function (this: UnbatchedPagingWorld) {
+  const { seen } = unbatched(this);
+  assert.ok(seen.length > 0);
+  assert.ok(seen.every(request => request.ifNoneMatch === ""));
+});
+Then("no page was replayed from the cache", function (this: UnbatchedPagingWorld) {
+  assert.equal(this.replayed ?? 0, 0);
 });
 Then("the caller receives the numbers {string}", function (this: UnbatchedPagingWorld, expected: string) {
-  assert.deepEqual(unbatched(this).items, numbers(expected));
+  assert.deepEqual(this.items, numbers(expected));
 });
 Then("the list-only service answered {int} list requests", function (this: UnbatchedPagingWorld, count: number) {
   assert.equal(unbatched(this).requests, count);
