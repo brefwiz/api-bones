@@ -105,7 +105,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "api-bones"
-version = "26.0.2"
+version = "27.0.0"
 dependencies = [
  "api-bones-i18n",
  "api-bones-rt",
@@ -165,7 +165,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-batch"
-version = "0.12.2"
+version = "0.13.0"
 dependencies = [
  "api-bones",
  "api-bones-page",
@@ -259,7 +259,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-fields"
-version = "0.2.18"
+version = "0.3.0"
 dependencies = [
  "api-bones-protos",
  "buffa 0.9.2",
@@ -331,7 +331,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-page"
-version = "0.12.2"
+version = "0.13.0"
 dependencies = [
  "api-bones",
  "api-bones-rt",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-reqwest"
-version = "22.0.2"
+version = "23.0.0"
 dependencies = [
  "api-bones",
  "mockito",
@@ -402,7 +402,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk"
-version = "0.7.2"
+version = "0.8.0"
 dependencies = [
  "api-bones",
  "api-bones-batch",
@@ -452,7 +452,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk-ffi"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "api-bones",
  "api-bones-batch",
@@ -490,7 +490,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk-macros"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "api-bones-sdk",
  "api-bones-sdk-model",
@@ -526,7 +526,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-test"
-version = "23.0.2"
+version = "24.0.0"
 dependencies = [
  "api-bones",
  "async-nats",
@@ -548,7 +548,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-test-service-l2"
-version = "0.6.1"
+version = "0.7.0"
 dependencies = [
  "api-bones",
  "api-bones-page",
@@ -571,7 +571,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-tower"
-version = "12.0.3"
+version = "13.0.0"
 dependencies = [
  "api-bones",
  "http",
@@ -586,7 +586,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-transport"
-version = "0.7.2"
+version = "0.8.0"
 dependencies = [
  "api-bones",
  "api-bones-rt",

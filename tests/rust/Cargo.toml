@@ -21,7 +21,7 @@ api-bones-i18n = { path = "../../api-bones-i18n" }
 api-bones-emitter-catalogs-fixture = { path = "../emitter-catalogs" }
 api-bones-automation = { path = "../../api-bones-automation", version = "^0.9.0", registry = "brefwiz" }
 api-bones-batch = { path = "../../api-bones-batch" }
-api-bones-fields = { path = "../../api-bones-fields", version = "0.2.18", registry = "brefwiz" }
+api-bones-fields = { path = "../../api-bones-fields", version = "0.3.0", registry = "brefwiz" }
 api-bones-connect = { path = "../../api-bones-connect" }
 api-bones-page = { path = "../../api-bones-page" }
 api-bones-protos = { path = "../../api-bones-protos" }

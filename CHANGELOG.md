@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [27.0.0] - 2026-11-30
+
+### Added
+
+- *(sdk)* [**breaking**] one Rust list walk behind generated TypeScript, Kotlin and Swift wrappers
+
 ## [26.0.2] - 2026-11-29
 
 ### Fixed
