@@ -164,6 +164,10 @@ name = "connect_failure_reach"
 harness = false
 
 [[test]]
+name = "connect_managed_endpoint"
+harness = false
+
+[[test]]
 name = "connect_root_store"
 harness = false
 

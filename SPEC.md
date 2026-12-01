@@ -344,6 +344,16 @@ sdk_surfaces:
       rust:
         delivery: package
         packages: [api-bones-transport, api-bones-sdk]
+  # A managed provider's endpoint and the bearer source a Rust client presents
+  # to it (BearerSource, ManagedEndpoint). TypeScript is absent because it has
+  # no fleet transport to build a managed endpoint from, so this surface is
+  # Rust alone.
+  connect-managed-endpoint:
+    contract: tests/features/connect_managed_endpoint.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones-transport]
   # Page iteration on generated platform clients in Rust and TypeScript. The
   # Rust paging glue of a generated client is emitted by api-bones-automation
   # (emit_rust_paging), so that crate ships this surface's Rust target too.

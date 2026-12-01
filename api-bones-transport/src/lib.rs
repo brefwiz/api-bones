@@ -115,6 +115,8 @@ mod fetch;
 pub mod identity;
 #[cfg(all(target_arch = "wasm32", feature = "node-exchange"))]
 pub mod identity;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod managed;
 #[cfg(all(target_arch = "wasm32", feature = "node-exchange"))]
 mod node;
 #[cfg(not(target_arch = "wasm32"))]
@@ -135,6 +137,8 @@ pub use classify::{NeverRan, failed_to_connect, never_ran, reach_of};
 pub use deadline::Deadline;
 #[cfg(target_arch = "wasm32")]
 pub use fetch::{FetchBody, HttpTransport};
+#[cfg(not(target_arch = "wasm32"))]
+pub use managed::{BearerSource, ManagedEndpoint};
 #[cfg(not(target_arch = "wasm32"))]
 pub use transport::HttpTransport;
 

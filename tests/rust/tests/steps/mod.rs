@@ -18,6 +18,7 @@ mod fleet_connect_bound;
 #[path = "../../../shared/keyed_write_contract.rs"]
 mod keyed_write_contract;
 mod keyed_writes;
+mod managed_endpoint;
 mod overridable_defaults;
 mod paged_without_batch;
 mod pagination;

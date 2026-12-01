@@ -1117,6 +1117,29 @@ impl std::fmt::Debug for FailureReachWorld {
     }
 }
 
+/// The bearer source or managed endpoint a scenario builds, and what it showed.
+#[derive(Default, cucumber::World)]
+pub struct ManagedEndpointWorld {
+    pub source: Option<Arc<dyn api_bones_transport::BearerSource>>,
+    pub endpoint: Option<api_bones_transport::ManagedEndpoint>,
+    pub presented: Option<Option<String>>,
+    pub renewed: Option<bool>,
+    pub printed: Option<String>,
+}
+
+impl ManagedEndpointWorld {
+    pub fn printed(&self) -> &str {
+        self.printed.as_deref().expect("endpoint not printed")
+    }
+}
+
+impl std::fmt::Debug for ManagedEndpointWorld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ManagedEndpointWorld")
+            .finish_non_exhaustive()
+    }
+}
+
 /// The root certificate file an operator names and what the root store read
 /// from it.
 #[derive(Default, cucumber::World)]
