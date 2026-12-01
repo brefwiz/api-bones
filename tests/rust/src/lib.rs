@@ -63,6 +63,17 @@ mod paged {
 }
 pub use paged::{NumbersServiceLists, WidgetsServiceLists};
 
+/// Compile gate: every generated list trait is implemented for `Paged` over its
+/// generated client, so a service whose generated glue omits the `Paged` impl
+/// breaks the build.
+const _: fn() = || {
+    fn implements<L: NumbersServiceLists>() {}
+    fn implements_widgets<L: WidgetsServiceLists>() {}
+    type Http = api_bones_transport::HttpTransport;
+    implements::<api_bones_batch::Paged<NumbersServiceClient<Http>>>();
+    implements_widgets::<api_bones_batch::Paged<WidgetsServiceClient<Http>>>();
+};
+
 impl From<&GetWidgetRequest> for BatchGetWidgetsRequest {
     fn from(request: &GetWidgetRequest) -> Self {
         Self {

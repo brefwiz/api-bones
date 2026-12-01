@@ -17,3 +17,25 @@ Feature: Paged lists without batch siblings
     Given a service with neither batch nor paging methods
     When the SDK constructs a platform client for that service
     Then platform client construction fails with "empty batch policy discovery"
+
+  Scenario: A credential-carrying client pages without the platform client
+    Given a list-only service whose pages are "1,2|3,4|5"
+    And a client whose transport carries the credential of "ada"
+    When the caller walks the paged list-only service through that client
+    Then the caller receives the numbers "1,2,3,4,5"
+    And the list-only service answered 3 list requests
+    And the list requests carried the credentials "ada,ada,ada"
+    And no list request asked for list caching
+
+  Scenario: A caller cache never replays across identities
+    Given a list-only service whose pages are "1,2|3,4|5"
+    And a client whose transport carries the credential of "ada" and whose caller holds a list cache
+    When the caller walks the paged list-only service through that client
+    And the credential of that client changes to "bob"
+    And the caller walks the paged list-only service through that client
+    Then the caller receives the numbers "1,2,3,4,5"
+    And no page was replayed from the cache
+    And the list-only service answered 6 list requests
+    And the list requests carried the credentials "ada,ada,ada,bob,bob,bob"
+    And every list request asked for list caching
+    And no list request carried if-none-match

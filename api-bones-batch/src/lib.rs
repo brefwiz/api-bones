@@ -12,6 +12,9 @@
 //! - a single Get whose same-tick siblings are merged into one batch request;
 //! - a grouped batch list whose groups continue through the page iterator.
 //!
+//! [`Paged`] pages a generated client over a transport that carries its own
+//! credential, with no batch method and no credential source of the runtime's.
+//!
 //! Every chunk and every merged window sends a credential re-checked against
 //! the identity it was keyed under, at most [`MAX_WIRE_IN_FLIGHT`] requests are
 //! in flight per client instance, and at most [`MAX_QUEUED_CHUNKS`] chunks wait
@@ -27,6 +30,7 @@ mod items;
 mod key;
 mod macros;
 mod paged;
+mod paged_client;
 mod results;
 mod span;
 mod wire;
@@ -52,6 +56,7 @@ pub use key::{
     TIMEOUT_HEADER, digest, header_hash,
 };
 pub use paged::{BONES_LIST_CACHE, BONES_NOT_MODIFIED, ListFn, not_modified};
+pub use paged_client::Paged;
 pub use results::{BatchResults, ItemResult};
 pub use span::{BatchRecord, Observer, Outcome};
 pub use wire::{BatchFn, Boxed, Wire, WireResults};

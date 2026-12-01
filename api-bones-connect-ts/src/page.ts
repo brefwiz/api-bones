@@ -127,7 +127,8 @@ export function listCall<T>(fetchPage: PageFetch, request: Record<string, unknow
     let firstItemMs: number | undefined;
     const fetch = (cursor: string, revision?: string) => {
       let notModified = false;
-      const headers = new Headers({ "bones-list-cache": "1" });
+      const headers = new Headers();
+      if (cache) headers.set("bones-list-cache", "1");
       if (revision) headers.set("if-none-match", `"${revision}"`);
       return Promise.resolve().then(() => {
         if (controller.signal.aborted) throw new ConnectError("list cancelled", Code.Canceled);

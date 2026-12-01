@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! Paging on a service that declares no batch method, served by a real
 //! in-process connectrpc server and called through the generated client.
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 
 use super::support::serve_loopback;
-use crate::world::UnbatchedPagingWorld;
-use api_bones_batch::Batched;
+use crate::world::{BearerTransport, SeenListRequest, UnbatchedPagingWorld};
+use api_bones_batch::{Batched, Paged};
 use api_bones_contract_rust::{
     FieldsServiceClient, ListIdempotentRequest, ListIdempotentResponse, ListNoSideEffectsRequest,
     ListNoSideEffectsResponse, ListRequest, ListResponse, NumbersService, NumbersServiceClient,
     NumbersServiceExt, NumbersServiceLists, PageResponse,
 };
+use api_bones_page::{CacheIdentity, IdentityFn, RevisionCache};
 use api_bones_transport::HttpTransport;
 use connectrpc::client::ClientConfig;
 use connectrpc::{
@@ -20,16 +21,42 @@ use connectrpc::{
 use cucumber::{given, then, when};
 use futures_util::StreamExt;
 
-/// Serves the configured pages; the cursor `cN` names page `N`.
+/// Serves the configured pages; the cursor `cN` names page `N`. A request that
+/// asks to revalidate the complete chain at its revision is answered not
+/// modified, as the platform's list services do.
 #[derive(Clone)]
 struct PagedNumbers {
     pages: Arc<Vec<Vec<u32>>>,
     requests: Arc<std::sync::atomic::AtomicUsize>,
+    seen: Arc<Mutex<Vec<SeenListRequest>>>,
+}
+
+enum Answer {
+    Page(Vec<u32>, PageResponse),
+    NotModified,
+}
+
+fn header(ctx: &RequestContext, name: &str) -> String {
+    ctx.header(name)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_owned()
 }
 
 impl PagedNumbers {
-    fn page(&self, cursor: &str) -> (Vec<u32>, PageResponse) {
+    fn answer(&self, ctx: &RequestContext, cursor: &str) -> Answer {
         self.requests.fetch_add(1, Ordering::SeqCst);
+        let asked = SeenListRequest {
+            authorization: header(ctx, "authorization"),
+            list_cache: header(ctx, "bones-list-cache"),
+            if_none_match: header(ctx, "if-none-match"),
+        };
+        let revalidating =
+            cursor.is_empty() && asked.list_cache == "1" && asked.if_none_match == "\"r1\"";
+        self.seen.lock().expect("seen").push(asked);
+        if revalidating {
+            return Answer::NotModified;
+        }
         let index = cursor
             .strip_prefix('c')
             .and_then(|index| index.parse::<usize>().ok())
@@ -39,7 +66,7 @@ impl PagedNumbers {
         } else {
             String::new()
         };
-        (
+        Answer::Page(
             self.pages.get(index).cloned().unwrap_or_default(),
             PageResponse {
                 next_cursor,
@@ -50,62 +77,52 @@ impl PagedNumbers {
     }
 }
 
-impl NumbersService for PagedNumbers {
-    async fn list_no_side_effects<'a>(
-        &'a self,
-        _ctx: RequestContext,
-        request: ServiceRequest<'_, ListNoSideEffectsRequest>,
-    ) -> ServiceResult<impl connectrpc::Encodable<ListNoSideEffectsResponse> + Send + use<'a>> {
-        let cursor = request
+/// The `$response` message of the list RPC that was called, or the not
+/// modified confirmation the revalidating request asked for.
+macro_rules! listed {
+    ($service:expr, $ctx:expr, $request:expr, $response:ident) => {{
+        let cursor = $request
             .to_owned_message()
             .page
             .into_option()
             .unwrap_or_default()
             .cursor;
-        let (items, page) = self.page(&cursor);
-        Response::ok(ListNoSideEffectsResponse {
-            items,
-            page: page.into(),
-            ..Default::default()
-        })
+        match $service.answer(&$ctx, &cursor) {
+            Answer::NotModified => {
+                Ok(Response::new($response::default()).with_header("bones-not-modified", "1"))
+            }
+            Answer::Page(items, page) => Response::ok($response {
+                items,
+                page: page.into(),
+                ..Default::default()
+            }),
+        }
+    }};
+}
+
+impl NumbersService for PagedNumbers {
+    async fn list_no_side_effects<'a>(
+        &'a self,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, ListNoSideEffectsRequest>,
+    ) -> ServiceResult<impl connectrpc::Encodable<ListNoSideEffectsResponse> + Send + use<'a>> {
+        listed!(self, ctx, request, ListNoSideEffectsResponse)
     }
 
     async fn list_idempotent<'a>(
         &'a self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         request: ServiceRequest<'_, ListIdempotentRequest>,
     ) -> ServiceResult<impl connectrpc::Encodable<ListIdempotentResponse> + Send + use<'a>> {
-        let cursor = request
-            .to_owned_message()
-            .page
-            .into_option()
-            .unwrap_or_default()
-            .cursor;
-        let (items, page) = self.page(&cursor);
-        Response::ok(ListIdempotentResponse {
-            items,
-            page: page.into(),
-            ..Default::default()
-        })
+        listed!(self, ctx, request, ListIdempotentResponse)
     }
 
     async fn list<'a>(
         &'a self,
-        _ctx: RequestContext,
+        ctx: RequestContext,
         request: ServiceRequest<'_, ListRequest>,
     ) -> ServiceResult<impl connectrpc::Encodable<ListResponse> + Send + use<'a>> {
-        let cursor = request
-            .to_owned_message()
-            .page
-            .into_option()
-            .unwrap_or_default()
-            .cursor;
-        let (items, page) = self.page(&cursor);
-        Response::ok(ListResponse {
-            items,
-            page: page.into(),
-            ..Default::default()
-        })
+        listed!(self, ctx, request, ListResponse)
     }
 }
 
@@ -121,16 +138,23 @@ fn given_pages(world: &mut UnbatchedPagingWorld, pages: String) {
     world.pages = pages.split('|').map(numbers).collect();
 }
 
-#[when("the caller reads every item of the list-only service through its platform client")]
-async fn when_read_items(world: &mut UnbatchedPagingWorld) {
+/// Starts the list service for the pages the world holds and names its client
+/// configuration.
+async fn serve_pages(world: &mut UnbatchedPagingWorld) -> ClientConfig {
     let service = PagedNumbers {
         pages: Arc::new(world.pages.clone()),
         requests: world.requests.clone(),
+        seen: world.seen.clone(),
     };
     let router = NumbersServiceExt::register(Arc::new(service), Router::new());
     let (server, address) = serve_loopback(router).await;
     world.server = Some(server);
-    let config = ClientConfig::new(format!("http://{address}").parse().expect("a loopback uri"));
+    ClientConfig::new(format!("http://{address}").parse().expect("a loopback uri"))
+}
+
+#[when("the caller reads every item of the list-only service through its platform client")]
+async fn when_read_items(world: &mut UnbatchedPagingWorld) {
+    let config = serve_pages(world).await;
     let client = Batched::anonymous(NumbersServiceClient::new(HttpTransport::h2c(), config))
         .expect("a list-only client binds without a batch method");
     let results: Vec<_> = api_bones_page::ListCall::items(
@@ -142,6 +166,96 @@ async fn when_read_items(world: &mut UnbatchedPagingWorld) {
         .into_iter()
         .map(|item| item.expect("every page is delivered"))
         .collect();
+}
+
+#[given(expr = "a client whose transport carries the credential of {string}")]
+async fn given_own_client(world: &mut UnbatchedPagingWorld, who: String) {
+    world.config = Some(serve_pages(world).await);
+    *world.who.lock().expect("who") = who;
+}
+
+#[given(
+    expr = "a client whose transport carries the credential of {string} and whose caller holds a list cache"
+)]
+async fn given_cached_client(world: &mut UnbatchedPagingWorld, who: String) {
+    world.config = Some(serve_pages(world).await);
+    *world.who.lock().expect("who") = who;
+    world.cache = Some(RevisionCache::default());
+}
+
+#[when("the caller walks the paged list-only service through that client")]
+async fn when_page_own_client(world: &mut UnbatchedPagingWorld) {
+    let transport = BearerTransport {
+        inner: HttpTransport::h2c(),
+        who: world.who.clone(),
+    };
+    let generated = NumbersServiceClient::new(transport, world.config.clone().expect("a service"));
+    let client = match world.cache.clone() {
+        Some(cache) => {
+            let who = world.who.clone();
+            let identity: IdentityFn = Arc::new(move |()| {
+                let who = who.lock().expect("who").clone();
+                Box::pin(async move { Ok(CacheIdentity::new(who).expect("a named identity")) })
+            });
+            Paged::with_cache(generated, cache, identity)
+        }
+        None => Paged::new(generated),
+    };
+    let pages: Vec<_> = client
+        .list_no_side_effects(ListNoSideEffectsRequest::default())
+        .pages()
+        .collect()
+        .await;
+    let delivered: Vec<_> = pages
+        .into_iter()
+        .map(|page| page.expect("every page is delivered"))
+        .collect();
+    world.replayed += delivered.iter().filter(|page| page.from_cache).count();
+    world.items = delivered
+        .iter()
+        .flat_map(|page| page.items.iter().copied())
+        .collect();
+}
+
+#[when(expr = "the credential of that client changes to {string}")]
+fn when_credential_changes(world: &mut UnbatchedPagingWorld, who: String) {
+    *world.who.lock().expect("who") = who;
+}
+
+#[then(expr = "the list requests carried the credentials {string}")]
+fn then_credentials(world: &mut UnbatchedPagingWorld, expected: String) {
+    let seen = world.seen.lock().expect("seen");
+    let carried: Vec<_> = seen
+        .iter()
+        .map(|request| request.authorization.strip_prefix("Bearer ").unwrap_or(""))
+        .collect();
+    assert_eq!(carried.join(","), expected);
+}
+
+#[then("no list request asked for list caching")]
+fn then_no_list_caching(world: &mut UnbatchedPagingWorld) {
+    let seen = world.seen.lock().expect("seen");
+    assert!(!seen.is_empty());
+    assert!(seen.iter().all(|request| request.list_cache.is_empty()));
+}
+
+#[then("every list request asked for list caching")]
+fn then_every_list_caching(world: &mut UnbatchedPagingWorld) {
+    let seen = world.seen.lock().expect("seen");
+    assert!(!seen.is_empty());
+    assert!(seen.iter().all(|request| request.list_cache == "1"));
+}
+
+#[then("no list request carried if-none-match")]
+fn then_no_if_none_match(world: &mut UnbatchedPagingWorld) {
+    let seen = world.seen.lock().expect("seen");
+    assert!(!seen.is_empty());
+    assert!(seen.iter().all(|request| request.if_none_match.is_empty()));
+}
+
+#[then("no page was replayed from the cache")]
+fn then_nothing_replayed(world: &mut UnbatchedPagingWorld) {
+    assert_eq!(world.replayed, 0);
 }
 
 #[then(expr = "the caller receives the numbers {string}")]

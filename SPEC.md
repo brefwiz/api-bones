@@ -435,12 +435,15 @@ sdk_surfaces:
       rust:
         delivery: package
         packages: [api-bones-batch, api-bones-transport]
+  # The Rust paging glue that serves a generated client over a credential-carrying
+  # transport is emitted by api-bones-automation (emit_rust_paging), so that crate
+  # ships this surface's Rust target too.
   connect-paged-without-batch:
     contract: tests/features/connect_paged_without_batch.feature
     targets:
       rust:
         delivery: package
-        packages: [api-bones-batch]
+        packages: [api-bones-batch, api-bones-automation]
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-connect"]

@@ -288,28 +288,71 @@ macro_rules! paged_method {
             )*
         }
         impl $ext for $crate::Batched<$client> {
-            $(
-                fn $name(&self, request: $request) -> $crate::__private::ListCall<$request, $response> {
-                    self.$options(request, $crate::CallHeaders::new())
-                }
-                fn $options(&self, request: $request, headers: $crate::CallHeaders) -> $crate::__private::ListCall<$request, $response> {
-                    let canonical = {
-                        let mut bare = ::std::clone::Clone::clone(&request);
-                        $crate::__private::PagedRequest::set_page(&mut bare, "", None);
-                        $crate::__private::CanonicalPagedRequest::encode(&bare)
-                    };
-                    let client = self.__inner();
-                    self.__list($method, $idempotency, request, &headers, &canonical, ::std::sync::Arc::new(move |request, options| {
-                        let client = ::std::sync::Arc::clone(&client);
-                        ::std::boxed::Box::pin(async move {
-                            let response = client.$options(request, options).await?;
-                            let not_modified = $crate::not_modified(response.headers());
-                            Ok($crate::__private::ListResponse { body: response.into_owned(), not_modified })
-                        })
-                    }))
-                }
-            )*
+            $crate::__paged_list_methods! { [$({
+                method: $method,
+                name: $name,
+                with_options: $options,
+                idempotency: $idempotency,
+                request: $request,
+                response: $response,
+            }),*] }
         }
+    };
+}
+
+/// Declares the List methods of a `paged_method!` trait on a generated client
+/// whose transport owns the credential, paged through [`Paged`](crate::Paged).
+///
+/// `client` names the generated client over the transport parameter `transport`.
+/// The trait itself is declared by `paged_method!`; this only implements it.
+#[macro_export]
+macro_rules! paged_client_method {
+    (ext: $ext:ident, client: $client:ty, transport: $t:ident, lists: $lists:tt $(,)?) => {
+        impl<$t> $ext for $crate::Paged<$client>
+        where
+            $t: $crate::__private::connectrpc::client::ClientTransport,
+            <$t::ResponseBody as $crate::__private::connectrpc::http_body::Body>::Error:
+                ::std::fmt::Display,
+        {
+            $crate::__paged_list_methods! { $lists }
+        }
+    };
+}
+
+/// The List methods both `paged_method!` impls share: they call the generated
+/// client through the adapter `__list` of the type they are implemented on.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __paged_list_methods {
+    ([$({
+        method: $rpc:literal,
+        name: $call:ident,
+        with_options: $call_with:ident,
+        idempotency: $idem:expr,
+        request: $req:ty,
+        response: $resp:ty $(,)?
+    }),* $(,)?]) => {
+        $(
+            fn $call(&self, request: $req) -> $crate::__private::ListCall<$req, $resp> {
+                self.$call_with(request, $crate::CallHeaders::new())
+            }
+            fn $call_with(&self, request: $req, headers: $crate::CallHeaders) -> $crate::__private::ListCall<$req, $resp> {
+                let canonical = {
+                    let mut bare = ::std::clone::Clone::clone(&request);
+                    $crate::__private::PagedRequest::set_page(&mut bare, "", None);
+                    $crate::__private::CanonicalPagedRequest::encode(&bare)
+                };
+                let client = self.__inner();
+                self.__list($rpc, $idem, request, &headers, &canonical, ::std::sync::Arc::new(move |request, options| {
+                    let client = ::std::sync::Arc::clone(&client);
+                    ::std::boxed::Box::pin(async move {
+                        let response = client.$call_with(request, options).await?;
+                        let not_modified = $crate::not_modified(response.headers());
+                        Ok($crate::__private::ListResponse { body: response.into_owned(), not_modified })
+                    })
+                }))
+            }
+        )*
     };
 }
 
