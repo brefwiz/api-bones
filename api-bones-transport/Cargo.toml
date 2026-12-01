@@ -1,6 +1,6 @@
 [package]
 name = "api-bones-transport"
-version = "0.9.1"
+version = "0.9.2"
 publish = ["brefwiz"]
 edition = "2024"
 rust-version = "1.85"
@@ -31,7 +31,7 @@ node-exchange = []
 # Depends on api-bones only for `Reach`, a plain enum with no dependencies
 # (default features off), and not on api-bones-connect.
 [dependencies]
-api-bones = { version = "^28.1.0", path = "..", registry = "brefwiz", default-features = false, features = ["connect-core"] }
+api-bones = { version = "^28.2.0", path = "..", registry = "brefwiz", default-features = false, features = ["connect-core"] }
 # The client core only. connectrpc's `client` and `client-tls` features start
 # tokio tasks and read `std::time::Instant`, neither of which a browser has, so
 # they are enabled for native targets alone (see below).
@@ -49,7 +49,7 @@ sha2 = { version = "0.11", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # A native build trusts a root store; a browser build has none.
-api-bones = { version = "^28.1.0", path = "..", registry = "brefwiz", default-features = false, features = ["tls-webpki-roots"] }
+api-bones = { version = "^28.2.0", path = "..", registry = "brefwiz", default-features = false, features = ["tls-webpki-roots"] }
 # Signature verification of an anchor's issuer links; the Node lane leaves it to
 # OpenSSL, which verifies every link on each handshake.
 x509-parser = { version = "0.16", default-features = false, features = ["verify"] }

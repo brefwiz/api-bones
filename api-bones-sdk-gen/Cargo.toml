@@ -1,6 +1,6 @@
 [package]
 name = "api-bones-sdk-gen"
-version = "8.0.1"
+version = "8.0.2"
 publish = ["brefwiz"]
 edition = "2024"
 authors = ["Gregoire Salingue"]
@@ -18,7 +18,7 @@ name = "api-bones-sdk-gen"
 path = "src/main.rs"
 
 [dependencies]
-api-bones-i18n = { path = "../api-bones-i18n", version = "^0.3.1", registry = "brefwiz" }
+api-bones-i18n = { path = "../api-bones-i18n", version = "^0.3.2", registry = "brefwiz" }
 api-bones-progenitor = { path = "../api-bones-progenitor", version = "^4.4.2", registry = "brefwiz" }
 api-bones-sdk-model = { version = "0.4.0", path = "../api-bones-sdk-model", registry = "brefwiz" }
 brotli = { version = "8", default-features = false, features = ["std"] }
