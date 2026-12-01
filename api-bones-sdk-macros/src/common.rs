@@ -163,20 +163,7 @@ pub(crate) fn expand_first_impl(
             _ => None,
         })
         .expect("an impl");
-    let exported = |attrs: &[Attribute]| find(attrs, "export").is_some();
-    let functions: Vec<Member> = item
-        .items
-        .iter()
-        .filter_map(|member| match member {
-            syn::ImplItem::Fn(function) if exported(&function.attrs) => {
-                Some(Member::of_fn(&function.sig))
-            }
-            syn::ImplItem::Const(constant) if exported(&constant.attrs) => {
-                Some(Member::of_const(&constant.ident, &constant.ty))
-            }
-            _ => None,
-        })
-        .collect();
+    let functions = Member::of_impl(item);
     expand(&model.clients[0], &Home::Impl(&item.self_ty), &functions)
 }
 

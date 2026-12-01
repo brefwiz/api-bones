@@ -1,0 +1,664 @@
+@HEADER@import { AssertionError } from "node:assert";
+
+import * as runtime from "@brefwiz/api-bones-sdk-runtime";
+
+import { Json, SdkCallKit } from "./HostKit.ts";
+import type { SpanRecord } from "./HostKit.ts";
+
+type Obj = Record<string, unknown>;
+
+/** The part of a protobuf message descriptor the projection reads. */
+interface DescMessage {
+  readonly typeName: string;
+  readonly fields: readonly DescField[];
+}
+
+/** The part of a protobuf field descriptor the projection reads. */
+interface DescField {
+  readonly name: string;
+  readonly localName: string;
+  readonly fieldKind: "scalar" | "enum" | "message" | "list" | "map";
+  readonly oneof?: { readonly localName: string };
+  readonly message?: DescMessage;
+  readonly scalar?: number;
+  readonly mapKey?: number;
+  readonly listKind?: "scalar" | "enum" | "message";
+  readonly mapKind?: "scalar" | "enum" | "message";
+}
+
+/** The scalar types of descriptor.proto the projection tells apart. */
+const Scalar = {
+  INT64: 3,
+  UINT64: 4,
+  FIXED64: 6,
+  BOOL: 8,
+  STRING: 9,
+  BYTES: 12,
+  SFIXED64: 16,
+  SINT64: 18,
+} as const;
+
+/** The runtime package's exports, which hold the error formatter. */
+export const RUNTIME = runtime as unknown as Obj;
+
+/** What an op gave: the value, or the refusal that replaced it. */
+export class Taken<T> {
+  readonly value: T | undefined;
+  readonly refusal: unknown;
+
+  constructor(value: T | undefined, refusal: unknown) {
+    this.value = value;
+    this.refusal = refusal;
+  }
+}
+
+/** Runs `block`; a refusal is an outcome, a failed assertion is not. */
+export async function taken<T>(block: () => Promise<T> | T): Promise<Taken<T>> {
+  try {
+    return new Taken(await block(), undefined);
+  } catch (thrown) {
+    if (thrown instanceof AssertionError) throw thrown;
+    return new Taken<T>(undefined, thrown);
+  }
+}
+
+const isObject = (value: unknown): value is Obj => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * The projection of what the SDK gave onto the shape the direct lane records.
+ * A message becomes its fields by proto name, every field present, 64-bit
+ * integers as strings, bytes as base64 and enums by name; an unset field
+ * projects as its default. A map is the list of its entries, as protobuf's
+ * reflection reads it. The member names an outcome needs are those of the
+ * members file and are written where the projection is called.
+ */
+export class Projector {
+  static json(value: unknown): unknown {
+    if (value === null || value === undefined) return null;
+    switch (typeof value) {
+      case "boolean":
+      case "string":
+      case "number":
+        return value;
+      case "bigint":
+        return value.toString();
+      default:
+        break;
+    }
+    if (value instanceof Uint8Array) return Buffer.from(value).toString("base64");
+    if (Array.isArray(value)) return value.map((item) => Projector.json(item));
+    if (value instanceof Map) return Object.fromEntries([...value.entries()].map(([key, item]) => [String(key), Projector.json(item)]));
+    if (isObject(value) && !("$typeName" in value)) {
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, Projector.json(item)]));
+    }
+    throw new AssertionError({ message: `a ${isObject(value) ? String(value["$typeName"]) : typeof value} has no projection` });
+  }
+
+  /** A message the SDK returned, projected through its schema. */
+  static value(message: unknown, schema: DescMessage): Obj {
+    if (!isObject(message) || message["$typeName"] !== schema.typeName) {
+      throw new AssertionError({ message: `a value outcome is not a ${schema.typeName}: ${String(message)}` });
+    }
+    return SdkCallKit.obj({ kind: "value", message: schema.typeName, fields: Projector.fields(message, schema) });
+  }
+
+  static static(value: unknown): Obj {
+    return SdkCallKit.obj({ kind: "static", value: Projector.json(value) });
+  }
+
+  static unit(kind: string): Obj {
+    return SdkCallKit.obj({ kind });
+  }
+
+  static fields(message: Obj, schema: DescMessage): Obj {
+    const out: Obj = {};
+    for (const field of schema.fields) out[field.name] = Projector.#field(message, field);
+    return out;
+  }
+
+  static #field(message: Obj, field: DescField): unknown {
+    let raw: unknown;
+    if (field.oneof !== undefined) {
+      const chosen = message[field.oneof.localName] as { case?: string; value?: unknown } | undefined;
+      raw = chosen?.case === field.localName ? chosen.value : undefined;
+    } else {
+      raw = message[field.localName];
+    }
+    switch (field.fieldKind) {
+      case "list":
+        return ((raw as unknown[] | undefined) ?? []).map((item) => Projector.#single(field, item));
+      case "map":
+        return Object.entries((raw as Obj | undefined) ?? {}).map(([key, item]) =>
+          SdkCallKit.obj({ key: Projector.#scalar(field.mapKey, key), value: Projector.#single(field, item) }),
+        );
+      default:
+        return Projector.#single(field, raw);
+    }
+  }
+
+  /** A message element of a field, its default when unset. */
+  static #nested(field: DescField, raw: unknown): Obj {
+    if (field.message === undefined) throw new AssertionError({ message: `\`${field.name}\` has no message type` });
+    return Projector.fields((raw as Obj | undefined) ?? {}, field.message);
+  }
+
+  /** One element of a field: a scalar, an enum or a message, its default when unset. */
+  static #single(field: DescField, raw: unknown): unknown {
+    switch (field.fieldKind) {
+      case "message":
+        return Projector.#nested(field, raw);
+      case "enum":
+        return Projector.#enumName(field, raw);
+      case "scalar":
+        return Projector.#scalar(field.scalar, raw);
+      case "list":
+        return field.listKind === "message"
+          ? Projector.#nested(field, raw)
+          : field.listKind === "enum"
+            ? Projector.#enumName(field, raw)
+            : Projector.#scalar(field.scalar, raw);
+      case "map":
+        return field.mapKind === "message"
+          ? Projector.#nested(field, raw)
+          : field.mapKind === "enum"
+            ? Projector.#enumName(field, raw)
+            : Projector.#scalar(field.scalar, raw);
+    }
+  }
+
+  static #enumName(field: DescField, raw: unknown): string {
+    const members = (field as unknown as { enum: { values: { number: number; name: string }[] } }).enum.values;
+    const number = typeof raw === "number" ? raw : 0;
+    const member = members.find((value) => value.number === number);
+    if (member === undefined) throw new AssertionError({ message: `${number} names no member of the enum of \`${field.name}\`` });
+    return member.name;
+  }
+
+  static #scalar(type: number | undefined, raw: unknown): unknown {
+    switch (type) {
+      case Scalar.INT64:
+      case Scalar.UINT64:
+      case Scalar.SINT64:
+      case Scalar.FIXED64:
+      case Scalar.SFIXED64:
+        return raw === undefined ? "0" : String(raw);
+      case Scalar.BYTES:
+        return raw instanceof Uint8Array ? Buffer.from(raw).toString("base64") : "";
+      case Scalar.BOOL:
+        return raw === true;
+      case Scalar.STRING:
+        return typeof raw === "string" ? raw : "";
+      default:
+        return typeof raw === "number" ? raw : 0;
+    }
+  }
+
+  static of<T>(outcome: Taken<T>, shape: (value: T) => Obj): Obj {
+    return outcome.refusal !== undefined ? Projector.refused(outcome.refusal) : shape(outcome.value as T);
+  }
+
+  /** One page as the lane records it: what a walk collects and a page outcome holds. */
+  static pageOf(items: Iterable<unknown>, hasNext: boolean, fromCache: boolean, revision: boolean, schema: DescMessage, field: string): Obj {
+    return SdkCallKit.obj({
+      items: [...items].map((item) => Projector.item(item, schema, field)),
+      has_next: hasNext,
+      from_cache: fromCache,
+      revision,
+    });
+  }
+
+  static page(items: Iterable<unknown>, hasNext: boolean, fromCache: boolean, revision: boolean, schema: DescMessage, field: string): Obj {
+    return SdkCallKit.obj({ kind: "page", page: Projector.pageOf(items, hasNext, fromCache, revision, schema, field) });
+  }
+
+  static span(context: unknown): Obj {
+    const ctx = context as { traceId: string; spanId: string; traceFlags?: number } | null | undefined;
+    const traceparent =
+      ctx === undefined || ctx === null
+        ? null
+        : `00-${ctx.traceId}-${ctx.spanId}-${((ctx.traceFlags ?? 0) & 0xff).toString(16).padStart(2, "0")}`;
+    return SdkCallKit.obj({ kind: "span", traceparent });
+  }
+
+  static values(of: Obj[]): Obj {
+    return SdkCallKit.obj({ kind: "values", of });
+  }
+
+  static walk(pages: unknown[] | null, items: unknown[], over: boolean, refusal: unknown): Obj {
+    const out: Obj = { kind: "walk" };
+    if (pages !== null) out["pages"] = pages;
+    out["items"] = items;
+    out["over"] = over;
+    out["refusal"] = refusal === undefined || refusal === null ? null : Projector.refusal(refusal);
+    return out;
+  }
+
+  static ticks(ticks: unknown[], refusal: unknown): Obj {
+    return SdkCallKit.obj({
+      kind: "ticks",
+      ticks,
+      refusal: refusal === undefined || refusal === null ? null : Projector.refusal(refusal),
+    });
+  }
+
+  /** A list item is judged by one field of its message: the number of a Number, the name of a WidgetPart. */
+  static item(item: unknown, schema: DescMessage, field: string): unknown {
+    return Projector.fields(item as Obj, schema)[field];
+  }
+
+  /** A tick is judged by its `sequence`, the field of the contract's Tick message. */
+  static tick(tick: unknown, schema: DescMessage): unknown {
+    return Projector.fields(tick as Obj, schema)["sequence"];
+  }
+
+@REFUSAL@}
+
+const TRACEPARENT = /^[0-9a-fA-F]{2}-[0-9a-fA-F]{32}-[0-9a-fA-F]{16}-[0-9a-fA-F]{2}$/;
+
+/** The outcomes of one scenario as the lane records them, and what each list delivered. */
+export class Outcomes {
+  readonly #shown = new Map<string, Obj>();
+  readonly #raw = new Map<string, Obj>();
+  readonly #delivered = new Map<string, Delivered>();
+  readonly #took = new Map<string, number>();
+  readonly #seen: string[] = [];
+  #walks = new Map<object, AsyncIterator<unknown>>();
+  #held: unknown[] = [];
+  #lastMs = 0;
+
+  constructor() {
+    SdkCallKit.closing(() => this.#close());
+  }
+
+  /** Ends every walk and cancels every handle the scenario still holds, whichever op left them open. */
+  async #close(): Promise<void> {
+    let failure: unknown;
+    let failed = false;
+    const attempt = async (release: () => unknown): Promise<void> => {
+      try {
+        await release();
+      } catch (thrown) {
+        if (!failed) {
+          failed = true;
+          failure = thrown;
+        }
+      }
+    };
+    for (const walk of this.#walks.values()) await attempt(() => walk.return?.());
+    for (const handle of this.#held) {
+      const cancel = (handle as Obj | null)?.["cancel"];
+      if (typeof cancel === "function") await attempt(() => (cancel as () => unknown).call(handle));
+    }
+    if (failed) throw failure;
+  }
+
+  /** Notes how long the op that started at `startedMs` (performance.now()) took. */
+  took(startedMs: number): void {
+    this.#lastMs = Math.round(performance.now() - startedMs);
+  }
+
+  handle(handle: unknown): void {
+    if (handle !== null && handle !== undefined) this.#held.push(handle);
+  }
+
+  handles(): unknown[] {
+    return [...this.#held];
+  }
+
+  release(): void {
+    this.#held = [];
+    this.#delivered.clear();
+    this.#walks = new Map();
+  }
+
+  /** The one iterator of a list handle: every read of the list continues it. */
+  walk(handle: object, make: () => AsyncIterator<unknown>): AsyncIterator<unknown> {
+    let walk = this.#walks.get(handle);
+    if (walk === undefined) {
+      walk = make();
+      this.#walks.set(handle, walk);
+    }
+    return walk;
+  }
+
+  /** Pins `shown` against the golden of the op and keeps it for the expectations. */
+  record(id: string, projected: Obj, golden: string | null, of: string | null = null): void {
+    this.#raw.set(id, projected);
+    const masked = this.#mask(projected) as Obj;
+    this.#shown.set(id, masked);
+    this.#took.set(id, this.#lastMs);
+    if (of !== null) {
+      let delivered = this.#delivered.get(of);
+      if (delivered === undefined) {
+        delivered = new Delivered();
+        this.#delivered.set(of, delivered);
+      }
+      delivered.ingest(masked);
+    }
+    if (golden !== null) SdkCallKit.assertJson(masked, golden);
+  }
+
+  shown(id: string): Obj {
+    const shown = this.#shown.get(id);
+    if (shown === undefined) throw new AssertionError({ message: `no op gave the outcome \`${id}\`` });
+    return shown;
+  }
+
+  /** The traceparent of the span outcome `id` as the SDK gave it, unmasked; null when it is no span or has none. */
+  traceparentOf(id: string): string | null {
+    const raw = this.#raw.get(id);
+    if (raw === undefined || raw["kind"] !== "span") return null;
+    const traceparent = raw["traceparent"];
+    return typeof traceparent === "string" ? traceparent : null;
+  }
+
+  delivered(id: string): Delivered {
+    const delivered = this.#delivered.get(id);
+    if (delivered === undefined) throw new AssertionError({ message: `nothing was read from \`${id}\`` });
+    return delivered;
+  }
+
+  elapsed(id: string): number {
+    const ms = this.#took.get(id);
+    if (ms === undefined) throw new AssertionError({ message: `no op gave the outcome \`${id}\`` });
+    return ms;
+  }
+
+  /** Volatile traceparents are named by the order they first appear in. */
+  #mask(value: unknown): unknown {
+    if (typeof value === "string") {
+      if (!TRACEPARENT.test(value)) return value;
+      let at = this.#seen.indexOf(value);
+      if (at < 0) {
+        this.#seen.push(value);
+        at = this.#seen.length - 1;
+      }
+      return `@tp${at + 1}`;
+    }
+    if (Array.isArray(value)) return value.map((item) => this.#mask(item));
+    if (isObject(value)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, this.#mask(item)]));
+    return value;
+  }
+}
+
+/** What a list, a watch or a batch delivered over every read of it. */
+export class Delivered {
+  readonly pages: unknown[] = [];
+  readonly items: unknown[] = [];
+  over = false;
+  refusal: unknown = null;
+  readonly cached: boolean[] = [];
+
+  ingest(shown: Obj): void {
+    switch (shown["kind"]) {
+      case "page": {
+        const page = shown["page"] as Obj;
+        this.pages.push(page["items"]);
+        for (const item of page["items"] as unknown[]) this.items.push(item);
+        this.cached.push(page["from_cache"] === true);
+        break;
+      }
+      case "end":
+        this.over = true;
+        break;
+      case "refused":
+        this.refusal = shown["refusal"];
+        break;
+      case "walk": {
+        for (const page of (shown["pages"] as Obj[] | undefined) ?? []) {
+          this.pages.push(page["items"]);
+          this.cached.push(page["from_cache"] === true);
+        }
+        for (const item of shown["items"] as unknown[]) this.items.push(item);
+        this.over = shown["over"] === true;
+        this.refusal = shown["refusal"];
+        break;
+      }
+      case "ticks":
+        for (const tick of shown["ticks"] as unknown[]) this.items.push(tick);
+        this.refusal = shown["refusal"];
+        break;
+      case "static":
+        this.items.push(shown["value"]);
+        break;
+      default:
+        break;
+    }
+  }
+}
+
+/** The expectations of the Gherkin, judged over what the scenario's ops gave. */
+export class Judge {
+  static #same(what: string, got: unknown, want: unknown): void {
+    const g = Json.canonical(got);
+    const w = Json.canonical(want);
+    if (g !== w) throw new AssertionError({ message: `${what}: expected ${w}, got ${g}`, actual: g, expected: w });
+  }
+
+  static #holds(what: string, got: unknown, want: unknown): void {
+    if (isObject(want)) {
+      if (!isObject(got)) throw new AssertionError({ message: `${what}: expected an object, got ${Json.canonical(got)}` });
+      for (const [key, expected] of Object.entries(want)) Judge.#holds(`${what}.${key}`, got[key], expected);
+    } else {
+      Judge.#same(what, got, want);
+    }
+  }
+
+  static #fieldsOf(out: Outcomes, of: string): Obj {
+    const shown = out.shown(of);
+    if (shown["kind"] !== "value") throw new AssertionError({ message: `\`${of}\` is not a value: ${Json.canonical(shown)}` });
+    return shown["fields"] as Obj;
+  }
+
+  static value(out: Outcomes, of: string, fields: string): void {
+    Judge.#holds(`\`${of}\``, Judge.#fieldsOf(out, of), JSON.parse(fields));
+  }
+
+  static values(out: Outcomes, of: string, each: string): void {
+    const all = out.shown(of)["of"] as Obj[] | undefined;
+    if (!Array.isArray(all)) throw new AssertionError({ message: `\`${of}\` is not concurrent calls` });
+    for (const one of all) Judge.#holds(`\`${of}\``, one["fields"], JSON.parse(each));
+  }
+
+  static static(out: Outcomes, of: string, eq: string): void {
+    Judge.#same("static answer", out.shown(of)["value"], JSON.parse(eq));
+  }
+
+  static pages(out: Outcomes, of: string, eq: string): void {
+    Judge.#same("pages", out.delivered(of).pages, JSON.parse(eq));
+  }
+
+  static items(out: Outcomes, of: string, eq: string): void {
+    Judge.#same("items", out.delivered(of).items, JSON.parse(eq));
+  }
+
+  static page(out: Outcomes, of: string, numbers: string | null, hasNext: boolean | null): void {
+    const shown = out.shown(of);
+    if (shown["kind"] !== "page") throw new AssertionError({ message: `\`${of}\` is not a page: ${Json.canonical(shown)}` });
+    const page = shown["page"] as Obj;
+    if (numbers !== null) Judge.#same("page items", page["items"], JSON.parse(numbers));
+    if (hasNext !== null) Judge.#same("has_next", page["has_next"], hasNext);
+  }
+
+  static fromCache(out: Outcomes, of: string, all: boolean): void {
+    Judge.cached(`pages of \`${of}\``, out.delivered(of).cached, all);
+  }
+
+  /** Every page of `flags` was from the cache when `all`, none was otherwise. */
+  static cached(what: string, flags: readonly boolean[], all: boolean): void {
+    if (flags.length === 0 || flags.some((flag) => flag !== all)) {
+      throw new AssertionError({ message: `${what} ${all ? "were not all" : "were not none"} from the cache: ${flags}` });
+    }
+  }
+
+  static over(out: Outcomes, of: string): void {
+    if (!out.delivered(of).over) throw new AssertionError({ message: `\`${of}\` gave more after its end` });
+  }
+
+  static ticks(out: Outcomes, of: string, eq: string): void {
+    Judge.#same("ticks", out.delivered(of).items, JSON.parse(eq));
+  }
+
+  static batch(out: Outcomes, of: string, eq: string, inOrder: boolean): void {
+    const all = out.shown(of)["of"] as Obj[] | undefined;
+    if (!Array.isArray(all)) throw new AssertionError({ message: `\`${of}\` is not a batch` });
+    const got = all.map((one) => {
+      if (!isObject(one["fields"])) throw new AssertionError({ message: "a chunk was refused" });
+      return one["fields"];
+    });
+    const want = JSON.parse(eq) as unknown[];
+    Judge.#same("batch size", got.length, want.length);
+    const byText = (a: unknown, b: unknown): number => {
+      const x = Json.canonical(a);
+      const y = Json.canonical(b);
+      return x < y ? -1 : x > y ? 1 : 0;
+    };
+    const left = inOrder ? got : [...got].sort(byText);
+    const right = inOrder ? want : [...want].sort(byText);
+    left.forEach((one, at) => Judge.#holds("batch", one, right[at]));
+  }
+
+  static #refusalOf(out: Outcomes, of: string): Obj | null {
+    const shown = out.shown(of);
+    switch (shown["kind"]) {
+      case "refused":
+      case "walk":
+      case "ticks":
+        return (shown["refusal"] as Obj | null | undefined) ?? null;
+      case "values":
+        for (const one of shown["of"] as Obj[]) if (one["refusal"] !== null && one["refusal"] !== undefined) return one["refusal"] as Obj;
+        return null;
+      default:
+        return null;
+    }
+  }
+
+  static error(out: Outcomes, of: string, claim: string): void {
+    const refusal = Judge.#refusalOf(out, of);
+    if (refusal === null) throw new AssertionError({ message: `\`${of}\` was not refused` });
+    const want = JSON.parse(claim) as Obj;
+    const check = (what: string, key: string, got: unknown): void => {
+      if (want[key] !== undefined && want[key] !== null) Judge.#same(what, got, want[key]);
+    };
+    check("class", "class", refusal["class"]);
+    check("code", "code", refusal["code"]);
+    check("platform", "platform", refusal["platform"]);
+    check("kind", "kind", refusal["page_kind"]);
+    check("pages", "pages", refusal["delivered_pages"]);
+    check("items", "items", refusal["delivered_items"]);
+    check("wait_ms", "wait_ms", refusal["wait_ms"]);
+    const says = want["says"];
+    if (typeof says === "string") {
+      const english = (refusal["formatted"] as Obj)["en"] as Obj | undefined;
+      const text = english?.["text"];
+      if (refusal["message"] !== says && text !== says) {
+        throw new AssertionError({ message: `the refusal says \`${String(refusal["message"])}\`, not \`${says}\`` });
+      }
+    }
+    if (want["unauthenticated"] === true && refusal["platform"] !== "UNAUTHORIZED") {
+      throw new AssertionError({ message: `\`${String(refusal["platform"])}\` is not the unauthenticated refusal` });
+    }
+  }
+
+  static elapsed(out: Outcomes, of: string, overMs: number): void {
+    if (out.elapsed(of) < overMs) throw new AssertionError({ message: `\`${of}\` took ${out.elapsed(of)} ms, not over ${overMs} ms` });
+  }
+
+  static noError(out: Outcomes, of: string): void {
+    if (Judge.#refusalOf(out, of) !== null) throw new AssertionError({ message: `\`${of}\` was refused` });
+  }
+
+  static span(out: Outcomes, of: string, is_: string): void {
+    const traceparent = out.shown(of)["traceparent"];
+    if (is_ === "present") {
+      if (traceparent === null || traceparent === undefined) throw new AssertionError({ message: `\`${of}\` has no span` });
+    } else if (is_ === "absent") {
+      if (traceparent !== null && traceparent !== undefined) throw new AssertionError({ message: `\`${of}\` has a span: ${String(traceparent)}` });
+    } else if (is_.startsWith("same:")) {
+      Judge.#same(`span of \`${of}\``, traceparent, out.shown(is_.slice("same:".length))["traceparent"]);
+    } else {
+      throw new AssertionError({ message: `unknown span judgement \`${is_}\`` });
+    }
+  }
+
+  static host(told: number, refreshed: number, wantTold: number | null, wantRefreshed: number | null): void {
+    if (wantTold !== null) Judge.#same("told", told, wantTold);
+    if (wantRefreshed !== null) Judge.#same("refreshed", refreshed, wantRefreshed);
+  }
+
+  /**
+   * The spans the tracer recorded against the wanted ones, judged as the direct
+   * lane judges them. The wanted spans name outcomes of the scenario; their
+   * traceparents are the ones the SDK gave, not the masked ones the outcomes
+   * show. `seen` reads the traceparents the server saw on requests.
+   */
+  static async tracer(
+    out: Outcomes,
+    spans: SpanRecord[],
+    wanted: string,
+    allEnded: string | null,
+    seen: (() => Promise<unknown>) | null,
+  ): Promise<void> {
+    for (const want of JSON.parse(wanted) as Obj[]) {
+      const name = String(want["name"] ?? "");
+      let found: SpanRecord[];
+      if (typeof want["span"] === "string") {
+        const traceparent = out.traceparentOf(want["span"]);
+        found = spans.filter((span) => traceparent !== null && span.traceparent === traceparent);
+      } else if (typeof want["under"] === "string") {
+        const parent = out.traceparentOf(want["under"]);
+        found = spans.filter((span) => span.name === name && span.parent === parent);
+      } else {
+        found = spans.filter((span) => span.name === name);
+      }
+      Judge.#same(`spans named \`${name}\``, found.length, want["count"]);
+      const status = want["status"];
+      if (typeof status === "string") {
+        const bad = found.find((span) => span.status !== status);
+        if (bad !== undefined) throw new AssertionError({ message: `span \`${bad.name}\` ended with ${String(bad.status)}, not ${status}` });
+      }
+    }
+    if (allEnded !== null) {
+      const bad = spans.find((span) => span.status === null || (allEnded !== "any" && span.status !== allEnded));
+      if (bad !== undefined) throw new AssertionError({ message: `span \`${bad.name}\` ended with ${String(bad.status)}, not ${allEnded}` });
+    }
+    if (seen !== null) {
+      const requests = await seen();
+      for (const carried of Array.isArray(requests) ? (requests as unknown[]) : []) {
+        if (!spans.some((span) => span.status !== null && span.traceparent === carried)) {
+          throw new AssertionError({ message: `a request carried \`${String(carried)}\`, which no ended span owns` });
+        }
+      }
+    }
+  }
+
+  /**
+   * The member exists on a root of the surface: the SDK, a handle of the
+   * scenario or the package's top-level exports, as a function reached through
+   * its prototype chain or through the prototype chain of one own property
+   * value. A function the language declares async is not a plain member;
+   * whether a plain function returns a promise is a fact of the compiled
+   * types, which the suite compiling proves.
+   */
+  static surface(native: string, declared: string, kind: string, member: string, roots: unknown[]): void {
+    if (kind !== declared) throw new AssertionError({ message: `\`${member}\` is a \`${declared}\` method of the surface, not \`${kind}\`` });
+    const found: unknown[] = [];
+    const walk = (start: unknown): void => {
+      for (let at: unknown = start; at !== null && at !== undefined && at !== Object.prototype; at = Object.getPrototypeOf(at)) {
+        const own = Object.getOwnPropertyDescriptor(at, native);
+        if (own !== undefined && typeof own.value === "function") found.push(own.value);
+      }
+    };
+    for (const root of roots) {
+      walk(root);
+      if (typeof root !== "object" || root === null) continue;
+      for (const descriptor of Object.values(Object.getOwnPropertyDescriptors(root))) {
+        const value: unknown = descriptor.value;
+        if (typeof value === "object" && value !== null && !Array.isArray(value)) walk(value);
+      }
+    }
+    if (found.length === 0) throw new AssertionError({ message: `\`${member}\` has no member \`${native}\` on the SDK` });
+    const suspending = found.some((fn) => (fn as { constructor?: { name?: string } }).constructor?.name === "AsyncFunction");
+    if (kind === "sync" && suspending) throw new AssertionError({ message: `\`${member}\` is not a plain member` });
+  }
+}

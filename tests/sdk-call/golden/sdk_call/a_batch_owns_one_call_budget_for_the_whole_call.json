@@ -1,0 +1,189 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "94e27aa3acd3a27e533ade39b0b390f82ed3aaa6b60ce66347c9b6a5a2f01f47",
+  "fixture_sha256": "c913017e41c11eaf99a04cc1db3926f1e6b96da25bc991747ad738a116d4d5fa",
+  "feature": "sdk_call",
+  "line": 432,
+  "title": "A batch owns one call budget for the whole call",
+  "steps": [
+    {
+      "text": "the widgets server has the widget \"w1\" named \"Anvil\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "id": "w1",
+            "name": "Anvil",
+            "op": "widget"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the widgets server has the widget \"w2\" named \"Bolt\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "id": "w2",
+            "name": "Bolt",
+            "op": "widget"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the widgets server refuses the first 2 requests as unavailable",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "first": 2,
+            "kind": "unavailable",
+            "op": "refuse",
+            "service": "widgets"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller gets the widgets \"w1,w2\" through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "batch.open",
+          "id": "o2",
+          "sdk": "o1",
+          "ids": [
+            "w1",
+            "w2"
+          ]
+        },
+        {
+          "op": "batch.read",
+          "id": "o3",
+          "of": "o2"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "opened"
+        },
+        "o3": {
+          "kind": "values",
+          "of": [
+            {
+              "fields": {
+                "id": "w1",
+                "kind": "",
+                "name": "Anvil"
+              },
+              "kind": "value",
+              "message": "contract.v1.Widget"
+            },
+            {
+              "fields": {
+                "id": "w2",
+                "kind": "",
+                "name": "Bolt"
+              },
+              "kind": "value",
+              "message": "contract.v1.Widget"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "text": "the batch delivered the widgets \"w1=Anvil,w2=Bolt\" in request order",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.batch",
+          "of": "o3",
+          "eq": [
+            {
+              "id": "w1",
+              "name": "Anvil"
+            },
+            {
+              "id": "w2",
+              "name": "Bolt"
+            }
+          ],
+          "in_order": true
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the server saw 3 request(s)",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": 3,
+            "op": "count"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the call budget the server saw shrank from each request to the next",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "op": "budget_shrinks"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "every request the server saw stated a call budget above 29000 ms and at most 30000 ms",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "above_ms": 29000,
+            "at_most_ms": 30000,
+            "op": "budget"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

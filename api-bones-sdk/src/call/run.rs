@@ -132,7 +132,9 @@ impl Plan<'_> {
         let outcome = guarded(
             self.deadline,
             self.abort,
-            self.attempts(
+            // Boxed once here: the generic attempts future is large, and every
+            // awaiter of an RPC would otherwise carry it inline.
+            Box::pin(self.attempts(
                 &span,
                 walk,
                 &told,
@@ -142,7 +144,7 @@ impl Plan<'_> {
                     spent,
                     renewed,
                 },
-            ),
+            )),
         )
         .await;
         match &outcome {

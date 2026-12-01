@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: MIT
+name: api-bones-sdk-mutation-canary
+
+# Nightly. The generated native suites are only worth the defects they catch,
+# so the generated Kotlin and TypeScript wrappers are rebuilt ten times with one defect each
+# (leave does not cancel, a code is dropped, withPrefetch is ignored, items come
+# reordered, close does not cancel, a list failure is thrown as a call failure,
+# the trace argument is ignored, the base URL is defaulted, a page never comes
+# from the cache, the first page is built as the next one) and the suite is run
+# against each. A defect no scenario turns red by assertion fails the run.
+# mutation-report-<lang>.json names the scenarios that killed each one.
+#
+# It rebuilds the package once per mutation and never runs on a push.
+concurrencies:
+  - name: api-bones-sdk-mutation-canary
+    pool: 1
+    order: newest_first
+    cancel-in-progress: false
+concurrency: api-bones-sdk-mutation-canary
+vars: [brefwiz-vars, brefwiz-pr-readonly]
+on:
+  schedule:
+    - cron: "41 3 * * *"
+jobs:
+  mutation-canary:
+    runs-on:
+      model: BREFWIZ/brefwiz/brefwiz/infra/brefwiz-ci@main
+      flavor: ram-build
+      memory: "24576"
+    env:
+      CARGO_REGISTRIES_BREFWIZ_TOKEN: ${{ vars.brefwiz-pr-readonly.CARGO_REGISTRIES_BREFWIZ_TOKEN }}
+      REGISTRY_USER: ${{ vars.brefwiz-pr-readonly.REGISTRY_USER }}
+      REGISTRY_TOKEN: ${{ vars.brefwiz-pr-readonly.REGISTRY_TOKEN }}
+      PACKAGE_READER_TOKEN: ${{ vars.brefwiz-pr-readonly.PACKAGE_READER_TOKEN }}
+      RUSTC_WRAPPER: sccache
+      SCCACHE_REDIS: ${{ vars.brefwiz-vars.SCCACHE_REDIS }}
+      CARGO_INCREMENTAL: "0"
+      CI_CACHE_S3_URL: ${{ vars.brefwiz-vars.CI_CACHE_S3_URL }}
+      CI_CACHE_KEY_ID: ${{ vars.brefwiz-pr-readonly.CI_CACHE_KEY_ID }}
+      CI_CACHE_KEY_SECRET: ${{ vars.brefwiz-pr-readonly.CI_CACHE_KEY_SECRET }}
+    steps:
+      - id: checkout
+        uses: actions/checkout
+      # make-target embeds no target-dir cache, so this job restores and saves
+      # its own snapshot beside sccache.
+      - id: rust-cache-restore
+        uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/rust-cache-restore@main
+        with:
+          job-class: sdk-mutation-canary
+      - id: autogenerate
+        uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/make-target@main
+        with:
+          checkout: "false"
+          make-target: ci-sdk-autogenerate
+      - id: mutation-canary
+        uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/make-target@main
+        with:
+          checkout: "false"
+          make-target: sdk-mutation-canary-kotlin
+      - id: mutation-canary-typescript
+        if: ${{ always() }}
+        uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/make-target@main
+        with:
+          checkout: "false"
+          make-target: sdk-mutation-canary-typescript
+      - id: report-upload
+        if: ${{ always() }}
+        uses: actions/uploadArtifact
+        with:
+          path: target/mutation-report-*.json
+          if-no-files-found: ignore
+      - id: rust-cache-save
+        if: ${{ always() }}
+        uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/rust-cache-save@main
+        with:
+          job-class: sdk-mutation-canary
+  # The run's verdict, reporting only; nothing needs it.
+  verdict:
+    needs: [mutation-canary]
+    if: ${{ always() }}
+    runs-on:
+      model: BREFWIZ/brefwiz/brefwiz/infra/brefwiz-ci@main
+      flavor: checks
+      memory: "4096"
+    vars: [brefwiz-secrets]
+    steps:
+      - id: verdict
+        uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/verdict@main
+        with:
+          registry-user: ${{ vars.brefwiz-secrets.REGISTRY_USER }}
+          registry-token: ${{ vars.brefwiz-secrets.REGISTRY_TOKEN }}
+          cds-token: ${{ vars.brefwiz-secrets.CDS_RUN_READER_TOKEN }}
+          jobs: |
+            mutation-canary||${{ needs.mutation-canary.result }}

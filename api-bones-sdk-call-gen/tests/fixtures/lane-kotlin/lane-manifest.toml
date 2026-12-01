@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
+#
+# The manifest `lane kotlin` reads the license of the program from: the crate
+# that loads the committed dispatch, not the wrapper the dispatch drives.
+[package]
+name = "api-bones-sdk-lane"
+version = "0.0.0"
+publish = false
+edition = "2024"
+license = "LicenseRef-Brefwiz-Proprietary"

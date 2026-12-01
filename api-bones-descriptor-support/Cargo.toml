@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: MIT
+#
+# The descriptor-set helpers the generators' tests share: the contract protos
+# compiled with the shipped `bones` protos they import. A dev-dependency of the
+# test layers only; never published.
+[package]
+name = "api-bones-descriptor-support"
+version = "0.0.0"
+edition = "2024"
+publish = false
+authors = ["Gregoire Salingue"]
+license = "MIT"
+description = "Descriptor-set helpers shared by the generators' tests."
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+api-bones-protos = { path = "../api-bones-protos" }
+protox = "0.9"

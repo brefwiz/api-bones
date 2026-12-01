@@ -4,7 +4,11 @@
 //! The generated code carries no JSON form: nothing crosses the boundary as
 //! text.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+
+#[path = "bones_protos.rs"]
+mod bones_protos;
+use bones_protos::write_bones_protos;
 
 const BOUNDARY: &str = "bones/sdk/v1/boundary.proto";
 const PAGINATION: &str = "bones/v1/pagination.proto";
@@ -14,7 +18,7 @@ const ANNOTATIONS: &str = "bones/v1/annotations.proto";
 fn main() {
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR is set by cargo"));
     let bones = out_dir.join("bones-protos");
-    write_bones_protos(&bones);
+    write_bones_protos(&bones, api_bones_protos::files());
 
     let mut compiler = protox::Compiler::new([&bones]).expect("proto include paths");
     compiler.include_imports(true);
@@ -36,16 +40,6 @@ fn main() {
         .expect("generate the boundary messages");
 
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=bones_protos.rs");
     println!("cargo:rerun-if-env-changed=BREFWIZ_CODEGEN_INPUTS_SHA");
-}
-
-/// Writes the shipped protos under `root`, at the import paths the boundary
-/// proto uses.
-fn write_bones_protos(root: &Path) {
-    for (relative, bytes) in api_bones_protos::files() {
-        let path = root.join(relative);
-        std::fs::create_dir_all(path.parent().expect("a proto path has a directory"))
-            .expect("create the proto directory");
-        std::fs::write(path, bytes).expect("write a proto");
-    }
 }

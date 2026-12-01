@@ -331,8 +331,8 @@ sig = "`lc.use { }`"
 src = "C5"
 
 [kotlin."idiom.stream_next"]
-member = "flow.produceIn(scope).receiveCatching()"
-sig = "`flow.produceIn(scope).receiveCatching()`"
+member = "flow.pullIn(scope).receiveCatching()"
+sig = "`flow.pullIn(scope).receiveCatching()`"
 src = "C5"
 
 [kotlin."idiom.stream_collect"]

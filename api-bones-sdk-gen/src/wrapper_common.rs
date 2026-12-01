@@ -17,9 +17,32 @@ use prost_reflect::{DescriptorPool, FieldDescriptor, MessageDescriptor};
 
 use crate::wrapper_files::File;
 
+/// What the generators of the native packages (Kotlin, Swift) both import.
+pub(crate) mod prelude {
+    pub(crate) use std::collections::BTreeSet;
+    pub(crate) use std::fmt::Write as _;
+    pub(crate) use std::path::Path;
+
+    pub(crate) use anyhow::{anyhow, ensure};
+    pub(crate) use api_bones_sdk_model::{
+        Client, Export, HandleKind, Model, Return, Shape, Wire, Wrapper, export_name, l2_methods,
+        typescript_name,
+    };
+    pub(crate) use prost_reflect::{
+        EnumDescriptor, FieldDescriptor, FileDescriptor, Kind, MessageDescriptor,
+    };
+
+    pub(crate) use super::{
+        Contract, bound_fields, header, lower_first, merge_option, option_fields, pascal,
+        read_bindings, read_inputs, service_pascal, yaml_header,
+    };
+    pub(crate) use crate::wrapper_files::{File, write};
+    pub(crate) use crate::wrapper_package::{FfiLanguage, FfiWrapper as Package};
+}
+
 /// The file descriptor set that declares every message the exports cross as.
 #[derive(Debug)]
-pub(crate) struct Contract {
+pub struct Contract {
     pool: DescriptorPool,
 }
 
@@ -29,7 +52,7 @@ impl Contract {
     /// # Errors
     ///
     /// A file that cannot be read, or one [`Contract::decode`] refuses.
-    pub(crate) fn read(path: &Path) -> anyhow::Result<Self> {
+    pub fn read(path: &Path) -> anyhow::Result<Self> {
         let bytes = std::fs::read(path)
             .with_context(|| format!("cannot read the descriptor set {}", path.display()))?;
         Self::decode(&bytes).with_context(|| format!("invalid descriptor set {}", path.display()))
@@ -40,13 +63,13 @@ impl Contract {
     /// # Errors
     ///
     /// Bytes that are not a descriptor set, or a set that holds no file.
-    pub(crate) fn decode(bytes: &[u8]) -> anyhow::Result<Self> {
+    pub fn decode(bytes: &[u8]) -> anyhow::Result<Self> {
         let pool = DescriptorPool::decode(bytes)?;
         ensure!(pool.files().next().is_some(), "the descriptor set is empty");
         Ok(Self { pool })
     }
 
-    pub(crate) fn message(&self, full_name: &str) -> anyhow::Result<MessageDescriptor> {
+    pub fn message(&self, full_name: &str) -> anyhow::Result<MessageDescriptor> {
         // A set built from the contract protos alone leaves out a well-known
         // type no proto imports, such as the `Empty` of a zero-argument export.
         self.pool
@@ -116,6 +139,111 @@ pub(crate) fn bound_fields(
     Ok((message, bound))
 }
 
+/// One argument of a call, in the position its parameter has.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bound {
+    /// The parameter's name as the Rust signature spells it, which is the
+    /// proto field name the program keys its arguments by.
+    pub name: String,
+    /// The value the program passes.
+    pub value: serde_json::Value,
+    /// The parameter is `Option<_>`: a wrapper carries it as an option, not
+    /// as a required parameter.
+    pub optional: bool,
+}
+
+/// The arguments `args` of `client::method`, in the order the wrappers
+/// declare the parameters: the order of `Export::input`, the one
+/// [`bound_fields`] binds fields in.
+///
+/// # Errors
+///
+/// A client or method the model lacks, an export that takes its message
+/// whole, an argument that is no parameter, and a required parameter the
+/// arguments lack.
+pub fn ordered_args(
+    model: &Model,
+    client: &str,
+    method: &str,
+    args: &serde_json::Value,
+) -> anyhow::Result<Vec<Bound>> {
+    let export = model
+        .clients
+        .iter()
+        .filter(|c| c.ty == client)
+        .flat_map(|c| &c.exports)
+        .find(|e| e.method == method)
+        .ok_or_else(|| anyhow!("the model has no export `{client}::{method}`"))?;
+    let at = format!("`{client}::{method}`");
+    ensure!(
+        matches!(export.input, Input::Fields(_)),
+        "{at} takes its message whole, so it has no positional order"
+    );
+    let params: Vec<(String, bool)> = export
+        .input
+        .params()
+        .iter()
+        .map(|p| {
+            let ty: String = p.ty.split_whitespace().collect();
+            (p.name.clone(), ty.starts_with("Option<"))
+        })
+        .collect();
+    bind(&at, &params, args)
+}
+
+/// The arguments `args` of the static export `at`, whose parameters are the
+/// required `names` in order.
+///
+/// # Errors
+///
+/// An argument that is no parameter, and a parameter the arguments lack.
+pub fn ordered_names(
+    at: &str,
+    names: &[&str],
+    args: &serde_json::Value,
+) -> anyhow::Result<Vec<Bound>> {
+    let params: Vec<(String, bool)> = names.iter().map(|n| ((*n).to_owned(), false)).collect();
+    bind(at, &params, args)
+}
+
+fn bind(
+    at: &str,
+    params: &[(String, bool)],
+    args: &serde_json::Value,
+) -> anyhow::Result<Vec<Bound>> {
+    let empty = serde_json::Map::new();
+    let given = match args {
+        serde_json::Value::Object(map) => map,
+        serde_json::Value::Null => &empty,
+        other => anyhow::bail!("{at}: the arguments are not an object: {other}"),
+    };
+    for key in given.keys() {
+        ensure!(
+            params.iter().any(|(name, _)| name == key),
+            "{at}: `{key}` is no parameter; the parameters are {:?}",
+            params
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>()
+        );
+    }
+    let mut bound = Vec::new();
+    for (name, optional) in params {
+        match given.get(name) {
+            Some(value) => bound.push(Bound {
+                name: name.clone(),
+                value: value.clone(),
+                optional: *optional,
+            }),
+            None => ensure!(
+                *optional,
+                "{at}: the required parameter `{name}` has no argument"
+            ),
+        }
+    }
+    Ok(bound)
+}
+
 /// The fields of the options message of every client that has one, each with
 /// its client, in client order.
 ///
@@ -175,7 +303,7 @@ pub(crate) fn pascal(name: &str) -> String {
 }
 
 /// `name` with its first character lower-cased.
-pub(crate) fn lower_first(name: &str) -> String {
+pub fn lower_first(name: &str) -> String {
     let mut chars = name.chars();
     chars
         .next()
@@ -184,7 +312,7 @@ pub(crate) fn lower_first(name: &str) -> String {
 }
 
 /// `Svc` of the service `svc`, as a type-name prefix.
-pub(crate) fn service_pascal(service: &str) -> String {
+pub fn service_pascal(service: &str) -> String {
     service
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|part| !part.is_empty())
@@ -198,6 +326,38 @@ pub(crate) fn service_pascal(service: &str) -> String {
 ///
 /// A manifest that cannot be read or names no crate.
 pub(crate) fn crate_name(krate: &Path) -> anyhow::Result<String> {
+    package_string(krate, "name", "names no crate")
+}
+
+/// The SPDX `license` of the `[package]` table of the manifest in `krate`,
+/// which every generated file of the package states in its header. A
+/// `license.workspace = true` crate spells the license in its own manifest
+/// for the generator.
+///
+/// # Errors
+///
+/// A manifest that cannot be read or declares no literal license.
+pub fn crate_license(krate: &Path) -> anyhow::Result<String> {
+    package_string(krate, "license", "declares no literal license")
+}
+
+/// The `//` header of a generated source file of a package licensed `license`.
+pub(crate) fn header(license: &str) -> String {
+    format!(
+        "// SPDX-License-Identifier: {license}\n// Generated by api-bones-sdk-gen; do not edit.\n"
+    )
+}
+
+/// The `#` header of a generated YAML file of a package licensed `license`.
+pub(crate) fn yaml_header(license: &str) -> String {
+    format!(
+        "# SPDX-License-Identifier: {license}\n# Generated by api-bones-sdk-gen; do not edit.\n"
+    )
+}
+
+/// The string `key` of the `[package]` table of the manifest in `krate`;
+/// `missing` finishes the refusal when the table has none.
+fn package_string(krate: &Path, key: &str, missing: &str) -> anyhow::Result<String> {
     let path = krate.join("Cargo.toml");
     let text = std::fs::read_to_string(&path)
         .with_context(|| format!("cannot read {}", path.display()))?;
@@ -206,10 +366,10 @@ pub(crate) fn crate_name(krate: &Path) -> anyhow::Result<String> {
         .skip(1)
         .take_while(|line| !line.trim_start().starts_with('['))
         .find_map(|line| {
-            let value = line.strip_prefix("name")?.trim_start().strip_prefix('=')?;
+            let value = line.strip_prefix(key)?.trim_start().strip_prefix('=')?;
             Some(value.trim().trim_matches('"').to_owned())
         })
-        .ok_or_else(|| anyhow!("{} names no crate", path.display()))
+        .ok_or_else(|| anyhow!("{} {missing}", path.display()))
 }
 
 /// The model of the crate, the contract of the descriptor set and the
@@ -554,6 +714,119 @@ mod tests {
         );
     }
 
+    fn numbers() -> Model {
+        Model::from_source(
+            r#"
+            #[client(surface = "s", proto = generated::contract::sdk::v1)]
+            impl NumbersClient {
+                #[export]
+                pub fn list_numbers(
+                    &self, limit: u32, since: Option<SystemTime>,
+                ) -> ListCall<generated::contract::sdk::v1::Number> { body() }
+                #[export(sync, args = generated::contract::v1::Eight)]
+                pub fn echo(request: generated::contract::v1::Eight) -> String { body() }
+            }
+            "#,
+        )
+        .expect("model")
+    }
+
+    fn names(bound: &[Bound]) -> Vec<&str> {
+        bound.iter().map(|b| b.name.as_str()).collect()
+    }
+
+    #[test]
+    fn arguments_come_in_parameter_order_whatever_order_the_program_keys_them() {
+        let args = serde_json::json!({"since": "t", "limit": 3});
+        let bound = ordered_args(&numbers(), "NumbersClient", "list_numbers", &args).expect("ok");
+        assert_eq!(names(&bound), ["limit", "since"]);
+        assert_eq!(bound[0].value, serde_json::json!(3));
+        assert!(!bound[0].optional && bound[1].optional);
+    }
+
+    #[test]
+    fn an_optional_parameter_may_be_left_out_and_a_required_one_may_not() {
+        let model = numbers();
+        let bound = ordered_args(
+            &model,
+            "NumbersClient",
+            "list_numbers",
+            &serde_json::json!({"limit": 1}),
+        )
+        .expect("ok");
+        assert_eq!(names(&bound), ["limit"]);
+        let refused = ordered_args(
+            &model,
+            "NumbersClient",
+            "list_numbers",
+            &serde_json::json!({}),
+        )
+        .expect_err("refused");
+        assert_eq!(
+            refused.to_string(),
+            "`NumbersClient::list_numbers`: the required parameter `limit` has no argument"
+        );
+    }
+
+    #[test]
+    fn an_argument_that_is_no_parameter_is_refused() {
+        let refused = ordered_args(
+            &numbers(),
+            "NumbersClient",
+            "list_numbers",
+            &serde_json::json!({"limit": 1, "page": 2}),
+        )
+        .expect_err("refused");
+        assert!(
+            refused.to_string().contains("`page` is no parameter"),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn arguments_that_are_not_an_object_are_refused_and_null_is_none() {
+        let model = numbers();
+        let refused = ordered_args(
+            &model,
+            "NumbersClient",
+            "list_numbers",
+            &serde_json::json!([1]),
+        )
+        .expect_err("refused");
+        assert!(refused.to_string().contains("not an object"), "{refused}");
+        let bound = ordered_names("`f`", &[], &serde_json::Value::Null).expect("none");
+        assert!(bound.is_empty());
+    }
+
+    #[test]
+    fn an_export_the_model_lacks_or_that_takes_its_message_whole_is_refused() {
+        let model = numbers();
+        let args = serde_json::json!({});
+        let missing = ordered_args(&model, "NumbersClient", "absent", &args).expect_err("refused");
+        assert!(
+            missing
+                .to_string()
+                .contains("no export `NumbersClient::absent`"),
+            "{missing}"
+        );
+        let whole = ordered_args(&model, "NumbersClient", "echo", &args).expect_err("refused");
+        assert!(
+            whole.to_string().contains("takes its message whole"),
+            "{whole}"
+        );
+    }
+
+    #[test]
+    fn a_static_export_binds_its_names_in_order_and_refuses_the_rest() {
+        let args = serde_json::json!({"high": 5, "value": 9, "low": 1});
+        let bound = ordered_names("`clamp`", &["value", "low", "high"], &args).expect("ok");
+        assert_eq!(names(&bound), ["value", "low", "high"]);
+        let extra = serde_json::json!({"value": 1, "low": 0, "high": 2, "x": 1});
+        assert!(ordered_names("`clamp`", &["value", "low", "high"], &extra).is_err());
+        let short = serde_json::json!({"value": 1});
+        assert!(ordered_names("`clamp`", &["value", "low", "high"], &short).is_err());
+    }
+
     #[test]
     fn a_service_and_a_type_become_names() {
         assert_eq!(service_pascal("api-bones test"), "ApiBonesTest");
@@ -592,6 +865,45 @@ mod tests {
     }
 
     #[test]
+    fn the_license_is_the_literal_of_the_package_table() {
+        let dir = scratch("crate-license");
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"c\"\nlicense = \"LicenseRef-Brefwiz-Proprietary\"\n\n[dependencies]\nlicense = \"nor-this\"\n",
+        )
+        .expect("manifest");
+        assert_eq!(
+            crate_license(&dir).expect("a license"),
+            "LicenseRef-Brefwiz-Proprietary"
+        );
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"c\"\nlicense.workspace = true\n",
+        )
+        .expect("manifest");
+        let inherited = crate_license(&dir).expect_err("no literal");
+        assert!(
+            inherited
+                .to_string()
+                .contains("declares no literal license"),
+            "{inherited}"
+        );
+        std::fs::remove_dir_all(&dir).expect("cleaned");
+    }
+
+    #[test]
+    fn the_headers_state_the_license_of_the_package() {
+        assert_eq!(
+            header("Apache-2.0"),
+            "// SPDX-License-Identifier: Apache-2.0\n// Generated by api-bones-sdk-gen; do not edit.\n"
+        );
+        assert_eq!(
+            yaml_header("Apache-2.0"),
+            "# SPDX-License-Identifier: Apache-2.0\n# Generated by api-bones-sdk-gen; do not edit.\n"
+        );
+    }
+
+    #[test]
     fn the_bindings_are_read_in_path_order_with_relative_paths() {
         let dir = scratch("bindings");
         std::fs::create_dir_all(dir.join("b/c")).expect("nested");
@@ -624,13 +936,17 @@ mod tests {
     }
 }
 
-/// What the tests build contracts from: protos compiled in memory or the
-/// contract protos of the test service.
+#[cfg(test)]
+#[path = "wrapper_common_fixtures.rs"]
+mod fixtures;
+
+/// What the tests build contracts from, and the runtime packages they place
+/// beside a SPEC.
 #[cfg(test)]
 pub(crate) mod testkit {
-    use super::Contract;
-    use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::path::Path;
+
+    pub(crate) use super::fixtures::*;
 
     pub(crate) const TEST_REGISTRY: &str = "https://registry.example.test/npm/";
 
@@ -643,81 +959,4 @@ pub(crate) mod testkit {
 
     pub(crate) const RUNTIME_JSON: &str = "{\"name\":\"@brefwiz/api-bones-sdk-runtime\"}";
     pub(crate) const REGISTRY_RUNTIME_JSON: &str = "{\"name\":\"@brefwiz/api-bones-sdk-runtime\",\"publishConfig\":{\"registry\":\"https://registry.example.test/npm/\"}}";
-
-    pub(crate) fn scratch(tag: &str) -> PathBuf {
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "wrapper-ts-kit-{}-{tag}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("a directory");
-        dir
-    }
-
-    /// The contract of one proto file, `t/v1/t.proto`, with the well-known
-    /// imports protox ships.
-    pub(crate) fn compile(proto: &str) -> Contract {
-        let dir = scratch("compile");
-        std::fs::create_dir_all(dir.join("t/v1")).expect("a directory");
-        std::fs::write(dir.join("t/v1/t.proto"), proto).expect("a proto");
-        let mut compiler = protox::Compiler::new([&dir]).expect("include paths");
-        compiler.include_imports(true);
-        compiler.open_file("t/v1/t.proto").expect("a valid proto");
-        let contract = Contract::decode(&compiler.encode_file_descriptor_set()).expect("a set");
-        std::fs::remove_dir_all(&dir).expect("cleaned");
-        contract
-    }
-
-    fn protos_under(root: &Path, dir: &Path, out: &mut Vec<String>) {
-        let mut entries: Vec<_> = std::fs::read_dir(dir)
-            .expect("a proto directory")
-            .map(|entry| entry.expect("an entry").path())
-            .collect();
-        entries.sort();
-        for path in entries {
-            if path.is_dir() {
-                protos_under(root, &path, out);
-            } else if path.extension().is_some_and(|ext| ext == "proto") {
-                let relative = path.strip_prefix(root).expect("under the root");
-                out.push(relative.to_string_lossy().replace('\\', "/"));
-            }
-        }
-    }
-
-    /// The encoded descriptor set of every contract proto of the test
-    /// service, with the shipped `bones` protos they import.
-    fn encoded(tag: &str) -> Vec<u8> {
-        let dir = scratch(tag);
-        for (relative, bytes) in api_bones_protos::files() {
-            let path = dir.join(relative);
-            std::fs::create_dir_all(path.parent().expect("a directory")).expect("created");
-            std::fs::write(path, bytes).expect("a proto");
-        }
-        let contract = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/l2/proto");
-        let mut files = Vec::new();
-        protos_under(&contract, &contract, &mut files);
-        let mut compiler = protox::Compiler::new([&contract, &dir]).expect("include paths");
-        compiler.include_imports(true);
-        compiler
-            .open_files(&files)
-            .expect("the contract protos compile");
-        let bytes = compiler.encode_file_descriptor_set();
-        std::fs::remove_dir_all(&dir).expect("cleaned");
-        bytes
-    }
-
-    /// The contract of the test service.
-    pub(crate) fn contract() -> Contract {
-        Contract::decode(&encoded("contract")).expect("a set")
-    }
-
-    /// The descriptor set of the test service, written to a file of its own.
-    pub(crate) fn descriptor_file(tag: &str) -> PathBuf {
-        let path =
-            std::env::temp_dir().join(format!("wrapper-ts-{}-{tag}.fds", std::process::id()));
-        std::fs::write(&path, encoded(&format!("file-{tag}"))).expect("a descriptor set");
-        path
-    }
 }

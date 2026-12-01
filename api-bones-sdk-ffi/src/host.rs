@@ -58,6 +58,20 @@ fn guarded<T>(call: impl FnOnce() -> T) -> Option<T> {
 /// the same caller filled.
 static REVISIONS: LazyLock<RevisionCache> = LazyLock::new(RevisionCache::default);
 
+/// The cache every env of [`call_env`] shares, for a test lane that reads the
+/// cache the calls fill.
+#[cfg(feature = "testkit")]
+#[must_use]
+pub fn revisions() -> &'static RevisionCache {
+    &REVISIONS
+}
+
+/// Releases every chain of the shared cache, so a scenario starts from none.
+#[cfg(feature = "testkit")]
+pub fn clear() {
+    REVISIONS.clear();
+}
+
 /// The credential of a host, asked on every read.
 struct HostCredential(Arc<dyn FfiHost>);
 
@@ -317,5 +331,14 @@ pub(crate) mod tests {
             error: None,
             attributes: Attributes::new(),
         });
+    }
+
+    #[cfg(feature = "testkit")]
+    #[test]
+    fn the_testkit_reads_the_cache_every_env_shares_and_clears_it() {
+        assert!(std::ptr::eq(revisions(), LazyLock::force(&REVISIONS)));
+        assert!(std::ptr::eq(revisions(), revisions()));
+        clear();
+        assert!(revisions().is_empty());
     }
 }

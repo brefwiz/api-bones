@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
+#
+# The one server every `sdk-call` lane talks to. It serves the numbers,
+# widgets and events Connect services of the test contract and a small control
+# plane (`POST /scenario`, `POST /op`, `POST /scenario/end`) over HTTP, so a
+# native suite in any language scripts and observes the server with no code of
+# its own. Never published.
+[package]
+name = "api-bones-sdk-call-fixture"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "LicenseRef-Brefwiz-Proprietary"
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "sdk-call-fixture"
+path = "src/main.rs"
+
+[dependencies]
+api-bones = { path = "../../..", features = ["connect"] }
+# The generated contract types the fixture serves.
+api-bones-contract-rust = { path = "../../rust" }
+bytes = "1"
+connectrpc = { version = "0.9.1", features = ["server"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+http = "1.4.2"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "http1", "http2"] }
+hyper-util = { version = "0.1", features = ["server", "server-auto", "tokio", "http1", "http2"] }
+serde.workspace = true
+serde_json = "1"
+tower-service = "0.3"
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "net", "time", "sync"] }
+
+[dev-dependencies]
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+hyper = { version = "1", features = ["client", "http1"] }

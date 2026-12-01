@@ -1,0 +1,57 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "94e27aa3acd3a27e533ade39b0b390f82ed3aaa6b60ce66347c9b6a5a2f01f47",
+  "fixture_sha256": "c913017e41c11eaf99a04cc1db3926f1e6b96da25bc991747ad738a116d4d5fa",
+  "feature": "sdk_call",
+  "line": 901,
+  "title": "A static function of the SDK answers without a client or a server",
+  "steps": [
+    {
+      "text": "the caller clamps 5 between 1 and 10 through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "sync",
+          "id": "o1",
+          "function": "clamp",
+          "args": {
+            "high": 10,
+            "low": 1,
+            "value": 5
+          }
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "static",
+          "value": 5
+        }
+      }
+    },
+    {
+      "text": "the static answer is 5",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.static",
+          "of": "o1",
+          "eq": 5
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the wrapper lists \"clamp\" as a \"sync\" method of the surface \"sdk-call\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.surface",
+          "member": "clamp",
+          "kind": "sync"
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

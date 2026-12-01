@@ -1,0 +1,185 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "94e27aa3acd3a27e533ade39b0b390f82ed3aaa6b60ce66347c9b6a5a2f01f47",
+  "fixture_sha256": "c913017e41c11eaf99a04cc1db3926f1e6b96da25bc991747ad738a116d4d5fa",
+  "feature": "sdk_call",
+  "line": 60,
+  "title": "The parts listed are those of the widget the request names",
+  "steps": [
+    {
+      "text": "the widgets server has the widget \"w1\" named \"Anvil\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "id": "w1",
+            "name": "Anvil",
+            "op": "widget"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the widgets server has the widget \"w2\" named \"Hammer\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "id": "w2",
+            "name": "Hammer",
+            "op": "widget"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the widget \"w1\" has the parts \"bolt,nut\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "op": "parts",
+            "pages": [
+              [
+                "bolt",
+                "nut"
+              ]
+            ],
+            "widget": "w1"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the widget \"w2\" has the parts \"handle\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "op": "parts",
+            "pages": [
+              [
+                "handle"
+              ]
+            ],
+            "widget": "w2"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller lists the parts of the widget \"w2\" through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "list.open",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "widgets",
+          "method": "list_widget_parts",
+          "args": {
+            "widget_id": "w2"
+          }
+        },
+        {
+          "op": "list.span",
+          "id": "o3",
+          "of": "o2"
+        },
+        {
+          "op": "walk",
+          "id": "o4",
+          "of": "o2",
+          "by": "pages",
+          "scoped": "none"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "opened"
+        },
+        "o3": {
+          "kind": "span",
+          "traceparent": "@tp1"
+        },
+        "o4": {
+          "items": [
+            "handle"
+          ],
+          "kind": "walk",
+          "over": true,
+          "pages": [
+            {
+              "from_cache": false,
+              "has_next": false,
+              "items": [
+                "handle"
+              ],
+              "revision": true
+            }
+          ],
+          "refusal": null
+        }
+      }
+    },
+    {
+      "text": "the caller received the part pages \"handle\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.pages",
+          "of": "o2",
+          "eq": [
+            [
+              "handle"
+            ]
+          ]
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the server saw 1 request(s)",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": 1,
+            "op": "count"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

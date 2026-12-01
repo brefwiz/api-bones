@@ -19,7 +19,12 @@ const ANNOTATIONS: &str = "bones/v1/annotations.proto";
 
 fn main() {
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR is set by cargo"));
-    let contract = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("proto");
+    // Read at run time: a cached build script binary keeps the path of the
+    // checkout that compiled it, and `env!` would bake that path in.
+    let manifest = PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by cargo"),
+    );
+    let contract = manifest.join("proto");
     let bones = out_dir.join("bones-protos");
     write_bones_protos(&bones);
 

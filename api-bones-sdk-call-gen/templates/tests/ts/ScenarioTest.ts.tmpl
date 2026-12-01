@@ -1,0 +1,12 @@
+@HEADER@import { test } from "node:test";
+
+import * as sdk from "@PACKAGE@";
+
+import { SdkCallKit } from "./HostKit.ts";
+import { Judge, Outcomes, Projector, taken } from "./Projector.ts";
+
+// The scenarios of the feature `@FEATURE@`: one flat test each, run by the host kit.
+// The suite runs as one process (`node --test --test-isolation=none`).
+SdkCallKit.pin("@PROGRAM_SHA256@", "@GOLDEN_SHA256@");
+
+@TESTS@

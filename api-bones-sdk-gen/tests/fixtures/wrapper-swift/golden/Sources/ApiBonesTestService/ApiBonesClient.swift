@@ -20,7 +20,7 @@ public struct ApiBonesSdk: Sendable {
     public let eventsClient: EventsClient
 
     /// Opens every client of the service against `baseUrl`; `host` answers the credential, anonymous and span requests of their calls.
-    public init(baseUrl: String, host: FfiHost, options: ApiBonesSdkOptions = ApiBonesSdkOptions()) throws {
+    public init(baseUrl: String?, host: FfiHost, options: ApiBonesSdkOptions = ApiBonesSdkOptions()) throws {
         numbersClient = try NumbersClient(baseUrl: baseUrl, host: host, options: options)
         widgetsClient = try WidgetsClient(baseUrl: baseUrl, host: host)
         eventsClient = try EventsClient(baseUrl: baseUrl, host: host)
@@ -30,7 +30,7 @@ public struct ApiBonesSdk: Sendable {
 public final class NumbersClient: Sendable {
     private let ffi: NumbersClientFfi
 
-    init(baseUrl: String, host: FfiHost, options: ApiBonesSdkOptions) throws {
+    init(baseUrl: String?, host: FfiHost, options: ApiBonesSdkOptions) throws {
         var message = Contract_Sdk_V1_NumbersOptions()
         if let defaultPageSize = options.defaultPageSize { message.defaultPageSize = defaultPageSize }
         do {
@@ -101,7 +101,7 @@ public final class NumbersClient: Sendable {
 public final class WidgetsClient: Sendable {
     private let ffi: WidgetsClientFfi
 
-    init(baseUrl: String, host: FfiHost) throws {
+    init(baseUrl: String?, host: FfiHost) throws {
         do {
             ffi = try WidgetsClientFfi(baseUrl: baseUrl, host: host, options: Data())
         } catch {
@@ -152,7 +152,7 @@ public final class WidgetsClient: Sendable {
 public final class EventsClient: Sendable {
     private let ffi: EventsClientFfi
 
-    init(baseUrl: String, host: FfiHost) throws {
+    init(baseUrl: String?, host: FfiHost) throws {
         do {
             ffi = try EventsClientFfi(baseUrl: baseUrl, host: host, options: Data())
         } catch {

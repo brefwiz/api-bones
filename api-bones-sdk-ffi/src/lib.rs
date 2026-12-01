@@ -35,6 +35,15 @@ pub use format::{api_bones_sdk_build_info, format_error};
 pub use handle::FfiHandle;
 pub use host::{FfiHost, call_env};
 pub use list::FfiListCall;
-pub use transport::{check_base_url, transport};
+pub use transport::{check_base_url, require_base_url, transport};
+
+/// The process-wide revision cache, for the test lane of the api-bones SDK.
+/// Not a stable surface: it exists only with the feature `testkit`, which a
+/// release build never enables.
+#[cfg(feature = "testkit")]
+#[doc(hidden)]
+pub mod __testkit {
+    pub use crate::host::{clear, revisions};
+}
 
 uniffi::setup_scaffolding!("api_bones_sdk_ffi");

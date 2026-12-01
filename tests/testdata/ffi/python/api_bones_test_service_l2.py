@@ -497,11 +497,11 @@ def _uniffi_check_api_checksums(lib):
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_list_widget_parts() != 12570:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    if lib.uniffi_api_bones_test_service_l2_checksum_constructor_eventsclientffi_new() != 28901:
+    if lib.uniffi_api_bones_test_service_l2_checksum_constructor_eventsclientffi_new() != 33923:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    if lib.uniffi_api_bones_test_service_l2_checksum_constructor_numbersclientffi_new() != 27106:
+    if lib.uniffi_api_bones_test_service_l2_checksum_constructor_numbersclientffi_new() != 33740:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    if lib.uniffi_api_bones_test_service_l2_checksum_constructor_widgetsclientffi_new() != 6947:
+    if lib.uniffi_api_bones_test_service_l2_checksum_constructor_widgetsclientffi_new() != 13495:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
 
 # A ctypes library to expose the extern-C FFI definitions.
@@ -979,15 +979,15 @@ class EventsClientFfiProtocol(typing.Protocol):
 class EventsClientFfi(EventsClientFfiProtocol):
     
     _handle: ctypes.c_uint64
-    def __init__(self, base_url: str,host: api_bones_sdk_ffi.FfiHost,options: bytes):
+    def __init__(self, base_url: typing.Optional[str],host: api_bones_sdk_ffi.FfiHost,options: bytes):
         
-        _UniffiFfiConverterString.check_lower(base_url)
+        _UniffiFfiConverterOptionalString.check_lower(base_url)
 
         api_bones_sdk_ffi._UniffiFfiConverterTypeFfiHost.check_lower(host)
 
         _UniffiFfiConverterBytes.check_lower(options)
         _uniffi_lowered_args = (
-            _UniffiFfiConverterString.lower(base_url),
+            _UniffiFfiConverterOptionalString.lower(base_url),
             api_bones_sdk_ffi._UniffiFfiConverterTypeFfiHost.lower(host),
             _UniffiFfiConverterBytes.lower(options),
         )
@@ -1055,15 +1055,15 @@ class NumbersClientFfiProtocol(typing.Protocol):
 class NumbersClientFfi(NumbersClientFfiProtocol):
     
     _handle: ctypes.c_uint64
-    def __init__(self, base_url: str,host: api_bones_sdk_ffi.FfiHost,options: bytes):
+    def __init__(self, base_url: typing.Optional[str],host: api_bones_sdk_ffi.FfiHost,options: bytes):
         
-        _UniffiFfiConverterString.check_lower(base_url)
+        _UniffiFfiConverterOptionalString.check_lower(base_url)
 
         api_bones_sdk_ffi._UniffiFfiConverterTypeFfiHost.check_lower(host)
 
         _UniffiFfiConverterBytes.check_lower(options)
         _uniffi_lowered_args = (
-            _UniffiFfiConverterString.lower(base_url),
+            _UniffiFfiConverterOptionalString.lower(base_url),
             api_bones_sdk_ffi._UniffiFfiConverterTypeFfiHost.lower(host),
             _UniffiFfiConverterBytes.lower(options),
         )
@@ -1131,15 +1131,15 @@ class WidgetsClientFfiProtocol(typing.Protocol):
 class WidgetsClientFfi(WidgetsClientFfiProtocol):
     
     _handle: ctypes.c_uint64
-    def __init__(self, base_url: str,host: api_bones_sdk_ffi.FfiHost,options: bytes):
+    def __init__(self, base_url: typing.Optional[str],host: api_bones_sdk_ffi.FfiHost,options: bytes):
         
-        _UniffiFfiConverterString.check_lower(base_url)
+        _UniffiFfiConverterOptionalString.check_lower(base_url)
 
         api_bones_sdk_ffi._UniffiFfiConverterTypeFfiHost.check_lower(host)
 
         _UniffiFfiConverterBytes.check_lower(options)
         _uniffi_lowered_args = (
-            _UniffiFfiConverterString.lower(base_url),
+            _UniffiFfiConverterOptionalString.lower(base_url),
             api_bones_sdk_ffi._UniffiFfiConverterTypeFfiHost.lower(host),
             _UniffiFfiConverterBytes.lower(options),
         )
@@ -1258,6 +1258,31 @@ class _UniffiFfiConverterString:
         with _UniffiRustBuffer.alloc_with_builder() as builder:
             builder.write(value.encode("utf-8"))
             return builder.finalize()
+
+class _UniffiFfiConverterOptionalString(_UniffiConverterRustBuffer):
+    @classmethod
+    def check_lower(cls, value):
+        if value is not None:
+            _UniffiFfiConverterString.check_lower(value)
+
+    @classmethod
+    def write(cls, value, buf):
+        if value is None:
+            buf.write_u8(0)
+            return
+
+        buf.write_u8(1)
+        _UniffiFfiConverterString.write(value, buf)
+
+    @classmethod
+    def read(cls, buf):
+        flag = buf.read_u8()
+        if flag == 0:
+            return None
+        elif flag == 1:
+            return _UniffiFfiConverterString.read(buf)
+        else:
+            raise InternalError("Unexpected flag byte for optional type")
 
 
 async def api_bones_eventsclient_watch(client: EventsClientFfi,args: bytes,ctx: api_bones_sdk_ffi.FfiCallCtx) -> api_bones_sdk_ffi.FfiHandle:

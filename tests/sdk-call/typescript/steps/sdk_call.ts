@@ -750,13 +750,42 @@ Given("the caller's walk of the opened list by pages has been refused", async fu
   }, "the walk was not refused");
 });
 
+/**
+ * The walk span of the opened list, if one started. The first page ends the
+ * walk inside the call, so the live span the list exposes is gone by the time
+ * it returns: it is found among the spans the tracer started, where the core
+ * opened it.
+ */
+function walkSpanOfTracer(): Span | undefined {
+  return spans.started.find((span) => span.kind === SpanKind.INTERNAL) as unknown as Span | undefined;
+}
+
+Given("the caller has read the first page of the opened list", async function (this: SdkCallWorld) {
+  assert.ok(this.list && this.walk, "a Given opened the list");
+  this.first = await this.list.firstPage();
+  assert.equal((await this.walk.next()).done, true, "the list gave a page after its first page");
+  this.walkSpan ??= walkSpanOfTracer();
+});
+
 When("the caller reads the first page of the opened list", async function (this: SdkCallWorld) {
-  assert.ok(this.list, "a Given opened the list");
+  assert.ok(this.list && this.walk, "a Given opened the list");
   try {
     this.first = await this.list.firstPage();
   } catch (error) {
     this.refusal = error;
   }
+  this.walkSpan ??= walkSpanOfTracer();
+});
+
+/** The list's own choice to fetch ahead, made after it was opened. */
+Given("the caller has asked the opened list to fetch {int} page\\(s\\) ahead", function (this: SdkCallWorld, pages: number) {
+  assert.ok(this.list, "a Given opened the list");
+  this.list = this.list.withPrefetch(pages as 0 | 1);
+});
+
+When("the caller asks the opened list to fetch {int} page\\(s\\) ahead", function (this: SdkCallWorld, pages: number) {
+  assert.ok(this.list, "a Given opened the list");
+  this.list = this.list.withPrefetch(pages as 0 | 1);
 });
 
 /** The list's own choice to fetch nothing ahead replaces what the call chose. */
@@ -833,6 +862,10 @@ When("the caller walks the opened list by pages outside that trace", async funct
 
 When("the caller waits {int} ms", async function (this: SdkCallWorld, millis: number) {
   await delay(millis);
+});
+
+When("the server has been quiet for {int} ms", async function (this: SdkCallWorld, millis: number) {
+  await this.provider.quiet(millis);
 });
 
 Given("the caller has read the first/next page of the list", async function (this: SdkCallWorld) {
@@ -985,7 +1018,9 @@ When("the caller reads the first page of the numbers list through the SDK", asyn
   const sdk = this.opened ?? (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize }));
   this.opened = sdk;
   try {
-    this.first = await sdk.numbersClient.list().firstPage();
+    const list = sdk.numbersClient.list();
+    this.first = await list.firstPage();
+    this.list = list;
   } catch (error) {
     this.refusal = error;
   }
@@ -998,7 +1033,9 @@ When(
     const sdk = this.opened ?? (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize }));
     this.opened = sdk;
     try {
-      this.first = await sdk.numbersClient.list().withPrefetch(1).firstPage();
+      const list = sdk.numbersClient.list();
+      this.first = await list.withPrefetch(1).firstPage();
+      this.list = list;
     } catch (error) {
       this.refusal = error;
     }
@@ -1154,7 +1191,13 @@ Then("the first page holds the numbers {string}", function (this: SdkCallWorld, 
 });
 
 Then("the list ends after its first page", async function (this: SdkCallWorld) {
-  assert.ok(this.first, "the first page was read");
+  assert.equal(this.refusal, undefined, `the first page was refused: ${describe(this.refusal)}`);
+  // Settled, so a failed follow-up read is not taken for a refusal of the first page.
+  const walk = this.walk ?? this.list?.pages()[Symbol.asyncIterator]();
+  assert.ok(walk, "the caller opened the list");
+  const afterFirst = await settle(walk.next());
+  assert.ok(afterFirst.ok, `no read followed the first page, or it failed: ${describe(afterFirst.ok === false ? afterFirst.error : undefined)}`);
+  assert.equal(afterFirst.value.done, true, "the list gave a page after its first page");
   assert.equal((await this.provider.seen()).length, 1, "the list asked for more than its first page");
 });
 

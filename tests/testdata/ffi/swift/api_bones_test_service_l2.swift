@@ -525,11 +525,11 @@ open class EventsClientFfi: EventsClientFfiProtocol, @unchecked Sendable {
     public func uniffiCloneHandle() -> UInt64 {
         return try! rustCall { uniffi_api_bones_test_service_l2_fn_clone_eventsclientffi(self.handle, $0) }
     }
-public convenience init(baseUrl: String, host: FfiHost, options: Data)throws  {
+public convenience init(baseUrl: String?, host: FfiHost, options: Data)throws  {
     let handle =
         try rustCallWithError(FfiConverterTypeFfiError_lift) {
     uniffi_api_bones_test_service_l2_fn_constructor_eventsclientffi_new(
-        FfiConverterString.lower(baseUrl),
+        FfiConverterOptionString.lower(baseUrl),
         FfiConverterTypeFfiHost_lower(host),
         FfiConverterData.lower(options),$0
     )
@@ -641,11 +641,11 @@ open class NumbersClientFfi: NumbersClientFfiProtocol, @unchecked Sendable {
     public func uniffiCloneHandle() -> UInt64 {
         return try! rustCall { uniffi_api_bones_test_service_l2_fn_clone_numbersclientffi(self.handle, $0) }
     }
-public convenience init(baseUrl: String, host: FfiHost, options: Data)throws  {
+public convenience init(baseUrl: String?, host: FfiHost, options: Data)throws  {
     let handle =
         try rustCallWithError(FfiConverterTypeFfiError_lift) {
     uniffi_api_bones_test_service_l2_fn_constructor_numbersclientffi_new(
-        FfiConverterString.lower(baseUrl),
+        FfiConverterOptionString.lower(baseUrl),
         FfiConverterTypeFfiHost_lower(host),
         FfiConverterData.lower(options),$0
     )
@@ -757,11 +757,11 @@ open class WidgetsClientFfi: WidgetsClientFfiProtocol, @unchecked Sendable {
     public func uniffiCloneHandle() -> UInt64 {
         return try! rustCall { uniffi_api_bones_test_service_l2_fn_clone_widgetsclientffi(self.handle, $0) }
     }
-public convenience init(baseUrl: String, host: FfiHost, options: Data)throws  {
+public convenience init(baseUrl: String?, host: FfiHost, options: Data)throws  {
     let handle =
         try rustCallWithError(FfiConverterTypeFfiError_lift) {
     uniffi_api_bones_test_service_l2_fn_constructor_widgetsclientffi_new(
-        FfiConverterString.lower(baseUrl),
+        FfiConverterOptionString.lower(baseUrl),
         FfiConverterTypeFfiHost_lower(host),
         FfiConverterData.lower(options),$0
     )
@@ -827,6 +827,30 @@ public func FfiConverterTypeWidgetsClientFfi_lower(_ value: WidgetsClientFfi) ->
 }
 
 
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
+    typealias SwiftType = String?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterString.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterString.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
 private let UNIFFI_RUST_FUTURE_POLL_READY: Int8 = 0
 private let UNIFFI_RUST_FUTURE_POLL_WAKE: Int8 = 1
 
@@ -990,13 +1014,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_list_widget_parts() != 12570) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_api_bones_test_service_l2_checksum_constructor_eventsclientffi_new() != 28901) {
+    if (uniffi_api_bones_test_service_l2_checksum_constructor_eventsclientffi_new() != 33923) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_api_bones_test_service_l2_checksum_constructor_numbersclientffi_new() != 27106) {
+    if (uniffi_api_bones_test_service_l2_checksum_constructor_numbersclientffi_new() != 33740) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_api_bones_test_service_l2_checksum_constructor_widgetsclientffi_new() != 6947) {
+    if (uniffi_api_bones_test_service_l2_checksum_constructor_widgetsclientffi_new() != 13495) {
         return InitializationResult.apiChecksumMismatch
     }
 

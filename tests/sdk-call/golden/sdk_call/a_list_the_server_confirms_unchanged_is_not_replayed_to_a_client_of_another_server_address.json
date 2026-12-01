@@ -1,0 +1,305 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "94e27aa3acd3a27e533ade39b0b390f82ed3aaa6b60ce66347c9b6a5a2f01f47",
+  "fixture_sha256": "c913017e41c11eaf99a04cc1db3926f1e6b96da25bc991747ad738a116d4d5fa",
+  "feature": "sdk_call",
+  "line": 627,
+  "title": "A list the server confirms unchanged is not replayed to a client of another server address",
+  "steps": [
+    {
+      "text": "the numbers server has the pages \"1,2|3,4|5\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "op": "pages",
+            "pages": [
+              [
+                1,
+                2
+              ],
+              [
+                3,
+                4
+              ],
+              [
+                5
+              ]
+            ]
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the revision cache holds the numbers list",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "list.open",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "numbers",
+          "method": "list",
+          "args": {}
+        },
+        {
+          "op": "list.span",
+          "id": "o3",
+          "of": "o2"
+        },
+        {
+          "op": "walk",
+          "id": "o4",
+          "of": "o2",
+          "by": "pages",
+          "scoped": "none"
+        },
+        {
+          "op": "expect.no_error",
+          "of": "o4"
+        },
+        {
+          "op": "fixture",
+          "json": {
+            "op": "forget"
+          }
+        },
+        {
+          "op": "host.forget"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "opened"
+        },
+        "o3": {
+          "kind": "span",
+          "traceparent": "@tp1"
+        },
+        "o4": {
+          "items": [
+            1,
+            2,
+            3,
+            4,
+            5
+          ],
+          "kind": "walk",
+          "over": true,
+          "pages": [
+            {
+              "from_cache": false,
+              "has_next": true,
+              "items": [
+                1,
+                2
+              ],
+              "revision": true
+            },
+            {
+              "from_cache": false,
+              "has_next": true,
+              "items": [
+                3,
+                4
+              ],
+              "revision": true
+            },
+            {
+              "from_cache": false,
+              "has_next": false,
+              "items": [
+                5
+              ],
+              "revision": true
+            }
+          ],
+          "refusal": null
+        }
+      }
+    },
+    {
+      "text": "the caller has opened a list of the numbers at another address of the server through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o5",
+          "base": "alt"
+        },
+        {
+          "op": "list.open",
+          "id": "o6",
+          "sdk": "o5",
+          "client": "numbers",
+          "method": "list",
+          "args": {}
+        },
+        {
+          "op": "list.span",
+          "id": "o7",
+          "of": "o6"
+        }
+      ],
+      "outcome": {
+        "o5": {
+          "kind": "opened"
+        },
+        "o6": {
+          "kind": "opened"
+        },
+        "o7": {
+          "kind": "span",
+          "traceparent": "@tp2"
+        }
+      }
+    },
+    {
+      "text": "the caller has read the first page of the list",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "list.next",
+          "id": "o8",
+          "of": "o6"
+        }
+      ],
+      "outcome": {
+        "o8": {
+          "kind": "page",
+          "page": {
+            "from_cache": false,
+            "has_next": true,
+            "items": [
+              1,
+              2
+            ],
+            "revision": true
+          }
+        }
+      }
+    },
+    {
+      "text": "the caller has read the next page of the list",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "list.next",
+          "id": "o9",
+          "of": "o6"
+        }
+      ],
+      "outcome": {
+        "o9": {
+          "kind": "page",
+          "page": {
+            "from_cache": false,
+            "has_next": true,
+            "items": [
+              3,
+              4
+            ],
+            "revision": true
+          }
+        }
+      }
+    },
+    {
+      "text": "the caller reads the next page of the list",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "list.next",
+          "id": "o10",
+          "of": "o6"
+        }
+      ],
+      "outcome": {
+        "o10": {
+          "kind": "page",
+          "page": {
+            "from_cache": false,
+            "has_next": false,
+            "items": [
+              5
+            ],
+            "revision": true
+          }
+        }
+      }
+    },
+    {
+      "text": "the caller received the pages \"1,2|3,4|5\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.pages",
+          "of": "o6",
+          "eq": [
+            [
+              1,
+              2
+            ],
+            [
+              3,
+              4
+            ],
+            [
+              5
+            ]
+          ]
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "no page the caller received came from the revision cache",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.from_cache",
+          "of": "o6",
+          "is": "none"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the server saw 3 request(s)",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": 3,
+            "op": "count"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

@@ -2,6 +2,9 @@
 // Runs the list adapter api-bones-sdk-gen writes for TypeScript over a scripted walk. The module
 // under test is the generator's golden file, which wrapper_ts_golden.rs holds equal to what the
 // emitter writes. It imports only types, so it loads from outside this package.
+import { copyFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { BasicTracerProvider } from "@opentelemetry/sdk-trace-base";
@@ -21,7 +24,10 @@ interface GeneratedPages {
   }): ListCall<T>;
 }
 
-const golden = fileURLToPath(new URL("../../api-bones-sdk-gen/tests/fixtures/wrapper-ts/pages.ts", import.meta.url));
+const goldenFile = fileURLToPath(new URL("../../api-bones-sdk-gen/tests/fixtures/wrapper-ts/pages.ts.golden", import.meta.url));
+// The golden carries no `.ts` suffix, so it is loaded from a copy that does.
+const golden = join(mkdtempSync(join(tmpdir(), "generated-pages-")), "pages.ts");
+copyFileSync(goldenFile, golden);
 const { listCall } = (await import(/* @vite-ignore */ golden)) as GeneratedPages;
 
 /** The walk of one list, delivering the script in order and then its end. It counts `leave()`. */

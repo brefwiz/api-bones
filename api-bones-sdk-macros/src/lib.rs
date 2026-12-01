@@ -20,6 +20,10 @@
 //!   With the consumer's feature `uniffi` on a native target, each export also
 //!   becomes a free function of the uniffi binding and the client an object
 //!   named `<Type>Ffi`; the consumer calls `uniffi::setup_scaffolding!` once.
+//!   With the consumer's feature `testkit` as well, an impl also gets a twin
+//!   `<Type>Proxy` that runs each call on the real client or across the
+//!   installed test lane. An export has at most seven parameters, receiver
+//!   included; one that needs more takes its args message as one parameter.
 //! - [`export`]: marks a method, function or const of a `#[client]` impl or
 //!   module, and is refused anywhere else.
 //!
@@ -29,6 +33,7 @@
 mod client;
 mod common;
 mod error_type;
+mod proxy;
 mod service;
 mod uniffi;
 mod wasm;

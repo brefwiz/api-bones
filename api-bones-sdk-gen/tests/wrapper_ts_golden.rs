@@ -9,19 +9,22 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod common;
+#[path = "common/generated.rs"]
+mod generated;
 
-use common::{descriptor, read, repo, wrapper};
+use common::{descriptor, repo};
+use generated::{read, wrapper};
 
 /// The digest the generator is told the module has; the golden `init.ts`
 /// states it.
 const STAMP: &str = "abababababababababababababababababababababababababababababababab";
 
-const GOLDEN_CLIENT: &str = include_str!("fixtures/wrapper-ts/client.ts");
-const GOLDEN_TYPES: &str = include_str!("fixtures/wrapper-ts/types.ts");
-const GOLDEN_ERRORS: &str = include_str!("fixtures/wrapper-ts/errors.ts");
-const GOLDEN_INDEX: &str = include_str!("fixtures/wrapper-ts/index.ts");
-const GOLDEN_INIT: &str = include_str!("fixtures/wrapper-ts/init.ts");
-const GOLDEN_PAGES: &str = include_str!("fixtures/wrapper-ts/pages.ts");
+const GOLDEN_CLIENT: &str = include_str!("fixtures/wrapper-ts/client.ts.golden");
+const GOLDEN_TYPES: &str = include_str!("fixtures/wrapper-ts/types.ts.golden");
+const GOLDEN_ERRORS: &str = include_str!("fixtures/wrapper-ts/errors.ts.golden");
+const GOLDEN_INDEX: &str = include_str!("fixtures/wrapper-ts/index.ts.golden");
+const GOLDEN_INIT: &str = include_str!("fixtures/wrapper-ts/init.ts.golden");
+const GOLDEN_PAGES: &str = include_str!("fixtures/wrapper-ts/pages.ts.golden");
 const TRACKED_METHODS: &str = include_str!("../../api-bones-test-service-sdk-ts/l2-methods.json");
 const TRACKED_SURFACE: &str = include_str!("../../api-bones-test-service-sdk-ts/api-surface.d.ts");
 const TRACKED_MANIFEST: &str = include_str!("../../api-bones-test-service-sdk-ts/package.json");
@@ -201,6 +204,18 @@ fn the_support_files_written_are_the_golden_ones() {
             "{file}"
         );
     }
+    fs::remove_dir_all(&out).expect("cleaned");
+}
+
+#[test]
+fn the_error_catalogs_the_package_registers_are_written() {
+    let out = generate("catalogs");
+    let catalogs = read(&out, "src/generated/catalogs.ts");
+    assert!(
+        catalogs.contains("registerErrorCatalog(\"bones\", \"en\""),
+        "{catalogs}"
+    );
+    assert!(read(&out, "src/generated/init.ts").contains("import \"./catalogs.js\";"));
     fs::remove_dir_all(&out).expect("cleaned");
 }
 

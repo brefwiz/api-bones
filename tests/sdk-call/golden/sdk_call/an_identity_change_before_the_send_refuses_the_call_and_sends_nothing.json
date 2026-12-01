@@ -1,0 +1,124 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "94e27aa3acd3a27e533ade39b0b390f82ed3aaa6b60ce66347c9b6a5a2f01f47",
+  "fixture_sha256": "c913017e41c11eaf99a04cc1db3926f1e6b96da25bc991747ad738a116d4d5fa",
+  "feature": "sdk_call",
+  "line": 187,
+  "title": "An identity change before the send refuses the call and sends nothing",
+  "steps": [
+    {
+      "text": "the widgets server has the widget \"w1\" named \"Anvil\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "id": "w1",
+            "name": "Anvil",
+            "op": "widget"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller's identity changes to \"bob\" before the first send",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.source",
+          "mode": "changes_before_send",
+          "subject": "bob",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller gets the widget \"w1\" through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "call",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "widgets",
+          "method": "get_widget",
+          "args": {
+            "id": "w1"
+          }
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "refused",
+          "refusal": {
+            "class": "call",
+            "code": "IDENTITY_CHANGED",
+            "connect": "unauthenticated",
+            "formatted": {
+              "en": {
+                "hint": "Your session has expired. Please sign in again.",
+                "text": "Sign in required"
+              },
+              "fr": {
+                "hint": "Votre session a expiré. Veuillez vous reconnecter.",
+                "text": "Connexion requise"
+              }
+            },
+            "message": "the caller identity changed during the call",
+            "platform": "UNAUTHORIZED",
+            "retryable": false
+          }
+        }
+      }
+    },
+    {
+      "text": "the call is refused with the code \"IDENTITY_CHANGED\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.error",
+          "of": "o2",
+          "code": "IDENTITY_CHANGED"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the server saw 0 request(s)",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": 0,
+            "op": "count"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

@@ -11,6 +11,9 @@ use api_bones_contract_rust::{
 
 /// Serves `router` on an ephemeral loopback port: the task running the server
 /// and the address it listens on.
+///
+/// # Panics
+/// When the loopback port cannot be bound or has no address.
 pub async fn serve_loopback(
     router: connectrpc::Router,
 ) -> (tokio::task::JoinHandle<()>, SocketAddr) {
@@ -30,6 +33,7 @@ pub async fn serve_loopback(
 
 /// The answer of `BatchGetWidgets` over `ids`: one result per id, in request
 /// order, holding the widget `found` gives for it or a `not_found` item error.
+#[must_use]
 pub fn batch_response(
     ids: &[String],
     found: impl Fn(&str) -> Option<Widget>,
@@ -70,6 +74,7 @@ macro_rules! unserved_widget_methods {
         ) -> ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<::api_bones_contract_rust::$response> + Send + use<'a>,
         > {
+            ::core::future::ready(()).await;
             ::connectrpc::ServiceResult::<::api_bones_contract_rust::$response>::Err(
                 ::connectrpc::ConnectError::unimplemented($why),
             )

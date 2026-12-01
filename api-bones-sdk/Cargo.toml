@@ -23,6 +23,10 @@ path = "src/lib.rs"
 # The browser binding: the span sink that calls the host's `start` and `end`.
 # It builds on wasm32 only.
 wasm = ["dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys"]
+# The test lane seam (`api_bones_sdk::lane`): lets a test run the calls of a
+# Layer 2 client through another language's binding. Native only. Never part of
+# a release build.
+testkit = ["dep:async-trait", "dep:tokio"]
 
 [dependencies]
 api-bones = { version = "^27.0.0", path = "..", registry = "brefwiz", default-features = false, features = ["connect-core"] }
@@ -50,6 +54,10 @@ web-sys = { version = "0.3.105", optional = true, features = ["AbortController",
 api-bones = { version = "^27.0.0", path = "..", registry = "brefwiz", default-features = false, features = ["tls-webpki-roots"] }
 # connectrpc's own client starts tokio tasks a browser has not.
 connectrpc = { version = "0.9.1", default-features = false, features = ["client"] }
+# The lane seam's trait is async and blocks a sync call on the multi-thread
+# runtime it runs under.
+async-trait = { version = "0.1", optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "sync"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "time", "sync", "test-util"] }

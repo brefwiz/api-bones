@@ -8,6 +8,8 @@
 //! messages are generated at build time from the protos `api-bones-protos`
 //! ships; this module is the only place that names them.
 
+use std::time::Duration;
+
 use api_bones_page::{Page, Total, TotalKind};
 use buffa::Message as _;
 use buffa_types::google::protobuf::{Duration as ProtoDuration, Timestamp};
@@ -65,6 +67,19 @@ fn page_kind(kind: PageKind) -> pb::page_failure::Kind {
     }
 }
 
+/// The kind a `bones.sdk.v1.PageFailure` names; `None` for a kind this core
+/// does not know, so no page is claimed for it.
+fn page_kind_of(kind: buffa::EnumValue<pb::page_failure::Kind>) -> Option<PageKind> {
+    use pb::page_failure::Kind;
+    match kind.as_known()? {
+        Kind::KIND_CURSOR_INVALID => Some(PageKind::CursorInvalid),
+        Kind::KIND_CURSOR_EXPIRED => Some(PageKind::CursorExpired),
+        Kind::KIND_CURSOR_QUERY_MISMATCH => Some(PageKind::CursorQueryMismatch),
+        Kind::KIND_RPC => Some(PageKind::Rpc),
+        Kind::KIND_UNSPECIFIED => None,
+    }
+}
+
 fn call_error(error: &Error) -> pb::CallError {
     pb::CallError {
         code: error.code.clone(),
@@ -99,15 +114,19 @@ pub fn encode_call_error(error: &Error) -> Vec<u8> {
 }
 
 /// The error a `bones.sdk.v1.CallError` carries: the identity and arguments a
-/// message is rendered from. The page detail and the wait it names are not
-/// read back.
+/// message is rendered from, the page a failed list had reached and the wait a
+/// throttle named. The inverse of [`encode_call_error`].
 ///
 /// # Errors
 /// `invalid_argument` when `bytes` is not the encoding of a `CallError`.
 pub fn decode_call_error(bytes: &[u8]) -> Result<Error, Error> {
+    pb::CallError::decode_from_slice(bytes)
+        .map(|wire| error_of(&wire))
+        .map_err(|error| Error::invalid_argument(format!("the error does not decode: {error}")))
+}
+
+fn error_of(wire: &pb::CallError) -> Error {
     use bones::error_arg::Value;
-    let wire = pb::CallError::decode_from_slice(bytes)
-        .map_err(|error| Error::invalid_argument(format!("the error does not decode: {error}")))?;
     let args = wire
         .args
         .iter()
@@ -128,13 +147,27 @@ pub fn decode_call_error(bytes: &[u8]) -> Result<Error, Error> {
         &wire.emitter,
         &wire.code,
         &wire.platform,
-        wire.message,
+        wire.message.clone(),
         args,
     );
     if let Ok(code) = wire.connect_code.parse() {
         error.connect_code = code;
     }
-    Ok(error)
+    if let Some((failure, kind)) = wire
+        .page
+        .as_option()
+        .and_then(|failure| Some((failure, page_kind_of(failure.kind)?)))
+    {
+        error = error.on_page(kind, failure.delivered_pages, failure.delivered_items);
+    }
+    if let Some(wait) = wire
+        .retry_after
+        .as_option()
+        .and_then(|wait| Duration::try_from(wait.clone()).ok())
+    {
+        error = error.with_retry_after(wait);
+    }
+    error
 }
 
 fn total(total: Total) -> bones::Total {
@@ -188,6 +221,70 @@ pub fn encode_batch_chunk<T>(
         ..pb::BatchChunk::default()
     }
     .encode_to_vec()
+}
+
+/// The page a `bones.sdk.v1.Page` carries; `decode_item` reads one item from
+/// its message. The inverse of [`encode_page`].
+///
+/// # Errors
+/// `invalid_argument` when `bytes` is not the encoding of a `Page`, when the
+/// total names no kind, or the refusal of `decode_item`.
+pub fn decode_page<T>(
+    bytes: &[u8],
+    decode_item: impl Fn(&[u8]) -> Result<T, Error>,
+) -> Result<Page<T>, Error> {
+    use bones::total::Kind;
+    let wire = pb::Page::decode_from_slice(bytes)
+        .map_err(|error| Error::invalid_argument(format!("the page does not decode: {error}")))?;
+    let items = wire
+        .items
+        .iter()
+        .map(|item| decode_item(item))
+        .collect::<Result<Vec<T>, Error>>()?;
+    let total = wire
+        .total
+        .into_option()
+        .map(|total| match total.kind.as_known() {
+            Some(Kind::KIND_ESTIMATE) => Ok((total.value, TotalKind::Estimate)),
+            Some(Kind::KIND_EXACT) => Ok((total.value, TotalKind::Exact)),
+            _ => Err(Error::invalid_argument(
+                "the total of the page names no kind",
+            )),
+        })
+        .transpose()?
+        .map(|(value, kind)| Total { value, kind });
+    Ok(Page {
+        from_cache: wire.from_cache,
+        has_next: wire.has_next,
+        items: items.into(),
+        revision: wire.revision,
+        total,
+    })
+}
+
+/// The per-id outcomes a `bones.sdk.v1.BatchChunk` carries, in request order;
+/// `decode_item` reads one item from its message. The inverse of
+/// [`encode_batch_chunk`].
+///
+/// # Errors
+/// `invalid_argument` when `bytes` is not the encoding of a `BatchChunk` or a
+/// result carries no outcome.
+pub fn decode_batch_chunk<T>(
+    bytes: &[u8],
+    decode_item: impl Fn(&[u8]) -> Result<T, Error>,
+) -> Result<Vec<Result<T, Error>>, Error> {
+    use pb::batch_result::Outcome;
+    let wire = pb::BatchChunk::decode_from_slice(bytes).map_err(|error| {
+        Error::invalid_argument(format!("the batch chunk does not decode: {error}"))
+    })?;
+    wire.results
+        .into_iter()
+        .map(|result| match result.outcome {
+            Some(Outcome::Item(item)) => Ok(decode_item(&item)),
+            Some(Outcome::Error(error)) => Ok(Err(error_of(&error))),
+            None => Err(Error::invalid_argument("a batch result carries no outcome")),
+        })
+        .collect()
 }
 
 /// The `bones.sdk.v1.BuildInfo` bytes of a core named `name` at `version`,
@@ -351,7 +448,7 @@ mod host {
     pub fn credential_read(bytes: &[u8]) -> Result<Credential, ConnectError> {
         use pb::credential_answer::Answer;
         let answer = pb::CredentialAnswer::decode_from_slice(bytes).map_err(|error| {
-            ConnectError::failed_precondition(format!(
+            crate::error::sdk_refusal(format!(
                 "the host's credential answer is not a CredentialAnswer: {error}"
             ))
         })?;
@@ -371,7 +468,7 @@ mod host {
                     headers,
                 })
             }
-            None => Err(ConnectError::failed_precondition(
+            None => Err(crate::error::sdk_refusal(
                 "the host's credential answer names no credential",
             )),
         }
@@ -445,6 +542,52 @@ mod tests {
         let back = decode_call_error(&wire.encode_to_vec()).expect("decodes");
         assert_eq!(back.connect_code, ConnectCode::NotFound);
         assert!(back.args.is_empty());
+    }
+
+    #[test]
+    fn a_call_error_keeps_the_page_it_failed_on_and_the_wait_it_names() {
+        for kind in [
+            PageKind::CursorInvalid,
+            PageKind::CursorExpired,
+            PageKind::CursorQueryMismatch,
+            PageKind::Rpc,
+        ] {
+            let error = Error::local(ConnectCode::Unavailable, "GONE", "SERVICE_UNAVAILABLE", "x")
+                .on_page(kind, 3, 90)
+                .with_retry_after(Duration::new(6, 500));
+            let back = decode_call_error(&encode_call_error(&error)).expect("decodes");
+            assert_eq!(back.page(), error.page());
+            assert_eq!(back.retry_after(), Some(Duration::new(6, 500)));
+        }
+        let plain = Error::local(ConnectCode::NotFound, "GONE", "NOT_FOUND", "x");
+        let back = decode_call_error(&encode_call_error(&plain)).expect("decodes");
+        assert_eq!(back.page(), None);
+        assert_eq!(back.retry_after(), None);
+    }
+
+    #[test]
+    fn a_page_of_no_known_kind_and_a_negative_wait_are_not_read_back() {
+        for kind in [
+            buffa::EnumValue::Known(pb::page_failure::Kind::KIND_UNSPECIFIED),
+            buffa::EnumValue::Unknown(99),
+        ] {
+            let wire = pb::CallError {
+                page: MessageField::some(pb::PageFailure {
+                    kind,
+                    delivered_pages: 1,
+                    delivered_items: 2,
+                    ..pb::PageFailure::default()
+                }),
+                retry_after: MessageField::some(ProtoDuration {
+                    seconds: -1,
+                    ..ProtoDuration::default()
+                }),
+                ..pb::CallError::default()
+            };
+            let back = decode_call_error(&wire.encode_to_vec()).expect("decodes");
+            assert_eq!(back.page(), None);
+            assert_eq!(back.retry_after(), None);
+        }
     }
 
     #[test]
@@ -776,6 +919,100 @@ mod tests {
         for bytes in [answer(None), vec![0xff, 0xff]] {
             let error = credential_read(&bytes).expect_err("nothing is sent as an unknown caller");
             assert_eq!(error.code, ErrorCode::FailedPrecondition);
+            assert!(crate::error::is_sdk_refusal(&error), "{error:?}");
         }
+    }
+
+    fn item_of(bytes: &[u8]) -> Result<u32, Error> {
+        <[u8; 4]>::try_from(bytes)
+            .map(u32::from_be_bytes)
+            .map_err(|_| Error::invalid_argument("not an item"))
+    }
+
+    #[test]
+    fn a_page_decodes_to_the_page_it_was_encoded_from() {
+        let item_bytes = |item: &u32| item.to_be_bytes().to_vec();
+        for total in [
+            None,
+            Some(Total {
+                value: 9,
+                kind: TotalKind::Estimate,
+            }),
+            Some(Total {
+                value: 10,
+                kind: TotalKind::Exact,
+            }),
+        ] {
+            let sent = page(vec![1, 2, 3], total);
+            let back = decode_page(&encode_page(&sent, item_bytes), item_of).expect("decodes");
+            assert_eq!(&*back.items, &[1, 2, 3]);
+            assert_eq!(back.revision, "rev-1");
+            assert!(back.from_cache && back.has_next);
+            assert_eq!(back.total, total);
+        }
+    }
+
+    #[test]
+    fn a_page_that_does_not_decode_or_holds_a_bad_item_or_total_is_refused() {
+        let error = decode_page(&[0x0a], item_of).expect_err("truncated");
+        assert!(error.message.contains("page does not decode"), "{error}");
+
+        let bad_item = pb::Page {
+            items: vec![vec![1]],
+            ..pb::Page::default()
+        };
+        let error = decode_page(&bad_item.encode_to_vec(), item_of).expect_err("a bad item");
+        assert!(error.message.contains("not an item"), "{error}");
+
+        let no_kind = pb::Page {
+            total: MessageField::some(bones::Total {
+                value: 3,
+                ..bones::Total::default()
+            }),
+            ..pb::Page::default()
+        };
+        let error = decode_page(&no_kind.encode_to_vec(), item_of).expect_err("no kind");
+        assert!(error.message.contains("no kind"), "{error}");
+    }
+
+    #[test]
+    fn a_batch_chunk_decodes_item_and_error_results_in_request_order() {
+        let item_bytes = |item: &u32| item.to_be_bytes().to_vec();
+        let results = vec![Ok(5_u32), Err(Error::internal("widget w-2 is gone")), Ok(7)];
+        let back = decode_batch_chunk(&encode_batch_chunk(&results, item_bytes), item_of)
+            .expect("decodes");
+        assert_eq!(back.len(), 3);
+        assert_eq!(back[0], Ok(5));
+        assert_eq!(
+            back[1].as_ref().expect_err("a refusal").platform,
+            "INTERNAL_SERVER_ERROR"
+        );
+        assert_eq!(back[2], Ok(7));
+    }
+
+    #[test]
+    fn a_batch_chunk_that_does_not_decode_or_has_a_result_without_outcome_is_refused() {
+        let error = decode_batch_chunk(&[0x0a], item_of).expect_err("truncated");
+        assert!(error.message.contains("chunk does not decode"), "{error}");
+
+        let bare = pb::BatchChunk {
+            results: vec![pb::BatchResult::default()],
+            ..pb::BatchChunk::default()
+        };
+        let error = decode_batch_chunk(&bare.encode_to_vec(), item_of).expect_err("no outcome");
+        assert!(error.message.contains("no outcome"), "{error}");
+
+        let bad = pb::BatchChunk {
+            results: vec![pb::BatchResult {
+                outcome: Some(pb::batch_result::Outcome::Item(vec![1])),
+                ..pb::BatchResult::default()
+            }],
+            ..pb::BatchChunk::default()
+        };
+        let back = decode_batch_chunk(&bad.encode_to_vec(), item_of).expect("a chunk");
+        assert!(
+            back[0].is_err(),
+            "an item that does not decode is its own refusal"
+        );
     }
 }

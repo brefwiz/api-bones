@@ -1,0 +1,167 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "94e27aa3acd3a27e533ade39b0b390f82ed3aaa6b60ce66347c9b6a5a2f01f47",
+  "fixture_sha256": "c913017e41c11eaf99a04cc1db3926f1e6b96da25bc991747ad738a116d4d5fa",
+  "feature": "sdk_call",
+  "line": 444,
+  "title": "An identity change during a batch refuses the chunk",
+  "steps": [
+    {
+      "text": "the widgets server has the widget \"w1\" named \"Anvil\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "id": "w1",
+            "name": "Anvil",
+            "op": "widget"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the widgets server has the widget \"w2\" named \"Bolt\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "id": "w2",
+            "name": "Bolt",
+            "op": "widget"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the server switches the caller to \"bob\" while it handles a request",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "gate.hold",
+          "nth": 1
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller gets the widgets \"w1,w2\" through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "batch.open",
+          "id": "o2",
+          "sdk": "o1",
+          "ids": [
+            "w1",
+            "w2"
+          ]
+        },
+        {
+          "op": "spawn",
+          "id": "o4",
+          "run": {
+            "op": "batch.read",
+            "id": "o3",
+            "of": "o2"
+          }
+        },
+        {
+          "op": "gate.await_held"
+        },
+        {
+          "op": "host.caller",
+          "subject": "bob",
+          "org": "acme"
+        },
+        {
+          "op": "gate.release"
+        },
+        {
+          "op": "join",
+          "id": "o5",
+          "of": "o4"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "opened"
+        },
+        "o4": {
+          "kind": "pending"
+        },
+        "o5": {
+          "kind": "refused",
+          "refusal": {
+            "class": "call",
+            "code": "BATCH_IDENTITY_CHANGED",
+            "connect": "unauthenticated",
+            "formatted": {
+              "en": {
+                "hint": "Your session has expired. Please sign in again.",
+                "text": "Sign in required"
+              },
+              "fr": {
+                "hint": "Votre session a expiré. Veuillez vous reconnecter.",
+                "text": "Connexion requise"
+              }
+            },
+            "message": "the caller identity changed during the batch",
+            "platform": "UNAUTHORIZED",
+            "retryable": false
+          }
+        }
+      }
+    },
+    {
+      "text": "the call is refused with the code \"BATCH_IDENTITY_CHANGED\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.error",
+          "of": "o5",
+          "code": "BATCH_IDENTITY_CHANGED"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the server saw 1 request(s)",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": 1,
+            "op": "count"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

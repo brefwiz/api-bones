@@ -19,6 +19,33 @@ use api_bones_page::{PageError, PageErrorKind, reason};
 use buffa_types::google::protobuf::Timestamp;
 use connectrpc::ConnectError;
 
+/// The cause an SDK-authored refusal of a credential answer carries. The type
+/// is private to the crate, so no credential source can attach it: it is how
+/// a credential read tells the SDK's own refusals from a source's error.
+#[derive(Debug)]
+struct SdkRefusal;
+
+impl fmt::Display for SdkRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("refused by the SDK")
+    }
+}
+
+impl std::error::Error for SdkRefusal {}
+
+/// A `FAILED_PRECONDITION` the SDK itself authored about a credential answer
+/// it could not read, marked so a credential read lets it through.
+pub(crate) fn sdk_refusal(message: impl Into<String>) -> ConnectError {
+    ConnectError::failed_precondition(message).with_source(SdkRefusal)
+}
+
+/// Whether `error` was built by [`sdk_refusal`], never by a credential source.
+pub(crate) fn is_sdk_refusal(error: &ConnectError) -> bool {
+    error
+        .source_arc()
+        .is_some_and(|cause| cause.downcast_ref::<SdkRefusal>().is_some())
+}
+
 /// The emitter of a refusal the Layer 2 core makes itself.
 pub const EMITTER: &str = "bones";
 /// A handle's `next()` was called while another `next()` was still pending.
@@ -352,6 +379,13 @@ impl Error {
         self
     }
 
+    /// The same error, carrying the wait a throttle named.
+    #[must_use]
+    pub(crate) fn with_retry_after(mut self, wait: Duration) -> Self {
+        self.details.get_or_insert_with(Box::default).retry_after = Some(wait);
+        self
+    }
+
     /// What a list had delivered when it failed; present only when a list
     /// failed.
     #[must_use]
@@ -469,6 +503,17 @@ mod tests {
     use super::*;
     use api_bones::connect::{ErrorInfo, with_error_info};
     use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn only_a_refusal_the_sdk_built_carries_the_marker() {
+        assert!(is_sdk_refusal(&sdk_refusal("the answer is unreadable")));
+        assert!(!is_sdk_refusal(&ConnectError::failed_precondition(
+            "the answer is unreadable"
+        )));
+        assert!(!is_sdk_refusal(
+            &ConnectError::failed_precondition("x").with_source(std::fmt::Error)
+        ));
+    }
 
     fn throttle(retry_after: &str) -> ConnectError {
         let mut headers = http::HeaderMap::new();

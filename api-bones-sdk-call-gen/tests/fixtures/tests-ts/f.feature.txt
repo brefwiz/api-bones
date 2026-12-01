@@ -1,0 +1,13 @@
+Feature: F
+
+  Scenario: The value of a response can be refuted
+    Given the widgets server has the widget "w1" named "Anvil"
+    And the SDK caller is "ada" of organization "acme"
+    When the caller gets the widget "w1" through the SDK
+    Then the response is the widget "w1" named "Anvil"
+
+  Scenario: The value of a response is read
+    Given the widgets server has the widget "w1" named "Anvil"
+    And the SDK caller is "ada" of organization "acme"
+    When the caller gets the widget "w1" through the SDK
+    Then the response is the widget "w1" named "Anvil"

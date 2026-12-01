@@ -11,7 +11,8 @@ use std::process::Command;
 use anyhow::{Context, anyhow, ensure};
 use api_bones_sdk_model::{Model, SpecL2Methods, l2_methods};
 
-use crate::wrapper_ts::{Package, runtime_dependency};
+use crate::wrapper_common::{crate_license, crate_name};
+use crate::wrapper_ts::{Catalogs, Package, runtime_dependency};
 
 /// What the SPEC front matter, the crate's manifest and the tracked
 /// `<out>/package.json` say about the package.
@@ -86,9 +87,76 @@ pub(crate) fn package_of(spec: &Path, krate: &Path, out: &Path) -> anyhow::Resul
         spec: spec_l2,
         listed,
         wasm_sha256: String::new(),
+        catalogs: Catalogs::of(krate)?,
     };
     verify(&crate::features::read_model(krate)?, &package)?;
     Ok(package)
+}
+
+/// What the SPEC and the Layer 2 crate say about the one package of a uniffi
+/// wrapper: one crate, one wrapper, one package.
+pub(crate) struct FfiWrapper {
+    /// The SPEC `service`.
+    pub(crate) service: String,
+    /// The Layer 2 crate.
+    pub(crate) crate_name: String,
+    /// The package, as declared by the surfaces that list it.
+    pub(crate) name: String,
+    /// The Layer 2 crate's SPDX license, stated by every generated file.
+    pub(crate) license: String,
+    /// The `sdk_surfaces` and each endpoint's Rust methods.
+    pub(crate) spec: SpecL2Methods,
+    /// The surfaces whose targets list the package, each with the endpoints
+    /// its `l2_methods` names.
+    pub(crate) listed: BTreeMap<String, Vec<String>>,
+}
+
+impl FfiWrapper {
+    /// The one `lang` package of the SPEC, its name accepted by `check`.
+    ///
+    /// # Errors
+    ///
+    /// A SPEC without front matter, service or surfaces; zero or several
+    /// packages of the language; a name `check` refuses; a manifest that names
+    /// no crate.
+    pub(crate) fn read(
+        spec: &Path,
+        krate: &Path,
+        lang: FfiLanguage,
+        check: impl FnOnce(&str) -> anyhow::Result<()>,
+    ) -> anyhow::Result<Self> {
+        let name = ffi_package(spec, lang)?;
+        check(&name)?;
+        let walk = walk_surfaces(spec, lang.key(), &name)?;
+        Ok(Self {
+            service: walk.service,
+            crate_name: crate_name(krate)?,
+            license: crate_license(krate)?,
+            name,
+            spec: walk.spec,
+            listed: walk.listed,
+        })
+    }
+
+    /// Holds `model` to the surfaces that list this `lang` package: see
+    /// [`verify_listing`].
+    ///
+    /// # Errors
+    ///
+    /// Any refusal of [`verify_listing`].
+    pub(crate) fn verify(&self, model: &Model, lang: FfiLanguage) -> anyhow::Result<()> {
+        verify_listing(
+            model,
+            &Listing {
+                target: lang.key(),
+                name: &self.name,
+                crate_name: &self.crate_name,
+                service: &self.service,
+                spec: &self.spec,
+                listed: &self.listed,
+            },
+        )
+    }
 }
 
 /// What a SPEC's surfaces say about one package of one target language.
@@ -183,7 +251,7 @@ pub(crate) fn walk_surfaces_in(
 /// A language whose package is bound through the uniffi output: the mobile
 /// wrappers and Python (which is not mobile; the helper is shared).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub(crate) enum FfiLanguage {
+pub enum FfiLanguage {
     Kotlin,
     Swift,
     Pigeon,
@@ -788,6 +856,7 @@ mod tests {
             spec: SpecL2Methods::default(),
             listed: BTreeMap::new(),
             wasm_sha256: String::new(),
+            catalogs: Catalogs::default(),
         };
         for (surface, endpoints) in surfaces {
             package.spec.surfaces.insert((*surface).to_owned());

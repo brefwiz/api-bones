@@ -1,0 +1,81 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "94e27aa3acd3a27e533ade39b0b390f82ed3aaa6b60ce66347c9b6a5a2f01f47",
+  "fixture_sha256": "c913017e41c11eaf99a04cc1db3926f1e6b96da25bc991747ad738a116d4d5fa",
+  "feature": "sdk_call",
+  "line": 894,
+  "title": "An SDK opened without a base address outside a page is refused",
+  "steps": [
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller opens the Api Bones SDK from the caller's session without a base address",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "none"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "refused",
+          "refusal": {
+            "class": "call",
+            "code": "VALIDATION_FAILED",
+            "connect": "invalid_argument",
+            "formatted": {
+              "en": {
+                "hint": "Please review the highlighted fields and try again.",
+                "text": "Validation failed"
+              },
+              "fr": {
+                "hint": "Veuillez vérifier les champs indiqués et réessayer.",
+                "text": "Échec de la validation"
+              }
+            },
+            "message": "no page origin; pass baseUrl",
+            "platform": "VALIDATION_FAILED",
+            "retryable": false
+          }
+        }
+      }
+    },
+    {
+      "text": "the call is refused with the platform code \"VALIDATION_FAILED\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.error",
+          "of": "o1",
+          "platform": "VALIDATION_FAILED"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the refusal says \"no page origin; pass baseUrl\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.error",
+          "of": "o1",
+          "says": "no page origin; pass baseUrl"
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

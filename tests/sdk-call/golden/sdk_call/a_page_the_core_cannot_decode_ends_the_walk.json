@@ -1,0 +1,129 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "94e27aa3acd3a27e533ade39b0b390f82ed3aaa6b60ce66347c9b6a5a2f01f47",
+  "fixture_sha256": "c913017e41c11eaf99a04cc1db3926f1e6b96da25bc991747ad738a116d4d5fa",
+  "feature": "sdk_call",
+  "line": 258,
+  "title": "A page the core cannot decode ends the walk",
+  "steps": [
+    {
+      "text": "the numbers server answers pages that cannot be decoded",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "op": "garble"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller walks the numbers list by pages through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "list.open",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "numbers",
+          "method": "list",
+          "args": {}
+        },
+        {
+          "op": "list.span",
+          "id": "o3",
+          "of": "o2"
+        },
+        {
+          "op": "walk",
+          "id": "o4",
+          "of": "o2",
+          "by": "pages",
+          "scoped": "none"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "opened"
+        },
+        "o3": {
+          "kind": "span",
+          "traceparent": "@tp1"
+        },
+        "o4": {
+          "items": [],
+          "kind": "walk",
+          "over": false,
+          "pages": [],
+          "refusal": {
+            "class": "page",
+            "code": "INTERNAL_SERVER_ERROR",
+            "connect": "internal",
+            "delivered_items": 0,
+            "delivered_pages": 0,
+            "formatted": {
+              "en": {
+                "hint": "Something went wrong on our end. Please try again later.",
+                "text": "Server error"
+              },
+              "fr": {
+                "hint": "Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.",
+                "text": "Erreur serveur"
+              }
+            },
+            "message": "failed to decode response: unexpected end of buffer",
+            "page_kind": "rpc",
+            "platform": "INTERNAL_SERVER_ERROR",
+            "retryable": false
+          }
+        }
+      }
+    },
+    {
+      "text": "the caller received the pages \"\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.pages",
+          "of": "o2",
+          "eq": []
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the walk is refused",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.error",
+          "of": "o4"
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

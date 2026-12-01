@@ -6,9 +6,12 @@ members = [
     "api-bones-reqwest",
     "api-bones-progenitor",
     "api-bones-sdk-gen",
+    "api-bones-sdk-call-gen",
+    "api-bones-descriptor-support",
     "api-bones-sdk",
     "api-bones-sdk-macros",
     "api-bones-sdk-ffi",
+    "api-bones-sdk-testkit",
     "api-bones-sdk-model",
     "api-bones-test",
     "api-bones-protos",
@@ -30,6 +33,14 @@ members = [
     # above the contract's `features` directory, so its own base keeps the
     # wrapper-driven TypeScript lane beside it apart from `tests/typescript`.
     "tests/sdk-call/rust",
+    # The cdylib a foreign dispatcher (Kotlin, Swift, ...) loads to run the
+    # sdk-call steps over its own wrapper, and the Rust reference dispatcher
+    # that proves the harness without one.
+    "tests/sdk-call/lane",
+    # The one server every `sdk-call` lane talks to, over HTTP: the numbers,
+    # widgets and events services of the test contract and a control plane
+    # scripts and observations go through.
+    "tests/sdk-call/fixture",
     # BDD proof for provider code no declared SDK surface reaches (SPEC.md
     # `internal_behavior_owners`). A separate crate so its single-language
     # feature directory stays its own corpus root, distinct from the

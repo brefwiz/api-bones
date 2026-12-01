@@ -90,7 +90,7 @@ interface Entry {
   readonly session: http2.ClientHttp2Session;
   /** Settles when the connection (including its TLS handshake) is usable. */
   readonly ready: Promise<void>;
-  /** Calls that hold the session open for the process: connecting, or a stream not yet closed. */
+  /** Calls that hold the session open for the process: connecting, or a stream read from. */
   active: number;
 }
 
@@ -281,24 +281,32 @@ function incoming(head: http2.IncomingHttpHeaders): Array<[string, string]> {
 
 /**
  * Keeps the process alive while a call uses the session, and lets it exit once
- * the session is idle. The Workload API session is never held: it is read for
+ * the session is idle. A call holds the session while it connects and while its
+ * body is being read; `hold(false)` lets go of it, `hold(true)` takes it again.
+ * A session nobody holds is unreferenced at once: it stays pooled for the next
+ * call and does not keep the process alive. The Workload API session is never held: it is read for
  * the life of the process and unreferenced when opened.
  */
-function retain(request: ExchangeRequest, entry: Entry): () => void {
+function retain(request: ExchangeRequest, entry: Entry): (held: boolean) => void {
   if ("unix" in request.connect) return () => undefined;
-  entry.active += 1;
-  entry.session.ref();
-  let held = true;
-  return () => {
-    if (!held) return;
-    held = false;
+  let held = false;
+  const hold = (want: boolean) => {
+    if (want === held) return;
+    held = want;
+    if (want) {
+      entry.active += 1;
+      entry.session.ref();
+      return;
+    }
     entry.active -= 1;
     if (entry.active === 0 && !entry.session.destroyed) entry.session.unref();
   };
+  hold(true);
+  return hold;
 }
 
 /** Sends the request on `session` and answers once the head arrived; the body streams on. */
-function send(session: http2.ClientHttp2Session, request: ExchangeRequest, done: () => void): Promise<ExchangeResponse> {
+function send(session: http2.ClientHttp2Session, request: ExchangeRequest, hold: (held: boolean) => void, done: () => void): Promise<ExchangeResponse> {
   const { signal } = request;
   const stream = session.request(outgoing(request), { endStream: request.body.byteLength === 0 });
   if (request.body.byteLength > 0) stream.end(request.body);
@@ -327,7 +335,11 @@ function send(session: http2.ClientHttp2Session, request: ExchangeRequest, done:
         stream.on("data", (chunk: Buffer) => {
           if (!bodyOpen) return;
           controller.enqueue(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength));
-          if ((controller.desiredSize ?? 1) <= 0) stream.pause();
+          if ((controller.desiredSize ?? 1) <= 0) {
+            // Nobody is reading: a body dropped unread must not keep the process alive.
+            stream.pause();
+            hold(false);
+          }
         });
         stream.on("end", () => {
           // Node ends the readable side of a stream the peer reset or a dropped connection took, too.
@@ -343,6 +355,7 @@ function send(session: http2.ClientHttp2Session, request: ExchangeRequest, done:
         });
       },
       pull() {
+        hold(!stream.closed);
         stream.resume();
       },
       cancel() {
@@ -409,15 +422,15 @@ export function createNodeExchange(): NodeExchange {
   const exchange: Exchange = async (request) => {
     if (request.signal.aborted) throw abortError();
     const { entry, pooled } = sessionFor(request);
-    const release = retain(request, entry);
+    const hold = retain(request, entry);
     try {
       await until(entry.ready, request.signal);
-      return await send(entry.session, request, () => {
-        release();
+      return await send(entry.session, request, hold, () => {
+        hold(false);
         if (!pooled) entry.session.close();
       });
     } catch (error) {
-      release();
+      hold(false);
       if (!pooled) entry.session.destroy();
       throw error;
     }

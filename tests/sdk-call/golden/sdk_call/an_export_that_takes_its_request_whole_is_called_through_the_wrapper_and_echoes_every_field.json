@@ -1,0 +1,81 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "94e27aa3acd3a27e533ade39b0b390f82ed3aaa6b60ce66347c9b6a5a2f01f47",
+  "fixture_sha256": "c913017e41c11eaf99a04cc1db3926f1e6b96da25bc991747ad738a116d4d5fa",
+  "feature": "sdk_call",
+  "line": 917,
+  "title": "An export that takes its request whole is called through the wrapper and echoes every field",
+  "steps": [
+    {
+      "text": "the caller echoes eight fields through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "sync",
+          "id": "o1",
+          "function": "echo_fields",
+          "args": {
+            "active": true,
+            "limit": -3,
+            "name": "ada",
+            "note": "kept",
+            "offset": "-42",
+            "quantity": 7,
+            "ratio": 2.5,
+            "serial": "9007199254740993"
+          }
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "fields": {
+            "active": true,
+            "limit": -3,
+            "name": "ada",
+            "note": "kept",
+            "offset": "-42",
+            "quantity": 7,
+            "ratio": 2.5,
+            "serial": "9007199254740993"
+          },
+          "kind": "value",
+          "message": "contract.sdk.v1.EightFields"
+        }
+      }
+    },
+    {
+      "text": "the echoed fields are the eight the caller sent",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.value",
+          "of": "o1",
+          "fields": {
+            "active": true,
+            "limit": -3,
+            "name": "ada",
+            "note": "kept",
+            "offset": "-42",
+            "quantity": 7,
+            "ratio": 2.5,
+            "serial": "9007199254740993"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the wrapper lists \"echo_fields\" as a \"sync\" method of the surface \"sdk-call\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.surface",
+          "member": "echo_fields",
+          "kind": "sync"
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

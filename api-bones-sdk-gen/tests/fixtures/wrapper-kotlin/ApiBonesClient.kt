@@ -17,12 +17,15 @@ import uniffi.api_bones_test_service_l2.apiBonesWidgetsclientGetWidget
 import uniffi.api_bones_test_service_l2.apiBonesWidgetsclientListWidgetParts
 import kotlinx.coroutines.flow.Flow
 
+/** What the entry takes besides the server's address and the host: the options of its clients. */
+data class ApiBonesSdkOptions(val defaultPageSize: UInt? = null)
+
 /** Every client of the service, opened from one host. */
-class ApiBonesSdk(baseUrl: String, host: FfiHost, numbersClientOptions: contract.sdk.v1.Numbers.NumbersOptions? = null) {
+class ApiBonesSdk(baseUrl: String?, host: FfiHost, options: ApiBonesSdkOptions = ApiBonesSdkOptions()) {
     private val hostGuard = GuardedHost(host)
-    val numbersClient: NumbersClient = NumbersClient(NumbersClientFfi(baseUrl, hostGuard, numbersClientOptions?.toByteArray() ?: ByteArray(0)))
-    val widgetsClient: WidgetsClient = WidgetsClient(WidgetsClientFfi(baseUrl, hostGuard, ByteArray(0)))
-    val eventsClient: EventsClient = EventsClient(EventsClientFfi(baseUrl, hostGuard, ByteArray(0)))
+    val numbersClient: NumbersClient = try { NumbersClient(NumbersClientFfi(baseUrl, hostGuard, contract.sdk.v1.Numbers.NumbersOptions.newBuilder().also { b -> options.defaultPageSize?.let { b.setDefaultPageSize(it.toInt()) } }.build().toByteArray())) } catch (e: FfiException) { throw e.toError() }
+    val widgetsClient: WidgetsClient = try { WidgetsClient(WidgetsClientFfi(baseUrl, hostGuard, ByteArray(0))) } catch (e: FfiException) { throw e.toError() }
+    val eventsClient: EventsClient = try { EventsClient(EventsClientFfi(baseUrl, hostGuard, ByteArray(0))) } catch (e: FfiException) { throw e.toError() }
 }
 
 /** The app's host with every hook held to a fixed answer: nothing it throws crosses to the core. */

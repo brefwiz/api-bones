@@ -323,6 +323,8 @@ pub struct ErrorCatalogWorld {
     pub values: Vec<(String, Vec<String>)>,
     pub strings: std::collections::BTreeMap<String, String>,
     pub outcome: Option<Result<(), Vec<api_bones_i18n::Issue>>>,
+    /// The locales of the platform catalogs the check ran over.
+    pub checked_locales: Vec<String>,
 }
 
 /// The record under test, as the descriptor set it compiles to.

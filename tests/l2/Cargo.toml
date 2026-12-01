@@ -39,6 +39,9 @@ wasm = ["api-bones-sdk/wasm"]
 # Written by hand: the block above is rewritten by `api-bones-sdk-gen features`
 # from the exports, which cannot derive a crate-specific dependency list.
 uniffi = ["dep:api-bones-sdk-ffi", "dep:uniffi", "api-bones/tls-webpki-roots"]
+# The test lane: each `#[client]` also gets its `<Name>Proxy`, which the Rust
+# steps call through so a foreign lane can carry the call. Test builds only.
+testkit = ["api-bones-sdk/testkit"]
 
 [dependencies]
 api-bones = { version = "^27.0.0", path = "../..", registry = "brefwiz", default-features = false, features = ["connect-core"] }

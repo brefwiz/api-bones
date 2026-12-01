@@ -146,7 +146,11 @@ impl Server {
             match tls.clone() {
                 None => drop(tokio::spawn(serve(tcp, index, state))),
                 Some(acceptor) => drop(tokio::spawn(async move {
-                    let tls = acceptor.accept(tcp).await.expect("tls handshake");
+                    let t = std::time::Instant::now();
+                    let tls = acceptor
+                        .accept(tcp)
+                        .await
+                        .unwrap_or_else(|e| panic!("tls handshake after {:?}: {e:?}", t.elapsed()));
                     assert_eq!(tls.get_ref().1.alpn_protocol(), Some(&b"h2"[..]));
                     serve(tls, index, state).await;
                 })),
@@ -1143,12 +1147,16 @@ async fn an_anchored_transport_sends_a_foreign_peer_none_of_the_callers_credenti
 async fn a_fleet_transport_still_carries_the_callers_credentials() {
     let (acceptor, client) = tls_pair();
     let server = Server::start_with(Policy::Answer, Some(acceptor)).await;
+    let t = std::time::Instant::now();
     let status = call(
         &HttpTransport::fleet(client),
         with_credentials(&server.uri("https"), "creds"),
     )
     .await;
-    assert_eq!(status.expect("served"), 200);
+    assert_eq!(
+        status.unwrap_or_else(|e| panic!("after {:?}: {e:?}", t.elapsed())),
+        200
+    );
     let seen = server.headers();
     for name in CREDENTIALS {
         assert!(seen[0].contains_key(name), "{name} was stripped");
@@ -1329,7 +1337,11 @@ async fn start_listening(
         }
         let (acceptor, serials) = (acceptor.clone(), Arc::clone(&serials));
         drop(tokio::spawn(async move {
-            let tls = acceptor.accept(tcp).await.expect("tls handshake");
+            let t = std::time::Instant::now();
+            let tls = acceptor
+                .accept(tcp)
+                .await
+                .unwrap_or_else(|e| panic!("tls handshake after {:?}: {e:?}", t.elapsed()));
             let shown = tls
                 .get_ref()
                 .1
@@ -1355,8 +1367,12 @@ async fn a_goaway_is_answered_by_a_successor_before_any_request_needs_it() {
     let uri = server.uri("https");
     let transport = HttpTransport::fleet(client);
 
+    let t = std::time::Instant::now();
     let first = call(&transport, request(&uri, "first", None)).await;
-    assert_eq!(first.ok(), Some(200));
+    assert_eq!(
+        first.unwrap_or_else(|e| panic!("after {:?}: {e:?}", t.elapsed())),
+        200
+    );
 
     let port = server.addr.port();
     let replaced = eventually("the successor to take over", || {
