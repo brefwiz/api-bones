@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "Kutse läks vastuollu samaaegse muudatusega ja katkestati",
+  "bones.states.already_exists.title": "Loodav ressurss on juba olemas",
+  "bones.states.canceled.title": "Kutsuja tühistas kutse enne selle lõppemist",
+  "bones.states.data_loss.title": "Salvestatud andmed on kadunud või rikutud",
+  "bones.states.deadline_exceeded.title": "Kutse ei lõppenud enne tähtaega",
+  "bones.states.failed_precondition.title": "Süsteem ei ole olekus, mis seda kutset lubab",
+  "bones.states.happy.title": "Päring on kehtiv ja kutse tagastab oma tulemuse",
+  "bones.states.internal.title": "Server puutus kokku sisemise veaga",
+  "bones.states.invalid_argument.title": "Päring sisaldab väärtust, mida server tagasi lükkab",
+  "bones.states.not_found.title": "Küsitud ressurssi ei ole olemas",
+  "bones.states.out_of_range.title": "Väärtus on väljaspool vahemikku, mida server aktsepteerib",
+  "bones.states.permission_denied.title": "Kutsuja on sisse logitud, kuid tal ei ole selleks luba",
+  "bones.states.resource_exhausted.title": "Kvoot või kiirusepiirang on ära kasutatud",
+  "bones.states.unauthenticated.title": "Kutsuja ei ole sisse logitud",
+  "bones.states.unavailable.title": "Teenus ei ole ajutiselt saadaval",
+  "bones.states.unimplemented.title": "Server ei teosta seda kutset",
+  "bones.states.unknown.title": "Server tõrkus viisil, mida ta ei oska liigitada"
+}

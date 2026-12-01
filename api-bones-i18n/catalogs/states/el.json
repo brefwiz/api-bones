@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "Η κλήση συγκρούστηκε με μια ταυτόχρονη αλλαγή και διακόπηκε",
+  "bones.states.already_exists.title": "Ο πόρος προς δημιουργία υπάρχει ήδη",
+  "bones.states.canceled.title": "Ο καλών ακύρωσε την κλήση πριν ολοκληρωθεί",
+  "bones.states.data_loss.title": "Τα αποθηκευμένα δεδομένα έχουν χαθεί ή είναι κατεστραμμένα",
+  "bones.states.deadline_exceeded.title": "Η κλήση δεν ολοκληρώθηκε πριν από την προθεσμία της",
+  "bones.states.failed_precondition.title": "Το σύστημα δεν βρίσκεται σε κατάσταση που επιτρέπει αυτή την κλήση",
+  "bones.states.happy.title": "Το αίτημα είναι έγκυρο και η κλήση επιστρέφει το αποτέλεσμά της",
+  "bones.states.internal.title": "Ο διακομιστής αντιμετώπισε εσωτερικό σφάλμα",
+  "bones.states.invalid_argument.title": "Το αίτημα περιέχει τιμή που ο διακομιστής απορρίπτει",
+  "bones.states.not_found.title": "Ο πόρος που ζητήθηκε δεν υπάρχει",
+  "bones.states.out_of_range.title": "Μια τιμή βρίσκεται εκτός του εύρους που δέχεται ο διακομιστής",
+  "bones.states.permission_denied.title": "Ο καλών έχει συνδεθεί αλλά δεν έχει δικαίωμα να το κάνει αυτό",
+  "bones.states.resource_exhausted.title": "Μια ποσόστωση ή ένα όριο ρυθμού έχει εξαντληθεί",
+  "bones.states.unauthenticated.title": "Ο καλών δεν έχει συνδεθεί",
+  "bones.states.unavailable.title": "Η υπηρεσία είναι προσωρινά μη διαθέσιμη",
+  "bones.states.unimplemented.title": "Ο διακομιστής δεν υλοποιεί αυτή την κλήση",
+  "bones.states.unknown.title": "Ο διακομιστής απέτυχε με τρόπο που δεν μπορεί να ταξινομήσει"
+}

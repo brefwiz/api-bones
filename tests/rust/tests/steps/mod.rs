@@ -8,6 +8,7 @@ mod anchored_peer;
 mod batch;
 mod csrf_replay_rule;
 mod delegation_templates;
+mod docs_public;
 mod error_catalog_declarations;
 mod error_info;
 mod error_localization;
@@ -27,6 +28,7 @@ mod retry_after;
 mod root_store;
 #[path = "../../../shared/shipped_resolver.rs"]
 mod shipped_resolver;
+mod state_catalog;
 mod stream_control;
 mod stream_keepalive;
 mod stream_rotation;

@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "A hívás ütközött egy egyidejű módosítással, ezért megszakadt",
+  "bones.states.already_exists.title": "A létrehozandó erőforrás már létezik",
+  "bones.states.canceled.title": "A hívó a befejezés előtt megszakította a hívást",
+  "bones.states.data_loss.title": "A tárolt adatok elvesztek vagy megsérültek",
+  "bones.states.deadline_exceeded.title": "A hívás nem fejeződött be a határidő előtt",
+  "bones.states.failed_precondition.title": "A rendszer nem olyan állapotban van, amely lehetővé tenné ezt a hívást",
+  "bones.states.happy.title": "A kérés érvényes, és a hívás visszaadja az eredményét",
+  "bones.states.internal.title": "A kiszolgáló belső hibába ütközött",
+  "bones.states.invalid_argument.title": "A kérés olyan értéket tartalmaz, amelyet a kiszolgáló elutasít",
+  "bones.states.not_found.title": "A kért erőforrás nem létezik",
+  "bones.states.out_of_range.title": "Egy érték kívül esik a kiszolgáló által elfogadott tartományon",
+  "bones.states.permission_denied.title": "A hívó be van jelentkezve, de ehhez nincs jogosultsága",
+  "bones.states.resource_exhausted.title": "Egy kvóta vagy sebességkorlát elfogyott",
+  "bones.states.unauthenticated.title": "A hívó nincs bejelentkezve",
+  "bones.states.unavailable.title": "A szolgáltatás átmenetileg nem érhető el",
+  "bones.states.unimplemented.title": "A kiszolgáló nem valósítja meg ezt a hívást",
+  "bones.states.unknown.title": "A kiszolgáló olyan módon hibázott, amelyet nem tud besorolni"
+}

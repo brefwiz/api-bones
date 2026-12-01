@@ -1738,6 +1738,15 @@ export declare const list_stream_of: GenExtension<MethodOptions, string>;
  */
 export declare const idempotency_key: GenExtension<MethodOptions, boolean>;
 /**
+ * Marks an RPC whose authorization kind is AUTHZ_KIND_PUBLIC (no
+ * credential) as eligible for public SDK documentation. AUTHZ_KIND_PUBLIC
+ * never implies it. Absent or false means not eligible through this option.
+ * See file header.
+ *
+ * @generated from extension: bool docs_public = 5102382;
+ */
+export declare const docs_public: GenExtension<MethodOptions, boolean>;
+/**
  * Declares this message a managed resource. See file header.
  *
  * @generated from extension: bones.v1.ResourceOption resource = 5102361;

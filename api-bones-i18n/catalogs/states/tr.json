@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "Çağrı eşzamanlı bir değişiklikle çakıştı ve durduruldu",
+  "bones.states.already_exists.title": "Oluşturulacak kaynak zaten var",
+  "bones.states.canceled.title": "Çağıran, çağrıyı bitmeden iptal etti",
+  "bones.states.data_loss.title": "Depolanan veriler kayboldu veya bozuldu",
+  "bones.states.deadline_exceeded.title": "Çağrı son tarihinden önce tamamlanmadı",
+  "bones.states.failed_precondition.title": "Sistem bu çağrıya izin veren bir durumda değil",
+  "bones.states.happy.title": "İstek geçerli ve çağrı sonucunu döndürüyor",
+  "bones.states.internal.title": "Sunucu bir iç hatayla karşılaştı",
+  "bones.states.invalid_argument.title": "İstek, sunucunun reddettiği bir değer içeriyor",
+  "bones.states.not_found.title": "İstenen kaynak mevcut değil",
+  "bones.states.out_of_range.title": "Bir değer, sunucunun kabul ettiği aralığın dışında",
+  "bones.states.permission_denied.title": "Çağıran oturum açmış ancak bunu yapma izni yok",
+  "bones.states.resource_exhausted.title": "Bir kota veya hız sınırı tükendi",
+  "bones.states.unauthenticated.title": "Çağıran oturum açmamış",
+  "bones.states.unavailable.title": "Hizmet geçici olarak kullanılamıyor",
+  "bones.states.unimplemented.title": "Sunucu bu çağrıyı uygulamıyor",
+  "bones.states.unknown.title": "Sunucu, sınıflandıramadığı bir biçimde başarısız oldu"
+}

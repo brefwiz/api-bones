@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "Der Aufruf kollidierte mit einer gleichzeitigen Änderung und wurde abgebrochen",
+  "bones.states.already_exists.title": "Die anzulegende Ressource existiert bereits",
+  "bones.states.canceled.title": "Der Aufrufer hat den Aufruf vor dem Ende abgebrochen",
+  "bones.states.data_loss.title": "Gespeicherte Daten sind verloren oder beschädigt",
+  "bones.states.deadline_exceeded.title": "Der Aufruf wurde nicht vor seiner Frist abgeschlossen",
+  "bones.states.failed_precondition.title": "Das System befindet sich nicht in einem Zustand, der diesen Aufruf erlaubt",
+  "bones.states.happy.title": "Die Anfrage ist gültig und der Aufruf liefert sein Ergebnis",
+  "bones.states.internal.title": "Der Server ist auf einen internen Fehler gestoßen",
+  "bones.states.invalid_argument.title": "Die Anfrage enthält einen Wert, den der Server ablehnt",
+  "bones.states.not_found.title": "Die angeforderte Ressource existiert nicht",
+  "bones.states.out_of_range.title": "Ein Wert liegt außerhalb des Bereichs, den der Server akzeptiert",
+  "bones.states.permission_denied.title": "Der Aufrufer ist angemeldet, darf dies aber nicht tun",
+  "bones.states.resource_exhausted.title": "Ein Kontingent oder Ratenlimit ist aufgebraucht",
+  "bones.states.unauthenticated.title": "Der Aufrufer ist nicht angemeldet",
+  "bones.states.unavailable.title": "Der Dienst ist vorübergehend nicht verfügbar",
+  "bones.states.unimplemented.title": "Der Server implementiert diesen Aufruf nicht",
+  "bones.states.unknown.title": "Der Server ist auf eine Weise fehlgeschlagen, die er nicht einordnen kann"
+}

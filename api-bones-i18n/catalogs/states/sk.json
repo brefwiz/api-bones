@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "Volanie sa dostalo do konfliktu so súbežnou zmenou a bolo prerušené",
+  "bones.states.already_exists.title": "Zdroj, ktorý sa má vytvoriť, už existuje",
+  "bones.states.canceled.title": "Volajúci zrušil volanie skôr, než skončilo",
+  "bones.states.data_loss.title": "Uložené dáta sú stratené alebo poškodené",
+  "bones.states.deadline_exceeded.title": "Volanie neskončilo pred uplynutím lehoty",
+  "bones.states.failed_precondition.title": "Systém nie je v stave, ktorý toto volanie umožňuje",
+  "bones.states.happy.title": "Požiadavka je platná a volanie vracia svoj výsledok",
+  "bones.states.internal.title": "Server narazil na vnútornú chybu",
+  "bones.states.invalid_argument.title": "Požiadavka obsahuje hodnotu, ktorú server odmieta",
+  "bones.states.not_found.title": "Požadovaný zdroj neexistuje",
+  "bones.states.out_of_range.title": "Hodnota je mimo rozsahu, ktorý server akceptuje",
+  "bones.states.permission_denied.title": "Volajúci je prihlásený, ale nemá oprávnenie to urobiť",
+  "bones.states.resource_exhausted.title": "Bola vyčerpaná kvóta alebo limit požiadaviek",
+  "bones.states.unauthenticated.title": "Volajúci nie je prihlásený",
+  "bones.states.unavailable.title": "Služba je dočasne nedostupná",
+  "bones.states.unimplemented.title": "Server toto volanie neimplementuje",
+  "bones.states.unknown.title": "Server zlyhal spôsobom, ktorý nevie zaradiť"
+}

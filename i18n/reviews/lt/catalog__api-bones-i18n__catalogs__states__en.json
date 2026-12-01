@@ -1,0 +1,36 @@
+{
+  "schema": "brefwiz.i18n.review/v1",
+  "sourceHashFormat": "fnv1a-64/utf8/nfc/lf:v1",
+  "unit": "catalog:api-bones-i18n/catalogs/states/en.json",
+  "locale": "lt",
+  "source": "api-bones-i18n/catalogs/states/en.json",
+  "target": "api-bones-i18n/catalogs/states/lt.json",
+  "sourceHash": null,
+  "keys": {
+    "bones.states.aborted.title": "9b7a8f9760683802",
+    "bones.states.already_exists.title": "6f045b663d439f19",
+    "bones.states.canceled.title": "a91380aeed24758f",
+    "bones.states.data_loss.title": "469e0b68a9b2675d",
+    "bones.states.deadline_exceeded.title": "b1ef1bb7c3f620a0",
+    "bones.states.failed_precondition.title": "3ee486c33e9d2eca",
+    "bones.states.happy.title": "cf17178c197af469",
+    "bones.states.internal.title": "0bc4e7fe36208ed8",
+    "bones.states.invalid_argument.title": "925570980c71d8bc",
+    "bones.states.not_found.title": "bc04a2e951bdf363",
+    "bones.states.out_of_range.title": "cff1ee11d65c6819",
+    "bones.states.permission_denied.title": "ef295452457256ac",
+    "bones.states.resource_exhausted.title": "b923ca72caeff904",
+    "bones.states.unauthenticated.title": "216e7fc4574df90b",
+    "bones.states.unavailable.title": "05a0e470b5c1e413",
+    "bones.states.unimplemented.title": "6819447aa1d181f8",
+    "bones.states.unknown.title": "288662f532944ed7"
+  },
+  "targetHash": "bac5cbed5a52fd14",
+  "review": "agent",
+  "verdicts": {
+    "translation-review": "pass",
+    "no-ai-slop": "pass"
+  },
+  "rounds": 1,
+  "todoHuman": 0
+}

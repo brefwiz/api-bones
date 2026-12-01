@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "L'appel est entré en conflit avec une modification concurrente et a été interrompu",
+  "bones.states.already_exists.title": "La ressource à créer existe déjà",
+  "bones.states.canceled.title": "L'appelant a annulé l'appel avant sa fin",
+  "bones.states.data_loss.title": "Des données stockées sont perdues ou corrompues",
+  "bones.states.deadline_exceeded.title": "L'appel ne s'est pas terminé avant son échéance",
+  "bones.states.failed_precondition.title": "Le système n'est pas dans un état qui permet cet appel",
+  "bones.states.happy.title": "La requête est valide et l'appel renvoie son résultat",
+  "bones.states.internal.title": "Le serveur a rencontré une erreur interne",
+  "bones.states.invalid_argument.title": "La requête contient une valeur que le serveur refuse",
+  "bones.states.not_found.title": "La ressource demandée n'existe pas",
+  "bones.states.out_of_range.title": "Une valeur est en dehors de la plage acceptée par le serveur",
+  "bones.states.permission_denied.title": "L'appelant est connecté mais n'a pas le droit d'effectuer cette action",
+  "bones.states.resource_exhausted.title": "Un quota ou une limite de débit est épuisé",
+  "bones.states.unauthenticated.title": "L'appelant n'est pas connecté",
+  "bones.states.unavailable.title": "Le service est temporairement indisponible",
+  "bones.states.unimplemented.title": "Le serveur n'implémente pas cet appel",
+  "bones.states.unknown.title": "Le serveur a échoué d'une manière qu'il ne sait pas classer"
+}

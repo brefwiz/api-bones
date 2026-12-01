@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "The call conflicted with a concurrent change and was aborted",
+  "bones.states.already_exists.title": "The resource to create already exists",
+  "bones.states.canceled.title": "The caller canceled the call before it finished",
+  "bones.states.data_loss.title": "Stored data is lost or corrupted",
+  "bones.states.deadline_exceeded.title": "The call did not finish before its deadline",
+  "bones.states.failed_precondition.title": "The system is not in a state that allows this call",
+  "bones.states.happy.title": "The request is valid and the call returns its result",
+  "bones.states.internal.title": "The server hit an internal error",
+  "bones.states.invalid_argument.title": "The request holds a value the server refuses",
+  "bones.states.not_found.title": "The requested resource does not exist",
+  "bones.states.out_of_range.title": "A value is outside the range the server accepts",
+  "bones.states.permission_denied.title": "The caller is signed in but is not allowed to do this",
+  "bones.states.resource_exhausted.title": "A quota or rate limit is used up",
+  "bones.states.unauthenticated.title": "The caller is not signed in",
+  "bones.states.unavailable.title": "The service is temporarily unavailable",
+  "bones.states.unimplemented.title": "The server does not implement this call",
+  "bones.states.unknown.title": "The server failed in a way it cannot classify"
+}

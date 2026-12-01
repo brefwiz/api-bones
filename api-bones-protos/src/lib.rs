@@ -41,6 +41,7 @@
 //! repo. See the README for the canonical schema inventory.
 
 pub mod delegation_templates;
+pub mod docs_public;
 pub mod error_args;
 
 const PAGINATION_PROTO: &[u8] = include_bytes!("../proto/bones/v1/pagination.proto");
@@ -563,6 +564,7 @@ mod tests {
             "AutomationAction automation_action = 5102364;",
             "string batch_of = 5102367;",
             "bool idempotency_key = 5102375;",
+            "bool docs_public = 5102382;",
             "AutomationTrigger automation_trigger = 5102363;",
             "DataClassification classification = 5102365;",
             "string meaning = 5102368;",

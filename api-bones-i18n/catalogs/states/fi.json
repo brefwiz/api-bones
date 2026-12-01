@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "Kutsu ristiriiteli samanaikaisen muutoksen kanssa ja keskeytettiin",
+  "bones.states.already_exists.title": "Luotava resurssi on jo olemassa",
+  "bones.states.canceled.title": "Kutsuja peruutti kutsun ennen sen päättymistä",
+  "bones.states.data_loss.title": "Tallennettuja tietoja on kadonnut tai vioittunut",
+  "bones.states.deadline_exceeded.title": "Kutsu ei valmistunut määräaikaan mennessä",
+  "bones.states.failed_precondition.title": "Järjestelmä ei ole tilassa, joka sallii tämän kutsun",
+  "bones.states.happy.title": "Pyyntö on kelvollinen ja kutsu palauttaa tuloksensa",
+  "bones.states.internal.title": "Palvelin kohtasi sisäisen virheen",
+  "bones.states.invalid_argument.title": "Pyyntö sisältää arvon, jonka palvelin hylkää",
+  "bones.states.not_found.title": "Pyydettyä resurssia ei ole olemassa",
+  "bones.states.out_of_range.title": "Arvo on palvelimen hyväksymän alueen ulkopuolella",
+  "bones.states.permission_denied.title": "Kutsuja on kirjautunut sisään, mutta sillä ei ole oikeutta tähän",
+  "bones.states.resource_exhausted.title": "Kiintiö tai nopeusraja on käytetty loppuun",
+  "bones.states.unauthenticated.title": "Kutsuja ei ole kirjautunut sisään",
+  "bones.states.unavailable.title": "Palvelu ei ole tilapäisesti käytettävissä",
+  "bones.states.unimplemented.title": "Palvelin ei toteuta tätä kutsua",
+  "bones.states.unknown.title": "Palvelin epäonnistui tavalla, jota se ei osaa luokitella"
+}

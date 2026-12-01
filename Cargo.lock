@@ -297,6 +297,7 @@ dependencies = [
  "prost-reflect",
  "protox",
  "serde_json",
+ "unicode-normalization",
 ]
 
 [[package]]

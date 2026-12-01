@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "Kallet kolliderte med en samtidig endring og ble avbrutt",
+  "bones.states.already_exists.title": "Ressursen som skal opprettes, finnes allerede",
+  "bones.states.canceled.title": "Den som kalte, avbrøt kallet før det var ferdig",
+  "bones.states.data_loss.title": "Lagrede data er tapt eller skadet",
+  "bones.states.deadline_exceeded.title": "Kallet ble ikke ferdig før fristen",
+  "bones.states.failed_precondition.title": "Systemet er ikke i en tilstand som tillater dette kallet",
+  "bones.states.happy.title": "Forespørselen er gyldig, og kallet returnerer resultatet sitt",
+  "bones.states.internal.title": "Serveren støtte på en intern feil",
+  "bones.states.invalid_argument.title": "Forespørselen inneholder en verdi som serveren avviser",
+  "bones.states.not_found.title": "Den forespurte ressursen finnes ikke",
+  "bones.states.out_of_range.title": "En verdi er utenfor området serveren godtar",
+  "bones.states.permission_denied.title": "Den som kaller, er logget inn, men har ikke tillatelse til dette",
+  "bones.states.resource_exhausted.title": "En kvote eller hastighetsgrense er brukt opp",
+  "bones.states.unauthenticated.title": "Den som kaller, er ikke logget inn",
+  "bones.states.unavailable.title": "Tjenesten er midlertidig utilgjengelig",
+  "bones.states.unimplemented.title": "Serveren implementerer ikke dette kallet",
+  "bones.states.unknown.title": "Serveren feilet på en måte den ikke kan klassifisere"
+}

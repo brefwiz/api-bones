@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "Poziv je došao u sukob s istodobnom izmjenom i prekinut je",
+  "bones.states.already_exists.title": "Resurs koji treba stvoriti već postoji",
+  "bones.states.canceled.title": "Pozivatelj je otkazao poziv prije nego što je završio",
+  "bones.states.data_loss.title": "Pohranjeni podaci izgubljeni su ili oštećeni",
+  "bones.states.deadline_exceeded.title": "Poziv nije završio prije isteka roka",
+  "bones.states.failed_precondition.title": "Sustav nije u stanju koje dopušta ovaj poziv",
+  "bones.states.happy.title": "Zahtjev je valjan i poziv vraća svoj rezultat",
+  "bones.states.internal.title": "Poslužitelj je naišao na unutarnju pogrešku",
+  "bones.states.invalid_argument.title": "Zahtjev sadrži vrijednost koju poslužitelj odbija",
+  "bones.states.not_found.title": "Traženi resurs ne postoji",
+  "bones.states.out_of_range.title": "Vrijednost je izvan raspona koji poslužitelj prihvaća",
+  "bones.states.permission_denied.title": "Pozivatelj je prijavljen, ali to ne smije učiniti",
+  "bones.states.resource_exhausted.title": "Iscrpljena je kvota ili ograničenje učestalosti",
+  "bones.states.unauthenticated.title": "Pozivatelj nije prijavljen",
+  "bones.states.unavailable.title": "Usluga je privremeno nedostupna",
+  "bones.states.unimplemented.title": "Poslužitelj ne implementira ovaj poziv",
+  "bones.states.unknown.title": "Poslužitelj je zakazao na način koji ne zna razvrstati"
+}

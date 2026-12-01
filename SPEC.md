@@ -134,6 +134,28 @@ sdk_surfaces:
       rust:
         delivery: package
         packages: [api-bones-protos, api-bones-automation]
+  # The method option `bones.v1.docs_public`, read back from a descriptor by
+  # `api_bones_protos::docs_public::declares_docs_public`: the explicit opt-in
+  # that makes a public RPC eligible for public SDK docs. The artefacts are the
+  # shipped `bones/v1` proto and that reader, which no TypeScript package
+  # wraps -- so this surface is Rust alone, the same way
+  # error-catalog-declarations is.
+  docs-public:
+    contract: tests/features/docs_public.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones-protos]
+  # The canonical `@state` catalog: one phrase per scenario state and platform
+  # locale, read for the exact locale with no fallback. The catalog and its
+  # check ship in api-bones-i18n, which no TypeScript package wraps -- so this
+  # surface is Rust alone.
+  state-catalog:
+    contract: tests/features/state_catalog.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones-i18n]
   # Which entry of the TypeScript package carries workload identity. Rust has
   # no entry split: the crate is server-only, so this surface is TS alone.
   connect-workload-identity:

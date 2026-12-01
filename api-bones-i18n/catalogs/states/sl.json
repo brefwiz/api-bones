@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "Klic je bil v navzkrižju s sočasno spremembo in je bil prekinjen",
+  "bones.states.already_exists.title": "Vir, ki ga je treba ustvariti, že obstaja",
+  "bones.states.canceled.title": "Klicatelj je preklical klic, preden se je končal",
+  "bones.states.data_loss.title": "Shranjeni podatki so izgubljeni ali poškodovani",
+  "bones.states.deadline_exceeded.title": "Klic se ni končal pred rokom",
+  "bones.states.failed_precondition.title": "Sistem ni v stanju, ki dovoljuje ta klic",
+  "bones.states.happy.title": "Zahteva je veljavna in klic vrne svoj rezultat",
+  "bones.states.internal.title": "Strežnik je naletel na notranjo napako",
+  "bones.states.invalid_argument.title": "Zahteva vsebuje vrednost, ki jo strežnik zavrača",
+  "bones.states.not_found.title": "Zahtevani vir ne obstaja",
+  "bones.states.out_of_range.title": "Vrednost je zunaj obsega, ki ga strežnik sprejema",
+  "bones.states.permission_denied.title": "Klicatelj je prijavljen, vendar tega ne sme storiti",
+  "bones.states.resource_exhausted.title": "Kvota ali omejitev hitrosti je porabljena",
+  "bones.states.unauthenticated.title": "Klicatelj ni prijavljen",
+  "bones.states.unavailable.title": "Storitev začasno ni na voljo",
+  "bones.states.unimplemented.title": "Strežnik tega klica ne izvaja",
+  "bones.states.unknown.title": "Strežnik je odpovedal na način, ki ga ne zna razvrstiti"
+}

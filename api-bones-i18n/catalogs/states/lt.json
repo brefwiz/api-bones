@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "Iškvietimas konfliktavo su vienalaikiu pakeitimu ir buvo nutrauktas",
+  "bones.states.already_exists.title": "Kuriamas išteklius jau egzistuoja",
+  "bones.states.canceled.title": "Iškvietėjas atšaukė iškvietimą, kol jis nebuvo baigtas",
+  "bones.states.data_loss.title": "Saugomi duomenys prarasti arba sugadinti",
+  "bones.states.deadline_exceeded.title": "Iškvietimas nebuvo baigtas iki termino",
+  "bones.states.failed_precondition.title": "Sistema nėra būsenos, kuri leidžia šį iškvietimą",
+  "bones.states.happy.title": "Užklausa galioja, o iškvietimas grąžina savo rezultatą",
+  "bones.states.internal.title": "Serveris susidūrė su vidine klaida",
+  "bones.states.invalid_argument.title": "Užklausoje yra reikšmė, kurią serveris atmeta",
+  "bones.states.not_found.title": "Prašomas išteklius neegzistuoja",
+  "bones.states.out_of_range.title": "Reikšmė yra už serverio priimamo diapazono ribų",
+  "bones.states.permission_denied.title": "Iškvietėjas prisijungęs, bet neturi teisės to daryti",
+  "bones.states.resource_exhausted.title": "Kvota arba spartos riba išnaudota",
+  "bones.states.unauthenticated.title": "Iškvietėjas neprisijungęs",
+  "bones.states.unavailable.title": "Paslauga laikinai nepasiekiama",
+  "bones.states.unimplemented.title": "Serveris šio iškvietimo neįgyvendina",
+  "bones.states.unknown.title": "Serveris sutriko būdu, kurio negali klasifikuoti"
+}
