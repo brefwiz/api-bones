@@ -54,6 +54,8 @@ const AUTOMATION_MANIFEST_PROTO: &[u8] =
 const DELEGATION_PROTO: &[u8] = include_bytes!("../proto/bones/v1/delegation.proto");
 const BATCH_PROTO: &[u8] = include_bytes!("../proto/bones/v1/batch.proto");
 const FIELDS_PROTO: &[u8] = include_bytes!("../proto/bones/v1/fields.proto");
+const ADDRESS_PROTO: &[u8] = include_bytes!("../proto/bones/v1/address.proto");
+const STRUCTURED_DATA_PROTO: &[u8] = include_bytes!("../proto/bones/v1/structured_data.proto");
 const STREAM_PROTO: &[u8] = include_bytes!("../proto/bones/v1/stream.proto");
 const BOUNDARY_PROTO: &[u8] = include_bytes!("../proto/bones/sdk/v1/boundary.proto");
 const FIELD_BEHAVIOR_PROTO: &[u8] = include_bytes!("../vendor/google/api/field_behavior.proto");
@@ -78,6 +80,8 @@ pub fn files() -> impl Iterator<Item = (&'static str, &'static [u8])> {
         ),
         ("bones/v1/delegation.proto", DELEGATION_PROTO),
         ("bones/v1/stream.proto", STREAM_PROTO),
+        ("bones/v1/address.proto", ADDRESS_PROTO),
+        ("bones/v1/structured_data.proto", STRUCTURED_DATA_PROTO),
         ("bones/v1/batch.proto", BATCH_PROTO),
         ("bones/v1/fields.proto", FIELDS_PROTO),
         ("bones/sdk/v1/boundary.proto", BOUNDARY_PROTO),
@@ -91,9 +95,68 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ships_twelve_files() {
+    fn ships_fourteen_files() {
         let v: Vec<_> = files().collect();
-        assert_eq!(v.len(), 12);
+        assert_eq!(v.len(), 14);
+    }
+
+    #[test]
+    fn address_proto_declares_postal_address_without_label() {
+        let (_, bytes) = files()
+            .find(|(p, _)| *p == "bones/v1/address.proto")
+            .expect("address.proto shipped");
+        let text = std::str::from_utf8(bytes).unwrap();
+        assert!(text.contains("message PostalAddress"));
+        for f in [
+            "line1",
+            "line2",
+            "locality",
+            "region",
+            "postal_code",
+            "country",
+        ] {
+            assert!(
+                text.contains(&format!("optional string {f} =")),
+                "missing {f}"
+            );
+        }
+        assert!(!text.contains("label"));
+    }
+
+    #[test]
+    fn structured_data_proto_declares_fragment_envelope() {
+        let (_, bytes) = files()
+            .find(|(p, _)| *p == "bones/v1/structured_data.proto")
+            .expect("structured_data.proto shipped");
+        let text = std::str::from_utf8(bytes).unwrap();
+        assert!(text.contains("message StructuredDataFragment"));
+        assert!(text.contains("string json_ld = 1;"));
+        assert!(text.contains("bool indexable = 2;"));
+    }
+
+    #[test]
+    fn structured_data_proto_declares_event_twin() {
+        let (_, bytes) = files()
+            .find(|(p, _)| *p == "bones/v1/structured_data.proto")
+            .expect("structured_data.proto shipped");
+        let text = std::str::from_utf8(bytes).unwrap();
+        assert!(text.contains("message StructuredEvent"));
+        for f in [
+            "string id = 1;",
+            "string organizer_org_id = 2;",
+            "google.protobuf.Timestamp demand_closes_at = 3;",
+            "int32 remaining_attendee_capacity = 4;",
+            "StructuredEventStatus status = 5;",
+            "repeated google.protobuf.Timestamp previous_starts_at = 6;",
+            "optional string series_id = 7;",
+            "bool is_accessible_for_free = 8;",
+            "STRUCTURED_EVENT_STATUS_UNSPECIFIED = 0;",
+            "STRUCTURED_EVENT_STATUS_SCHEDULED = 1;",
+            "STRUCTURED_EVENT_STATUS_CANCELLED = 2;",
+            "STRUCTURED_EVENT_STATUS_RESCHEDULED = 3;",
+        ] {
+            assert!(text.contains(f), "missing {f}");
+        }
     }
 
     #[test]

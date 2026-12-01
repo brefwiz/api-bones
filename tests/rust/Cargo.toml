@@ -176,5 +176,9 @@ name = "docs_public"
 harness = false
 
 [[test]]
+name = "shared_value_types"
+harness = false
+
+[[test]]
 name = "state_catalog"
 harness = false

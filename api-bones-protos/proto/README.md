@@ -17,6 +17,8 @@ proto/
     ├── queries.proto      # SortDirection, SortField, SortParams
     │                      # FilterOp, FilterEntry, FilterParams
     │                      # SearchParams
+    ├── address.proto      # PostalAddress
+    ├── structured_data.proto # StructuredDataFragment, StructuredEvent, StructuredEventStatus
     ├── errors.proto       # ValidationFailure
     └── ratelimit.proto    # RateLimitInfo
 ```

@@ -1295,6 +1295,14 @@ pub struct DocsPublicWorld {
     pub documented: Option<bool>,
 }
 
+/// The contract a scenario declares and the shared message its field is
+/// typed with, once read back.
+#[derive(Debug, Default, cucumber::World)]
+pub struct SharedValueTypesWorld {
+    pub source: String,
+    pub shape: Option<prost_reflect::MessageDescriptor>,
+}
+
 /// The state asked about and the answer the catalog gave.
 #[derive(Debug, Default, cucumber::World)]
 pub struct StateCatalogWorld {

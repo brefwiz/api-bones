@@ -42,6 +42,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 |-----------------------------------|----------|
 | `bones/v1/pagination.proto`       | `PageRequest`, `PageResponse`, `OffsetPageRequest`, `OffsetPageResponse` |
 | `bones/v1/queries.proto`          | `SortDirection`, `SortField`, `SortParams`, `FilterOp`, `FilterEntry`, `FilterParams`, `SearchParams` |
+| `bones/v1/address.proto`          | `PostalAddress` |
+| `bones/v1/structured_data.proto`  | `StructuredDataFragment`, `StructuredEvent`, `StructuredEventStatus` |
 | `bones/v1/errors.proto`           | `ValidationFailure` |
 | `bones/v1/ratelimit.proto`        | `RateLimitInfo` |
 | `bones/v1/stream.proto`           | `StreamControl`, `Drain`, `Checkpoint` |

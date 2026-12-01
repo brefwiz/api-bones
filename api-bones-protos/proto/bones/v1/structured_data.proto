@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: MIT
+//
+// Envelope for structured-data fragments and the typed event twin.
+
+syntax = "proto3";
+
+package bones.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// One structured-data fragment.
+message StructuredDataFragment {
+  // The fragment as a JSON-LD document. The producer MUST write `<`, `>`, `&`,
+  // U+2028 and U+2029 inside strings as \uXXXX escapes. A consumer MUST NEVER
+  // inline this field raw into a `<script type="application/ld+json">`: parse
+  // it and re-serialize it with the same escaping first.
+  string json_ld = 1;
+  // Whether search engines may index the fragment. True only when the producer
+  // has proven the fragment indexable; absent or unknown input means false,
+  // and the proto3 default (false) is the closed state. A composer never turns
+  // a fragment's false into true, and a composed page is true only when every
+  // fragment it composes is true.
+  bool indexable = 2;
+}
+
+// The state of an event, independent of any product's own status type.
+enum StructuredEventStatus {
+  STRUCTURED_EVENT_STATUS_UNSPECIFIED = 0;
+  STRUCTURED_EVENT_STATUS_SCHEDULED = 1;
+  STRUCTURED_EVENT_STATUS_CANCELLED = 2;
+  STRUCTURED_EVENT_STATUS_RESCHEDULED = 3;
+}
+
+// The typed twin of an event's JSON-LD fragment: what a composer needs
+// without parsing the JSON.
+message StructuredEvent {
+  // The event's JSON-LD `@id`: the producer's full URN for the event node,
+  // never a bare id.
+  string id = 1;
+  // The organization that owns the event.
+  string organizer_org_id = 2;
+  // The instant new demand closes.
+  google.protobuf.Timestamp demand_closes_at = 3;
+  // Attendee places still open on the slot.
+  int32 remaining_attendee_capacity = 4;
+  StructuredEventStatus status = 5;
+  // The start instants a rescheduled slot held before.
+  repeated google.protobuf.Timestamp previous_starts_at = 6;
+  // The producer's full URN for the optional series node the event belongs
+  // to, set only when it belongs to one, and then equal to the `@id` of the
+  // fragment's series node (`superEvent`). Unset otherwise.
+  optional string series_id = 7;
+  // Whether attending is free (schema.org `isAccessibleForFree`), copied from
+  // the series' own free flag; false when the event belongs to no series.
+  bool is_accessible_for_free = 8;
+}

@@ -356,6 +356,7 @@ e2e-lane-rust: sdk-call-record ## The Gherkin contracts, then the ffi sdk-call l
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test error_catalog_declarations
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test keyed_writes
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test docs_public
+	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test shared_value_types
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test state_catalog
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_stream_control
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_stream_rotation

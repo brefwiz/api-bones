@@ -146,6 +146,19 @@ sdk_surfaces:
       rust:
         delivery: package
         packages: [api-bones-protos]
+  # The shared value messages `bones.v1.PostalAddress`,
+  # `bones.v1.StructuredDataFragment` and `bones.v1.StructuredEvent` (the
+  # event's typed twin: identity, timing, capacity, status, the series it
+  # belongs to when it belongs to one, and whether attending is free), which a
+  # contract types its fields with instead of declaring its own copy. They
+  # ship in api-bones-protos, which no TypeScript package wraps -- so this
+  # surface is Rust alone, the same way docs-public is.
+  shared-value-types:
+    contract: tests/features/shared_value_types.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones-protos]
   # The canonical `@state` catalog: one phrase per scenario state and platform
   # locale, read for the exact locale with no fallback. The catalog and its
   # check ship in api-bones-i18n, which no TypeScript package wraps -- so this
