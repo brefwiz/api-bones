@@ -404,19 +404,25 @@ where
             let deadline = headers
                 .timeout_budget()
                 .and_then(|timeout| Instant::now().checked_add(timeout));
-            let answer = fetch_with_retry(
-                move || {
+            let answer = self
+                .wire
+                .renewing(call.guard, move |lease| {
                     let request = request.clone();
-                    async move {
-                        let credential = self.wire.verify(call.guard).await?;
-                        let options = headers.call_options(&credential.headers)?;
-                        (self.plan.single)(request, options).await
-                    }
-                },
-                retries_for(Idempotency::NoSideEffects),
-                deadline,
-            )
-            .await;
+                    fetch_with_retry(
+                        move || {
+                            let request = request.clone();
+                            let lease = lease.clone();
+                            async move {
+                                let credential = lease.credential(&self.wire, call.guard).await?;
+                                let options = headers.call_options(&credential.headers)?;
+                                (self.plan.single)(request, options).await
+                            }
+                        },
+                        retries_for(Idempotency::NoSideEffects),
+                        deadline,
+                    )
+                })
+                .await;
             if self.wire.verify(call.guard).await.is_err() {
                 return fail(item_error::identity_changed());
             }

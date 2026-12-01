@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use api_bones::connect::fetch_with_retry;
-use api_bones_batch::{Credential, CredentialSource, HeaderPair};
+use api_bones_batch::{Credential, CredentialSource, HeaderPair, Refreshed};
 use api_bones_rt as rt;
 use api_bones_transport::Deadline;
 use connectrpc::{ConnectError, ErrorCode};
@@ -15,7 +15,7 @@ use serde_json::json;
 
 use super::abort::AbortFlag;
 use super::attempt::Attempt;
-use super::identity::{Refreshed, WalkGuard};
+use super::identity::WalkGuard;
 use super::{CallEnv, refusal};
 use crate::ctx::CallCtx;
 use crate::error::{CANCELED, Error};
@@ -238,7 +238,7 @@ impl Plan<'_> {
                         return Err(refused);
                     };
                     let flights = &self.env.flights;
-                    let refreshed = flights.refresh(&guard, &self.env.credentials, &held).await;
+                    let refreshed = flights.refresh(&*guard, &self.env.credentials, &held).await;
                     match refreshed {
                         Err(error) => {
                             // The caller's credential cannot be renewed: its

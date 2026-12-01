@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use crate::world::{
     BatchWorld, FailRule, Gate, GroupRead, WidgetPartsCall, WidgetRequest, WidgetsData,
-    WidgetsServed, token_credential,
+    WidgetsServed, token_credential, writer_credential,
 };
 use api_bones_batch::{
     BatchRecord, BatchResults, Batched, CallHeaders, Credential, CredentialAsk, Observer,
@@ -32,8 +32,8 @@ use api_bones_contract_rust::{
     ListWidgetPartsUnspecifiedRequest, ListWidgetPartsUnspecifiedResponse, PageResponse,
     UpdateWidgetPartsRequest, UpdateWidgetPartsResponse, ValidationFailure, Widget,
     WidgetDescriptions, WidgetGets, WidgetPartLists, WidgetPartsGroup, WidgetResult,
-    WidgetsService, WidgetsServiceClient, WidgetsServiceExt, WireErrorInfo, describe_widget_result,
-    widget_result,
+    WidgetsService, WidgetsServiceClient, WidgetsServiceExt, WidgetsServiceLists, WireErrorInfo,
+    describe_widget_result, widget_result,
 };
 use api_bones_transport::HttpTransport;
 use connectrpc::client::{CallOptions, ClientConfig};
@@ -890,14 +890,33 @@ pub(super) async fn client(world: &mut BatchWorld) -> WidgetsBatched {
         credential: world.credential.clone(),
     };
     let issuers = world.issuers.clone();
+    let arrivals = world.data.clone();
     let start: Arc<dyn Fn(connectrpc::BoundServer) -> tokio::task::JoinHandle<()> + Send + Sync> =
         Arc::new(move |bound| {
             let router = WidgetsServiceExt::register(Arc::new(service.clone()), Router::new());
             let issuers = issuers.clone();
+            let arrivals = arrivals.clone();
             let service = connectrpc::ConnectRpcService::new(router).with_interceptor(
                 connectrpc::unary_interceptor(move |mut request, next| {
                     let issuers = issuers.clone();
+                    let arrivals = arrivals.clone();
                     Box::pin(async move {
+                        let presented = request
+                            .ctx
+                            .header("authorization")
+                            .and_then(|value| value.to_str().ok())
+                            .and_then(|value| value.strip_prefix("Bearer "))
+                            .unwrap_or_default()
+                            .to_owned();
+                        {
+                            let mut data = lock(&arrivals);
+                            data.arrivals.push(presented.clone());
+                            if data.refuse_every_credential
+                                || data.refused_credentials.contains(&presented)
+                            {
+                                return Err(ConnectError::unauthenticated("credential refused"));
+                            }
+                        }
                         let authorization = request
                             .ctx
                             .header("authorization")
@@ -956,6 +975,8 @@ pub(super) async fn client(world: &mut BatchWorld) -> WidgetsBatched {
 
     let source = world.credential.clone();
     let source_failed = world.source_failed.clone();
+    let renewal = world.renewal.clone();
+    let renewals_asked = world.renewals_asked.clone();
     let records = world.records.clone();
     let after_first_chunk = world.after_first_chunk.clone();
     let switch = world.credential.clone();
@@ -970,9 +991,19 @@ pub(super) async fn client(world: &mut BatchWorld) -> WidgetsBatched {
     let config = ClientConfig::new(format!("http://{addr}").parse().expect("a loopback uri"));
     let batched = Batched::new(
         WidgetsServiceClient::new(HttpTransport::h2c(), config),
-        move |_: CredentialAsk| {
+        move |ask: CredentialAsk| {
             let answer = if source_failed.load(std::sync::atomic::Ordering::SeqCst) {
                 Err(ConnectError::unauthenticated("session source unavailable"))
+            } else if ask.refresh {
+                renewals_asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                match lock(&renewal).take() {
+                    Some(Ok(next)) => {
+                        *lock(&source) = next.clone();
+                        Ok(next)
+                    }
+                    Some(Err(error)) => Err(error),
+                    None => Ok(lock(&source).clone()),
+                }
             } else {
                 Ok(lock(&source).clone())
             };
@@ -1258,6 +1289,62 @@ async fn given_refresh_component(world: &mut BatchWorld, what: String) {
         other => panic!("the contract names an identity part this step cannot change: {other}"),
     };
     *lock(&world.after_first_chunk) = Some(next);
+}
+
+/// The bearer token `credential` presents.
+fn bearer_of(credential: &Credential) -> String {
+    credential
+        .headers
+        .iter()
+        .find(|(name, _)| name == "authorization")
+        .and_then(|(_, value)| value.strip_prefix(b"Bearer "))
+        .map(|token| String::from_utf8(token.to_vec()).expect("a bearer token is text"))
+        .expect("the caller presents a bearer token")
+}
+
+#[given("the server refuses the credential the caller holds as unauthenticated")]
+fn given_server_refuses_held(world: &mut BatchWorld) {
+    let held = bearer_of(&lock(&world.credential));
+    lock(&world.data).refused_credentials.push(held);
+}
+
+#[given("the server refuses every credential as unauthenticated")]
+fn given_server_refuses_every(world: &mut BatchWorld) {
+    lock(&world.data).refuse_every_credential = true;
+}
+
+#[given("the token source renews the caller's credential to another of the same caller")]
+async fn given_renews_same_caller(world: &mut BatchWorld) {
+    let identity = lock(&world.credential).identity.clone();
+    let renewed = writer_credential(&world.issuers, &identity.subject, &identity.org).await;
+    *lock(&world.renewal) = Some(Ok(renewed.clone()));
+    world.renewed_to = Some(renewed);
+}
+
+#[given(
+    expr = "the token source renews the caller's credential to one of subject {string} of organization {string}"
+)]
+async fn given_renews_other_caller(world: &mut BatchWorld, subject: String, org: String) {
+    let renewed = token_credential(&world.issuers, &subject, &org).await;
+    *lock(&world.renewal) = Some(Ok(renewed.clone()));
+    world.renewed_to = Some(renewed);
+}
+
+#[given("the token source has nothing newer than the caller's credential")]
+fn given_source_has_nothing_newer(world: &mut BatchWorld) {
+    *lock(&world.renewal) = None;
+}
+
+#[given("the token source cannot renew the caller's credential")]
+fn given_source_cannot_renew(world: &mut BatchWorld) {
+    *lock(&world.renewal) = Some(Err(ConnectError::unavailable("identity provider is down")));
+}
+
+#[given("the token source cannot answer")]
+fn given_source_cannot_answer(world: &mut BatchWorld) {
+    world
+        .source_failed
+        .store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
 // ---- When: explicit batches -------------------------------------------------------
@@ -2143,6 +2230,24 @@ async fn when_batch_list(world: &mut BatchWorld, parents: String) {
     remember_groups(world, groups);
 }
 
+#[when(expr = "the caller lists the parts of {string} through the platform list call")]
+async fn when_platform_list(world: &mut BatchWorld, parent: String) {
+    let batched = client(world).await;
+    let call = batched.list_widget_parts(ListWidgetPartsRequest {
+        widget_id: parent.clone(),
+        ..Default::default()
+    });
+    let pages: Vec<Result<String, api_bones_page::PageError>> =
+        api_bones_page::ListCall::items(call).collect().await;
+    let (items, error) = split_pages(pages);
+    world.groups = vec![GroupRead {
+        parent_id: parent,
+        items,
+        error,
+    }];
+    world.group_calls = vec![None];
+}
+
 #[given(expr = "the caller has batch-listed the parts of {string}")]
 async fn given_batch_list(world: &mut BatchWorld, parents: String) {
     let batched = client(world).await;
@@ -2175,6 +2280,24 @@ async fn drain_parts(
     (delivered, None)
 }
 
+fn split_pages(
+    pages: Vec<Result<String, api_bones_page::PageError>>,
+) -> (Vec<String>, Option<ConnectError>) {
+    let mut delivered = Vec::new();
+    for step in pages {
+        match step {
+            Ok(part) => delivered.push(part),
+            Err(refused) => {
+                let api_bones_page::PageErrorKind::Rpc(cause) = refused.kind else {
+                    panic!("unexpected cursor refusal in group continuation");
+                };
+                return (delivered, Some(cause));
+            }
+        }
+    }
+    (delivered, None)
+}
+
 #[when(expr = "the consumer continues parts group {int}")]
 async fn when_continue_group(world: &mut BatchWorld, position: usize) {
     let call = world
@@ -2186,6 +2309,25 @@ async fn when_continue_group(world: &mut BatchWorld, position: usize) {
     let (parts, refusal) = drain_parts(call.items()).await;
     world.groups[position - 1].items = parts;
     world.groups[position - 1].error = refusal;
+}
+
+#[when("the consumer continues the list call of parts group 1")]
+async fn when_continue_group_call(world: &mut BatchWorld) {
+    let call = world
+        .group_calls
+        .first_mut()
+        .expect("seeded group")
+        .take()
+        .expect("seeded group call");
+    let parent_id = world.groups[0].parent_id.clone();
+    let pages: Vec<Result<String, api_bones_page::PageError>> =
+        api_bones_page::ListCall::items(call).collect().await;
+    let (items, error) = split_pages(pages);
+    world.groups = vec![GroupRead {
+        parent_id,
+        items,
+        error,
+    }];
 }
 
 // ---- Then: results ------------------------------------------------------------------
@@ -2697,6 +2839,72 @@ fn then_received_none(world: &mut BatchWorld) {
         "the server was asked: {:?}",
         seen(world)
     );
+}
+
+fn arrivals(world: &BatchWorld) -> Vec<String> {
+    lock(&world.data).arrivals.clone()
+}
+
+#[then(expr = "the server was sent {int} request(s) in all")]
+fn then_sent_in_all(world: &mut BatchWorld, count: usize) {
+    assert_eq!(arrivals(world).len(), count);
+}
+
+#[then("the first request carried the credential the server refused")]
+fn then_first_carried_refused(world: &mut BatchWorld) {
+    let refused = lock(&world.data).refused_credentials.clone();
+    let sent = arrivals(world);
+    assert!(
+        refused.contains(sent.first().expect("a request arrived")),
+        "the first request did not carry a refused credential"
+    );
+}
+
+#[then("the second request carried the renewed credential")]
+fn then_second_carried_renewed(world: &mut BatchWorld) {
+    let renewed = bearer_of(world.renewed_to.as_ref().expect("a renewal was scripted"));
+    let sent = arrivals(world);
+    assert_eq!(sent.get(1), Some(&renewed));
+}
+
+#[then("the last request carried the renewed credential")]
+fn then_last_carried_renewed(world: &mut BatchWorld) {
+    let renewed = bearer_of(world.renewed_to.as_ref().expect("a renewal was scripted"));
+    let sent = arrivals(world);
+    assert_eq!(sent.last(), Some(&renewed));
+}
+
+#[then(expr = "the token source was asked to renew {int} time(s)")]
+fn then_renewals_asked(world: &mut BatchWorld, count: usize) {
+    assert_eq!(
+        world
+            .renewals_asked
+            .load(std::sync::atomic::Ordering::SeqCst),
+        count
+    );
+}
+
+#[then(expr = "every position carries the server's refusal {string}")]
+fn then_every_server_refusal(world: &mut BatchWorld, message: String) {
+    assert!(!world.results.is_empty(), "the caller got no results");
+    for outcome in &world.results {
+        let error = outcome.as_ref().expect_err("the position was served");
+        assert_eq!(error.code, ErrorCode::Unauthenticated);
+        assert_eq!(error.message.as_deref(), Some(message.as_str()));
+        assert!(error_info(error).is_none_or(|info| info.code != "BATCH_IDENTITY_CHANGED"));
+    }
+}
+
+#[then("no position carries the token source's own words")]
+fn then_no_source_words(world: &mut BatchWorld) {
+    assert!(!world.results.is_empty(), "the caller got no results");
+    for outcome in &world.results {
+        let error = outcome.as_ref().expect_err("the position was served");
+        let shown = format!("{error:?} {:?}", error.message);
+        for words in ["identity provider is down", "session source unavailable"] {
+            assert!(!shown.contains(words), "the caller was told: {shown}");
+        }
+    }
 }
 
 /// The item counts of the requests of `rpc`, in the order they arrived.

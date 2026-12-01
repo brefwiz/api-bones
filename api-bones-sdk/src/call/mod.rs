@@ -62,7 +62,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use api_bones::connect::{Idempotency, retries_for};
-use api_bones_batch::{Anonymous, CredentialSource};
+use api_bones_batch::{Anonymous, CredentialSource, RefreshFlights};
 use api_bones_page::{
     ListCall as PageCall, MetadataFetch, Page, PageOptions, PagedRequest, PagedResponse,
     RevisionCache,
@@ -81,7 +81,7 @@ use crate::ctx::CallCtx;
 use crate::error::Error;
 use crate::handle::{self, Batch, Handle, ListCall, Stream};
 use crate::span::{ActiveSpan, SpanKind, Tracer};
-use identity::{RefreshFlights, Session, WalkGuard};
+use identity::{Session, WalkGuard};
 use reopen::Reopen;
 use run::{Plan, Route};
 

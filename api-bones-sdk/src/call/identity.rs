@@ -1,22 +1,19 @@
 // SPDX-License-Identifier: MIT
 //! Who a call is made as, checked before every send and after every answer.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use api_bones::connect::error_info;
 use api_bones_batch::{
     BATCH_IDENTITY_CHANGED, Credential, CredentialAsk, CredentialFuture, CredentialGuard,
-    CredentialSource,
+    CredentialSource, RefreshGuard, unanswered,
 };
 use api_bones_page::{CacheIdentity, IdentityFn, RevisionCache};
-use api_bones_rt::{BoxFuture, BoxStream, MaybeSend};
+use api_bones_rt::{BoxStream, MaybeSend};
 use connectrpc::ConnectError;
-use futures_util::future::{FutureExt as _, Shared};
 use futures_util::lock::Mutex as Gate;
 use futures_util::{StreamExt as _, stream};
 
-use super::host::unanswered;
 use super::{CallEnv, refusal};
 use crate::error::{Error, is_sdk_refusal};
 
@@ -33,157 +30,15 @@ async fn read(
     source: &dyn CredentialSource,
     ask: CredentialAsk,
 ) -> Result<Credential, ConnectError> {
-    source.current(ask).await.map_err(|error| {
-        if is_sdk_refusal(&error) {
-            error
-        } else {
-            unanswered()
-        }
-    })
+    source.current(ask).await.map_err(unreadable)
 }
 
-/// What a refresh of the credential a server refused came to.
-pub(crate) enum Refreshed {
-    /// The source renewed the credential, still for the same caller: send
-    /// this one.
-    Replay(Credential),
-    /// The refresh ended without a credential to send: the source has nothing
-    /// newer than the credential that was refused (`error` is `None`, and the
-    /// call ends with the server's own refusal), or the refresh failed
-    /// (`error`). `first` is whether this call is the first of the refresh's
-    /// waiters to hear it: the one that tells the host and drops the revision
-    /// cache slot, once for the whole refresh.
-    Ended {
-        error: Option<ConnectError>,
-        first: bool,
-    },
-}
-
-/// A refresh the waiters of one refused credential share. It lives while a
-/// waiter holds it: when the last waiter is gone it is dropped and the read
-/// it made is aborted.
-struct Running {
-    renewal: Shared<BoxFuture<'static, Result<Credential, ConnectError>>>,
-    /// Set by the first waiter to hear that the refresh ended in failure.
-    told: AtomicBool,
-}
-
-struct Flight {
-    refused: Credential,
-    running: Weak<Running>,
-}
-
-/// The refreshes in flight of one env, one per credential a server refused.
-///
-/// Calls refused on the same credential share one refresh instead of each
-/// asking the source for its own, and a refresh that came back with the
-/// refused credential is the host's one refusal, not one per call. A flight is
-/// never reused once it has finished; the list holds no credential beyond the
-/// flights still running.
-#[derive(Clone, Default)]
-pub(crate) struct RefreshFlights(Arc<Mutex<Vec<Flight>>>);
-
-impl RefreshFlights {
-    /// The running flight for `refused`. Finished and abandoned flights are
-    /// dropped from the list first.
-    fn running(flights: &mut Vec<Flight>, refused: &Credential) -> Option<Arc<Running>> {
-        flights.retain(|flight| {
-            flight
-                .running
-                .upgrade()
-                .is_some_and(|running| running.renewal.peek().is_none())
-        });
-        flights
-            .iter()
-            .find(|flight| flight.refused == *refused)
-            .and_then(|flight| flight.running.upgrade())
-    }
-
-    fn join(&self, refused: &Credential) -> Option<Arc<Running>> {
-        Self::running(
-            &mut self.0.lock().unwrap_or_else(PoisonError::into_inner),
-            refused,
-        )
-    }
-
-    /// The running flight for `refused`, or a new one started now: one
-    /// `refresh: true` read of `source`.
-    fn join_or_start(
-        &self,
-        source: &Arc<dyn CredentialSource>,
-        refused: &Credential,
-    ) -> Arc<Running> {
-        let mut flights = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(running) = Self::running(&mut flights, refused) {
-            return running;
-        }
-        let source = Arc::clone(source);
-        let read: BoxFuture<'static, _> =
-            Box::pin(async move { read(&*source, CredentialAsk { refresh: true }).await });
-        let running = Arc::new(Running {
-            renewal: read.shared(),
-            told: AtomicBool::new(false),
-        });
-        flights.push(Flight {
-            refused: refused.clone(),
-            running: Arc::downgrade(&running),
-        });
-        running
-    }
-
-    /// Renews the credential the server refused: joins the refresh already
-    /// running for it, or starts one.
-    ///
-    /// A call that finds no refresh running first reads the credential: when
-    /// it is no longer the refused one, someone already renewed it and that
-    /// is replayed without a refresh. A refresh that comes back with the
-    /// refused credential reads once more before it gives up, for another
-    /// refresh may have renewed it meanwhile. Each waiter checks the renewal
-    /// against its own `guard`.
-    ///
-    /// # Errors
-    /// The source's failure to read the credential, or `IDENTITY_CHANGED` when
-    /// the renewed credential speaks for another caller than `guard`'s.
-    pub(crate) async fn refresh(
-        &self,
-        guard: &IdentityGuard,
-        source: &Arc<dyn CredentialSource>,
-        refused: &Credential,
-    ) -> Result<Refreshed, ConnectError> {
-        let joined = if let Some(joined) = self.join(refused) {
-            joined
-        } else {
-            let current = read(&**source, CredentialAsk::default()).await?;
-            if current != *refused {
-                guard.check(&current)?;
-                return Ok(Refreshed::Replay(current));
-            }
-            self.join_or_start(source, refused)
-        };
-        let renewed = joined.renewal.clone().await;
-        let first = || !joined.told.swap(true, Ordering::SeqCst);
-        let renewed = match renewed {
-            Ok(renewed) => renewed,
-            Err(error) => {
-                return Ok(Refreshed::Ended {
-                    error: Some(error),
-                    first: first(),
-                });
-            }
-        };
-        if renewed != *refused {
-            guard.check(&renewed)?;
-            return Ok(Refreshed::Replay(renewed));
-        }
-        let current = read(&**source, CredentialAsk::default()).await?;
-        if current != *refused {
-            guard.check(&current)?;
-            return Ok(Refreshed::Replay(current));
-        }
-        Ok(Refreshed::Ended {
-            error: None,
-            first: first(),
-        })
+/// What a caller is told when the credential source failed with `error`.
+fn unreadable(error: ConnectError) -> ConnectError {
+    if is_sdk_refusal(&error) {
+        error
+    } else {
+        unanswered()
     }
 }
 
@@ -293,6 +148,16 @@ fn own_refusal(error: ConnectError, batch: bool) -> ConnectError {
         refusal::identity_changed(batch)
     } else {
         error
+    }
+}
+
+impl RefreshGuard for IdentityGuard {
+    fn check(&self, credential: &Credential) -> Result<(), ConnectError> {
+        Self::check(self, credential)
+    }
+
+    fn unreadable(&self, error: ConnectError) -> ConnectError {
+        unreadable(error)
     }
 }
 
@@ -431,8 +296,9 @@ pub(super) fn checked<T: MaybeSend + 'static>(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use api_bones_batch::Identity;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use api_bones_batch::{Identity, RefreshFlights, Refreshed};
+    use api_bones_rt::BoxFuture;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     fn who(subject: &str, headers: &[(&str, &str)]) -> Credential {
         Credential {
@@ -925,7 +791,7 @@ mod tests {
         }
         let ended = guards
             .iter()
-            .map(|guard| flights.refresh(guard, &source, &refused));
+            .map(|guard| flights.refresh(&**guard, &source, &refused));
         let firsts: Vec<bool> = futures_util::future::join_all(ended)
             .await
             .into_iter()
