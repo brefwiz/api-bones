@@ -3,29 +3,13 @@
 //! `<dir>/<locale>.json` so a locale added to the directory needs no code
 //! change.
 //!
-//! An emitter calls [`emit_error_catalogs`] from its `build.rs`, then
-//! `api_bones_i18n::error_catalogs!("<emitter>")` once in its library.
+//! The emitters of this module are re-exported from `crate::build`.
 
 use std::fmt::Write as _;
 use std::path::Path;
 use std::{env, fs};
 
-/// Scan `<CARGO_MANIFEST_DIR>/<dir>/*.json` and write the sorted table of
-/// `(locale, include_str!(absolute path))` to `OUT_DIR/error_catalogs.rs`. Files whose stem
-/// holds a `.` (the `<locale>.sources.json` sidecars) are not catalogs.
-///
-/// Prints `cargo:rerun-if-changed=<dir>` and the content-hash rerun key
-/// `BREFWIZ_CODEGEN_INPUTS_SHA`.
-///
-/// # Panics
-///
-/// When the directory cannot be read, `OUT_DIR` cannot be written or
-/// `en.json` is missing: a build script has no other way to fail the build.
-pub fn emit_error_catalogs(dir: &str) {
-    emit(dir, "error catalogs", "error_catalogs.rs");
-}
-
-/// Scan `<CARGO_MANIFEST_DIR>/<dir>/*.json` the way [`emit_error_catalogs`]
+/// Scan `<CARGO_MANIFEST_DIR>/<dir>/*.json` the way [`crate::build::emit_error_catalogs`]
 /// does and write the sorted `(locale, include_str!(absolute path))` table of the
 /// state catalogs to `OUT_DIR/state_catalogs.rs`: `api_bones_i18n::states` reads
 /// it. Files whose stem holds a `.` (the `<locale>.sources.json` sidecars and
@@ -39,18 +23,23 @@ pub fn emit_state_catalogs(dir: &str) {
     emit(dir, "state catalogs", "state_catalogs.rs");
 }
 
-fn emit(dir: &str, what: &str, out_file: &str) {
+pub(crate) fn emit(dir: &str, what: &str, out_file: &str) {
     println!("cargo:rerun-if-changed={dir}");
     println!("cargo:rerun-if-env-changed=BREFWIZ_CODEGEN_INPUTS_SHA");
     let manifest = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by cargo");
-    let out = env::var("OUT_DIR").expect("OUT_DIR is set by cargo");
     let root = Path::new(&manifest).join(dir);
     let locales = locales_with_english(&root, what);
-    fs::write(Path::new(&out).join(out_file), table(&root, &locales)).expect("OUT_DIR is writable");
+    write_out(out_file, &table(&root, &locales));
+}
+
+/// Write `contents` to `OUT_DIR/<file>`.
+pub(crate) fn write_out(file: &str, contents: &str) {
+    let out = env::var("OUT_DIR").expect("OUT_DIR is set by cargo");
+    fs::write(Path::new(&out).join(file), contents).expect("OUT_DIR is writable");
 }
 
 /// The locales of `root`, which must hold `en.json`.
-fn locales_with_english(root: &Path, what: &str) -> Vec<String> {
+pub(crate) fn locales_with_english(root: &Path, what: &str) -> Vec<String> {
     let locales = scan(root)
         .unwrap_or_else(|err| panic!("cannot read the {what} in {}: {err}", root.display()));
     assert!(
@@ -78,7 +67,7 @@ pub(crate) fn scan(root: &Path) -> std::io::Result<Vec<String>> {
     Ok(locales)
 }
 
-fn table(root: &Path, locales: &[String]) -> String {
+pub(crate) fn table(root: &Path, locales: &[String]) -> String {
     let mut table = String::from("&[\n");
     for locale in locales {
         let path = root.join(format!("{locale}.json"));

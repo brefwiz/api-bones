@@ -137,6 +137,43 @@ macro_rules! numbers_client {
 #[cfg(test)]
 pub(crate) use numbers_client;
 
+/// The `WidgetsClient` fixture of the object tests, as source text: the exports
+/// that make and take an object, then the caller's `$extra` exports.
+#[cfg(test)]
+macro_rules! widgets_client {
+    ($extra:literal) => {
+        concat!(
+            r#"
+        #[client(surface = "s", proto = generated::contract::sdk::v1)]
+        impl WidgetsClient {
+            #[export]
+            pub async fn open_view(&self, id: String) -> Result<WidgetView, Error> { body() }
+            #[export(sync)]
+            pub fn same_widget(&self, a: &WidgetView, b: &WidgetView) -> bool { body() }"#,
+            $extra,
+            r#"
+        }"#
+        )
+    };
+}
+#[cfg(test)]
+pub(crate) use widgets_client;
+
+/// The `WidgetsClient` fixture with a `pin` export that takes an object, and the
+/// object's own declaration.
+#[cfg(test)]
+pub(crate) const PIN_CLIENT_FIRST: &str = concat!(
+    widgets_client!(
+        r#"
+            #[export]
+            pub async fn pin(&self, view: &WidgetView, tag: String) -> Result<(), Error> { body() }"#
+    ),
+    r#"
+        #[client(object)]
+        pub struct WidgetView;
+    "#
+);
+
 /// Expands the first impl of `source` with `expand`, after `change` edits the
 /// model's first client, for shapes the model itself never produces. `expand`
 /// receives the client, the impl's home and the exported members.

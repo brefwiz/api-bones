@@ -13,6 +13,8 @@
 //! The package takes no root, pin or verifier, and the server's address goes
 //! only to the constructor of each client's FFI object.
 
+use api_bones_sdk_model::Input;
+
 use crate::wrapper_common::prelude::*;
 
 /// Names the generated bodies use for their own locals and the call's own
@@ -138,7 +140,7 @@ fn is_module_name(name: &str) -> bool {
 /// The surfaces that export must list the package, and each endpoint they name
 /// must be served: see [`Package::verify`].
 fn verify(model: &Model, package: &Package) -> anyhow::Result<()> {
-    package.verify(model, FfiLanguage::Swift)
+    package.verify(model)
 }
 
 /// `Contract_Sdk_V1_` for the package `contract.sdk.v1`: how protoc-gen-swift
@@ -491,7 +493,7 @@ struct FfiCall {
     /// The function's name in the Swift bindings.
     name: String,
     /// The labels of the call's arguments and the expression each takes.
-    arguments: Vec<(&'static str, &'static str)>,
+    arguments: Vec<(String, String)>,
     asynchronous: bool,
     throwing: bool,
 }
@@ -513,19 +515,27 @@ impl FfiCall {
             symbol = symbol.replace("__", "_");
         }
         let constant = export.shape == Shape::Constant;
-        let mut arguments = Vec::new();
+        let mut arguments: Vec<(String, String)> = Vec::new();
         if !constant {
             if export.shape == Shape::Method {
-                arguments.push(("client", "ffi"));
+                arguments.push(("client".to_owned(), "ffi".to_owned()));
             }
-            arguments.push(("args", "request"));
+            arguments.push(("args".to_owned(), "request".to_owned()));
             if !export.sync {
                 let context = if is_list(export) {
                     "callCtx(trace: trace, prefetch: prefetch)"
                 } else {
                     "callCtx(trace: trace)"
                 };
-                arguments.push(("ctx", context));
+                arguments.push(("ctx".to_owned(), context.to_owned()));
+            }
+            // An object parameter follows the context, labelled the way the
+            // bindgen spells `__obj_<name>`, and crosses as its FFI object.
+            for object in object_params(export) {
+                arguments.push((
+                    typescript_name(&format!("obj_{}", object.name)),
+                    format!("{}.ffi", object.json_name()),
+                ));
             }
         }
         let asynchronous = !constant
@@ -544,7 +554,7 @@ impl FfiCall {
     /// Whether the call carries a context, which gives its method a `trace`
     /// parameter.
     fn traced(&self) -> bool {
-        self.arguments.iter().any(|(label, _)| *label == "ctx")
+        self.arguments.iter().any(|(label, _)| label == "ctx")
     }
 
     /// The call, with the `try` and `await` it needs.
@@ -564,7 +574,11 @@ impl FfiCall {
 
     /// The declaration the bindings must hold, as the generator names it.
     fn declaration(&self) -> Declaration {
-        let labels: Vec<&str> = self.arguments.iter().map(|(label, _)| *label).collect();
+        let labels: Vec<&str> = self
+            .arguments
+            .iter()
+            .map(|(label, _)| label.as_str())
+            .collect();
         Declaration::function(&self.name, &labels, self.asynchronous, self.throwing)
     }
 }
@@ -581,16 +595,32 @@ fn method_swift(ctx: &Ctx<'_>, client: &Client, export: &Export) -> anyhow::Resu
     let (message, args) = args_of(contract, export)?;
     let ffi_call = FfiCall::of(ctx.service, client, export)?;
     let call = ffi_call.invocation();
-    let mut params: Vec<String> = args
-        .iter()
-        .map(|arg| {
-            if arg.optional {
-                format!("{}: {}? = nil", arg.name, arg.ty)
-            } else {
-                format!("{}: {}", arg.name, arg.ty)
+    let data = |arg: &Arg| {
+        if arg.optional {
+            format!("{}: {}? = nil", arg.name, arg.ty)
+        } else {
+            format!("{}: {}", arg.name, arg.ty)
+        }
+    };
+    let mut params: Vec<String> = Vec::new();
+    match &export.input {
+        Input::Fields(all) => {
+            for param in all {
+                if param.object {
+                    let name = param.json_name();
+                    ensure!(
+                        !KEYWORDS.contains(&name.as_str()) && !LOCALS.contains(&name.as_str()),
+                        "`{}`: parameter `{name}` is a Swift keyword or a name the generated body owns",
+                        export.method
+                    );
+                    params.push(format!("{name}: {}", object_type(param)));
+                } else if let Some(arg) = args.iter().find(|arg| arg.name == param.json_name()) {
+                    params.push(data(arg));
+                }
             }
-        })
-        .collect();
+        }
+        Input::Message(_) => params.extend(args.iter().map(data)),
+    }
     if is_list(export) {
         params.push("prefetch: UInt8? = nil".to_owned());
     }
@@ -643,12 +673,16 @@ fn method_swift(ctx: &Ctx<'_>, client: &Client, export: &Export) -> anyhow::Resu
     }
     let wire = match &export.ret {
         Return::Value(wire) | Return::Result { ok: wire, .. } => Some(wire),
-        Return::Unit | Return::Handle { .. } => None,
+        Return::Unit | Return::Handle { .. } | Return::Object { .. } => None,
     };
     let is_async = !export.sync;
-    let read = match wire {
-        Some(wire) => decoded(contract, wire, "bytes")?,
-        None => None,
+    let read = match (&export.ret, wire) {
+        // The FFI object the call answered, wrapped in the class of its type.
+        (Return::Object { name: object, .. }, _) => {
+            Some((object.clone(), format!("{object}(ffi: bytes)")))
+        }
+        (_, Some(wire)) => decoded(contract, wire, "bytes")?,
+        (_, None) => None,
     };
     let expr = read.as_ref().map(|(_, expr)| expr.as_str());
     if export.shape == Shape::Constant {
@@ -755,7 +789,11 @@ fn client_swift(
         );
         let mut blocks: Vec<String> = Vec::new();
         let mut surface = String::new();
-        if !client.module {
+        if client.object {
+            blocks.push(format!(
+                "    init(ffi: {ty}Ffi) {{\n        self.ffi = ffi\n    }}\n"
+            ));
+        } else if !client.module {
             blocks.push(init_swift(ctx, client, &options_ty)?);
         }
         for export in &client.exports {
@@ -773,12 +811,18 @@ fn client_swift(
             surface_classes.push(format!("public enum {ty} {{\n{surface}}}\n"));
             continue;
         }
+        // An object class has no constructor of its own and no member that
+        // releases it: the FFI object lives as long as the class does.
+        let access = if client.object { "" } else { "private " };
         classes.push(format!(
-            "public final class {ty}: Sendable {{\n    private let ffi: {ty}Ffi\n\n{body}}}\n"
+            "public final class {ty}: Sendable {{\n    {access}let ffi: {ty}Ffi\n\n{body}}}\n"
         ));
         surface_classes.push(format!(
             "public final class {ty}: Sendable {{\n{surface}}}\n"
         ));
+        if client.object {
+            continue;
+        }
         let property = lower_first(ty);
         let _ = writeln!(fields, "    public let {property}: {ty}");
         let options = if client.options.is_some() {
@@ -1448,12 +1492,13 @@ fn check_bindings(model: &Model, service: &str, bindings: &[File]) -> anyhow::Re
     Ok(())
 }
 
-/// Every file of the package, in path order.
+/// Every file of the package, in path order. An export of a surface that does
+/// not list the package, and a client left with no other export, are not part
+/// of it.
 ///
 /// # Errors
 ///
-/// A surface that does not list the package or names an endpoint no export
-/// serves, a name that cannot be spelled, an export no `l2_methods` entry
+/// A surface that lists the package and names an endpoint no export serves, a name that cannot be spelled, an export no `l2_methods` entry
 /// lists, a client option that carries trust or an address, a
 /// message the descriptor set lacks or declares other than the export's
 /// parameters, and a call the bindings do not declare.
@@ -1464,6 +1509,8 @@ fn generate(
     bindings: &[File],
 ) -> anyhow::Result<Vec<File>> {
     verify(model, package)?;
+    let scoped = package.spec.scope(model);
+    let model = &scoped;
     let document = l2_methods(
         model,
         &package.spec,
@@ -1623,16 +1670,25 @@ impl NumbersClient {
     }
 
     #[test]
-    fn an_exporting_surface_that_does_not_list_the_package_is_refused() {
-        let text = spec(&format!(
-            "  s:\n    targets:\n      swift:\n        packages: []\n{}",
-            surface("u", "[Widgets]", "t.v1.W/GetWidget")
-        ));
+    fn an_exporting_surface_the_spec_does_not_declare_is_refused() {
+        let text = spec(&surface("u", "[Widgets]", "t.v1.W/GetWidget"));
         assert!(
-            refused(&text).contains("is not a swift target of surface `s`"),
+            refused(&text).contains("names surface `s`, which `sdk_surfaces` does not list"),
             "{}",
             refused(&text)
         );
+    }
+
+    #[test]
+    fn an_export_of_a_surface_that_does_not_list_the_package_is_left_out() {
+        let text = spec(&format!(
+            "  s:\n    targets:\n      swift:\n        packages: []\n{}",
+            "  u:\n    targets:\n      swift:\n        packages: [Widgets]\n"
+        ));
+        let package = package(&text).expect("a package");
+        verify(&model(), &package).expect("`get_widget` belongs to another package");
+        let scoped = package.spec.scope(&model());
+        assert!(scoped.clients.is_empty());
     }
 
     #[test]
@@ -2011,6 +2067,7 @@ impl NumbersClient {
             name: "args".to_owned(),
             ty: message.to_owned(),
             by_ref: false,
+            object: false,
         });
         export.args = Wire::Message(ProtoRef {
             path: format!("t::{message}"),
@@ -2090,6 +2147,209 @@ impl NumbersClient {
         assert_eq!(
             item_of(&contract, &message, "`list`").expect("a message"),
             "T_V1_Args"
+        );
+    }
+
+    fn objects_source() -> String {
+        crate::wrapper_common::testkit::objects_source(
+            "",
+            "    #[export]\n    pub async fn reload(&self) -> Result<WidgetView, Error> { body() }\n    #[export]\n    pub async fn pin(&self, other: &WidgetView, tag: String) -> Result<(), Error> { body() }\n",
+        )
+    }
+
+    const OBJECT_PROTO: &str = "syntax = \"proto3\"; package t.v1;\nmessage OpenViewArgs { string id = 1; }\nmessage PinArgs { string tag = 1; }\n";
+
+    fn objects_model() -> Model {
+        Model::from_source(&objects_source()).expect("a model")
+    }
+
+    fn objects_ctx(contract: &Contract) -> Ctx<'_> {
+        Ctx {
+            contract,
+            service: "svc",
+            error: "SvcError".to_owned(),
+            header: header("MIT"),
+        }
+    }
+
+    fn object_export<'a>(model: &'a Model, ty: &str, method: &str) -> (&'a Client, &'a Export) {
+        let client = model
+            .clients
+            .iter()
+            .find(|client| client.ty == ty)
+            .expect("a client");
+        let export = client
+            .exports
+            .iter()
+            .find(|export| export.method == method)
+            .expect("an export");
+        (client, export)
+    }
+
+    fn object_method(ty: &str, method: &str) -> Method {
+        let model = objects_model();
+        let (client, export) = object_export(&model, ty, method);
+        let contract = compile(OBJECT_PROTO);
+        method_swift(&objects_ctx(&contract), client, export).expect("a method")
+    }
+
+    fn object_call(ty: &str, method: &str) -> FfiCall {
+        let model = objects_model();
+        let (client, export) = object_export(&model, ty, method);
+        FfiCall::of("svc", client, export).expect("a call")
+    }
+
+    #[test]
+    fn an_object_method_returns_the_class_of_the_object_it_answers() {
+        assert_eq!(
+            object_method("Widgets", "open_view").signature,
+            "    public func openView(id: String, trace: CallTrace? = nil) async throws -> WidgetView\n"
+        );
+        assert_eq!(
+            object_method("WidgetView", "reload").signature,
+            "    public func reload(trace: CallTrace? = nil) async throws -> WidgetView\n"
+        );
+        assert_eq!(
+            object_method("WidgetView", "label").signature,
+            "    public func label() throws -> Label\n"
+        );
+        assert_eq!(
+            object_method("WidgetView", "name").signature,
+            "    public func name() throws -> String\n"
+        );
+        let opened = object_method("Widgets", "open_view").text;
+        assert!(opened.contains("return WidgetView(ffi: bytes)"), "{opened}");
+        let label = object_method("WidgetView", "label").text;
+        assert!(label.contains("return Label(ffi: bytes)"), "{label}");
+    }
+
+    #[test]
+    fn an_object_parameter_is_taken_by_its_class_and_passed_as_its_ffi_object() {
+        let same = object_method("Widgets", "same_widget");
+        assert_eq!(
+            same.signature,
+            "    public func sameWidget(a: WidgetView, b: WidgetView) throws -> Bool\n"
+        );
+        let name = object_call("Widgets", "same_widget").name;
+        assert!(
+            same.text.contains(&format!(
+                "try {name}(client: ffi, args: request, objA: a.ffi, objB: b.ffi)"
+            )),
+            "{}",
+            same.text
+        );
+        let pin = object_method("WidgetView", "pin");
+        assert_eq!(
+            pin.signature,
+            "    public func pin(other: WidgetView, tag: String, trace: CallTrace? = nil) async throws\n"
+        );
+        assert!(
+            pin.text.contains(
+                "client: ffi, args: request, ctx: callCtx(trace: trace), objOther: other.ffi)"
+            ),
+            "{}",
+            pin.text
+        );
+        assert!(pin.text.contains("args.tag = tag"), "{}", pin.text);
+    }
+
+    #[test]
+    fn the_bindings_must_declare_the_object_functions_with_their_object_labels() {
+        let model = objects_model();
+        let named: Vec<String> = declarations(&model, "svc")
+            .expect("declarations")
+            .iter()
+            .map(Declaration::named)
+            .collect();
+        let same = object_call("Widgets", "same_widget").name;
+        assert!(
+            named.contains(&format!("func {same}(client:args:objA:objB:) throws")),
+            "{named:?}"
+        );
+        let pin = object_call("WidgetView", "pin").name;
+        assert!(
+            named.contains(&format!(
+                "func {pin}(client:args:ctx:objOther:) async throws"
+            )),
+            "{named:?}"
+        );
+        assert!(
+            named.contains(&"class WidgetViewFfi".to_owned()),
+            "{named:?}"
+        );
+        assert!(named.contains(&"class LabelFfi".to_owned()), "{named:?}");
+    }
+
+    #[test]
+    fn an_object_class_has_no_constructor_for_the_caller_and_no_member_that_releases_it() {
+        let model = objects_model();
+        let contract = compile(OBJECT_PROTO);
+        let method = |export: &str, ty: &str, rust: &str, kind| api_bones_sdk_model::L2Method {
+            export: export.to_owned(),
+            ty: ty.to_owned(),
+            rust: rust.to_owned(),
+            typescript: typescript_name(rust),
+            surface: "s".to_owned(),
+            kind,
+            endpoints: Vec::new(),
+        };
+        let unary = api_bones_sdk_model::L2Kind::Unary;
+        let document = api_bones_sdk_model::L2Methods {
+            schema: String::new(),
+            service: "svc".to_owned(),
+            crate_name: "c".to_owned(),
+            package: "Widgets".to_owned(),
+            methods: vec![
+                method("svc__Widgets__open_view", "Widgets", "open_view", unary),
+                method("svc__WidgetView__reload", "WidgetView", "reload", unary),
+                method("svc__WidgetView__pin", "WidgetView", "pin", unary),
+            ],
+        };
+        let rendered =
+            client_swift(&objects_ctx(&contract), &model, &document, "Widgets").expect("rendered");
+        assert!(
+            rendered.client.contains(
+                "public final class WidgetView: Sendable {\n    let ffi: WidgetViewFfi\n\n    init(ffi: WidgetViewFfi) {\n        self.ffi = ffi\n    }\n"
+            ),
+            "{}",
+            rendered.client
+        );
+        assert!(
+            rendered.client.contains(
+                "public final class Widgets: Sendable {\n    private let ffi: WidgetsFfi\n"
+            ),
+            "{}",
+            rendered.client
+        );
+        // An object is no field of the entry and the entry never builds one.
+        assert!(!rendered.client.contains("public let widgetView"));
+        assert!(!rendered.client.contains("try WidgetView(baseUrl"));
+        assert!(!rendered.client.contains("try Label(baseUrl"));
+        // No member of any class releases an object (the drift check compares
+        // this surface).
+        for text in [&rendered.client, &rendered.surface] {
+            for line in text.lines() {
+                let member = line
+                    .trim_start()
+                    .strip_prefix("public func ")
+                    .or_else(|| line.trim_start().strip_prefix("func "))
+                    .map(|rest| rest.split('(').next().unwrap_or_default());
+                if let Some(member) = member {
+                    for banned in ["close", "release", "free", "destroy"] {
+                        assert!(
+                            !member.to_lowercase().contains(banned),
+                            "`{member}` releases: {line}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(
+            rendered.surface.contains(
+                "public final class Label: Sendable {\n    public func text() throws -> String\n}\n"
+            ),
+            "{}",
+            rendered.surface
         );
     }
 

@@ -14,19 +14,24 @@
 //! and goes red.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, anyhow, bail, ensure};
+use api_bones_sdk_model::{Model, Return, Wire};
 use api_bones_sdk_testkit::canary;
-use api_bones_sdk_testkit::census::v2::{ManifestOp, ManifestScenario, render_manifest};
+use api_bones_sdk_testkit::catalog::{self, CATALOG_EMITTER};
+use api_bones_sdk_testkit::census::v2::{
+    ManifestOp, ManifestScenario, idiom_of, render_manifest_scoped,
+};
 use api_bones_sdk_testkit::compile::{
-    CompileError, Parsed, compile_feature, parse_feature, slug, ts_only, validate,
+    CompileError, LITERAL_STEP_FEATURES, Parsed, compile_feature, parse_feature, refuse_tags,
+    scope, slug, validate_feature,
 };
 use api_bones_sdk_testkit::golden::{self, GOLDEN_SCHEMA, Golden, RECORDER};
 use api_bones_sdk_testkit::program::{
-    By, ListItem, Op, OpKind, ScenarioProgram, list_item, sha256_hex,
+    Client, ListItem, Op, OpKind, ScenarioProgram, list_item, sha256_hex,
 };
 use serde_json::Value;
 
@@ -56,6 +61,12 @@ pub(crate) trait Emitter {
     /// # Errors
     /// When the suite holds something the emitter cannot render.
     fn emit(&self, suite: &Suite) -> anyhow::Result<Vec<Generated>>;
+
+    /// The exports of the Layer 2 crate the calls of the suite name; none when
+    /// the emitter reads no model.
+    fn model(&self) -> Option<&Model> {
+        None
+    }
 }
 
 /// One op of a scenario with everything a template needs of it.
@@ -75,8 +86,15 @@ pub(crate) struct Planned {
     /// [`Self::unsupported`] is `None`.
     pub rows: Vec<Row>,
     /// The outcome the direct lane recorded for the op, or for the op an
-    /// expectation judges.
+    /// expectation judges. For an op of a feature the direct lane did not
+    /// record this is a synthesized outcome that only tells an emitter the
+    /// shape of the outcome; see [`Self::recorded`].
     pub golden: Option<Value>,
+    /// Whether [`Self::golden`] was recorded by the direct lane. An emitter
+    /// asserts a golden of a recorded op only: no synthesized outcome is
+    /// compared with what the target gave, and no locale is formatted for an
+    /// op the lane never saw.
+    pub recorded: bool,
     /// Why the target cannot render the op.
     pub unsupported: Option<Unsupported>,
     /// The kind the members file gives the member an `expect.surface` names.
@@ -139,6 +157,24 @@ pub(crate) struct Suite {
     pub golden_set_sha256: String,
     /// The features in name order.
     pub features: Vec<Feature>,
+    /// For each feature the lane runs, the targets whose scope holds it.
+    pub scope: BTreeMap<String, Vec<String>>,
+}
+
+/// Where a feature's language scope is read from: the text of `SPEC.md` and
+/// of every members file, and the repository-relative directory the features
+/// sit in (a surface's `contract` is `<contract_dir>/<file>`). `model` is the
+/// Layer 2 crate whose exports the calls name: a feature no direct lane
+/// recorded gets the response message of each call from it. `catalogs` are the
+/// `(locale, JSON)` error catalogs of that crate: an expected catalog title is
+/// read from them.
+#[derive(Debug, Clone)]
+pub(crate) struct ScopeSource {
+    pub spec_md: String,
+    pub members: Vec<String>,
+    pub contract_dir: String,
+    pub model: Model,
+    pub catalogs: Vec<(String, String)>,
 }
 
 impl Suite {
@@ -175,7 +211,8 @@ impl Suite {
     /// When the manifest cannot be written: a scenario without an sdk op, a
     /// canary that does not end in an expectation, a duplicate slug.
     pub(crate) fn manifest(&self) -> anyhow::Result<String> {
-        render_manifest(&self.census()).map_err(|error| anyhow!("census manifest: {error}"))
+        render_manifest_scoped(&self.census(), &self.scope)
+            .map_err(|error| anyhow!("census manifest: {error}"))
     }
 }
 
@@ -187,47 +224,6 @@ fn manifest_kind(kind: OpKind) -> api_bones_sdk_testkit::census::v2::OpKind {
         OpKind::Expect => Census::Expect,
         OpKind::Fixture | OpKind::Gate => Census::Fixture,
     }
-}
-
-/// The idiom of the manifest an op exercises, when it exercises one.
-///
-/// Host ops stand for the host call they cause: the credential source is read
-/// when a caller is set, a tracer starts spans when it records and an
-/// expectation over them reads the ended ones.
-fn idiom_of(op: &Op) -> Option<&'static str> {
-    Some(match op {
-        Op::Call { .. } => "await",
-        Op::CallConcurrent { .. } => "concurrent",
-        Op::ListOpen { .. } | Op::ListNext { .. } => "list",
-        Op::ListFirstPage { .. } => "first_page",
-        Op::ListWithPrefetch { .. } => "prefetch",
-        Op::ListCancel { .. } => "cancel",
-        Op::ListSpan { .. } => "span",
-        Op::Walk {
-            leave_after: Some(_),
-            ..
-        }
-        | Op::WatchCollect {
-            leave_after: Some(_),
-            ..
-        } => "leave",
-        Op::Walk { by: By::Items, .. } => "items",
-        Op::Walk { .. } => "pages",
-        Op::BatchRead { .. } => "batch",
-        Op::WatchNext { .. } | Op::WatchCollect { .. } => "stream",
-        Op::Spawn { .. } => "spawn",
-        Op::Release { gc: true } => "gc",
-        Op::Release { gc: false } => "drop",
-        Op::HostCaller { .. } => "host.credential",
-        Op::HostAnonymous => "host.anonymous",
-        Op::HostTracer { .. } => "host.span_start",
-        Op::ExpectHost { told: Some(_), .. } => "host.unauthenticated",
-        Op::ExpectTracer { .. } => "host.span_end",
-        Op::ExpectError { check, .. } if check.says.is_some() => "error.format",
-        Op::ExpectError { .. } => "error.class",
-        Op::ExpectCache { .. } => "cache",
-        _ => return None,
-    })
 }
 
 /// Whether `golden` is the recording of `program` as it compiles now.
@@ -272,12 +268,112 @@ fn check_golden(
     Ok(())
 }
 
+/// The directory of a Layer 2 crate that holds its error catalogs.
+const CATALOGS: &str = "catalogs/errors";
+
 /// What every scenario of one feature is planned against.
 struct Plan<'a> {
     feature: &'a str,
     sha256: &'a str,
     members: &'a Members,
     target: &'a str,
+    /// The exports the calls of a feature without goldens are judged against.
+    model: &'a Model,
+    /// The `(locale, JSON)` error catalogs an expected catalog title is read
+    /// from.
+    catalogs: &'a [(String, String)],
+    /// Whether the direct lane recorded the feature: only a feature whose
+    /// scope holds `rust` has goldens. Otherwise outcomes are synthesized from
+    /// the program and no golden is read or written.
+    recorded: bool,
+}
+
+/// The outcomes of `program` where no golden exists, by op id, in the shape
+/// the direct lane records them: `opened` for an open, a refusal for a call a
+/// `catalog.render` renders or for a call or a render an `expect.error`
+/// judges, the formatted error for any other render, else the value of the
+/// message the method of the call answers with.
+///
+/// The outcomes tell an emitter the shape of what an op gives. The direct lane
+/// never saw them: an emitter asserts none of them (see [`Planned::recorded`]).
+///
+/// A refusal carries the code the `expect.error` states, else the code the
+/// last `refuse_widget` fixture before the call sets up.
+///
+/// # Errors
+/// When a call names a client or method `model` lacks, or one whose answer is
+/// no message.
+fn synthesized_outcomes(
+    program: &ScenarioProgram,
+    model: &Model,
+) -> anyhow::Result<BTreeMap<String, Value>> {
+    let ops = || program.steps.iter().flat_map(|step| step.ops.iter());
+    let stated: BTreeMap<&str, Option<&str>> = ops()
+        .filter_map(|op| match op {
+            Op::ExpectError { of, check } => Some((of.as_str(), check.code.as_deref())),
+            _ => None,
+        })
+        .collect();
+    let rendered: BTreeSet<&str> = ops()
+        .filter_map(|op| match op {
+            Op::CatalogRender { of, .. } => Some(of.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut set_up: Option<&str> = None;
+    let mut outcomes = BTreeMap::new();
+    for op in ops() {
+        if let Op::Fixture { json } = op
+            && json.get("op").and_then(Value::as_str) == Some("refuse_widget")
+        {
+            set_up = json.get("code").and_then(Value::as_str);
+        }
+        let Some(id) = op.id() else { continue };
+        let outcome = match op {
+            Op::Open { .. } => serde_json::json!({"kind": "opened"}),
+            Op::Call { .. } | Op::CatalogRender { .. }
+                if stated.contains_key(id) || rendered.contains(id) =>
+            {
+                let code = stated
+                    .get(id)
+                    .copied()
+                    .flatten()
+                    .or(set_up)
+                    .unwrap_or_default();
+                serde_json::json!({"kind": "refused", "refusal": {"code": code}})
+            }
+            Op::CatalogRender { .. } => {
+                serde_json::json!({"kind": "value", "message": "bones.sdk.v1.FormattedError"})
+            }
+            Op::Call { client, method, .. } => answer_of(model, *client, method)?,
+            _ => serde_json::json!({"kind": "unit"}),
+        };
+        outcomes.insert(id.to_owned(), outcome);
+    }
+    Ok(outcomes)
+}
+
+/// The outcome of a call that succeeds: the value of the message `method` of
+/// `client` answers with, or a unit when it answers nothing.
+fn answer_of(model: &Model, client: Client, method: &str) -> anyhow::Result<Value> {
+    let Ok(Value::String(slug)) = serde_json::to_value(client) else {
+        bail!("the client of the call `{method}` does not serialise");
+    };
+    let ty = format!("{}Client", pascal(&slug));
+    let export = model
+        .clients
+        .iter()
+        .filter(|candidate| candidate.ty == ty)
+        .flat_map(|candidate| &candidate.exports)
+        .find(|export| export.method == method)
+        .ok_or_else(|| anyhow!("the model has no export `{ty}::{method}`"))?;
+    let (Return::Result { ok: answer, .. } | Return::Value(answer)) = &export.ret else {
+        bail!("`{ty}::{method}` answers with no message");
+    };
+    Ok(match answer {
+        Wire::Empty => serde_json::json!({"kind": "unit"}),
+        message => serde_json::json!({"kind": "value", "message": message.full_name()}),
+    })
 }
 
 /// The kind the members file gives the member an `expect.surface` names.
@@ -337,13 +433,65 @@ fn resolvable<'a>(op: &'a Op, declared: Option<&str>, is_canary: bool) -> Cow<'a
     }
 }
 
+/// `op` with the catalog title its expected text names read from `catalogs`, or
+/// `None` when the text names none.
+///
+/// An expected title no catalog resolves fails the generation: the suite is
+/// never given the marker to compare with the formatted text.
+///
+/// # Errors
+/// When the marker names a locale or a code `catalogs` lack, or an argument that
+/// is not text.
+fn with_catalog_title(catalogs: &[(String, String)], op: &Op) -> anyhow::Result<Option<Op>> {
+    let rows: Vec<(&str, &str, &str)> = catalogs
+        .iter()
+        .map(|(locale, json)| (CATALOG_EMITTER, locale.as_str(), json.as_str()))
+        .collect();
+    catalog::with_catalog_title(op, &rows).map_err(|error| anyhow!(error))
+}
+
+/// The error catalogs of the Layer 2 crate in `krate` as `(locale, JSON)`, in
+/// locale order: the `<locale>.json` files of its `catalogs/errors`, which its
+/// build embeds as the rows of its `ERROR_CATALOGS`. A file whose stem holds a
+/// `.` is a sidecar, not a catalog. A crate with no such directory has none.
+///
+/// # Errors
+/// When the directory or a catalog cannot be read.
+pub(crate) fn read_catalogs(krate: &Path) -> anyhow::Result<Vec<(String, String)>> {
+    let dir = krate.join(CATALOGS);
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut catalogs = Vec::new();
+    for entry in
+        std::fs::read_dir(&dir).with_context(|| format!("cannot read {}", dir.display()))?
+    {
+        let path = entry
+            .with_context(|| format!("cannot read {}", dir.display()))?
+            .path();
+        let locale = match path.file_stem().and_then(|stem| stem.to_str()) {
+            Some(stem)
+                if path.extension().is_some_and(|ext| ext == "json") && !stem.contains('.') =>
+            {
+                stem.to_owned()
+            }
+            _ => continue,
+        };
+        let json = std::fs::read_to_string(&path)
+            .with_context(|| format!("cannot read {}", path.display()))?;
+        catalogs.push((locale, json));
+    }
+    catalogs.sort();
+    Ok(catalogs)
+}
+
 /// One scenario, joined to its golden and to the members of the target.
 fn plan_scenario(
     plan: &Plan<'_>,
     written: &Parsed,
     is_canary: bool,
     program: &ScenarioProgram,
-    golden: &Golden,
+    golden: Option<&Golden>,
 ) -> anyhow::Result<Scenario> {
     ensure!(
         program.slug.starts_with(|c: char| c.is_ascii_lowercase()),
@@ -356,13 +504,22 @@ fn plan_scenario(
         written.steps.len(),
         program.steps.len()
     );
-    check_golden(golden, plan.feature, plan.sha256, program)?;
-    let outcomes: BTreeMap<&str, &Value> = golden
-        .steps
-        .iter()
-        .flat_map(|step| step.outcome.iter())
-        .map(|(id, value)| (id.as_str(), value))
-        .collect();
+    let made;
+    let recorded = golden.is_some();
+    let outcomes: BTreeMap<&str, &Value> = if let Some(golden) = golden {
+        check_golden(golden, plan.feature, plan.sha256, program)?;
+        golden
+            .steps
+            .iter()
+            .flat_map(|step| step.outcome.iter())
+            .map(|(id, value)| (id.as_str(), value))
+            .collect()
+    } else {
+        made = synthesized_outcomes(program, plan.model)?;
+        made.iter()
+            .map(|(id, value)| (id.as_str(), value))
+            .collect()
+    };
     let mut index = 0;
     let mut lists: BTreeMap<&str, &'static ListItem> = BTreeMap::new();
     let mut spawned: BTreeMap<&str, &Op> = BTreeMap::new();
@@ -388,14 +545,17 @@ fn plan_scenario(
                 plan.members
                     .resolve(plan.target, &resolved, golden.as_ref(), joined)?;
             let item = list_item_of(op, &mut lists, &spawned);
+            let titled = with_catalog_title(plan.catalogs, op)
+                .with_context(|| format!("step {at} `{}`", authored.1))?;
             ops.push(Planned {
                 index,
-                op: op.clone(),
+                op: titled.unwrap_or_else(|| op.clone()),
                 name: head.op,
                 kind: op.kind(),
                 idiom: idiom_of(op),
                 rows: resolution.rows,
                 golden,
+                recorded,
                 unsupported: resolution.unsupported,
                 declared,
                 item,
@@ -449,15 +609,16 @@ pub(crate) fn plan_feature(
     goldens: &BTreeMap<String, Golden>,
     members: &Members,
     target: &str,
+    source: &ScopeSource,
 ) -> anyhow::Result<(Feature, String)> {
+    let contract = format!("{}/{stem}.feature", source.contract_dir);
+    let members_texts: Vec<&str> = source.members.iter().map(String::as_str).collect();
+    let recorded = scope(&contract, &source.spec_md, &members_texts)
+        .map_err(|error| anyhow!("{stem}: {error}"))?
+        .contains("rust");
     let authored = parse_feature(text);
     let compiled = compile_feature(stem, text).map_err(|error| anyhow!("{stem}: {error}"))?;
-    // Whether every row of the table is used is a property of the whole
-    // corpus, not of one feature.
-    let problems: Vec<String> = validate(&compiled)
-        .into_iter()
-        .filter(|problem| !problem.starts_with("unused row"))
-        .collect();
+    let problems = validate_feature(&compiled);
     ensure!(problems.is_empty(), "{stem}: {}", problems.join("; "));
     let sha256 = compiled.program.sha256();
     let plan = Plan {
@@ -465,6 +626,9 @@ pub(crate) fn plan_feature(
         sha256: &sha256,
         members,
         target,
+        model: &source.model,
+        catalogs: &source.catalogs,
+        recorded,
     };
     let feature = plan_program(
         &plan,
@@ -507,11 +671,15 @@ pub(crate) fn plan_canaries(
         let cut = canary::golden(program, kept, &sha256).map_err(|error| anyhow!(error))?;
         goldens.insert(program.slug.clone(), cut);
     }
+    let model = Model::default();
     let plan = Plan {
         feature: stem,
         sha256: &sha256,
         members,
         target,
+        model: &model,
+        catalogs: &[],
+        recorded: true,
     };
     let scenarios = &compiled.program.scenarios;
     let feature = plan_program(&plan, &parse_feature(&text), scenarios, &goldens, true)?;
@@ -540,9 +708,15 @@ fn plan_program(
             "{stem}: two scenarios are named `{}`",
             program.slug
         );
-        let golden = goldens
-            .get(&program.slug)
-            .ok_or_else(|| anyhow!("{stem}/{}: no golden", program.slug))?;
+        let golden = if plan.recorded {
+            Some(
+                goldens
+                    .get(&program.slug)
+                    .ok_or_else(|| anyhow!("{stem}/{}: no golden", program.slug))?,
+            )
+        } else {
+            None
+        };
         scenarios.push(
             plan_scenario(plan, written, is_canary, program, golden)
                 .with_context(|| format!("{stem}/{}", program.slug))?,
@@ -565,6 +739,7 @@ pub(crate) fn load(
     goldens: &Path,
     members: &Members,
     target: &str,
+    source: &ScopeSource,
 ) -> anyhow::Result<Suite> {
     ensure!(
         members.targets().any(|known| known == target),
@@ -581,19 +756,27 @@ pub(crate) fn load(
     // By feature name, the order the direct lane hashes them in.
     let mut hashes: BTreeMap<String, String> = BTreeMap::new();
     let mut golden_lines: Vec<String> = Vec::new();
+    let mut features_scope: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for path in files {
         let text = std::fs::read_to_string(&path)
             .with_context(|| format!("cannot read {}", path.display()))?;
-        if ts_only(&text).map_err(|error| anyhow!("{}: {error}", path.display()))? {
-            continue;
-        }
+        refuse_tags(&text).map_err(|error| anyhow!("{}: {error}", path.display()))?;
         let stem = path
             .file_stem()
             .and_then(|stem| stem.to_str())
             .ok_or_else(|| anyhow!("{} has no name", path.display()))?
             .to_owned();
+        let contract = format!("{}/{stem}.feature", source.contract_dir);
+        let members_texts: Vec<&str> = source.members.iter().map(String::as_str).collect();
+        let targets = scope(&contract, &source.spec_md, &members_texts)
+            .map_err(|error| anyhow!("{}: {error}", path.display()))?;
+        if !targets.contains(target) || LITERAL_STEP_FEATURES.contains(&stem.as_str()) {
+            continue;
+        }
+        let has_golden = targets.contains("rust");
+        features_scope.insert(stem.clone(), targets.into_iter().collect());
         let mut recorded = BTreeMap::new();
-        for written in parse_feature(&text) {
+        for written in parse_feature(&text).into_iter().filter(|_| has_golden) {
             let name = slug(&written.title);
             let file = golden::path(goldens, &stem, &name);
             let bytes = std::fs::read(&file).with_context(|| {
@@ -607,7 +790,7 @@ pub(crate) fn load(
                 .with_context(|| format!("{} is not a golden", file.display()))?;
             recorded.insert(name, parsed);
         }
-        let (feature, sha256) = plan_feature(&stem, &text, &recorded, members, target)?;
+        let (feature, sha256) = plan_feature(&stem, &text, &recorded, members, target, source)?;
         hashes.insert(stem.clone(), sha256);
         planned.push(feature);
         if stem == canary::SOURCE {
@@ -631,6 +814,7 @@ pub(crate) fn load(
         program_sha256: sha256_hex(hashes.as_bytes()),
         golden_set_sha256: sha256_hex(golden_lines.concat().as_bytes()),
         features: planned,
+        scope: features_scope,
     })
 }
 
@@ -766,6 +950,19 @@ gap = "g"
         "    Then the response is the widget \"w1\" named \"Anvil\"\n",
     );
 
+    /// The exports the calls of `FEATURE` name.
+    pub(crate) const CLIENTS: &str = r#"
+        #[client(surface = "s", proto = generated::contract::v1)]
+        impl WidgetsClient {
+            #[export]
+            pub async fn get_widget(
+                &self, id: String,
+            ) -> Result<generated::contract::v1::Widget, Error> { body() }
+            #[export]
+            pub async fn ping(&self) -> Result<(), Error> { body() }
+        }
+    "#;
+
     /// What the direct lane would record for the compiled feature.
     pub(crate) fn goldens(text: &str) -> BTreeMap<String, Golden> {
         let compiled = compile_feature("f", text).expect("compiles");
@@ -775,23 +972,325 @@ gap = "g"
 
 #[cfg(test)]
 mod tests {
-    use super::testing::{FEATURE, MEMBERS, goldens};
+    use super::testing::{CLIENTS, FEATURE, MEMBERS, goldens};
     use super::*;
-    use api_bones_sdk_testkit::census::v2::required_idioms;
+    use api_bones_sdk_testkit::census::v2::manifest_idioms;
     use api_bones_sdk_testkit::program::PROGRAM_SCHEMA;
     use serde_json::json;
-    use std::collections::BTreeSet;
 
     fn members() -> Members {
         Members::parse(MEMBERS).expect("a valid members file")
     }
 
+    /// A scope source in which `f.feature` is run by kotlin and rust, and
+    /// each `(name, targets)` of `extra` is a surface of those targets.
+    fn source(extra: &[(&str, &[&str])]) -> ScopeSource {
+        let mut spec = String::from("sdk_surfaces:\n");
+        let mut all = vec![("f", &["rust", "kotlin"][..])];
+        all.extend_from_slice(extra);
+        for (name, targets) in all {
+            write!(
+                spec,
+                "  s-{name}:\n    contract: features/{name}.feature\n    targets:\n"
+            )
+            .expect("a string");
+            for target in targets {
+                write!(spec, "      {target}:\n        delivery: package\n").expect("a string");
+            }
+        }
+        ScopeSource {
+            spec_md: spec,
+            members: Vec::new(),
+            contract_dir: "features".into(),
+            model: model(),
+            catalogs: Vec::new(),
+        }
+    }
+
+    fn model() -> Model {
+        Model::from_source(CLIENTS).expect("a model")
+    }
+
     fn plan(text: &str) -> anyhow::Result<(Feature, String)> {
-        plan_feature("f", text, &goldens(text), &members(), "kotlin")
+        plan_feature(
+            "f",
+            text,
+            &goldens(text),
+            &members(),
+            "kotlin",
+            &source(&[]),
+        )
     }
 
     fn op(value: Value) -> Op {
         serde_json::from_value(value).expect("an op")
+    }
+
+    fn kotlin_only_source() -> ScopeSource {
+        ScopeSource {
+            spec_md: "sdk_surfaces:\n  s-f:\n    contract: features/f.feature\n    targets:\n      kotlin:\n        delivery: package\n".into(),
+            members: Vec::new(),
+            contract_dir: "features".into(),
+            model: model(),
+            catalogs: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_feature_without_a_rust_target_is_planned_without_goldens() {
+        let none = BTreeMap::new();
+        let (feature, sha256) = plan_feature(
+            "f",
+            FEATURE,
+            &none,
+            &members(),
+            "kotlin",
+            &kotlin_only_source(),
+        )
+        .unwrap();
+        let (recorded, same) = plan(FEATURE).unwrap();
+        assert_eq!(sha256, same);
+        assert_eq!(feature.scenarios.len(), recorded.scenarios.len());
+        let call = feature.scenarios[1]
+            .ops()
+            .find(|p| p.name == "call")
+            .unwrap();
+        assert_eq!(call.golden.as_ref().unwrap()["kind"], "value");
+        assert!(
+            feature
+                .scenarios
+                .iter()
+                .flat_map(Scenario::ops)
+                .all(|p| !p.recorded),
+            "an outcome the lane never saw is no golden"
+        );
+        assert!(
+            recorded
+                .scenarios
+                .iter()
+                .flat_map(Scenario::ops)
+                .all(|p| p.recorded),
+            "an outcome the lane recorded is a golden"
+        );
+    }
+
+    #[test]
+    fn a_feature_with_a_rust_target_still_needs_its_goldens() {
+        let error = plan_feature(
+            "f",
+            FEATURE,
+            &BTreeMap::new(),
+            &members(),
+            "kotlin",
+            &source(&[]),
+        )
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("no golden"));
+    }
+
+    /// The catalog of the fixture service in French, as its build embeds it.
+    const FRENCH: &str = r#"{"api-bones-test-service.errors.WIDGET_LOCKED.title": "Widget verrouillé par {holder}"}"#;
+
+    /// A feature only a lane that loads catalogs runs: the direct lane records
+    /// nothing of it, so the catalog is the only source of the expected title.
+    fn titled(locale: &str) -> String {
+        concat!(
+            "Feature: F\n",
+            "\n",
+            "  Background:\n",
+            "    Given the caller is anonymous\n",
+            "\n",
+            "  Scenario: A catalog title is expected\n",
+            "    Given the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"\n",
+            "    When the caller gets the widget \"w1\" through the SDK\n",
+            "    And the caller loads the error catalog \"<locale>\"\n",
+            "    Then the refusal renders in \"<locale>\" as the catalog title of \"WIDGET_LOCKED\" with the holder \"ada\"\n",
+        )
+        .replace("<locale>", locale)
+    }
+
+    fn plan_titled(locale: &str, catalogs: &[(&str, &str)]) -> anyhow::Result<Feature> {
+        let mut source = kotlin_only_source();
+        source.catalogs = catalogs
+            .iter()
+            .map(|(locale, json)| ((*locale).to_owned(), (*json).to_owned()))
+            .collect();
+        plan_feature(
+            "f",
+            &titled(locale),
+            &BTreeMap::new(),
+            &members(),
+            "kotlin",
+            &source,
+        )
+        .map(|(feature, _)| feature)
+    }
+
+    #[test]
+    fn an_expected_catalog_title_is_the_title_of_the_catalog_at_generation() {
+        let feature = plan_titled("fr", &[("fr", FRENCH)]).unwrap();
+        let scenario = &feature.scenarios[0];
+        let expected: Vec<&Value> = scenario
+            .ops()
+            .filter_map(|p| match &p.op {
+                Op::ExpectValue { fields, .. } => Some(fields),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(expected.len(), 1);
+        assert_eq!(expected[0]["text"], "Widget verrouillé par ada");
+        for p in scenario.ops() {
+            let wire = serde_json::to_string(&p.op).unwrap();
+            assert!(!wire.contains("$catalog_title"), "{wire}");
+        }
+        assert!(scenario.ops().all(|p| !p.recorded));
+    }
+
+    #[test]
+    fn an_expected_catalog_title_no_catalog_resolves_fails_generation_naming_its_scenario_step_and_locale()
+     {
+        for (catalogs, locale) in [
+            (vec![("fr", FRENCH)], "de"),
+            (vec![("fr", "{}")], "fr"),
+            (Vec::new(), "fr"),
+        ] {
+            let error = format!("{:#}", plan_titled(locale, &catalogs).unwrap_err());
+            let named = [
+                "f/a_catalog_title_is_expected".to_owned(),
+                format!("the refusal renders in \"{locale}\" as the catalog title of"),
+                format!("`{locale}`"),
+            ];
+            for part in named {
+                assert!(error.contains(&part), "`{part}` is not in: {error}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_catalogs_of_a_crate_are_its_locale_files_in_locale_order() {
+        let dir =
+            std::env::temp_dir().join(format!("sdk-gen-core-catalogs-{}", std::process::id()));
+        let errors = dir.join(CATALOGS);
+        std::fs::create_dir_all(&errors).unwrap();
+        for (name, text) in [
+            ("fr.json", "{\"a\": 1}"),
+            ("en.json", "{\"b\": 2}"),
+            ("fr.sources.json", "{\"sidecar\": true}"),
+            ("README.md", "not a catalog"),
+        ] {
+            std::fs::write(errors.join(name), text).unwrap();
+        }
+        let read = read_catalogs(&dir);
+        let none = read_catalogs(&dir.join("absent"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(
+            read.unwrap(),
+            vec![
+                ("en".to_owned(), "{\"b\": 2}".to_owned()),
+                ("fr".to_owned(), "{\"a\": 1}".to_owned()),
+            ]
+        );
+        assert_eq!(none.unwrap(), Vec::new());
+    }
+
+    /// The second scenario of [`FEATURE`] and the id of its call.
+    fn program_and_call() -> (ScenarioProgram, String) {
+        let compiled = compile_feature("f", FEATURE).unwrap();
+        let program = compiled.program.scenarios[1].clone();
+        let call = program
+            .steps
+            .iter()
+            .flat_map(|step| step.ops.iter())
+            .find_map(|op| matches!(op, Op::Call { .. }).then(|| op.id().unwrap().to_owned()))
+            .unwrap();
+        (program, call)
+    }
+
+    #[test]
+    fn outcomes_are_synthesized_from_the_program() {
+        let (mut program, call) = program_and_call();
+        let opened = program
+            .steps
+            .iter()
+            .flat_map(|step| step.ops.iter())
+            .find_map(|op| matches!(op, Op::Open { .. }).then(|| op.id().unwrap().to_owned()))
+            .unwrap();
+        let plain = synthesized_outcomes(&program, &model()).unwrap();
+        assert_eq!(plain[&opened], json!({"kind": "opened"}));
+        assert_eq!(
+            plain[&call],
+            json!({"kind": "value", "message": "contract.v1.Widget"})
+        );
+        let open = op(json!({"op": "open", "id": "n1", "base": "server"}));
+        let refusal = op(json!({"op": "expect.error", "of": call, "code": "PERMISSION_DENIED"}));
+        let last = program.steps.last_mut().unwrap();
+        last.ops.push(open);
+        last.ops.push(refusal);
+        let made = synthesized_outcomes(&program, &model()).unwrap();
+        assert_eq!(made["n1"], json!({"kind": "opened"}));
+        assert_eq!(
+            made[&call],
+            json!({"kind": "refused", "refusal": {"code": "PERMISSION_DENIED"}})
+        );
+    }
+
+    #[test]
+    fn a_rendered_call_is_refused_with_the_code_its_fixture_sets_up() {
+        let (mut program, call) = program_and_call();
+        let first = program.steps.first_mut().unwrap();
+        first.ops.insert(
+            0,
+            op(json!({"op": "fixture", "json": {"op": "refuse_widget", "id": "w1", "code": "WIDGET_LOCKED"}})),
+        );
+        let last = program.steps.last_mut().unwrap();
+        last.ops.push(op(
+            json!({"op": "catalog.render", "id": "r1", "of": call, "locale": "en"}),
+        ));
+        let made = synthesized_outcomes(&program, &model()).unwrap();
+        assert_eq!(
+            made[&call],
+            json!({"kind": "refused", "refusal": {"code": "WIDGET_LOCKED"}})
+        );
+        assert_eq!(
+            made["r1"],
+            json!({"kind": "value", "message": "bones.sdk.v1.FormattedError"}),
+            "a render no expect.error names is the formatted error, not a unit"
+        );
+    }
+
+    #[test]
+    fn a_render_an_expect_error_names_is_refused_with_the_stated_code() {
+        let (mut program, call) = program_and_call();
+        let last = program.steps.last_mut().unwrap();
+        last.ops.push(op(
+            json!({"op": "catalog.render", "id": "r1", "of": call, "locale": "de"}),
+        ));
+        last.ops.push(op(
+            json!({"op": "expect.error", "of": "r1", "code": "locale_not_loaded"}),
+        ));
+        let made = synthesized_outcomes(&program, &model()).unwrap();
+        assert_eq!(
+            made["r1"],
+            json!({"kind": "refused", "refusal": {"code": "locale_not_loaded"}})
+        );
+    }
+
+    #[test]
+    fn a_call_the_model_does_not_know_has_no_synthesized_outcome() {
+        let compiled = compile_feature("f", FEATURE).unwrap();
+        let program = compiled.program.scenarios[1].clone();
+        let error = synthesized_outcomes(&program, &Model::default()).unwrap_err();
+        assert!(
+            format!("{error:#}").contains("WidgetsClient::get_widget"),
+            "{error:#}"
+        );
+    }
+
+    #[test]
+    fn a_call_that_answers_nothing_is_a_unit() {
+        let value = answer_of(&model(), Client::Widgets, "ping").unwrap();
+        assert_eq!(value, json!({"kind": "unit"}));
+        assert!(answer_of(&model(), Client::Numbers, "ping").is_err());
     }
 
     #[test]
@@ -886,8 +1385,15 @@ mod tests {
         );
         assert_ne!(without, MEMBERS);
         let members = Members::parse(&without).unwrap();
-        let (feature, _) =
-            plan_feature("f", FEATURE, &goldens(FEATURE), &members, "kotlin").unwrap();
+        let (feature, _) = plan_feature(
+            "f",
+            FEATURE,
+            &goldens(FEATURE),
+            &members,
+            "kotlin",
+            &source(&[]),
+        )
+        .unwrap();
         let read = &feature.scenarios[1];
         let call = read.ops().find(|p| p.name == "call").unwrap();
         let unsupported = call.unsupported.as_ref().expect("the call is unsupported");
@@ -901,6 +1407,7 @@ mod tests {
             program_sha256: "p".into(),
             golden_set_sha256: "g".into(),
             features: vec![feature],
+            scope: BTreeMap::new(),
         };
         assert_eq!(suite.scenarios().count(), 2);
     }
@@ -911,34 +1418,34 @@ mod tests {
         let mut all = goldens(text);
         let slug = "the_value_of_a_response_is_read";
         all.get_mut(slug).unwrap().program_sha256 = "stale".into();
-        let error = plan_feature("f", text, &all, &members(), "kotlin").unwrap_err();
+        let error = plan_feature("f", text, &all, &members(), "kotlin", &source(&[])).unwrap_err();
         assert!(format!("{error:#}").contains("another program"));
 
         let mut all = goldens(text);
         all.get_mut(slug).unwrap().steps.pop();
-        let error = plan_feature("f", text, &all, &members(), "kotlin").unwrap_err();
+        let error = plan_feature("f", text, &all, &members(), "kotlin", &source(&[])).unwrap_err();
         assert!(format!("{error:#}").contains("steps"));
 
         let mut all = goldens(text);
         all.get_mut(slug).unwrap().steps[0].ops.clear();
-        let error = plan_feature("f", text, &all, &members(), "kotlin").unwrap_err();
+        let error = plan_feature("f", text, &all, &members(), "kotlin", &source(&[])).unwrap_err();
         assert!(format!("{error:#}").contains("other ops"));
 
         let mut all = goldens(text);
         all.get_mut(slug).unwrap().recorded_by = "ffi".into();
-        let error = plan_feature("f", text, &all, &members(), "kotlin").unwrap_err();
+        let error = plan_feature("f", text, &all, &members(), "kotlin", &source(&[])).unwrap_err();
         assert!(format!("{error:#}").contains("recorded by"));
 
         let mut all = goldens(text);
         all.get_mut(slug).unwrap().schema = "other".into();
-        assert!(plan_feature("f", text, &all, &members(), "kotlin").is_err());
+        assert!(plan_feature("f", text, &all, &members(), "kotlin", &source(&[])).is_err());
 
         let mut all = goldens(text);
         all.get_mut(slug).unwrap().feature = "g".into();
-        assert!(plan_feature("f", text, &all, &members(), "kotlin").is_err());
+        assert!(plan_feature("f", text, &all, &members(), "kotlin", &source(&[])).is_err());
 
         all.remove(slug);
-        let error = plan_feature("f", text, &all, &members(), "kotlin").unwrap_err();
+        let error = plan_feature("f", text, &all, &members(), "kotlin", &source(&[])).unwrap_err();
         assert!(format!("{error:#}").contains("no golden"));
     }
 
@@ -950,6 +1457,7 @@ mod tests {
             &BTreeMap::new(),
             &members(),
             "kotlin",
+            &source(&[]),
         )
         .unwrap_err();
         assert!(format!("{error:#}").contains("nothing like it"));
@@ -964,12 +1472,13 @@ mod tests {
             program_sha256: "p".into(),
             golden_set_sha256: "g".into(),
             features: vec![feature],
+            scope: BTreeMap::new(),
         };
         let manifest: Value = serde_json::from_str(&suite.manifest().unwrap()).unwrap();
         assert_eq!(manifest["schema"], "bones.sdk.manifest.v1");
         assert_eq!(
             manifest["idioms"].as_array().unwrap().len(),
-            required_idioms().len()
+            manifest_idioms(&[]).len()
         );
         let scenarios = manifest["scenarios"].as_array().unwrap();
         assert_eq!(scenarios.len(), 2);
@@ -989,20 +1498,7 @@ mod tests {
 
     #[test]
     fn a_manifest_without_an_sdk_op_is_refused() {
-        let suite = Suite {
-            program_sha256: "p".into(),
-            golden_set_sha256: "g".into(),
-            features: vec![Feature {
-                name: "f".into(),
-                scenarios: vec![Scenario {
-                    feature: "f".into(),
-                    slug: "s".into(),
-                    title: "S".into(),
-                    canary: None,
-                    steps: vec![],
-                }],
-            }],
-        };
+        let suite = super::super::emit::testing::suite_with_steps(vec![]);
         assert!(
             suite
                 .manifest()
@@ -1010,50 +1506,6 @@ mod tests {
                 .to_string()
                 .contains("census manifest")
         );
-    }
-
-    #[test]
-    fn every_idiom_the_manifest_requires_has_an_op_that_exercises_it() {
-        let ops = [
-            json!({"op": "call", "id": "o1", "sdk": "o0", "client": "widgets", "method": "get_widget", "args": {}}),
-            json!({"op": "call.concurrent", "id": "o1", "sdk": "o0", "client": "widgets", "method": "get_widget", "args": {}, "n": 2}),
-            json!({"op": "list.open", "id": "o2", "sdk": "o0", "client": "numbers", "method": "list", "args": {}}),
-            json!({"op": "list.next", "id": "o3", "of": "o2"}),
-            json!({"op": "list.first_page", "id": "o3", "of": "o2"}),
-            json!({"op": "list.with_prefetch", "of": "o2", "pages": 1}),
-            json!({"op": "list.cancel", "of": "o2"}),
-            json!({"op": "list.span", "id": "o3", "of": "o2"}),
-            json!({"op": "walk", "id": "o3", "of": "o2", "by": "pages", "scoped": "none"}),
-            json!({"op": "walk", "id": "o3", "of": "o2", "by": "items", "scoped": "none"}),
-            json!({"op": "walk", "id": "o3", "of": "o2", "by": "items", "leave_after": 2, "scoped": "none"}),
-            json!({"op": "batch.read", "id": "o3", "of": "o2"}),
-            json!({"op": "watch.next", "id": "o3", "of": "o2"}),
-            json!({"op": "spawn", "id": "o4", "run": {"op": "wait", "ms": 1}}),
-            json!({"op": "release", "gc": true}),
-            json!({"op": "release", "gc": false}),
-            json!({"op": "host.caller", "subject": "a", "org": "b"}),
-            json!({"op": "host.anonymous"}),
-            json!({"op": "host.tracer", "records": true}),
-            json!({"op": "expect.host", "told": 1}),
-            json!({"op": "expect.tracer", "spans": []}),
-            json!({"op": "expect.error", "of": "o1", "class": "call"}),
-            json!({"op": "expect.error", "of": "o1", "says": "x"}),
-            json!({"op": "expect.cache", "client": "numbers", "method": "list", "args": {}, "holds": true}),
-        ];
-        let produced: BTreeSet<&str> = ops
-            .iter()
-            .map(|value| idiom_of(&op(value.clone())))
-            .map(|idiom| idiom.expect("every op of the list exercises an idiom"))
-            .collect();
-        let required: BTreeSet<&str> = required_idioms().into_iter().collect();
-        assert_eq!(produced, required);
-        for plain in [
-            json!({"op": "open", "id": "o0", "base": "server"}),
-            json!({"op": "expect.host", "refreshed": 1}),
-            json!({"op": "gate.release"}),
-        ] {
-            assert_eq!(idiom_of(&op(plain)), None);
-        }
     }
 
     #[test]
@@ -1094,13 +1546,63 @@ mod tests {
     }
 
     #[test]
+    fn a_language_tag_fails_the_load() {
+        let dir = scratch("language-tag");
+        let features = dir.join("features");
+        std::fs::create_dir_all(&features).unwrap();
+        std::fs::write(features.join("f.feature"), "@ts-sdk-only\nFeature: F\n").unwrap();
+        let error = load(
+            &features,
+            &dir.join("golden"),
+            &members(),
+            "kotlin",
+            &source(&[]),
+        )
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("@ts-sdk-only is not a selector"));
+    }
+
+    #[test]
     fn a_skip_tag_fails_the_load() {
         let dir = scratch("skip-tag");
         let features = dir.join("features");
         std::fs::create_dir_all(&features).unwrap();
         std::fs::write(features.join("f.feature"), "@wip\nFeature: F\n").unwrap();
-        let error = load(&features, &dir.join("golden"), &members(), "kotlin").unwrap_err();
+        let error = load(
+            &features,
+            &dir.join("golden"),
+            &members(),
+            "kotlin",
+            &source(&[]),
+        )
+        .unwrap_err();
         assert!(format!("{error:#}").contains("nothing in the contract is skipped"));
+    }
+
+    #[test]
+    fn a_literal_step_feature_is_neither_planned_nor_asks_for_a_golden() {
+        let dir = scratch("literal");
+        let features = dir.join("features");
+        let golden_root = dir.join("golden");
+        std::fs::create_dir_all(&features).unwrap();
+        std::fs::write(features.join("f.feature"), FEATURE).unwrap();
+        for (slug, recorded) in goldens(FEATURE) {
+            golden::write(&golden_root, &recorded, &slug).unwrap();
+        }
+        for stem in LITERAL_STEP_FEATURES {
+            std::fs::write(
+                features.join(format!("{stem}.feature")),
+                "Feature: O\n  Scenario: Held\n    Given an object held\n",
+            )
+            .unwrap();
+        }
+        let scoped = source(&[
+            ("sdk_object", &["rust", "kotlin"]),
+            ("sdk_object_release", &["rust", "kotlin"]),
+        ]);
+        let suite = load(&features, &golden_root, &members(), "kotlin", &scoped).unwrap();
+        assert_eq!(suite.scope.keys().collect::<Vec<_>>(), ["f"]);
+        assert_eq!(suite.features.len(), 1);
     }
 
     #[test]
@@ -1164,19 +1666,27 @@ mod tests {
         std::fs::create_dir_all(&features).unwrap();
         std::fs::write(features.join("f.feature"), FEATURE).unwrap();
         std::fs::write(
-            features.join("only_ts.feature"),
-            "@ts-sdk-only\nFeature: T\n  Scenario: Nothing\n    Given nothing like it\n",
+            features.join("only_rust.feature"),
+            "Feature: T\n  Scenario: Nothing\n    Given nothing like it\n",
         )
         .unwrap();
         for (slug, recorded) in goldens(FEATURE) {
             golden::write(&golden_root, &recorded, &slug).unwrap();
         }
-        let suite = load(&features, &golden_root, &members(), "kotlin").unwrap();
+        let scoped = source(&[("only_rust", &["rust"])]);
+        let suite = load(&features, &golden_root, &members(), "kotlin", &scoped).unwrap();
+        assert_eq!(suite.scope.keys().collect::<Vec<_>>(), ["f"]);
+        assert!(
+            suite
+                .manifest()
+                .unwrap()
+                .contains("\"scope\": {\"f\": [\"kotlin\", \"rust\"]}")
+        );
         assert_eq!(suite.features.len(), 1);
         assert_eq!(suite.scenarios().count(), 2);
         assert_eq!(suite.program_sha256.len(), 64);
         assert_eq!(suite.golden_set_sha256.len(), 64);
-        let again = load(&features, &golden_root, &members(), "kotlin").unwrap();
+        let again = load(&features, &golden_root, &members(), "kotlin", &scoped).unwrap();
         assert_eq!(again.golden_set_sha256, suite.golden_set_sha256);
         assert_eq!(again.program_sha256, suite.program_sha256);
         // A changed golden changes the hash of the set.
@@ -1189,12 +1699,12 @@ mod tests {
             "the_value_of_a_response_is_read",
         )
         .unwrap();
-        let moved = load(&features, &golden_root, &members(), "kotlin").unwrap();
+        let moved = load(&features, &golden_root, &members(), "kotlin", &scoped).unwrap();
         assert_ne!(moved.golden_set_sha256, suite.golden_set_sha256);
         assert!(
             format!(
                 "{:#}",
-                load(&features, &golden_root, &members(), "swift").unwrap_err()
+                load(&features, &golden_root, &members(), "swift", &source(&[])).unwrap_err()
             )
             .contains("not a target")
         );
@@ -1204,13 +1714,27 @@ mod tests {
             "the_value_of_a_response_is_read",
         ))
         .unwrap();
-        let missing = load(&features, &golden_root, &members(), "kotlin").unwrap_err();
+        let missing = load(&features, &golden_root, &members(), "kotlin", &scoped).unwrap_err();
         assert!(format!("{missing:#}").contains("SDK_CALL_GOLDEN=record"));
         let empty = scratch("empty");
         std::fs::create_dir_all(empty.join("features")).unwrap();
-        let none = load(&empty.join("features"), &golden_root, &members(), "kotlin").unwrap_err();
+        let none = load(
+            &empty.join("features"),
+            &golden_root,
+            &members(),
+            "kotlin",
+            &source(&[]),
+        )
+        .unwrap_err();
         assert!(none.to_string().contains("no feature"));
-        let absent = load(&empty.join("nope"), &golden_root, &members(), "kotlin").unwrap_err();
+        let absent = load(
+            &empty.join("nope"),
+            &golden_root,
+            &members(),
+            "kotlin",
+            &source(&[]),
+        )
+        .unwrap_err();
         assert!(format!("{absent:#}").contains("cannot read"));
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&empty);

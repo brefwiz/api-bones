@@ -45,5 +45,13 @@
   "bones.validation.range.title": "Value is out of range.",
   "bones.validation.length.title": "Length is not allowed.",
   "bones.validation.format.title": "Format is not valid.",
-  "bones.validation.email.title": "Enter a valid email address."
+  "bones.validation.email.title": "Enter a valid email address.",
+  "bones.errors.INSECURE_IN_FLEET.title": "Insecure connection refused",
+  "bones.errors.INSECURE_IN_FLEET.description": "This service is part of the fleet and is reached over https only.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "Workload identity unavailable",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "This host has no workload identity, so the service cannot be called.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "Workload identity unusable",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "The workload identity of this caller names no service, so it cannot call the fleet.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "Service identity refused",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "The service that answered is not the one that was called, so the call was stopped."
 }

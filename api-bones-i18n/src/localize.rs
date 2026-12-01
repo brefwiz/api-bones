@@ -298,10 +298,116 @@ pub fn localize(error: &impl Localizable, locale: &str, options: &LocalizeOption
         })
 }
 
+/// The ICU patterns of an error in a negotiated locale, before any argument
+/// is formatted: what a host that formats messages itself needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved {
+    /// The platform locale the viewer's tag negotiated to.
+    pub tag: &'static str,
+    /// The `title` pattern of the first key that resolves.
+    pub title: String,
+    /// The `description` pattern of the same key and locale, when it has one.
+    pub hint: Option<String>,
+}
+
+/// The negotiated locale's catalog is not loaded: the tag and the emitter whose
+/// chunk is missing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotLoaded {
+    /// The negotiated platform locale.
+    pub tag: &'static str,
+    /// The emitter whose catalog for `tag` is not registered.
+    pub emitter: String,
+}
+
+/// The patterns of `error` in `locale`: the key-major chain of [`localize`]
+/// without the formatting. A negotiated locale other than `en` whose `bones`
+/// or emitter catalog is not loaded is refused, never answered in English.
+///
+/// # Errors
+///
+/// [`NotLoaded`] when the negotiated locale is not `en` and a catalog the
+/// error's chain starts from is not loaded.
+pub fn resolve(error: &impl Localizable, locale: &str) -> Result<Resolved, NotLoaded> {
+    let viewer = negotiate_locale(locale);
+    let (keys, _) = error.identity().plan();
+    if viewer != DEFAULT_LOCALE {
+        for emitter in
+            std::iter::once(BONES).chain(keys.iter().map(|(emitter, _)| emitter.as_str()))
+        {
+            if !crate::catalog::loaded(emitter, viewer) {
+                return Err(NotLoaded {
+                    tag: viewer,
+                    emitter: emitter.to_owned(),
+                });
+            }
+        }
+    }
+    let locales: &[&str] = if viewer == DEFAULT_LOCALE {
+        &[DEFAULT_LOCALE]
+    } else {
+        &[viewer, DEFAULT_LOCALE]
+    };
+    Ok(keys
+        .iter()
+        .flat_map(|(emitter, base)| locales.iter().map(move |loc| (emitter, base, *loc)))
+        .find_map(|(emitter, base, loc)| {
+            let title = entry(emitter, loc, &format!("{base}.title"))?;
+            Some(Resolved {
+                tag: viewer,
+                title,
+                hint: entry(emitter, loc, &format!("{base}.description")),
+            })
+        })
+        .unwrap_or(Resolved {
+            tag: viewer,
+            title: String::new(),
+            hint: None,
+        }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::args::{ArgRule, ArgValue};
+
+    #[test]
+    fn resolve_answers_the_english_platform_pattern_without_a_load() {
+        let resolved = resolve(&platform("CONFLICT"), "en").unwrap();
+        assert_eq!(resolved.tag, "en");
+        assert_eq!(resolved.title, en_title("CONFLICT"));
+    }
+
+    #[test]
+    fn resolve_refuses_a_service_locale_that_is_not_registered() {
+        let identity = ErrorIdentity::error(
+            "CONFLICT",
+            Some("NOT_LOADED_CODE"),
+            Some("resolve-unloaded"),
+            Ok(Args::new()),
+        );
+        let refused = resolve(&identity, "de").unwrap_err();
+        assert_eq!(refused.tag, "de");
+        assert_eq!(refused.emitter, "resolve-unloaded");
+    }
+
+    #[test]
+    fn resolve_answers_a_registered_service_locale() {
+        crate::catalog::register_catalog(
+            "resolve-loaded",
+            "de",
+            r#"{"resolve-loaded.errors.X.title":"Titel {a}"}"#,
+        );
+        let identity = ErrorIdentity::error(
+            "CONFLICT",
+            Some("X"),
+            Some("resolve-loaded"),
+            Ok(Args::new()),
+        );
+        let resolved = resolve(&identity, "de").unwrap();
+        assert_eq!(resolved.title, "Titel {a}");
+    }
+
     use crate::catalog::register_catalog;
 
     fn opts() -> LocalizeOptions {

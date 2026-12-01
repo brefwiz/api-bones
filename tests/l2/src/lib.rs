@@ -10,19 +10,27 @@
 //! them by their full path.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use api_bones::connect::Idempotency;
 use api_bones_page::{CanonicalPagedRequest, PageInfo, PageOptions, PagedRequest, PagedResponse};
 use api_bones_rt::{BoxFuture, MaybeSend};
-use api_bones_sdk::call::{Attempt, CallEnv, ListResponse, PageSend, not_modified};
+use api_bones_sdk::call::{Attempt, CallEnv, ListResponse, PageSend, StoreScope, not_modified};
 use api_bones_sdk::{
     Attributes, Batch, CallCtx, Error, Handle, ListCall, SpanKind, Stream, Tracer,
 };
-use api_bones_sdk_macros::client;
+use api_bones_sdk_macros::{client, l2};
 use api_bones_transport::HttpTransport;
 use connectrpc::client::ClientConfig;
 use connectrpc::{ConnectError, ErrorCode};
 use futures_util::stream;
+
+/// The service's own error catalogs as `(emitter, locale, json)` rows, from
+/// `catalogs/errors`; wasm32 builds carry the `en` row only.
+pub const ERROR_CATALOGS: &[(&str, &str, &str)] =
+    include!(concat!(env!("OUT_DIR"), "/error_catalog_table.rs"));
+
+l2! { error_catalogs = ERROR_CATALOGS }
 
 /// The transport of the target: the host's `fetch` in the browser.
 #[cfg(target_arch = "wasm32")]
@@ -65,7 +73,8 @@ use generated::contract::v1::widget_result::Outcome;
 use generated::contract::v1::{
     BatchGetWidgetsRequest, EventsServiceClient as EventsRpc, GetWidgetRequest,
     ListNoSideEffectsRequest, ListNoSideEffectsResponse, ListWidgetPartsRequest,
-    ListWidgetPartsResponse, NumbersServiceClient as NumbersRpc, WatchRequest, WatchResponse,
+    ListWidgetPartsResponse, NumbersServiceClient as NumbersRpc, OpenSessionRequest,
+    SessionServiceClient as SessionRpc, WatchRequest, WatchResponse, WhoAmIRequest,
     WidgetsServiceClient as WidgetsRpc,
 };
 
@@ -90,18 +99,46 @@ pub type WidgetPart = generated::contract::sdk::v1::WidgetPart;
 pub const NUMBERS: &str = "contract.v1.NumbersService";
 pub const WIDGETS: &str = "contract.v1.WidgetsService";
 pub const EVENTS: &str = "contract.v1.EventsService";
+pub const SESSION: &str = "contract.v1.SessionService";
+
+/// The Layer 2 surface the test service's clients store under. It names the
+/// storage partition, not the `sdk_surfaces` an export belongs to.
+const SURFACE: &str = "sdk-call";
 
 /// The server's client configuration and the env a client's calls run in.
 #[derive(Clone)]
 struct Conn {
     config: ClientConfig,
     env: CallEnv,
+    /// The views alive from this connection and its clones: counted when one
+    /// is made and when it is dropped.
+    live_views: Arc<AtomicU32>,
 }
 
 impl Conn {
     fn at(base_url: &str, env: CallEnv) -> Result<Self, Error> {
         let (config, env) = env.at(base_url)?;
-        Ok(Self { config, env })
+        Ok(Self {
+            config,
+            env: env.with_surface(SURFACE),
+            live_views: Arc::new(AtomicU32::new(0)),
+        })
+    }
+
+    /// One `GetWidget` call for the widget `id`, under this connection's env.
+    async fn widget(&self, id: String) -> Result<Widget, Error> {
+        let config = self.config.clone();
+        self.env
+            .call(WIDGETS, "GetWidget")
+            .unary(Idempotency::NoSideEffects, move |attempt| {
+                get_widget_send(config.clone(), id.clone(), attempt)
+            })
+            .await
+    }
+
+    /// The key a remembered widget's name is kept under.
+    fn widget_key(id: &str) -> String {
+        format!("widget/{id}")
     }
 }
 
@@ -114,6 +151,8 @@ pub struct ApiBonesSdk {
     pub widgets_client: WidgetsClient,
     /// The `Events` service.
     pub events_client: EventsClient,
+    /// The `Session` service.
+    pub session_client: SessionClient,
 }
 
 impl ApiBonesSdk {
@@ -130,6 +169,7 @@ impl ApiBonesSdk {
             numbers_client: NumbersClient::new(base_url, env.clone())?,
             widgets_client: WidgetsClient::new(base_url, env.clone())?,
             events_client: EventsClient::new(base_url, env.clone())?,
+            session_client: SessionClient::new(base_url, env.clone())?,
         })
     }
 }
@@ -511,14 +551,64 @@ impl WidgetsClient {
     /// One widget by id.
     #[export]
     pub async fn get_widget(&self, id: String) -> Result<generated::contract::v1::Widget, Error> {
-        let config = self.0.config.clone();
-        self.0
-            .env
-            .call(WIDGETS, "GetWidget")
-            .unary(Idempotency::NoSideEffects, move |attempt| {
-                get_widget_send(config.clone(), id.clone(), attempt)
-            })
-            .await
+        self.0.widget(id).await
+    }
+
+    /// One widget by id, whose name the durable store then keeps. The store is
+    /// asked for first, so a host that supplies none is refused before
+    /// anything is sent.
+    #[export(surface = "sdk-host-capability")]
+    pub async fn remember_widget(
+        &self,
+        id: String,
+    ) -> Result<generated::contract::v1::Widget, Error> {
+        let store = self.0.env.store(StoreScope::Durable)?;
+        let widget = self.0.widget(id.clone()).await?;
+        store.put(&Conn::widget_key(&id), &widget.name)?;
+        Ok(widget)
+    }
+
+    /// The name the durable store keeps for widget `id`, or `""` when it keeps
+    /// none. Nothing is sent.
+    #[export(sync, surface = "sdk-browser-host")]
+    pub fn recalled_widget_name(&self, id: String) -> Result<String, Error> {
+        let store = self.0.env.store(StoreScope::Durable)?;
+        Ok(store.get(&Conn::widget_key(&id))?.unwrap_or_default())
+    }
+
+    /// Keeps `text` in the tab store as the draft.
+    #[export(sync, surface = "sdk-browser-host")]
+    pub fn remember_draft(&self, text: String) -> Result<(), Error> {
+        self.0.env.store(StoreScope::Tab)?.put(DRAFT_KEY, &text)
+    }
+
+    /// The draft the tab store keeps, or `""` when it keeps none.
+    #[export(sync, surface = "sdk-browser-host")]
+    pub fn draft(&self) -> Result<String, Error> {
+        let store = self.0.env.store(StoreScope::Tab)?;
+        Ok(store.get(DRAFT_KEY)?.unwrap_or_default())
+    }
+
+    /// The view of one widget: the widget as the server answered once, kept by
+    /// the view and read without another call.
+    #[export(surface = "sdk-object")]
+    pub async fn open_view(&self, id: String) -> Result<WidgetView, Error> {
+        let widget = self.0.widget(id).await?;
+        Ok(WidgetView::new(self.0.clone(), widget))
+    }
+
+    /// Whether two views show the same widget.
+    #[export(sync, surface = "sdk-object")]
+    #[must_use]
+    pub fn same_widget(&self, a: &WidgetView, b: &WidgetView) -> bool {
+        a.widget.id == b.widget.id
+    }
+
+    /// How many views are alive from this client.
+    #[export(sync, surface = "sdk-object")]
+    #[must_use]
+    pub fn live_views(&self) -> u32 {
+        self.0.live_views.load(Ordering::SeqCst)
     }
 
     /// The parts of one widget, one page per `next()`.
@@ -556,6 +646,80 @@ impl WidgetsClient {
             .batch(Idempotency::NoSideEffects, move |attempt| {
                 batch_get_widgets_send(config.clone(), ids.clone(), attempt)
             })
+    }
+}
+
+/// The key of the draft in the tab store.
+const DRAFT_KEY: &str = "draft";
+
+/// One widget as a client's call answered it. The view keeps the call
+/// environment of the client that opened it, so its own calls run under the
+/// same budget, trace and identity checks.
+#[client(object)]
+pub struct WidgetView {
+    conn: Conn,
+    widget: Widget,
+}
+
+impl WidgetView {
+    fn new(conn: Conn, widget: Widget) -> Self {
+        conn.live_views.fetch_add(1, Ordering::SeqCst);
+        Self { conn, widget }
+    }
+}
+
+impl Drop for WidgetView {
+    fn drop(&mut self) {
+        self.conn.live_views.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The caption of a view.
+#[client(object)]
+pub struct Label {
+    text: String,
+}
+
+#[client(object, surface = "sdk-object", proto = generated::contract::sdk::v1)]
+impl WidgetView {
+    /// The widget's name.
+    #[export(sync)]
+    #[must_use]
+    pub fn name(&self) -> String {
+        self.widget.name.clone()
+    }
+
+    /// The caption of the widget: its name and kind.
+    #[export(sync)]
+    #[must_use]
+    pub fn label(&self) -> Label {
+        Label {
+            text: format!("{} ({})", self.widget.name, self.widget.kind),
+        }
+    }
+
+    /// Whether the widget is of `kind`.
+    #[export(sync)]
+    #[must_use]
+    pub fn kind_is(&self, kind: String) -> bool {
+        self.widget.kind == kind
+    }
+
+    /// The widget asked for again, as a new view.
+    #[export]
+    pub async fn reload(&self) -> Result<WidgetView, Error> {
+        let widget = self.conn.widget(self.widget.id.clone()).await?;
+        Ok(WidgetView::new(self.conn.clone(), widget))
+    }
+}
+
+#[client(object, surface = "sdk-object")]
+impl Label {
+    /// The caption.
+    #[export(sync)]
+    #[must_use]
+    pub fn text(&self) -> String {
+        self.text.clone()
     }
 }
 
@@ -623,8 +787,85 @@ impl EventsClient {
     }
 }
 
+/// The attempt of the `OpenSession` call: the id of the session the server
+/// opened.
+pub async fn open_session_send(
+    config: ClientConfig,
+    attempt: Attempt,
+) -> Result<String, ConnectError> {
+    let rpc = SessionRpc::new(attempt.transport(transport(&config)), config);
+    let response = rpc
+        .open_session_with_options(OpenSessionRequest::default(), attempt.options()?)
+        .await?;
+    Ok(response.into_owned().session)
+}
+
+/// The attempt of the `WhoAmI` call: the session the server read from the
+/// request.
+pub async fn who_am_i_send(config: ClientConfig, attempt: Attempt) -> Result<String, ConnectError> {
+    let rpc = SessionRpc::new(attempt.transport(transport(&config)), config);
+    let response = rpc
+        .who_am_i_with_options(WhoAmIRequest::default(), attempt.options()?)
+        .await?;
+    Ok(response.into_owned().session)
+}
+
+/// The `Session` service.
+#[derive(Clone)]
+pub struct SessionClient(Conn);
+
+impl SessionClient {
+    /// A client of the server at `base_url`, calling as `env` says.
+    ///
+    /// # Errors
+    /// `invalid_argument` when `base_url` is not a URI.
+    pub fn new(base_url: &str, env: CallEnv) -> Result<Self, Error> {
+        Conn::at(base_url, env).map(Self)
+    }
+}
+
+from_host!(SessionClient);
+from_ffi_host!(SessionClient);
+
+#[client(surface = "sdk-browser-host", proto = generated::contract::sdk::v1)]
+impl SessionClient {
+    /// Opens a session: the server answers the id of the session and sets its
+    /// cookie, which the host keeps.
+    #[export]
+    pub async fn open_session(&self) -> Result<String, Error> {
+        let config = self.0.config.clone();
+        self.0
+            .env
+            .call(SESSION, "OpenSession")
+            .unary(Idempotency::Unspecified, move |attempt| {
+                open_session_send(config.clone(), attempt)
+            })
+            .await
+    }
+
+    /// The session the server reads from the request, or `""` when it reads
+    /// none.
+    #[export]
+    pub async fn who_am_i(&self) -> Result<String, Error> {
+        let config = self.0.config.clone();
+        self.0
+            .env
+            .call(SESSION, "WhoAmI")
+            .unary(Idempotency::NoSideEffects, move |attempt| {
+                who_am_i_send(config.clone(), attempt)
+            })
+            .await
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+    use std::sync::Mutex;
+
+    use api_bones_sdk::call::{HostStore, StoreFault};
+    use futures_util::FutureExt;
+
     use super::*;
 
     #[test]
@@ -651,18 +892,192 @@ mod tests {
 
     #[test]
     fn a_missing_base_address_is_refused_as_invalid() {
-        let error = ApiBonesSdk::open(&CallEnv::anonymous(), None)
-            .err()
-            .expect("no base address");
+        let Err(error) = ApiBonesSdk::open(&CallEnv::anonymous(), None) else {
+            panic!("no base address must be refused");
+        };
         assert_eq!(error.platform, "VALIDATION_FAILED");
         assert!(error.message.contains("no page origin; pass baseUrl"));
     }
 
+    fn view(widgets: &WidgetsClient, id: &str, name: &str, kind: &str) -> WidgetView {
+        let widget = Widget {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            kind: kind.to_owned(),
+            ..Default::default()
+        };
+        WidgetView::new(widgets.0.clone(), widget)
+    }
+
+    #[test]
+    fn a_view_answers_from_the_widget_it_kept_and_counts_while_it_lives() {
+        let widgets = WidgetsClient::new("http://localhost:8080", CallEnv::anonymous())
+            .expect("a URI opens the client");
+        let before = widgets.live_views();
+        let first = view(&widgets, "w1", "sprocket", "gear");
+        let second = view(&widgets, "w2", "cog", "gear");
+        let twin = view(&widgets, "w1", "sprocket", "gear");
+        assert_eq!(widgets.live_views(), before + 3);
+
+        assert_eq!(first.name(), "sprocket");
+        assert!(first.kind_is("gear".to_owned()));
+        assert!(!first.kind_is("spring".to_owned()));
+        let label = first.label();
+        assert_eq!(label.text(), "sprocket (gear)");
+
+        assert!(widgets.same_widget(&first, &twin));
+        assert!(!widgets.same_widget(&first, &second));
+
+        drop(first);
+        assert_eq!(widgets.live_views(), before + 2);
+        assert_eq!(label.text(), "sprocket (gear)", "a label outlives its view");
+        drop((second, twin));
+        assert_eq!(widgets.live_views(), before);
+    }
+
+    /// A host store that keeps its entries in memory.
+    #[derive(Default)]
+    struct Memory(Mutex<BTreeMap<String, String>>);
+
+    impl Memory {
+        fn keys(&self) -> Vec<String> {
+            self.0.lock().unwrap().keys().cloned().collect()
+        }
+    }
+
+    impl HostStore for Memory {
+        fn get(&self, key: &str) -> Result<Option<String>, StoreFault> {
+            Ok(self.0.lock().unwrap().get(key).cloned())
+        }
+
+        fn put(&self, key: &str, value: &str) -> Result<(), StoreFault> {
+            self.0
+                .lock()
+                .unwrap()
+                .insert(key.to_owned(), value.to_owned());
+            Ok(())
+        }
+
+        fn remove(&self, key: &str) -> Result<(), StoreFault> {
+            self.0.lock().unwrap().remove(key);
+            Ok(())
+        }
+    }
+
+    /// A host store whose access always fails.
+    struct Refusing;
+
+    impl HostStore for Refusing {
+        fn get(&self, _: &str) -> Result<Option<String>, StoreFault> {
+            Err(StoreFault)
+        }
+
+        fn put(&self, _: &str, _: &str) -> Result<(), StoreFault> {
+            Err(StoreFault)
+        }
+
+        fn remove(&self, _: &str) -> Result<(), StoreFault> {
+            Err(StoreFault)
+        }
+    }
+
+    fn stored(base_url: &str, durable: &Arc<Memory>, tab: &Arc<Memory>) -> WidgetsClient {
+        let env = CallEnv::anonymous()
+            .with_store(StoreScope::Durable, Arc::<Memory>::clone(durable))
+            .with_store(StoreScope::Tab, Arc::<Memory>::clone(tab));
+        WidgetsClient::new(base_url, env).expect("a URI opens the client")
+    }
+
+    fn assert_unavailable(error: &Error) {
+        assert_eq!(error.code, "HOST_CAPABILITY_UNAVAILABLE");
+        assert_eq!(error.emitter, "bones");
+        assert_eq!(error.platform, "PRECONDITION_FAILED");
+        assert_eq!(error.connect_code.as_wire(), "failed_precondition");
+        assert_eq!(
+            error.args.get("capability"),
+            Some(&api_bones_sdk::Arg::String("storage".to_owned()))
+        );
+    }
+
+    #[test]
+    fn a_host_with_no_store_refuses_every_store_export_before_anything_is_sent() {
+        // Nothing listens at the address: a call that was sent would fail as
+        // unavailable, and a future that suspends would not resolve at once.
+        let widgets = WidgetsClient::new("http://127.0.0.1:9", CallEnv::anonymous())
+            .expect("a URI opens the client");
+        let refused = widgets
+            .remember_widget("w1".to_owned())
+            .now_or_never()
+            .expect("the refusal comes before any send");
+        assert_unavailable(&refused.expect_err("no durable store"));
+        assert_unavailable(
+            &widgets
+                .recalled_widget_name("w1".to_owned())
+                .expect_err("no durable store"),
+        );
+        assert_unavailable(
+            &widgets
+                .remember_draft("hello".to_owned())
+                .expect_err("no tab store"),
+        );
+        assert_unavailable(&widgets.draft().expect_err("no tab store"));
+    }
+
+    #[test]
+    fn a_host_whose_store_access_fails_refuses_the_draft_as_unavailable() {
+        let env = CallEnv::anonymous().with_store(StoreScope::Tab, Arc::new(Refusing));
+        let widgets =
+            WidgetsClient::new("http://127.0.0.1:9", env).expect("a URI opens the client");
+        assert_unavailable(
+            &widgets
+                .remember_draft("hello".to_owned())
+                .expect_err("the put fails"),
+        );
+        assert_unavailable(&widgets.draft().expect_err("the get fails"));
+        assert_unavailable(
+            &widgets
+                .recalled_widget_name("w1".to_owned())
+                .expect_err("no durable store"),
+        );
+    }
+
+    #[test]
+    fn a_store_the_host_supplies_serves_the_exports_under_the_partitioned_key() {
+        let (durable, tab) = (Arc::new(Memory::default()), Arc::new(Memory::default()));
+        let widgets = stored("http://localhost:8080/public", &durable, &tab);
+        assert_eq!(widgets.draft().unwrap(), "");
+        widgets.remember_draft("hello".to_owned()).unwrap();
+        assert_eq!(widgets.draft().unwrap(), "hello");
+        assert_eq!(
+            tab.keys(),
+            ["brefwiz.api-bones/v1/http://localhost:8080/sdk-call/draft"]
+        );
+        assert!(
+            durable.keys().is_empty(),
+            "a draft never reaches the durable store"
+        );
+
+        assert_eq!(widgets.recalled_widget_name("w1".to_owned()).unwrap(), "");
+        durable
+            .put(
+                "brefwiz.api-bones/v1/http://localhost:8080/sdk-call/widget/w1",
+                "Anvil",
+            )
+            .unwrap();
+        assert_eq!(
+            widgets.recalled_widget_name("w1".to_owned()).unwrap(),
+            "Anvil"
+        );
+        let other = stored("http://localhost:8081", &durable, &tab);
+        assert_eq!(other.recalled_widget_name("w1".to_owned()).unwrap(), "");
+        assert_eq!(other.draft().unwrap(), "");
+    }
+
     #[test]
     fn a_base_address_that_is_not_a_uri_is_refused_as_invalid() {
-        let error = ApiBonesSdk::open(&CallEnv::anonymous(), Some("not a uri"))
-            .err()
-            .expect("not a URI");
+        let Err(error) = ApiBonesSdk::open(&CallEnv::anonymous(), Some("not a uri")) else {
+            panic!("a non-URI base address must be refused");
+        };
         assert_eq!(error.platform, "VALIDATION_FAILED");
     }
 }

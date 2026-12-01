@@ -2,7 +2,7 @@
 //! The renewal of a credential a server refused: one refresh per refused
 //! credential, shared by every call refused on it.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use api_bones_rt::BoxFuture;
@@ -56,16 +56,32 @@ pub enum Refreshed {
     },
 }
 
+/// Why a flight ended without a credential.
+#[derive(Clone)]
+struct Failed {
+    error: ConnectError,
+    /// Whether the failing read was the `refresh: true` one.
+    refresh: bool,
+}
+
+/// What a flight came to: the credential its waiters replay or end on.
+type Renewal = Shared<BoxFuture<'static, Result<Credential, Failed>>>;
+
+/// The id the next flight is given; ids only tell flights apart in the log.
+static NEXT_FLIGHT: AtomicU64 = AtomicU64::new(1);
+
 /// A refresh the waiters of one refused credential share. It lives while a
 /// waiter holds it: when the last waiter is gone it is dropped and the read
 /// it made is aborted.
 struct Running {
-    renewal: Shared<BoxFuture<'static, Result<Credential, ConnectError>>>,
+    id: u64,
+    renewal: Renewal,
     /// Set by the first waiter to hear that the refresh ended in failure.
     told: AtomicBool,
 }
 
 struct Flight {
+    id: u64,
     refused: Credential,
     running: Weak<Running>,
 }
@@ -85,10 +101,18 @@ impl RefreshFlights {
     /// dropped from the list first.
     fn running(flights: &mut Vec<Flight>, refused: &Credential) -> Option<Arc<Running>> {
         flights.retain(|flight| {
-            flight
-                .running
-                .upgrade()
-                .is_some_and(|running| running.renewal.peek().is_none())
+            let Some(running) = flight.running.upgrade() else {
+                return false;
+            };
+            let finished = running.renewal.peek().is_some();
+            if finished {
+                tracing::debug!(
+                    target: "api_bones::refresh",
+                    flight = flight.id,
+                    event = "pruned_finished"
+                );
+            }
+            !finished
         });
         flights
             .iter()
@@ -96,15 +120,15 @@ impl RefreshFlights {
             .and_then(|flight| flight.running.upgrade())
     }
 
-    fn join(&self, refused: &Credential) -> Option<Arc<Running>> {
-        Self::running(
-            &mut self.0.lock().unwrap_or_else(PoisonError::into_inner),
-            refused,
-        )
-    }
-
-    /// The running flight for `refused`, or a new one started now: one
-    /// `refresh: true` read of `source`.
+    /// The running flight for `refused`, or a new one started now.
+    ///
+    /// The flight reads the credential the source holds: when it is no longer
+    /// the refused one, someone already renewed it and that is the flight's
+    /// answer. Otherwise it asks for one `refresh: true` read, and when that
+    /// comes back with the refused credential it reads once more, for another
+    /// refresh may have renewed it meanwhile. The first read belongs to the
+    /// flight, so it begins after every flight that finished before it was
+    /// started.
     fn join_or_start(
         &self,
         source: &Arc<dyn CredentialSource>,
@@ -112,31 +136,68 @@ impl RefreshFlights {
     ) -> Arc<Running> {
         let mut flights = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(running) = Self::running(&mut flights, refused) {
+            tracing::debug!(
+                target: "api_bones::refresh",
+                flight = running.id,
+                event = "join"
+            );
             return running;
         }
-        let source = Arc::clone(source);
-        let read: BoxFuture<'static, _> =
-            Box::pin(async move { source.current(CredentialAsk { refresh: true }).await });
+        let id = NEXT_FLIGHT.fetch_add(1, Ordering::Relaxed);
+        let (source, held) = (Arc::clone(source), refused.clone());
+        let read: BoxFuture<'static, _> = Box::pin(async move {
+            let plain = |error: ConnectError| Failed {
+                error,
+                refresh: false,
+            };
+            let current = source
+                .current(CredentialAsk::default())
+                .await
+                .map_err(plain)?;
+            if current != held {
+                return Ok(current);
+            }
+            let renewed = source
+                .current(CredentialAsk { refresh: true })
+                .await
+                .map_err(|error| Failed {
+                    error,
+                    refresh: true,
+                })?;
+            if renewed != held {
+                return Ok(renewed);
+            }
+            source
+                .current(CredentialAsk::default())
+                .await
+                .map_err(plain)
+        });
         let running = Arc::new(Running {
+            id,
             renewal: read.shared(),
             told: AtomicBool::new(false),
         });
         flights.push(Flight {
+            id,
             refused: refused.clone(),
             running: Arc::downgrade(&running),
         });
+        tracing::debug!(
+            target: "api_bones::refresh",
+            flight = id,
+            event = "start"
+        );
         running
     }
 
     /// Renews the credential the server refused: joins the refresh already
     /// running for it, or starts one.
     ///
-    /// A call that finds no refresh running first reads the credential: when
-    /// it is no longer the refused one, someone already renewed it and that
-    /// is replayed without a refresh. A refresh that comes back with the
-    /// refused credential reads once more before it gives up, for another
-    /// refresh may have renewed it meanwhile. Each waiter checks the renewal
-    /// against its own `guard`.
+    /// The flight reads the credential first and replays it when it is no
+    /// longer the refused one, so a call refused after a flight finished
+    /// starts a flight whose read begins after the renewal was published and
+    /// replays it with no refresh. Each waiter checks the renewal against its
+    /// own `guard`.
     ///
     /// # Errors
     /// The source's failure to read the credential as `guard` words it, or
@@ -148,51 +209,35 @@ impl RefreshFlights {
         source: &Arc<dyn CredentialSource>,
         refused: &Credential,
     ) -> Result<Refreshed, ConnectError> {
-        let joined = if let Some(joined) = self.join(refused) {
-            joined
-        } else {
-            let current = Self::plain(guard, source).await?;
-            if current != *refused {
-                guard.check(&current)?;
-                return Ok(Refreshed::Replay(current));
-            }
-            self.join_or_start(source, refused)
-        };
+        let joined = self.join_or_start(source, refused);
         let renewed = joined.renewal.clone().await;
         let first = || !joined.told.swap(true, Ordering::SeqCst);
         let renewed = match renewed {
             Ok(renewed) => renewed,
-            Err(error) => {
+            Err(Failed {
+                error,
+                refresh: true,
+            }) => {
                 return Ok(Refreshed::Ended {
                     error: Some(guard.unreadable(error)),
                     first: first(),
                 });
             }
+            Err(Failed { error, .. }) => return Err(guard.unreadable(error)),
         };
         if renewed != *refused {
             guard.check(&renewed)?;
+            tracing::debug!(
+                target: "api_bones::refresh",
+                flight = joined.id,
+                event = "replay"
+            );
             return Ok(Refreshed::Replay(renewed));
-        }
-        let current = Self::plain(guard, source).await?;
-        if current != *refused {
-            guard.check(&current)?;
-            return Ok(Refreshed::Replay(current));
         }
         Ok(Refreshed::Ended {
             error: None,
             first: first(),
         })
-    }
-
-    /// The credential the source holds now, with no renewal asked.
-    async fn plain<G: RefreshGuard + ?Sized>(
-        guard: &G,
-        source: &Arc<dyn CredentialSource>,
-    ) -> Result<Credential, ConnectError> {
-        source
-            .current(CredentialAsk::default())
-            .await
-            .map_err(|error| guard.unreadable(error))
     }
 }
 
@@ -339,5 +384,30 @@ mod tests {
             ));
         }
         assert_eq!(lab.refreshes.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_source_that_cannot_be_read_after_an_unrenewing_refresh_fails_the_call() {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&reads);
+        let source: Arc<dyn CredentialSource> = Arc::new(move |_: CredentialAsk| {
+            let read = counted.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if read < 2 {
+                    Ok(token("a", 1))
+                } else {
+                    Err(ConnectError::internal("secret detail of the source"))
+                }
+            }
+        });
+        let guard = guard_of(&token("a", 1));
+        let error = RefreshFlights::default()
+            .refresh(&guard, &source, &token("a", 1))
+            .await
+            .err()
+            .expect("the last read failed");
+        assert_eq!(error.code, connectrpc::ErrorCode::Unavailable);
+        assert!(!format!("{error:?}").contains("secret detail"));
+        assert_eq!(reads.load(Ordering::SeqCst), 3);
     }
 }

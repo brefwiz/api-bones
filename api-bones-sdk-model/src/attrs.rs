@@ -22,6 +22,9 @@ pub struct ClientArgs {
     /// without `args = ...` takes `<proto>::<PascalMethod>Args`. Not needed
     /// when every export takes no parameter or names its `args`.
     pub proto: Option<String>,
+    /// The impl is of a `#[client(object)]` type: its class has no constructor
+    /// and wraps an object a client export made. Written as a bare `object`.
+    pub object: bool,
 }
 
 /// The arguments of `#[export]`, `#[export(sync)]`, `#[export(surface = "...")]`
@@ -109,6 +112,33 @@ fn require(slot: Option<String>, attr: &str, arg: &str) -> syn::Result<String> {
     })
 }
 
+/// Whether `#[client(object)]` is the attribute: the marker of a stateful
+/// object type, with no other argument.
+///
+/// # Errors
+///
+/// A [`syn::Error`] for any argument other than a lone `object`.
+pub fn is_object_marker(attr: &Attribute) -> syn::Result<bool> {
+    let args = tokens(attr)?;
+    if args.is_empty() {
+        return Err(syn::Error::new_spanned(
+            attr,
+            "`#[client]` on a type is `#[client(object)]`",
+        ));
+    }
+    let mut object = false;
+    syn::meta::parser(|meta| {
+        if meta.path.is_ident("object") && !object {
+            object = true;
+            Ok(())
+        } else {
+            Err(meta.error("a `#[client(object)]` type takes no other argument"))
+        }
+    })
+    .parse2(args)?;
+    Ok(object)
+}
+
 impl ClientArgs {
     /// Reads `surface = "..."` and `proto = <module path>`.
     ///
@@ -118,14 +148,21 @@ impl ClientArgs {
     pub fn parse(args: TokenStream) -> syn::Result<Self> {
         let mut surface = None;
         let mut proto = None;
+        let mut object = false;
         syn::meta::parser(|meta| {
-            if meta.path.is_ident("surface") {
+            if meta.path.is_ident("object") {
+                if object {
+                    return Err(meta.error("this argument is given twice"));
+                }
+                object = true;
+                Ok(())
+            } else if meta.path.is_ident("surface") {
                 string_arg(&meta, &mut surface)
             } else if meta.path.is_ident("proto") {
                 path_arg(&meta, &mut proto)
             } else {
                 Err(meta.error(
-                    "unknown argument, expected `surface = \"...\"` or `proto = <module path>`",
+                    "unknown argument, expected `surface = \"...\"`, `proto = <module path>` or `object`",
                 ))
             }
         })
@@ -133,6 +170,7 @@ impl ClientArgs {
         Ok(Self {
             surface: require(surface, "client", "surface")?,
             proto,
+            object,
         })
     }
 }
@@ -310,6 +348,19 @@ mod tests {
         assert!(no_code.to_string().contains("needs `code"));
         let unknown = ErrorVariantArgs::parse(stream("emitter = \"X\"")).expect_err("unknown");
         assert!(unknown.to_string().contains("expected `code"), "{unknown}");
+    }
+
+    #[test]
+    fn the_object_marker_takes_no_other_argument() {
+        assert!(is_object_marker(&attr("#[client(object)]")).expect("marker"));
+        for text in [
+            "#[client]",
+            "#[client(object, surface = \"s\")]",
+            "#[client(from_host)]",
+            "#[client(object, object)]",
+        ] {
+            assert!(is_object_marker(&attr(text)).is_err(), "{text}");
+        }
     }
 
     #[test]

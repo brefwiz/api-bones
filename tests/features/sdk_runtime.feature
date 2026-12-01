@@ -4,8 +4,8 @@ Feature: The TypeScript SDK runtime revives errors and formats them
 
   Every generated TypeScript SDK wrapper imports one runtime package. The Rust
   core reports a failed call as `bones.sdk.v1.CallError` protobuf bytes; the
-  runtime revives it into `BonesError` or `PageError`, formats it from a
-  registered catalog and opens the core's spans live in OpenTelemetry from
+  runtime revives it into `BonesError` or `PageError`, formats the patterns the
+  core's resolver answers and opens the core's spans live in OpenTelemetry from
   `SpanStart` and `SpanEnd` bytes. The runtime does not walk lists: the
   generated wrapper builds each list over the Rust core's handle. The runtime
   makes no network call and decides nothing. The list walk is proven in the
@@ -15,74 +15,16 @@ Feature: The TypeScript SDK runtime revives errors and formats them
   Rust callers use `api-bones-sdk` directly; the runtime is the TypeScript face
   alone, so the surface is TypeScript only.
 
-  The catalog scenarios run in order, in one module instance: the first
-  proves the package ships no catalog of its own, and the later ones register
-  catalogs. An error's arguments are the typed `bones.v1.ErrorArg` values the
-  Rust core reports (string, int64, double, timestamp), so a count, a number
-  and a timestamp reach the formatter as the runtime revives them.
-
-  Scenario: The package ships no error catalog of its own
-    Given an error "SERVICE_UNAVAILABLE" from emitter "bones" of platform "SERVICE_UNAVAILABLE" with the typed arguments '{}'
-    When the error is formatted for locale "en"
-    Then the formatted text is ""
-
-  Scenario Outline: A registered catalog formats the message of the error's emitter
-    Given the error catalog for locale "en" is registered from recorded file "catalogs/emitters"
-    And an error "GRANT_MISSING" from emitter "<emitter>" of platform "FORBIDDEN" with the typed arguments '{"label":{"kind":"string","value":"Team"}}'
-    When the error is formatted for locale "en"
-    Then the formatted text is "<text>"
-
-    Examples:
-      | emitter | text                      |
-      | example | Access to Team is missing |
-      | other   | Team is locked            |
-
-  Scenario: A locale without an entry falls back to the English text of the emitter
-    Given the error catalog for locale "en" is registered from recorded file "catalogs/emitters"
-    And an error "GRANT_MISSING" from emitter "example" of platform "FORBIDDEN" with the typed arguments '{"label":{"kind":"string","value":"Team"}}'
-    When the error is formatted for locale "fr"
-    Then the formatted text is "Access to Team is missing"
-
-  Scenario Outline: An emitter without an entry formats the platform text of its locale
-    Given the platform catalog for locale "<locale>" is registered
-    And an error "GRANT_MISSING" from emitter "absent" of platform "FORBIDDEN" with the typed arguments '{"label":{"kind":"string","value":"Team"}}'
-    When the error is formatted for locale "<locale>"
-    Then the formatted text is the platform text of the error in the catalog of locale "<locale>"
-
-    Examples:
-      | locale |
-      | ar |
-      | bg |
-      | cs |
-      | da |
-      | de |
-      | el |
-      | en |
-      | es |
-      | et |
-      | fi |
-      | fr |
-      | he |
-      | hr |
-      | hu |
-      | it |
-      | ja |
-      | ko |
-      | lt |
-      | lv |
-      | nb |
-      | nl |
-      | pl |
-      | pt-BR |
-      | ro |
-      | sk |
-      | sl |
-      | sv |
-      | tr |
-      | zh-Hans |
+  The runtime holds no catalog, locale rule or fallback chain: the key chain
+  and the locale negotiation belong to the Rust core (sdk-error-catalogs E01-E05).
+  The scenarios here prove the pattern formatting alone, through a binding that
+  answers the pattern of one corpus key. An error's arguments are the typed
+  `bones.v1.ErrorArg` values the Rust core reports (string, int64, double,
+  timestamp), so a count, a number and a timestamp reach the formatter as the
+  runtime revives them.
 
   Scenario Outline: A corpus message formats in every platform locale
-    Given the corpus catalog for locale "<locale>" is registered
+    Given the corpus pattern for locale "<locale>" is answered
     And an error "<code>" from emitter "corpus" of platform "FORBIDDEN" with the typed arguments '<args>'
     When the error is formatted for locale "<locale>"
     Then the formatted text is "<text>"
@@ -322,7 +264,7 @@ Feature: The TypeScript SDK runtime revives errors and formats them
       | zh-Hans | SINCE | {"at":{"kind":"timestamp","value":"1970-01-01T20:00:00Z"}} | 自1970/1/1起锁定 |
 
   Scenario Outline: A corpus date formats in the requested time zone
-    Given the corpus catalog for locale "<locale>" is registered
+    Given the corpus pattern for locale "<locale>" is answered
     And an error "SINCE" from emitter "corpus" of platform "FORBIDDEN" with the typed arguments '{"at":{"kind":"timestamp","value":"1970-01-01T20:00:00Z"}}'
     When the error is formatted for locale "<locale>" in the time zone "<timeZone>"
     Then the formatted text is "<text>"
@@ -362,7 +304,7 @@ Feature: The TypeScript SDK runtime revives errors and formats them
       | zh-Hans | Asia/Tokyo | 自1970/1/2起锁定 |
 
   Scenario: A time zone the runtime does not know is refused
-    Given the corpus catalog for locale "en" is registered
+    Given the corpus pattern for locale "en" is answered
     And an error "SINCE" from emitter "corpus" of platform "FORBIDDEN" with the typed arguments '{"at":{"kind":"timestamp","value":"1970-01-01T20:00:00Z"}}'
     When the error is formatted for locale "en" in the unknown time zone "Mars/Olympus"
     Then the time zone is refused as "FormatErrorOptionError" with rule "unknown_time_zone" and message "option refused: unknown_time_zone"
@@ -371,7 +313,7 @@ Feature: The TypeScript SDK runtime revives errors and formats them
     Given the locales of the examples of the scenario outline "A corpus message formats in every platform locale"
     And the locales of the corpus files
     And the locales of the platform catalog files
-    And the corpus catalog for locale "en" is registered
+    And the corpus pattern for locale "en" is answered
     And an error "ITEMS_LEFT" from emitter "corpus" of platform "FORBIDDEN" with the typed arguments '{"count":{"kind":"double","value":2}}'
     When the error is formatted for locale "en"
     Then the formatted text is "2 items left"
@@ -381,7 +323,7 @@ Feature: The TypeScript SDK runtime revives errors and formats them
     Given the locales of the examples of the scenario outline "A corpus date formats in the requested time zone"
     And the locales of the corpus files
     And the locales of the platform catalog files
-    And the corpus catalog for locale "en" is registered
+    And the corpus pattern for locale "en" is answered
     And an error "SINCE" from emitter "corpus" of platform "FORBIDDEN" with the typed arguments '{"at":{"kind":"timestamp","value":"1970-01-01T20:00:00Z"}}'
     When the error is formatted for locale "en" in the time zone "UTC"
     Then the formatted text is "Locked since 1/1/1970"

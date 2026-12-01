@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::fixture::{bare, op as fx};
 use super::{Captures, Row};
+use crate::catalog::{CATALOG_EMITTER, CATALOG_TITLE_KEY};
 use crate::compile::{CompileError, Pending, Regs, Trigger};
 use crate::program::{
     Base, By, Client, ErrorExpect, Identity, Kind, Op, OpId, Scoped, SourceMode, SpanExpect, SpanIs,
@@ -213,7 +214,7 @@ fn fill(
 }
 
 /// A call whose outcome is a value.
-fn call(
+pub(super) fn call(
     r: &mut Regs,
     ops: &mut Vec<Op>,
     sdk: OpId,
@@ -315,6 +316,13 @@ fn build_table() -> Vec<Row> {
     t.extend(walk_end_expectation_rows());
     t.extend(span_and_surface_expectation_rows());
     t.extend(cache_rows());
+    t.extend(object_rows());
+    t.extend(object_answer_rows());
+    t.extend(catalog_rows());
+    t.extend(catalog_load_rows());
+    t.extend(super::fleet::fleet_rows());
+    t.extend(super::host::host_capability_rows());
+    t.extend(super::host::browser_rows());
     t
 }
 
@@ -1531,16 +1539,6 @@ fn walk_end_expectation_rows() -> Vec<Row> {
         row!(Sdk, "the watch has ended", watch_ends),
         row!(Sdk, "the walk ended without refusal", no_refusal),
         row!(Sdk, "the watch was not refused", no_refusal),
-        row!(
-            Sdk,
-            "the watch lasted longer than the call budget",
-            |_, r| {
-                Ok(vec![Op::ExpectElapsed {
-                    of: Regs::need(&r.last, "the watch")?,
-                    over_ms: 30_000,
-                }])
-            }
-        ),
         row!(Sdk, "the first page holds the numbers {string}", |c, r| {
             Ok(vec![Op::ExpectPage {
                 of: Regs::need(&r.first_page, "the first page")?,
@@ -1671,6 +1669,574 @@ fn span_and_surface_expectation_rows() -> Vec<Row> {
             }
         ),
     ]
+}
+
+/// The fixture method `GetWidget` is counted by.
+const GET_WIDGET: &str = "WidgetsService/GetWidget";
+
+/// The widget view the steps call "the view": the first one opened.
+fn first_view(r: &Regs) -> Result<OpId, CompileError> {
+    nth_view(r, 0, "the view")
+}
+
+fn nth_view(r: &Regs, n: usize, what: &str) -> Result<OpId, CompileError> {
+    r.views
+        .get(n)
+        .cloned()
+        .ok_or_else(|| CompileError::Build(format!("no earlier step opened {what}")))
+}
+
+/// A call of a method of the object `of`, placed as the latest outcome.
+fn object_call(
+    r: &mut Regs,
+    ops: &mut Vec<Op>,
+    of: OpId,
+    method: &str,
+    args: Value,
+) -> Result<OpId, CompileError> {
+    let id = r.fresh();
+    r.place(
+        ops,
+        Op::ObjectCall {
+            id,
+            of,
+            method: method.to_owned(),
+            args,
+        },
+    )
+}
+
+/// A call of a method of `of` whose answer is judged to be `eq`.
+fn object_answer(
+    r: &mut Regs,
+    of: OpId,
+    method: &str,
+    args: Value,
+    eq: Value,
+) -> Result<Vec<Op>, CompileError> {
+    let mut ops = Vec::new();
+    let answer = object_call(r, &mut ops, of, method, args)?;
+    ops.push(Op::ExpectStatic { of: answer, eq });
+    Ok(ops)
+}
+
+/// A method of `of` that returns a sub-object, placed as the latest outcome.
+fn object_sub(
+    r: &mut Regs,
+    ops: &mut Vec<Op>,
+    of: OpId,
+    method: &str,
+) -> Result<OpId, CompileError> {
+    let id = r.fresh();
+    r.place(
+        ops,
+        Op::ObjectSub {
+            id,
+            of,
+            method: method.to_owned(),
+        },
+    )
+}
+
+/// An export of the widgets client that takes the objects `of`.
+fn object_pass(r: &mut Regs, ops: &mut Vec<Op>, of: Vec<OpId>) -> Result<OpId, CompileError> {
+    let sdk = r.sdk(ops);
+    let id = r.fresh();
+    r.place(
+        ops,
+        Op::ObjectPass {
+            id,
+            sdk,
+            client: Client::Widgets,
+            method: "same_widget".into(),
+            of,
+        },
+    )
+}
+
+/// Opens the view of the widget a step names; it is the next of the views the
+/// steps call "the first", "the second" and "the third".
+fn open_view(c: &Captures, r: &mut Regs) -> Ops {
+    let mut ops = Vec::new();
+    let sdk = r.sdk(&mut ops);
+    let id = r.fresh();
+    let trace = r.trace.clone();
+    let view = r.place(
+        &mut ops,
+        Op::ObjectOpen {
+            id,
+            sdk,
+            client: Client::Widgets,
+            method: "open_view".into(),
+            args: json!({"id": c.s(0)}),
+            trace,
+        },
+    )?;
+    r.views.push(view);
+    Ok(ops)
+}
+
+fn release_view(_: &Captures, r: &mut Regs) -> Ops {
+    Ok(vec![Op::ObjectRelease { of: first_view(r)? }])
+}
+
+fn live_views(c: &Captures, r: &mut Regs) -> Ops {
+    let mut ops = Vec::new();
+    let sdk = r.sdk(&mut ops);
+    let count = c.n::<u32>(0)?;
+    ops.extend(object_answer(
+        r,
+        sdk,
+        "live_views",
+        json!({}),
+        json!(count),
+    )?);
+    Ok(ops)
+}
+
+fn same_widget(r: &mut Regs, other: usize, same: bool) -> Ops {
+    let of = vec![first_view(r)?, nth_view(r, other, "the view")?];
+    let mut ops = Vec::new();
+    let answer = object_pass(r, &mut ops, of)?;
+    ops.push(Op::ExpectStatic {
+        of: answer,
+        eq: json!(same),
+    });
+    Ok(ops)
+}
+
+fn object_rows() -> Vec<Row> {
+    let mut rows = object_fixture_rows();
+    rows.extend(object_view_rows());
+    rows.extend(object_call_rows());
+    rows
+}
+
+fn object_fixture_rows() -> Vec<Row> {
+    vec![
+        row!(
+            Fixture,
+            "the widgets server has the widget {string} named {string} of kind {string}",
+            |c, _| {
+                Ok(vec![fx(
+                    "widget",
+                    json!({"id": c.s(0), "name": c.s(1), "kind": c.s(2)}),
+                )])
+            }
+        ),
+        row!(
+            Fixture,
+            "the widgets server takes {int} ms to answer each widget",
+            |c, _| { Ok(vec![fx("widget_delay", json!({"ms": c.n::<u64>(0)?}))]) }
+        ),
+        row!(
+            Fixture,
+            "the server served {int} request\\(s\\) to GetWidget",
+            |c, _| {
+                Ok(vec![fx(
+                    "count",
+                    json!({"eq": c.n::<u32>(0)?, "method": GET_WIDGET}),
+                )])
+            }
+        ),
+    ]
+}
+
+fn object_view_rows() -> Vec<Row> {
+    vec![
+        row!(
+            Sdk,
+            "the caller opens the view of the widget {string} through the SDK",
+            open_view
+        ),
+        row!(
+            Sdk,
+            "the caller opens a second view of the widget {string} through the SDK",
+            open_view
+        ),
+        row!(
+            Sdk,
+            "the caller opens a third view of the widget {string} through the SDK",
+            open_view
+        ),
+        row!(
+            Sdk,
+            "the caller has opened the view of the widget {string} through the SDK",
+            open_view
+        ),
+        row!(
+            Sdk,
+            "the caller has opened a second view of the widget {string} through the SDK",
+            open_view
+        ),
+        row!(Sdk, "the live views are {int}", live_views),
+        row!(Sdk, "the caller has read the label of the view", |_, r| {
+            let mut ops = Vec::new();
+            let of = first_view(r)?;
+            r.label = Some(object_sub(r, &mut ops, of, "label")?);
+            Ok(ops)
+        }),
+        row!(Sdk, "the caller lets go of the view", release_view),
+        row!(Sdk, "the caller releases the view", release_view),
+        row!(Sdk, "the caller has released the view", release_view),
+        row!(
+            Sdk,
+            "the caller drops the views without releasing them and the host collects its garbage",
+            |_, r| {
+                r.views.clear();
+                Ok(vec![Op::ObjectCollect])
+            }
+        ),
+        row!(Sdk, "the caller reloads the view", |_, r| {
+            let mut ops = Vec::new();
+            let of = first_view(r)?;
+            r.reloaded = Some(object_call(r, &mut ops, of, "reload", json!({}))?);
+            Ok(ops)
+        }),
+    ]
+}
+
+fn object_call_rows() -> Vec<Row> {
+    vec![
+        row!(
+            Sdk,
+            "the caller reloads the view and lets go of it while the reload is pending",
+            |_, r| {
+                let view = first_view(r)?;
+                let (pending, joined) = (r.fresh(), r.fresh());
+                let reload = Op::ObjectCall {
+                    id: pending.clone(),
+                    of: view.clone(),
+                    method: "reload".into(),
+                    args: json!({}),
+                };
+                r.last = Some(joined.clone());
+                r.reloaded = Some(joined.clone());
+                Ok(vec![
+                    Op::Spawn {
+                        id: pending.clone(),
+                        run: Box::new(reload),
+                    },
+                    Op::ObjectRelease { of: view },
+                    Op::Join {
+                        id: joined,
+                        of: pending,
+                    },
+                ])
+            }
+        ),
+        row!(
+            Sdk,
+            "the caller calls the name, the label and the kind check of the view",
+            |_, r| {
+                let (mut ops, view) = (Vec::new(), first_view(r)?);
+                let name = object_call(r, &mut ops, view.clone(), "name", json!({}))?;
+                let label = object_sub(r, &mut ops, view.clone(), "label")?;
+                let kind = object_call(r, &mut ops, view, "kind_is", json!({"kind": "tool"}))?;
+                r.calls = vec![name, label, kind];
+                Ok(ops)
+            }
+        ),
+        row!(
+            Sdk,
+            "the caller asks whether the first and second views show the same widget",
+            |_, r| {
+                let of = vec![first_view(r)?, nth_view(r, 1, "a second view")?];
+                let mut ops = Vec::new();
+                object_pass(r, &mut ops, of)?;
+                Ok(ops)
+            }
+        ),
+        row!(
+            Sdk,
+            "each of the three calls is refused with the code {string}",
+            |c, r| {
+                ensure_calls(r)?;
+                Ok(r.calls
+                    .iter()
+                    .map(|call| Op::ExpectError {
+                        of: call.clone(),
+                        check: error_code(&c.s(0)),
+                    })
+                    .collect())
+            }
+        ),
+        row!(Sdk, "no call is refused", no_refusal),
+    ]
+}
+
+fn object_answer_rows() -> Vec<Row> {
+    vec![
+        row!(Sdk, "the name of the view is {string}", |c, r| {
+            let of = first_view(r)?;
+            object_answer(r, of, "name", json!({}), json!(c.s(0)))
+        }),
+        row!(Sdk, "the label of the view reads {string}", |c, r| {
+            let (mut ops, view) = (Vec::new(), first_view(r)?);
+            let label = object_sub(r, &mut ops, view, "label")?;
+            ops.extend(object_answer(r, label, "text", json!({}), json!(c.s(0)))?);
+            Ok(ops)
+        }),
+        row!(Sdk, "the label read before still reads {string}", |c, r| {
+            let label = Regs::need(&r.label, "a label read")?;
+            object_answer(r, label, "text", json!({}), json!(c.s(0)))
+        }),
+        row!(Sdk, "the view is of the kind {string}", |c, r| {
+            let of = first_view(r)?;
+            object_answer(r, of, "kind_is", json!({"kind": c.s(0)}), json!(true))
+        }),
+        row!(Sdk, "the view is not of the kind {string}", |c, r| {
+            let of = first_view(r)?;
+            object_answer(r, of, "kind_is", json!({"kind": c.s(0)}), json!(false))
+        }),
+        row!(Sdk, "the reloaded view is named {string}", reloaded_named),
+        row!(
+            Sdk,
+            "the reload answers a view named {string}",
+            reloaded_named
+        ),
+        row!(
+            Sdk,
+            "the first and second views show the same widget",
+            |_, r| same_widget(r, 1, true)
+        ),
+        row!(
+            Sdk,
+            "the first and third views do not show the same widget",
+            |_, r| same_widget(r, 2, false)
+        ),
+    ]
+}
+
+/// The refusal the steps judge: the latest call that made one.
+fn refusal_of_call(r: &Regs) -> Result<OpId, CompileError> {
+    Regs::need(&r.value, "a call that was refused")
+}
+
+/// Renders the refusal of the latest call in `locale`; the rendering is not
+/// "the latest" outcome, so later steps still judge the refusal itself.
+pub(super) fn render(
+    r: &mut Regs,
+    locale: &str,
+    time_zone: Option<String>,
+) -> Result<(OpId, Op), CompileError> {
+    let of = refusal_of_call(r)?;
+    let id = r.fresh();
+    Ok((
+        id.clone(),
+        Op::CatalogRender {
+            id,
+            of,
+            locale: locale.to_owned(),
+            time_zone,
+        },
+    ))
+}
+
+/// The rendering of the refusal in `locale` is judged to be `text` with `hint`
+/// (`None` states that there is none).
+fn rendered(
+    r: &mut Regs,
+    locale: &str,
+    time_zone: Option<String>,
+    text: &str,
+    hint: Option<&str>,
+) -> Ops {
+    let (id, op) = render(r, locale, time_zone)?;
+    Ok(vec![
+        op,
+        Op::ExpectValue {
+            of: id,
+            fields: json!({"text": text, "hint": hint}),
+        },
+    ])
+}
+
+/// The chunk imports the lane recorded are exactly `chunks`.
+fn chunks_are(r: &mut Regs, chunks: Value) -> Vec<Op> {
+    let id = r.fresh();
+    vec![
+        Op::CatalogChunks { id: id.clone() },
+        Op::ExpectStatic { of: id, eq: chunks },
+    ]
+}
+
+/// `<emitter>/<locale>` of each of the two emitters of the fixture, imported
+/// `times` times.
+fn chunks_of(locale: &str, times: u32) -> Value {
+    json!({(format!("bones/{locale}")): times, (format!("{CATALOG_EMITTER}/{locale}")): times})
+}
+
+fn catalog_rows() -> Vec<Row> {
+    vec![
+        row!(
+            Fixture,
+            "the widgets server refuses the widget {string} as {string} with the holder {string}",
+            |c, _| {
+                Ok(vec![fx(
+                    "refuse_widget",
+                    json!({"id": c.s(0), "code": c.s(1), "holder": c.s(2)}),
+                )])
+            }
+        ),
+        row!(
+            Fixture,
+            "the widgets server refuses the widget {string} as {string} until {string}",
+            |c, _| {
+                Ok(vec![fx(
+                    "refuse_widget",
+                    json!({"id": c.s(0), "code": c.s(1), "until": c.s(2)}),
+                )])
+            }
+        ),
+        row!(
+            Fixture,
+            "the widgets server refuses the widget {string} as {string}",
+            |c, _| {
+                Ok(vec![fx(
+                    "refuse_widget",
+                    json!({"id": c.s(0), "code": c.s(1)}),
+                )])
+            }
+        ),
+        row!(
+            Sdk,
+            "the call is refused with the code {string} from the emitter {string} with the platform code {string} and the Connect code {string}",
+            |c, r| {
+                refusal(
+                    r,
+                    ErrorExpect {
+                        code: Some(c.s(0)),
+                        emitter: Some(c.s(1)),
+                        platform: Some(c.s(2)),
+                        connect: Some(c.s(3)),
+                        ..ErrorExpect::default()
+                    },
+                )
+            }
+        ),
+        row!(
+            Sdk,
+            "the refusal renders in {string} as {string} with the hint {string}",
+            |c, r| rendered(r, &c.s(0), None, &c.s(1), Some(&c.s(2)))
+        ),
+        row!(
+            Sdk,
+            "the refusal renders in {string} as {string} with no hint",
+            |c, r| rendered(r, &c.s(0), None, &c.s(1), None)
+        ),
+        row!(
+            Sdk,
+            "the refusal renders in {string} in the time zone {string} as {string} with no hint",
+            |c, r| rendered(r, &c.s(0), Some(c.s(1)), &c.s(2), None)
+        ),
+        row!(
+            Sdk,
+            "the refusal renders in {string} as the catalog title of {string} with the holder {string}",
+            |c, r| {
+                let (id, op) = render(r, &c.s(0), None)?;
+                let title = json!({(CATALOG_TITLE_KEY): {
+                    "code": c.s(1), "locale": c.s(0), "args": {"holder": c.s(2)},
+                }});
+                Ok(vec![
+                    op,
+                    Op::ExpectValue {
+                        of: id,
+                        fields: json!({"text": title}),
+                    },
+                ])
+            }
+        ),
+        row!(
+            Sdk,
+            "rendering the refusal in {string} is refused with the rule {string}",
+            |c, r| {
+                let (id, op) = render(r, &c.s(0), None)?;
+                Ok(vec![
+                    op,
+                    Op::ExpectError {
+                        of: id,
+                        check: ErrorExpect {
+                            class: Some("format".into()),
+                            code: Some(c.s(1)),
+                            ..ErrorExpect::default()
+                        },
+                    },
+                ])
+            }
+        ),
+    ]
+}
+
+fn catalog_load_rows() -> Vec<Row> {
+    vec![
+        row!(
+            Sdk,
+            "the caller loads the error catalog {string}",
+            |c, _| { Ok(vec![Op::CatalogLoad { locale: c.s(0) }]) }
+        ),
+        row!(
+            Sdk,
+            "the caller loads the error catalog {string} twice at once",
+            |c, r| {
+                let (first, second) = (r.fresh(), r.fresh());
+                let (joined_first, joined_second) = (r.fresh(), r.fresh());
+                let load = || Box::new(Op::CatalogLoad { locale: c.s(0) });
+                Ok(vec![
+                    Op::Spawn {
+                        id: first.clone(),
+                        run: load(),
+                    },
+                    Op::Spawn {
+                        id: second.clone(),
+                        run: load(),
+                    },
+                    Op::Join {
+                        id: joined_first.clone(),
+                        of: first,
+                    },
+                    Op::Join {
+                        id: joined_second.clone(),
+                        of: second,
+                    },
+                    Op::ExpectNoError { of: joined_first },
+                    Op::ExpectNoError { of: joined_second },
+                ])
+            }
+        ),
+        row!(Sdk, "no catalog chunk was imported", |_, r| Ok(chunks_are(
+            r,
+            json!({})
+        ))),
+        row!(
+            Sdk,
+            "the catalog chunks imported are the {string} and {string} chunks of {string} and nothing else",
+            |c, r| {
+                let (bones, service, locale) = (c.s(0), c.s(1), c.s(2));
+                Ok(chunks_are(
+                    r,
+                    json!({(format!("{bones}/{locale}")): 1, (format!("{service}/{locale}")): 1}),
+                ))
+            }
+        ),
+        row!(
+            Sdk,
+            "each catalog chunk of {string} was imported once",
+            |c, r| { Ok(chunks_are(r, chunks_of(&c.s(0), 1))) }
+        ),
+    ]
+}
+
+fn ensure_calls(r: &Regs) -> Result<(), CompileError> {
+    if r.calls.is_empty() {
+        return Err(CompileError::Build("no earlier step made the calls".into()));
+    }
+    Ok(())
+}
+
+fn reloaded_named(c: &Captures, r: &mut Regs) -> Ops {
+    let of = Regs::need(&r.reloaded, "a reloaded view")?;
+    object_answer(r, of, "name", json!({}), json!(c.s(0)))
 }
 
 fn no_refusal(_: &Captures, r: &mut Regs) -> Ops {

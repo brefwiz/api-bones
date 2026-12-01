@@ -482,8 +482,6 @@ def _uniffi_check_contract_api_version(lib):
 def _uniffi_check_api_checksums(lib):
     if lib.uniffi_api_bones_sdk_ffi_checksum_func_api_bones_sdk_build_info() != 38064:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    if lib.uniffi_api_bones_sdk_ffi_checksum_func_format_error() != 41578:
-        raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_sdk_ffi_checksum_method_ffihandle_cancel() != 7454:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_sdk_ffi_checksum_method_ffihandle_next() != 13950:
@@ -842,13 +840,6 @@ _UniffiLib.uniffi_api_bones_sdk_ffi_fn_func_api_bones_sdk_build_info.argtypes = 
     ctypes.POINTER(_UniffiRustCallStatus),
 )
 _UniffiLib.uniffi_api_bones_sdk_ffi_fn_func_api_bones_sdk_build_info.restype = _UniffiRustBuffer
-_UniffiLib.uniffi_api_bones_sdk_ffi_fn_func_format_error.argtypes = (
-    _UniffiRustBuffer,
-    _UniffiRustBuffer,
-    _UniffiRustBuffer,
-    ctypes.POINTER(_UniffiRustCallStatus),
-)
-_UniffiLib.uniffi_api_bones_sdk_ffi_fn_func_format_error.restype = _UniffiRustBuffer
 _UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffihandle_cancel.argtypes = (
     ctypes.c_uint64,
     ctypes.POINTER(_UniffiRustCallStatus),
@@ -926,9 +917,6 @@ _UniffiLib.ffi_api_bones_sdk_ffi_uniffi_contract_version.restype = ctypes.c_uint
 _UniffiLib.uniffi_api_bones_sdk_ffi_checksum_func_api_bones_sdk_build_info.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_sdk_ffi_checksum_func_api_bones_sdk_build_info.restype = ctypes.c_uint16
-_UniffiLib.uniffi_api_bones_sdk_ffi_checksum_func_format_error.argtypes = (
-)
-_UniffiLib.uniffi_api_bones_sdk_ffi_checksum_func_format_error.restype = ctypes.c_uint16
 _UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffihandle_cancel.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffihandle_cancel.restype = ctypes.c_uint16
@@ -1229,7 +1217,7 @@ class FfiError(Exception):
     """
     A failed call: the `bones.sdk.v1.CallError` bytes, the same value the
     browser binding rejects with. The host decodes them, and renders text for a
-    person through `format_error`, never from the diagnostic message.
+    person through the Layer 2 `format_error`, never from the diagnostic message.
 """
     pass
 
@@ -1239,7 +1227,7 @@ class FfiError:  # type: ignore
     """
     A failed call: the `bones.sdk.v1.CallError` bytes, the same value the
     browser binding rejects with. The host decodes them, and renders text for a
-    person through `format_error`, never from the diagnostic message.
+    person through the Layer 2 `format_error`, never from the diagnostic message.
 """
     
     class Call(_UniffiTempFfiError):
@@ -2055,41 +2043,12 @@ def api_bones_sdk_build_info() -> bytes:
         *_uniffi_lowered_args,
     )
     return _uniffi_lift_return(_uniffi_ffi_result)
-def format_error(error: bytes,locale: str,time_zone: typing.Optional[str]) -> bytes:
-    """
-    The message of a failed call for a person, as `bones.sdk.v1.FormatResult`
-    bytes: `error` is the `CallError` bytes the call failed with, `locale` a
-    BCP 47 tag or an `Accept-Language` value, `time_zone` an IANA zone for the
-    instants the message names (UTC when absent). The text comes from the
-    error's catalog entry, never from its diagnostic message. A zone or error
-    that cannot be read is answered as a refused rule.
-"""
-    
-    _UniffiFfiConverterBytes.check_lower(error)
-
-    _UniffiFfiConverterString.check_lower(locale)
-
-    _UniffiFfiConverterOptionalString.check_lower(time_zone)
-    _uniffi_lowered_args = (
-        _UniffiFfiConverterBytes.lower(error),
-        _UniffiFfiConverterString.lower(locale),
-        _UniffiFfiConverterOptionalString.lower(time_zone),
-    )
-    _uniffi_lift_return = _UniffiFfiConverterBytes.lift
-    _uniffi_error_converter = None
-    _uniffi_ffi_result = _uniffi_rust_call_with_error(
-        _uniffi_error_converter,
-        _UniffiLib.uniffi_api_bones_sdk_ffi_fn_func_format_error,
-        *_uniffi_lowered_args,
-    )
-    return _uniffi_lift_return(_uniffi_ffi_result)
 
 __all__ = [
     "InternalError",
     "FfiError",
     "FfiCallCtx",
     "api_bones_sdk_build_info",
-    "format_error",
     "FfiHandle",
     "FfiHandleProtocol",
     "FfiHostImpl",

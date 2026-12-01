@@ -208,6 +208,7 @@ pub fn path_text(path: &syn::Path) -> syn::Result<String> {
 #[derive(Debug, Clone, Default)]
 pub struct Env {
     errors: Option<BTreeSet<String>>,
+    objects: Option<BTreeSet<String>>,
 }
 
 impl Env {
@@ -222,6 +223,83 @@ impl Env {
     pub fn strict(errors: BTreeSet<String>) -> Self {
         Self {
             errors: Some(errors),
+            objects: None,
+        }
+    }
+
+    /// Only the given `#[client(object)]` type names are objects. Without
+    /// this the env is deferred for objects: any bare name that is not a
+    /// scalar or an error counts as one and the expansion asserts the
+    /// [`ObjectType`](https://docs.rs/api-bones-sdk) bound.
+    #[must_use]
+    pub fn with_objects(mut self, objects: BTreeSet<String>) -> Self {
+        self.objects = Some(objects);
+        self
+    }
+
+    /// The object type a value type names: a bare single-segment name that is
+    /// declared an object (strict) or is not a scalar, an error or a
+    /// collection (deferred).
+    fn object_name(&self, ty: &Type) -> Option<String> {
+        let Type::Path(TypePath { qself: None, path }) = ty else {
+            return None;
+        };
+        let [segment] = path.segments.iter().collect::<Vec<_>>()[..] else {
+            return None;
+        };
+        if !segment.arguments.is_none() {
+            return None;
+        }
+        let name = segment.ident.to_string();
+        let accepted = match &self.objects {
+            Some(objects) => objects.contains(&name),
+            None => {
+                Wrapper::of_name(&name).is_none()
+                    && !matches!(
+                        name.as_str(),
+                        "Error"
+                            | "str"
+                            | "Self"
+                            | "usize"
+                            | "isize"
+                            | "i8"
+                            | "i16"
+                            | "i128"
+                            | "u8"
+                            | "u16"
+                            | "u128"
+                            | "f32"
+                            | "char"
+                    )
+            }
+        };
+        accepted.then_some(name)
+    }
+
+    /// Whether the env knows the set of object types (the generator does, a
+    /// macro does not).
+    #[must_use]
+    pub fn knows_objects(&self) -> bool {
+        self.objects.is_some()
+    }
+
+    /// Whether `name` is declared a `#[client(object)]` type: always `false`
+    /// in a deferred env, which cannot know.
+    #[must_use]
+    pub fn declares_object(&self, name: &str) -> bool {
+        self.objects
+            .as_ref()
+            .is_some_and(|objects| objects.contains(name))
+    }
+
+    /// The object type a parameter type borrows: `&T` for an object `T`.
+    #[must_use]
+    pub fn object_ref(&self, ty: &Type) -> Option<String> {
+        match ty {
+            Type::Reference(reference) if reference.mutability.is_none() => {
+                self.object_name(&reference.elem)
+            }
+            _ => None,
         }
     }
 
@@ -384,6 +462,15 @@ pub enum Return {
         /// The error type.
         error: ErrorRef,
     },
+    /// A stateful object a `#[client(object)]` type names, by name: `T`
+    /// from a sync export or `Result<T, E>` from an async one. The object
+    /// crosses as a handle, never as bytes.
+    Object {
+        /// The object type name.
+        name: String,
+        /// The error type of an async export; `None` for a sync one.
+        error: Option<ErrorRef>,
+    },
     /// A handle over a message or a scalar: never a sync export. A `Stream`
     /// export is `async`; a `ListCall` or `Batch` export is a plain `fn`.
     Handle {
@@ -455,9 +542,24 @@ or Stream<T>)";
         let &[ok, error] = args.as_slice() else {
             return Err(refuse(Some(ty), "Result takes both T and E"));
         };
+        let error_ty = error;
+        let error =
+            classify_error(error_ty, env).map_err(|reason| refuse(Some(error_ty), &reason))?;
+        if let Some(name) = env.object_name(ok) {
+            return Ok(Return::Object {
+                name,
+                error: Some(error),
+            });
+        }
         let ok = classify_wire(ok, WHAT)?;
-        let error = classify_error(error, env).map_err(|reason| refuse(Some(error), &reason))?;
         return Ok(Return::Result { ok, error });
+    }
+    if let Some(name) = env.object_name(ty) {
+        return if sync {
+            Ok(Return::Object { name, error: None })
+        } else {
+            Err(refuse(Some(ty), async_shape))
+        };
     }
     if sync {
         classify_wire(ty, WHAT).map(Return::Value)
@@ -631,6 +733,7 @@ mod tests {
 
     fn errors() -> Env {
         Env::strict(["WidgetError".to_owned()].into_iter().collect())
+            .with_objects(["WidgetView".to_owned()].into_iter().collect())
     }
 
     fn ret_ok(text: &str, sync: bool) -> Return {
@@ -686,6 +789,72 @@ mod tests {
                 item: Wire::Wrapper(Wrapper::UInt32)
             }
         );
+    }
+
+    #[test]
+    fn an_object_returns_from_a_sync_export_or_inside_a_result() {
+        assert_eq!(
+            ret_ok("-> Result<WidgetView, Error>", false),
+            Return::Object {
+                name: "WidgetView".to_owned(),
+                error: Some(ErrorRef::Sdk)
+            }
+        );
+        assert_eq!(
+            ret_ok("-> WidgetView", true),
+            Return::Object {
+                name: "WidgetView".to_owned(),
+                error: None
+            }
+        );
+        let plain_async = classify_return(&ret("-> WidgetView"), false, &errors())
+            .expect_err("an async export returns a Result")
+            .to_string();
+        assert!(
+            plain_async.contains("an async export returns"),
+            "{plain_async}"
+        );
+        // An object is never an item of a handle, an Option or a collection.
+        for text in [
+            "-> ListCall<WidgetView>",
+            "-> Result<Option<WidgetView>, Error>",
+            "-> Result<Vec<WidgetView>, Error>",
+        ] {
+            assert!(
+                classify_return(&ret(text), false, &errors()).is_err(),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_deferred_env_takes_a_bare_name_for_an_object_but_never_a_scalar() {
+        let deferred = Env::deferred();
+        assert_eq!(
+            classify_return(&ret("-> Result<Label, Error>"), false, &deferred).expect("an object"),
+            Return::Object {
+                name: "Label".to_owned(),
+                error: Some(ErrorRef::Sdk)
+            }
+        );
+        for scalar in ["usize", "f32", "char", "u128", "i16"] {
+            let text = format!("-> {scalar}");
+            assert!(
+                classify_return(&ret(&text), true, &deferred).is_err(),
+                "{scalar}"
+            );
+        }
+        assert_eq!(deferred.object_ref(&ty("&Label")), Some("Label".to_owned()));
+        assert_eq!(deferred.object_ref(&ty("&str")), None);
+        assert_eq!(deferred.object_ref(&ty("&mut Label")), None);
+        assert_eq!(deferred.object_ref(&ty("Label")), None);
+        assert_eq!(deferred.object_ref(&ty("&a::Label")), None);
+        assert_eq!(deferred.object_ref(&ty("&Vec<Label>")), None);
+        assert_eq!(
+            errors().object_ref(&ty("&WidgetView")),
+            Some("WidgetView".to_owned())
+        );
+        assert_eq!(errors().object_ref(&ty("&Other")), None);
     }
 
     #[test]

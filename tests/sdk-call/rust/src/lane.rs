@@ -10,18 +10,19 @@
 //! expectation is recorded nowhere and compared with nothing.
 
 use std::any::Any;
+use std::fmt::Write as _;
 use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use api_bones_sdk_interp::direct::DirectBackend;
+use api_bones_sdk_interp::ffi::FfiBackend;
+use api_bones_sdk_interp::served::{Scenario, Server};
+use api_bones_sdk_interp::{Backend, Failure, Interp};
 use api_bones_sdk_testkit::canary::{self, SOURCE};
 use api_bones_sdk_testkit::census::v2::{FailureKind, Recorder, Run};
 use api_bones_sdk_testkit::golden::{self, Golden, Mode, RECORDER};
-use api_bones_sdk_testkit::interp::direct::DirectBackend;
-use api_bones_sdk_testkit::interp::ffi::FfiBackend;
-use api_bones_sdk_testkit::interp::served::{Scenario, Server};
-use api_bones_sdk_testkit::interp::{Backend, Failure, Interp};
 use api_bones_sdk_testkit::program::{ScenarioProgram, sha256_hex};
 use futures_util::FutureExt as _;
 
@@ -100,7 +101,7 @@ impl Verdict {
 /// A backend, the fixture and the corpus, for the length of a run.
 pub struct Lane {
     kind: Kind,
-    corpus: Corpus,
+    corpus: Arc<Corpus>,
     server: Server,
     goldens: PathBuf,
     mode: Mode,
@@ -119,12 +120,30 @@ fn panic_text(panic: &(dyn Any + Send)) -> String {
 }
 
 impl Lane {
-    /// Starts the fixture and compiles the features of `features`.
+    /// Starts the fixture and compiles the features of `features` that the
+    /// lane of `target` carries.
     ///
     /// # Errors
     /// When the corpus does not compile or the fixture cannot be served.
-    pub async fn start(kind: Kind, features: &Path, goldens: PathBuf) -> Result<Arc<Self>, String> {
-        let corpus = Corpus::load(features)?;
+    pub async fn start(
+        kind: Kind,
+        target: &str,
+        features: &Path,
+        goldens: PathBuf,
+    ) -> Result<Arc<Self>, String> {
+        let corpus = Arc::new(Corpus::load(features, target)?);
+        Self::over(kind, corpus, goldens).await
+    }
+
+    /// Starts the fixture for a corpus that is already compiled.
+    ///
+    /// # Errors
+    /// When the fixture cannot be served.
+    pub(crate) async fn over(
+        kind: Kind,
+        corpus: Arc<Corpus>,
+        goldens: PathBuf,
+    ) -> Result<Arc<Self>, String> {
         Ok(Arc::new(Self {
             kind,
             corpus,
@@ -287,9 +306,15 @@ impl Lane {
         program_sha256: &str,
     ) -> Result<Golden, Red> {
         let mut interp = Interp::new(Arc::new(backend), fixture);
-        let run =
-            AssertUnwindSafe(interp.run(scenario, feature, program_sha256, &self.fixture_sha256))
-                .catch_unwind();
+        let run = AssertUnwindSafe(async {
+            // A foreign lane keeps the revisions its calls cached in a process
+            // of its own: the scenario starts from none.
+            api_bones_sdk::lane::reset().await;
+            interp
+                .run(scenario, feature, program_sha256, &self.fixture_sha256)
+                .await
+        })
+        .catch_unwind();
         match tokio::time::timeout(SCENARIO_LIMIT, run).await {
             Err(_) => Err(Red::Timeout),
             Ok(Err(panic)) => Err(Red::Crash(panic_text(&*panic))),
@@ -299,9 +324,13 @@ impl Lane {
     }
 
     /// Records `golden` when this is the direct lane asked to record; else
-    /// holds it to the committed file.
+    /// holds it to the committed file. A feature the Rust core does not carry
+    /// has no recorded golden to be held to.
     fn golden(&self, entry: &Entry, golden: &Golden) -> Result<(), String> {
         self.keep(entry, golden)?;
+        if !self.corpus.has_golden(&entry.feature) {
+            return Ok(());
+        }
         if self.kind.name() == RECORDER && self.mode == Mode::Record {
             golden::write(&self.goldens, golden, &entry.program.slug)
         } else {
@@ -386,8 +415,10 @@ impl Lane {
         produced.sort();
         let golden_set = produced
             .into_iter()
-            .map(|(key, body)| format!("{key}\n{body}\n"))
-            .collect::<String>();
+            .fold(String::new(), |mut set, (key, body)| {
+                writeln!(set, "{key}\n{body}").expect("a string");
+                set
+            });
         let run = self.run_line(sha256_hex(golden_set.as_bytes()));
         let summary = self
             .recorder
@@ -550,7 +581,7 @@ mod tests {
         assert!(crate::suite::on_big_stack(Kind::Direct, || async {
             let goldens = crate::scratch("unclosed-goldens");
             let features = PathBuf::from(crate::suite::contract_features());
-            let mut lane = Lane::start(Kind::Direct, &features, goldens.clone())
+            let mut lane = Lane::start(Kind::Direct, "rust", &features, goldens.clone())
                 .await
                 .ok()
                 .and_then(Arc::into_inner)
@@ -605,6 +636,45 @@ mod tests {
             assert!(why.contains("still holds a request"), "{why}");
             let red = lane.recorder.finish(&Run::default(), None).unwrap_err();
             assert_eq!(red.canary, [entry.program.title.clone()]);
+            std::fs::remove_dir_all(goldens).unwrap();
+            true
+        }));
+    }
+
+    #[test]
+    fn a_golden_of_a_feature_the_rust_core_does_not_carry_is_held_to_no_file() {
+        assert!(crate::suite::on_big_stack(Kind::Direct, || async {
+            let goldens = crate::scratch("uncarried-goldens");
+            let features = PathBuf::from(crate::suite::contract_features());
+            let mut lane = Lane::start(Kind::Direct, "typescript", &features, goldens.clone())
+                .await
+                .ok()
+                .and_then(Arc::into_inner)
+                .unwrap();
+            lane.mode = Mode::Verify;
+            let entry = lane
+                .entries()
+                .find(|entry| entry.feature == "sdk_error_catalogs_loading")
+                .cloned()
+                .unwrap();
+            let golden = Golden {
+                schema: golden::GOLDEN_SCHEMA.to_owned(),
+                recorded_by: RECORDER.to_owned(),
+                program_sha256: entry.program_sha256.to_string(),
+                fixture_sha256: lane.fixture_sha256.clone(),
+                feature: entry.feature.clone(),
+                line: entry.program.line,
+                title: entry.program.title.clone(),
+                steps: Vec::new(),
+            };
+            assert_eq!(lane.golden(&entry, &golden), Ok(()));
+            assert!(!golden::path(&goldens, &entry.feature, &entry.program.slug).exists());
+            let held = lane.entries().find(|e| e.feature == "sdk_call").unwrap();
+            let owned = Golden {
+                feature: held.feature.clone(),
+                ..golden
+            };
+            assert!(lane.golden(held, &owned).unwrap_err().contains("record it"));
             std::fs::remove_dir_all(goldens).unwrap();
             true
         }));

@@ -599,6 +599,112 @@ public func FfiConverterTypeEventsClientFfi_lower(_ value: EventsClientFfi) -> U
 
 
 
+public protocol LabelFfiProtocol: AnyObject, Sendable {
+    
+}
+open class LabelFfi: LabelFfiProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_api_bones_test_service_l2_fn_clone_labelffi(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_api_bones_test_service_l2_fn_free_labelffi(handle, $0) }
+    }
+
+    
+
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLabelFfi: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = LabelFfi
+
+    public static func lift(_ handle: UInt64) throws -> LabelFfi {
+        return LabelFfi(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: LabelFfi) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LabelFfi {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: LabelFfi, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLabelFfi_lift(_ handle: UInt64) throws -> LabelFfi {
+    return try FfiConverterTypeLabelFfi.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLabelFfi_lower(_ value: LabelFfi) -> UInt64 {
+    return FfiConverterTypeLabelFfi.lower(value)
+}
+
+
+
+
+
+
 public protocol NumbersClientFfiProtocol: AnyObject, Sendable {
     
 }
@@ -708,6 +814,228 @@ public func FfiConverterTypeNumbersClientFfi_lift(_ handle: UInt64) throws -> Nu
 #endif
 public func FfiConverterTypeNumbersClientFfi_lower(_ value: NumbersClientFfi) -> UInt64 {
     return FfiConverterTypeNumbersClientFfi.lower(value)
+}
+
+
+
+
+
+
+public protocol SessionClientFfiProtocol: AnyObject, Sendable {
+    
+}
+open class SessionClientFfi: SessionClientFfiProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_api_bones_test_service_l2_fn_clone_sessionclientffi(self.handle, $0) }
+    }
+public convenience init(baseUrl: String?, host: FfiHost, options: Data)throws  {
+    let handle =
+        try rustCallWithError(FfiConverterTypeFfiError_lift) {
+    uniffi_api_bones_test_service_l2_fn_constructor_sessionclientffi_new(
+        FfiConverterOptionString.lower(baseUrl),
+        FfiConverterTypeFfiHost_lower(host),
+        FfiConverterData.lower(options),$0
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_api_bones_test_service_l2_fn_free_sessionclientffi(handle, $0) }
+    }
+
+    
+
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSessionClientFfi: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = SessionClientFfi
+
+    public static func lift(_ handle: UInt64) throws -> SessionClientFfi {
+        return SessionClientFfi(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: SessionClientFfi) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SessionClientFfi {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: SessionClientFfi, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSessionClientFfi_lift(_ handle: UInt64) throws -> SessionClientFfi {
+    return try FfiConverterTypeSessionClientFfi.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSessionClientFfi_lower(_ value: SessionClientFfi) -> UInt64 {
+    return FfiConverterTypeSessionClientFfi.lower(value)
+}
+
+
+
+
+
+
+public protocol WidgetViewFfiProtocol: AnyObject, Sendable {
+    
+}
+open class WidgetViewFfi: WidgetViewFfiProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_api_bones_test_service_l2_fn_clone_widgetviewffi(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_api_bones_test_service_l2_fn_free_widgetviewffi(handle, $0) }
+    }
+
+    
+
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeWidgetViewFfi: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = WidgetViewFfi
+
+    public static func lift(_ handle: UInt64) throws -> WidgetViewFfi {
+        return WidgetViewFfi(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: WidgetViewFfi) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> WidgetViewFfi {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: WidgetViewFfi, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWidgetViewFfi_lift(_ handle: UInt64) throws -> WidgetViewFfi {
+    return try FfiConverterTypeWidgetViewFfi.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeWidgetViewFfi_lower(_ value: WidgetViewFfi) -> UInt64 {
+    return FfiConverterTypeWidgetViewFfi.lower(value)
 }
 
 
@@ -913,6 +1241,14 @@ public func apiBonesEventsclientWatch(client: EventsClientFfi, args: Data, ctx: 
             errorHandler: FfiConverterTypeFfiError_lift
         )
 }
+public func apiBonesLabelText(client: LabelFfi, args: Data)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+    uniffi_api_bones_test_service_l2_fn_func_api_bones_label_text(
+        FfiConverterTypeLabelFfi_lower(client),
+        FfiConverterData.lower(args),$0
+    )
+})
+}
 public func apiBonesNumbersclientClamp(args: Data)throws  -> Data  {
     return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
     uniffi_api_bones_test_service_l2_fn_func_api_bones_numbersclient_clamp(
@@ -942,12 +1278,48 @@ public func apiBonesNumbersclientMaxPageSize() -> Data  {
     )
 })
 }
+public func apiBonesSessionclientOpenSession(client: SessionClientFfi, args: Data, ctx: FfiCallCtx)async throws  -> Data  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_api_bones_test_service_l2_fn_func_api_bones_sessionclient_open_session(FfiConverterTypeSessionClientFfi_lower(client),FfiConverterData.lower(args),FfiConverterTypeFfiCallCtx_lower(ctx)
+                )
+            },
+            pollFunc: ffi_api_bones_test_service_l2_rust_future_poll_rust_buffer,
+            completeFunc: ffi_api_bones_test_service_l2_rust_future_complete_rust_buffer,
+            freeFunc: ffi_api_bones_test_service_l2_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterData.lift,
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
+public func apiBonesSessionclientWhoAmI(client: SessionClientFfi, args: Data, ctx: FfiCallCtx)async throws  -> Data  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_api_bones_test_service_l2_fn_func_api_bones_sessionclient_who_am_i(FfiConverterTypeSessionClientFfi_lower(client),FfiConverterData.lower(args),FfiConverterTypeFfiCallCtx_lower(ctx)
+                )
+            },
+            pollFunc: ffi_api_bones_test_service_l2_rust_future_poll_rust_buffer,
+            completeFunc: ffi_api_bones_test_service_l2_rust_future_complete_rust_buffer,
+            freeFunc: ffi_api_bones_test_service_l2_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterData.lift,
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
 public func apiBonesWidgetsclientBatchGetWidgets(client: WidgetsClientFfi, args: Data, ctx: FfiCallCtx)throws  -> FfiHandle  {
     return try  FfiConverterTypeFfiHandle_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
     uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetsclient_batch_get_widgets(
         FfiConverterTypeWidgetsClientFfi_lower(client),
         FfiConverterData.lower(args),
         FfiConverterTypeFfiCallCtx_lower(ctx),$0
+    )
+})
+}
+public func apiBonesWidgetsclientDraft(client: WidgetsClientFfi, args: Data)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+    uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetsclient_draft(
+        FfiConverterTypeWidgetsClientFfi_lower(client),
+        FfiConverterData.lower(args),$0
     )
 })
 }
@@ -974,6 +1346,120 @@ public func apiBonesWidgetsclientListWidgetParts(client: WidgetsClientFfi, args:
     )
 })
 }
+public func apiBonesWidgetsclientLiveViews(client: WidgetsClientFfi, args: Data)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+    uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetsclient_live_views(
+        FfiConverterTypeWidgetsClientFfi_lower(client),
+        FfiConverterData.lower(args),$0
+    )
+})
+}
+public func apiBonesWidgetsclientOpenView(client: WidgetsClientFfi, args: Data, ctx: FfiCallCtx)async throws  -> WidgetViewFfi  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetsclient_open_view(FfiConverterTypeWidgetsClientFfi_lower(client),FfiConverterData.lower(args),FfiConverterTypeFfiCallCtx_lower(ctx)
+                )
+            },
+            pollFunc: ffi_api_bones_test_service_l2_rust_future_poll_u64,
+            completeFunc: ffi_api_bones_test_service_l2_rust_future_complete_u64,
+            freeFunc: ffi_api_bones_test_service_l2_rust_future_free_u64,
+            liftFunc: FfiConverterTypeWidgetViewFfi_lift,
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
+public func apiBonesWidgetsclientRecalledWidgetName(client: WidgetsClientFfi, args: Data)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+    uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetsclient_recalled_widget_name(
+        FfiConverterTypeWidgetsClientFfi_lower(client),
+        FfiConverterData.lower(args),$0
+    )
+})
+}
+public func apiBonesWidgetsclientRememberDraft(client: WidgetsClientFfi, args: Data)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+    uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetsclient_remember_draft(
+        FfiConverterTypeWidgetsClientFfi_lower(client),
+        FfiConverterData.lower(args),$0
+    )
+})
+}
+public func apiBonesWidgetsclientRememberWidget(client: WidgetsClientFfi, args: Data, ctx: FfiCallCtx)async throws  -> Data  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetsclient_remember_widget(FfiConverterTypeWidgetsClientFfi_lower(client),FfiConverterData.lower(args),FfiConverterTypeFfiCallCtx_lower(ctx)
+                )
+            },
+            pollFunc: ffi_api_bones_test_service_l2_rust_future_poll_rust_buffer,
+            completeFunc: ffi_api_bones_test_service_l2_rust_future_complete_rust_buffer,
+            freeFunc: ffi_api_bones_test_service_l2_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterData.lift,
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
+public func apiBonesWidgetsclientSameWidget(client: WidgetsClientFfi, args: Data, objA: WidgetViewFfi, objB: WidgetViewFfi)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+    uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetsclient_same_widget(
+        FfiConverterTypeWidgetsClientFfi_lower(client),
+        FfiConverterData.lower(args),
+        FfiConverterTypeWidgetViewFfi_lower(objA),
+        FfiConverterTypeWidgetViewFfi_lower(objB),$0
+    )
+})
+}
+public func apiBonesWidgetviewKindIs(client: WidgetViewFfi, args: Data)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+    uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetview_kind_is(
+        FfiConverterTypeWidgetViewFfi_lower(client),
+        FfiConverterData.lower(args),$0
+    )
+})
+}
+public func apiBonesWidgetviewLabel(client: WidgetViewFfi, args: Data)throws  -> LabelFfi  {
+    return try  FfiConverterTypeLabelFfi_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+    uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetview_label(
+        FfiConverterTypeWidgetViewFfi_lower(client),
+        FfiConverterData.lower(args),$0
+    )
+})
+}
+public func apiBonesWidgetviewName(client: WidgetViewFfi, args: Data)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+    uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetview_name(
+        FfiConverterTypeWidgetViewFfi_lower(client),
+        FfiConverterData.lower(args),$0
+    )
+})
+}
+public func apiBonesWidgetviewReload(client: WidgetViewFfi, args: Data, ctx: FfiCallCtx)async throws  -> WidgetViewFfi  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetview_reload(FfiConverterTypeWidgetViewFfi_lower(client),FfiConverterData.lower(args),FfiConverterTypeFfiCallCtx_lower(ctx)
+                )
+            },
+            pollFunc: ffi_api_bones_test_service_l2_rust_future_poll_u64,
+            completeFunc: ffi_api_bones_test_service_l2_rust_future_complete_u64,
+            freeFunc: ffi_api_bones_test_service_l2_rust_future_free_u64,
+            liftFunc: FfiConverterTypeWidgetViewFfi_lift,
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
+/**
+ * The message of a failed call for a person: `error` holds the
+ * `bones.sdk.v1.CallError` bytes, the answer the
+ * `bones.sdk.v1.FormatResult` bytes.
+ */
+public func formatError(error: Data, locale: String, timeZone: String?) -> Data  {
+    return try!  FfiConverterData.lift(try! rustCall() {
+    uniffi_api_bones_test_service_l2_fn_func_format_error(
+        FfiConverterData.lower(error),
+        FfiConverterString.lower(locale),
+        FfiConverterOptionString.lower(timeZone),$0
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -993,6 +1479,9 @@ private let initializationResult: InitializationResult = {
     if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_eventsclient_watch() != 11893) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_label_text() != 56899) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_clamp() != 40332) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -1005,7 +1494,16 @@ private let initializationResult: InitializationResult = {
     if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_max_page_size() != 34452) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_sessionclient_open_session() != 40794) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_sessionclient_who_am_i() != 7851) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_batch_get_widgets() != 52888) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_draft() != 44919) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_get_widget() != 23712) {
@@ -1014,10 +1512,46 @@ private let initializationResult: InitializationResult = {
     if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_list_widget_parts() != 12570) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_live_views() != 773) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_open_view() != 16514) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_recalled_widget_name() != 6409) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_remember_draft() != 17648) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_remember_widget() != 31926) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_same_widget() != 20034) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetview_kind_is() != 63553) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetview_label() != 27311) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetview_name() != 2576) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetview_reload() != 1627) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_test_service_l2_checksum_func_format_error() != 26639) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_api_bones_test_service_l2_checksum_constructor_eventsclientffi_new() != 33923) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_api_bones_test_service_l2_checksum_constructor_numbersclientffi_new() != 33740) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_test_service_l2_checksum_constructor_sessionclientffi_new() != 64981) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_api_bones_test_service_l2_checksum_constructor_widgetsclientffi_new() != 13495) {

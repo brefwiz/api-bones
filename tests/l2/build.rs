@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: MIT
-//! Generates the Layer 1 types of the `Numbers` and `Widgets` contract
-//! services from the contract protos this crate owns under `proto/`, which the
-//! Rust and TypeScript lanes read from here, so there is one proto source and
-//! no copy. The shipped `bones/v1` protos come from `api-bones-protos`.
+//! Generates the Layer 1 types of the `Numbers`, `Widgets`, `Events` and
+//! `Session` contract services from the contract protos this crate owns under
+//! `proto/`, which the Rust and TypeScript lanes read from here, so there is
+//! one proto source and no copy. The shipped `bones/v1` protos come from
+//! `api-bones-protos`.
 
 use std::path::{Path, PathBuf};
 
 const PAGES: &str = "contract/v1/pages.proto";
 const WIDGETS: &str = "contract/v1/widgets.proto";
 const EVENTS: &str = "contract/v1/events.proto";
+const SESSION: &str = "contract/v1/session.proto";
 const SDK_EVENTS: &str = "contract/sdk/v1/events.proto";
 const SDK_NUMBERS: &str = "contract/sdk/v1/numbers.proto";
 const SDK_WIDGETS: &str = "contract/sdk/v1/widgets.proto";
@@ -16,6 +18,8 @@ const PAGINATION: &str = "bones/v1/pagination.proto";
 const BATCH: &str = "bones/v1/batch.proto";
 const ERRORS: &str = "bones/v1/errors.proto";
 const ANNOTATIONS: &str = "bones/v1/annotations.proto";
+const CATALOGS: &str = "catalogs/errors";
+const EMITTER: &str = "api-bones-test-service";
 
 fn main() {
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR is set by cargo"));
@@ -31,7 +35,15 @@ fn main() {
     let mut compiler = protox::Compiler::new([&contract, &bones]).expect("proto include paths");
     compiler.include_imports(true);
     compiler
-        .open_files([PAGES, WIDGETS, EVENTS, SDK_EVENTS, SDK_NUMBERS, SDK_WIDGETS])
+        .open_files([
+            PAGES,
+            WIDGETS,
+            EVENTS,
+            SESSION,
+            SDK_EVENTS,
+            SDK_NUMBERS,
+            SDK_WIDGETS,
+        ])
         .expect("compile the contract protos");
     let descriptor_set = out_dir.join("l2.fds");
     std::fs::write(&descriptor_set, compiler.encode_file_descriptor_set())
@@ -43,6 +55,7 @@ fn main() {
             PAGINATION,
             WIDGETS,
             EVENTS,
+            SESSION,
             SDK_EVENTS,
             SDK_NUMBERS,
             SDK_WIDGETS,
@@ -58,8 +71,34 @@ fn main() {
         .compile()
         .expect("generate the contract protos");
 
+    emit_error_catalogs();
+
     println!("cargo:rerun-if-changed=proto");
     println!("cargo:rerun-if-env-changed=BREFWIZ_CODEGEN_INPUTS_SHA");
+}
+
+/// The service's own error catalogs: the table `l2!` registers, checked
+/// against the two codes and their typed arguments the fixture declares.
+fn emit_error_catalogs() {
+    use api_bones_i18n::{ArgDeclaration, ArgKind};
+    use std::collections::BTreeMap;
+
+    let declare = |name: &str, kind| ArgDeclaration {
+        name: name.to_owned(),
+        kind,
+    };
+    let codes = BTreeMap::from([
+        (
+            "WIDGET_LOCKED".to_owned(),
+            vec![declare("holder", ArgKind::String)],
+        ),
+        (
+            "WIDGET_EMBARGOED".to_owned(),
+            vec![declare("until", ArgKind::Timestamp)],
+        ),
+    ]);
+    api_bones_i18n::check_error_catalogs(CATALOGS, EMITTER, &codes);
+    api_bones_i18n::build::emit_error_catalog_table(CATALOGS, EMITTER);
 }
 
 /// Writes the shipped `bones/v1` protos under `root`, at the import paths the

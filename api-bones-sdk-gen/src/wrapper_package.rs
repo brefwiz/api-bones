@@ -18,7 +18,9 @@ use crate::wrapper_ts::{Catalogs, Package, runtime_dependency};
 /// `<out>/package.json` say about the package.
 ///
 /// The package is the `name` of the `package.json` tracked in `out`: one
-/// crate, one wrapper, one package. The manifest is resolved by `cargo
+/// crate, one wrapper, one package. A published wrapper publishes to the
+/// registry of the in-tree runtime package, else to the tracked
+/// `publishConfig.registry`. The manifest is resolved by `cargo
 /// metadata`, so workspace-inherited fields carry their value. `out` is the
 /// directory the package is written to; the runtime dependency link is
 /// relative to it.
@@ -27,14 +29,15 @@ use crate::wrapper_ts::{Catalogs, Package, runtime_dependency};
 ///
 /// A `package.json` that is missing, untracked or nameless; a SPEC without
 /// front matter or without a surface that lists the package for TypeScript;
-/// an export of a surface that does not list the package; a surface that lists
-/// it and names an endpoint no export serves; a manifest whose features enable
+/// a surface that lists it and names an endpoint no export serves; a registry
+/// that is not an absolute `https://` URL, or that the in-tree runtime and the
+/// tracked `package.json` name differently; a manifest whose features enable
 /// the `wasm` feature of a dependency other than the SDK runtime; a manifest
 /// `cargo metadata` rejects or that declares no license; an `out` path that
 /// cannot be resolved; a tracked `api-surface.d.ts` or `src/` file the
 /// generator did not write.
 pub(crate) fn package_of(spec: &Path, krate: &Path, out: &Path) -> anyhow::Result<Package> {
-    let name = tracked_package_name(out)?;
+    let (name, tracked_registry) = tracked_manifest(out)?;
     refuse_foreign(out)?;
     let SurfaceWalk {
         service,
@@ -70,10 +73,13 @@ pub(crate) fn package_of(spec: &Path, krate: &Path, out: &Path) -> anyhow::Resul
             found.name
         ));
     }
-    let (runtime, registry) = runtime_dependency(spec.parent().unwrap_or(Path::new("")), out)?;
+    let (runtime, runtime_registry) =
+        runtime_dependency(spec.parent().unwrap_or(Path::new("")), out)?;
+    let registry = publish_registry(runtime_registry, tracked_registry, out)?;
     if !found.private && registry.is_none() {
         return Err(anyhow!(
-            "a published wrapper publishes to its runtime's registry; the in-tree runtime package.json names no publishConfig.registry"
+            "a published wrapper publishes to a registry; neither the in-tree runtime package.json nor {} names a publishConfig.registry",
+            out.join("package.json").display()
         ));
     }
     let package = Package {
@@ -138,17 +144,16 @@ impl FfiWrapper {
         })
     }
 
-    /// Holds `model` to the surfaces that list this `lang` package: see
+    /// Holds `model` to the surfaces that list this package: see
     /// [`verify_listing`].
     ///
     /// # Errors
     ///
     /// Any refusal of [`verify_listing`].
-    pub(crate) fn verify(&self, model: &Model, lang: FfiLanguage) -> anyhow::Result<()> {
+    pub(crate) fn verify(&self, model: &Model) -> anyhow::Result<()> {
         verify_listing(
             model,
             &Listing {
-                target: lang.key(),
                 name: &self.name,
                 crate_name: &self.crate_name,
                 service: &self.service,
@@ -213,6 +218,7 @@ pub(crate) fn walk_surfaces_in(
             .flatten()
             .any(|package| package.as_str() == Some(name));
         if !lists_package {
+            spec_l2.unlisted.insert(id);
             continue;
         }
         let mut endpoints = Vec::new();
@@ -317,8 +323,9 @@ pub(crate) fn ffi_package_in(text: &str, lang: FfiLanguage) -> anyhow::Result<St
     }
 }
 
-/// The `name` of the `package.json` that `out` tracks in git.
-fn tracked_package_name(out: &Path) -> anyhow::Result<String> {
+/// The `name` and the `publishConfig.registry` (when it names one) of the
+/// `package.json` that `out` tracks in git.
+fn tracked_manifest(out: &Path) -> anyhow::Result<(String, Option<String>)> {
     let path = out.join("package.json");
     let text = std::fs::read_to_string(&path).with_context(|| {
         format!(
@@ -342,10 +349,60 @@ fn tracked_package_name(out: &Path) -> anyhow::Result<String> {
     }
     let manifest: serde_json::Value =
         serde_json::from_str(&text).with_context(|| format!("{} is not JSON", path.display()))?;
-    manifest["name"]
+    let name = manifest["name"]
         .as_str()
         .map(str::to_owned)
-        .ok_or_else(|| anyhow!("{} names no package", path.display()))
+        .ok_or_else(|| anyhow!("{} names no package", path.display()))?;
+    let registry = manifest["publishConfig"]["registry"]
+        .as_str()
+        .map(str::to_owned);
+    Ok((name, registry))
+}
+
+/// The registry a published wrapper publishes to: the in-tree runtime's, else
+/// the tracked `<out>/package.json`'s. Both naming a registry, they agree.
+/// Whichever is used is an absolute `https://` URL, so a tracked file cannot
+/// route a publish, with its token, over a plain channel.
+fn publish_registry(
+    runtime: Option<String>,
+    tracked: Option<String>,
+    out: &Path,
+) -> anyhow::Result<Option<String>> {
+    let tracked_at = out.join("package.json");
+    if let Some(registry) = &runtime {
+        require_https(registry, "the in-tree runtime package.json")?;
+    }
+    if let Some(registry) = &tracked {
+        require_https(registry, &tracked_at.display().to_string())?;
+    }
+    if let (Some(from_runtime), Some(from_tracked)) = (&runtime, &tracked) {
+        ensure!(
+            from_runtime == from_tracked,
+            "the in-tree runtime package.json publishes to {from_runtime} but {} names publishConfig.registry {from_tracked}: a wrapper publishes to one registry",
+            tracked_at.display()
+        );
+    }
+    Ok(runtime.or(tracked))
+}
+
+/// `registry`, named by `source`, is an absolute `https://` URL with a
+/// non-empty host and no userinfo (`user:pw@`) before the path, query or
+/// fragment. The refusal names `source` and a fixed reason, never the value,
+/// so a credential inside it cannot reach stderr or CI logs.
+fn require_https(registry: &str, source: &str) -> anyhow::Result<()> {
+    let valid = registry.strip_prefix("https://").is_some_and(|rest| {
+        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let authority = &rest[..authority_end];
+        let host = authority.split(':').next().unwrap_or_default();
+        !host.is_empty()
+            && !authority.contains('@')
+            && !rest.chars().any(|c| c.is_whitespace() || c.is_control())
+    });
+    ensure!(
+        valid,
+        "publishConfig.registry of {source} is not an absolute https:// URL with a host and without credentials"
+    );
+    Ok(())
 }
 
 /// The lines a generated TypeScript file opens with: the header of the files
@@ -397,13 +454,11 @@ fn refuse_foreign(out: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Every export names a surface that lists the package, and every endpoint of
-/// every surface that lists it is served by an export of the crate.
+/// As [`verify_listing`] for the TypeScript package.
 fn verify(model: &Model, package: &Package) -> anyhow::Result<()> {
     verify_listing(
         model,
         &Listing {
-            target: "typescript",
             name: &package.name,
             crate_name: &package.crate_name,
             service: &package.service,
@@ -415,8 +470,6 @@ fn verify(model: &Model, package: &Package) -> anyhow::Result<()> {
 
 /// What a wrapper package says about the surfaces that list it.
 pub(crate) struct Listing<'a> {
-    /// The target key the surfaces list the package under, for messages.
-    pub(crate) target: &'a str,
     pub(crate) name: &'a str,
     pub(crate) crate_name: &'a str,
     pub(crate) service: &'a str,
@@ -424,21 +477,11 @@ pub(crate) struct Listing<'a> {
     pub(crate) listed: &'a BTreeMap<String, Vec<String>>,
 }
 
-/// Every export names a surface that lists the package, and every endpoint of
-/// every surface that lists it is served by an export of the crate.
+/// Every export names a surface of the SPEC, an export of a surface that does
+/// not list the package belongs to another package and is left out, and every
+/// endpoint of every surface that lists the package is served by an export of
+/// the crate.
 pub(crate) fn verify_listing(model: &Model, package: &Listing<'_>) -> anyhow::Result<()> {
-    for client in &model.clients {
-        for export in &client.exports {
-            ensure!(
-                package.listed.contains_key(&export.surface),
-                "package `{}` is not a {} target of surface `{}`, which the exports of `{}` name",
-                package.name,
-                package.target,
-                export.surface,
-                package.crate_name
-            );
-        }
-    }
     let document = l2_methods(
         model,
         package.spec,
@@ -544,9 +587,23 @@ mod tests {
 
     /// A git work tree at `out` that tracks a `package.json` named `name`.
     fn track_manifest(out: &Path, name: &str) {
+        track_manifest_with(out, name, "");
+    }
+
+    /// As [`track_manifest`], with `extra` (JSON members, no braces) beside the
+    /// name.
+    fn track_manifest_with(out: &Path, name: &str, extra: &str) {
         std::fs::create_dir_all(out).expect("out");
-        std::fs::write(out.join("package.json"), format!("{{\"name\":\"{name}\"}}"))
-            .expect("manifest");
+        let extra = if extra.is_empty() {
+            String::new()
+        } else {
+            format!(",{extra}")
+        };
+        std::fs::write(
+            out.join("package.json"),
+            format!("{{\"name\":\"{name}\"{extra}}}"),
+        )
+        .expect("manifest");
         for args in [["init", "-q"], ["add", "package.json"]] {
             let status = Command::new("git")
                 .arg("-C")
@@ -564,6 +621,16 @@ mod tests {
     }
 
     fn package_in(tag: &str, member: &str, runtime: Option<&str>) -> anyhow::Result<Package> {
+        package_tracking(tag, member, runtime, "")
+    }
+
+    /// As [`package_in`], the tracked `package.json` carrying `extra`.
+    fn package_tracking(
+        tag: &str,
+        member: &str,
+        runtime: Option<&str>,
+        extra: &str,
+    ) -> anyhow::Result<Package> {
         let dir = scratch(tag);
         if let Some(json) = runtime {
             runtime_at(&dir, json);
@@ -577,7 +644,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("c/src")).expect("member");
         std::fs::write(dir.join("c/src/lib.rs"), "").expect("source");
         std::fs::write(dir.join("c/Cargo.toml"), member).expect("manifest");
-        track_manifest(&dir.join("out"), "@x/y");
+        track_manifest_with(&dir.join("out"), "@x/y", extra);
         let result = package_of(&dir.join("SPEC.md"), &dir.join("c"), &dir.join("out"));
         std::fs::remove_dir_all(&dir).expect("cleaned");
         result
@@ -606,6 +673,90 @@ mod tests {
                 "{error}"
             );
         }
+    }
+
+    const TRACKED_REGISTRY: &str =
+        "\"publishConfig\":{\"registry\":\"https://tracked.example.test/npm/\"}";
+
+    #[test]
+    fn a_tracked_registry_serves_a_wrapper_without_an_in_tree_runtime() {
+        let package = package_tracking("tracked-registry", INHERITING, None, TRACKED_REGISTRY)
+            .expect("package");
+        assert_eq!(
+            package.registry.as_deref(),
+            Some("https://tracked.example.test/npm/")
+        );
+        assert_eq!(package.runtime, format!(">={RUNTIME_FLOOR}"));
+    }
+
+    #[test]
+    fn the_in_tree_runtime_and_the_tracked_registry_may_agree() {
+        let same = format!("\"publishConfig\":{{\"registry\":\"{TEST_REGISTRY}\"}}");
+        let package = package_tracking(
+            "same-registry",
+            INHERITING,
+            Some(REGISTRY_RUNTIME_JSON),
+            &same,
+        )
+        .expect("package");
+        assert_eq!(package.registry.as_deref(), Some(TEST_REGISTRY));
+    }
+
+    #[test]
+    fn a_runtime_and_a_tracked_registry_that_disagree_are_refused_naming_both() {
+        let error = package_tracking(
+            "disagree",
+            INHERITING,
+            Some(REGISTRY_RUNTIME_JSON),
+            TRACKED_REGISTRY,
+        )
+        .err()
+        .expect("refused");
+        let error = error.to_string();
+        assert!(error.contains(TEST_REGISTRY), "{error}");
+        assert!(
+            error.contains("https://tracked.example.test/npm/"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_registry_that_is_not_an_absolute_https_url_is_refused() {
+        for registry in [
+            "http://tracked.example.test/npm/",
+            "//tracked.example.test/npm/",
+            "tracked.example.test/npm/",
+            "https://",
+            "https:///npm/",
+            "https://a b.example.test/",
+            "https://user:zq9sentinel@tracked.example.test/npm/",
+            "https://@tracked.example.test/npm/",
+            "https://:443/npm/",
+            "https://?x",
+            "https://#f",
+            "https://user:zq9sentinel@",
+        ] {
+            let tracked = format!("\"publishConfig\":{{\"registry\":\"{registry}\"}}");
+            let error = package_tracking("plain-tracked", INHERITING, None, &tracked)
+                .err()
+                .expect("refused");
+            assert!(
+                error.to_string().contains("not an absolute https:// URL"),
+                "{registry}: {error}"
+            );
+            assert!(!error.to_string().contains("zq9sentinel"), "{error}");
+            if registry.len() > "https://".len() {
+                assert!(!error.to_string().contains(registry), "{error}");
+            }
+        }
+        let runtime = "{\"name\":\"@brefwiz/api-bones-sdk-runtime\",\"publishConfig\":{\"registry\":\"http://registry.example.test/npm/\"}}";
+        let error = package_in("plain-runtime", INHERITING, Some(runtime))
+            .err()
+            .expect("refused");
+        assert!(
+            error.to_string().contains("in-tree runtime package.json"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -693,7 +844,7 @@ mod tests {
     #[test]
     fn a_package_json_that_is_missing_or_untracked_names_no_package() {
         let dir = scratch("untracked");
-        let error = tracked_package_name(&dir.join("absent")).expect_err("missing");
+        let error = tracked_manifest(&dir.join("absent")).expect_err("missing");
         assert!(
             error
                 .to_string()
@@ -710,7 +861,7 @@ mod tests {
                 .expect("git runs")
                 .success()
         );
-        let error = tracked_package_name(&dir).expect_err("untracked");
+        let error = tracked_manifest(&dir).expect_err("untracked");
         assert!(
             error.to_string().contains("is not tracked by git"),
             "{error}"
@@ -812,15 +963,26 @@ mod tests {
     }
 
     #[test]
-    fn a_tracked_package_json_gives_its_name_or_is_refused_when_it_has_none() {
+    fn a_tracked_package_json_gives_its_name_and_registry_or_is_refused_when_it_has_no_name() {
         let dir = scratch("tracked");
         track_manifest(&dir, "@x/y");
-        assert_eq!(tracked_package_name(&dir).expect("name"), "@x/y");
+        assert_eq!(
+            tracked_manifest(&dir).expect("name"),
+            ("@x/y".to_owned(), None)
+        );
+        track_manifest_with(&dir, "@x/y", TRACKED_REGISTRY);
+        assert_eq!(
+            tracked_manifest(&dir).expect("name and registry"),
+            (
+                "@x/y".to_owned(),
+                Some("https://tracked.example.test/npm/".to_owned())
+            )
+        );
         std::fs::write(dir.join("package.json"), "{}").expect("manifest");
-        let error = tracked_package_name(&dir).expect_err("nameless");
+        let error = tracked_manifest(&dir).expect_err("nameless");
         assert!(error.to_string().contains("names no package"), "{error}");
         std::fs::write(dir.join("package.json"), "[").expect("manifest");
-        let error = tracked_package_name(&dir).expect_err("not json");
+        let error = tracked_manifest(&dir).expect_err("not json");
         assert!(error.to_string().contains("is not JSON"), "{error}");
         std::fs::remove_dir_all(&dir).expect("cleaned");
     }
@@ -879,33 +1041,41 @@ mod tests {
     const PINGING: &str = "#[client(surface = \"s\", proto = g::v1)]\nimpl C {\n    #[export]\n    pub async fn ping(&self) -> Result<g::v1::Pong, Error> { body() }\n}\n";
 
     #[test]
-    fn a_surface_that_does_not_list_the_package_for_an_export_is_refused() {
+    fn an_export_of_a_surface_that_does_not_list_the_package_is_left_out() {
+        let mut package = listing(&[("other", &[])]);
+        package.spec.surfaces.insert("s".to_owned());
+        package.spec.unlisted.insert("s".to_owned());
+        verify(&model_of(PINGING), &package).expect("`ping` belongs to another package");
+    }
+
+    #[test]
+    fn an_export_of_a_surface_the_spec_does_not_list_is_refused() {
         let package = listing(&[("other", &[])]);
-        let error = verify(&model_of(PINGING), &package).expect_err("unlisted surface");
-        assert_eq!(
-            error.to_string(),
-            "package `@x/y` is not a typescript target of surface `s`, which the exports of `c` name"
+        let error = verify(&model_of(PINGING), &package).expect_err("unknown surface");
+        assert!(
+            error
+                .to_string()
+                .contains("names surface `s`, which `sdk_surfaces` does not list"),
+            "{error}"
         );
     }
 
     #[test]
-    fn the_refusal_names_the_target_language_of_the_listing() {
-        let package = listing(&[("other", &[])]);
-        let error = verify_listing(
-            &model_of(PINGING),
-            &Listing {
-                target: "kotlin",
-                name: &package.name,
-                crate_name: &package.crate_name,
-                service: &package.service,
-                spec: &package.spec,
-                listed: &package.listed,
-            },
-        )
-        .expect_err("unlisted surface");
+    fn the_surfaces_that_do_not_list_a_package_are_the_unlisted_ones_of_the_walk() {
+        let text = "---\nservice: svc\nsdk_surfaces:\n  a:\n    l2_methods:\n      p.S/Ping:\n        rust: [ping]\n    targets:\n      kotlin: {packages: [x.y]}\n      typescript: {packages: [\"@x/y\"]}\n  b:\n    targets:\n      typescript: {packages: [\"@x/y\"]}\n  c:\n    targets:\n      typescript: {packages: [\"@x/y\"]}\n---\n";
+        let walk = walk_surfaces_in(text, "kotlin", "x.y").expect("walk");
         assert_eq!(
-            error.to_string(),
-            "package `@x/y` is not a kotlin target of surface `s`, which the exports of `c` name"
+            walk.spec
+                .unlisted
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["b", "c"]
+        );
+        assert_eq!(walk.spec.surfaces.len(), 3);
+        assert_eq!(
+            walk.listed.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["a"]
         );
     }
 
@@ -947,8 +1117,12 @@ mod tests {
 
     fn two_surface_package(listed: &[(&str, &[&str])]) -> Package {
         let mut package = listing(listed);
-        package.spec.surfaces.insert("alpha".to_owned());
-        package.spec.surfaces.insert("beta".to_owned());
+        for surface in ["alpha", "beta"] {
+            package.spec.surfaces.insert(surface.to_owned());
+            if !listed.iter().any(|(name, _)| *name == surface) {
+                package.spec.unlisted.insert(surface.to_owned());
+            }
+        }
         package
             .spec
             .endpoints
@@ -964,8 +1138,6 @@ mod tests {
         package
     }
 
-    const BETA_REFUSAL: &str = "package `@x/y` is not a typescript target of surface `beta`, which the exports of `c` name";
-
     #[test]
     fn a_crate_exporting_on_two_surfaces_that_both_list_the_package_passes() {
         let package = two_surface_package(&[("alpha", &["p.S/E1"]), ("beta", &["p.S/E2"])]);
@@ -973,17 +1145,19 @@ mod tests {
     }
 
     #[test]
-    fn a_second_exporting_surface_that_does_not_list_the_package_is_refused() {
+    fn a_second_exporting_surface_that_does_not_list_the_package_is_left_out() {
         let package = two_surface_package(&[("alpha", &["p.S/E1"])]);
-        let error = verify(&model_of(TWO_SURFACES), &package).expect_err("beta unlisted");
-        assert_eq!(error.to_string(), BETA_REFUSAL);
+        verify(&model_of(TWO_SURFACES), &package).expect("beta belongs to another package");
+        let document = l2_methods(&model_of(TWO_SURFACES), &package.spec, "svc", "c", "@x/y")
+            .expect("document");
+        let rust: Vec<&str> = document.methods.iter().map(|m| m.rust.as_str()).collect();
+        assert_eq!(rust, ["ping"]);
     }
 
     #[test]
-    fn an_export_naming_another_surface_than_its_client_is_refused_when_unlisted() {
+    fn an_export_naming_another_surface_than_its_client_is_left_out_when_unlisted() {
         let package = two_surface_package(&[("alpha", &["p.S/E1"])]);
-        let error = verify(&model_of(OVERRIDDEN), &package).expect_err("beta unlisted");
-        assert_eq!(error.to_string(), BETA_REFUSAL);
+        verify(&model_of(OVERRIDDEN), &package).expect("`pong` belongs to another package");
     }
 
     #[test]

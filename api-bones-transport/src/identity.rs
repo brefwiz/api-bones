@@ -97,7 +97,8 @@ impl Refusal {
 
 /// The workload a URL host names when it is in-fleet: a single DNS label,
 /// `<label>.<ns>.svc` or `<label>.<ns>.svc.cluster.local`. Any other host is
-/// public.
+/// public, and so is the loopback name `localhost`, which is a single label but
+/// never a workload.
 #[must_use]
 pub fn in_fleet_label(host: &str) -> Option<&str> {
     let host = host.trim_end_matches('.');
@@ -105,6 +106,7 @@ pub fn in_fleet_label(host: &str) -> Option<&str> {
     let label = parts.next().filter(|label| is_dns_label(label))?;
     let rest: Vec<&str> = parts.collect();
     match rest.as_slice() {
+        [] if label == "localhost" => None,
         [] => Some(label),
         [ns, "svc"] | [ns, "svc", "cluster", "local"] if is_dns_label(ns) => Some(label),
         _ => None,
@@ -245,6 +247,15 @@ pub fn fetch_lane_refuses_fleet(node_version: bool, defined: impl Fn(&str) -> bo
     node_version || !is_browser_host(defined)
 }
 
+/// The refusal of a call to the in-fleet `host` from a host that holds no
+/// workload identity; every target raises this one error.
+#[must_use]
+pub fn no_workload_identity(host: &str) -> ConnectError {
+    Refusal::WorkloadIdentityUnavailable.into_error(&format!(
+        "{host} is a workload of the fleet and this host has no workload identity"
+    ))
+}
+
 /// Refuses an in-fleet URL on a host that can only `fetch` (Deno, Bun and any
 /// other non-browser host without the Node exchange), before any request is
 /// sent: a call to the fleet needs the workload identity only Node carries.
@@ -255,9 +266,7 @@ pub fn fetch_lane_refuses_fleet(node_version: bool, defined: impl Fn(&str) -> bo
 /// for an in-fleet host over a scheme other than `https`.
 pub fn refuse_without_identity(scheme: &str, host: &str) -> Result<(), ConnectError> {
     match profile_of(scheme, host) {
-        Ok(Profile::InFleet { .. }) => Err(Refusal::WorkloadIdentityUnavailable.into_error(
-            &format!("{host} is a workload of the fleet and this host has no workload identity"),
-        )),
+        Ok(Profile::InFleet { .. }) => Err(no_workload_identity(host)),
         Ok(Profile::Public) => Ok(()),
         Err(refusal) => Err(refusal.into_error(&format!(
             "{host} is a workload of the fleet and needs https"
@@ -516,6 +525,8 @@ mod tests {
             in_fleet_label("billing.prod.svc.cluster.local"),
             Some("billing")
         );
+        assert_eq!(in_fleet_label("localhost"), None);
+        assert_eq!(in_fleet_label("localhost."), None);
         assert_eq!(in_fleet_label("api.example.com"), None);
         assert_eq!(in_fleet_label("billing.prod.svc.evil.com"), None);
         assert_eq!(in_fleet_label("Billing"), None);
@@ -614,6 +625,21 @@ mod tests {
         );
         assert!(refuse_without_identity("https", "api.example.com").is_ok());
         assert!(refuse_without_identity("http", "api.example.com").is_ok());
+    }
+
+    #[test]
+    fn the_missing_identity_refusal_is_one_error_on_every_path() {
+        let direct = no_workload_identity("billing.prod.svc");
+        let refused = refuse_without_identity("https", "billing.prod.svc").expect_err("fleet");
+        assert_eq!(direct.code, connectrpc::ErrorCode::Unavailable);
+        assert_eq!(direct.code, refused.code);
+        assert_eq!(direct.message, refused.message);
+        assert_eq!(
+            direct.message.as_deref(),
+            Some(
+                "WORKLOAD_IDENTITY_UNAVAILABLE: billing.prod.svc is a workload of the fleet and this host has no workload identity"
+            )
+        );
     }
 
     #[test]

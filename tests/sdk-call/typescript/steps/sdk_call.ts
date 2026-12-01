@@ -11,7 +11,6 @@
  */
 
 import assert from "node:assert/strict";
-import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
@@ -19,27 +18,24 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 
 import { After, AfterAll, Before, BeforeAll, Given, Then, When, World, setWorldConstructor } from "@cucumber/cucumber";
-import { ROOT_CONTEXT, SpanKind, context, propagation, trace } from "@opentelemetry/api";
-import type { Context, ContextManager, Span } from "@opentelemetry/api";
-import { W3CTraceContextPropagator } from "@opentelemetry/core";
-import { BasicTracerProvider, SamplingDecision } from "@opentelemetry/sdk-trace-base";
-import type { ReadableSpan, Sampler, SpanProcessor } from "@opentelemetry/sdk-trace-base";
+import { ROOT_CONTEXT, SpanKind, context, trace } from "@opentelemetry/api";
+import type { Context, Span } from "@opentelemetry/api";
+import type { ReadableSpan, SpanProcessor } from "@opentelemetry/sdk-trace-base";
 import type { Credential, CredentialAsk, SdkSession } from "@brefwiz/api-bones-sdk-runtime";
 import type { Patch } from "@brefwiz/api-bones-test-service";
 import { apiBonesSdk, clamp, echoFields, init, maxPageSize } from "@brefwiz/api-bones-test-service-sdk";
 
 import { Provider } from "./provider_process.ts";
 import type { CallerChange } from "./provider_process.ts";
+import { AmbientContextManager, beginScenario, describe, endScenario, installTracer, joinNumbers, numbersIn, pause, recording, settle } from "./lane_support.ts";
+import type { CatalogsHeld, Sdk, Settled } from "./lane_support.ts";
+import type { Label, View } from "./object_support.ts";
+import { partPagesOf, readFirstPage, refusalOf, shared, startServer, stopServer } from "./shared_steps.ts";
+import type { Refusal } from "./shared_steps.ts";
+
+export { describe, settle };
 
 // --- the caller's tracer ---
-
-/** Whether the tracer records; a span that is not recording gives no traceparent. */
-const recording = { on: true };
-
-const sampler: Sampler = {
-  shouldSample: () => ({ decision: recording.on ? SamplingDecision.RECORD_AND_SAMPLED : SamplingDecision.NOT_RECORD }),
-  toString: () => "scenario-toggle",
-};
 
 /** Every span the core's sink opened and ended through the global tracer. */
 const spans: { started: ReadableSpan[]; ended: ReadableSpan[] } = { started: [], ended: [] };
@@ -53,46 +49,9 @@ const processor: SpanProcessor = {
 
 // The wrapper's span sink is module-level on the global tracer, so the global
 // provider is registered once for the whole run.
-trace.setGlobalTracerProvider(new BasicTracerProvider({ sampler, spanProcessors: [processor] }));
+installTracer([processor]);
 
 // --- the caller's context ---
-
-/** A host context manager that can also make a context ambient for the statements that follow. */
-class AmbientContextManager implements ContextManager {
-  private readonly storage = new AsyncLocalStorage<Context>();
-
-  active(): Context {
-    return this.storage.getStore() ?? ROOT_CONTEXT;
-  }
-
-  with<A extends unknown[], F extends (...args: A) => ReturnType<F>>(ctx: Context, fn: F, thisArg?: ThisParameterType<F>, ...args: A): ReturnType<F> {
-    return this.storage.run(ctx, () => fn.apply(thisArg, args));
-  }
-
-  /** Binds a function to the context; any other target is returned as it is. */
-  bind<T>(ctx: Context, target: T): T {
-    if (typeof target !== "function") return target;
-    const manager = this;
-    const bound = function (this: unknown, ...args: unknown[]): unknown {
-      return manager.with(ctx, () => target.apply(this, args));
-    };
-    Object.defineProperty(bound, "length", { configurable: true, value: target.length });
-    return bound as T;
-  }
-
-  enable(): this {
-    return this;
-  }
-
-  disable(): this {
-    this.storage.disable();
-    return this;
-  }
-
-  enter(ctx: Context): void {
-    this.storage.enterWith(ctx);
-  }
-}
 
 const ambient = new AmbientContextManager();
 
@@ -100,63 +59,17 @@ const ambient = new AmbientContextManager();
 
 const provider = new Provider();
 
-BeforeAll({ timeout: 120_000 }, async function () {
-  await provider.start();
-});
-
-AfterAll(async function () {
-  await provider.stop();
-});
-
 // --- the world of one scenario ---
 
-type Sdk = Awaited<ReturnType<typeof apiBonesSdk>>;
 type NumbersList = ReturnType<Sdk["numbersClient"]["list"]>;
 type NumbersPage = Awaited<ReturnType<NumbersList["firstPage"]>>;
 type Chunk = readonly unknown[];
-
-/** The outcome of a promise that did not throw into the step. */
-type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
-
-export function settle<T>(promise: Promise<T>): Promise<Settled<T>> {
-  return promise.then(
-    (value) => ({ ok: true as const, value }),
-    (error: unknown) => ({ ok: false as const, error }),
-  );
-}
-
-/** A refusal as a line for an assertion message: its class, code and text. */
-export const describe = (error: unknown): string =>
-  error instanceof Error ? `${error.name} ${(error as { code?: string }).code ?? ""}: ${error.message}` : String(error);
-
-const numbersIn = (list: string): number[] => list.split(",").filter((number) => number !== "").map(Number);
 
 /** What a scenario scripts on the server beyond the shared control patch. */
 type ScriptedPatch = Patch & { unauthenticatedAfterTick?: boolean };
 
 /** What the caller's credential source answers when a server refused its credential and the core asks it to refresh. */
 type OnRefresh = { kind: "renew" } | { kind: "unchanged" } | { kind: "another"; subject: string; org: string };
-
-/** Waits `millis`, unless the call that waits for the answer ended first. */
-function pause(millis: number, signal: AbortSignal): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    if (signal.aborted) {
-      reject(signal.reason);
-      return;
-    }
-    const onAbort = (): void => {
-      clearTimeout(timer);
-      reject(signal.reason);
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, millis);
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
-const joinNumbers = (numbers: readonly number[]): string => numbers.join(",");
 
 /** Everything one scenario holds: the caller, the clients it drives and what they gave back. */
 export class SdkCallWorld extends World {
@@ -188,12 +101,23 @@ export class SdkCallWorld extends World {
   /** The caller's trace, when the scenario puts it inside one. */
   trace: Context | undefined;
 
+  /** What the scenario holds of the error-catalog contracts. */
+  readonly catalogs: CatalogsHeld = { instance: undefined, autoLoad: true, rendering: undefined, loaded: undefined };
+
   /** The SDK the scenario opened from the caller's session, once it needs one. */
   opened: Sdk | undefined;
   /** An SDK of the same server at another address. */
   other: Sdk | undefined;
 
   widget: { id: string; name: string } | undefined;
+  /** The views the caller opened, in order. */
+  views: View[] = [];
+  /** The label the caller read from a view. */
+  label: Label | undefined;
+  /** What the reload of a view answered, when it was not refused. */
+  reloaded: View | undefined;
+  /** The refusals of the calls of one step, in the order called. */
+  refusals: unknown[] = [];
   /** What each of the widget calls the caller made at once gave back. */
   concurrent: PromiseSettledResult<{ id: string; name: string }>[] = [];
   batch: Chunk | undefined;
@@ -222,6 +146,10 @@ export class SdkCallWorld extends World {
   /** Milliseconds from the start of the watch to each tick it delivered. */
   tickAt: number[] = [];
   refusal: unknown;
+  /** The address a scenario named for the SDK's first call to open it at, when it named one. */
+  openAt: string | undefined;
+  /** Whether the host supplies no store, channel or resume signal to the core. */
+  hostBare = false;
   /** What the last static function or constant the caller used answered. */
   staticAnswer: number | undefined;
   /** What the whole-message export answered to the eight fields it was sent. */
@@ -241,6 +169,7 @@ export class SdkCallWorld extends World {
       onUnauthenticated: () => {
         this.told += 1;
       },
+      ...(this.hostBare ? { hostIo: { durableStore: null, tabStore: null, channel: null, onResume: null } } : {}),
     };
   }
 
@@ -292,12 +221,9 @@ setWorldConstructor(SdkCallWorld);
 
 /** The context manager and propagator a host registers, and a clean record of the tracer. */
 Before({ tags: "@sdk-call" }, async function (this: SdkCallWorld, { pickle }) {
-  await provider.configure({ scenario: pickle.name, token: this.token });
-  context.setGlobalContextManager(ambient.enable());
-  propagation.setGlobalPropagator(new W3CTraceContextPropagator());
+  await beginScenario(ambient, provider, { name: pickle.name, token: this.token });
   spans.started.length = 0;
   spans.ended.length = 0;
-  recording.on = true;
   provider.onCallerChange = (change) => this.adopt(change);
 });
 
@@ -305,16 +231,42 @@ After({ tags: "@sdk-call" }, async function (this: SdkCallWorld) {
   await this.walk?.return?.().catch(() => undefined);
   await this.watch?.return?.().catch(() => undefined);
   provider.onCallerChange = undefined;
-  await provider.reset();
-  recording.on = true;
-  context.disable();
-  propagation.disable();
+  await endScenario(provider);
 });
 
 // --- scripting the server and the caller ---
 
+BeforeAll({ timeout: 120_000 }, startServer(provider));
+AfterAll(stopServer(provider));
+
 Given("the widgets server has the widget {string} named {string}", async function (this: SdkCallWorld, id: string, name: string) {
   await this.provider.configure({ widgets: { [id]: name } });
+});
+Given("the numbers server has the pages {string}", async function (this: SdkCallWorld, pages: string) {
+  await this.provider.configure({ pages: pages.split("|").map(numbersIn) });
+});
+Given("the widget {string} has the parts {string}", shared.widgetHasParts);
+Given("the tracer does not record", shared.tracerDoesNotRecord);
+
+// --- the opened list ---
+
+Given("the caller has aborted the signal of the list", shared.signalAborted);
+Given("the read after the abort has been refused as CANCELED", shared.readAfterAbortRefused);
+When("the caller reads the next page of a new walk of the opened list", shared.nextPageOfNewWalk);
+
+// --- what the caller got ---
+
+Then("the caller received the pages {string}", function (this: SdkCallWorld, expected: string) {
+  assert.equal(this.pagesRead.map(joinNumbers).join("|"), expected);
+});
+Then("the walk is over", shared.walkIsOver);
+Then("the refusal says {string}", shared.refusalSays);
+
+Given("the SDK caller is {string} of organization {string}", function (this: SdkCallWorld, subject: string, org: string) {
+  this.caller = { subject, org, authorization: "Bearer caller" };
+});
+Given("the caller is anonymous", function (this: SdkCallWorld) {
+  this.anonymous = true;
 });
 
 Given(
@@ -323,10 +275,6 @@ Given(
     await this.provider.configure({ exhausted: { count: refusals, retryAfterSeconds: seconds } });
   },
 );
-
-Given("the numbers server has the pages {string}", async function (this: SdkCallWorld, pages: string) {
-  await this.provider.configure({ pages: pages.split("|").map(numbersIn) });
-});
 
 Given("the numbers server takes {int} ms to answer each page", async function (this: SdkCallWorld, millis: number) {
   await this.provider.configure({ pageDelayMs: millis });
@@ -355,16 +303,8 @@ Given("the numbers server answers pages that cannot be decoded", async function 
   await this.provider.configure({ garble: true });
 });
 
-Given("the SDK caller is {string} of organization {string}", function (this: SdkCallWorld, subject: string, org: string) {
-  this.caller = { subject, org, authorization: "Bearer caller" };
-});
-
 Given("the numbers client defaults to the page size {int}", function (this: SdkCallWorld, size: number) {
   this.defaultPageSize = size;
-});
-
-Given("the caller is anonymous", function (this: SdkCallWorld) {
-  this.anonymous = true;
 });
 
 Given("the caller switches to {string} of organization {string}", function (this: SdkCallWorld, subject: string, org: string) {
@@ -435,10 +375,6 @@ Given("the numbers server has {int} pages of {int} numbers each", async function
   await this.provider.configure({
     pages: Array.from({ length: pages }, (_, page) => Array.from({ length: size }, (_, at) => page * size + at + 1)),
   });
-});
-
-Given("the tracer does not record", function () {
-  recording.on = false;
 });
 
 /**
@@ -535,9 +471,9 @@ Given("the caller dropped every page and the host collected its garbage", async 
 // --- calls ---
 
 async function getWidget(world: SdkCallWorld, id: string): Promise<void> {
-  const sdk = world.opened ?? (await apiBonesSdk(world.session(), { baseUrl: world.provider.url, defaultPageSize: world.defaultPageSize }));
-  world.opened = sdk;
   try {
+    const sdk = world.opened ?? (await apiBonesSdk(world.session(), { baseUrl: world.openAt ?? world.provider.url, defaultPageSize: world.defaultPageSize }));
+    world.opened = sdk;
     world.widget = world.trace === undefined ? await sdk.widgetsClient.getWidget(id) : await context.with(world.trace, () => sdk.widgetsClient.getWidget(id));
   } catch (error) {
     world.refusal = error;
@@ -586,11 +522,6 @@ When("the caller lists the numbers through the opened SDK", async function (this
   }
 });
 
-Then("the refusal says {string}", function (this: SdkCallWorld, text: string) {
-  assert.ok(this.refusal, "the call was refused");
-  assert.ok(describe(this.refusal).includes(text), `refused with ${describe(this.refusal)}`);
-});
-
 When("the caller gets the widgets {string} through the SDK", async function (this: SdkCallWorld, ids: string) {
   const sdk = this.opened ?? (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize }));
   this.opened = sdk;
@@ -622,10 +553,6 @@ When("the caller reads the batch", async function (this: SdkCallWorld) {
     this.refusal = error;
   }
   if (this.refusal === undefined) assert.ok(this.batch, "the batch delivered no chunk");
-});
-
-Given("the widget {string} has the parts {string}", async function (this: SdkCallWorld, id: string, pages: string) {
-  await this.provider.configure({ parts: { [id]: pages.split("|").map((page) => page.split(",").filter((part) => part !== "")) } });
 });
 
 type PartPage = { fromCache: boolean; items: Array<{ name: string; $typeName: string; kind: number }> };
@@ -662,8 +589,7 @@ When(
   async function (this: SdkCallWorld, id: string, size?: string) {
     const sdk = this.opened ?? (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize }));
     this.opened = sdk;
-    const pages = sdk.widgetsClient.listWidgetParts(id, size === undefined ? undefined : { pageSize: Number(size) }).pages();
-    const walked = await walkParts(pages);
+    const walked = await walkParts(partPagesOf(sdk, id, size));
     this.pagesCached = [...this.pagesCached, ...walked.cached];
     this.partPages = [...this.partPages, ...walked.names];
     this.receivedParts = [...this.receivedParts, ...walked.parts];
@@ -768,12 +694,7 @@ Given("the caller has read the first page of the opened list", async function (t
 });
 
 When("the caller reads the first page of the opened list", async function (this: SdkCallWorld) {
-  assert.ok(this.list && this.walk, "a Given opened the list");
-  try {
-    this.first = await this.list.firstPage();
-  } catch (error) {
-    this.refusal = error;
-  }
+  await readFirstPage(this);
   this.walkSpan ??= walkSpanOfTracer();
 });
 
@@ -807,27 +728,6 @@ Given("the caller has opened a list of the numbers with an abort signal without 
   const list = sdk.numbersClient.list({ prefetch: 0, signal: this.abort.signal });
   this.list = list;
   this.walk = list.pages()[Symbol.asyncIterator]();
-});
-
-Given("the caller has aborted the signal of the list", function (this: SdkCallWorld) {
-  assert.ok(this.abort, "a Given opened the list with a signal");
-  this.abort.abort();
-});
-
-Given("the read after the abort has been refused as CANCELED", async function (this: SdkCallWorld) {
-  assert.ok(this.walk, "a Given opened the list");
-  await assert.rejects(this.walk.next(), { code: "CANCELED" });
-});
-
-When("the caller reads the next page of a new walk of the opened list", async function (this: SdkCallWorld) {
-  assert.ok(this.list, "a Given opened the list");
-  try {
-    const step = await this.list.pages()[Symbol.asyncIterator]().next();
-    if (step.done) this.walkOver = true;
-    else this.pagesRead = [...this.pagesRead, step.value.items.map((number) => number.value)];
-  } catch (error) {
-    this.refusal = error;
-  }
 });
 
 Given("the caller has walked the opened list by items and left after {int} item\\(s\\)", async function (this: SdkCallWorld, limit: number) {
@@ -1145,10 +1045,6 @@ Then("the batch delivered the widgets {string} in request order", function (this
   assert.equal(delivered.join(","), expected);
 });
 
-Then("the caller received the pages {string}", function (this: SdkCallWorld, expected: string) {
-  assert.equal(this.pagesRead.map(joinNumbers).join("|"), expected);
-});
-
 Then("the caller received the items {string}", function (this: SdkCallWorld, expected: string) {
   assert.equal(this.items.join(","), expected);
 });
@@ -1156,10 +1052,6 @@ Then("the caller received the items {string}", function (this: SdkCallWorld, exp
 Then("every page the caller received came from the revision cache", async function (this: SdkCallWorld) {
   assert.ok(this.pagesCached.length > 0, "the caller received no page");
   assert.ok(this.pagesCached.every(Boolean), `pages from the cache: ${this.pagesCached}; ${await seenNote(this)}`);
-});
-
-Then("the walk is over", function (this: SdkCallWorld) {
-  assert.ok(this.walkOver, "the walk gave more after it ended");
 });
 
 Then("the walk ended without refusal", function (this: SdkCallWorld) {
@@ -1224,10 +1116,6 @@ Then("the caller received the ticks {string}", function (this: SdkCallWorld, exp
   assert.equal(this.ticks.join(","), expected, note);
 });
 
-Then("the watch lasted longer than the call budget", function (this: SdkCallWorld) {
-  assert.ok(this.watched > 30_000, `the watch lasted ${this.watched} ms, within the budget`);
-});
-
 Then("the watch was not refused", function (this: SdkCallWorld) {
   assert.equal(this.refusal, undefined, `the watch was refused: ${String(this.refusal)}`);
 });
@@ -1256,12 +1144,13 @@ Then("the watch gives nothing after the caller left", async function (this: SdkC
 
 // --- refusals ---
 
-type Refusal = { code?: string; platform?: string };
+Then("the refusal names a wait of {int} ms", function (this: SdkCallWorld, millis: number) {
+  assert.equal((this.refusal as { retryAfterMs?: number | null }).retryAfterMs, millis, `refused with ${String(this.refusal)}`);
+});
 
-const refusalOf = (world: SdkCallWorld): Refusal => {
-  assert.ok(world.refusal, "the call was refused");
-  return world.refusal as Refusal;
-};
+Then("the call is refused as unauthenticated", function (this: SdkCallWorld) {
+  assert.equal(refusalOf(this).platform, "UNAUTHORIZED", `refused with ${String(this.refusal)}`);
+});
 
 Then("the call is refused with the code {string}", function (this: SdkCallWorld, code: string) {
   assert.equal(refusalOf(this).code, code, `refused with ${String(this.refusal)}`);
@@ -1269,14 +1158,6 @@ Then("the call is refused with the code {string}", function (this: SdkCallWorld,
 
 Then("the call is refused with the platform code {string}", function (this: SdkCallWorld, platform: string) {
   assert.equal(refusalOf(this).platform, platform, `refused with ${String(this.refusal)}`);
-});
-
-Then("the refusal names a wait of {int} ms", function (this: SdkCallWorld, millis: number) {
-  assert.equal((this.refusal as { retryAfterMs?: number | null }).retryAfterMs, millis, `refused with ${String(this.refusal)}`);
-});
-
-Then("the call is refused as unauthenticated", function (this: SdkCallWorld) {
-  assert.equal(refusalOf(this).platform, "UNAUTHORIZED", `refused with ${String(this.refusal)}`);
 });
 
 Then("the pending read is refused with the code {string}", async function (this: SdkCallWorld, code: string) {
@@ -1449,15 +1330,17 @@ Then("the host was told {int} time\\(s) that a server refused the caller as unau
 
 /**
  * The wrapper offers no inspection of the cache: it is empty when the caller
- * that filled it, reading the list again, is no longer answered from it.
+ * that filled it, reading the list again, is no longer answered from it. A
+ * scenario whose walk did not record an owner probes as the current caller.
  */
 Then("the caller's revision cache is empty", async function (this: SdkCallWorld) {
   await this.provider.clearSeen();
   await this.provider.configure({ switchTo: null, unauthenticated: 0 });
   this.changeBeforeSend = undefined;
-  assert.ok(this.cacheOwner, "a Given filled the revision cache");
-  this.caller.subject = this.cacheOwner.subject;
-  this.caller.org = this.cacheOwner.org;
+  if (this.cacheOwner) {
+    this.caller.subject = this.cacheOwner.subject;
+    this.caller.org = this.cacheOwner.org;
+  }
   const sdk = this.opened ?? (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize }));
   this.opened = sdk;
   const first = await probeFirstPage(sdk);

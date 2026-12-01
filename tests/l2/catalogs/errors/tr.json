@@ -1,0 +1,5 @@
+{
+  "api-bones-test-service.errors.WIDGET_LOCKED.title": "Widget {holder} tarafından kilitlendi",
+  "api-bones-test-service.errors.WIDGET_LOCKED.description": "{holder} kullanıcısından serbest bırakmasını isteyin.",
+  "api-bones-test-service.errors.WIDGET_EMBARGOED.title": "Widget {until, date, medium} tarihine kadar engelli"
+}

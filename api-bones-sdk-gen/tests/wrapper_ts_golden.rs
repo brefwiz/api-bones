@@ -13,7 +13,7 @@ mod common;
 mod generated;
 
 use common::{descriptor, repo};
-use generated::{read, wrapper};
+use generated::{assert_golden, read, wrapper};
 
 /// The digest the generator is told the module has; the golden `init.ts`
 /// states it.
@@ -39,8 +39,23 @@ const PACKAGE: &str = "@brefwiz/api-bones-test-service-sdk";
 /// A git work tree at `out` that tracks a `package.json` named `name`, the way
 /// a repository tracks the manifest of a wrapper.
 fn track_manifest(out: &Path, name: &str) {
+    track_manifest_with(out, name, "");
+}
+
+/// As [`track_manifest`], with `extra` (JSON members, no braces) beside the
+/// name.
+fn track_manifest_with(out: &Path, name: &str, extra: &str) {
     fs::create_dir_all(out).expect("a directory");
-    fs::write(out.join("package.json"), format!("{{\"name\":\"{name}\"}}")).expect("a manifest");
+    let extra = if extra.is_empty() {
+        String::new()
+    } else {
+        format!(",{extra}")
+    };
+    fs::write(
+        out.join("package.json"),
+        format!("{{\"name\":\"{name}\"{extra}}}"),
+    )
+    .expect("a manifest");
     for args in [["init", "-q"], ["add", "package.json"]] {
         let status = Command::new("git")
             .arg("-C")
@@ -83,7 +98,11 @@ fn generate_from(name: &str, spec: &Path) -> PathBuf {
 #[test]
 fn the_client_written_is_the_golden_one() {
     let out = generate("client");
-    assert_eq!(read(&out, "src/generated/client.ts"), GOLDEN_CLIENT);
+    assert_golden(
+        &read(&out, "src/generated/client.ts"),
+        "wrapper-ts/client.ts.golden",
+        GOLDEN_CLIENT,
+    );
     fs::remove_dir_all(&out).expect("cleaned");
 }
 
@@ -122,7 +141,7 @@ fn the_snapshot_and_manifest_written_are_the_tracked_ones() {
     assert_eq!(written, tracked);
     assert_eq!(
         written["peerDependencies"]["@brefwiz/api-bones-sdk-runtime"],
-        ">=0.5.0"
+        ">=0.7.0"
     );
     assert!(written.get("private").is_none());
     let link = tracked_runtime
@@ -189,6 +208,52 @@ fn a_published_wrapper_without_the_runtime_beside_its_spec_is_refused() {
 }
 
 #[test]
+fn a_published_wrapper_without_the_runtime_publishes_to_its_tracked_registry() {
+    let home = std::env::temp_dir().join(format!(
+        "api-bones-sdk-gen-wrapper-{}-lone-spec-tracked-home",
+        std::process::id()
+    ));
+    let out = std::env::temp_dir().join(format!(
+        "api-bones-sdk-gen-wrapper-{}-lone-spec-tracked",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&home);
+    let _ = fs::remove_dir_all(&out);
+    fs::create_dir_all(&home).expect("a directory");
+    fs::copy(repo().join("SPEC.md"), home.join("SPEC.md")).expect("the SPEC");
+    track_manifest_with(
+        &out,
+        PACKAGE,
+        "\"publishConfig\":{\"registry\":\"https://tracked.example.test/npm/\"}",
+    );
+    let output = wrapper_run(&home.join("SPEC.md"), &out);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let manifest: serde_json::Value =
+        serde_json::from_str(&read(&out, "package.json")).expect("a manifest");
+    assert_eq!(
+        manifest["publishConfig"],
+        serde_json::json!({ "registry": "https://tracked.example.test/npm/", "access": "public" })
+    );
+    assert_eq!(
+        manifest["peerDependencies"]["@brefwiz/api-bones-sdk-runtime"],
+        ">=0.7.0"
+    );
+    assert!(
+        manifest["devDependencies"]
+            .get("@brefwiz/api-bones-sdk-runtime")
+            .is_none(),
+        "no in-tree runtime to link: {manifest}"
+    );
+    assert!(!read(&out, "package.json").contains("file:"));
+    fs::remove_dir_all(&out).expect("cleaned");
+    fs::remove_dir_all(&home).expect("cleaned");
+}
+
+#[test]
 fn the_support_files_written_are_the_golden_ones() {
     let out = generate("files");
     for (file, golden) in [
@@ -198,24 +263,44 @@ fn the_support_files_written_are_the_golden_ones() {
         ("init.ts", GOLDEN_INIT),
         ("pages.ts", GOLDEN_PAGES),
     ] {
-        assert_eq!(
-            read(&out, &format!("src/generated/{file}")),
+        assert_golden(
+            &read(&out, &format!("src/generated/{file}")),
+            &format!("wrapper-ts/{file}.golden"),
             golden,
-            "{file}"
         );
     }
     fs::remove_dir_all(&out).expect("cleaned");
 }
 
 #[test]
-fn the_error_catalogs_the_package_registers_are_written() {
+fn the_error_catalogs_are_lazy_chunks_behind_a_loader_table() {
     let out = generate("catalogs");
     let catalogs = read(&out, "src/generated/catalogs.ts");
     assert!(
-        catalogs.contains("registerErrorCatalog(\"bones\", \"en\""),
+        catalogs.contains("export async function loadErrorCatalog(locale: string)"),
         "{catalogs}"
     );
-    assert!(read(&out, "src/generated/init.ts").contains("import \"./catalogs.js\";"));
+    assert!(
+        catalogs.contains("export function formatError(error: BonesError"),
+        "{catalogs}"
+    );
+    assert!(!catalogs.contains("registerErrorCatalog"), "{catalogs}");
+    let loaders = read(&out, "src/generated/error-catalogs/loaders.generated.ts");
+    assert!(
+        loaders.contains("() => import(\"./bones/fr.generated.js\")"),
+        "{loaders}"
+    );
+    assert!(
+        !loaders.contains("\"en\""),
+        "English is never a chunk: {loaders}"
+    );
+    let chunk = read(&out, "src/generated/error-catalogs/bones/fr.generated.ts");
+    assert!(chunk.contains("export default \""), "{chunk}");
+    assert!(!read(&out, "src/generated/init.ts").contains("catalogs"));
+    assert!(
+        !out.join("src/generated/error-catalogs/bones/en.generated.ts")
+            .exists()
+    );
     fs::remove_dir_all(&out).expect("cleaned");
 }
 
@@ -301,7 +386,7 @@ fn link_runtime(home: &Path) {
 }
 
 #[test]
-fn a_package_that_one_exporting_surface_does_not_list_fails_the_command() {
+fn an_export_of_a_surface_the_spec_does_not_list_fails_the_command() {
     let spec = fs::read_to_string(repo().join("SPEC.md")).expect("the SPEC");
     let home = std::env::temp_dir().join(format!(
         "api-bones-sdk-gen-wrapper-{}-one-surface-home",
@@ -309,20 +394,14 @@ fn a_package_that_one_exporting_surface_does_not_list_fails_the_command() {
     ));
     let _ = fs::remove_dir_all(&home);
     fs::create_dir_all(&home).expect("a directory");
-    // The sdk-wasm-load surface lists the package; sdk-call stops listing it.
-    let altered = spec.replacen(
-        "      typescript:\n        delivery: package\n        packages: [\"@brefwiz/api-bones-test-service-sdk\"]\n  # Rust callers use",
-        "      typescript:\n        delivery: package\n        packages: [\"@brefwiz/elsewhere\"]\n  # Rust callers use",
-        1,
-    );
-    assert_ne!(altered, spec, "the sdk-call surface target is rewritten");
+    // The exports of sdk-call name a surface the SPEC no longer declares.
+    let altered = spec.replacen("\n  sdk-call:\n", "\n  other-surface:\n", 1);
+    assert_ne!(altered, spec, "the sdk-call surface is renamed");
     fs::write(home.join("SPEC.md"), altered).expect("the SPEC");
     link_runtime(&home);
     let stderr = refusal("one-surface", &home.join("SPEC.md"), Some(PACKAGE), true);
     assert!(
-        stderr.contains(
-            "package `@brefwiz/api-bones-test-service-sdk` is not a typescript target of surface `sdk-call`, which the exports of `api-bones-test-service-l2` name"
-        ),
+        stderr.contains("names surface `sdk-call`, which `sdk_surfaces` does not list"),
         "{stderr}"
     );
     fs::remove_dir_all(&home).expect("cleaned");

@@ -11,16 +11,19 @@
 //! failing scenario. It carries the license of the lane crate that loads it,
 //! not the license of the wrapper it drives.
 
-use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use anyhow::{Context, anyhow, ensure};
+use anyhow::anyhow;
 use api_bones_sdk_model::{
-    Client, Export, HandleKind, Model, Return, Shape, Wire, Wrapper, export_name, typescript_name,
+    Client, Export, HandleKind, Input, Model, Return, Shape, Wire, Wrapper, export_name,
+    typescript_name,
 };
 
-use api_bones_sdk_gen::wrapper_common::{Contract, crate_license, lower_first, service_pascal};
+use crate::lane_common::{
+    LaneArgs, Methods, ObjectRows, client_arms, gated_arm, header, listed, object_type,
+};
+use api_bones_sdk_gen::wrapper_common::{Contract, lower_first, service_pascal};
 use api_bones_sdk_gen::wrapper_kotlin::{Arg, Conv, arg_of, args_of, item_class, message_class};
 use api_bones_sdk_gen::wrapper_ts::WRAPPER_PLACEHOLDER_VERSION;
 
@@ -28,41 +31,14 @@ use api_bones_sdk_gen::wrapper_ts::WRAPPER_PLACEHOLDER_VERSION;
 /// placeholders.
 const TEMPLATE: &str = include_str!("lane_kotlin.kt.tmpl");
 
-/// The most differing lines `--check` prints.
-const SHOWN_DIFFERENCES: usize = 20;
-
 #[derive(clap::Args)]
 pub(crate) struct LaneKotlinArgs {
-    /// Directory of the Layer 2 crate (holds Cargo.toml and src/)
-    #[arg(long = "crate")]
-    krate: PathBuf,
+    #[command(flatten)]
+    common: LaneArgs,
     /// The file descriptor set that declares every message the exports cross
     /// as; the Java class names of the arguments come from it
     #[arg(long)]
     descriptor: PathBuf,
-    /// The `l2-methods.json` of the Kotlin wrapper: its `package` is the
-    /// wrapper the program drives and its exports are the ones it must call
-    #[arg(long)]
-    methods: PathBuf,
-    /// Directory of the lane crate that loads the program; its Cargo.toml
-    /// `license` is the license the file states
-    #[arg(long)]
-    lane_crate: PathBuf,
-    /// The file to write
-    #[arg(long)]
-    out: PathBuf,
-    /// Write nothing; fail with the differing lines when `--out` is not what
-    /// would be written
-    #[arg(long)]
-    check: bool,
-}
-
-/// What the program needs of the wrapper's `l2-methods.json`.
-struct Methods {
-    service: String,
-    package: String,
-    /// The exports, in the document's order.
-    exports: Vec<String>,
 }
 
 /// Writes, or with `--check` verifies, the dispatch file described by `args`.
@@ -73,54 +49,11 @@ struct Methods {
 /// whose exports differ from the document's, an export the contract cannot
 /// spell, a stale file under `--check`, and an I/O error.
 pub(crate) fn run(args: &LaneKotlinArgs) -> anyhow::Result<()> {
-    let model = api_bones_sdk_gen::features::read_model(&args.krate)?;
+    let (model, methods, license) = args.common.load()?;
     let contract = Contract::read(&args.descriptor)?;
-    let methods = read_methods(&args.methods)?;
-    let license = crate_license(&args.lane_crate)?;
-    let text = render(&model, &contract, &methods, &license)?;
-    if args.check {
-        let found = std::fs::read_to_string(&args.out)
-            .with_context(|| format!("cannot read {}", args.out.display()))?;
-        ensure!(
-            found == text,
-            "{} is out of date; run `api-bones-sdk-call-gen lane kotlin` to rewrite it\n{}",
-            args.out.display(),
-            differences(&found, &text)
-        );
-        return Ok(());
-    }
-    if let Some(parent) = args.out.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("cannot create {}", parent.display()))?;
-    }
-    std::fs::write(&args.out, text).with_context(|| format!("cannot write {}", args.out.display()))
-}
-
-/// The service, Kotlin package and exports of the document at `path`.
-fn read_methods(path: &Path) -> anyhow::Result<Methods> {
-    let text =
-        std::fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
-    let document: serde_json::Value =
-        serde_json::from_str(&text).with_context(|| format!("{} is not JSON", path.display()))?;
-    let field = |value: &serde_json::Value, key: &str| -> anyhow::Result<String> {
-        value
-            .get(key)
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned)
-            .ok_or_else(|| anyhow!("{} has no string `{key}`", path.display()))
-    };
-    let exports = document
-        .get("methods")
-        .and_then(serde_json::Value::as_array)
-        .ok_or_else(|| anyhow!("{} has no `methods` list", path.display()))?
-        .iter()
-        .map(|method| field(method, "export"))
-        .collect::<anyhow::Result<Vec<_>>>()?;
-    Ok(Methods {
-        service: field(&document, "service")?,
-        package: field(&document, "package")?,
-        exports,
-    })
+    let rows = args.common.object_rows(&model, "kotlin")?;
+    let text = render(&model, &contract, &methods, &license, &rows)?;
+    args.common.write("kotlin", &text)
 }
 
 /// The text of `LaneDispatch.kt`.
@@ -134,57 +67,81 @@ fn render(
     contract: &Contract,
     methods: &Methods,
     license: &str,
+    rows: &ObjectRows,
 ) -> anyhow::Result<String> {
-    same_exports(model, methods)?;
     let service = service_pascal(&methods.service);
-    let mut open = String::new();
-    let mut calls = String::new();
-    let mut opened = Vec::new();
-    for client in &model.clients {
-        if !client.module && client.exports.iter().any(|e| e.shape == Shape::Method) {
-            open.push_str(&open_arm(contract, &service, client)?);
-            opened.push(client);
-        }
-        for export in &client.exports {
-            calls.push_str(&call_arm(contract, &methods.service, client, export)?);
-        }
-    }
-    open.push_str(&sdk_arm(&service, &opened));
-    let mut exports = String::new();
-    for export in &methods.exports {
-        let _ = writeln!(exports, "    \"{export}\",");
-    }
-    let header = format!(
-        "// SPDX-License-Identifier: {license}\n// Generated by api-bones-sdk-gen lane kotlin; do not edit.\n"
-    );
+    let (open, calls) = client_arms(
+        model,
+        methods,
+        |client| open_arm(contract, &service, client),
+        |client, export| {
+            gated_arm(
+                contract,
+                &methods.service,
+                rows,
+                client,
+                export,
+                unsupported_arm,
+                call_arm,
+            )
+        },
+        |opened| sdk_arm(&service, opened),
+    )?;
     Ok(TEMPLATE
-        .replace("@HEADER@", &header)
+        .replace("@HEADER@", &header(license, "kotlin"))
         .replace("@LANE_PACKAGE@", &format!("{}.lane", methods.package))
         .replace("@WRAPPER@", &methods.package)
         .replace("@ERROR@", &format!("{service}Error"))
         .replace("@VERSION@", WRAPPER_PLACEHOLDER_VERSION)
-        .replace("@EXPORTS@", &exports)
+        .replace(
+            "@EXPORTS@",
+            &listed(methods, "    ", |export, surface| {
+                format!("\"{export}\" to \"{surface}\"")
+            }),
+        )
         .replace("@OPEN@", &open)
-        .replace("@CALL@", &calls))
+        .replace("@CALL@", &calls)
+        .replace("@RELEASE@", &release_arms(model, rows))
+        .replace("@GC@", &gc_statement(rows)))
 }
 
-/// Refuses a crate whose exports are not the document's: a dispatch built
-/// from either would call an export that is gone or miss one that was added.
-fn same_exports(model: &Model, methods: &Methods) -> anyhow::Result<()> {
-    let mut crate_side = BTreeSet::new();
-    for client in &model.clients {
-        for export in &client.exports {
-            crate_side.insert(export_name(&methods.service, &client.ty, &export.method)?);
-        }
+/// The arm of `call` for an export whose object facet the members file does
+/// not lock: the harness counts the report as red.
+fn unsupported_arm(key: &str, facet: &str) -> String {
+    format!("        \"{key}\" -> unsupported(\"object.{facet}\")\n")
+}
+
+/// The arms of the `when` of `release`: one per object type that calls the
+/// member the `release` row locks. The object stays registered, so a later
+/// call on it reaches the wrapper's own refusal. Without the row, or without
+/// an object type, every release is `unsupported`.
+fn release_arms(model: &Model, rows: &ObjectRows) -> String {
+    let refused = "            else -> unsupported(\"object.release\")\n";
+    let Some(release) = rows.method("release") else {
+        return refused.to_owned();
+    };
+    if model.objects.is_empty() {
+        return refused.to_owned();
     }
-    let listed: BTreeSet<String> = methods.exports.iter().cloned().collect();
-    let only_crate: Vec<_> = crate_side.difference(&listed).collect();
-    let only_listed: Vec<_> = listed.difference(&crate_side).collect();
-    ensure!(
-        only_crate.is_empty() && only_listed.is_empty(),
-        "the crate and l2-methods.json export different methods: only the crate has {only_crate:?}, only l2-methods.json has {only_listed:?}"
-    );
-    Ok(())
+    let mut arms = String::new();
+    for ty in &model.objects {
+        let _ = writeln!(
+            arms,
+            "            is {ty} -> {{ opened.{release}(); unit() }}"
+        );
+    }
+    arms.push_str("            else -> unsupported(\"object $id\")\n");
+    arms
+}
+
+/// The statement of `gc` that reacts to a collection of objects: drop the
+/// objects the lane holds when the `collect` row is locked, refuse otherwise.
+fn gc_statement(rows: &ObjectRows) -> String {
+    if rows.has("collect") {
+        "        if (g.objects) forgetObjects()\n".to_owned()
+    } else {
+        "        if (g.objects) return unsupported(\"object.collect\")\n".to_owned()
+    }
 }
 
 /// The arm of `open` that builds `client`, indented as the template expects.
@@ -276,12 +233,10 @@ fn call_arm(
     let name = typescript_name(&export.method);
     let args = args_of(contract, export)?;
     // The wrapper takes the required parameters first, then the optional ones.
-    let mut params: Vec<String> = args
-        .iter()
-        .filter(|arg| !arg.optional)
-        .chain(args.iter().filter(|arg| arg.optional))
-        .map(read_arg)
-        .collect();
+    // A parameter that crosses as an object is required: it is the next of the
+    // objects the command carries, in declaration order.
+    let (mut params, optional) = ordered_params(export, &args);
+    params.extend(optional);
     let call = if export.shape == Shape::Method {
         // A list takes the pages to read ahead, every asynchronous call the
         // trace it continues; the wrapper has no other per-call context.
@@ -294,7 +249,7 @@ fn call_arm(
         ) {
             params.push("prefetch = prefetch(c.ctx)".to_owned());
         }
-        if !export.sync {
+        if !export.sync && !client.object {
             params.push("trace = trace(c.ctx)".to_owned());
         }
         format!("cl<{}>(c).{name}({})", client.ty, params.join(", "))
@@ -312,6 +267,7 @@ fn call_arm(
             ),
         },
         Return::Unit => (Some(call), "unit()".to_owned()),
+        Return::Object { .. } => (None, format!("obj({call})")),
     };
     let body = match &statement {
         Some(statement) => format!("{statement}; {report}"),
@@ -329,6 +285,42 @@ fn call_arm(
     Ok(format!(
         "        \"{key}\" -> {class}.parseFrom(c.args).let {{ a -> {body} }}\n"
     ))
+}
+
+/// The parameters of `export` as the arms pass them: the required ones
+/// (objects among them, in declaration order), then the optional ones.
+fn ordered_params(export: &Export, args: &[Arg]) -> (Vec<String>, Vec<String>) {
+    let (mut required, mut optional) = (Vec::new(), Vec::new());
+    let mut data = args.iter();
+    let mut taken = 0;
+    match &export.input {
+        Input::Fields(params) => {
+            for param in params {
+                if param.object {
+                    required.push(format!("ob<{}>(c, {taken})", object_type(&param.ty)));
+                    taken += 1;
+                } else if let Some(arg) = data.next() {
+                    let side = if arg.optional {
+                        &mut optional
+                    } else {
+                        &mut required
+                    };
+                    side.push(read_arg(arg));
+                }
+            }
+        }
+        Input::Message(_) => {
+            for arg in data {
+                let side = if arg.optional {
+                    &mut optional
+                } else {
+                    &mut required
+                };
+                side.push(read_arg(arg));
+            }
+        }
+    }
+    (required, optional)
 }
 
 /// The statement that registers the handle `call` returns: a list as the
@@ -377,42 +369,16 @@ fn message_expr(wire: &Wire, value: &str) -> Option<String> {
         _ => format!("{class}.of({value})"),
     })
 }
-
-/// The lines of `found` that differ from `expected`, at most
-/// [`SHOWN_DIFFERENCES`] of them.
-fn differences(found: &str, expected: &str) -> String {
-    let found: Vec<&str> = found.lines().collect();
-    let expected: Vec<&str> = expected.lines().collect();
-    let mut out = String::new();
-    let mut shown = 0;
-    for at in 0..found.len().max(expected.len()) {
-        let (have, want) = (found.get(at), expected.get(at));
-        if have == want {
-            continue;
-        }
-        if shown == SHOWN_DIFFERENCES {
-            out.push_str("...\n");
-            break;
-        }
-        let _ = writeln!(out, "line {}:", at + 1);
-        if let Some(line) = have {
-            let _ = writeln!(out, "- {line}");
-        }
-        if let Some(line) = want {
-            let _ = writeln!(out, "+ {line}");
-        }
-        shown += 1;
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lane_common::lane_testkit::{as_object, object_param, same_widget};
+    use crate::lane_common::{read_methods, same_exports};
     use crate::wrapper_common::testkit::{
-        compile, contract, descriptor_file, export_of, message_wire as message, scratch,
+        compile, contract, descriptor_file, export_of, message_wire as message, param_of, scratch,
     };
     use api_bones_sdk_model::{ErrorRef, ProtoRef};
+    use std::path::Path;
 
     const DEFINITIONS: &str = "message Args { string id = 1; optional uint32 limit = 2; repeated string tags = 3; repeated uint32 sizes = 4; bytes blob = 5; uint64 serial = 6; repeated bytes parts = 7; }\n\
          message Opts { string x = 1; }\n\
@@ -431,6 +397,7 @@ mod tests {
             module,
             surface: "sdk-call".to_owned(),
             proto: None,
+            object: false,
             exports,
             options: None,
         }
@@ -459,6 +426,139 @@ mod tests {
 
     fn sdk_error() -> ErrorRef {
         ErrorRef::Sdk
+    }
+
+    fn object_client(ty: &str) -> Client {
+        as_object(client_of(ty, false, vec![]))
+    }
+
+    fn object_arm(client: &Client, export: &Export) -> String {
+        call_arm(&definitions(), "svc", client, export).expect("an arm")
+    }
+
+    fn widget_view() -> Return {
+        Return::Object {
+            name: "WidgetView".to_owned(),
+            error: Some(sdk_error()),
+        }
+    }
+
+    #[test]
+    fn an_export_that_makes_an_object_keeps_it() {
+        let open = export_of("open_view", &[], Wire::Empty, widget_view());
+        assert_eq!(
+            object_arm(&client_of("Things", false, vec![]), &open),
+            "        \"svc__Things__open_view\" -> obj(cl<Things>(c).openView(trace = trace(c.ctx)))\n"
+        );
+    }
+
+    #[test]
+    fn a_method_of_an_object_runs_on_the_object_the_call_names_without_a_trace() {
+        let reload = export_of("reload", &[], Wire::Empty, widget_view());
+        assert_eq!(
+            object_arm(&object_client("WidgetView"), &reload),
+            "        \"svc__WidgetView__reload\" -> obj(cl<WidgetView>(c).reload())\n"
+        );
+        let name = Export {
+            sync: true,
+            ..export_of(
+                "name",
+                &[],
+                Wire::Empty,
+                Return::Value(Wire::Wrapper(Wrapper::String)),
+            )
+        };
+        assert_eq!(
+            object_arm(&object_client("WidgetView"), &name),
+            "        \"svc__WidgetView__name\" -> ok(com.google.protobuf.StringValue.of(cl<WidgetView>(c).name()))\n"
+        );
+    }
+
+    #[test]
+    fn objects_an_export_takes_are_the_objects_of_the_command_in_declaration_order() {
+        let same = same_widget();
+        assert_eq!(
+            object_arm(&client_of("Things", false, vec![]), &same),
+            "        \"svc__Things__same_widget\" -> ok(com.google.protobuf.BoolValue.of(cl<Things>(c).sameWidget(ob<WidgetView>(c, 0), ob<WidgetView>(c, 1))))\n"
+        );
+        let mut mixed = Export {
+            args: message("One"),
+            ..same
+        };
+        mixed.input = Input::Fields(vec![param_of("id"), object_param("a")]);
+        let text = object_arm(&client_of("Things", false, vec![]), &mixed);
+        assert!(
+            text.contains("t.v1.T.One.parseFrom(c.args).let { a -> ")
+                && text.contains(".sameWidget(a.id, ob<WidgetView>(c, 0))"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn an_object_facet_the_members_file_does_not_lock_renders_unsupported() {
+        let open = export_of("open_view", &[], Wire::Empty, widget_view());
+        let client = client_of("Things", false, vec![]);
+        assert_eq!(
+            gated_arm(
+                &definitions(),
+                "svc",
+                &ObjectRows::default(),
+                &client,
+                &open,
+                unsupported_arm,
+                call_arm
+            )
+            .expect("an arm"),
+            "        \"svc__Things__open_view\" -> unsupported(\"object.open_view\")\n"
+        );
+        // An export with no object in it is never gated.
+        let plain = Export {
+            sync: true,
+            ..export_of("ping", &[], Wire::Empty, Return::Unit)
+        };
+        assert!(
+            gated_arm(
+                &definitions(),
+                "svc",
+                &ObjectRows::default(),
+                &client,
+                &plain,
+                unsupported_arm,
+                call_arm
+            )
+            .expect("an arm")
+            .contains("cl<Things>(c).ping()")
+        );
+    }
+
+    #[test]
+    fn a_release_calls_the_member_the_row_locks_and_without_the_row_is_unsupported() {
+        let model = Model::from_source(
+            "#[client(object)]\npub struct WidgetView;\n#[client(object)]\npub struct Label;",
+        )
+        .expect("a model");
+        let members = crate::native_tests::members::Members::parse(
+            "schema = \"bones.sdk.members.v1\"\nsurface = \"sdk-object\"\ntargets = [\"kotlin\"]\n\
+             [kotlin.\"object.release\"]\nmember = \"close()\"\nsig = \"x\"\nsrc = \"C1\"\n\
+             [kotlin.\"object.collect\"]\nmember = \"Cleaner\"\nsig = \"x\"\nsrc = \"C1\"\n",
+        )
+        .expect("members");
+        let rows = ObjectRows::of(&members, "kotlin");
+        assert_eq!(
+            release_arms(&model, &rows),
+            "            is WidgetView -> { opened.close(); unit() }\n            is Label -> { opened.close(); unit() }\n            else -> unsupported(\"object $id\")\n"
+        );
+        let refused = "            else -> unsupported(\"object.release\")\n";
+        assert_eq!(release_arms(&model, &ObjectRows::default()), refused);
+        assert_eq!(release_arms(&Model::default(), &rows), refused);
+        assert_eq!(
+            gc_statement(&rows),
+            "        if (g.objects) forgetObjects()\n"
+        );
+        assert_eq!(
+            gc_statement(&ObjectRows::default()),
+            "        if (g.objects) return unsupported(\"object.collect\")\n"
+        );
     }
 
     #[test]
@@ -697,7 +797,10 @@ mod tests {
         Methods {
             service: "svc-x".to_owned(),
             package: "p.q".to_owned(),
-            exports: exports.iter().map(|e| (*e).to_owned()).collect(),
+            exports: exports
+                .iter()
+                .map(|e| ((*e).to_owned(), "sdk-call".to_owned()))
+                .collect(),
         }
     }
 
@@ -714,6 +817,7 @@ mod tests {
         };
         Model {
             errors: vec![],
+            objects: vec![],
             clients: vec![
                 client_of(
                     "Things",
@@ -746,6 +850,7 @@ mod tests {
             &definitions(),
             &methods_of(&EXPORTS),
             "LicenseRef-Lane",
+            &ObjectRows::default(),
         )
         .expect("rendered");
         assert!(
@@ -761,8 +866,9 @@ mod tests {
         ));
         assert!(!text.contains("Forward(h.host("));
         assert!(text.contains("?: \"0.0.0\")"));
+        assert!(text.contains(".addAllExports(EXPORTS.map { it.first })"));
         assert!(text.contains(
-            "listOf(\n    \"svc_x__Things__ping\",\n    \"svc_x__Statics__one\",\n    \"svc_x__Module__two\",\n)"
+            "listOf(\n    \"svc_x__Things__ping\" to \"sdk-call\",\n    \"svc_x__Statics__one\" to \"sdk-call\",\n    \"svc_x__Module__two\" to \"sdk-call\",\n)"
         ));
         assert!(text.contains(
             "        \"Things\" -> client(SvcXSdk(o.baseUrl, Forward(host(o))).things)\n        \"SvcXSdk\" -> SvcXSdk(if (o.hasBaseUrl()) o.baseUrl else null, Forward(host(o))).let { s -> sdk(\"Things\" to s.things) }\n        else -> unsupported(\"open ${o.client}\")"
@@ -801,7 +907,8 @@ mod tests {
         ]);
         let refused = format!(
             "{:#}",
-            render(&model, &definitions(), &stale, "L").expect_err("refused")
+            render(&model, &definitions(), &stale, "L", &ObjectRows::default())
+                .expect_err("refused")
         );
         assert!(
             refused.contains("only the crate has [\"svc_x__Module__two\"]"),
@@ -813,6 +920,7 @@ mod tests {
         );
         let unspellable = Model {
             errors: vec![],
+            objects: vec![],
             clients: vec![client_of(
                 "Things",
                 false,
@@ -823,9 +931,26 @@ mod tests {
     }
 
     #[test]
+    fn a_synchronous_method_is_an_export_the_methods_document_lists() {
+        let name = Export {
+            sync: true,
+            ..export_of("name", &[], Wire::Empty, Return::Unit)
+        };
+        let model = Model {
+            errors: vec![],
+            objects: vec![],
+            clients: vec![client_of("Things", false, vec![name])],
+        };
+        same_exports(&model, &methods_of(&["svc_x__Things__name"]))
+            .expect("a sync method is listed");
+        assert!(same_exports(&model, &methods_of(&[])).is_err());
+    }
+
+    #[test]
     fn an_export_the_contract_cannot_call_fails_the_whole_program() {
         let model = Model {
             errors: vec![],
+            objects: vec![],
             clients: vec![client_of(
                 "Things",
                 false,
@@ -842,6 +967,7 @@ mod tests {
             &definitions(),
             &methods_of(&["svc_x__Things__get"]),
             "L",
+            &ObjectRows::default(),
         );
         assert!(refused.is_err());
     }
@@ -859,6 +985,7 @@ mod tests {
         });
         let model = Model {
             errors: vec![],
+            objects: vec![],
             clients: vec![broken],
         };
         assert!(
@@ -866,102 +993,43 @@ mod tests {
                 &model,
                 &definitions(),
                 &methods_of(&["svc_x__Things__ping"]),
-                "L"
+                "L",
+                &ObjectRows::default()
             )
             .is_err()
         );
     }
 
-    fn write(dir: &Path, name: &str, text: &str) -> PathBuf {
-        let path = dir.join(name);
-        std::fs::write(&path, text).expect("a file");
-        path
-    }
-
-    #[test]
-    fn the_methods_document_names_its_service_package_and_exports() {
-        let dir = scratch("methods");
-        let good = write(
-            &dir,
-            "good.json",
-            r#"{"service":"svc","package":"p.q","methods":[{"export":"a"},{"export":"b"}]}"#,
-        );
-        let methods = read_methods(&good).expect("read");
-        assert_eq!(
-            (
-                methods.service.as_str(),
-                methods.package.as_str(),
-                methods.exports
-            ),
-            ("svc", "p.q", vec!["a".to_owned(), "b".to_owned()])
-        );
-        for (name, text, says) in [
-            ("missing.json", None, "cannot read"),
-            ("text.json", Some("not json"), "is not JSON"),
-            (
-                "none.json",
-                Some(r#"{"service":"s","package":"p"}"#),
-                "no `methods` list",
-            ),
-            (
-                "entry.json",
-                Some(r#"{"service":"s","package":"p","methods":[{}]}"#),
-                "no string `export`",
-            ),
-            (
-                "service.json",
-                Some(r#"{"package":"p","methods":[]}"#),
-                "no string `service`",
-            ),
-            (
-                "package.json",
-                Some(r#"{"service":"s","methods":[]}"#),
-                "no string `package`",
-            ),
-        ] {
-            let path = match text {
-                Some(text) => write(&dir, name, text),
-                None => dir.join(name),
-            };
-            let refused = format!("{:#}", read_methods(&path).err().expect("refused"));
-            assert!(refused.contains(says), "{name}: {refused}");
-        }
-    }
-
-    #[test]
-    fn differing_lines_are_listed_and_a_long_list_is_cut() {
-        assert_eq!(differences("a\nb\nc\n", "a\nx\nc\n"), "line 2:\n- b\n+ x\n");
-        assert_eq!(differences("a\n", "a\nb\n"), "line 2:\n+ b\n");
-        assert_eq!(differences("a\nb\n", "a\n"), "line 2:\n- b\n");
-        let long = (0..30)
-            .map(|n| format!("{n}\n"))
-            .collect::<Vec<_>>()
-            .concat();
-        let other = (0..30)
-            .map(|n| format!("x{n}\n"))
-            .collect::<Vec<_>>()
-            .concat();
-        let shown = differences(&long, &other);
-        assert_eq!(shown.matches("line ").count(), SHOWN_DIFFERENCES);
-        assert!(shown.ends_with("...\n"));
+    /// The object facets the object members file locks for Kotlin, as the
+    /// command reads them.
+    fn locked_rows() -> ObjectRows {
+        let members = crate::native_tests::members::Members::load(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/sdkspec-sdk-object.members.toml"),
+        )
+        .expect("the object members");
+        ObjectRows::of(&members, "kotlin")
     }
 
     fn l2_args(name: &str, out: &Path, check: bool) -> LaneKotlinArgs {
         let lane = scratch(&format!("{name}-lane"));
-        write(
-            &lane,
-            "Cargo.toml",
+        std::fs::write(
+            lane.join("Cargo.toml"),
             "[package]\nname = \"lane\"\nlicense = \"LicenseRef-Lane\"\n",
-        );
+        )
+        .expect("a manifest");
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
         LaneKotlinArgs {
-            krate: manifest.join("../tests/l2"),
+            common: LaneArgs {
+                krate: manifest.join("../tests/l2"),
+                methods: manifest.join(
+                    "../api-bones-sdk-gen/tests/fixtures/wrapper-kotlin/l2-methods.golden.json",
+                ),
+                lane_crate: lane,
+                out: out.to_owned(),
+                check,
+                object_members: manifest.join("../docs/sdkspec-sdk-object.members.toml"),
+            },
             descriptor: descriptor_file(name),
-            methods: manifest
-                .join("../api-bones-sdk-gen/tests/fixtures/wrapper-kotlin/l2-methods.golden.json"),
-            lane_crate: lane,
-            out: out.to_owned(),
-            check,
         }
     }
 
@@ -982,16 +1050,10 @@ mod tests {
         assert!(stale.contains("is out of date"), "{stale}");
         assert!(stale.contains("- "), "{stale}");
         assert!(stale.contains("+     \"await\","), "{stale}");
-        let absent = dir.join("absent.kt");
-        let refused = format!(
-            "{:#}",
-            run(&l2_args("run-absent", &absent, true)).expect_err("absent")
-        );
-        assert!(refused.contains("cannot read"), "{refused}");
     }
 
     #[test]
-    fn the_test_service_dispatch_has_an_arm_for_each_of_its_eight_exports() {
+    fn the_test_service_dispatch_has_an_arm_for_each_export_of_the_surfaces_the_wrapper_lists() {
         let model = api_bones_sdk_gen::features::read_model(
             &Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/l2"),
         )
@@ -1001,9 +1063,23 @@ mod tests {
                 .join("../api-bones-sdk-gen/tests/fixtures/wrapper-kotlin/l2-methods.golden.json"),
         )
         .expect("methods");
-        let text = render(&model, &contract(), &methods, "LicenseRef-Lane").expect("rendered");
-        assert_eq!(methods.exports.len(), 8);
-        for export in &methods.exports {
+        let model = methods.scope(&model).expect("a scoped model");
+        let text = render(
+            &model,
+            &contract(),
+            &methods,
+            "LicenseRef-Lane",
+            &locked_rows(),
+        )
+        .expect("rendered");
+        let carried = model
+            .clients
+            .iter()
+            .flat_map(|client| &client.exports)
+            .count();
+        assert!(carried > 0, "the scoped crate has no export");
+        assert_eq!(methods.exports.len(), carried);
+        for (export, _) in &methods.exports {
             assert_eq!(
                 text.matches(&format!("\"{export}\" ->")).count(),
                 1,
@@ -1019,16 +1095,17 @@ mod tests {
             &definitions(),
             &methods_of(&EXPORTS),
             "LicenseRef-Lane",
+            &ObjectRows::default(),
         )
         .expect("rendered");
         for line in [
             "    \"span\",\n",
             "private class Walk<T : MessageLite>(private val call: ListCall<T>) : Entry {",
             "override suspend fun next(): ByteArray? = call.next()?.encode()",
-            "Wire.HandleOp.Kind.SPAN -> if (entry is Walk<*>) span(entry.span()) else unsupported(\"span\")",
-            "Wire.HandleOp.Kind.PREFETCH -> if (entry is Walk<*>) {",
+            "Wire.HandleOp.Kind.KIND_SPAN -> if (entry is Walk<*>) span(entry.span()) else unsupported(\"span\")",
+            "Wire.HandleOp.Kind.KIND_PREFETCH -> if (entry is Walk<*>) {",
             "entry.withPrefetch(o.arg.toUInt())",
-            "Wire.HandleOp.Kind.FIRST_PAGE -> if (entry is Walk<*>) item(entry.firstPage()) else unsupported(\"first page\")",
+            "Wire.HandleOp.Kind.KIND_FIRST_PAGE -> if (entry is Walk<*>) item(entry.firstPage()) else unsupported(\"first page\")",
             "suspend fun firstPage(): ByteArray = call.firstPage().encode()",
             "override suspend fun drop() = call.close()",
             "CallTrace(c.traceparent, c.tracestate.ifEmpty { null })",
@@ -1049,11 +1126,13 @@ mod tests {
                 .join("../api-bones-sdk-gen/tests/fixtures/wrapper-kotlin/l2-methods.golden.json"),
         )
         .expect("methods");
+        let model = methods.scope(&model).expect("a scoped model");
         let text = render(
             &model,
             &contract(),
             &methods,
             "LicenseRef-Brefwiz-Proprietary",
+            &locked_rows(),
         )
         .expect("rendered");
         assert_eq!(
@@ -1066,7 +1145,7 @@ mod tests {
     fn the_lane_crate_must_state_a_license() {
         let dir = scratch("unlicensed");
         let mut args = l2_args("unlicensed", &dir.join("out.kt"), false);
-        args.lane_crate = dir;
+        args.common.lane_crate = dir;
         assert!(run(&args).is_err());
     }
 }

@@ -1,0 +1,5 @@
+{
+  "api-bones-test-service.errors.WIDGET_LOCKED.title": "Widget låst av {holder}",
+  "api-bones-test-service.errors.WIDGET_LOCKED.description": "Be {holder} om å frigi den.",
+  "api-bones-test-service.errors.WIDGET_EMBARGOED.title": "Widget sperret til {until, date, medium}"
+}

@@ -3,11 +3,13 @@
 import { test } from "node:test";
 
 import * as sdk from "@brefwiz/api-bones-test-service-sdk";
+import type * as Package from "@brefwiz/api-bones-test-service-sdk";
 
 import { SdkCallKit } from "./HostKit.ts";
 import { Judge, Outcomes, Projector, taken } from "./Projector.ts";
 
 // The scenarios of the feature `f`: one flat test each, run by the host kit.
+// A scenario of the error catalogs opens its own module instance of the package (`SdkCallKit.freshSdk`).
 // The suite runs as one process (`node --test --test-isolation=none`).
 SdkCallKit.pin("e2139be0c5140601ee0b5fb2f87acc88f8863f0d212c4787d1ae99018573dbf6", "829910c32e0036188441424c51857715e5f3dc7aa62386567ca1f321d6460151");
 
@@ -19,14 +21,14 @@ test("The value of a response can be refuted", async () => {
     let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
-      out.record("o1", Projector.unit("opened"), "{\"kind\":\"unit\"}");
+      out.record("o1", Projector.unit("unit"), "{\"kind\":\"unit\"}");
       return handle;
     });
     const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o2", Projector.of(t, (v) => Projector.unit("unit")), "{\"kind\":\"unit\"}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.unit("unit"), []), "{\"kind\":\"unit\"}");
       return t;
     });
     await sc.op({ step: 3, stepText: "the response is the widget \"w1\" named \"Anvil\"", index: 4, op: "expect.value", kind: "expect" }, () => Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}"));
@@ -41,14 +43,14 @@ test("The value of a response is read", async () => {
     let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
-      out.record("o1", Projector.unit("opened"), "{\"kind\":\"unit\"}");
+      out.record("o1", Projector.unit("unit"), "{\"kind\":\"unit\"}");
       return handle;
     });
     const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o2", Projector.of(t, (v) => Projector.unit("unit")), "{\"kind\":\"unit\"}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.unit("unit"), []), "{\"kind\":\"unit\"}");
       return t;
     });
     await sc.op({ step: 3, stepText: "the response is the widget \"w1\" named \"Anvil\"", index: 4, op: "expect.value", kind: "expect" }, () => Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}"));

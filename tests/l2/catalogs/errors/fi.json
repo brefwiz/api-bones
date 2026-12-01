@@ -1,0 +1,5 @@
+{
+  "api-bones-test-service.errors.WIDGET_LOCKED.title": "Widget on {holder}n lukitsema",
+  "api-bones-test-service.errors.WIDGET_LOCKED.description": "Pyydä {holder}a vapauttamaan se.",
+  "api-bones-test-service.errors.WIDGET_EMBARGOED.title": "Widget on embargossa {until, date, medium} asti"
+}

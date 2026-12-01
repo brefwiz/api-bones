@@ -15,3 +15,5 @@ impl C {
 fn main() {
     let _ = C;
 }
+
+api_bones_sdk_macros::l2! { error_catalogs = &[] }

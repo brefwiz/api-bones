@@ -180,3 +180,16 @@ message FormatResult {
     string refused_rule = 2;
   }
 }
+
+// What one SDK instance broadcasts to the other instances of its service
+// origin, on the channel `brefwiz.api-bones/v1/<service origin>`.
+message HostSignal {
+  message SessionEnded {
+    // The origin's end-of-session counter. An instance applies an epoch only
+    // when it is greater than the last one it applied.
+    uint64 epoch = 1;
+  }
+  oneof signal {
+    SessionEnded session_ended = 1;
+  }
+}

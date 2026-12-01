@@ -1,0 +1,122 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "3a981ed004fb4ff41a10e9ad093c00c78cb0165e265b1555cf8f8a5c6ee7a9e8",
+  "fixture_sha256": "36f6541dcc39991917f242c8b77bdd91d1a1e07a8fd8d5d5e20f54bd8b663c33",
+  "feature": "sdk_error_catalogs",
+  "line": 44,
+  "title": "Every platform locale renders the service's own text [fr]",
+  "steps": [
+    {
+      "text": "the caller is anonymous",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.anonymous"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "code": "WIDGET_LOCKED",
+            "holder": "ada",
+            "id": "w1",
+            "op": "refuse_widget"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller gets the widget \"w1\" through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "call",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "widgets",
+          "method": "get_widget",
+          "args": {
+            "id": "w1"
+          }
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "refused",
+          "refusal": {
+            "class": "call",
+            "code": "WIDGET_LOCKED",
+            "connect": "aborted",
+            "emitter": "api-bones-test-service",
+            "formatted": {
+              "en": {
+                "hint": "Ask ada to release it.",
+                "text": "Widget locked by ada"
+              },
+              "fr": {
+                "hint": "Demandez à ada de le libérer.",
+                "text": "Widget verrouillé par ada"
+              }
+            },
+            "message": "the widget is refused",
+            "platform": "CONFLICT",
+            "retryable": false
+          }
+        }
+      }
+    },
+    {
+      "text": "the refusal renders in \"fr\" as the catalog title of \"WIDGET_LOCKED\" with the holder \"ada\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "catalog.render",
+          "id": "o3",
+          "of": "o2",
+          "locale": "fr"
+        },
+        {
+          "op": "expect.value",
+          "of": "o3",
+          "fields": {
+            "text": {
+              "$catalog_title": {
+                "args": {
+                  "holder": "ada"
+                },
+                "code": "WIDGET_LOCKED",
+                "locale": "fr"
+              }
+            }
+          }
+        }
+      ],
+      "outcome": {
+        "o3": {
+          "fields": {
+            "hint": "Demandez à ada de le libérer.",
+            "text": "Widget verrouillé par ada"
+          },
+          "kind": "value",
+          "message": "bones.sdk.v1.FormattedError"
+        }
+      }
+    }
+  ]
+}

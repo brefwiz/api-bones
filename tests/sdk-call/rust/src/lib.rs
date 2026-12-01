@@ -16,6 +16,8 @@ mod corpus;
 mod evidence;
 mod lane;
 mod suite;
+#[cfg(unix)]
+mod typescript;
 
 /// An empty directory of this test process, named `name`.
 #[cfg(test)]
@@ -26,7 +28,7 @@ fn scratch(name: &str) -> std::path::PathBuf {
     directory
 }
 
-pub use corpus::Corpus;
+pub use corpus::{Corpus, LITERAL_STEP_FEATURES, features_in_scope, surfaces_in_scope};
 pub use evidence::manifest;
 pub use lane::{Kind, Verdict};
 pub use suite::{
@@ -35,7 +37,15 @@ pub use suite::{
 
 /// Runs the contract through the direct lane and exits the process with the
 /// verdict.
+///
+/// With `SDK_LANE=typescript` the same scenarios run through the TypeScript
+/// lane: a Node child of this process runs the generated dispatch and the exit
+/// code is the one the run ends with.
 pub async fn run_direct() {
+    #[cfg(unix)]
+    if typescript::selected(std::env::var("SDK_LANE").ok().as_deref()) {
+        std::process::exit(typescript::run().await);
+    }
     suite::exit_with(Kind::Direct)
 }
 

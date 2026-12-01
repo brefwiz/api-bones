@@ -48,6 +48,7 @@ fn spec() -> SpecL2Methods {
             .map(str::to_owned)
             .collect(),
         endpoints: BTreeMap::new(),
+        ..SpecL2Methods::default()
     };
     for (surface, endpoint, rust) in endpoints {
         spec.endpoints

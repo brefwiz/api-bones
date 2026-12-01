@@ -21,9 +21,11 @@ pub fn api_bones_sdk_build_info() -> Vec<u8> {
 /// instants the message names (UTC when absent). The text comes from the
 /// error's catalog entry, never from its diagnostic message. A zone or error
 /// that cannot be read is answered as a refused rule.
-#[uniffi::export]
+///
+/// Not a `UniFFI` export: each Layer 2 crate's `l2!` exports `format_error` in its
+/// own namespace, registers its catalogs first and then calls this.
 #[must_use]
-pub fn format_error(error: Vec<u8>, locale: &str, time_zone: Option<String>) -> Vec<u8> {
+pub fn format_error_bytes(error: Vec<u8>, locale: &str, time_zone: Option<String>) -> Vec<u8> {
     let decoded = decode_call_error(&error);
     // The exported signature owns the bytes the host handed over.
     drop(error);
@@ -124,7 +126,7 @@ mod tests {
     fn an_error_renders_its_catalog_text_never_its_diagnostic_message() {
         let mut error = Error::canceled();
         error.message = "sentinel-diagnostic".to_owned();
-        let result = format_error(encode_call_error(&error), "en", None);
+        let result = format_error_bytes(encode_call_error(&error), "en", None);
         assert_eq!(result, rendered(&error, "en"));
         assert!(!String::from_utf8_lossy(&result).contains("sentinel-diagnostic"));
     }
@@ -134,8 +136,8 @@ mod tests {
         let error = Error::canceled();
         let bytes = encode_call_error(&error);
         assert_eq!(
-            format_error(bytes, "xx-YY", None),
-            format_error(encode_call_error(&error), "en", None)
+            format_error_bytes(bytes, "xx-YY", None),
+            format_error_bytes(encode_call_error(&error), "en", None)
         );
     }
 
@@ -143,11 +145,11 @@ mod tests {
     fn a_time_zone_is_checked_and_an_unknown_one_is_a_refused_rule() {
         let bytes = encode_call_error(&Error::canceled());
         assert_eq!(
-            format_error(bytes.clone(), "en", Some("Mars/Base".to_owned())),
+            format_error_bytes(bytes.clone(), "en", Some("Mars/Base".to_owned())),
             encode_format_refused("unknown_time_zone")
         );
         assert_eq!(
-            format_error(bytes, "en", Some("Europe/Paris".to_owned())),
+            format_error_bytes(bytes, "en", Some("Europe/Paris".to_owned())),
             rendered(&Error::canceled(), "en")
         );
     }
@@ -165,7 +167,11 @@ mod tests {
             for error in &errors {
                 for zone in [None, Some("Asia/Tokyo"), Some("America/New_York")] {
                     assert_eq!(
-                        format_error(encode_call_error(error), locale, zone.map(str::to_owned)),
+                        format_error_bytes(
+                            encode_call_error(error),
+                            locale,
+                            zone.map(str::to_owned)
+                        ),
                         rendered_in(error, locale, zone),
                         "{locale} {} {zone:?}",
                         error.code
@@ -178,8 +184,8 @@ mod tests {
     #[test]
     fn a_zone_that_is_ignored_would_render_another_instant() {
         let error = naming_an_instant("ffi-zone", 0);
-        let utc = format_error(encode_call_error(&error), "en", None);
-        let tokyo = format_error(
+        let utc = format_error_bytes(encode_call_error(&error), "en", None);
+        let tokyo = format_error_bytes(
             encode_call_error(&error),
             "en",
             Some("Asia/Tokyo".to_owned()),
@@ -192,7 +198,7 @@ mod tests {
     #[test]
     fn bytes_that_are_no_call_error_are_a_refused_rule() {
         assert_eq!(
-            format_error(vec![0x0a], "en", None),
+            format_error_bytes(vec![0x0a], "en", None),
             encode_format_refused("malformed_error")
         );
     }
@@ -215,7 +221,7 @@ mod tests {
         error
             .args
             .extend(args.into_iter().map(|(name, arg)| (name.to_owned(), arg)));
-        let result = format_error(encode_call_error(&error), "fr", None);
+        let result = format_error_bytes(encode_call_error(&error), "fr", None);
         assert_eq!(result, rendered(&error, "fr"));
     }
 }

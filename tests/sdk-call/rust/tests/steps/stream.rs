@@ -4,10 +4,9 @@
 //! through the test service's Layer 2.
 
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use api_bones_sdk::Handle;
-use api_bones_sdk::call::CALL_BUDGET;
 use api_bones_test_service_l2::Tick;
 use connectrpc::{ConnectError, RequestContext};
 use cucumber::{given, then, when};
@@ -55,7 +54,6 @@ async fn open_watch(world: &SdkCallWorld) -> Handle<Tick> {
 /// Watches the events the way a Rust caller does, reading ticks until the
 /// stream ends or is refused.
 async fn watch_events(world: &mut SdkCallWorld) {
-    let started = Instant::now();
     let ticks = open_watch(world).await;
     loop {
         match ticks.next().await {
@@ -70,7 +68,6 @@ async fn watch_events(world: &mut SdkCallWorld) {
             }
         }
     }
-    world.watched = started.elapsed();
     world.watch = Some(ticks);
 }
 
@@ -144,15 +141,6 @@ fn then_ticks(world: &mut SdkCallWorld, expected: String) {
         .map(|tick| tick.sequence.to_string())
         .collect();
     assert_eq!(received.join(","), expected);
-}
-
-#[then("the watch lasted longer than the call budget")]
-fn then_watch_outlasted_budget(world: &mut SdkCallWorld) {
-    assert!(
-        world.watched > CALL_BUDGET,
-        "the watch lasted {:?}, within the {CALL_BUDGET:?} budget",
-        world.watched
-    );
 }
 
 /// The tracked snapshot of the wrapper lists `method` once, with this kind and

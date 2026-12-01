@@ -11,7 +11,9 @@ use api_bones_contract_rust::{
     BatchGetWidgetsRequest, BatchGetWidgetsResponse, EventsService, GetWidgetRequest,
     GetWidgetResponse, ListIdempotentRequest, ListIdempotentResponse, ListNoSideEffectsRequest,
     ListNoSideEffectsResponse, ListRequest, ListResponse, ListWidgetPartsRequest,
-    ListWidgetPartsResponse, NumbersService, Tick, WatchRequest, WatchResponse, WidgetsService,
+    ListWidgetPartsResponse, NumbersService, OpenSessionRequest, OpenSessionResponse,
+    SessionService, Tick, WatchRequest, WatchResponse, WhoAmIRequest, WhoAmIResponse,
+    WidgetsService,
 };
 use connectrpc::{
     ConnectError, Encodable, ErrorCode, RequestContext, Response, ServiceRequest, ServiceResult,
@@ -22,9 +24,12 @@ use http::{HeaderMap, HeaderValue};
 
 use crate::paging::{
     Numbered, NumbersBody, header, numbered, numbers_body, paged_index, parts_response, unchanged,
-    widget, widget_response,
+    widget_of_kind, widget_response_of_kind,
 };
-use crate::scenario::{Arrival, InFlight, Refusal, Registry, SCENARIO_HEADER, Scenario, Service};
+use crate::scenario::{
+    Arrival, CSRF_HEADER, InFlight, RELAYED_HEADER, Refusal, Registry, SCENARIO_HEADER,
+    SESSION_COOKIE, Scenario, Service, cookie_of,
+};
 use crate::support::{batch_response, unserved_widget_methods};
 
 /// What a request that was let in carries on: its scenario and the count that
@@ -67,6 +72,9 @@ async fn enter(
         first_page: request.cursor.is_some_and(str::is_empty),
         revision_carried: header(ctx, "bones-list-cache") == "1"
             && !header(ctx, "if-none-match").is_empty(),
+        cookie: header(ctx, "cookie"),
+        csrf: header(ctx, CSRF_HEADER),
+        relayed: header(ctx, RELAYED_HEADER),
     });
     if let Some(gate) = &admitted.hold {
         scenario.park(gate, request.cursor).await;
@@ -135,11 +143,31 @@ impl WidgetsService for Widgets {
             },
         )
         .await?;
-        let name = entered
+        let delay = entered.scenario.with(|s| s.widget_delay_ms);
+        if delay > 0 {
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+        }
+        if let Some(refusal) = entered
             .scenario
-            .with(|s| s.widgets.get(&asked.id).cloned())
+            .with(|s| s.refused_widgets.get(&asked.id).cloned())
+        {
+            return Err(with_error_info(
+                ConnectError::new(refusal.connect, "the widget is refused"),
+                &refusal.info,
+            ));
+        }
+        let (name, kind) = entered
+            .scenario
+            .with(|s| {
+                s.widgets.get(&asked.id).map(|n| {
+                    (
+                        n.clone(),
+                        s.kinds.get(&asked.id).cloned().unwrap_or_default(),
+                    )
+                })
+            })
             .ok_or_else(|| ConnectError::not_found("no such widget"))?;
-        Response::ok(widget_response(&asked.id, &name))
+        Response::ok(widget_response_of_kind(&asked.id, &name, &kind))
     }
 
     async fn batch_get_widgets<'a>(
@@ -161,7 +189,9 @@ impl WidgetsService for Widgets {
         .await?;
         let response = entered.scenario.with(|s| {
             batch_response(&asked.ids, |id| {
-                s.widgets.get(id).map(|name| widget(id, name))
+                s.widgets.get(id).map(|name| {
+                    widget_of_kind(id, name, s.kinds.get(id).map_or("", String::as_str))
+                })
             })
         });
         Response::ok(response)
@@ -396,4 +426,104 @@ fn ticks(
             Some((tick, (next + 1, guard)))
         },
     ))
+}
+
+/// The `SessionService` of the fixture: the cookie session of a backend for a
+/// frontend. `OpenSession` sets the session cookie and hands out the CSRF
+/// header of the session; `WhoAmI` reads the cookie back.
+#[derive(Clone)]
+pub struct Session(pub Arc<Registry>);
+
+/// The session a `Cookie` header names; empty when it names none.
+fn session_of(cookies: &str) -> String {
+    cookie_of(cookies, SESSION_COOKIE)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// The CSRF header value the server hands out for `session`.
+fn csrf_of(session: &str) -> String {
+    format!("csrf-{session}")
+}
+
+impl SessionService for Session {
+    async fn open_session<'a>(
+        &'a self,
+        ctx: RequestContext,
+        _request: ServiceRequest<'_, OpenSessionRequest>,
+    ) -> ServiceResult<impl Encodable<OpenSessionResponse> + Send + use<'a>> {
+        let entered = enter(
+            &self.0,
+            &ctx,
+            Request {
+                service: Service::Session,
+                method: "SessionService/OpenSession",
+                page_size: 0,
+                cursor: None,
+            },
+        )
+        .await?;
+        let session = entered.scenario.open_session();
+        Ok(Response::new(OpenSessionResponse {
+            session: session.clone(),
+            ..Default::default()
+        })
+        .with_header(
+            http::header::SET_COOKIE,
+            format!("{SESSION_COOKIE}={session}; HttpOnly; SameSite=Lax; Path=/"),
+        )
+        .with_header(CSRF_HEADER, csrf_of(&session)))
+    }
+
+    async fn who_am_i<'a>(
+        &'a self,
+        ctx: RequestContext,
+        _request: ServiceRequest<'_, WhoAmIRequest>,
+    ) -> ServiceResult<impl Encodable<WhoAmIResponse> + Send + use<'a>> {
+        let entered = enter(
+            &self.0,
+            &ctx,
+            Request {
+                service: Service::Session,
+                method: "SessionService/WhoAmI",
+                page_size: 0,
+                cursor: None,
+            },
+        )
+        .await?;
+        let session = session_of(&header(&ctx, "cookie"));
+        if entered.scenario.session_revoked(&session) {
+            return Err(ConnectError::unauthenticated("the session was revoked"));
+        }
+        let mut response = Response::new(WhoAmIResponse {
+            session: session.clone(),
+            ..Default::default()
+        });
+        if !session.is_empty() {
+            response = response.with_header(CSRF_HEADER, csrf_of(&session));
+        }
+        Ok(response)
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+
+    #[test]
+    fn session_of_reads_the_session_cookie() {
+        assert_eq!(session_of("x=1; bw_session=s3"), "s3");
+    }
+
+    #[test]
+    fn session_of_is_empty_without_the_cookie() {
+        assert_eq!(session_of(""), "");
+        assert_eq!(session_of("x=1"), "");
+    }
+
+    #[test]
+    fn csrf_of_derives_from_the_session() {
+        assert_eq!(csrf_of("s3"), "csrf-s3");
+        assert_eq!(csrf_of(""), "csrf-");
+    }
 }

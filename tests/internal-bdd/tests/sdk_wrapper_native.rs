@@ -204,13 +204,12 @@ fn given_no_target(world: &mut NativeWorld, _key: String) {
     world.spec = world
         .spec
         .replace(
+            &format!("    targets:\n{target}"),
+            "    targets:\n      typescript:\n        delivery: package\n        packages: [\"@brefwiz/x\"]\n",
+        )
+        .replace(
             "---\nFixture",
             &format!("  other:\n    targets:\n{target}---\nFixture"),
-        )
-        .replacen(
-            &format!("    targets:\n{target}  other:"),
-            "    targets:\n      typescript:\n        delivery: package\n        packages: [\"@brefwiz/x\"]\n  other:",
-            1,
         );
 }
 

@@ -1,0 +1,5 @@
+{
+  "api-bones-test-service.errors.WIDGET_LOCKED.title": "Logrīku bloķēja {holder}",
+  "api-bones-test-service.errors.WIDGET_LOCKED.description": "Lūdziet {holder} to atbrīvot.",
+  "api-bones-test-service.errors.WIDGET_EMBARGOED.title": "Logrīks ir bloķēts līdz {until, date, medium}"
+}

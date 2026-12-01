@@ -7,6 +7,8 @@
 //! resolve "the list", "the watch", "the pending read" and "the opened SDK".
 
 pub mod fixture;
+mod fleet;
+mod host;
 mod rows;
 
 use std::fmt;

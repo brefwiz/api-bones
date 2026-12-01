@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT
+//
+// The cookie session of a browser-facing service, shaped as a backend for a
+// frontend serves it: the server sets the session cookie, and the browser
+// sends it back on every later call to the same origin. The browser host lane
+// serves it over the wire and reads it through the test service's Layer 2.
+
+syntax = "proto3";
+
+package contract.v1;
+
+message OpenSessionRequest {}
+
+// The session the server opened for the caller.
+message OpenSessionResponse {
+  string session = 1;
+}
+
+message WhoAmIRequest {}
+
+// The session the request carried; empty when it carried none.
+message WhoAmIResponse {
+  string session = 1;
+}
+
+service SessionService {
+  // Opens a session and answers it with a `bw_session` cookie.
+  rpc OpenSession(OpenSessionRequest) returns (OpenSessionResponse);
+
+  // Reads back the session of the request's `bw_session` cookie.
+  rpc WhoAmI(WhoAmIRequest) returns (WhoAmIResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}

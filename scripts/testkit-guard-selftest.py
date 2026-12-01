@@ -10,6 +10,7 @@ import json
 import os
 import pathlib
 import re
+import sys
 import unittest
 from contextlib import redirect_stderr
 from unittest import mock
@@ -42,7 +43,7 @@ def dependency(name: str, kind: str | None = None, features: Sequence[str] = ())
 
 class MetadataTest(unittest.TestCase):
     def test_a_clean_workspace_is_green(self) -> None:
-        harness = package("api-bones-sdk-testkit", publish=[], license=guard.PROPRIETARY)
+        harness = package("api-bones-sdk-testkit", publish=["brefwiz"], license=guard.PROPRIETARY)
         sdk = package(
             "api-bones-sdk",
             features={"default": [], "testkit": []},
@@ -50,13 +51,22 @@ class MetadataTest(unittest.TestCase):
         )
         self.assertEqual(guard.metadata_failures([harness, sdk]), [])
 
-    def test_a_published_harness_crate_is_refused(self) -> None:
-        failures = guard.metadata_failures([package("api-bones-sdk-lane", license=guard.PROPRIETARY)])
-        self.assertEqual(len(failures), 1)
-        self.assertIn("publishes", failures[0])
+    def test_an_unpublished_harness_crate_that_publishes_is_refused(self) -> None:
+        for name in ("api-bones-sdk-lane", "api-bones-sdk-interp"):
+            failures = guard.metadata_failures([package(name, license=guard.PROPRIETARY)])
+            self.assertEqual(len(failures), 1)
+            self.assertIn("publish = false", failures[0])
+
+    def test_a_publishable_harness_crate_publishes_only_to_the_private_registry(self) -> None:
+        for name in ("api-bones-sdk-testkit", "api-bones-sdk-call-gen"):
+            self.assertEqual(guard.metadata_failures([package(name, publish=["brefwiz"], license=guard.PROPRIETARY)]), [])
+            for publish in (None, [], ["crates-io"], ["brefwiz", "crates-io"]):
+                failures = guard.metadata_failures([package(name, publish=publish, license=guard.PROPRIETARY)])
+                self.assertEqual(len(failures), 1, (name, publish))
+                self.assertIn("may only publish", failures[0])
 
     def test_a_harness_crate_with_another_license_is_refused(self) -> None:
-        failures = guard.metadata_failures([package("api-bones-sdk-testkit", publish=[])])
+        failures = guard.metadata_failures([package("api-bones-sdk-testkit", publish=["brefwiz"])])
         self.assertEqual(len(failures), 1)
         self.assertIn("licensed MIT", failures[0])
 
@@ -82,6 +92,10 @@ class MetadataTest(unittest.TestCase):
         self.assertEqual(len(failures), 1)
         self.assertIn("enables `testkit` of", failures[0])
 
+    def test_a_published_harness_crate_may_depend_on_another(self) -> None:
+        kit = package("api-bones-sdk-call-gen", publish=["brefwiz"], license=guard.PROPRIETARY, dependencies=[dependency("api-bones-sdk-testkit")])
+        self.assertEqual(guard.metadata_failures([kit]), [])
+
     def test_an_unpublished_crate_may_use_the_harness(self) -> None:
         tool = package("api-bones-tool", publish=[], dependencies=[dependency("api-bones-sdk-testkit")])
         self.assertEqual(guard.metadata_failures([tool]), [])
@@ -102,6 +116,46 @@ class TextTest(unittest.TestCase):
         failures = guard.text_failures({}, makefile)
         self.assertEqual(len(failures), 1)
         self.assertIn("Makefile target ci-release-readiness", failures[0])
+
+
+class PackageEntryTest(unittest.TestCase):
+    PLZ = "release-plz.toml"
+
+    def test_a_package_entry_may_name_the_publishable_harness_crates(self) -> None:
+        text = '[[package]]\nname = "api-bones-sdk-testkit"\n\n[[package]]\nname = "api-bones-sdk-call-gen"\n'
+        self.assertEqual(guard.text_failures({self.PLZ: text}, ""), [])
+
+    def test_a_package_entry_may_not_name_an_unpublished_harness_crate(self) -> None:
+        failures = guard.text_failures({self.PLZ: '[[package]]\nname = "api-bones-sdk-lane"\n'}, "")
+        self.assertEqual(len(failures), 1)
+
+    def test_any_other_mention_in_release_text_is_refused(self) -> None:
+        for path, text in [
+            (self.PLZ, "# api-bones-sdk-testkit ships\n"),
+            (self.PLZ, 'name = "api-bones-sdk-testkit"\n'),
+            (".cds/workflows/release.yml", "run: cargo publish -p api-bones-sdk-call-gen\n"),
+        ]:
+            self.assertEqual(len(guard.text_failures({path: text}, "")), 1, text)
+
+    def test_a_longer_crate_name_is_not_a_mention(self) -> None:
+        self.assertEqual(guard.text_failures({".cds/workflows/release.yml": "api-bones-sdk-testkit-extra\n"}, ""), [])
+
+
+class ArtifactTest(unittest.TestCase):
+    CLEAN = {"api-bones-sdk-runtime-ts/dist/index.js": b"export {}", "p/dist/a.wasm": b"\x00clear\x00", "p/dist/a.d.ts": b"export {}"}
+
+    def test_a_published_artifact_with_a_lane_symbol_is_refused(self) -> None:
+        for leak in [b"__testkit_clear_revisions", b"BREFWIZ_LANE_SOCKET", b"LaneDispatch", b"bones.sdk.testkit.v1"]:
+            failures = guard.artifact_failures(self.CLEAN | {"api-bones-sdk-runtime-ts/dist/lane.js": leak})
+            self.assertEqual(len(failures), 1, leak)
+
+    def test_a_clean_scan_is_green(self) -> None:
+        self.assertEqual(guard.artifact_failures(self.CLEAN), [])
+
+    def test_a_scan_that_finds_nothing_or_misses_a_kind_is_refused(self) -> None:
+        self.assertEqual(len(guard.artifact_failures({})), 3)
+        for missing in self.CLEAN:
+            self.assertEqual(len(guard.artifact_failures({k: v for k, v in self.CLEAN.items() if k != missing})), 1, missing)
 
 
 class BuildTest(unittest.TestCase):
@@ -140,6 +194,17 @@ class VerdictTest(unittest.TestCase):
         ):
             guard.main()
         return exit.exception.code, err.getvalue()
+
+    def test_the_artifact_mode_exits_one_on_an_empty_scan_and_zero_on_a_clean_one(self) -> None:
+        for files, code in [({}, 1), (ArtifactTest.CLEAN, 0)]:
+            with (
+                mock.patch.object(guard, "published_artifacts", return_value=files),
+                mock.patch.object(sys, "argv", ["testkit-guard.py", "--artifacts"]),
+                redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit) as exit,
+            ):
+                guard.main()
+            self.assertEqual(exit.exception.code, code)
 
     def test_a_clean_run_exits_zero(self) -> None:
         self.assertEqual(self.run_main([package("api-bones-sdk")]), (0, ""))

@@ -57,6 +57,30 @@ fn arg(arg: &Arg) -> bones::ErrorArg {
     }
 }
 
+/// The bytes of the `bones.sdk.v1.HostSignal` that tells the other instances
+/// of the origin the session ended at `epoch`.
+#[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+pub(crate) fn session_ended_bytes(epoch: u64) -> Vec<u8> {
+    let ended = pb::host_signal::SessionEnded {
+        epoch,
+        ..pb::host_signal::SessionEnded::default()
+    };
+    pb::HostSignal {
+        signal: Some(pb::host_signal::Signal::from(ended)),
+        ..pb::HostSignal::default()
+    }
+    .encode_to_vec()
+}
+
+/// The epoch of the end `bytes` signals; `None` when they are not a
+/// `bones.sdk.v1.HostSignal` naming one.
+#[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+pub(crate) fn session_ended_read(bytes: &[u8]) -> Option<u64> {
+    let signal = pb::HostSignal::decode_from_slice(bytes).ok()?.signal?;
+    let pb::host_signal::Signal::SessionEnded(ended) = signal;
+    Some(ended.epoch)
+}
+
 fn page_kind(kind: PageKind) -> pb::page_failure::Kind {
     use pb::page_failure::Kind;
     match kind {

@@ -4,7 +4,7 @@
 use api_bones_sdk_model::{Client, Model, Return, Shape};
 use proc_macro2::{TokenStream, TokenTree};
 use quote::{ToTokens, quote};
-use syn::{ImplItem, Item, parse_quote};
+use syn::{ImplItem, Item, ItemStruct, parse_quote};
 
 use crate::common::{finish, head, without};
 use crate::proxy;
@@ -37,6 +37,7 @@ pub(crate) fn expand_for(
             for member in &mut item.items {
                 match member {
                     ImplItem::Fn(function) => {
+                        register_first(&function.attrs, &mut function.block);
                         function.attrs = without(&function.attrs, "export");
                     }
                     ImplItem::Const(constant) => {
@@ -49,23 +50,82 @@ pub(crate) fn expand_for(
         Item::Mod(item) => {
             for member in item.content.iter_mut().flat_map(|(_, items)| items) {
                 match member {
-                    Item::Fn(function) => function.attrs = without(&function.attrs, "export"),
+                    Item::Fn(function) => {
+                        register_first(&function.attrs, &mut function.block);
+                        function.attrs = without(&function.attrs, "export");
+                    }
                     Item::Const(constant) => constant.attrs = without(&constant.attrs, "export"),
                     _ => {}
                 }
             }
         }
+        Item::Struct(_) => {}
         _ => return not_a_client(&parsed),
     }
     finish(&quote!(#parsed), generated)
 }
 
+/// Makes the first statement of an `#[export]` function the crate's one-time
+/// catalog registration, so it has run before any refusal renders. A crate
+/// without `l2!` fails to compile on the path this names.
+fn register_first(attrs: &[syn::Attribute], block: &mut syn::Block) {
+    if api_bones_sdk_model::attrs::find(attrs, "export").is_some() {
+        block
+            .stmts
+            .insert(0, parse_quote!(crate::__api_bones_l2_register();));
+    }
+}
+
 fn not_a_client(item: &Item) -> TokenStream {
-    syn::Error::new_spanned(item, "`#[client]` goes on an impl or an inline module")
-        .to_compile_error()
+    syn::Error::new_spanned(
+        item,
+        "`#[client]` goes on an impl, an inline module or, as `#[client(object)]`, a struct",
+    )
+    .to_compile_error()
+}
+
+/// `#[client(<args>)]` as an attribute value, for the model to read.
+fn client_attribute(args: TokenStream) -> syn::Attribute {
+    syn::Attribute {
+        pound_token: syn::token::Pound::default(),
+        style: syn::AttrStyle::Outer,
+        bracket_token: syn::token::Bracket::default(),
+        meta: syn::Meta::List(syn::MetaList {
+            path: parse_quote!(client),
+            delimiter: syn::MacroDelimiter::Paren(syn::token::Paren::default()),
+            tokens: args,
+        }),
+    }
+}
+
+/// The marker of an object type: its `ObjectType` impl, the test lane's
+/// `<T>Proxy` and, for the native binding, the `<T>Ffi` object that holds it. The exports of the type are the
+/// ones of its own `#[client(object, ...)]` impl.
+fn object_type(args: TokenStream, item: &ItemStruct) -> syn::Result<TokenStream> {
+    api_bones_sdk_model::attrs::is_object_marker(&client_attribute(args))?;
+    if !item.generics.params.is_empty() {
+        return Err(syn::Error::new_spanned(
+            &item.generics,
+            "a `#[client(object)]` type has no generics",
+        ));
+    }
+    let ty = &item.ident;
+    let name = ty.to_string();
+    let ffi = uniffi::object_type(ty);
+    let proxy = proxy::object(ty);
+    Ok(quote! {
+        impl ::api_bones_sdk::ObjectType for #ty {
+            const NAME: &'static str = #name;
+        }
+        #ffi
+        #proxy
+    })
 }
 
 fn generate(service: &str, args: TokenStream, item: &Item) -> syn::Result<TokenStream> {
+    if let Item::Struct(item) = item {
+        return object_type(args, item);
+    }
     let client = read(args, item)?;
     let members = members(item);
     argument_counts(&client, &members)?;
@@ -145,16 +205,7 @@ fn read(args: TokenStream, item: &Item) -> syn::Result<Client> {
         Item::Mod(item) => &mut item.attrs,
         _ => return Err(syn::Error::new_spanned(item, "`#[client]` goes on an impl")),
     };
-    attrs.push(syn::Attribute {
-        pound_token: syn::token::Pound::default(),
-        style: syn::AttrStyle::Outer,
-        bracket_token: syn::token::Bracket::default(),
-        meta: syn::Meta::List(syn::MetaList {
-            path: parse_quote!(client),
-            delimiter: syn::MacroDelimiter::Paren(syn::token::Paren::default()),
-            tokens: args,
-        }),
-    });
+    attrs.push(client_attribute(args));
     let mut names = Vec::new();
     names_in(item.to_token_stream(), &mut names);
     names.sort();
@@ -173,7 +224,7 @@ fn read(args: TokenStream, item: &Item) -> syn::Result<Client> {
         attrs: Vec::new(),
         items,
     };
-    let model = Model::from_files([&file])?;
+    let model = Model::from_files_deferred([&file])?;
     model
         .clients
         .into_iter()
@@ -192,27 +243,82 @@ fn names_in(tokens: TokenStream, out: &mut Vec<syn::Ident>) {
     }
 }
 
+/// The object types an export names: the one it returns and the ones it takes
+/// by reference.
+fn object_types(client: &Client, functions: &[Member]) -> Vec<syn::Type> {
+    let mut found: Vec<syn::Type> = Vec::new();
+    let mut add = |ty: syn::Type| {
+        let text = ty.to_token_stream().to_string();
+        if !found
+            .iter()
+            .any(|kept| kept.to_token_stream().to_string() == text)
+        {
+            found.push(ty);
+        }
+    };
+    if client.object
+        && let Ok(ty) = syn::parse_str(&client.ty)
+    {
+        add(ty);
+    }
+    for (export, function) in client.exports.iter().zip(functions) {
+        if let Return::Object { name, error } = &export.ret {
+            let written = function.output.as_ref().and_then(|output| {
+                if error.is_some() {
+                    head(output).1.into_iter().next()
+                } else {
+                    Some(output.clone())
+                }
+            });
+            if let Some(ty) = written.or_else(|| syn::parse_str(name).ok()) {
+                add(ty);
+            }
+        }
+        for ((_, ty), param) in function.inputs.iter().zip(export.input.params()) {
+            if param.object
+                && let syn::Type::Reference(reference) = ty
+            {
+                add((*reference.elem).clone());
+            }
+        }
+    }
+    found
+}
+
 /// A constant that does not compile unless every error converts into the SDK's
-/// error. What crosses is a generated message or a scalar in its wrapper; the
-/// exports' own `decode_strict`, `encode_*` and name guards assert that on
-/// wasm32.
+/// error and every object type is an `ObjectType`. What crosses is a generated
+/// message, a scalar in its wrapper or a handle to an object; the exports' own
+/// `decode_strict`, `encode_*` and name guards assert that on wasm32.
 fn checks(client: &Client, functions: &[Member]) -> TokenStream {
     let mut error: Vec<syn::Type> = Vec::new();
     for (export, function) in client.exports.iter().zip(functions) {
         let Some(ty) = &function.output else {
             continue;
         };
-        if let Return::Result { .. } = &export.ret {
+        if let Return::Result { .. } | Return::Object { error: Some(_), .. } = &export.ret {
             error.extend(head(ty).1.into_iter().nth(1));
         }
     }
-    if error.is_empty() {
+    let objects = object_types(client, functions);
+    if error.is_empty() && objects.is_empty() {
         return TokenStream::new();
     }
-    quote! {
-        const _: fn() = || {
+    let errors = (!error.is_empty()).then(|| {
+        quote! {
             fn error<E: ::core::convert::Into<::api_bones_sdk::Error>>() {}
             #( error::<#error>(); )*
+        }
+    });
+    let objects = (!objects.is_empty()).then(|| {
+        quote! {
+            fn object<T: ::api_bones_sdk::ObjectType>() {}
+            #( object::<#objects>(); )*
+        }
+    });
+    quote! {
+        const _: fn() = || {
+            #errors
+            #objects
         };
     }
 }
@@ -255,7 +361,7 @@ mod tests {
         assert!(text.starts_with("implNumbersClient{"), "{text}");
         assert!(
             text.contains(
-                "pubfnlist(&self,limit:u32)->ListCall<generated::contract::sdk::v1::Number>{body()}"
+                "pubfnlist(&self,limit:u32)->ListCall<generated::contract::sdk::v1::Number>{crate::__api_bones_l2_register();body()}"
             ),
             "{text}"
         );
@@ -363,7 +469,10 @@ mod tests {
             "impl C { #[export] fn a(&self) {} }",
         ));
         assert!(text.contains("anasyncexportis`async`"), "{text}");
-        assert!(text.contains("implC{fna(&self){}}"), "{text}");
+        assert!(
+            text.contains("implC{fna(&self){crate::__api_bones_l2_register();}}"),
+            "{text}"
+        );
         let text = flat(&run(
             quote!(surface = "s"),
             "impl C { #[export] async fn a(&self, n: u8) -> Result<(), Error> { body() } }",
@@ -463,10 +572,161 @@ mod tests {
     }
 
     #[test]
-    fn an_item_that_is_not_an_impl_is_only_refused() {
-        let text = flat(&run(quote!(surface = "s"), "struct S;"));
+    fn an_item_that_is_neither_an_impl_a_module_nor_a_struct_is_only_refused() {
+        let text = flat(&run(quote!(surface = "s"), "enum S { A }"));
         assert!(text.starts_with("::core::compile_error!"), "{text}");
-        assert!(!text.contains("structS"), "{text}");
+        assert!(text.contains("impl,aninlinemoduleor"), "{text}");
+        assert!(!text.contains("enumS"), "{text}");
+    }
+
+    #[test]
+    fn a_struct_marked_object_is_an_object_type_with_its_native_object() {
+        let text = flat(&run(quote!(object), "pub struct WidgetView { id: u32 }"));
+        assert!(text.starts_with("pubstructWidgetView{id:u32}"), "{text}");
+        assert!(
+            text.contains(
+                "impl::api_bones_sdk::ObjectTypeforWidgetView{constNAME:&'staticstr=\"WidgetView\";}"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("#[derive(::uniffi::Object)]pubstructWidgetViewFfi{"),
+            "{text}"
+        );
+        assert!(
+            text.contains("pub(crate)inner:::std::sync::Arc<WidgetView>,"),
+            "{text}"
+        );
+        assert!(
+            text.contains("#[cfg(all(feature=\"uniffi\",not(target_arch=\"wasm32\")))]"),
+            "{text}"
+        );
+        assert!(!text.contains("compile_error"), "{text}");
+        syn::parse2::<syn::File>(run(quote!(object), "pub struct WidgetView;")).expect("a file");
+    }
+
+    #[test]
+    fn an_object_struct_takes_no_other_argument_no_generics_and_the_item_is_kept() {
+        for (args, item, message) in [
+            (
+                quote!(),
+                "struct W;",
+                "`#[client]`onatypeis`#[client(object)]`",
+            ),
+            (
+                quote!(object, surface = "s"),
+                "struct W;",
+                "takesnootherargument",
+            ),
+            (quote!(surface = "s"), "struct W;", "takesnootherargument"),
+            (quote!(from_host), "struct W;", "takesnootherargument"),
+            (quote!(object), "struct W<T>(T);", "hasnogenerics"),
+        ] {
+            let text = flat(&run(args, item));
+            assert!(text.starts_with("::core::compile_error!"), "{text}");
+            assert!(text.contains(message), "{item}: {text}");
+            assert!(text.contains("structW"), "{item}: {text}");
+            assert!(!text.contains("ObjectType"), "{item}: {text}");
+        }
+    }
+
+    const CLIENT_OF_OBJECTS: &str = r"
+        impl WidgetsClient {
+            #[export]
+            pub async fn open_view(&self, id: String) -> Result<WidgetView, Error> { body() }
+            #[export]
+            pub async fn reopen(&self, id: String) -> Result<WidgetView, NumbersError> { body() }
+            #[export(sync)]
+            pub fn same_widget(&self, a: &WidgetView, b: &WidgetView) -> bool { body() }
+            #[export(sync)]
+            pub fn first_label(&self, view: &WidgetView) -> Label { body() }
+            #[export(sync)]
+            pub fn live_views(&self) -> u32 { body() }
+        }
+    ";
+
+    #[test]
+    fn every_object_an_export_returns_or_takes_must_be_an_object_type_once() {
+        let text = flat(&run(
+            quote!(surface = "s", proto = generated::contract::v1),
+            CLIENT_OF_OBJECTS,
+        ));
+        assert!(!text.starts_with("::core::compile_error!"), "{text}");
+        // A test lane carries `Error` alone: the refusal of `reopen` is gated to
+        // that lane, and it is the only refusal.
+        assert_eq!(text.matches("compile_error").count(), 1, "{text}");
+        assert!(
+            text.contains("#[cfg(all(feature=\"testkit\",feature=\"uniffi\",not(target_arch=\"wasm32\")))]::core::compile_error!(\"`WidgetsClient::reopen`"),
+            "{text}"
+        );
+        assert!(
+            text.contains("fnobject<T:::api_bones_sdk::ObjectType>(){}"),
+            "{text}"
+        );
+        for object in ["WidgetView", "Label"] {
+            let assertion = format!("object::<{object}>();");
+            assert_eq!(text.matches(&assertion).count(), 1, "{object}: {text}");
+        }
+        assert!(!text.contains("object::<&"), "{text}");
+        assert!(!text.contains("object::<u32>"), "{text}");
+        // The error of an export that returns an object is checked like any.
+        assert!(text.contains("error::<Error>();"), "{text}");
+        assert!(text.contains("error::<NumbersError>();"), "{text}");
+        syn::parse2::<syn::File>(run(
+            quote!(surface = "s", proto = generated::contract::v1),
+            CLIENT_OF_OBJECTS,
+        ))
+        .expect("a file");
+    }
+
+    #[test]
+    fn the_impl_of_an_object_asserts_its_own_type_and_has_no_constructor() {
+        let text = flat(&run(
+            quote!(object, surface = "s"),
+            r"impl WidgetView {
+                #[export(sync)] pub fn name(&self) -> String { body() }
+                #[export] pub async fn reload(&self) -> Result<WidgetView, Error> { body() }
+            }",
+        ));
+        assert!(!text.contains("compile_error"), "{text}");
+        // The impl asserts its own type once; the free export of its class
+        // asserts the impl type and the client type, the same type here.
+        let (kept, exports) = text.split_once("js_name=").expect("a wasm class");
+        assert_eq!(kept.matches("object::<WidgetView>();").count(), 1, "{text}");
+        assert_eq!(
+            exports.matches("object::<WidgetView>();").count(),
+            2,
+            "{text}"
+        );
+        assert!(text.contains("js_name=\"svc__WidgetView__name\""), "{text}");
+        assert!(
+            text.contains("js_name=\"svc__WidgetView__reload\""),
+            "{text}"
+        );
+        assert!(text.contains("js_name=\"__api_bones_sdk_free\""), "{text}");
+        for absent in ["__new", "from_host", "uniffi::constructor"] {
+            assert!(!text.contains(absent), "{absent}: {text}");
+        }
+        assert!(text.contains("implWidgetViewProxy{"), "{text}");
+        assert!(!text.contains("pubstructWidgetViewFfi"), "{text}");
+        assert!(text.contains("pubfnsvc_widgetview_name("), "{text}");
+        assert!(text.contains("pubasyncfnsvc_widgetview_reload("), "{text}");
+    }
+
+    #[test]
+    fn an_object_impl_with_a_from_host_or_a_handle_export_is_refused_with_the_item_kept() {
+        let text = flat(&run(
+            quote!(object, surface = "s"),
+            "impl W { pub fn from_host(base_url: String, host: JsValue) -> Result<Self, Error> { body() } }",
+        ));
+        assert!(text.starts_with("::core::compile_error!"), "{text}");
+        assert!(text.contains("hasno`from_host`"), "{text}");
+        assert!(text.contains("implW{"), "{text}");
+        let text = flat(&run(
+            quote!(object, surface = "s"),
+            "impl W { #[export] fn l(&self) -> ListCall<generated::contract::v1::Number> { body() } }",
+        ));
+        assert!(text.contains("anobjectexportsnohandle"), "{text}");
     }
 
     #[test]
@@ -506,7 +766,7 @@ mod tests {
         ));
         assert!(!text.contains("#[export"), "{text}");
         assert!(
-            text.contains("pubfnlabel(value:u32)->String{body()}"),
+            text.contains("pubfnlabel(value:u32)->String{crate::__api_bones_l2_register();body()}"),
             "{text}"
         );
         assert!(text.contains("pubconstLIMIT:u32=5;"), "{text}");
@@ -527,7 +787,7 @@ mod tests {
         ));
         assert!(text.contains("moddigits{"), "{text}");
         assert!(
-            text.contains("pubfndoubled(value:u32)->u32{body()}"),
+            text.contains("pubfndoubled(value:u32)->u32{crate::__api_bones_l2_register();body()}"),
             "{text}"
         );
         assert!(!text.contains("#[export"), "{text}");

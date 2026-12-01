@@ -103,3 +103,5 @@ fn main() {
     assert_eq!(NumbersClient.label(generated::contract::sdk::v1::Number { value: 7 }), "7");
     assert!(NumbersClient.check(&generated::contract::sdk::v1::Number { value: -1 }).is_err());
 }
+
+api_bones_sdk_macros::l2! { error_catalogs = &[] }

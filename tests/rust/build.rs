@@ -16,6 +16,7 @@ const ERRORS: &str = "bones/v1/errors.proto";
 const FIELDS: &str = "bones/v1/fields.proto";
 const FIELD_CONTRACT: &str = "contract/v1/fields.proto";
 const EVENTS: &str = "contract/v1/events.proto";
+const SESSION: &str = "contract/v1/session.proto";
 
 fn main() {
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR is set by cargo"));
@@ -87,12 +88,12 @@ fn main() {
         std::fs::write(policy_path, policy_bytes).expect("write generated method policy");
     }
 
-    // The stream service is the call-helper lane's alone: it joins the
-    // descriptor set only after the method policy above was derived, so the
-    // policy of the shipped contract does not carry a lane-local method.
+    // The stream and session services are the call-helper lane's alone: they
+    // join the descriptor set only after the method policy above was derived,
+    // so the policy of the shipped contract does not carry a lane-local method.
     compiler
-        .open_file(EVENTS)
-        .expect("compile the stream contract proto");
+        .open_files([EVENTS, SESSION])
+        .expect("compile the stream and session contract protos");
     std::fs::write(&descriptor_set, compiler.encode_file_descriptor_set())
         .expect("write descriptor set");
 
@@ -100,6 +101,7 @@ fn main() {
         .files(&[
             WATCH,
             EVENTS,
+            SESSION,
             STREAM,
             PAGES,
             PAGINATION,

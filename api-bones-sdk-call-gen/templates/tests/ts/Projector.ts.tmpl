@@ -1,7 +1,5 @@
 @HEADER@import { AssertionError } from "node:assert";
 
-import * as runtime from "@brefwiz/api-bones-sdk-runtime";
-
 import { Json, SdkCallKit } from "./HostKit.ts";
 import type { SpanRecord } from "./HostKit.ts";
 
@@ -37,9 +35,6 @@ const Scalar = {
   SFIXED64: 16,
   SINT64: 18,
 } as const;
-
-/** The runtime package's exports, which hold the error formatter. */
-export const RUNTIME = runtime as unknown as Obj;
 
 /** What an op gave: the value, or the refusal that replaced it. */
 export class Taken<T> {
@@ -193,8 +188,11 @@ export class Projector {
     }
   }
 
-  static of<T>(outcome: Taken<T>, shape: (value: T) => Obj): Obj {
-    return outcome.refusal !== undefined ? Projector.refused(outcome.refusal) : shape(outcome.value as T);
+  /**
+   * `sdk` is the module instance that made the outcome: a refusal is formatted through it, in `locales` and no other.
+   */
+  static async of<T>(sdk: unknown, outcome: Taken<T>, shape: (value: T) => Obj | Promise<Obj>, locales: readonly string[]): Promise<Obj> {
+    return outcome.refusal !== undefined ? Projector.refused(sdk, outcome.refusal, locales) : await shape(outcome.value as T);
   }
 
   /** One page as the lane records it: what a walk collects and a page outcome holds. */
@@ -220,24 +218,25 @@ export class Projector {
     return SdkCallKit.obj({ kind: "span", traceparent });
   }
 
-  static values(of: Obj[]): Obj {
-    return SdkCallKit.obj({ kind: "values", of });
+  /** The outcomes of a batch; each is projected once its refusal, if any, is formatted. */
+  static async values(of: Array<Obj | Promise<Obj>>): Promise<Obj> {
+    return SdkCallKit.obj({ kind: "values", of: await Promise.all(of) });
   }
 
-  static walk(pages: unknown[] | null, items: unknown[], over: boolean, refusal: unknown): Obj {
+  static async walk(sdk: unknown, pages: unknown[] | null, items: unknown[], over: boolean, refusal: unknown, locales: readonly string[]): Promise<Obj> {
     const out: Obj = { kind: "walk" };
     if (pages !== null) out["pages"] = pages;
     out["items"] = items;
     out["over"] = over;
-    out["refusal"] = refusal === undefined || refusal === null ? null : Projector.refusal(refusal);
+    out["refusal"] = refusal === undefined || refusal === null ? null : await Projector.refusal(sdk, refusal, locales);
     return out;
   }
 
-  static ticks(ticks: unknown[], refusal: unknown): Obj {
+  static async ticks(sdk: unknown, ticks: unknown[], refusal: unknown, locales: readonly string[]): Promise<Obj> {
     return SdkCallKit.obj({
       kind: "ticks",
       ticks,
-      refusal: refusal === undefined || refusal === null ? null : Projector.refusal(refusal),
+      refusal: refusal === undefined || refusal === null ? null : await Projector.refusal(sdk, refusal, locales),
     });
   }
 
@@ -543,6 +542,8 @@ export class Judge {
     check("class", "class", refusal["class"]);
     check("code", "code", refusal["code"]);
     check("platform", "platform", refusal["platform"]);
+    check("connect", "connect", refusal["connect"]);
+    check("emitter", "emitter", refusal["emitter"]);
     check("kind", "kind", refusal["page_kind"]);
     check("pages", "pages", refusal["delivered_pages"]);
     check("items", "items", refusal["delivered_items"]);
@@ -558,10 +559,6 @@ export class Judge {
     if (want["unauthenticated"] === true && refusal["platform"] !== "UNAUTHORIZED") {
       throw new AssertionError({ message: `\`${String(refusal["platform"])}\` is not the unauthenticated refusal` });
     }
-  }
-
-  static elapsed(out: Outcomes, of: string, overMs: number): void {
-    if (out.elapsed(of) < overMs) throw new AssertionError({ message: `\`${of}\` took ${out.elapsed(of)} ms, not over ${overMs} ms` });
   }
 
   static noError(out: Outcomes, of: string): void {
@@ -581,9 +578,15 @@ export class Judge {
     }
   }
 
-  static host(told: number, refreshed: number, wantTold: number | null, wantRefreshed: number | null): void {
+  static host(told: number, refreshed: number, wantTold: number | null, wantRefreshed: number | null, asked: string[]): void {
     if (wantTold !== null) Judge.#same("told", told, wantTold);
-    if (wantRefreshed !== null) Judge.#same("refreshed", refreshed, wantRefreshed);
+    if (wantRefreshed !== null && refreshed !== wantRefreshed) {
+      throw new AssertionError({
+        message: `refreshed: expected ${wantRefreshed}, got ${refreshed}; the credential source was asked ${JSON.stringify(asked)}`,
+        actual: String(refreshed),
+        expected: String(wantRefreshed),
+      });
+    }
   }
 
   /**

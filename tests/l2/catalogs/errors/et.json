@@ -1,0 +1,5 @@
+{
+  "api-bones-test-service.errors.WIDGET_LOCKED.title": "Vidina on lukustanud {holder}",
+  "api-bones-test-service.errors.WIDGET_LOCKED.description": "Paluge {holder} see vabastada.",
+  "api-bones-test-service.errors.WIDGET_EMBARGOED.title": "Vidin on embargo all kuni {until, date, medium}"
+}

@@ -14,6 +14,7 @@ Feature: The test service answers a browser preflight for loopback pages only
     Then the preflight is answered with status 204
     And the preflight allows the origin "http://localhost:5173"
     And the preflight allows the headers "content-type, connect-protocol-version"
+    And the preflight allows credentials
 
   @state:error
   Scenario: A preflight from another origin is refused with no CORS header
@@ -21,6 +22,47 @@ Feature: The test service answers a browser preflight for loopback pages only
     When a page at "https://evil.example" asks to call it with the headers "content-type"
     Then the preflight is answered with status 403
     And the preflight allows no origin
+
+  # A page calls with its credentials, so a browser reads the answer only when
+  # it names the page's own origin and grants credentials; a wildcard is
+  # refused alongside credentials. An answer to any other origin carries no
+  # CORS header.
+  @state:happy
+  Scenario: A credentialed call from a loopback page is answered with its origin
+    Given the test service is running
+    When a page at "http://localhost:5173" calls the widget "no-such-widget" with its credentials
+    Then the call is answered with status 404
+    And the answer names the origin "http://localhost:5173" and grants credentials
+    And the answer varies on the origin
+    And the response exposes "x-csrf-token, bones-not-modified, retry-after, connect-protocol-version, connect-content-encoding, connect-accept-encoding, grpc-status, grpc-message, grpc-status-details-bin, content-encoding"
+
+  # A watch is a server stream: its headers go out with the first frame, so the
+  # CORS headers must already be set when the stream opens, over HTTP/1.1 and
+  # over the cleartext HTTP/2 the wasm SDK speaks under Node.
+  @state:happy
+  Scenario: A credentialed watch from a loopback page streams with its origin
+    Given the test service is running
+    When a page at "http://localhost:5173" opens a watch of 1 tick with its credentials
+    Then the call is answered with status 200
+    And the answer names the origin "http://localhost:5173" and grants credentials
+    And the answer varies on the origin
+    And the response exposes "grpc-status, connect-content-encoding, retry-after"
+
+  @state:happy
+  Scenario: A credentialed watch over HTTP/2 streams with its origin
+    Given the test service is running
+    When a page at "http://localhost:5173" opens a watch of 1 tick over HTTP/2 with its credentials
+    Then the call is answered with status 200
+    And the answer names the origin "http://localhost:5173" and grants credentials
+    And the answer varies on the origin
+    And the response exposes "grpc-status, connect-content-encoding, retry-after"
+
+  @state:error
+  Scenario: A call from another origin is answered with no CORS header
+    Given the test service is running
+    When a page at "https://evil.example" calls the widget "no-such-widget" with its credentials
+    Then the call is answered with status 404
+    And the answer carries no CORS header
 
   # The control port is the steps process's alone: a rebound DNS name or a
   # cross-site form must not reconfigure the service.

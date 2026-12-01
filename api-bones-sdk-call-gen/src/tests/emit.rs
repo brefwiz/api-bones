@@ -167,6 +167,8 @@ pub(super) trait Syntax {
     /// The expression of the host kit.
     const HOST: &'static str;
 
+    /// The exports of the Layer 2 crate the calls name.
+    fn l2_model(&self) -> &Model;
     /// The files every suite ships besides its features' tests.
     fn support_files(&self, globals: &Globals) -> anyhow::Result<Vec<(&'static str, String)>>;
     /// The file of the tests of the feature `name`.
@@ -202,11 +204,21 @@ pub(super) trait Syntax {
     }
     /// The roots `expect.surface` looks the member up on, as one expression.
     fn surface_roots(p: &Planned) -> anyhow::Result<String>;
-    /// The literal of `p`'s golden outcome, or `null`.
+    /// The literal of `p`'s golden outcome, or `null`: an op the direct lane
+    /// did not record has no outcome to compare, only a shape to render.
     fn golden_text(p: &Planned) -> String {
         p.golden
             .as_ref()
+            .filter(|_| p.recorded)
             .map_or_else(|| "null".to_owned(), Self::json_string)
+    }
+    /// A scenario the target cannot generate a suite that passes for.
+    ///
+    /// # Errors
+    /// When the scenario holds ops the target would run against each other's
+    /// state.
+    fn check_scenario(_scenario: &Scenario) -> anyhow::Result<()> {
+        Ok(())
     }
 
     /// `name` bound to the op that opens a handle, whose open is `expr`.
@@ -224,6 +236,29 @@ pub(super) trait Syntax {
         let expr = Self::open_expr(p, base, default_page_size)?;
         Ok(Rendered::Lines(Self::opening(p, reference, name, &expr)))
     }
+    /// The export that needs the host's durable store, called on the widgets
+    /// client of `sdk` with the widget `widget`.
+    fn remember(&self, at: At<'_>, _sdk: &str, _widget: &str) -> anyhow::Result<Rendered> {
+        bail!(
+            "the {} emitter does not render `{}`",
+            Self::LANGUAGE,
+            at.p.name
+        )
+    }
+    /// The refusal `of` rendered for a person in `locale`, in the time zone
+    /// `time_zone` when one is named.
+    fn catalog_render(
+        &self,
+        at: At<'_>,
+        of: &str,
+        locale: &str,
+        time_zone: Option<&str>,
+    ) -> anyhow::Result<Rendered>;
+    /// The step that makes `locale` renderable.
+    fn catalog_load(&self, at: At<'_>, locale: &str) -> anyhow::Result<Rendered>;
+    /// The read of the catalog chunk imports the op `id` records, or the reason
+    /// the target has no such read.
+    fn catalog_chunks(&self, at: At<'_>, id: &str) -> anyhow::Result<Rendered>;
     fn list_open(
         &self,
         at: At<'_>,
@@ -295,6 +330,8 @@ pub(super) trait Syntax {
     /// The statements of a walk of a list to its end, or out of it early.
     fn walk_lines(at: At<'_>, walking: Walking<'_>) -> anyhow::Result<Vec<String>>;
 
+    /// What the load of `locale` takes, as the step that makes it renderable.
+    fn load_expr(p: &Planned, locale: &str) -> Result<String, Stop>;
     /// What the read `op` takes: a page of a list, or the items of a batch.
     fn read_expr(p: &Planned, op: &Op) -> Result<String, Stop> {
         Ok(match op {
@@ -343,16 +380,17 @@ pub(super) trait Syntax {
         let shaped = Self::golden_shape(p, Self::VALUE)?;
         Ok(Self::reading(p, reference, name, &pending, &shaped, None))
     }
-    /// A call or a read of a list or a batch started without waiting.
+    /// A call, a catalog load or a read of a list or a batch started without waiting.
     fn spawn_lines(&self, at: At<'_>, run: &Op) -> Result<Vec<String>, Stop> {
-        let taken = match invocation(run) {
-            Some(call) => self.call_taken(at.p, call)?,
-            None => Self::read_expr(at.p, run)?,
+        let taken = match (invocation(run), run) {
+            (Some(call), _) => self.call_taken(at.p, call)?,
+            (None, Op::CatalogLoad { locale }) => Self::load_expr(at.p, locale)?,
+            (None, _) => Self::read_expr(at.p, run)?,
         };
         Self::spawned(at, &taken)
     }
 
-    /// Starts `run`, a call or a read of a list or a batch, without waiting.
+    /// Starts `run`, a call, a catalog load or a read of a list or a batch, without waiting.
     fn spawn(&self, at: At<'_>, run: &Op) -> anyhow::Result<Rendered> {
         rendered(self.spawn_lines(at, run))
     }
@@ -403,6 +441,10 @@ impl<S: Syntax> Emitter for S {
             .collect();
         with_features(self, suite, support)
     }
+
+    fn model(&self) -> Option<&Model> {
+        Some(self.l2_model())
+    }
 }
 
 /// `files` followed by one file per feature of `suite`.
@@ -431,6 +473,7 @@ fn tests_of<S: Syntax>(syntax: &S, feature: &Feature) -> anyhow::Result<String> 
 }
 
 fn scenario_test<S: Syntax>(syntax: &S, scenario: &Scenario) -> anyhow::Result<String> {
+    S::check_scenario(scenario)?;
     let frame = S::frame(scenario);
     let body = scenario_body(syntax, scenario, frame.first)?;
     let mut text = frame.head;
@@ -454,7 +497,9 @@ impl Globals {
                 for row in &planned.rows {
                     rows.insert(row.key.clone(), row.member.clone());
                 }
-                if let Some(golden) = &planned.golden {
+                if planned.recorded
+                    && let Some(golden) = &planned.golden
+                {
                     formatted_locales(golden, &mut locales);
                 }
             }
@@ -485,6 +530,7 @@ impl Globals {
             ("error.call", "call"),
             ("error.list_failed", "page"),
             ("error.undecodable", "undecodable"),
+            ("catalog.not_loaded", "format"),
         ]
         .into_iter()
         .filter_map(|(key, class)| self.get(key).map(|member| (member, class)))
@@ -492,7 +538,95 @@ impl Globals {
     }
 }
 
-fn formatted_locales(golden: &Value, out: &mut BTreeSet<String>) {
+/// The locales a refusal an op gives is formatted in, as its own golden holds
+/// them: none for an op the direct lane did not record.
+pub(super) fn recorded_locales(p: &Planned) -> BTreeSet<String> {
+    let mut locales = BTreeSet::new();
+    if p.recorded
+        && let Some(golden) = &p.golden
+    {
+        formatted_locales(golden, &mut locales);
+    }
+    locales
+}
+
+/// How a language writes the locale lists a refusal is formatted in.
+pub(super) struct LocaleSyntax {
+    /// A locale as a string literal.
+    pub quote: fn(&str) -> String,
+    /// The list literal of the comma-joined `items`.
+    pub list: fn(&str) -> String,
+    /// The locales of one member out of the comma-joined `table` of lists, at
+    /// `index`.
+    pub lookup: fn(&str, &str) -> String,
+}
+
+impl LocaleSyntax {
+    fn literal<'a>(&self, locales: impl IntoIterator<Item = &'a String>) -> String {
+        let items = locales
+            .into_iter()
+            .map(|locale| (self.quote)(locale))
+            .collect::<Vec<_>>()
+            .join(", ");
+        (self.list)(&items)
+    }
+
+    /// The locales a refusal of `p` is formatted in, as a list literal: the
+    /// ones its own golden holds, none for an op the direct lane did not
+    /// record.
+    pub(super) fn of(&self, p: &Planned) -> String {
+        self.literal(&recorded_locales(p))
+    }
+
+    /// The locales the refusal of the member `index` of a concurrent or batch
+    /// op is formatted in: its own, when the members record different ones, so
+    /// no member projects text its golden does not hold.
+    pub(super) fn at(&self, p: &Planned, index: &str) -> String {
+        match member_locales(p) {
+            None => self.of(p),
+            Some(each) => {
+                let table = each
+                    .iter()
+                    .map(|locales| self.literal(locales))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                (self.lookup)(&table, index)
+            }
+        }
+    }
+}
+
+/// The locales each member of a concurrent or batch op formats its own
+/// refusal in, when the members differ: a member projects in the locales it
+/// recorded and no others. `None` when every member holds the locales the op
+/// holds, or the op has no members. A member that holds no refusal (a found
+/// value) formats nothing and takes no part in the comparison.
+pub(super) fn member_locales(p: &Planned) -> Option<Vec<BTreeSet<String>>> {
+    if !p.recorded {
+        return None;
+    }
+    let members = p.golden.as_ref()?.get("of")?.as_array()?;
+    let each: Vec<(bool, BTreeSet<String>)> = members
+        .iter()
+        .map(|member| {
+            let mut locales = BTreeSet::new();
+            formatted_locales(member, &mut locales);
+            let refuses = member.get("kind").and_then(Value::as_str) == Some("refused");
+            (refuses || !locales.is_empty(), locales)
+        })
+        .collect();
+    let refusals: Vec<&BTreeSet<String>> = each
+        .iter()
+        .filter(|(refuses, _)| *refuses)
+        .map(|(_, locales)| locales)
+        .collect();
+    refusals
+        .windows(2)
+        .any(|pair| pair[0] != pair[1])
+        .then(|| each.into_iter().map(|(_, locales)| locales).collect())
+}
+
+pub(super) fn formatted_locales(golden: &Value, out: &mut BTreeSet<String>) {
     match golden {
         Value::Object(map) => {
             if let Some(Value::Object(locales)) = map.get("formatted") {
@@ -514,6 +648,18 @@ pub(super) fn var(id: &str) -> String {
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
     format!("r_{clean}")
+}
+
+/// The name an op binds its outcome to: the one its id gives, or one of its
+/// position when it has no id. An id that names nothing is refused: a statement
+/// binding an empty name is no statement.
+fn binding(p: &Planned) -> anyhow::Result<String> {
+    let name = match p.op.id() {
+        Some("") => bail!("op {} `{}` has an empty id", p.index, p.name),
+        Some(id) => var(id),
+        None => format!("r_{}", p.index),
+    };
+    Ok(name)
 }
 
 fn tag<T: serde::Serialize>(value: &T) -> String {
@@ -749,7 +895,7 @@ fn render<S: Syntax>(
             runner, reference, &inner,
         )]));
     }
-    let name = p.op.id().map(var).unwrap_or_default();
+    let name = binding(p)?;
     let at = At {
         p,
         reference,
@@ -833,6 +979,15 @@ fn calls<S: Syntax>(syntax: &S, at: At<'_>) -> anyhow::Result<Option<Rendered>> 
             *n,
         )?,
         Op::Sync { function, args, .. } => syntax.sync(at, *function, args)?,
+        Op::HostRemember { sdk, widget, .. } => syntax.remember(at, sdk, widget)?,
+        Op::CatalogRender {
+            of,
+            locale,
+            time_zone,
+            ..
+        } => syntax.catalog_render(at, of, locale, time_zone.as_deref())?,
+        Op::CatalogLoad { locale } => syntax.catalog_load(at, locale)?,
+        Op::CatalogChunks { id } => syntax.catalog_chunks(at, id)?,
         Op::Spawn { run, .. } => syntax.spawn(at, run)?,
         Op::Join { of, .. } => syntax.join(at, of, at.p.spawned.as_ref())?,
         _ => return Ok(None),
@@ -1009,7 +1164,6 @@ fn expectation<S: Syntax>(p: &Planned) -> anyhow::Result<Option<Judged>> {
             let claim = serde_json::to_value(check).context("an error expectation")?;
             judge("error", of, &[json_string(&claim)])
         }
-        Op::ExpectElapsed { of, over_ms } => judge("elapsed", of, &[S::long(*over_ms)]),
         Op::ExpectNoError { of } => judge("noError", of, &[]),
         Op::ExpectSpan { of, is } => {
             let is = match is {
@@ -1023,7 +1177,7 @@ fn expectation<S: Syntax>(p: &Planned) -> anyhow::Result<Option<Judged>> {
             let told = told.map_or("null".to_owned(), S::long);
             let refreshed = refreshed.map_or("null".to_owned(), S::long);
             Judged::Call(format!(
-                "Judge.host({host}.told, {host}.refreshed, {told}, {refreshed})"
+                "Judge.host({host}.told, {host}.refreshed, {told}, {refreshed}, {host}.asked)"
             ))
         }
         Op::ExpectTracer {
@@ -1070,10 +1224,11 @@ pub(super) fn surface_row(p: &Planned) -> anyhow::Result<String> {
 /// The fixtures the tests of the syntaxes share.
 #[cfg(test)]
 pub(super) mod testing {
-    use api_bones_sdk_testkit::program::{Base, Op};
+    use api_bones_sdk_model::Model;
+    use api_bones_sdk_testkit::program::{Base, Client, Op};
     use serde_json::{Value, json};
 
-    use super::{At, Planned, Rendered, Stop, Syntax, read_of, rendered};
+    use super::{At, Invocation, Planned, Rendered, Stop, Syntax, read_of, rendered};
 
     /// A compacted run stays one segment in the literal of `S`, and `host_kit`
     /// expands it with `expansion`.
@@ -1085,6 +1240,60 @@ pub(super) mod testing {
         assert!(literal.len() < 64, "unrolled: {} bytes", literal.len());
         assert!(host_kit.contains("Segments.expand("));
         assert!(host_kit.contains(expansion));
+    }
+
+    /// A recorded refusal formatted in each of `locales`.
+    pub(in super::super) fn refused_in(locales: &[&str]) -> Value {
+        let formatted: serde_json::Map<String, Value> = locales
+            .iter()
+            .map(|locale| ((*locale).to_owned(), json!({})))
+            .collect();
+        json!({"kind": "refused", "refusal": {"formatted": formatted}})
+    }
+
+    /// The golden of a batch read: one found widget, then one refusal per
+    /// entry of `each`, formatted in that entry's locales.
+    pub(in super::super) fn widget_then_refusals(each: &[&[&str]]) -> Value {
+        let mut of = vec![json!({"kind": "value", "message": "contract.sdk.v1.Widget"})];
+        of.extend(each.iter().map(|locales| refused_in(locales)));
+        json!({"kind": "values", "of": of})
+    }
+
+    /// A concurrent read of two widgets, each member refused in the locales of
+    /// its entry of `members`, over the `rows` of a syntax.
+    pub(in super::super) fn concurrent_planned(
+        rows: &[(&str, &str)],
+        members: &[&[&str]],
+    ) -> Planned {
+        let golden = json!({
+            "kind": "values",
+            "of": members.iter().map(|locales| refused_in(locales)).collect::<Vec<_>>(),
+        });
+        let op = Op::CallConcurrent {
+            id: "o3".into(),
+            sdk: "o1".into(),
+            client: Client::Widgets,
+            method: "get_widget".into(),
+            args: json!({"id": "w1"}),
+            n: 2,
+        };
+        planned(op, Some(golden), rows, None)
+    }
+
+    /// The `get_widget` call of `args`.
+    pub(in super::super) fn get_widget(args: &Value) -> Invocation<'_> {
+        Invocation {
+            sdk: "o1",
+            client: Client::Widgets,
+            method: "get_widget",
+            args,
+            trace: None,
+        }
+    }
+
+    /// The model of the exports the tests call.
+    pub(in super::super) fn clients() -> Model {
+        Model::from_source(super::super::suite::testing::CLIENTS).expect("a model")
     }
 
     /// A `Planned` op for the tests of the syntaxes.
@@ -1107,12 +1316,45 @@ pub(super) mod testing {
                     member: (*member).into(),
                 })
                 .collect(),
+            recorded: golden.is_some(),
             golden,
             unsupported: None,
             declared: declared.map(Into::into),
             item: None,
             spawned: None,
         }
+    }
+
+    /// A suite of one scenario holding `steps`.
+    pub(in super::super) fn suite_with_steps(
+        steps: Vec<super::super::suite::Step>,
+    ) -> super::super::suite::Suite {
+        use super::super::suite::{Feature, Scenario, Suite};
+        Suite {
+            program_sha256: "p".into(),
+            golden_set_sha256: "g".into(),
+            features: vec![Feature {
+                name: "f".into(),
+                scenarios: vec![Scenario {
+                    feature: "f".into(),
+                    slug: "s".into(),
+                    title: "S".into(),
+                    canary: None,
+                    steps,
+                }],
+            }],
+            scope: std::collections::BTreeMap::new(),
+        }
+    }
+
+    /// A suite of one scenario whose one step lowers to `ops`.
+    pub(in super::super) fn suite_of(ops: Vec<Planned>) -> super::super::suite::Suite {
+        use super::super::suite::Step;
+        suite_with_steps(vec![Step {
+            index: 0,
+            text: "t".into(),
+            ops,
+        }])
     }
 
     /// An open op whose golden outcome is `golden`.
@@ -1246,6 +1488,41 @@ pub(super) mod testing {
         assert_eq!(read_of(&Op::Wait { ms: 1 }), None);
     }
 
+    /// The statement that judges `fields` of an outcome in `S`.
+    fn judged_value<S: Syntax>(fields: Value) -> String {
+        let p = planned(
+            Op::ExpectValue {
+                of: "o2".into(),
+                fields,
+            },
+            None,
+            &[],
+            None,
+        );
+        let Some(super::Judged::Call(statement)) = super::expectation::<S>(&p).unwrap() else {
+            panic!("an expected value is an expectation");
+        };
+        statement
+    }
+
+    #[test]
+    fn an_expected_value_judges_the_fields_the_plan_holds_with_no_marker_left() {
+        use super::super::kotlin::Kotlin;
+        use super::super::ts::TypeScript;
+
+        let fields = json!({"text": "Widget verrouillé par ada", "hint": "h"});
+        for statement in [
+            judged_value::<TypeScript>(fields.clone()),
+            judged_value::<Kotlin>(fields.clone()),
+        ] {
+            contains_all(
+                &statement,
+                &["Judge.value(out, \"o2\", ", "Widget verrouillé par ada"],
+            );
+            assert!(!statement.contains("catalog_title"), "{statement}");
+        }
+    }
+
     #[test]
     fn a_stop_renders_as_its_line_or_fails() {
         let line = rendered(Err(Stop::Unsupported("why".into())));
@@ -1254,5 +1531,294 @@ pub(super) mod testing {
         assert_eq!(failed.err().expect("a failure").to_string(), "broken");
         let lines = rendered(Ok(vec!["a".into(), "b".into()]));
         assert_eq!(text(lines), "a\nb");
+    }
+
+    #[test]
+    fn the_catalog_ops_render_through_the_syntax_and_the_chunk_read_is_typescript_only() {
+        use super::super::kotlin::Kotlin;
+        use super::super::ts::TypeScript;
+        use api_bones_sdk_model::Model;
+
+        let kotlin = Kotlin::new(Model::default(), "MIT".to_owned());
+        let ts = TypeScript::new(Model::default(), "MIT".to_owned());
+        let render = Op::CatalogRender {
+            id: "o2".into(),
+            of: "o1".into(),
+            locale: "fr".into(),
+            time_zone: None,
+        };
+        let value = json!({"kind": "value", "message": "bones.sdk.v1.FormattedError"});
+        let p = planned(
+            render,
+            Some(value),
+            &[
+                ("catalog.render", "formatError"),
+                ("catalog.load", "loadErrorCatalog"),
+            ],
+            None,
+        );
+        let lines = |rendered: Option<Rendered>| match rendered.expect("an op that renders") {
+            Rendered::Lines(lines) => lines.join("\n"),
+            Rendered::Unsupported(why) => panic!("unsupported: {why}"),
+        };
+        let shown = lines(super::calls(&kotlin, at(&p)).unwrap());
+        assert!(
+            shown.contains("formatError(r_o1.refusal as ApiBonesError"),
+            "{shown}"
+        );
+        let shown = lines(super::calls(&ts, at(&p)).unwrap());
+        assert!(
+            shown.contains(
+                "taken(async () => { await sdk.loadErrorCatalog(\"fr\"); return sdk.formatError(r_o1.refusal, \"fr\"); })"
+            ),
+            "{shown}"
+        );
+        let load = planned(
+            Op::CatalogLoad {
+                locale: "fr".into(),
+            },
+            Some(json!({"kind": "unit"})),
+            &[("catalog.load", "loadErrorCatalog")],
+            None,
+        );
+        let shown = lines(super::calls(&ts, at(&load)).unwrap());
+        assert!(shown.contains("sdk.loadErrorCatalog(\"fr\")"), "{shown}");
+        let shown = lines(super::calls(&kotlin, at(&load)).unwrap());
+        assert!(shown.contains("taken { }"), "{shown}");
+        let chunks = planned(Op::CatalogChunks { id: "o3".into() }, None, &[], None);
+        let stop = super::calls(&kotlin, at(&chunks))
+            .unwrap()
+            .expect("a rendering");
+        let Rendered::Unsupported(reason) = stop else {
+            panic!("the native core imports no chunk");
+        };
+        assert!(reason.contains("TypeScript target only"), "{reason}");
+        assert!(!reason.contains("hook"), "{reason}");
+        let shown = lines(super::calls(&ts, at(&chunks)).unwrap());
+        assert!(
+            shown.contains("taken(() => SdkCallKit.catalogChunks())"),
+            "{shown}"
+        );
+        assert!(shown.contains("Projector.static(v)"), "{shown}");
+    }
+
+    #[test]
+    fn a_locale_not_loaded_is_a_format_refusal_only_where_the_members_file_locks_its_type() {
+        let refused = |rows: &[(&str, &str)]| {
+            let suite = suite_of(vec![planned(
+                Op::ExpectStatic {
+                    of: "o1".into(),
+                    eq: json!(null),
+                },
+                None,
+                rows,
+                None,
+            )]);
+            super::Globals::of(&suite)
+                .classes()
+                .into_iter()
+                .map(|(m, c)| (m.to_owned(), c))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            refused(&[
+                ("error.call", "CallError"),
+                ("catalog.not_loaded", "FormatErrorOptionError"),
+            ]),
+            [
+                ("CallError".to_owned(), "call"),
+                ("FormatErrorOptionError".to_owned(), "format"),
+            ]
+        );
+        assert_eq!(
+            refused(&[("error.call", "CallError")]),
+            [("CallError".to_owned(), "call")]
+        );
+    }
+
+    #[test]
+    fn a_spawned_catalog_load_is_the_load_of_the_syntax_and_its_row_is_required() {
+        use super::super::ts::TypeScript;
+        use api_bones_sdk_model::Model;
+
+        let ts = TypeScript::new(Model::default(), "MIT".to_owned());
+        let load = Op::CatalogLoad {
+            locale: "de".into(),
+        };
+        let spawn = |rows: &[(&str, &str)]| {
+            planned(
+                Op::Spawn {
+                    id: "o4".into(),
+                    run: Box::new(load.clone()),
+                },
+                Some(json!({"kind": "unit"})),
+                rows,
+                None,
+            )
+        };
+        let p = spawn(&[
+            ("idiom.spawn", "promise"),
+            ("catalog.load", "loadErrorCatalog"),
+        ]);
+        let shown = text(super::calls(&ts, at(&p)).map(Option::unwrap));
+        assert!(
+            shown.contains("const r_o9 = taken(() => sdk.loadErrorCatalog(\"de\"));"),
+            "{shown}"
+        );
+        let p = spawn(&[("idiom.spawn", "promise")]);
+        assert!(super::calls(&ts, at(&p)).is_err());
+    }
+
+    #[test]
+    fn an_op_without_an_id_binds_its_outcome_to_a_name_of_its_position() {
+        let mut load = planned(
+            Op::CatalogLoad {
+                locale: "fr".into(),
+            },
+            None,
+            &[],
+            None,
+        );
+        load.index = 4;
+        assert_eq!(super::binding(&load).unwrap(), "r_4");
+        let chunks = planned(Op::CatalogChunks { id: "o3".into() }, None, &[], None);
+        assert_eq!(super::binding(&chunks).unwrap(), "r_o3");
+    }
+
+    #[test]
+    fn an_op_whose_id_names_nothing_binds_no_name_and_is_refused() {
+        let chunks = planned(Op::CatalogChunks { id: String::new() }, None, &[], None);
+        let refused = super::binding(&chunks).expect_err("an empty id is no name");
+        assert!(format!("{refused:#}").contains("empty id"), "{refused:#}");
+    }
+
+    fn render(id: &str, golden: Option<Value>) -> Planned {
+        let mut p = planned(
+            Op::CatalogRender {
+                id: id.into(),
+                of: "o1".into(),
+                locale: "de".into(),
+                time_zone: None,
+            },
+            golden,
+            &[("catalog.render", "formatError")],
+            None,
+        );
+        p.recorded = false;
+        p
+    }
+
+    fn refusal_expected_of(id: &str) -> Planned {
+        planned(
+            Op::ExpectError {
+                of: id.into(),
+                check: api_bones_sdk_testkit::program::ErrorExpect::default(),
+            },
+            None,
+            &[],
+            None,
+        )
+    }
+
+    #[test]
+    fn a_scenario_judging_a_render_it_names_refused_is_guarded_though_the_render_has_no_golden() {
+        use super::super::suite::Scenario;
+        use super::super::ts::TypeScript;
+        use api_bones_sdk_model::Model;
+
+        let ts = TypeScript::new(Model::default(), "MIT".to_owned());
+        let formatted_in_french =
+            open(json!({"kind": "refused", "refusal": {"formatted": {"en": {}, "fr": {}}}}));
+        let scenario = |ops: Vec<Planned>| suite_of(ops).features[0].scenarios[0].clone();
+
+        let guarded = scenario(vec![
+            formatted_in_french.clone(),
+            render("o2", None),
+            refusal_expected_of("o2"),
+        ]);
+        let error = super::scenario_test(&ts, &guarded).unwrap_err().to_string();
+        assert!(error.contains("judges which locales are loaded"), "{error}");
+        assert!(error.contains("`fr`"), "{error}");
+
+        let passes_guard = |scenario: &Scenario| {
+            super::scenario_test(&ts, scenario)
+                .err()
+                .is_none_or(|error| !error.to_string().contains("judges which locales"))
+        };
+        let unjudged = scenario(vec![formatted_in_french.clone(), render("o2", None)]);
+        assert!(passes_guard(&unjudged));
+
+        let elsewhere = scenario(vec![
+            formatted_in_french,
+            render("o2", None),
+            refusal_expected_of("o3"),
+        ]);
+        assert!(passes_guard(&elsewhere));
+    }
+
+    #[test]
+    fn an_unrecorded_op_has_a_null_golden_and_no_recorded_locales() {
+        use super::super::ts::TypeScript;
+
+        let synthesized =
+            json!({"kind": "refused", "refusal": {"formatted": {"en": {}, "fr": {}}}});
+        let mut p = open(synthesized.clone());
+        assert_eq!(super::recorded_locales(&p).len(), 2);
+        assert_ne!(TypeScript::golden_text(&p), "null");
+        p.recorded = false;
+        assert_eq!(TypeScript::golden_text(&p), "null");
+        assert!(super::recorded_locales(&p).is_empty());
+        let mut bare = planned(Op::Wait { ms: 1 }, None, &[], None);
+        bare.recorded = false;
+        assert_eq!(TypeScript::golden_text(&bare), "null");
+    }
+
+    #[test]
+    fn the_members_of_an_op_are_formatted_in_their_own_locales_only_when_they_differ() {
+        let member = |locales: &[&str]| {
+            let formatted: serde_json::Map<String, Value> = locales
+                .iter()
+                .map(|locale| ((*locale).to_owned(), json!({})))
+                .collect();
+            json!({"kind": "refused", "refusal": {"formatted": formatted}})
+        };
+        let values = |members: Vec<Value>| {
+            planned(
+                Op::Wait { ms: 1 },
+                Some(json!({"kind": "values", "of": members})),
+                &[],
+                None,
+            )
+        };
+        let same = values(vec![member(&["en", "fr"]), member(&["en", "fr"])]);
+        assert_eq!(super::member_locales(&same), None);
+        let found = values(vec![
+            json!({"kind": "value"}),
+            member(&["en"]),
+            member(&["en"]),
+        ]);
+        assert_eq!(super::member_locales(&found), None);
+        let differing = values(vec![member(&["en"]), member(&["en", "fr"]), member(&[])]);
+        let each = super::member_locales(&differing).expect("differing members");
+        assert_eq!(each.len(), 3);
+        assert_eq!(each[0].iter().collect::<Vec<_>>(), ["en"]);
+        assert_eq!(each[1].iter().collect::<Vec<_>>(), ["en", "fr"]);
+        assert!(each[2].is_empty());
+        let mut unrecorded = differing.clone();
+        unrecorded.recorded = false;
+        assert_eq!(super::member_locales(&unrecorded), None);
+        assert_eq!(
+            super::member_locales(&planned(Op::Wait { ms: 1 }, None, &[], None)),
+            None
+        );
+        assert_eq!(
+            super::member_locales(&planned(
+                Op::Wait { ms: 1 },
+                Some(json!({"kind": "value"})),
+                &[],
+                None
+            )),
+            None
+        );
     }
 }

@@ -1,0 +1,187 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "da9f7c2a377134e0ad835211345ebe1a5acde552944bbc9f53a33b41edf25f0c",
+  "fixture_sha256": "36f6541dcc39991917f242c8b77bdd91d1a1e07a8fd8d5d5e20f54bd8b663c33",
+  "feature": "sdk_host_capability",
+  "line": 15,
+  "title": "An export that needs storage on a host that provides none is refused before anything is sent",
+  "steps": [
+    {
+      "text": "the caller is anonymous on a host with no store",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.anonymous"
+        },
+        {
+          "op": "host.bare"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the widgets server has the widget \"w1\" named \"Anvil\" of kind \"tool\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "id": "w1",
+            "kind": "tool",
+            "name": "Anvil",
+            "op": "widget"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller remembers the widget \"w1\" through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "host.remember",
+          "id": "o2",
+          "sdk": "o1",
+          "widget": "w1"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "refused",
+          "refusal": {
+            "class": "call",
+            "code": "HOST_CAPABILITY_UNAVAILABLE",
+            "connect": "failed_precondition",
+            "emitter": "bones",
+            "formatted": {
+              "en": {
+                "hint": "The resource has changed since you loaded it. Please refresh and try again.",
+                "text": "Out of date"
+              },
+              "fr": {
+                "hint": "La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.",
+                "text": "Données obsolètes"
+              }
+            },
+            "message": "the host supplies no storage",
+            "platform": "PRECONDITION_FAILED",
+            "retryable": false
+          }
+        }
+      }
+    },
+    {
+      "text": "the call is refused with the code \"HOST_CAPABILITY_UNAVAILABLE\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.error",
+          "of": "o2",
+          "code": "HOST_CAPABILITY_UNAVAILABLE"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the call is refused by the emitter \"bones\" as \"failed_precondition\" with the platform code \"PRECONDITION_FAILED\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.error",
+          "of": "o2",
+          "platform": "PRECONDITION_FAILED",
+          "emitter": "bones",
+          "connect": "failed_precondition"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the refusal names the capability \"storage\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.error",
+          "of": "o2",
+          "capability": "storage"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the refusal renders as \"Out of date\" in \"en\" and as \"Données obsolètes\" in \"fr\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "catalog.render",
+          "id": "o3",
+          "of": "o2",
+          "locale": "en"
+        },
+        {
+          "op": "expect.value",
+          "of": "o3",
+          "fields": {
+            "text": "Out of date"
+          }
+        },
+        {
+          "op": "catalog.render",
+          "id": "o4",
+          "of": "o2",
+          "locale": "fr"
+        },
+        {
+          "op": "expect.value",
+          "of": "o4",
+          "fields": {
+            "text": "Données obsolètes"
+          }
+        }
+      ],
+      "outcome": {
+        "o3": {
+          "fields": {
+            "hint": "The resource has changed since you loaded it. Please refresh and try again.",
+            "text": "Out of date"
+          },
+          "kind": "value",
+          "message": "bones.sdk.v1.FormattedError"
+        },
+        "o4": {
+          "fields": {
+            "hint": "La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.",
+            "text": "Données obsolètes"
+          },
+          "kind": "value",
+          "message": "bones.sdk.v1.FormattedError"
+        }
+      }
+    },
+    {
+      "text": "the server served 0 request(s) to GetWidget",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": 0,
+            "method": "WidgetsService/GetWidget",
+            "op": "count"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

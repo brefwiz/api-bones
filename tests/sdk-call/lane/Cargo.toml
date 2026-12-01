@@ -35,9 +35,8 @@ api-bones-sdk = { path = "../../../api-bones-sdk" }
 # The native host boundary the uniffi exports of the test service are driven through.
 api-bones-sdk-ffi = { path = "../../../api-bones-sdk-ffi" }
 # The harness a foreign dispatcher pumps.
-api-bones-sdk-testkit = { path = "../../../api-bones-sdk-testkit", features = ["runtime"] }
+api-bones-sdk-testkit = { path = "../../../api-bones-sdk-testkit", features = ["lane"] }
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync"] }
-serde_json = "1"
 # The export the foreign side registers the runner of the steps through.
 uniffi = "0.31"
 

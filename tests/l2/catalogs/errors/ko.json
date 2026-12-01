@@ -1,0 +1,5 @@
+{
+  "api-bones-test-service.errors.WIDGET_LOCKED.title": "{holder}님이 위젯을 잠갔습니다",
+  "api-bones-test-service.errors.WIDGET_LOCKED.description": "{holder}님에게 해제를 요청하세요.",
+  "api-bones-test-service.errors.WIDGET_EMBARGOED.title": "위젯이 {until, date, medium}까지 제한되었습니다"
+}

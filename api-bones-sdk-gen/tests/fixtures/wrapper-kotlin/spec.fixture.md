@@ -17,5 +17,41 @@ sdk_surfaces:
       kotlin:
         delivery: package
         packages: [com.brefwiz.apibones.testservice]
+  sdk-object:
+    l2_methods:
+      contract.v1.WidgetsService/GetWidget:
+        rust: [open_view, reload]
+    targets:
+      kotlin:
+        delivery: package
+        packages: [com.brefwiz.apibones.testservice]
+  sdk-host-capability:
+    l2_methods:
+      contract.v1.WidgetsService/GetWidget:
+        rust: [remember_widget]
+    targets:
+      kotlin:
+        delivery: package
+        packages: [com.brefwiz.apibones.testservice]
+  sdk-error-catalogs:
+    targets:
+      kotlin:
+        delivery: package
+        packages: [com.brefwiz.apibones.testservice]
+  sdk-fleet-identity:
+    targets:
+      kotlin:
+        delivery: package
+        packages: [com.brefwiz.apibones.testservice]
+  sdk-browser-host:
+    l2_methods:
+      contract.v1.SessionService/OpenSession:
+        rust: [open_session]
+      contract.v1.SessionService/WhoAmI:
+        rust: [who_am_i]
+    targets:
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-test-service-sdk"]
 ---
 Fixture SPEC of the Kotlin wrapper golden test.

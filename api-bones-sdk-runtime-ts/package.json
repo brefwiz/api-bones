@@ -9,6 +9,10 @@
   "types": "dist/index.d.ts",
   "exports": {
     ".": {
+      "browser": {
+        "types": "./dist/browser.d.ts",
+        "default": "./dist/browser.js"
+      },
       "node": {
         "types": "./dist/node.d.ts",
         "default": "./dist/node.js"
@@ -57,7 +61,8 @@
   },
   "type": "module",
   "sideEffects": [
-    "./dist/node.js"
+    "./dist/node.js",
+    "./dist/browser.js"
   ],
   "overrides": {
     "nanoid": "^3.3.18"

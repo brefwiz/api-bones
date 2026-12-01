@@ -32,11 +32,13 @@ use std::collections::BTreeSet;
 use heck::ToUpperCamelCase;
 use quote::ToTokens;
 use syn::{
-    Attribute, Fields, FnArg, Ident, ImplItem, Item, ItemEnum, ItemImpl, ItemMod, Pat, Signature,
-    Type,
+    Attribute, Fields, FnArg, Ident, ImplItem, Item, ItemEnum, ItemImpl, ItemMod, ItemStruct, Pat,
+    Signature, Type,
 };
 
-use crate::attrs::{ClientArgs, ErrorArgs, ErrorVariantArgs, ExportArgs, find, tokens};
+use crate::attrs::{
+    ClientArgs, ErrorArgs, ErrorVariantArgs, ExportArgs, find, is_object_marker, tokens,
+};
 use crate::names::json_name;
 use crate::ty::{
     Env, HandleKind, ProtoRef, Return, Wire, classify_return, classify_wire, handle_kind,
@@ -52,6 +54,10 @@ pub struct Param {
     pub ty: String,
     /// The type is a reference, so the expansion passes `&field`.
     pub by_ref: bool,
+    /// The type is `&T` for a `#[client(object)]` type `T`: the parameter
+    /// crosses as a handle, is no field of the arguments message and is
+    /// looked up in the object table by the expansion.
+    pub object: bool,
 }
 
 impl Param {
@@ -201,6 +207,9 @@ pub struct Client {
     /// The Rust module path of the impl's `<Method>Args` messages, from
     /// `#[client(proto = ...)]`.
     pub proto: Option<String>,
+    /// The impl is of a `#[client(object)]` type: no instance constructor, no
+    /// options; its class wraps an object an export of a client made.
+    pub object: bool,
     /// The exports, in declaration order.
     pub exports: Vec<Export>,
     /// The options message of the impl's own `from_host`, the one parameter
@@ -216,9 +225,17 @@ pub struct Model {
     pub errors: Vec<ErrorType>,
     /// The `#[client]` impls and modules.
     pub clients: Vec<Client>,
+    /// The names of the `#[client(object)]` types, in source order.
+    pub objects: Vec<String>,
 }
 
 impl Model {
+    /// Whether `name` is a `#[client(object)]` type.
+    #[must_use]
+    pub fn is_object(&self, name: &str) -> bool {
+        self.objects.iter().any(|object| object == name)
+    }
+
     /// Reads one source text.
     ///
     /// # Errors
@@ -240,14 +257,46 @@ impl Model {
     /// message to arrive as, an export outside a `#[client]` impl, an async
     /// mismatch, or a receiver other than `&self`.
     pub fn from_files<'a>(files: impl IntoIterator<Item = &'a syn::File>) -> syn::Result<Self> {
+        Self::read_files(files, false)
+    }
+
+    /// Reads the annotated items as [`Model::from_files`] does, but accepts a
+    /// bare type name that is no scalar or error for an object type: a macro
+    /// sees one item and cannot tell, and its expansion asserts the
+    /// `ObjectType` bound instead.
+    ///
+    /// # Errors
+    ///
+    /// As [`Model::from_files`].
+    pub fn from_files_deferred<'a>(
+        files: impl IntoIterator<Item = &'a syn::File>,
+    ) -> syn::Result<Self> {
+        Self::read_files(files, true)
+    }
+
+    fn read_files<'a>(
+        files: impl IntoIterator<Item = &'a syn::File>,
+        deferred_objects: bool,
+    ) -> syn::Result<Self> {
         let mut items = Vec::new();
         for file in files {
             flatten(&file.items, &mut items);
         }
         let env = Env::strict(declared(&items));
+        let env = if deferred_objects {
+            env
+        } else {
+            env.with_objects(objects(&items)?)
+        };
         let mut model = Self::default();
         for item in items {
             match item {
+                Item::Struct(item) => {
+                    if let Some(attr) = find(&item.attrs, "client") {
+                        object_type(item, attr)?;
+                        model.objects.push(item.ident.to_string());
+                    }
+                }
                 Item::Enum(item) => {
                     if let Some(attr) = find(&item.attrs, "error") {
                         model.errors.push(error_type(item, attr)?);
@@ -299,6 +348,32 @@ fn declared(items: &[&Item]) -> BTreeSet<String> {
             _ => None,
         })
         .collect()
+}
+
+/// The names of the `#[client(object)]` structs.
+fn objects(items: &[&Item]) -> syn::Result<BTreeSet<String>> {
+    let mut names = BTreeSet::new();
+    for item in items {
+        if let Item::Struct(item) = item
+            && let Some(attr) = find(&item.attrs, "client")
+        {
+            object_type(item, attr)?;
+            names.insert(item.ident.to_string());
+        }
+    }
+    Ok(names)
+}
+
+/// A `#[client(object)]` struct: no generics, no `proto`, no `from_host`.
+fn object_type(item: &ItemStruct, attr: &Attribute) -> syn::Result<()> {
+    is_object_marker(attr)?;
+    if !item.generics.params.is_empty() {
+        return Err(syn::Error::new_spanned(
+            &item.generics,
+            "a `#[client(object)]` type has no generics",
+        ));
+    }
+    Ok(())
 }
 
 fn outside(span: proc_macro2::Span) -> syn::Error {
@@ -436,6 +511,7 @@ fn module_client(item: &ItemMod, env: &Env) -> syn::Result<Client> {
         module: true,
         surface: args.surface,
         proto: args.proto,
+        object: false,
         exports,
         options: None,
     })
@@ -461,6 +537,29 @@ fn client(item: &ItemImpl, env: &Env) -> syn::Result<Option<Client>> {
             "`#[client]` goes on an impl of a plain type name",
         )
     })?;
+    if args.object && env.knows_objects() && !env.declares_object(&ty) {
+        return Err(syn::Error::new_spanned(
+            &item.self_ty,
+            "`object` marks the impl of a `#[client(object)]` type, and this type has no such marker",
+        ));
+    }
+    if env.declares_object(&ty) && !args.object {
+        return Err(syn::Error::new_spanned(
+            &item.self_ty,
+            "the impl of a `#[client(object)]` type says `object` in its `#[client(...)]`",
+        ));
+    }
+    if args.object
+        && item
+            .items
+            .iter()
+            .any(|member| matches!(member, ImplItem::Fn(f) if f.sig.ident == "from_host"))
+    {
+        return Err(syn::Error::new_spanned(
+            &item.self_ty,
+            "an object type has no `from_host`: only an export of a client or of another object makes one",
+        ));
+    }
     let mut exports = Vec::new();
     for member in item.items.iter().filter_map(exported) {
         exports.push(export(&member, &args, env, false)?);
@@ -470,6 +569,7 @@ fn client(item: &ItemImpl, env: &Env) -> syn::Result<Option<Client>> {
         module: false,
         surface: args.surface,
         proto: args.proto,
+        object: args.object,
         exports,
         options: options(item)?,
     }))
@@ -585,7 +685,7 @@ fn input_of(
 ) -> syn::Result<Input> {
     let whole = types.iter().filter(|ty| names_message(ty, wire)).count();
     match (params.len(), whole) {
-        (1, 1) => Ok(Input::Message(params.remove(0))),
+        (1, 1) if !params[0].object => Ok(Input::Message(params.remove(0))),
         (_, 0) => Ok(Input::Fields(params)),
         _ => Err(syn::Error::new_spanned(
             ident,
@@ -668,15 +768,20 @@ fn export(
         let FnArg::Typed(typed) = input else {
             continue;
         };
+        let object = env.object_ref(&typed.ty).is_some();
         params.push(Param {
             name: plain_name(&typed.pat)?,
             ty: typed.ty.to_token_stream().to_string(),
             by_ref: matches!(*typed.ty, Type::Reference(_)),
+            object,
         });
-        param_types.push(typed.ty.as_ref());
+        if !object {
+            param_types.push(typed.ty.as_ref());
+        }
     }
     let method = sig.ident.to_string();
-    let wire = args_message(&sig.ident, &method, &args, client, !params.is_empty())?;
+    let data = params.iter().filter(|param| !param.object).count();
+    let wire = args_message(&sig.ident, &method, &args, client, data > 0)?;
     let input = input_of(&sig.ident, &method, &wire, params, &param_types)?;
     let ret = classify_return(&sig.output, args.sync, env)?;
     if shape == Shape::Constant && !matches!(ret, Return::Value(_)) {

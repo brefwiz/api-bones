@@ -1,0 +1,5 @@
+{
+  "api-bones-test-service.errors.WIDGET_LOCKED.title": "Приспособлението е заключено от {holder}",
+  "api-bones-test-service.errors.WIDGET_LOCKED.description": "Помолете {holder} да го освободи.",
+  "api-bones-test-service.errors.WIDGET_EMBARGOED.title": "Приспособлението е блокирано до {until, date, medium}"
+}

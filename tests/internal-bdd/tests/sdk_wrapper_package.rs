@@ -543,6 +543,21 @@ fn then_serving(
     assert_eq!(found["endpoints"], serde_json::json!([endpoint]));
 }
 
+#[then(expr = "the snapshot of the crate {string} has no method of the surface {string}")]
+fn then_no_surface(world: &mut WrapperWorld, name: String, surface: String) {
+    let out = world.out(&name);
+    let snapshot: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(out.join("l2-methods.json")).expect("a snapshot"))
+            .expect("json");
+    let left: Vec<_> = snapshot["methods"]
+        .as_array()
+        .expect("methods")
+        .iter()
+        .filter(|m| m["surface"] == surface.as_str())
+        .collect();
+    assert!(left.is_empty(), "methods of `{surface}` remain: {left:?}");
+}
+
 #[then(expr = "the TypeScript client of the crate {string} declares {string}")]
 fn then_declares(world: &mut WrapperWorld, name: String, signature: String) {
     let client =

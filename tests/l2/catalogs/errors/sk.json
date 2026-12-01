@@ -1,0 +1,5 @@
+{
+  "api-bones-test-service.errors.WIDGET_LOCKED.title": "Widget zamkol používateľ {holder}",
+  "api-bones-test-service.errors.WIDGET_LOCKED.description": "Požiadajte {holder} o uvoľnenie.",
+  "api-bones-test-service.errors.WIDGET_EMBARGOED.title": "Widget je zablokovaný do {until, date, medium}"
+}

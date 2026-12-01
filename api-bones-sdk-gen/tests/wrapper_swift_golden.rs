@@ -19,7 +19,7 @@ mod native_wrapper;
 #[path = "common/options.rs"]
 mod options;
 
-use generated::read;
+use generated::{assert_golden, read};
 use native_wrapper::{Language, descriptor_edited, descriptor_with_option, scratch};
 
 const PACKAGE_SWIFT: &str = include_str!("fixtures/wrapper-swift/golden/Package.swift");
@@ -42,6 +42,39 @@ const SWIFT: Language = Language {
     bindings: "tests/testdata/ffi/swift",
     spec: SPEC,
 };
+
+/// The surfaces of the fixture SPEC that list the Swift package.
+fn swift_surfaces() -> BTreeSet<&'static str> {
+    let mut listed = BTreeSet::new();
+    let mut surface = "";
+    for line in SPEC.lines() {
+        if let Some(name) = line
+            .strip_prefix("  ")
+            .and_then(|rest| rest.strip_suffix(':'))
+            .filter(|name| !name.starts_with(' '))
+        {
+            surface = name;
+        } else if line.trim() == "swift:" {
+            listed.insert(surface);
+        }
+    }
+    listed
+}
+
+/// The test service's `l2-methods.json` as the Swift package carries it: the
+/// document of the TypeScript package, named for the Swift one and reduced to
+/// the surfaces that list the Swift package.
+fn swift_l2_methods() -> serde_json::Value {
+    let text = include_str!("../../api-bones-test-service-sdk-ts/l2-methods.json")
+        .replace("@brefwiz/api-bones-test-service-sdk", "ApiBonesTestService");
+    let mut document: serde_json::Value = serde_json::from_str(&text).expect("a document");
+    let listed = swift_surfaces();
+    document["methods"]
+        .as_array_mut()
+        .expect("methods")
+        .retain(|method| listed.contains(method["surface"].as_str().expect("surface")));
+    document
+}
 
 /// Each file of the bindgen output by name, in name order.
 fn bindgen_files() -> Vec<(String, String)> {
@@ -86,16 +119,22 @@ fn the_package_written_is_the_golden_one() {
     ]
     .map(|(path, golden)| (path.to_owned(), golden.to_owned()))
     .to_vec();
-    expected.push((
-        "l2-methods.json".to_owned(),
-        include_str!("../../api-bones-test-service-sdk-ts/l2-methods.json")
-            .replace("@brefwiz/api-bones-test-service-sdk", "ApiBonesTestService"),
-    ));
     for (file, text) in bindgen_files() {
         expected.push((format!("Sources/ApiBonesTestServiceFFI/{file}"), text));
     }
+    let written: serde_json::Value =
+        serde_json::from_str(&read(&out, "l2-methods.json")).expect("l2-methods.json parses");
+    assert_eq!(written, swift_l2_methods(), "l2-methods.json");
     for (path, golden) in expected {
-        assert_eq!(read(&out, &path), golden, "{path}");
+        if path.starts_with("Sources/ApiBonesTestServiceFFI/") {
+            assert_eq!(read(&out, &path), golden, "{path}");
+        } else {
+            assert_golden(
+                &read(&out, &path),
+                &format!("wrapper-swift/golden/{path}"),
+                &golden,
+            );
+        }
     }
 }
 
@@ -171,7 +210,19 @@ fn no_wrapper_api_takes_roots_pins_or_a_verifier() {
             );
         }
     }
-    assert_eq!(CLIENT.matches("baseUrl: String?").count(), 4);
+    let document = swift_l2_methods();
+    let clients: BTreeSet<&str> = document["methods"]
+        .as_array()
+        .expect("methods")
+        .iter()
+        .map(|method| method["type"].as_str().expect("type"))
+        .filter(|ty| ty.ends_with("Client"))
+        .collect();
+    assert_eq!(
+        CLIENT.matches("baseUrl: String?").count(),
+        clients.len() + 1,
+        "the entry and each client of {clients:?} take the address once"
+    );
 }
 
 #[test]
@@ -262,8 +313,14 @@ fn bindings_whose_function_takes_other_labels_than_the_package_passes_are_refuse
 
 #[test]
 fn a_spec_that_lists_no_swift_package_is_refused() {
-    let spec = altered_spec(
-        "      swift:\n        delivery: package\n        packages: [ApiBonesTestService]\n",
+    let listed =
+        "      swift:\n        delivery: package\n        packages: [ApiBonesTestService]\n";
+    assert!(
+        SPEC.matches(listed).count() > 1,
+        "every surface lists the package"
+    );
+    let spec = SPEC.replace(
+        listed,
         "      swift:\n        delivery: package\n        packages: []\n",
     );
     SWIFT.refuses(
@@ -303,13 +360,21 @@ fn an_endpoint_the_crate_does_not_serve_is_refused() {
 }
 
 #[test]
-fn an_export_on_a_surface_that_does_not_list_the_package_is_refused() {
+fn an_export_of_a_surface_the_spec_does_not_list_is_refused() {
     let spec = altered_spec("  sdk-call:\n", "  other-surface:\n");
     SWIFT.refuses(
         "unknown-surface",
         &spec,
         &SWIFT.bindings(),
-        &["package `ApiBonesTestService` is not a swift target of surface `sdk-call`, which the exports of `api-bones-test-service-l2` name"],
+        &["names surface `sdk-call`, which `sdk_surfaces` does not list"],
+    );
+}
+
+#[test]
+fn an_export_of_a_surface_that_does_not_list_the_package_is_left_out() {
+    SWIFT.assert_unlisted_surface_left_out(
+        "Sources/ApiBonesTestService/ApiBonesClient.swift",
+        "api-surface.swift.txt",
     );
 }
 
@@ -393,6 +458,81 @@ fn declared_labels(text: &str, prefix: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
+/// The uniffi functions and objects the test service's `l2-methods.json`
+/// names: each export is the lower case of its wasm export name in the lower
+/// camel case of the bindgen, and each type has a `Ffi` object. The document
+/// lists only the exports a lane can call, so a sync method of an object is
+/// not in it; `formatError` is always called.
+fn surface_symbols(methods: &serde_json::Value) -> (BTreeSet<String>, BTreeSet<String>) {
+    let mut functions = BTreeSet::from(["formatError".to_owned()]);
+    let mut objects = BTreeSet::new();
+    for method in methods["methods"].as_array().expect("methods") {
+        let export = method["export"].as_str().expect("export").to_lowercase();
+        let mut name = String::new();
+        for (index, part) in export
+            .split('_')
+            .filter(|part| !part.is_empty())
+            .enumerate()
+        {
+            if index == 0 {
+                name.push_str(part);
+            } else {
+                name.push_str(&part[..1].to_uppercase());
+                name.push_str(&part[1..]);
+            }
+        }
+        functions.insert(name);
+        objects.insert(format!("{}Ffi", method["type"].as_str().expect("type")));
+    }
+    (functions, objects)
+}
+
+/// The symbols of the exports the Swift package leaves out because their
+/// surface lists no Swift package, though the bindgen output declares them.
+fn unlisted_symbols() -> (BTreeSet<String>, BTreeSet<String>) {
+    let all: serde_json::Value = serde_json::from_str(include_str!(
+        "../../api-bones-test-service-sdk-ts/l2-methods.json"
+    ))
+    .expect("l2-methods.json parses");
+    let (all_functions, all_objects) = surface_symbols(&all);
+    let (listed_functions, listed_objects) = surface_symbols(&swift_l2_methods());
+    (
+        all_functions
+            .difference(&listed_functions)
+            .cloned()
+            .collect(),
+        all_objects.difference(&listed_objects).cloned().collect(),
+    )
+}
+
+/// The functions the test service's bindgen output declares, with
+/// `formatError`, and the `Ffi` objects it gives a constructor: the package
+/// wraps every export, and builds only the clients, never an object a method
+/// returns.
+fn bindgen_symbols(bindgen: &str) -> (BTreeSet<String>, BTreeSet<String>) {
+    let mut functions = BTreeSet::from(["formatError".to_owned()]);
+    let mut constructed = BTreeSet::new();
+    let mut class = None;
+    for line in bindgen.lines() {
+        if let Some(rest) = line.strip_prefix("open class ") {
+            class = rest
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .next()
+                .filter(|name| name.ends_with("Ffi"))
+                .map(str::to_owned);
+        } else if line.starts_with("public convenience init(") {
+            constructed.extend(class.clone());
+        } else if let Some(rest) = line.strip_prefix("public func apiBones") {
+            let name: String = rest
+                .chars()
+                .take_while(char::is_ascii_alphanumeric)
+                .collect();
+            functions.insert(format!("apiBones{name}"));
+        }
+    }
+    (functions, constructed)
+}
+
 /// Every uniffi function, object and type the package names is declared by
 /// the bindgen output of the test service, and each call passes the labels
 /// its declaration has, so a rename or a changed signature in the bindgen
@@ -443,13 +583,33 @@ fn every_symbol_the_package_calls_is_declared_by_the_bindgen_output() {
             }
         }
     }
-    assert_eq!(functions.len(), 9, "{functions:?}");
-    assert_eq!(
-        objects,
-        BTreeSet::from(
-            ["EventsClientFfi", "NumbersClientFfi", "WidgetsClientFfi"].map(str::to_owned)
-        )
+    let l2 = bindgen_files()
+        .into_iter()
+        .find(|(name, _)| name == BINDGEN_L2)
+        .map(|(_, text)| text)
+        .expect("the bindgen output of the test service");
+    let (declared_functions, declared_objects) = bindgen_symbols(&l2);
+    let (unlisted_functions, unlisted_objects) = unlisted_symbols();
+    let expected_functions: BTreeSet<String> = declared_functions
+        .difference(&unlisted_functions)
+        .cloned()
+        .collect();
+    let expected_objects: BTreeSet<String> = declared_objects
+        .difference(&unlisted_objects)
+        .cloned()
+        .collect();
+    let (named_functions, named_objects) = surface_symbols(&swift_l2_methods());
+    assert!(
+        named_functions.is_subset(&expected_functions),
+        "{:?} is named by l2-methods.json and not declared by the bindgen output",
+        named_functions.difference(&expected_functions)
     );
+    assert!(
+        expected_objects.is_subset(&named_objects),
+        "{expected_objects:?}"
+    );
+    assert_eq!(functions, expected_functions, "{functions:?}");
+    assert_eq!(objects, expected_objects);
     for object in &objects {
         assert!(declares_type(&real, "class", object), "{object}");
     }

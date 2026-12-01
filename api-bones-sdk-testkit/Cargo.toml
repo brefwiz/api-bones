@@ -2,16 +2,18 @@
 #
 # The test lane of the api-bones SDK: the wire a foreign dispatcher speaks, the
 # harness object it pumps, the `Lane` that carries the Rust steps' calls to it
-# and the census that proves each lane carried every export. Never published,
-# never relicensed, never part of a release build.
+# and the census that proves each lane carried every export. Published to the
+# private brefwiz registry only, never relicensed, never part of a release build
+# of an SDK crate.
 [package]
 name = "api-bones-sdk-testkit"
-version = "0.0.0"
+version = "0.1.0"
 edition = "2024"
-publish = false
+publish = ["brefwiz"]
 authors = ["Gregoire Salingue"]
 license = "LicenseRef-Brefwiz-Proprietary"
 description = "The test lane of the api-bones SDK: the harness a foreign dispatcher pumps, the lane that carries the Rust steps' calls to it, and the census of what each lane carried."
+include = ["src/**", "proto/**", "build.rs", "LICENSE*"]
 
 [lints]
 workspace = true
@@ -21,24 +23,17 @@ path = "src/lib.rs"
 
 [features]
 default = []
-# The lane, the interpreter and the harness: everything that links the SDK, the
-# transport and the uniffi scaffolding. The step table, the compiler and the
-# goldens need none of it.
-runtime = [
+# The lane and the harness: everything that links the SDK, the transport and the
+# uniffi scaffolding. The step table, the compiler and the goldens need none of
+# it.
+lane = [
     "dep:api-bones-batch",
-    "dep:api-bones-page",
     "dep:api-bones-sdk",
-    "dep:api-bones-sdk-call-fixture",
     "dep:api-bones-sdk-ffi",
-    "dep:api-bones-test-service-l2",
     "dep:async-trait",
     "dep:buffa",
     "dep:buffa-types",
-    "dep:bytes",
     "dep:connectrpc",
-    "dep:http-body-util",
-    "dep:hyper",
-    "dep:hyper-util",
     "dep:tokio",
     "dep:uniffi",
     "dep:api-bones-protos",
@@ -47,29 +42,22 @@ runtime = [
 ]
 
 [dependencies]
-api-bones-batch = { path = "../api-bones-batch", optional = true }
-api-bones-page = { path = "../api-bones-page", optional = true }
-api-bones-sdk = { path = "../api-bones-sdk", features = ["testkit"], optional = true }
-# The one server every lane talks to, served in this process by `interp::served`.
-api-bones-sdk-call-fixture = { path = "../tests/sdk-call/fixture", optional = true }
-api-bones-sdk-ffi = { path = "../api-bones-sdk-ffi", features = ["testkit"], optional = true }
-api-bones-test-service-l2 = { path = "../tests/l2", features = ["uniffi", "sdk-all", "testkit"], optional = true }
+api-bones-batch = { version = "0.14.9", path = "../api-bones-batch", registry = "brefwiz", optional = true }
+api-bones-sdk = { version = "0.9.9", path = "../api-bones-sdk", registry = "brefwiz", features = ["testkit"], optional = true }
+api-bones-sdk-ffi = { version = "0.4.9", path = "../api-bones-sdk-ffi", registry = "brefwiz", features = ["testkit"], optional = true }
 async-trait = { version = "0.1", optional = true }
 buffa = { version = "0.9", optional = true }
 buffa-types = { version = "0.9", optional = true }
-bytes = { version = "1", optional = true }
 connectrpc = { version = "0.9.1", default-features = false, optional = true }
-http-body-util = { version = "0.1", optional = true }
-hyper = { version = "1", features = ["client", "http1"], optional = true }
-hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"], optional = true }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+serde_yaml = "0.9"
 sha2 = "0.10"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"], optional = true }
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"], optional = true }
 uniffi = { version = "0.31", features = ["tokio"], optional = true }
 
 [build-dependencies]
-api-bones-protos = { path = "../api-bones-protos", optional = true }
+api-bones-protos = { version = "0.11.2", path = "../api-bones-protos", registry = "brefwiz", optional = true }
 connectrpc-build = { version = "0.9", default-features = false, optional = true }
 protox = { version = "0.9", optional = true }

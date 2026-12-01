@@ -1,0 +1,5 @@
+{
+  "api-bones-test-service.errors.WIDGET_LOCKED.title": "Widget bloqueado por {holder}",
+  "api-bones-test-service.errors.WIDGET_LOCKED.description": "Peça a {holder} que o libere.",
+  "api-bones-test-service.errors.WIDGET_EMBARGOED.title": "Widget embargado até {until, date, medium}"
+}

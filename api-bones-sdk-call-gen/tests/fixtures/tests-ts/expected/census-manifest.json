@@ -1,6 +1,7 @@
 {
   "schema": "bones.sdk.manifest.v1",
   "idioms": ["await", "list", "prefetch", "first_page", "batch", "stream", "cancel", "span", "drop", "gc", "host.credential", "host.anonymous", "host.unauthenticated", "host.span_start", "host.span_end", "pages", "items", "leave", "error.class", "error.format", "concurrent", "spawn", "cache"],
+  "scope": {"f": ["rust", "typescript"]},
   "scenarios": [
     {"feature": "f", "slug": "the_value_of_a_response_can_be_refuted", "title": "The value of a response can be refuted", "ops_expected": 5, "sdk_ops": 2, "canary": null,
      "ops": [{"op": "fixture", "kind": "fixture", "idiom": null}, {"op": "host.caller", "kind": "host", "idiom": "host.credential"}, {"op": "open", "kind": "sdk", "idiom": null}, {"op": "call", "kind": "sdk", "idiom": "await"}, {"op": "expect.value", "kind": "expect", "idiom": null}]},

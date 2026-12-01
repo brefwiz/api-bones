@@ -12,7 +12,9 @@
  *
  * A CORS preflight (`OPTIONS` naming an `Origin`) is answered on the services'
  * address for loopback origins only; any other origin is refused with no CORS
- * header.
+ * header. Every other answer on that address, error and stream included,
+ * carries the loopback origin back with the credentials grant so a page can
+ * read it; an answer to any other origin carries no CORS header.
  *
  * Failures are scripted per request count and spent one request at a time:
  * `unavailable`, `unauthenticated` and `failing` (internal, which the SDK does
@@ -44,13 +46,46 @@ import { setTimeout as delay } from "node:timers/promises";
 import { create, type DescMessage, type DescMethodServerStreaming, type DescMethodUnary, type DescService, type MessageShape } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { connectNodeAdapter } from "@connectrpc/connect-node";
-import { encodeErrorInfo } from "@brefwiz/api-bones-connect";
+import { encodeErrorInfo, type ErrorArg } from "@brefwiz/api-bones-connect";
 import { contractRegistry } from "./contract.js";
 import { refuse } from "./control-guard.js";
 import { Listener, type Handle } from "./listener.js";
-import { preflight } from "./cors.js";
+import { preflight, responseHeaders } from "./cors.js";
 import { expiring, failing, throttled } from "./throttle.js";
-import type { Patch, Seen } from "./types.js";
+import type { Patch, Seen, WidgetRefusal } from "./types.js";
+
+/** The emitter of the service refusals `refusedWidgets` raises. */
+const WIDGET_EMITTER = "api-bones-test-service";
+
+/** The refusal a `GetWidget` of a refused widget answers: the Connect code names the platform code, the info names the service code and the one argument its message takes. */
+function widgetRefusal(refusal: WidgetRefusal): ConnectError {
+  const args = new Map<string, ErrorArg>();
+  let code: Code;
+  switch (refusal.code) {
+    case "WIDGET_LOCKED":
+      if (refusal.holder === undefined || refusal.until !== undefined) throw new Error("WIDGET_LOCKED names a holder and no instant");
+      args.set("holder", { kind: "string", value: refusal.holder });
+      code = Code.Aborted;
+      break;
+    case "WIDGET_EMBARGOED": {
+      if (refusal.until === undefined || refusal.holder !== undefined) throw new Error("WIDGET_EMBARGOED names an instant and no holder");
+      const at = Date.parse(refusal.until);
+      if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(refusal.until) || Number.isNaN(at)) throw new Error(`\`${refusal.until}\` is not an RFC 3339 instant`);
+      args.set("until", { kind: "timestamp", seconds: BigInt(Math.floor(at / 1000)), nanos: (((at % 1000) + 1000) % 1000) * 1_000_000 });
+      code = Code.FailedPrecondition;
+      break;
+    }
+    case "WIDGET_RETIRED":
+      if (refusal.holder !== undefined || refusal.until !== undefined) throw new Error("WIDGET_RETIRED names no argument");
+      code = Code.Aborted;
+      break;
+    default:
+      throw new Error(`\`${String(refusal.code)}\` is not a code of the test service`);
+  }
+  const error = new ConnectError("the widget is refused", code);
+  error.details.push({ type: "bones.v1.ErrorInfo", value: encodeErrorInfo({ code: refusal.code, emitter: WIDGET_EMITTER, args }) });
+  return error;
+}
 
 /** The request header that names the scenario a request was sent for. */
 export const SCENARIO_TOKEN_HEADER = "x-sdk-call-scenario";
@@ -98,6 +133,12 @@ function spend(owed: { count: number }): boolean {
 class SdkCallServer {
   /** The widgets the server holds, by id. */
   readonly widgets = new Map<string, string>();
+  /** The kind of each widget, by widget id. */
+  readonly kinds = new Map<string, string>();
+  /** How long the server takes to answer each widget, in milliseconds. */
+  widgetDelayMs = 0;
+  /** The widgets `GetWidget` refuses ahead of serving them, by widget id. */
+  readonly refusedWidgets = new Map<string, WidgetRefusal>();
   /** The pages of parts each widget has, by widget id; the cursor `cN` names page `N`. */
   readonly parts = new Map<string, string[][]>();
   /** Revision of the current scripted content; changes with every reset and every scripted list, so a cached chain never matches a later scenario. */
@@ -154,6 +195,9 @@ class SdkCallServer {
     this.#epoch += 1;
     this.#token = undefined;
     this.widgets.clear();
+    this.kinds.clear();
+    this.widgetDelayMs = 0;
+    this.refusedWidgets.clear();
     this.parts.clear();
     this.pages = [];
     this.revisionCounter += 1;
@@ -195,6 +239,16 @@ class SdkCallServer {
     if (patch.token !== undefined) this.#token = patch.token;
     scenario = patch.scenario ?? scenario;
     for (const [id, name] of Object.entries(patch.widgets ?? {})) this.widgets.set(id, name);
+    for (const [id, kind] of Object.entries(patch.kinds ?? {})) this.kinds.set(id, kind);
+    if (patch.widgetDelayMs !== undefined) this.widgetDelayMs = patch.widgetDelayMs;
+    for (const [id, refusal] of Object.entries(patch.refusedWidgets ?? {})) {
+      if (refusal === null) {
+        this.refusedWidgets.delete(id);
+        continue;
+      }
+      widgetRefusal(refusal); // refuses a code or argument no refusal could carry
+      this.refusedWidgets.set(id, refusal);
+    }
     for (const [id, pages] of Object.entries(patch.parts ?? {})) this.parts.set(id, pages);
     if (patch.parts !== undefined || patch.pages !== undefined) this.revisionCounter += 1;
     if (patch.pages !== undefined) this.pages = patch.pages;
@@ -296,9 +350,12 @@ class SdkCallServer {
           const asked = request as unknown as { id: string };
           await this.#admit(context.requestHeader);
           await this.#switchIfScripted();
+          if (this.widgetDelayMs > 0) await delay(this.widgetDelayMs, undefined, { signal: context.signal });
+          const refusal = this.refusedWidgets.get(asked.id);
+          if (refusal !== undefined) throw widgetRefusal(refusal);
           const name = this.widgets.get(asked.id);
           if (name === undefined) throw new ConnectError("no such widget", Code.NotFound);
-          return create(getWidget.output, { widget: { id: asked.id, name } } as never);
+          return create(getWidget.output, { widget: { id: asked.id, name, kind: this.kinds.get(asked.id) ?? "" } } as never);
         });
         const batch = method<DescMethodUnary>(widgets, "BatchGetWidgets");
         router.rpc(batch, async (request, context) => {
@@ -360,6 +417,7 @@ class SdkCallServer {
         response.end();
         return;
       }
+      for (const [name, value] of Object.entries(responseHeaders(request.headers.origin))) response.setHeader(name, value);
       if (this.garble && request.url?.startsWith("/contract.v1.NumbersService/")) {
         response.writeHead(200, { "content-type": request.headers["content-type"] ?? "application/proto" });
         response.end(Buffer.from([0xff, 0xff, 0xff]));

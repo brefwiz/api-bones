@@ -148,7 +148,14 @@ impl Plan<'_> {
         )
         .await;
         match &outcome {
-            Ok(_) => span.end(SpanStatus::Ok),
+            Ok(_) => {
+                // A stream's open is answered only by its first frame.
+                #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+                if !self.stream {
+                    env.answered();
+                }
+                span.end(SpanStatus::Ok);
+            }
             Err(error) if refusal::is(error, CANCELED) => span.end(SpanStatus::Unset),
             Err(error) => span.fail(&Error::from(error.clone())),
         }
@@ -327,9 +334,31 @@ impl CallEnv {
             }
         }
         if unauthenticated && notify {
-            if let Some(notify) = &self.unauthenticated {
-                notify();
-            }
+            self.session_ended();
+        }
+    }
+
+    /// A call of the env was answered: one sent with credentials proves the
+    /// session live, so its next end is told.
+    #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+    pub(super) fn answered(&self) {
+        if self.credentialed
+            && let Some(signals) = &self.signals
+        {
+            signals.live();
+        }
+    }
+
+    /// Tells the host the session ended: through the signals of the origin
+    /// when the env joined them, which tell every instance once, else at once.
+    fn session_ended(&self) {
+        #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+        if let Some(signals) = &self.signals {
+            signals.ended_here();
+            return;
+        }
+        if let Some(notify) = &self.unauthenticated {
+            notify();
         }
     }
 }

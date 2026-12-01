@@ -7,9 +7,10 @@
 //! escapes the generated directory or is written twice, and that `--check`
 //! sees every difference between the tree on disk and the rendering.
 
+mod browser;
 mod emit;
 mod kotlin;
-mod members;
+pub(crate) mod members;
 #[path = "core.rs"]
 mod suite;
 mod ts;
@@ -21,7 +22,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail, ensure};
-use clap::Args;
+use clap::{Args, ValueEnum};
 
 use members::Members;
 use suite::Emitter;
@@ -31,6 +32,20 @@ const MANIFEST: &str = "census-manifest.json";
 
 /// The directory an emitter writes into, under the language directory.
 const GENERATED: &str = "generated";
+
+/// The native-surface members file the browser host falls back to when
+/// `--members` declares none.
+const NATIVE_MEMBERS: &str = "docs/sdkspec-sdk-call.members.toml";
+
+/// The runtime the generated suite targets.
+#[derive(ValueEnum, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Host {
+    /// The language's own native runtime
+    #[default]
+    Native,
+    /// A browser; TypeScript only
+    Browser,
+}
 
 /// Arguments of `tests`.
 #[derive(Args, Debug, Clone)]
@@ -44,9 +59,35 @@ pub(crate) struct TestsArgs {
     /// directory per language
     #[arg(long, default_value = "tests/sdk-call")]
     pub root: PathBuf,
-    /// The members file of the surface
-    #[arg(long, default_value = "docs/sdkspec-sdk-call.members.toml")]
-    pub members: PathBuf,
+    /// A members file; repeatable. The one whose surface is `sdk-call` names
+    /// the native members the suite renders; every one declares the surfaces
+    /// that scope features to languages. Default: every
+    /// `docs/sdkspec-*.members.toml`
+    #[arg(long)]
+    pub members: Vec<PathBuf>,
+    /// The repository `SPEC.md` whose `sdk_surfaces` own the features
+    #[arg(long, default_value = "SPEC.md")]
+    pub spec: PathBuf,
+    /// The members file of the object surfaces: its `object.*` rows join the
+    /// rows of `--members`; an object op with no row there is `unsupported`
+    #[arg(long, default_value = "docs/sdkspec-sdk-object.members.toml")]
+    pub object_members: PathBuf,
+    /// The members file of the fleet surfaces: its `fleet.*` rows join the
+    /// rows of `--members`; a fleet op with no row there is `unsupported`
+    #[arg(long, default_value = "docs/sdkspec-node-transport.members.toml")]
+    pub fleet_members: PathBuf,
+    /// The members file of the error catalog surfaces: its `catalog.*` rows
+    /// join the rows of `--members`; a catalog op with no row there is
+    /// `unsupported`
+    #[arg(long, default_value = "docs/sdkspec-sdk-error-catalogs.members.toml")]
+    pub catalog_members: PathBuf,
+    /// The runtime the suite targets
+    #[arg(long, value_enum, default_value = "native")]
+    pub host: Host,
+    /// The members file of the host surfaces: its `host.*` rows join the rows
+    /// of `--members`, its `browser.*` rows only when `--host browser`
+    #[arg(long, default_value = "docs/sdkspec-browser-host.members.toml")]
+    pub host_members: PathBuf,
     /// Directory of the Layer 2 crate whose exports the calls name (holds
     /// Cargo.toml and src/): the order of a call's arguments is the order of
     /// the parameters the wrappers declare
@@ -58,9 +99,21 @@ pub(crate) struct TestsArgs {
 ///
 /// # Errors
 /// When no emitter exists for the language, or the crate cannot be read.
-fn emitter_for(lang: &str, krate: &Path, root: &Path) -> anyhow::Result<Box<dyn Emitter>> {
+fn emitter_for(
+    lang: &str,
+    host: Host,
+    krate: &Path,
+    root: &Path,
+) -> anyhow::Result<Box<dyn Emitter>> {
+    if host == Host::Browser && lang != "typescript" {
+        bail!("the browser host emits typescript only, not {lang}");
+    }
     match lang {
         "kotlin" => Ok(Box::new(kotlin::Kotlin::new(
+            api_bones_sdk_gen::features::read_model(krate)?,
+            owning_license(root)?,
+        ))),
+        "typescript" if host == Host::Browser => Ok(Box::new(browser::BrowserEmitter::new(
             api_bones_sdk_gen::features::read_model(krate)?,
             owning_license(root)?,
         ))),
@@ -109,8 +162,64 @@ fn license_above(start: &Path, ceiling: Option<&Path>) -> anyhow::Result<String>
 /// # Errors
 /// When the language has no emitter, or [`execute`] fails.
 pub(crate) fn run(args: &TestsArgs) -> anyhow::Result<()> {
-    let emitter = emitter_for(&args.lang, &args.krate, &args.root)?;
+    let emitter = emitter_for(&args.lang, args.host, &args.krate, &args.root)?;
     execute(emitter.as_ref(), args)
+}
+
+/// The members files a run reads: `given`, or every
+/// `docs/sdkspec-*.members.toml` when none is.
+///
+/// # Errors
+/// When the default directory cannot be read.
+fn members_files(given: &[PathBuf]) -> anyhow::Result<Vec<PathBuf>> {
+    if !given.is_empty() {
+        return Ok(given.to_vec());
+    }
+    let mut found: Vec<PathBuf> = std::fs::read_dir("docs")
+        .context("cannot read docs/")?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("sdkspec-") && name.ends_with(".members.toml"))
+        })
+        .collect();
+    found.sort();
+    Ok(found)
+}
+
+/// The native members read from `fallback` when it exists, its text added to
+/// `texts`; `None` otherwise.
+///
+/// # Errors
+/// When the file exists but cannot be read or loaded.
+fn browser_fallback(fallback: &Path, texts: &mut Vec<String>) -> anyhow::Result<Option<Members>> {
+    if !fallback.exists() {
+        return Ok(None);
+    }
+    texts.push(
+        std::fs::read_to_string(fallback)
+            .with_context(|| format!("cannot read {}", fallback.display()))?,
+    );
+    Ok(Some(Members::load(fallback)?))
+}
+
+/// The rows of the host members file `path` a suite for `host` renders: the
+/// `host.*` rows for every host, the `browser.*` rows for the browser only.
+/// None when the file does not exist.
+///
+/// # Errors
+/// When the file exists but cannot be read or is not a members file.
+fn host_members(path: &Path, host: Host) -> anyhow::Result<Option<Members>> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let mut members = Members::load(path)?;
+    if host != Host::Browser {
+        members.drop_rows("browser.");
+    }
+    Ok(Some(members))
 }
 
 /// Plans the suite, renders it with `emitter` and writes or checks the files.
@@ -120,12 +229,48 @@ pub(crate) fn run(args: &TestsArgs) -> anyhow::Result<()> {
 /// the emitter fails, a generated path escapes the generated directory or
 /// repeats, a file cannot be written, or `--check` finds drift.
 pub(crate) fn execute(emitter: &dyn Emitter, args: &TestsArgs) -> anyhow::Result<()> {
-    let members = Members::load(&args.members)?;
+    let paths = members_files(&args.members)?;
+    let mut texts = Vec::new();
+    let mut native = None;
+    for path in &paths {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("cannot read {}", path.display()))?;
+        if native.is_none() && Members::is_native_surface(&text) {
+            native = Some(Members::load(path)?);
+        }
+        texts.push(text);
+    }
+    if native.is_none() && args.host == Host::Browser {
+        native = browser_fallback(Path::new(NATIVE_MEMBERS), &mut texts)?;
+    }
+    let mut members = native.context("no members file declares the sdk-call surface")?;
+    if args.object_members.exists() {
+        members.add(Members::load(&args.object_members)?);
+    }
+    if args.fleet_members.exists() {
+        members.add(Members::load(&args.fleet_members)?);
+    }
+    if args.catalog_members.exists() {
+        members.add(Members::load(&args.catalog_members)?);
+    }
+    if let Some(host) = host_members(&args.host_members, args.host)? {
+        members.add(host);
+    }
+    let features = args.root.join("features");
+    let source = suite::ScopeSource {
+        spec_md: std::fs::read_to_string(&args.spec)
+            .with_context(|| format!("cannot read {}", args.spec.display()))?,
+        members: texts,
+        contract_dir: features.to_string_lossy().replace('\\', "/"),
+        model: emitter.model().cloned().unwrap_or_default(),
+        catalogs: suite::read_catalogs(&args.krate)?,
+    };
     let suite = suite::load(
-        &args.root.join("features"),
+        &features,
         &args.root.join("golden"),
         &members,
         emitter.target(),
+        &source,
     )?;
     let mut files: BTreeMap<PathBuf, String> = BTreeMap::new();
     for file in emitter.emit(&suite)? {
@@ -239,6 +384,7 @@ fn listing(dir: &Path, relative: &Path, out: &mut Vec<PathBuf>) -> anyhow::Resul
 
 #[cfg(test)]
 mod tests {
+    use super::members::Cell;
     use super::suite::testing::{FEATURE, MEMBERS, goldens};
     use super::suite::{Generated, Suite};
     use super::*;
@@ -314,11 +460,26 @@ mod tests {
         }
         let members = tmp.0.join("members.toml");
         std::fs::write(&members, MEMBERS).expect("members");
+        let spec = tmp.0.join("SPEC.md");
+        std::fs::write(
+            &spec,
+            format!(
+                "sdk_surfaces:\n  sdk-call:\n    contract: {}/features/f.feature\n    targets:\n      rust:\n        delivery: package\n      kotlin:\n        delivery: package\n",
+                root.display()
+            ),
+        )
+        .expect("spec");
         TestsArgs {
             lang: "kotlin".into(),
             check: false,
             root,
-            members,
+            members: vec![members],
+            spec,
+            object_members: tmp.0.join("absent-object-members.toml"),
+            fleet_members: tmp.0.join("absent-fleet-members.toml"),
+            catalog_members: tmp.0.join("absent-catalog-members.toml"),
+            host: Host::Native,
+            host_members: tmp.0.join("absent-host-members.toml"),
             krate: PathBuf::from("k"),
         }
     }
@@ -332,15 +493,103 @@ mod tests {
 
     #[test]
     fn no_emitter_exists_for_an_unknown_language() {
+        let args = no_emitter_args();
+        let error = run(&args).expect_err("no emitter");
+        assert!(error.to_string().contains("no emitter for cobol"));
+    }
+
+    #[test]
+    fn the_browser_host_refuses_a_language_other_than_typescript() {
         let args = TestsArgs {
+            lang: "kotlin".into(),
+            host: Host::Browser,
+            ..no_emitter_args()
+        };
+        let error = run(&args).expect_err("kotlin has no browser host");
+        assert!(
+            error.to_string().contains("typescript only, not kotlin"),
+            "{error}"
+        );
+    }
+
+    fn no_emitter_args() -> TestsArgs {
+        TestsArgs {
             lang: "cobol".into(),
             check: false,
             root: PathBuf::from("r"),
-            members: PathBuf::from("m"),
+            members: vec![PathBuf::from("m")],
+            spec: PathBuf::from("s"),
+            object_members: PathBuf::from("o"),
+            fleet_members: PathBuf::from("f"),
+            catalog_members: PathBuf::from("c"),
+            host: Host::Native,
+            host_members: PathBuf::from("h"),
             krate: PathBuf::from("k"),
-        };
-        let error = run(&args).expect_err("no emitter");
-        assert!(error.to_string().contains("no emitter for cobol"));
+        }
+    }
+
+    #[test]
+    fn the_browser_fallback_loads_the_native_members_and_their_text() {
+        let tmp = Tmp::new();
+        let file = tmp.0.join("native.toml");
+        std::fs::write(&file, MEMBERS).expect("members");
+        let mut texts = Vec::new();
+        let loaded = browser_fallback(&file, &mut texts).expect("loads");
+        assert!(loaded.is_some());
+        assert_eq!(texts, vec![MEMBERS.to_owned()]);
+        let mut none = Vec::new();
+        let absent = browser_fallback(&tmp.0.join("absent.toml"), &mut none).expect("absent");
+        assert!(absent.is_none() && none.is_empty());
+    }
+
+    #[test]
+    fn host_members_are_read_under_every_host() {
+        let tmp = Tmp::new();
+        let mut args = project(&tmp);
+        args.host_members = tmp.0.join("host.toml");
+        std::fs::write(&args.host_members, "not toml [").expect("host members");
+        for host in [Host::Native, Host::Browser] {
+            args.host = host;
+            let error = execute(&fake(vec![("A.kt", "a")]), &args).expect_err("joined and unsound");
+            assert!(error.to_string().contains("host.toml"), "{error:#}");
+        }
+    }
+
+    const HOST_MEMBERS: &str = include_str!("../../../docs/sdkspec-browser-host.members.toml");
+
+    #[test]
+    fn a_native_target_resolves_the_host_rows_and_not_the_browser_rows() {
+        let tmp = Tmp::new();
+        let file = tmp.0.join("host.toml");
+        std::fs::write(&file, HOST_MEMBERS).expect("host members");
+        let native = host_members(&file, Host::Native)
+            .expect("loads")
+            .expect("exists");
+        assert!(matches!(
+            native.cell("typescript", "host.bare"),
+            Cell::Locked { .. }
+        ));
+        assert!(matches!(
+            native.cell("kotlin", "host.remember"),
+            Cell::Locked { .. }
+        ));
+        assert_eq!(native.cell("typescript", "browser.recall"), Cell::Missing);
+        let browser = host_members(&file, Host::Browser)
+            .expect("loads")
+            .expect("exists");
+        assert!(matches!(
+            browser.cell("typescript", "browser.recall"),
+            Cell::Locked { .. }
+        ));
+        assert!(matches!(
+            browser.cell("typescript", "host.bare"),
+            Cell::Locked { .. }
+        ));
+        assert!(
+            host_members(&tmp.0.join("absent.toml"), Host::Native)
+                .expect("absent")
+                .is_none()
+        );
     }
 
     #[test]
@@ -470,7 +719,7 @@ mod tests {
     fn a_missing_members_file_is_refused() {
         let tmp = Tmp::new();
         let mut args = project(&tmp);
-        args.members = tmp.0.join("absent.toml");
+        args.members = vec![tmp.0.join("absent.toml")];
         let error = execute(&fake(vec![]), &args).expect_err("no members");
         assert!(error.to_string().contains("cannot read"), "{error}");
     }

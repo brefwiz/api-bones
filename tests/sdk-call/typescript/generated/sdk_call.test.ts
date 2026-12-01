@@ -3,13 +3,15 @@
 import { test } from "node:test";
 
 import * as sdk from "@brefwiz/api-bones-test-service-sdk";
+import type * as Package from "@brefwiz/api-bones-test-service-sdk";
 
 import { SdkCallKit } from "./HostKit.ts";
 import { Judge, Outcomes, Projector, taken } from "./Projector.ts";
 
 // The scenarios of the feature `sdk_call`: one flat test each, run by the host kit.
+// A scenario of the error catalogs opens its own module instance of the package (`SdkCallKit.freshSdk`).
 // The suite runs as one process (`node --test --test-isolation=none`).
-SdkCallKit.pin("aa1ae533bfe2b41e854c42b7639c409a6ddaf2f5d2a4f5b495e6e0b65f239ac4", "51d6132242d6242dedc6964e074a10196c8612cdb2e87d263fabb9988c1474bf");
+SdkCallKit.pin("a04ffc7067ac3d590b8ec6fa41f6654b76bf8b7a36d10edd0b0be9d36fbc0a8b", "f81c76ed77117b4fc590a886e066c82ad044a2aaf7fb0b10308e7571729c5c8e");
 
 test("The parts of a widget are listed page by page through the SDK", async () => {
   await SdkCallKit.scenario("The parts of a widget are listed page by page through the SDK", "the_parts_of_a_widget_are_listed_page_by_page_through_the_sdk", 10, null, async (sc) => {
@@ -33,7 +35,7 @@ test("The parts of a widget are listed page by page through the SDK", async () =
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 3, stepText: "the caller lists the parts of the widget \"w1\" through the SDK", index: 6, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -50,7 +52,7 @@ test("The parts of a widget are listed page by page through the SDK", async () =
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[\"bolt\",\"nut\",\"washer\"],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[\"bolt\",\"nut\"],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[\"washer\"],\"revision\":true}],\"refusal\":null}", "o2");
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[\"bolt\",\"nut\",\"washer\"],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[\"bolt\",\"nut\"],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[\"washer\"],\"revision\":true}],\"refusal\":null}", "o2");
       return t;
     });
     await sc.op({ step: 4, stepText: "the caller received the part pages \"bolt,nut|washer\"", index: 7, op: "expect.pages", kind: "expect" }, () => Judge.pages(out, "o2", "[[\"bolt\",\"nut\"],[\"washer\"]]"));
@@ -83,7 +85,7 @@ test("The parts listed are those of the widget the request names", async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 5, stepText: "the caller lists the parts of the widget \"w2\" through the SDK", index: 8, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -100,7 +102,7 @@ test("The parts listed are those of the widget the request names", async () => {
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[\"handle\"],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":false,\"items\":[\"handle\"],\"revision\":true}],\"refusal\":null}", "o2");
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[\"handle\"],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":false,\"items\":[\"handle\"],\"revision\":true}],\"refusal\":null}", "o2");
       return t;
     });
     await sc.op({ step: 6, stepText: "the caller received the part pages \"handle\"", index: 9, op: "expect.pages", kind: "expect" }, () => Judge.pages(out, "o2", "[[\"handle\"]]"));
@@ -130,7 +132,7 @@ test("A part list the server confirms unchanged is replayed from the revision ca
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 3, stepText: "the revision cache holds the parts of the widget \"w1\"", index: 6, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -147,7 +149,7 @@ test("A part list the server confirms unchanged is replayed from the revision ca
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[\"bolt\",\"nut\",\"washer\"],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[\"bolt\",\"nut\"],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[\"washer\"],\"revision\":true}],\"refusal\":null}", "o2");
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[\"bolt\",\"nut\",\"washer\"],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[\"bolt\",\"nut\"],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[\"washer\"],\"revision\":true}],\"refusal\":null}", "o2");
       return t;
     });
     await sc.op({ step: 3, stepText: "the revision cache holds the parts of the widget \"w1\"", index: 7, op: "expect.no_error", kind: "expect" }, () => Judge.noError(out, "o4"));
@@ -169,7 +171,7 @@ test("A part list the server confirms unchanged is replayed from the revision ca
       const started = performance.now();
       const t = await taken(() => r_o6.span?.spanContext());
       out.took(started);
-      out.record("o7", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}");
+      out.record("o7", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}");
       return t;
     });
     const r_o8 = await sc.op({ step: 4, stepText: "the caller lists the parts of the widget \"w1\" through the SDK", index: 13, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -186,7 +188,7 @@ test("A part list the server confirms unchanged is replayed from the revision ca
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o8", Projector.walk(pages, items, over, t.refusal), "{\"items\":[\"bolt\",\"nut\",\"washer\"],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":true,\"has_next\":true,\"items\":[\"bolt\",\"nut\"],\"revision\":true},{\"from_cache\":true,\"has_next\":false,\"items\":[\"washer\"],\"revision\":true}],\"refusal\":null}", "o6");
+      out.record("o8", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[\"bolt\",\"nut\",\"washer\"],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":true,\"has_next\":true,\"items\":[\"bolt\",\"nut\"],\"revision\":true},{\"from_cache\":true,\"has_next\":false,\"items\":[\"washer\"],\"revision\":true}],\"refusal\":null}", "o6");
       return t;
     });
     await sc.op({ step: 5, stepText: "the caller received the part pages \"bolt,nut|washer\"", index: 14, op: "expect.pages", kind: "expect" }, () => Judge.pages(out, "o6", "[[\"bolt\",\"nut\"],[\"washer\"]]"));
@@ -218,7 +220,7 @@ test("A part cursor the server refuses as expired ends the walk with a PageError
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 4, stepText: "the caller lists the parts of the widget \"w1\" through the SDK", index: 7, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -235,7 +237,7 @@ test("A part cursor the server refuses as expired ends the walk with a PageError
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[\"bolt\",\"nut\"],\"kind\":\"walk\",\"over\":false,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[\"bolt\"],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[\"nut\"],\"revision\":true}],\"refusal\":{\"class\":\"page\",\"code\":\"CURSOR_EXPIRED\",\"connect\":\"invalid_argument\",\"delivered_items\":2,\"delivered_pages\":2,\"formatted\":{\"en\":{\"hint\":\"Please review the highlighted fields and try again.\",\"text\":\"Validation failed\"},\"fr\":{\"hint\":\"Veuillez vérifier les champs indiqués et réessayer.\",\"text\":\"Échec de la validation\"}},\"message\":\"the list cursor expired\",\"page_kind\":\"cursor_expired\",\"platform\":\"VALIDATION_FAILED\",\"retryable\":false}}", "o2");
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, ["en", "fr"]), "{\"items\":[\"bolt\",\"nut\"],\"kind\":\"walk\",\"over\":false,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[\"bolt\"],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[\"nut\"],\"revision\":true}],\"refusal\":{\"class\":\"page\",\"code\":\"CURSOR_EXPIRED\",\"connect\":\"invalid_argument\",\"delivered_items\":2,\"delivered_pages\":2,\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Please review the highlighted fields and try again.\",\"text\":\"Validation failed\"},\"fr\":{\"hint\":\"Veuillez vérifier les champs indiqués et réessayer.\",\"text\":\"Échec de la validation\"}},\"message\":\"the list cursor expired\",\"page_kind\":\"cursor_expired\",\"platform\":\"VALIDATION_FAILED\",\"retryable\":false}}", "o2");
       return t;
     });
     await sc.op({ step: 5, stepText: "the caller received the part pages \"bolt|nut\"", index: 8, op: "expect.pages", kind: "expect" }, () => Judge.pages(out, "o2", "[[\"bolt\"],[\"nut\"]]"));
@@ -265,7 +267,7 @@ test("A part list asks the server for pages of the size the caller names", async
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 3, stepText: "the caller lists the parts of the widget \"w1\" with the page size 2 through the SDK", index: 6, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -282,7 +284,7 @@ test("A part list asks the server for pages of the size the caller names", async
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[\"bolt\",\"nut\",\"washer\"],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[\"bolt\",\"nut\"],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[\"washer\"],\"revision\":true}],\"refusal\":null}", "o2");
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[\"bolt\",\"nut\",\"washer\"],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[\"bolt\",\"nut\"],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[\"washer\"],\"revision\":true}],\"refusal\":null}", "o2");
       return t;
     });
     await sc.op({ step: 4, stepText: "the caller received the part pages \"bolt,nut|washer\"", index: 7, op: "expect.pages", kind: "expect" }, () => Judge.pages(out, "o2", "[[\"bolt\",\"nut\"],[\"washer\"]]"));
@@ -312,7 +314,7 @@ test("The parts of a widget the server does not know are refused as not found", 
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 3, stepText: "the caller lists the parts of the widget \"w9\" through the SDK", index: 6, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -329,7 +331,7 @@ test("The parts of a widget the server does not know are refused as not found", 
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[],\"kind\":\"walk\",\"over\":false,\"pages\":[],\"refusal\":{\"class\":\"page\",\"code\":\"RESOURCE_NOT_FOUND\",\"connect\":\"not_found\",\"delivered_items\":0,\"delivered_pages\":0,\"formatted\":{\"en\":{\"text\":\"Not found\"},\"fr\":{\"text\":\"Introuvable\"}},\"message\":\"no such widget\",\"page_kind\":\"rpc\",\"platform\":\"RESOURCE_NOT_FOUND\",\"retryable\":false}}", "o2");
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, ["en", "fr"]), "{\"items\":[],\"kind\":\"walk\",\"over\":false,\"pages\":[],\"refusal\":{\"class\":\"page\",\"code\":\"RESOURCE_NOT_FOUND\",\"connect\":\"not_found\",\"delivered_items\":0,\"delivered_pages\":0,\"formatted\":{\"en\":{\"text\":\"Not found\"},\"fr\":{\"text\":\"Introuvable\"}},\"message\":\"no such widget\",\"page_kind\":\"rpc\",\"platform\":\"RESOURCE_NOT_FOUND\",\"retryable\":false}}", "o2");
       return t;
     });
     await sc.op({ step: 4, stepText: "the call is refused with the platform code \"RESOURCE_NOT_FOUND\"", index: 7, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o4", "{\"platform\":\"RESOURCE_NOT_FOUND\"}"));
@@ -353,7 +355,7 @@ test("A call with no trace context starts a new trace", async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o2", Projector.of(t, (v) => Projector.value(v, sdk.WidgetSchema)), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.value(v, sdk.WidgetSchema), []), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
       return t;
     });
     await sc.op({ step: 3, stepText: "the response is the widget \"w1\" named \"Anvil\"", index: 4, op: "expect.value", kind: "expect" }, () => Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}"));
@@ -378,7 +380,7 @@ test("A call inside a caller trace continues that trace", async () => {
       const started = performance.now();
       const t = await taken(() => sc.host.trace("0af7651916cd43dd8448eb211c80319c", "b7ad6b7169203331").run(() => r_o1.widgetsClient.getWidget("w1")));
       out.took(started);
-      out.record("o2", Projector.of(t, (v) => Projector.value(v, sdk.WidgetSchema)), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.value(v, sdk.WidgetSchema), []), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
       return t;
     });
     await sc.op({ step: 4, stepText: "the response is the widget \"w1\" named \"Anvil\"", index: 5, op: "expect.value", kind: "expect" }, () => Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}"));
@@ -401,7 +403,7 @@ test("Each call states the call budget", async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o2", Projector.of(t, (v) => Projector.value(v, sdk.WidgetSchema)), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.value(v, sdk.WidgetSchema), []), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
       return t;
     });
     await sc.op({ step: 3, stepText: "the response is the widget \"w1\" named \"Anvil\"", index: 4, op: "expect.value", kind: "expect" }, () => Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}"));
@@ -427,12 +429,12 @@ test("A batch's call budget starts when the batch is first read", async () => {
       out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}");
       return handle;
     });
-    await sc.op({ step: 4, stepText: "the caller waits 1100 ms", index: 5, op: "wait", kind: "sdk" }, () => new Promise<void>((resolve) => setTimeout(resolve, 1100)));
+    await sc.fixture({ step: 4, stepText: "the server saw 0 request(s)", index: 5, op: "fixture", kind: "fixture" }, "{\"eq\":0,\"op\":\"count\"}");
     const r_o3 = await sc.op({ step: 5, stepText: "the caller reads the batch", index: 6, op: "batch.read", kind: "sdk", member: "ok", idiom: "batch" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const all: any[] = []; for await (const chunk of r_o2) for (const item of chunk) all.push(item); return all; });
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.values(v.map((item) => Projector.value(item.ok, sdk.WidgetSchema)))), "{\"kind\":\"values\",\"of\":[{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w2\",\"kind\":\"\",\"name\":\"Bolt\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}]}", "o2");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.values(v.map((item) => Projector.value(item.ok, sdk.WidgetSchema))), []), "{\"kind\":\"values\",\"of\":[{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w2\",\"kind\":\"\",\"name\":\"Bolt\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}]}", "o2");
       return t;
     });
     await sc.op({ step: 6, stepText: "the batch delivered the widgets \"w1=Anvil,w2=Bolt\" in request order", index: 7, op: "expect.batch", kind: "expect", member: "ok" }, () => Judge.batch(out, "o3", "[{\"id\":\"w1\",\"name\":\"Anvil\"},{\"id\":\"w2\",\"name\":\"Bolt\"}]", true));
@@ -457,7 +459,7 @@ test("A retried call keeps one deadline", async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o2", Projector.of(t, (v) => Projector.value(v, sdk.WidgetSchema)), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.value(v, sdk.WidgetSchema), []), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
       return t;
     });
     await sc.op({ step: 4, stepText: "the response is the widget \"w1\" named \"Anvil\"", index: 5, op: "expect.value", kind: "expect" }, () => Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}"));
@@ -482,7 +484,7 @@ test("A throttled call is asked again after the wait the server named", async ()
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o2", Projector.of(t, (v) => Projector.value(v, sdk.WidgetSchema)), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.value(v, sdk.WidgetSchema), []), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
       return t;
     });
     await sc.op({ step: 4, stepText: "the response is the widget \"w1\" named \"Anvil\"", index: 5, op: "expect.value", kind: "expect" }, () => Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}"));
@@ -506,7 +508,7 @@ test("A wait past five seconds is not sat out", async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o2", Projector.of(t, (v) => Projector.static(v)), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"RATE_LIMITED\",\"connect\":\"resource_exhausted\",\"formatted\":{\"en\":{\"hint\":\"You're going too fast. Please slow down and try again.\",\"text\":\"Too many requests\"},\"fr\":{\"hint\":\"Vous allez trop vite. Veuillez ralentir et réessayer.\",\"text\":\"Trop de requêtes\"}},\"message\":\"the server is throttling\",\"platform\":\"RATE_LIMITED\",\"retryable\":true,\"wait_ms\":6000}}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"RATE_LIMITED\",\"connect\":\"resource_exhausted\",\"formatted\":{\"en\":{\"hint\":\"You're going too fast. Please slow down and try again.\",\"text\":\"Too many requests\"},\"fr\":{\"hint\":\"Vous allez trop vite. Veuillez ralentir et réessayer.\",\"text\":\"Trop de requêtes\"}},\"message\":\"the server is throttling\",\"platform\":\"RATE_LIMITED\",\"retryable\":true,\"wait_ms\":6000}}");
       return t;
     });
     await sc.op({ step: 4, stepText: "the call is refused with the platform code \"RATE_LIMITED\"", index: 5, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o2", "{\"platform\":\"RATE_LIMITED\"}"));
@@ -531,7 +533,7 @@ test("A failure that is not transient is not asked again", async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o2", Projector.of(t, (v) => Projector.static(v)), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"INTERNAL_SERVER_ERROR\",\"connect\":\"internal\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the server failed\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"INTERNAL_SERVER_ERROR\",\"connect\":\"internal\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the server failed\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}");
       return t;
     });
     await sc.op({ step: 4, stepText: "the call is refused with the platform code \"INTERNAL_SERVER_ERROR\"", index: 5, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o2", "{\"platform\":\"INTERNAL_SERVER_ERROR\"}"));
@@ -555,7 +557,7 @@ test("An identity change before the send refuses the call and sends nothing", as
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o2", Projector.of(t, (v) => Projector.static(v)), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}");
       return t;
     });
     await sc.op({ step: 4, stepText: "the call is refused with the code \"IDENTITY_CHANGED\"", index: 5, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o2", "{\"code\":\"IDENTITY_CHANGED\"}"));
@@ -584,7 +586,7 @@ test("An identity change after the response refuses the delivery", async () => {
       const started = performance.now();
       const t = await r_o3;
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => Projector.static(v)), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}");
+      out.record("o4", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}");
       return t;
     });
     await sc.op({ step: 4, stepText: "the call is refused with the code \"IDENTITY_CHANGED\"", index: 9, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o4", "{\"code\":\"IDENTITY_CHANGED\"}"));
@@ -593,61 +595,60 @@ test("An identity change after the response refuses the delivery", async () => {
 });
 
 test("A list gives each page its own call budget", async () => {
-  await SdkCallKit.scenario("A list gives each page its own call budget", "a_list_gives_each_page_its_own_call_budget", 13, null, async (sc) => {
+  await SdkCallKit.scenario("A list gives each page its own call budget", "a_list_gives_each_page_its_own_call_budget", 12, null, async (sc) => {
     const out = new Outcomes();
     await sc.fixture({ step: 0, stepText: "the numbers server has the pages \"1,2|3,4|5\"", index: 0, op: "fixture", kind: "fixture" }, "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}");
-    await sc.fixture({ step: 1, stepText: "the numbers server takes 1100 ms to answer each page", index: 1, op: "fixture", kind: "fixture" }, "{\"ms\":1100,\"op\":\"page_delay\"}");
-    await sc.op({ step: 2, stepText: "the SDK caller is \"ada\" of organization \"acme\"", index: 2, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme"));
-    let r_o1 = await sc.op({ step: 3, stepText: "the caller has opened a list of the numbers through the SDK", index: 3, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    await sc.op({ step: 1, stepText: "the SDK caller is \"ada\" of organization \"acme\"", index: 1, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme"));
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has opened a list of the numbers through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}");
       return handle;
     });
-    let r_o2 = await sc.op({ step: 3, stepText: "the caller has opened a list of the numbers through the SDK", index: 4, op: "list.open", kind: "sdk", member: "list", idiom: "list" }, async () => {
+    let r_o2 = await sc.op({ step: 2, stepText: "the caller has opened a list of the numbers through the SDK", index: 3, op: "list.open", kind: "sdk", member: "list", idiom: "list" }, async () => {
       const handle = r_o1.numbersClient.list();
       out.handle(handle);
       out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}");
       return handle;
     });
-    const r_o3 = await sc.op({ step: 3, stepText: "the caller has opened a list of the numbers through the SDK", index: 5, op: "list.span", kind: "sdk", member: "span?.spanContext()", idiom: "span" }, async () => {
+    const r_o3 = await sc.op({ step: 2, stepText: "the caller has opened a list of the numbers through the SDK", index: 4, op: "list.span", kind: "sdk", member: "span?.spanContext()", idiom: "span" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
-    const r_o4 = await sc.op({ step: 4, stepText: "the caller has read the first page of the list", index: 6, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
+    const r_o4 = await sc.op({ step: 3, stepText: "the caller has read the first page of the list", index: 5, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
       return t;
     });
-    const r_o5 = await sc.op({ step: 5, stepText: "the caller has read the next page of the list", index: 7, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
+    const r_o5 = await sc.op({ step: 4, stepText: "the caller has read the next page of the list", index: 6, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o5", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true}}", "o2");
+      out.record("o5", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true}}", "o2");
       return t;
     });
-    const r_o6 = await sc.op({ step: 6, stepText: "the caller has read the next page of the list", index: 8, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
+    const r_o6 = await sc.op({ step: 5, stepText: "the caller has read the next page of the list", index: 7, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o6", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}}", "o2");
+      out.record("o6", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}}", "o2");
       return t;
     });
-    const r_o7 = await sc.op({ step: 7, stepText: "the caller reads the next page of the list", index: 9, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
+    const r_o7 = await sc.op({ step: 6, stepText: "the caller reads the next page of the list", index: 8, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o7", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"end\"}", "o2");
+      out.record("o7", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"end\"}", "o2");
       return t;
     });
-    await sc.op({ step: 8, stepText: "the caller received the pages \"1,2|3,4|5\"", index: 10, op: "expect.pages", kind: "expect" }, () => Judge.pages(out, "o2", "[[1,2],[3,4],[5]]"));
-    await sc.fixture({ step: 9, stepText: "the server saw 3 request(s)", index: 11, op: "fixture", kind: "fixture" }, "{\"eq\":3,\"op\":\"count\"}");
-    await sc.fixture({ step: 10, stepText: "every request the server saw stated a call budget above 29000 ms and at most 30000 ms", index: 12, op: "fixture", kind: "fixture" }, "{\"above_ms\":29000,\"at_most_ms\":30000,\"op\":\"budget\"}");
+    await sc.op({ step: 7, stepText: "the caller received the pages \"1,2|3,4|5\"", index: 9, op: "expect.pages", kind: "expect" }, () => Judge.pages(out, "o2", "[[1,2],[3,4],[5]]"));
+    await sc.fixture({ step: 8, stepText: "the server saw 3 request(s)", index: 10, op: "fixture", kind: "fixture" }, "{\"eq\":3,\"op\":\"count\"}");
+    await sc.fixture({ step: 9, stepText: "every request the server saw stated a call budget above 29000 ms and at most 30000 ms", index: 11, op: "fixture", kind: "fixture" }, "{\"above_ms\":29000,\"at_most_ms\":30000,\"op\":\"budget\"}");
   });
 });
 
@@ -672,35 +673,35 @@ test("A list opens one client span per page under the span of the walk", async (
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 3, stepText: "the caller has read the first page of the list", index: 5, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
       return t;
     });
     const r_o5 = await sc.op({ step: 4, stepText: "the caller has read the next page of the list", index: 6, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o5", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true}}", "o2");
+      out.record("o5", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true}}", "o2");
       return t;
     });
     const r_o6 = await sc.op({ step: 5, stepText: "the caller has read the next page of the list", index: 7, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o6", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}}", "o2");
+      out.record("o6", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}}", "o2");
       return t;
     });
     const r_o7 = await sc.op({ step: 6, stepText: "the caller reads the next page of the list", index: 8, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o7", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"end\"}", "o2");
+      out.record("o7", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"end\"}", "o2");
       return t;
     });
     await sc.op({ step: 7, stepText: "the caller received the pages \"1,2|3,4|5\"", index: 9, op: "expect.pages", kind: "expect" }, () => Judge.pages(out, "o2", "[[1,2],[3,4],[5]]"));
@@ -731,7 +732,7 @@ test("A list walk gives its items in order", async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 2, stepText: "the caller walks the numbers list by items through the SDK", index: 5, op: "walk", kind: "sdk", member: "items", idiom: "items" }, async () => {
@@ -745,7 +746,7 @@ test("A list walk gives its items in order", async () => {
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(null, items, over, t.refusal), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"refusal\":null}", "o2");
+      out.record("o4", await Projector.walk(sdk, null, items, over, t.refusal, []), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"refusal\":null}", "o2");
       return t;
     });
     await sc.op({ step: 3, stepText: "the caller received the items \"1,2,3,4,5\"", index: 6, op: "expect.items", kind: "expect" }, () => Judge.items(out, "o2", "[1,2,3,4,5]"));
@@ -774,7 +775,7 @@ test("Leaving an item walk early releases the list", async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 2, stepText: "the caller walks the numbers list by items and leaves after 3 items", index: 5, op: "walk", kind: "sdk", member: "items", idiom: "leave" }, async () => {
@@ -789,7 +790,7 @@ test("Leaving an item walk early releases the list", async () => {
       });
       out.took(started);
       const over = t.refusal === undefined && items.length < 3;
-      out.record("o4", Projector.walk(null, items, over, t.refusal), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":false,\"refusal\":null}", "o2");
+      out.record("o4", await Projector.walk(sdk, null, items, over, t.refusal, []), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":false,\"refusal\":null}", "o2");
       return t;
     });
     await sc.op({ step: 3, stepText: "the caller received the items \"1,2,3\"", index: 6, op: "expect.items", kind: "expect" }, () => Judge.items(out, "o2", "[1,2,3]"));
@@ -797,7 +798,7 @@ test("Leaving an item walk early releases the list", async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o5", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"end\"}", "o2");
+      out.record("o5", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"end\"}", "o2");
       return t;
     });
     await sc.op({ step: 4, stepText: "the list gives nothing after the caller left", index: 8, op: "expect.over", kind: "expect" }, () => Judge.over(out, "o2"));
@@ -826,7 +827,7 @@ test("A cursor the server refuses as expired ends the walk with a PageError", as
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 3, stepText: "the caller walks the numbers list by pages through the SDK", index: 6, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -843,7 +844,7 @@ test("A cursor the server refuses as expired ends the walk with a PageError", as
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3,4],\"kind\":\"walk\",\"over\":false,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true}],\"refusal\":{\"class\":\"page\",\"code\":\"CURSOR_EXPIRED\",\"connect\":\"invalid_argument\",\"delivered_items\":4,\"delivered_pages\":2,\"formatted\":{\"en\":{\"hint\":\"Please review the highlighted fields and try again.\",\"text\":\"Validation failed\"},\"fr\":{\"hint\":\"Veuillez vérifier les champs indiqués et réessayer.\",\"text\":\"Échec de la validation\"}},\"message\":\"the list cursor expired\",\"page_kind\":\"cursor_expired\",\"platform\":\"VALIDATION_FAILED\",\"retryable\":false}}", "o2");
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, ["en", "fr"]), "{\"items\":[1,2,3,4],\"kind\":\"walk\",\"over\":false,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true}],\"refusal\":{\"class\":\"page\",\"code\":\"CURSOR_EXPIRED\",\"connect\":\"invalid_argument\",\"delivered_items\":4,\"delivered_pages\":2,\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Please review the highlighted fields and try again.\",\"text\":\"Validation failed\"},\"fr\":{\"hint\":\"Veuillez vérifier les champs indiqués et réessayer.\",\"text\":\"Échec de la validation\"}},\"message\":\"the list cursor expired\",\"page_kind\":\"cursor_expired\",\"platform\":\"VALIDATION_FAILED\",\"retryable\":false}}", "o2");
       return t;
     });
     await sc.op({ step: 4, stepText: "the caller received the pages \"1,2|3,4\"", index: 7, op: "expect.pages", kind: "expect" }, () => Judge.pages(out, "o2", "[[1,2],[3,4]]"));
@@ -872,7 +873,7 @@ test("A page the core cannot decode ends the walk", async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 2, stepText: "the caller walks the numbers list by pages through the SDK", index: 5, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -889,7 +890,7 @@ test("A page the core cannot decode ends the walk", async () => {
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[],\"kind\":\"walk\",\"over\":false,\"pages\":[],\"refusal\":{\"class\":\"page\",\"code\":\"INTERNAL_SERVER_ERROR\",\"connect\":\"internal\",\"delivered_items\":0,\"delivered_pages\":0,\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"failed to decode response: unexpected end of buffer\",\"page_kind\":\"rpc\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2");
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, ["en", "fr"]), "{\"items\":[],\"kind\":\"walk\",\"over\":false,\"pages\":[],\"refusal\":{\"class\":\"page\",\"code\":\"INTERNAL_SERVER_ERROR\",\"connect\":\"internal\",\"delivered_items\":0,\"delivered_pages\":0,\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"failed to decode response: unexpected end of buffer\",\"page_kind\":\"rpc\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2");
       return t;
     });
     await sc.op({ step: 3, stepText: "the caller received the pages \"\"", index: 6, op: "expect.pages", kind: "expect" }, () => Judge.pages(out, "o2", "[]"));
@@ -918,14 +919,14 @@ test("The first page of a list is read on its own", async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 2, stepText: "the caller reads the first page of the numbers list through the SDK", index: 5, op: "list.first_page", kind: "sdk", member: "firstPage", idiom: "first_page" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.firstPage());
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
       return t;
     });
     await sc.op({ step: 3, stepText: "the first page holds the numbers \"1,2\"", index: 6, op: "expect.page", kind: "expect" }, () => Judge.page(out, "o4", "[1,2]", null));
@@ -954,14 +955,14 @@ test("The first page of a list reads exactly one page", async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 2, stepText: "the caller reads the first page of the numbers list through the SDK", index: 5, op: "list.first_page", kind: "sdk", member: "firstPage", idiom: "first_page" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.firstPage());
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
       return t;
     });
     await sc.fixture({ step: 3, stepText: "the server has been quiet for 200 ms", index: 6, op: "gate.settle", kind: "fixture" }, "{\"op\":\"settle\",\"quiet_ms\":200}");
@@ -970,7 +971,7 @@ test("The first page of a list reads exactly one page", async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o5", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"end\"}", "o2");
+      out.record("o5", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"end\"}", "o2");
       return t;
     });
     await sc.op({ step: 5, stepText: "the list ends after its first page", index: 9, op: "expect.over", kind: "expect" }, () => Judge.over(out, "o2"));
@@ -999,14 +1000,14 @@ test("A list opened without fetching ahead reads only the pages asked for", asyn
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 3, stepText: "the caller reads the next page of the list", index: 5, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
       return t;
     });
     await sc.fixture({ step: 4, stepText: "the server has been quiet for 200 ms", index: 6, op: "gate.settle", kind: "fixture" }, "{\"op\":\"settle\",\"quiet_ms\":200}");
@@ -1036,7 +1037,7 @@ test("A list asked to fetch ahead overrides the call that chose not to", async (
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     await sc.op({ step: 2, stepText: "the caller has opened a list of the numbers without fetching ahead and then asked it to fetch ahead through the SDK", index: 5, op: "list.with_prefetch", kind: "sdk", member: "withPrefetch", idiom: "prefetch" }, () => { r_o2 = r_o2.withPrefetch(1); });
@@ -1044,7 +1045,7 @@ test("A list asked to fetch ahead overrides the call that chose not to", async (
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
       return t;
     });
     await sc.fixture({ step: 4, stepText: "the server has been quiet for 200 ms", index: 7, op: "gate.settle", kind: "fixture" }, "{\"op\":\"settle\",\"quiet_ms\":200}");
@@ -1074,7 +1075,7 @@ test("The first page of a list asked to fetch ahead is still read alone", async 
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     await sc.op({ step: 2, stepText: "the caller reads the first page of the numbers list through the SDK having asked to fetch ahead", index: 5, op: "list.with_prefetch", kind: "sdk", member: "withPrefetch", idiom: "prefetch" }, () => { r_o2 = r_o2.withPrefetch(1); });
@@ -1082,7 +1083,7 @@ test("The first page of a list asked to fetch ahead is still read alone", async 
       const started = performance.now();
       const t = await taken(() => r_o2.firstPage());
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
       return t;
     });
     await sc.fixture({ step: 3, stepText: "the server has been quiet for 200 ms", index: 7, op: "gate.settle", kind: "fixture" }, "{\"op\":\"settle\",\"quiet_ms\":200}");
@@ -1091,7 +1092,7 @@ test("The first page of a list asked to fetch ahead is still read alone", async 
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o5", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"end\"}", "o2");
+      out.record("o5", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"end\"}", "o2");
       return t;
     });
     await sc.op({ step: 5, stepText: "the list ends after its first page", index: 10, op: "expect.over", kind: "expect" }, () => Judge.over(out, "o2"));
@@ -1120,14 +1121,14 @@ test("The first page of an opened list is read alone and ends its walk", async (
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 3, stepText: "the caller reads the first page of the opened list", index: 5, op: "list.first_page", kind: "sdk", member: "firstPage", idiom: "first_page" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.firstPage());
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
       return t;
     });
     await sc.fixture({ step: 4, stepText: "the server has been quiet for 200 ms", index: 6, op: "gate.settle", kind: "fixture" }, "{\"op\":\"settle\",\"quiet_ms\":200}");
@@ -1137,7 +1138,7 @@ test("The first page of an opened list is read alone and ends its walk", async (
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o5", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"end\"}", "o2");
+      out.record("o5", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"end\"}", "o2");
       return t;
     });
     await sc.op({ step: 7, stepText: "the list ends after its first page", index: 10, op: "expect.over", kind: "expect" }, () => Judge.over(out, "o2"));
@@ -1167,7 +1168,7 @@ test("A fetch-ahead asked before or after the first page of an opened list chang
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     await sc.op({ step: 3, stepText: "the caller has asked the opened list to fetch 1 page(s) ahead", index: 5, op: "list.with_prefetch", kind: "sdk", member: "withPrefetch", idiom: "prefetch" }, () => { r_o2 = r_o2.withPrefetch(1); });
@@ -1175,7 +1176,7 @@ test("A fetch-ahead asked before or after the first page of an opened list chang
       const started = performance.now();
       const t = await taken(() => r_o2.firstPage());
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
       return t;
     });
     await sc.op({ step: 5, stepText: "the caller asks the opened list to fetch 0 page(s) ahead", index: 7, op: "list.with_prefetch", kind: "sdk", member: "withPrefetch", idiom: "prefetch" }, () => { r_o2 = r_o2.withPrefetch(0); });
@@ -1186,7 +1187,7 @@ test("A fetch-ahead asked before or after the first page of an opened list chang
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o5", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"end\"}", "o2");
+      out.record("o5", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"end\"}", "o2");
       return t;
     });
     await sc.op({ step: 9, stepText: "the list ends after its first page", index: 12, op: "expect.over", kind: "expect" }, () => Judge.over(out, "o2"));
@@ -1215,21 +1216,21 @@ test("The first page of a list already being read is refused as READ_STARTED", a
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 3, stepText: "the caller has read the first page of the list", index: 5, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
       return t;
     });
     const r_o5 = await sc.op({ step: 4, stepText: "the caller reads the first page of the opened list", index: 6, op: "list.first_page", kind: "sdk", member: "firstPage", idiom: "first_page" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.firstPage());
       out.took(started);
-      out.record("o5", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"READ_STARTED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"This change conflicts with another update. Please refresh and try again.\",\"text\":\"Conflict\"},\"fr\":{\"hint\":\"Ce changement est en conflit avec une autre mise à jour. Veuillez actualiser et réessayer.\",\"text\":\"Conflit\"}},\"message\":\"a read of this list has already begun\",\"platform\":\"CONFLICT\",\"retryable\":false}}", "o2");
+      out.record("o5", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"READ_STARTED\",\"connect\":\"failed_precondition\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"This change conflicts with another update. Please refresh and try again.\",\"text\":\"Conflict\"},\"fr\":{\"hint\":\"Ce changement est en conflit avec une autre mise à jour. Veuillez actualiser et réessayer.\",\"text\":\"Conflit\"}},\"message\":\"a read of this list has already begun\",\"platform\":\"CONFLICT\",\"retryable\":false}}", "o2");
       return t;
     });
     await sc.op({ step: 5, stepText: "the call is refused with the code \"READ_STARTED\"", index: 7, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o5", "{\"code\":\"READ_STARTED\"}"));
@@ -1258,21 +1259,21 @@ test("The first page of a list read alone cannot be asked for again", async () =
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 3, stepText: "the caller has read the first page of the opened list", index: 5, op: "list.first_page", kind: "sdk", member: "firstPage", idiom: "first_page" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.firstPage());
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
       return t;
     });
     const r_o5 = await sc.op({ step: 4, stepText: "the caller reads the first page of the opened list", index: 6, op: "list.first_page", kind: "sdk", member: "firstPage", idiom: "first_page" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.firstPage());
       out.took(started);
-      out.record("o5", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"READ_STARTED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"This change conflicts with another update. Please refresh and try again.\",\"text\":\"Conflict\"},\"fr\":{\"hint\":\"Ce changement est en conflit avec une autre mise à jour. Veuillez actualiser et réessayer.\",\"text\":\"Conflit\"}},\"message\":\"a read of this list has already begun\",\"platform\":\"CONFLICT\",\"retryable\":false}}", "o2");
+      out.record("o5", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"READ_STARTED\",\"connect\":\"failed_precondition\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"This change conflicts with another update. Please refresh and try again.\",\"text\":\"Conflict\"},\"fr\":{\"hint\":\"Ce changement est en conflit avec une autre mise à jour. Veuillez actualiser et réessayer.\",\"text\":\"Conflit\"}},\"message\":\"a read of this list has already begun\",\"platform\":\"CONFLICT\",\"retryable\":false}}", "o2");
       return t;
     });
     await sc.op({ step: 5, stepText: "the call is refused with the code \"READ_STARTED\"", index: 7, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o5", "{\"code\":\"READ_STARTED\"}"));
@@ -1301,7 +1302,7 @@ test("The first page of a cancelled list is refused as canceled", async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     await sc.op({ step: 3, stepText: "the caller has cancelled the list", index: 5, op: "list.cancel", kind: "sdk", member: "cancel", idiom: "cancel" }, () => r_o2.cancel());
@@ -1309,7 +1310,7 @@ test("The first page of a cancelled list is refused as canceled", async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.firstPage());
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2");
       return t;
     });
     await sc.op({ step: 5, stepText: "the call is refused with the code \"CANCELED\"", index: 7, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o4", "{\"code\":\"CANCELED\"}"));
@@ -1338,14 +1339,14 @@ test("A client built with a default page size asks the server for pages of that 
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 3, stepText: "the caller reads the first page of the numbers list through the SDK", index: 5, op: "list.first_page", kind: "sdk", member: "firstPage", idiom: "first_page" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.firstPage());
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
       return t;
     });
     await sc.op({ step: 4, stepText: "the first page holds the numbers \"1,2\"", index: 6, op: "expect.page", kind: "expect" }, () => Judge.page(out, "o4", "[1,2]", null));
@@ -1374,14 +1375,14 @@ test("A list with no item gives an empty first page", async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 2, stepText: "the caller reads the first page of the numbers list through the SDK", index: 5, op: "list.first_page", kind: "sdk", member: "firstPage", idiom: "first_page" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.firstPage());
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":false,\"items\":[],\"revision\":true}}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":false,\"items\":[],\"revision\":true}}", "o2");
       return t;
     });
     await sc.op({ step: 3, stepText: "the first page holds the numbers \"\"", index: 6, op: "expect.page", kind: "expect" }, () => Judge.page(out, "o4", "[]", null));
@@ -1410,14 +1411,14 @@ test("A list exposes the span of its walk", async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 3, stepText: "the caller reads the next page of the list", index: 5, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
       return t;
     });
     await sc.op({ step: 4, stepText: "the numbers list exposes the span of its walk", index: 6, op: "expect.span", kind: "expect", member: "span?.spanContext()" }, () => Judge.span(out, "o3", "present"));
@@ -1446,14 +1447,14 @@ test("A list exposes no span when the tracer does not record", async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":null}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":null}");
       return t;
     });
     const r_o4 = await sc.op({ step: 4, stepText: "the caller reads the next page of the list", index: 6, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
       return t;
     });
     await sc.op({ step: 5, stepText: "the numbers list exposes no span", index: 7, op: "expect.span", kind: "expect", member: "span?.spanContext()" }, () => Judge.span(out, "o3", "absent"));
@@ -1482,14 +1483,14 @@ test("An identity change between pages refuses the next page and ends the walk",
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 4, stepText: "the caller has read the first page of the list", index: 6, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
       return t;
     });
     const r_o6 = taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
@@ -1501,7 +1502,7 @@ test("An identity change between pages refuses the next page and ends the walk",
       const started = performance.now();
       const t = await r_o6;
       out.took(started);
-      out.record("o7", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"page\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"delivered_items\":2,\"delivered_pages\":1,\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"page_kind\":\"rpc\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o2");
+      out.record("o7", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"page\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"delivered_items\":2,\"delivered_pages\":1,\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"page_kind\":\"rpc\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o2");
       return t;
     });
     await sc.op({ step: 6, stepText: "the caller received the pages \"1,2\"", index: 12, op: "expect.pages", kind: "expect" }, () => Judge.pages(out, "o2", "[[1,2]]"));
@@ -1532,14 +1533,14 @@ test("A page fetched ahead is refused when the caller switched after it was fetc
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 3, stepText: "the caller has read the first page of the list", index: 5, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
       return t;
     });
     await sc.fixture({ step: 4, stepText: "the page after it has been fetched ahead", index: 6, op: "gate.settle", kind: "fixture" }, "{\"op\":\"settle\",\"quiet_ms\":200}");
@@ -1548,7 +1549,7 @@ test("A page fetched ahead is refused when the caller switched after it was fetc
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o5", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o2");
+      out.record("o5", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o2");
       return t;
     });
     await sc.op({ step: 7, stepText: "the caller received the pages \"1,2\"", index: 9, op: "expect.pages", kind: "expect" }, () => Judge.pages(out, "o2", "[[1,2]]"));
@@ -1581,7 +1582,7 @@ test("A batch owns one call budget for the whole call", async () => {
       const started = performance.now();
       const t = await taken(async () => { const all: any[] = []; for await (const chunk of r_o2) for (const item of chunk) all.push(item); return all; });
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.values(v.map((item) => Projector.value(item.ok, sdk.WidgetSchema)))), "{\"kind\":\"values\",\"of\":[{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w2\",\"kind\":\"\",\"name\":\"Bolt\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}]}", "o2");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.values(v.map((item) => Projector.value(item.ok, sdk.WidgetSchema))), []), "{\"kind\":\"values\",\"of\":[{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w2\",\"kind\":\"\",\"name\":\"Bolt\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}]}", "o2");
       return t;
     });
     await sc.op({ step: 5, stepText: "the batch delivered the widgets \"w1=Anvil,w2=Bolt\" in request order", index: 7, op: "expect.batch", kind: "expect", member: "ok" }, () => Judge.batch(out, "o3", "[{\"id\":\"w1\",\"name\":\"Anvil\"},{\"id\":\"w2\",\"name\":\"Bolt\"}]", true));
@@ -1619,7 +1620,7 @@ test("An identity change during a batch refuses the chunk", async () => {
       const started = performance.now();
       const t = await r_o4;
       out.took(started);
-      out.record("o5", Projector.of(t, (v) => Projector.static(v)), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"BATCH_IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the batch\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o2");
+      out.record("o5", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"BATCH_IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the batch\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o2");
       return t;
     });
     await sc.op({ step: 5, stepText: "the call is refused with the code \"BATCH_IDENTITY_CHANGED\"", index: 11, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o5", "{\"code\":\"BATCH_IDENTITY_CHANGED\"}"));
@@ -1656,7 +1657,7 @@ test("A stream delivers its ticks one by one", async () => {
         }
       });
       out.took(started);
-      out.record("o3", Projector.ticks(ticks, t.refusal), "{\"kind\":\"ticks\",\"refusal\":null,\"ticks\":[0,1,2]}", "o2");
+      out.record("o3", await Projector.ticks(sdk, ticks, t.refusal, []), "{\"kind\":\"ticks\",\"refusal\":null,\"ticks\":[0,1,2]}", "o2");
       return t;
     });
     await sc.op({ step: 4, stepText: "the caller received the ticks \"0,1,2\"", index: 6, op: "expect.ticks", kind: "expect" }, () => Judge.ticks(out, "o2", "[0,1,2]"));
@@ -1667,25 +1668,24 @@ test("A stream delivers its ticks one by one", async () => {
   });
 });
 
-test("A stream keeps delivering ticks after the call budget has passed", async () => {
-  await SdkCallKit.scenario("A stream keeps delivering ticks after the call budget has passed", "a_stream_keeps_delivering_ticks_after_the_call_budget_has_passed", 10, null, async (sc) => {
+test("A stream of several ticks is opened with no call budget", async () => {
+  await SdkCallKit.scenario("A stream of several ticks is opened with no call budget", "a_stream_of_several_ticks_is_opened_with_no_call_budget", 9, null, async (sc) => {
     const out = new Outcomes();
     await sc.fixture({ step: 0, stepText: "the events server streams 4 ticks", index: 0, op: "fixture", kind: "fixture" }, "{\"count\":4,\"op\":\"ticks\"}");
-    await sc.fixture({ step: 1, stepText: "the events server waits 8000 ms before each tick", index: 1, op: "fixture", kind: "fixture" }, "{\"ms\":8000,\"op\":\"tick_delay\"}");
-    await sc.op({ step: 2, stepText: "the SDK caller is \"ada\" of organization \"acme\"", index: 2, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme"));
-    let r_o1 = await sc.op({ step: 3, stepText: "the caller watches the events through the SDK", index: 3, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    await sc.op({ step: 1, stepText: "the SDK caller is \"ada\" of organization \"acme\"", index: 1, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme"));
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller watches the events through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}");
       return handle;
     });
-    let r_o2 = await sc.op({ step: 3, stepText: "the caller watches the events through the SDK", index: 4, op: "watch.open", kind: "sdk", member: "watch" }, async () => {
+    let r_o2 = await sc.op({ step: 2, stepText: "the caller watches the events through the SDK", index: 3, op: "watch.open", kind: "sdk", member: "watch" }, async () => {
       const handle = r_o1.eventsClient.watch(4);
       out.handle(handle);
       out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}");
       return handle;
     });
-    const r_o3 = await sc.op({ step: 3, stepText: "the caller watches the events through the SDK", index: 5, op: "watch.collect", kind: "sdk", idiom: "stream" }, async () => {
+    const r_o3 = await sc.op({ step: 2, stepText: "the caller watches the events through the SDK", index: 4, op: "watch.collect", kind: "sdk", idiom: "stream" }, async () => {
       const ticks: unknown[] = [];
       const started = performance.now();
       const t = await taken(async () => {
@@ -1696,13 +1696,13 @@ test("A stream keeps delivering ticks after the call budget has passed", async (
         }
       });
       out.took(started);
-      out.record("o3", Projector.ticks(ticks, t.refusal), "{\"kind\":\"ticks\",\"refusal\":null,\"ticks\":[0,1,2,3]}", "o2");
+      out.record("o3", await Projector.ticks(sdk, ticks, t.refusal, []), "{\"kind\":\"ticks\",\"refusal\":null,\"ticks\":[0,1,2,3]}", "o2");
       return t;
     });
-    await sc.op({ step: 4, stepText: "the caller received the ticks \"0,1,2,3\"", index: 6, op: "expect.ticks", kind: "expect" }, () => Judge.ticks(out, "o2", "[0,1,2,3]"));
-    await sc.op({ step: 5, stepText: "the watch lasted longer than the call budget", index: 7, op: "expect.elapsed", kind: "expect" }, () => Judge.elapsed(out, "o3", 30000));
-    await sc.op({ step: 6, stepText: "the watch was not refused", index: 8, op: "expect.no_error", kind: "expect" }, () => Judge.noError(out, "o3"));
-    await sc.fixture({ step: 7, stepText: "the server saw 1 request(s)", index: 9, op: "fixture", kind: "fixture" }, "{\"eq\":1,\"op\":\"count\"}");
+    await sc.op({ step: 3, stepText: "the caller received the ticks \"0,1,2,3\"", index: 5, op: "expect.ticks", kind: "expect" }, () => Judge.ticks(out, "o2", "[0,1,2,3]"));
+    await sc.op({ step: 4, stepText: "the watch was not refused", index: 6, op: "expect.no_error", kind: "expect" }, () => Judge.noError(out, "o3"));
+    await sc.fixture({ step: 5, stepText: "the server saw 1 request(s)", index: 7, op: "fixture", kind: "fixture" }, "{\"eq\":1,\"op\":\"count\"}");
+    await sc.fixture({ step: 6, stepText: "the request the server saw stated no call budget", index: 8, op: "fixture", kind: "fixture" }, "{\"op\":\"no_budget\"}");
   });
 });
 
@@ -1738,7 +1738,7 @@ test("Leaving a stream early releases it", async () => {
         }
       });
       out.took(started);
-      out.record("o3", Projector.ticks(ticks, t.refusal), "{\"kind\":\"ticks\",\"refusal\":null,\"ticks\":[0,1]}", "o2");
+      out.record("o3", await Projector.ticks(sdk, ticks, t.refusal, []), "{\"kind\":\"ticks\",\"refusal\":null,\"ticks\":[0,1]}", "o2");
       return t;
     });
     await sc.op({ step: 3, stepText: "the caller received the ticks \"0,1\"", index: 5, op: "expect.ticks", kind: "expect" }, () => Judge.ticks(out, "o2", "[0,1]"));
@@ -1746,7 +1746,7 @@ test("Leaving a stream early releases it", async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.static(Projector.tick(v, sdk.TickSchema))), "{\"kind\":\"end\"}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.static(Projector.tick(v, sdk.TickSchema)), []), "{\"kind\":\"end\"}", "o2");
       return t;
     });
     await sc.op({ step: 4, stepText: "the watch gives nothing after the caller left", index: 7, op: "expect.over", kind: "expect" }, () => Judge.over(out, "o2"));
@@ -1782,14 +1782,14 @@ test("A stream refused in its first frame is renewed and replayed once", async (
         }
       });
       out.took(started);
-      out.record("o3", Projector.ticks(ticks, t.refusal), "{\"kind\":\"ticks\",\"refusal\":null,\"ticks\":[0,1,2]}", "o2");
+      out.record("o3", await Projector.ticks(sdk, ticks, t.refusal, []), "{\"kind\":\"ticks\",\"refusal\":null,\"ticks\":[0,1,2]}", "o2");
       return t;
     });
     await sc.op({ step: 4, stepText: "the caller received the ticks \"0,1,2\"", index: 6, op: "expect.ticks", kind: "expect" }, () => Judge.ticks(out, "o2", "[0,1,2]"));
     await sc.op({ step: 5, stepText: "the watch was not refused", index: 7, op: "expect.no_error", kind: "expect" }, () => Judge.noError(out, "o3"));
     await sc.fixture({ step: 6, stepText: "the server saw 2 request(s)", index: 8, op: "fixture", kind: "fixture" }, "{\"eq\":2,\"op\":\"count\"}");
-    await sc.op({ step: 7, stepText: "the credential source was asked to refresh 1 time(s)", index: 9, op: "expect.host", kind: "expect" }, () => Judge.host(sc.host.told, sc.host.refreshed, null, 1));
-    await sc.op({ step: 8, stepText: "the host was told 0 time(s) that a server refused the caller as unauthenticated", index: 10, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 0, null));
+    await sc.op({ step: 7, stepText: "the credential source was asked to refresh 1 time(s)", index: 9, op: "expect.host", kind: "expect" }, () => Judge.host(sc.host.told, sc.host.refreshed, null, 1, sc.host.asked));
+    await sc.op({ step: 8, stepText: "the host was told 0 time(s) that a server refused the caller as unauthenticated", index: 10, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 0, null, sc.host.asked));
   });
 });
 
@@ -1822,14 +1822,14 @@ test("A stream that cannot open is refused when it opens", async () => {
         }
       });
       out.took(started);
-      out.record("o3", Projector.ticks(ticks, t.refusal), "{\"kind\":\"ticks\",\"refusal\":{\"class\":\"call\",\"code\":\"UNAUTHORIZED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller is not signed in\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false},\"ticks\":[]}", "o2");
+      out.record("o3", await Projector.ticks(sdk, ticks, t.refusal, ["en", "fr"]), "{\"kind\":\"ticks\",\"refusal\":{\"class\":\"call\",\"code\":\"UNAUTHORIZED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller is not signed in\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false},\"ticks\":[]}", "o2");
       return t;
     });
     await sc.op({ step: 4, stepText: "the caller received the ticks \"\"", index: 6, op: "expect.ticks", kind: "expect" }, () => Judge.ticks(out, "o2", "[]"));
     await sc.op({ step: 5, stepText: "the call is refused as unauthenticated", index: 7, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o3", "{\"unauthenticated\":true}"));
     await sc.fixture({ step: 6, stepText: "the server saw 2 request(s)", index: 8, op: "fixture", kind: "fixture" }, "{\"eq\":2,\"op\":\"count\"}");
-    await sc.op({ step: 7, stepText: "the credential source was asked to refresh 1 time(s)", index: 9, op: "expect.host", kind: "expect" }, () => Judge.host(sc.host.told, sc.host.refreshed, null, 1));
-    await sc.op({ step: 8, stepText: "the host was told 1 time(s) that a server refused the caller as unauthenticated", index: 10, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 1, null));
+    await sc.op({ step: 7, stepText: "the credential source was asked to refresh 1 time(s)", index: 9, op: "expect.host", kind: "expect" }, () => Judge.host(sc.host.told, sc.host.refreshed, null, 1, sc.host.asked));
+    await sc.op({ step: 8, stepText: "the host was told 1 time(s) that a server refused the caller as unauthenticated", index: 10, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 1, null, sc.host.asked));
   });
 });
 
@@ -1854,7 +1854,7 @@ test("A stream ends with an identity change when the caller switches between tic
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.static(Projector.tick(v, sdk.TickSchema))), "{\"kind\":\"static\",\"value\":0}", "o2");
+      out.record("o3", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.static(Projector.tick(v, sdk.TickSchema)), []), "{\"kind\":\"static\",\"value\":0}", "o2");
       return t;
     });
     await sc.op({ step: 4, stepText: "the caller switches to \"alice\" of organization \"globex\"", index: 5, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("alice", "globex"));
@@ -1862,7 +1862,7 @@ test("A stream ends with an identity change when the caller switches between tic
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.static(Projector.tick(v, sdk.TickSchema))), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.static(Projector.tick(v, sdk.TickSchema)), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o2");
       return t;
     });
     await sc.op({ step: 6, stepText: "the caller received the ticks \"0\"", index: 7, op: "expect.ticks", kind: "expect" }, () => Judge.ticks(out, "o2", "[0]"));
@@ -1872,7 +1872,7 @@ test("A stream ends with an identity change when the caller switches between tic
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o5", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.static(Projector.tick(v, sdk.TickSchema))), "{\"kind\":\"end\"}", "o2");
+      out.record("o5", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.static(Projector.tick(v, sdk.TickSchema)), []), "{\"kind\":\"end\"}", "o2");
       return t;
     });
     await sc.op({ step: 9, stepText: "the watch has ended", index: 11, op: "expect.over", kind: "expect" }, () => Judge.over(out, "o2"));
@@ -1900,7 +1900,7 @@ test("A token refresh for the same identity keeps a stream flowing", async () =>
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.static(Projector.tick(v, sdk.TickSchema))), "{\"kind\":\"static\",\"value\":0}", "o2");
+      out.record("o3", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.static(Projector.tick(v, sdk.TickSchema)), []), "{\"kind\":\"static\",\"value\":0}", "o2");
       return t;
     });
     await sc.op({ step: 4, stepText: "the caller's token is refreshed", index: 5, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("alice", "acme", "Bearer refreshed"));
@@ -1908,21 +1908,21 @@ test("A token refresh for the same identity keeps a stream flowing", async () =>
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.static(Projector.tick(v, sdk.TickSchema))), "{\"kind\":\"static\",\"value\":1}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.static(Projector.tick(v, sdk.TickSchema)), []), "{\"kind\":\"static\",\"value\":1}", "o2");
       return t;
     });
     const r_o5 = await sc.op({ step: 6, stepText: "the caller has read the next tick of the watch", index: 7, op: "watch.next", kind: "sdk", idiom: "stream" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o5", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.static(Projector.tick(v, sdk.TickSchema))), "{\"kind\":\"static\",\"value\":2}", "o2");
+      out.record("o5", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.static(Projector.tick(v, sdk.TickSchema)), []), "{\"kind\":\"static\",\"value\":2}", "o2");
       return t;
     });
     const r_o6 = await sc.op({ step: 7, stepText: "the caller reads the next tick of the watch", index: 8, op: "watch.next", kind: "sdk", idiom: "stream" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o6", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.static(Projector.tick(v, sdk.TickSchema))), "{\"kind\":\"end\"}", "o2");
+      out.record("o6", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.static(Projector.tick(v, sdk.TickSchema)), []), "{\"kind\":\"end\"}", "o2");
       return t;
     });
     await sc.op({ step: 8, stepText: "the caller received the ticks \"0,1,2\"", index: 9, op: "expect.ticks", kind: "expect" }, () => Judge.ticks(out, "o2", "[0,1,2]"));
@@ -1931,7 +1931,7 @@ test("A token refresh for the same identity keeps a stream flowing", async () =>
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o7", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.static(Projector.tick(v, sdk.TickSchema))), "{\"kind\":\"end\"}", "o2");
+      out.record("o7", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.static(Projector.tick(v, sdk.TickSchema)), []), "{\"kind\":\"end\"}", "o2");
       return t;
     });
     await sc.op({ step: 10, stepText: "the watch has ended", index: 12, op: "expect.over", kind: "expect" }, () => Judge.over(out, "o2"));
@@ -1960,7 +1960,7 @@ test("A server that refuses the refreshed credential as unauthenticated is told 
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 3, stepText: "the revision cache holds the numbers list", index: 6, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -1977,7 +1977,7 @@ test("A server that refuses the refreshed credential as unauthenticated is told 
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2");
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2");
       return t;
     });
     await sc.op({ step: 3, stepText: "the revision cache holds the numbers list", index: 7, op: "expect.no_error", kind: "expect" }, () => Judge.noError(out, "o4"));
@@ -1994,13 +1994,13 @@ test("A server that refuses the refreshed credential as unauthenticated is told 
       const started = performance.now();
       const t = await taken(() => r_o5.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o6", Projector.of(t, (v) => Projector.static(v)), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"UNAUTHORIZED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller is not signed in\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}");
+      out.record("o6", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"UNAUTHORIZED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller is not signed in\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}");
       return t;
     });
     await sc.op({ step: 6, stepText: "the call is refused as unauthenticated", index: 13, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o6", "{\"unauthenticated\":true}"));
     await sc.fixture({ step: 7, stepText: "the server saw 2 request(s)", index: 14, op: "fixture", kind: "fixture" }, "{\"eq\":2,\"op\":\"count\"}");
-    await sc.op({ step: 8, stepText: "the credential source was asked to refresh 1 time(s)", index: 15, op: "expect.host", kind: "expect" }, () => Judge.host(sc.host.told, sc.host.refreshed, null, 1));
-    await sc.op({ step: 9, stepText: "the host was told 1 time(s) that a server refused the caller as unauthenticated", index: 16, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 1, null));
+    await sc.op({ step: 8, stepText: "the credential source was asked to refresh 1 time(s)", index: 15, op: "expect.host", kind: "expect" }, () => Judge.host(sc.host.told, sc.host.refreshed, null, 1, sc.host.asked));
+    await sc.op({ step: 9, stepText: "the host was told 1 time(s) that a server refused the caller as unauthenticated", index: 16, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 1, null, sc.host.asked));
     await sc.op({ step: 10, stepText: "the tracer ended every span it started with the status \"error\"", index: 17, op: "expect.tracer", kind: "expect", idiom: "host.span_end" }, () => Judge.tracer(out, sc.host.spans(), "[]", "error", null));
     await sc.op({ step: 11, stepText: "the caller's revision cache is empty", index: 18, op: "expect.cache", kind: "expect", member: "list", idiom: "cache" }, async () => {
       const cached: boolean[] = [];
@@ -2038,7 +2038,7 @@ test("A changed identity drops the revision cache without telling the host a ser
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 3, stepText: "the revision cache holds the numbers list", index: 6, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -2055,7 +2055,7 @@ test("A changed identity drops the revision cache without telling the host a ser
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2");
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2");
       return t;
     });
     await sc.op({ step: 3, stepText: "the revision cache holds the numbers list", index: 7, op: "expect.no_error", kind: "expect" }, () => Judge.noError(out, "o4"));
@@ -2072,12 +2072,12 @@ test("A changed identity drops the revision cache without telling the host a ser
       const started = performance.now();
       const t = await taken(() => r_o5.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o6", Projector.of(t, (v) => Projector.static(v)), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}");
+      out.record("o6", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}");
       return t;
     });
     await sc.op({ step: 6, stepText: "the call is refused with the code \"IDENTITY_CHANGED\"", index: 13, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o6", "{\"code\":\"IDENTITY_CHANGED\"}"));
     await sc.fixture({ step: 7, stepText: "the server saw 0 request(s)", index: 14, op: "fixture", kind: "fixture" }, "{\"eq\":0,\"op\":\"count\"}");
-    await sc.op({ step: 8, stepText: "the host was told 0 time(s) that a server refused the caller as unauthenticated", index: 15, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 0, null));
+    await sc.op({ step: 8, stepText: "the host was told 0 time(s) that a server refused the caller as unauthenticated", index: 15, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 0, null, sc.host.asked));
     await sc.op({ step: 9, stepText: "the caller's revision cache is empty", index: 16, op: "expect.cache", kind: "expect", member: "list", idiom: "cache" }, async () => {
       const cached: boolean[] = [];
       sc.host.caller("ada", "acme");
@@ -2114,7 +2114,7 @@ test("A refusal of one caller leaves another caller's revision cache intact", as
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 3, stepText: "the revision cache holds the numbers list", index: 6, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -2131,7 +2131,7 @@ test("A refusal of one caller leaves another caller's revision cache intact", as
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2");
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2");
       return t;
     });
     await sc.op({ step: 3, stepText: "the revision cache holds the numbers list", index: 7, op: "expect.no_error", kind: "expect" }, () => Judge.noError(out, "o4"));
@@ -2154,7 +2154,7 @@ test("A refusal of one caller leaves another caller's revision cache intact", as
       const started = performance.now();
       const t = await taken(() => r_o6.span?.spanContext());
       out.took(started);
-      out.record("o7", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}");
+      out.record("o7", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}");
       return t;
     });
     const r_o8 = await sc.op({ step: 5, stepText: "the revision cache holds the numbers list", index: 14, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -2171,7 +2171,7 @@ test("A refusal of one caller leaves another caller's revision cache intact", as
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o8", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o6");
+      out.record("o8", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o6");
       return t;
     });
     await sc.op({ step: 5, stepText: "the revision cache holds the numbers list", index: 15, op: "expect.no_error", kind: "expect" }, () => Judge.noError(out, "o8"));
@@ -2188,12 +2188,12 @@ test("A refusal of one caller leaves another caller's revision cache intact", as
       const started = performance.now();
       const t = await taken(() => r_o9.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o10", Projector.of(t, (v) => Projector.static(v)), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"UNAUTHORIZED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller is not signed in\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}");
+      out.record("o10", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"UNAUTHORIZED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller is not signed in\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}");
       return t;
     });
     await sc.op({ step: 8, stepText: "the call is refused as unauthenticated", index: 21, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o10", "{\"unauthenticated\":true}"));
-    await sc.op({ step: 9, stepText: "the credential source was asked to refresh 1 time(s)", index: 22, op: "expect.host", kind: "expect" }, () => Judge.host(sc.host.told, sc.host.refreshed, null, 1));
-    await sc.op({ step: 10, stepText: "the host was told 1 time(s) that a server refused the caller as unauthenticated", index: 23, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 1, null));
+    await sc.op({ step: 9, stepText: "the credential source was asked to refresh 1 time(s)", index: 22, op: "expect.host", kind: "expect" }, () => Judge.host(sc.host.told, sc.host.refreshed, null, 1, sc.host.asked));
+    await sc.op({ step: 10, stepText: "the host was told 1 time(s) that a server refused the caller as unauthenticated", index: 23, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 1, null, sc.host.asked));
     await sc.op({ step: 11, stepText: "the revision cache still holds the numbers list of the other caller", index: 24, op: "expect.cache", kind: "expect", member: "list", idiom: "cache" }, async () => {
       const cached: boolean[] = [];
       sc.host.caller("ada", "acme");
@@ -2233,7 +2233,7 @@ test("A list the server confirms unchanged is replayed from the revision cache",
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 2, stepText: "the revision cache holds the numbers list", index: 5, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -2250,7 +2250,7 @@ test("A list the server confirms unchanged is replayed from the revision cache",
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o2");
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o2");
       return t;
     });
     await sc.op({ step: 2, stepText: "the revision cache holds the numbers list", index: 6, op: "expect.no_error", kind: "expect" }, () => Judge.noError(out, "o4"));
@@ -2272,35 +2272,35 @@ test("A list the server confirms unchanged is replayed from the revision cache",
       const started = performance.now();
       const t = await taken(() => r_o6.span?.spanContext());
       out.took(started);
-      out.record("o7", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}");
+      out.record("o7", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}");
       return t;
     });
     const r_o8 = await sc.op({ step: 4, stepText: "the caller has read the first page of the list", index: 12, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o6, () => r_o6.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o8", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o6");
+      out.record("o8", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o6");
       return t;
     });
     const r_o9 = await sc.op({ step: 5, stepText: "the caller has read the next page of the list", index: 13, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o6, () => r_o6.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o9", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":true,\"items\":[3,4],\"revision\":true}}", "o6");
+      out.record("o9", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":true,\"items\":[3,4],\"revision\":true}}", "o6");
       return t;
     });
     const r_o10 = await sc.op({ step: 6, stepText: "the caller has read the next page of the list", index: 14, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o6, () => r_o6.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o10", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":false,\"items\":[5],\"revision\":true}}", "o6");
+      out.record("o10", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":false,\"items\":[5],\"revision\":true}}", "o6");
       return t;
     });
     const r_o11 = await sc.op({ step: 7, stepText: "the caller reads the next page of the list", index: 15, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o6, () => r_o6.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o11", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"end\"}", "o6");
+      out.record("o11", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"end\"}", "o6");
       return t;
     });
     await sc.op({ step: 8, stepText: "the caller received the pages \"1,2|3,4|5\"", index: 16, op: "expect.pages", kind: "expect" }, () => Judge.pages(out, "o6", "[[1,2],[3,4],[5]]"));
@@ -2330,7 +2330,7 @@ test("A list is replayed from the revision cache after the caller dropped every 
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 2, stepText: "the revision cache holds the numbers list", index: 5, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -2347,7 +2347,7 @@ test("A list is replayed from the revision cache after the caller dropped every 
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o2");
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o2");
       return t;
     });
     await sc.op({ step: 2, stepText: "the revision cache holds the numbers list", index: 6, op: "expect.no_error", kind: "expect" }, () => Judge.noError(out, "o4"));
@@ -2371,35 +2371,35 @@ test("A list is replayed from the revision cache after the caller dropped every 
       const started = performance.now();
       const t = await taken(() => r_o6.span?.spanContext());
       out.took(started);
-      out.record("o7", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}");
+      out.record("o7", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}");
       return t;
     });
     const r_o8 = await sc.op({ step: 5, stepText: "the caller has read the first page of the list", index: 14, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o6, () => r_o6.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o8", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o6");
+      out.record("o8", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o6");
       return t;
     });
     const r_o9 = await sc.op({ step: 6, stepText: "the caller has read the next page of the list", index: 15, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o6, () => r_o6.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o9", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":true,\"items\":[3,4],\"revision\":true}}", "o6");
+      out.record("o9", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":true,\"items\":[3,4],\"revision\":true}}", "o6");
       return t;
     });
     const r_o10 = await sc.op({ step: 7, stepText: "the caller has read the next page of the list", index: 16, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o6, () => r_o6.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o10", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":false,\"items\":[5],\"revision\":true}}", "o6");
+      out.record("o10", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":false,\"items\":[5],\"revision\":true}}", "o6");
       return t;
     });
     const r_o11 = await sc.op({ step: 8, stepText: "the caller reads the next page of the list", index: 17, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o6, () => r_o6.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o11", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"end\"}", "o6");
+      out.record("o11", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"end\"}", "o6");
       return t;
     });
     await sc.op({ step: 9, stepText: "the caller received the pages \"1,2|3,4|5\"", index: 18, op: "expect.pages", kind: "expect" }, () => Judge.pages(out, "o6", "[[1,2],[3,4],[5]]"));
@@ -2409,7 +2409,7 @@ test("A list is replayed from the revision cache after the caller dropped every 
 });
 
 test("A list whose items encode to more than 1 MiB is never replayed from the revision cache", async () => {
-  await SdkCallKit.scenario("A list whose items encode to more than 1 MiB is never replayed from the revision cache", "a_list_whose_items_encode_to_more_than_1_mib_is_never_replayed_from_the_revision_cache", 15, null, async (sc) => {
+  await SdkCallKit.scenario("A list whose items encode to more than 1 MiB is never replayed from the revision cache", "a_list_whose_items_encode_to_more_than_1_mib_is_never_replayed_from_the_revision_cache", 16, null, async (sc) => {
     const out = new Outcomes();
     await sc.fixture({ step: 0, stepText: "the numbers server has 2 pages of 200000 numbers each", index: 0, op: "fixture", kind: "fixture" }, "{\"op\":\"pages_seq\",\"pages\":2,\"size\":200000}");
     await sc.op({ step: 1, stepText: "the SDK caller is \"ada\" of organization \"acme\"", index: 1, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme"));
@@ -2429,7 +2429,7 @@ test("A list whose items encode to more than 1 MiB is never replayed from the re
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 2, stepText: "the caller has walked the numbers list through the SDK", index: 5, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -2446,7 +2446,7 @@ test("A list whose items encode to more than 1 MiB is never replayed from the re
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[{\"seq\":[1,400000]}],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[{\"seq\":[1,200000]}],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[{\"seq\":[200001,400000]}],\"revision\":true}],\"refusal\":null}", "o2");
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[{\"seq\":[1,400000]}],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[{\"seq\":[1,200000]}],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[{\"seq\":[200001,400000]}],\"revision\":true}],\"refusal\":null}", "o2");
       return t;
     });
     await sc.op({ step: 2, stepText: "the caller has walked the numbers list through the SDK", index: 6, op: "expect.no_error", kind: "expect" }, () => Judge.noError(out, "o4"));
@@ -2462,25 +2462,36 @@ test("A list whose items encode to more than 1 MiB is never replayed from the re
       const started = performance.now();
       const t = await taken(() => r_o5.span?.spanContext());
       out.took(started);
-      out.record("o6", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}");
+      out.record("o6", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}");
       return t;
     });
     const r_o7 = await sc.op({ step: 4, stepText: "the caller has read the first page of the list", index: 11, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o5, () => r_o5.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o7", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[{\"seq\":[1,200000]}],\"revision\":true}}", "o5");
+      out.record("o7", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[{\"seq\":[1,200000]}],\"revision\":true}}", "o5");
       return t;
     });
     const r_o8 = await sc.op({ step: 5, stepText: "the caller reads the next page of the list", index: 12, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o5, () => r_o5.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o8", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":false,\"items\":[{\"seq\":[200001,400000]}],\"revision\":true}}", "o5");
+      out.record("o8", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":false,\"items\":[{\"seq\":[200001,400000]}],\"revision\":true}}", "o5");
       return t;
     });
     await sc.op({ step: 6, stepText: "no page the caller received came from the revision cache", index: 13, op: "expect.from_cache", kind: "expect" }, () => Judge.fromCache(out, "o5", false));
     await sc.fixture({ step: 7, stepText: "the server saw 2 request(s)", index: 14, op: "fixture", kind: "fixture" }, "{\"eq\":2,\"op\":\"count\"}");
+    await sc.op({ step: 8, stepText: "the caller's revision cache is empty", index: 15, op: "expect.cache", kind: "expect", member: "list", idiom: "cache" }, async () => {
+      const cached: boolean[] = [];
+      sc.host.caller("ada", "acme");
+      const r_cache_sdk = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
+      await sc.query("{\"op\":\"mark\"}");
+      for await (const page of r_cache_sdk.numbersClient.list().pages()) {
+        cached.push(page.fromCache);
+      }
+      Judge.cached("pages of the cache list", cached, false);
+      await sc.query("{\"carried\":false,\"op\":\"revision\"}");
+    });
   });
 });
 
@@ -2505,7 +2516,7 @@ test("A list takes its page size from the call's options", async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 2, stepText: "the caller lists the numbers with the page size 2 through the SDK", index: 5, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -2522,7 +2533,7 @@ test("A list takes its page size from the call's options", async () => {
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o2");
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o2");
       return t;
     });
     await sc.op({ step: 3, stepText: "the caller received the pages \"1,2|3,4|5\"", index: 6, op: "expect.pages", kind: "expect" }, () => Judge.pages(out, "o2", "[[1,2],[3,4],[5]]"));
@@ -2551,7 +2562,7 @@ test("A list the server confirms unchanged is not replayed to a client of anothe
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 2, stepText: "the revision cache holds the numbers list", index: 5, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -2568,7 +2579,7 @@ test("A list the server confirms unchanged is not replayed to a client of anothe
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o2");
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o2");
       return t;
     });
     await sc.op({ step: 2, stepText: "the revision cache holds the numbers list", index: 6, op: "expect.no_error", kind: "expect" }, () => Judge.noError(out, "o4"));
@@ -2590,28 +2601,28 @@ test("A list the server confirms unchanged is not replayed to a client of anothe
       const started = performance.now();
       const t = await taken(() => r_o6.span?.spanContext());
       out.took(started);
-      out.record("o7", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}");
+      out.record("o7", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}");
       return t;
     });
     const r_o8 = await sc.op({ step: 4, stepText: "the caller has read the first page of the list", index: 12, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o6, () => r_o6.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o8", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o6");
+      out.record("o8", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o6");
       return t;
     });
     const r_o9 = await sc.op({ step: 5, stepText: "the caller has read the next page of the list", index: 13, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o6, () => r_o6.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o9", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true}}", "o6");
+      out.record("o9", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true}}", "o6");
       return t;
     });
     const r_o10 = await sc.op({ step: 6, stepText: "the caller reads the next page of the list", index: 14, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o6, () => r_o6.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o10", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}}", "o6");
+      out.record("o10", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}}", "o6");
       return t;
     });
     await sc.op({ step: 7, stepText: "the caller received the pages \"1,2|3,4|5\"", index: 15, op: "expect.pages", kind: "expect" }, () => Judge.pages(out, "o6", "[[1,2],[3,4],[5]]"));
@@ -2641,7 +2652,7 @@ test("A changed identity while a cached list is replayed refuses the next page a
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 2, stepText: "the revision cache holds the numbers list", index: 5, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -2658,7 +2669,7 @@ test("A changed identity while a cached list is replayed refuses the next page a
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o2");
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o2");
       return t;
     });
     await sc.op({ step: 2, stepText: "the revision cache holds the numbers list", index: 6, op: "expect.no_error", kind: "expect" }, () => Judge.noError(out, "o4"));
@@ -2680,14 +2691,14 @@ test("A changed identity while a cached list is replayed refuses the next page a
       const started = performance.now();
       const t = await taken(() => r_o6.span?.spanContext());
       out.took(started);
-      out.record("o7", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}");
+      out.record("o7", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}");
       return t;
     });
     const r_o8 = await sc.op({ step: 4, stepText: "the caller has read the first page of the list", index: 12, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o6, () => r_o6.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o8", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o6");
+      out.record("o8", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o6");
       return t;
     });
     await sc.op({ step: 5, stepText: "the caller switches to \"bob\" of organization \"acme\"", index: 13, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("bob", "acme"));
@@ -2695,12 +2706,12 @@ test("A changed identity while a cached list is replayed refuses the next page a
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o6, () => r_o6.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o9", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o6");
+      out.record("o9", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o6");
       return t;
     });
     await sc.op({ step: 7, stepText: "the call is refused with the code \"IDENTITY_CHANGED\"", index: 15, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o9", "{\"code\":\"IDENTITY_CHANGED\"}"));
     await sc.op({ step: 8, stepText: "the caller received the pages \"1,2\"", index: 16, op: "expect.pages", kind: "expect" }, () => Judge.pages(out, "o6", "[[1,2]]"));
-    await sc.op({ step: 9, stepText: "the host was told 0 time(s) that a server refused the caller as unauthenticated", index: 17, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 0, null));
+    await sc.op({ step: 9, stepText: "the host was told 0 time(s) that a server refused the caller as unauthenticated", index: 17, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 0, null, sc.host.asked));
     await sc.op({ step: 10, stepText: "the caller's revision cache is empty", index: 18, op: "expect.cache", kind: "expect", member: "list", idiom: "cache" }, async () => {
       const cached: boolean[] = [];
       sc.host.caller("ada", "acme");
@@ -2740,7 +2751,7 @@ test("A changed identity while a cached list is replayed drops only the revision
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 2, stepText: "the revision cache holds the numbers list", index: 5, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -2757,7 +2768,7 @@ test("A changed identity while a cached list is replayed drops only the revision
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o2");
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o2");
       return t;
     });
     await sc.op({ step: 2, stepText: "the revision cache holds the numbers list", index: 6, op: "expect.no_error", kind: "expect" }, () => Judge.noError(out, "o4"));
@@ -2780,7 +2791,7 @@ test("A changed identity while a cached list is replayed drops only the revision
       const started = performance.now();
       const t = await taken(() => r_o6.span?.spanContext());
       out.took(started);
-      out.record("o7", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}");
+      out.record("o7", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}");
       return t;
     });
     const r_o8 = await sc.op({ step: 4, stepText: "the revision cache holds the numbers list", index: 13, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -2797,7 +2808,7 @@ test("A changed identity while a cached list is replayed drops only the revision
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o8", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o6");
+      out.record("o8", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o6");
       return t;
     });
     await sc.op({ step: 4, stepText: "the revision cache holds the numbers list", index: 14, op: "expect.no_error", kind: "expect" }, () => Judge.noError(out, "o8"));
@@ -2819,14 +2830,14 @@ test("A changed identity while a cached list is replayed drops only the revision
       const started = performance.now();
       const t = await taken(() => r_o10.span?.spanContext());
       out.took(started);
-      out.record("o11", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp3\"}");
+      out.record("o11", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp3\"}");
       return t;
     });
     const r_o12 = await sc.op({ step: 6, stepText: "the caller has read the first page of the list", index: 20, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o10, () => r_o10.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o12", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o10");
+      out.record("o12", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o10");
       return t;
     });
     await sc.op({ step: 7, stepText: "the caller switches to \"carol\" of organization \"acme\"", index: 21, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("carol", "acme"));
@@ -2834,12 +2845,12 @@ test("A changed identity while a cached list is replayed drops only the revision
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o10, () => r_o10.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o13", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o10");
+      out.record("o13", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o10");
       return t;
     });
     await sc.op({ step: 9, stepText: "the call is refused with the code \"IDENTITY_CHANGED\"", index: 23, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o13", "{\"code\":\"IDENTITY_CHANGED\"}"));
     await sc.op({ step: 10, stepText: "the caller received the pages \"1,2\"", index: 24, op: "expect.pages", kind: "expect" }, () => Judge.pages(out, "o10", "[[1,2]]"));
-    await sc.op({ step: 11, stepText: "the host was told 0 time(s) that a server refused the caller as unauthenticated", index: 25, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 0, null));
+    await sc.op({ step: 11, stepText: "the host was told 0 time(s) that a server refused the caller as unauthenticated", index: 25, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 0, null, sc.host.asked));
     await sc.op({ step: 12, stepText: "the revision cache no longer holds the numbers list of the caller who was replaying", index: 26, op: "expect.cache", kind: "expect", member: "list", idiom: "cache" }, async () => {
       const cached: boolean[] = [];
       sc.host.caller("ada", "acme");
@@ -2894,7 +2905,7 @@ test("A server that refuses a cached list as unauthenticated is told to the host
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 2, stepText: "the revision cache holds the numbers list", index: 5, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -2911,7 +2922,7 @@ test("A server that refuses a cached list as unauthenticated is told to the host
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2");
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2");
       return t;
     });
     await sc.op({ step: 2, stepText: "the revision cache holds the numbers list", index: 6, op: "expect.no_error", kind: "expect" }, () => Judge.noError(out, "o4"));
@@ -2934,20 +2945,20 @@ test("A server that refuses a cached list as unauthenticated is told to the host
       const started = performance.now();
       const t = await taken(() => r_o6.span?.spanContext());
       out.took(started);
-      out.record("o7", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}");
+      out.record("o7", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}");
       return t;
     });
     const r_o8 = await sc.op({ step: 5, stepText: "the caller reads the next page of the list", index: 13, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o6, () => r_o6.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o8", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"page\",\"code\":\"UNAUTHORIZED\",\"connect\":\"unauthenticated\",\"delivered_items\":0,\"delivered_pages\":0,\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller is not signed in\",\"page_kind\":\"rpc\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o6");
+      out.record("o8", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"page\",\"code\":\"UNAUTHORIZED\",\"connect\":\"unauthenticated\",\"delivered_items\":0,\"delivered_pages\":0,\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller is not signed in\",\"page_kind\":\"rpc\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o6");
       return t;
     });
     await sc.op({ step: 6, stepText: "the call is refused as unauthenticated", index: 14, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o8", "{\"unauthenticated\":true}"));
     await sc.fixture({ step: 7, stepText: "the server saw 2 request(s)", index: 15, op: "fixture", kind: "fixture" }, "{\"eq\":2,\"op\":\"count\"}");
-    await sc.op({ step: 8, stepText: "the credential source was asked to refresh 1 time(s)", index: 16, op: "expect.host", kind: "expect" }, () => Judge.host(sc.host.told, sc.host.refreshed, null, 1));
-    await sc.op({ step: 9, stepText: "the host was told 1 time(s) that a server refused the caller as unauthenticated", index: 17, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 1, null));
+    await sc.op({ step: 8, stepText: "the credential source was asked to refresh 1 time(s)", index: 16, op: "expect.host", kind: "expect" }, () => Judge.host(sc.host.told, sc.host.refreshed, null, 1, sc.host.asked));
+    await sc.op({ step: 9, stepText: "the host was told 1 time(s) that a server refused the caller as unauthenticated", index: 17, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 1, null, sc.host.asked));
     await sc.op({ step: 10, stepText: "the caller's revision cache is empty", index: 18, op: "expect.cache", kind: "expect", member: "list", idiom: "cache" }, async () => {
       const cached: boolean[] = [];
       sc.host.caller("ada", "acme");
@@ -2983,7 +2994,7 @@ test("A signed-out session drops its held pages", async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 2, stepText: "the caller's session holds the numbers list", index: 5, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -3000,7 +3011,7 @@ test("A signed-out session drops its held pages", async () => {
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2");
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2");
       return t;
     });
     await sc.op({ step: 2, stepText: "the caller's session holds the numbers list", index: 6, op: "expect.no_error", kind: "expect" }, () => Judge.noError(out, "o4"));
@@ -3017,7 +3028,7 @@ test("A signed-out session drops its held pages", async () => {
       const started = performance.now();
       const t = await taken(() => r_o5.span?.spanContext());
       out.took(started);
-      out.record("o6", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}");
+      out.record("o6", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}");
       return t;
     });
     const r_o7 = await sc.op({ step: 4, stepText: "the caller reads the numbers list through the same session", index: 12, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -3034,12 +3045,12 @@ test("A signed-out session drops its held pages", async () => {
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o7", Projector.walk(pages, items, over, t.refusal), "{\"items\":[],\"kind\":\"walk\",\"over\":false,\"pages\":[],\"refusal\":{\"class\":\"call\",\"code\":\"SERVICE_UNAVAILABLE\",\"connect\":\"unavailable\",\"formatted\":{\"en\":{\"hint\":\"The service is temporarily unavailable. Please try again later.\",\"text\":\"Service unavailable\"},\"fr\":{\"hint\":\"Le service est temporairement indisponible. Veuillez réessayer ultérieurement.\",\"text\":\"Service indisponible\"}},\"message\":\"the host's credential source could not answer\",\"platform\":\"SERVICE_UNAVAILABLE\",\"retryable\":true}}", "o5");
+      out.record("o7", await Projector.walk(sdk, pages, items, over, t.refusal, ["en", "fr"]), "{\"items\":[],\"kind\":\"walk\",\"over\":false,\"pages\":[],\"refusal\":{\"class\":\"call\",\"code\":\"SERVICE_UNAVAILABLE\",\"connect\":\"unavailable\",\"formatted\":{\"en\":{\"hint\":\"The service is temporarily unavailable. Please try again later.\",\"text\":\"Service unavailable\"},\"fr\":{\"hint\":\"Le service est temporairement indisponible. Veuillez réessayer ultérieurement.\",\"text\":\"Service indisponible\"}},\"message\":\"the host's credential source could not answer\",\"platform\":\"SERVICE_UNAVAILABLE\",\"retryable\":true}}", "o5");
       return t;
     });
     await sc.op({ step: 5, stepText: "the caller signs in again", index: 13, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme"));
     await sc.op({ step: 6, stepText: "the call is refused with the platform code \"SERVICE_UNAVAILABLE\"", index: 14, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o7", "{\"platform\":\"SERVICE_UNAVAILABLE\"}"));
-    await sc.op({ step: 7, stepText: "the host was told 0 time(s) that a server refused the caller as unauthenticated", index: 15, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 0, null));
+    await sc.op({ step: 7, stepText: "the host was told 0 time(s) that a server refused the caller as unauthenticated", index: 15, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 0, null, sc.host.asked));
     await sc.op({ step: 8, stepText: "the caller's revision cache is empty", index: 16, op: "expect.cache", kind: "expect", member: "list", idiom: "cache" }, async () => {
       const cached: boolean[] = [];
       sc.host.caller("ada", "acme");
@@ -3070,7 +3081,7 @@ test("A credential source that cannot answer fails the call closed", async () =>
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o2", Projector.of(t, (v) => Projector.static(v)), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"SERVICE_UNAVAILABLE\",\"connect\":\"unavailable\",\"formatted\":{\"en\":{\"hint\":\"The service is temporarily unavailable. Please try again later.\",\"text\":\"Service unavailable\"},\"fr\":{\"hint\":\"Le service est temporairement indisponible. Veuillez réessayer ultérieurement.\",\"text\":\"Service indisponible\"}},\"message\":\"the host's credential source could not answer\",\"platform\":\"SERVICE_UNAVAILABLE\",\"retryable\":true}}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"SERVICE_UNAVAILABLE\",\"connect\":\"unavailable\",\"formatted\":{\"en\":{\"hint\":\"The service is temporarily unavailable. Please try again later.\",\"text\":\"Service unavailable\"},\"fr\":{\"hint\":\"Le service est temporairement indisponible. Veuillez réessayer ultérieurement.\",\"text\":\"Service indisponible\"}},\"message\":\"the host's credential source could not answer\",\"platform\":\"SERVICE_UNAVAILABLE\",\"retryable\":true}}");
       return t;
     });
     await sc.op({ step: 4, stepText: "the call is refused with the platform code \"SERVICE_UNAVAILABLE\"", index: 5, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o2", "{\"platform\":\"SERVICE_UNAVAILABLE\"}"));
@@ -3094,7 +3105,7 @@ test("A credential source that rejects fails the call closed", async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o2", Projector.of(t, (v) => Projector.static(v)), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"SERVICE_UNAVAILABLE\",\"connect\":\"unavailable\",\"formatted\":{\"en\":{\"hint\":\"The service is temporarily unavailable. Please try again later.\",\"text\":\"Service unavailable\"},\"fr\":{\"hint\":\"Le service est temporairement indisponible. Veuillez réessayer ultérieurement.\",\"text\":\"Service indisponible\"}},\"message\":\"the host's credential source could not answer\",\"platform\":\"SERVICE_UNAVAILABLE\",\"retryable\":true}}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"SERVICE_UNAVAILABLE\",\"connect\":\"unavailable\",\"formatted\":{\"en\":{\"hint\":\"The service is temporarily unavailable. Please try again later.\",\"text\":\"Service unavailable\"},\"fr\":{\"hint\":\"Le service est temporairement indisponible. Veuillez réessayer ultérieurement.\",\"text\":\"Service indisponible\"}},\"message\":\"the host's credential source could not answer\",\"platform\":\"SERVICE_UNAVAILABLE\",\"retryable\":true}}");
       return t;
     });
     await sc.op({ step: 4, stepText: "the call is refused with the platform code \"SERVICE_UNAVAILABLE\"", index: 5, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o2", "{\"platform\":\"SERVICE_UNAVAILABLE\"}"));
@@ -3124,7 +3135,7 @@ test("A credential refused as unauthenticated is refreshed once and the call rep
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 3, stepText: "the revision cache holds the numbers list", index: 6, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -3141,7 +3152,7 @@ test("A credential refused as unauthenticated is refreshed once and the call rep
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2");
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2");
       return t;
     });
     await sc.op({ step: 3, stepText: "the revision cache holds the numbers list", index: 7, op: "expect.no_error", kind: "expect" }, () => Judge.noError(out, "o4"));
@@ -3158,14 +3169,14 @@ test("A credential refused as unauthenticated is refreshed once and the call rep
       const started = performance.now();
       const t = await taken(() => r_o5.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o6", Projector.of(t, (v) => Projector.value(v, sdk.WidgetSchema)), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
+      out.record("o6", await Projector.of(sdk, t, (v) => Projector.value(v, sdk.WidgetSchema), []), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
       return t;
     });
     await sc.op({ step: 6, stepText: "the response is the widget \"w1\" named \"Anvil\"", index: 13, op: "expect.value", kind: "expect" }, () => Judge.value(out, "o6", "{\"id\":\"w1\",\"name\":\"Anvil\"}"));
     await sc.fixture({ step: 7, stepText: "the server saw 2 request(s)", index: 14, op: "fixture", kind: "fixture" }, "{\"eq\":2,\"op\":\"count\"}");
     await sc.fixture({ step: 8, stepText: "the requests the server saw carried the credentials \"Bearer caller,Bearer refreshed\" in order", index: 15, op: "fixture", kind: "fixture" }, "{\"eq\":[\"Bearer bones:ada:acme\",\"Bearer refreshed\"],\"op\":\"credentials\"}");
-    await sc.op({ step: 9, stepText: "the credential source was asked to refresh 1 time(s)", index: 16, op: "expect.host", kind: "expect" }, () => Judge.host(sc.host.told, sc.host.refreshed, null, 1));
-    await sc.op({ step: 10, stepText: "the host was told 0 time(s) that a server refused the caller as unauthenticated", index: 17, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 0, null));
+    await sc.op({ step: 9, stepText: "the credential source was asked to refresh 1 time(s)", index: 16, op: "expect.host", kind: "expect" }, () => Judge.host(sc.host.told, sc.host.refreshed, null, 1, sc.host.asked));
+    await sc.op({ step: 10, stepText: "the host was told 0 time(s) that a server refused the caller as unauthenticated", index: 17, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 0, null, sc.host.asked));
     await sc.op({ step: 11, stepText: "the revision cache still holds the numbers list", index: 18, op: "expect.cache", kind: "expect", member: "list", idiom: "cache" }, async () => {
       const cached: boolean[] = [];
       sc.host.caller("ada", "acme");
@@ -3197,13 +3208,13 @@ test("Concurrent calls refused on one credential renew it once", async () => {
       const started = performance.now();
       const t = await taken(() => Promise.all(Array.from({ length: 4 }, () => taken(() => r_o1.widgetsClient.getWidget("w1")))));
       out.took(started);
-      out.record("o2", Projector.of(t, (v) => Projector.values(v.map((one) => Projector.of(one, (w) => Projector.value(w, sdk.WidgetSchema))))), "{\"kind\":\"values\",\"of\":[{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}]}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.values(v.map((one) => Projector.of(sdk, one, (w) => Projector.value(w, sdk.WidgetSchema), []))), []), "{\"kind\":\"values\",\"of\":[{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}]}");
       return t;
     });
     await sc.op({ step: 5, stepText: "every concurrent call answered the widget \"w1\" named \"Anvil\"", index: 6, op: "expect.values", kind: "expect" }, () => Judge.values(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}"));
     await sc.fixture({ step: 6, stepText: "the server saw 8 request(s)", index: 7, op: "fixture", kind: "fixture" }, "{\"eq\":8,\"op\":\"count\"}");
-    await sc.op({ step: 7, stepText: "the credential source was asked to refresh 1 time(s)", index: 8, op: "expect.host", kind: "expect" }, () => Judge.host(sc.host.told, sc.host.refreshed, null, 1));
-    await sc.op({ step: 8, stepText: "the host was told 0 time(s) that a server refused the caller as unauthenticated", index: 9, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 0, null));
+    await sc.op({ step: 7, stepText: "the credential source was asked to refresh 1 time(s)", index: 8, op: "expect.host", kind: "expect" }, () => Judge.host(sc.host.told, sc.host.refreshed, null, 1, sc.host.asked));
+    await sc.op({ step: 8, stepText: "the host was told 0 time(s) that a server refused the caller as unauthenticated", index: 9, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 0, null, sc.host.asked));
   });
 });
 
@@ -3224,13 +3235,13 @@ test("A refresh that answers the same credential is not replayed", async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o2", Projector.of(t, (v) => Projector.static(v)), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"UNAUTHORIZED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller is not signed in\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"UNAUTHORIZED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller is not signed in\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}");
       return t;
     });
     await sc.op({ step: 5, stepText: "the call is refused as unauthenticated", index: 6, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o2", "{\"unauthenticated\":true}"));
     await sc.fixture({ step: 6, stepText: "the server saw 1 request(s)", index: 7, op: "fixture", kind: "fixture" }, "{\"eq\":1,\"op\":\"count\"}");
-    await sc.op({ step: 7, stepText: "the credential source was asked to refresh 1 time(s)", index: 8, op: "expect.host", kind: "expect" }, () => Judge.host(sc.host.told, sc.host.refreshed, null, 1));
-    await sc.op({ step: 8, stepText: "the host was told 1 time(s) that a server refused the caller as unauthenticated", index: 9, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 1, null));
+    await sc.op({ step: 7, stepText: "the credential source was asked to refresh 1 time(s)", index: 8, op: "expect.host", kind: "expect" }, () => Judge.host(sc.host.told, sc.host.refreshed, null, 1, sc.host.asked));
+    await sc.op({ step: 8, stepText: "the host was told 1 time(s) that a server refused the caller as unauthenticated", index: 9, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 1, null, sc.host.asked));
   });
 });
 
@@ -3251,13 +3262,13 @@ test("A refresh that answers another identity refuses with IDENTITY_CHANGED", as
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o2", Projector.of(t, (v) => Projector.static(v)), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}");
       return t;
     });
     await sc.op({ step: 5, stepText: "the call is refused with the code \"IDENTITY_CHANGED\"", index: 6, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o2", "{\"code\":\"IDENTITY_CHANGED\"}"));
     await sc.fixture({ step: 6, stepText: "the server saw 1 request(s)", index: 7, op: "fixture", kind: "fixture" }, "{\"eq\":1,\"op\":\"count\"}");
-    await sc.op({ step: 7, stepText: "the credential source was asked to refresh 1 time(s)", index: 8, op: "expect.host", kind: "expect" }, () => Judge.host(sc.host.told, sc.host.refreshed, null, 1));
-    await sc.op({ step: 8, stepText: "the host was told 0 time(s) that a server refused the caller as unauthenticated", index: 9, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 0, null));
+    await sc.op({ step: 7, stepText: "the credential source was asked to refresh 1 time(s)", index: 8, op: "expect.host", kind: "expect" }, () => Judge.host(sc.host.told, sc.host.refreshed, null, 1, sc.host.asked));
+    await sc.op({ step: 8, stepText: "the host was told 0 time(s) that a server refused the caller as unauthenticated", index: 9, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 0, null, sc.host.asked));
   });
 });
 
@@ -3277,7 +3288,7 @@ test("A credential answered later is awaited before the first send", async () =>
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o2", Projector.of(t, (v) => Projector.value(v, sdk.WidgetSchema)), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.value(v, sdk.WidgetSchema), []), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
       return t;
     });
     await sc.op({ step: 4, stepText: "the response is the widget \"w1\" named \"Anvil\"", index: 5, op: "expect.value", kind: "expect" }, () => Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}"));
@@ -3308,7 +3319,7 @@ test("A list cancelled while its credential is awaited sends nothing", async () 
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = taken(() => r_o2.firstPage());
@@ -3318,7 +3329,7 @@ test("A list cancelled while its credential is awaited sends nothing", async () 
       const started = performance.now();
       const t = await r_o4;
       out.took(started);
-      out.record("o6", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2");
+      out.record("o6", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2");
       return t;
     });
     await sc.op({ step: 6, stepText: "the pending read is refused with the code \"CANCELED\"", index: 9, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o6", "{\"code\":\"CANCELED\"}"));
@@ -3355,14 +3366,14 @@ test("A watch refused after it delivered a tick is not replayed", async () => {
         }
       });
       out.took(started);
-      out.record("o3", Projector.ticks(ticks, t.refusal), "{\"kind\":\"ticks\",\"refusal\":{\"class\":\"call\",\"code\":\"UNAUTHORIZED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller is not signed in\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false},\"ticks\":[0]}", "o2");
+      out.record("o3", await Projector.ticks(sdk, ticks, t.refusal, ["en", "fr"]), "{\"kind\":\"ticks\",\"refusal\":{\"class\":\"call\",\"code\":\"UNAUTHORIZED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller is not signed in\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false},\"ticks\":[0]}", "o2");
       return t;
     });
     await sc.op({ step: 4, stepText: "the caller received the ticks \"0\"", index: 6, op: "expect.ticks", kind: "expect" }, () => Judge.ticks(out, "o2", "[0]"));
     await sc.op({ step: 5, stepText: "the call is refused as unauthenticated", index: 7, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o3", "{\"unauthenticated\":true}"));
     await sc.fixture({ step: 6, stepText: "the server saw 1 request(s)", index: 8, op: "fixture", kind: "fixture" }, "{\"eq\":1,\"op\":\"count\"}");
-    await sc.op({ step: 7, stepText: "the credential source was asked to refresh 0 time(s)", index: 9, op: "expect.host", kind: "expect" }, () => Judge.host(sc.host.told, sc.host.refreshed, null, 0));
-    await sc.op({ step: 8, stepText: "the host was told 1 time(s) that a server refused the caller as unauthenticated", index: 10, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 1, null));
+    await sc.op({ step: 7, stepText: "the credential source was asked to refresh 0 time(s)", index: 9, op: "expect.host", kind: "expect" }, () => Judge.host(sc.host.told, sc.host.refreshed, null, 0, sc.host.asked));
+    await sc.op({ step: 8, stepText: "the host was told 1 time(s) that a server refused the caller as unauthenticated", index: 10, op: "expect.host", kind: "expect", idiom: "host.unauthenticated" }, () => Judge.host(sc.host.told, sc.host.refreshed, 1, null, sc.host.asked));
   });
 });
 
@@ -3381,7 +3392,7 @@ test("A call opens one client span when it starts and ends it with its outcome",
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o2", Projector.of(t, (v) => Projector.value(v, sdk.WidgetSchema)), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.value(v, sdk.WidgetSchema), []), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
       return t;
     });
     await sc.op({ step: 3, stepText: "the response is the widget \"w1\" named \"Anvil\"", index: 4, op: "expect.value", kind: "expect" }, () => Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}"));
@@ -3406,7 +3417,7 @@ test("Every send carries the caller's credential", async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o2", Projector.of(t, (v) => Projector.value(v, sdk.WidgetSchema)), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.value(v, sdk.WidgetSchema), []), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
       return t;
     });
     await sc.op({ step: 3, stepText: "the response is the widget \"w1\" named \"Anvil\"", index: 4, op: "expect.value", kind: "expect" }, () => Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}"));
@@ -3436,7 +3447,7 @@ test("A retried call carries the credential read just before each send", async (
       const started = performance.now();
       const t = await r_o3;
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => Projector.value(v, sdk.WidgetSchema)), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
+      out.record("o4", await Projector.of(sdk, t, (v) => Projector.value(v, sdk.WidgetSchema), []), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
       return t;
     });
     await sc.op({ step: 5, stepText: "the response is the widget \"w1\" named \"Anvil\"", index: 10, op: "expect.value", kind: "expect" }, () => Judge.value(out, "o4", "{\"id\":\"w1\",\"name\":\"Anvil\"}"));
@@ -3460,7 +3471,7 @@ test("An anonymous caller sends no credential and still carries a trace context"
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o2", Projector.of(t, (v) => Projector.value(v, sdk.WidgetSchema)), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.value(v, sdk.WidgetSchema), []), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
       return t;
     });
     await sc.op({ step: 3, stepText: "the response is the widget \"w1\" named \"Anvil\"", index: 4, op: "expect.value", kind: "expect" }, () => Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}"));
@@ -3492,7 +3503,7 @@ test("A read started while another is pending is refused and leaves the pending 
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     await sc.fixture({ step: 4, stepText: "a read of the next page of the list is pending", index: 6, op: "gate.hold", kind: "fixture" }, "{\"nth\":1,\"op\":\"hold\"}");
@@ -3503,7 +3514,7 @@ test("A read started while another is pending is refused and leaves the pending 
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o6", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"HANDLE_BUSY\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"This change conflicts with another update. Please refresh and try again.\",\"text\":\"Conflict\"},\"fr\":{\"hint\":\"Ce changement est en conflit avec une autre mise à jour. Veuillez actualiser et réessayer.\",\"text\":\"Conflit\"}},\"message\":\"a next() call is already pending on this handle\",\"platform\":\"CONFLICT\",\"retryable\":false}}", "o2");
+      out.record("o6", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"HANDLE_BUSY\",\"connect\":\"failed_precondition\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"This change conflicts with another update. Please refresh and try again.\",\"text\":\"Conflict\"},\"fr\":{\"hint\":\"Ce changement est en conflit avec une autre mise à jour. Veuillez actualiser et réessayer.\",\"text\":\"Conflit\"}},\"message\":\"a next() call is already pending on this handle\",\"platform\":\"CONFLICT\",\"retryable\":false}}", "o2");
       return t;
     });
     await sc.op({ step: 6, stepText: "the call is refused with the code \"HANDLE_BUSY\"", index: 10, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o6", "{\"code\":\"HANDLE_BUSY\"}"));
@@ -3512,7 +3523,7 @@ test("A read started while another is pending is refused and leaves the pending 
       const started = performance.now();
       const t = await r_o4;
       out.took(started);
-      out.record("o7", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
+      out.record("o7", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
       return t;
     });
     await sc.op({ step: 7, stepText: "the pending read completes with the page \"1,2\"", index: 13, op: "expect.page", kind: "expect" }, () => Judge.page(out, "o7", "[1,2]", null));
@@ -3541,7 +3552,7 @@ test("A list cancelled while a page is pending abandons that read", async () => 
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     await sc.fixture({ step: 4, stepText: "a read of the next page of the list is pending", index: 6, op: "gate.hold", kind: "fixture" }, "{\"nth\":1,\"op\":\"hold\"}");
@@ -3554,7 +3565,7 @@ test("A list cancelled while a page is pending abandons that read", async () => 
       const started = performance.now();
       const t = await r_o4;
       out.took(started);
-      out.record("o6", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2");
+      out.record("o6", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2");
       return t;
     });
     await sc.op({ step: 6, stepText: "the pending read is refused with the code \"CANCELED\"", index: 12, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o6", "{\"code\":\"CANCELED\"}"));
@@ -3583,14 +3594,14 @@ test("A list cancelled between pages gives no page after that", async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 3, stepText: "the caller has read the first page of the list", index: 5, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
       return t;
     });
     await sc.op({ step: 4, stepText: "the caller has cancelled the list", index: 6, op: "list.cancel", kind: "sdk", member: "cancel", idiom: "cancel" }, () => r_o2.cancel());
@@ -3598,7 +3609,7 @@ test("A list cancelled between pages gives no page after that", async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o5", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"end\"}", "o2");
+      out.record("o5", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"end\"}", "o2");
       return t;
     });
     await sc.op({ step: 6, stepText: "the caller received the pages \"1,2\"", index: 8, op: "expect.pages", kind: "expect" }, () => Judge.pages(out, "o2", "[[1,2]]"));
@@ -3628,14 +3639,14 @@ test("A list cancelled twice ends its walk once", async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 3, stepText: "the caller has read the first page of the list", index: 5, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
       return t;
     });
     await sc.op({ step: 4, stepText: "the caller has cancelled the list", index: 6, op: "list.cancel", kind: "sdk", member: "cancel", idiom: "cancel" }, () => r_o2.cancel());
@@ -3660,7 +3671,7 @@ test("An SDK opened from the caller's session serves every client with its crede
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o2", Projector.of(t, (v) => Projector.value(v, sdk.WidgetSchema)), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.value(v, sdk.WidgetSchema), []), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
       return t;
     });
     let r_o3 = await sc.op({ step: 5, stepText: "the caller lists the numbers through the opened SDK", index: 5, op: "list.open", kind: "sdk", member: "list", idiom: "list" }, async () => {
@@ -3673,7 +3684,7 @@ test("An SDK opened from the caller's session serves every client with its crede
       const started = performance.now();
       const t = await taken(() => r_o3.span?.spanContext());
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o4", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o5 = await sc.op({ step: 5, stepText: "the caller lists the numbers through the opened SDK", index: 7, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -3690,7 +3701,7 @@ test("An SDK opened from the caller's session serves every client with its crede
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o5", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o3");
+      out.record("o5", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o3");
       return t;
     });
     await sc.op({ step: 6, stepText: "the response is the widget \"w1\" named \"Anvil\"", index: 8, op: "expect.value", kind: "expect" }, () => Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}"));
@@ -3706,7 +3717,7 @@ test("An SDK opened without a base address outside a page is refused", async () 
     let r_o1 = await sc.op({ step: 1, stepText: "the caller opens the Api Bones SDK from the caller's session without a base address", index: 1, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const t = await taken(async () => await sdk.apiBonesSdk(sc.host));
       out.handle(t.value);
-      out.record("o1", Projector.of(t, () => Projector.unit("opened")), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"VALIDATION_FAILED\",\"connect\":\"invalid_argument\",\"formatted\":{\"en\":{\"hint\":\"Please review the highlighted fields and try again.\",\"text\":\"Validation failed\"},\"fr\":{\"hint\":\"Veuillez vérifier les champs indiqués et réessayer.\",\"text\":\"Échec de la validation\"}},\"message\":\"no page origin; pass baseUrl\",\"platform\":\"VALIDATION_FAILED\",\"retryable\":false}}");
+      out.record("o1", await Projector.of(sdk, t, () => Projector.unit("opened"), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"VALIDATION_FAILED\",\"connect\":\"invalid_argument\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Please review the highlighted fields and try again.\",\"text\":\"Validation failed\"},\"fr\":{\"hint\":\"Veuillez vérifier les champs indiqués et réessayer.\",\"text\":\"Échec de la validation\"}},\"message\":\"no page origin; pass baseUrl\",\"platform\":\"VALIDATION_FAILED\",\"retryable\":false}}");
       return t.value;
     });
     await sc.op({ step: 2, stepText: "the call is refused with the platform code \"VALIDATION_FAILED\"", index: 2, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o1", "{\"platform\":\"VALIDATION_FAILED\"}"));
@@ -3721,7 +3732,7 @@ test("A static function of the SDK answers without a client or a server", async 
       const started = performance.now();
       const t = await taken(() => sdk.clamp(5, 1, 10));
       out.took(started);
-      out.record("o1", Projector.of(t, (v) => Projector.static(v)), "{\"kind\":\"static\",\"value\":5}");
+      out.record("o1", await Projector.of(sdk, t, (v) => Projector.static(v), []), "{\"kind\":\"static\",\"value\":5}");
       return t;
     });
     await sc.op({ step: 1, stepText: "the static answer is 5", index: 1, op: "expect.static", kind: "expect" }, () => Judge.static(out, "o1", "5"));
@@ -3736,7 +3747,7 @@ test("A static function holds a value above its bounds at the upper one", async 
       const started = performance.now();
       const t = await taken(() => sdk.clamp(50, 1, 10));
       out.took(started);
-      out.record("o1", Projector.of(t, (v) => Projector.static(v)), "{\"kind\":\"static\",\"value\":10}");
+      out.record("o1", await Projector.of(sdk, t, (v) => Projector.static(v), []), "{\"kind\":\"static\",\"value\":10}");
       return t;
     });
     await sc.op({ step: 1, stepText: "the static answer is 10", index: 1, op: "expect.static", kind: "expect" }, () => Judge.static(out, "o1", "10"));
@@ -3750,7 +3761,7 @@ test("A static function holds a value below its bounds at the lower one", async 
       const started = performance.now();
       const t = await taken(() => sdk.clamp(0, 1, 10));
       out.took(started);
-      out.record("o1", Projector.of(t, (v) => Projector.static(v)), "{\"kind\":\"static\",\"value\":1}");
+      out.record("o1", await Projector.of(sdk, t, (v) => Projector.static(v), []), "{\"kind\":\"static\",\"value\":1}");
       return t;
     });
     await sc.op({ step: 1, stepText: "the static answer is 1", index: 1, op: "expect.static", kind: "expect" }, () => Judge.static(out, "o1", "1"));
@@ -3764,7 +3775,7 @@ test("An export that takes its request whole is called through the wrapper and e
       const started = performance.now();
       const t = await taken(() => sdk.echoFields("ada", 7, true, 2.5, "-42", "kept", -3, "9007199254740993"));
       out.took(started);
-      out.record("o1", Projector.of(t, (v) => Projector.value(v, sdk.EightFieldsSchema)), "{\"fields\":{\"active\":true,\"limit\":-3,\"name\":\"ada\",\"note\":\"kept\",\"offset\":\"-42\",\"quantity\":7,\"ratio\":2.5,\"serial\":\"9007199254740993\"},\"kind\":\"value\",\"message\":\"contract.sdk.v1.EightFields\"}");
+      out.record("o1", await Projector.of(sdk, t, (v) => Projector.value(v, sdk.EightFieldsSchema), []), "{\"fields\":{\"active\":true,\"limit\":-3,\"name\":\"ada\",\"note\":\"kept\",\"offset\":\"-42\",\"quantity\":7,\"ratio\":2.5,\"serial\":\"9007199254740993\"},\"kind\":\"value\",\"message\":\"contract.sdk.v1.EightFields\"}");
       return t;
     });
     await sc.op({ step: 1, stepText: "the echoed fields are the eight the caller sent", index: 1, op: "expect.value", kind: "expect" }, () => Judge.value(out, "o1", "{\"active\":true,\"limit\":-3,\"name\":\"ada\",\"note\":\"kept\",\"offset\":\"-42\",\"quantity\":7,\"ratio\":2.5,\"serial\":\"9007199254740993\"}"));
@@ -3779,7 +3790,7 @@ test("A constant of the SDK is read through a function that takes nothing", asyn
       const started = performance.now();
       const t = await taken(() => sdk.maxPageSize());
       out.took(started);
-      out.record("o1", Projector.of(t, (v) => Projector.static(v)), "{\"kind\":\"static\",\"value\":1000}");
+      out.record("o1", await Projector.of(sdk, t, (v) => Projector.static(v), []), "{\"kind\":\"static\",\"value\":1000}");
       return t;
     });
     await sc.op({ step: 1, stepText: "the static answer is 1000", index: 1, op: "expect.static", kind: "expect" }, () => Judge.static(out, "o1", "1000"));
@@ -3808,7 +3819,7 @@ test("The first page of a list walked by its pages to the end is refused as READ
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 3, stepText: "the caller has walked the opened list by pages to its end", index: 5, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -3825,7 +3836,7 @@ test("The first page of a list walked by its pages to the end is refused as READ
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3,4],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3,4],\"revision\":true}],\"refusal\":null}", "o2");
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[1,2,3,4],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3,4],\"revision\":true}],\"refusal\":null}", "o2");
       return t;
     });
     await sc.op({ step: 3, stepText: "the caller has walked the opened list by pages to its end", index: 6, op: "expect.no_error", kind: "expect" }, () => Judge.noError(out, "o4"));
@@ -3833,7 +3844,7 @@ test("The first page of a list walked by its pages to the end is refused as READ
       const started = performance.now();
       const t = await taken(() => r_o2.firstPage());
       out.took(started);
-      out.record("o5", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"READ_STARTED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"This change conflicts with another update. Please refresh and try again.\",\"text\":\"Conflict\"},\"fr\":{\"hint\":\"Ce changement est en conflit avec une autre mise à jour. Veuillez actualiser et réessayer.\",\"text\":\"Conflit\"}},\"message\":\"a read of this list has already begun\",\"platform\":\"CONFLICT\",\"retryable\":false}}", "o2");
+      out.record("o5", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"READ_STARTED\",\"connect\":\"failed_precondition\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"This change conflicts with another update. Please refresh and try again.\",\"text\":\"Conflict\"},\"fr\":{\"hint\":\"Ce changement est en conflit avec une autre mise à jour. Veuillez actualiser et réessayer.\",\"text\":\"Conflit\"}},\"message\":\"a read of this list has already begun\",\"platform\":\"CONFLICT\",\"retryable\":false}}", "o2");
       return t;
     });
     await sc.op({ step: 5, stepText: "the call is refused with the code \"READ_STARTED\"", index: 8, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o5", "{\"code\":\"READ_STARTED\"}"));
@@ -3864,7 +3875,7 @@ test("The first page of a list whose walk by pages was refused is refused as REA
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 4, stepText: "the caller's walk of the opened list by pages has been refused", index: 6, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -3881,7 +3892,7 @@ test("The first page of a list whose walk by pages was refused is refused as REA
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2],\"kind\":\"walk\",\"over\":false,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}],\"refusal\":{\"class\":\"page\",\"code\":\"CURSOR_EXPIRED\",\"connect\":\"invalid_argument\",\"delivered_items\":2,\"delivered_pages\":1,\"formatted\":{\"en\":{\"hint\":\"Please review the highlighted fields and try again.\",\"text\":\"Validation failed\"},\"fr\":{\"hint\":\"Veuillez vérifier les champs indiqués et réessayer.\",\"text\":\"Échec de la validation\"}},\"message\":\"the list cursor expired\",\"page_kind\":\"cursor_expired\",\"platform\":\"VALIDATION_FAILED\",\"retryable\":false}}", "o2");
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, ["en", "fr"]), "{\"items\":[1,2],\"kind\":\"walk\",\"over\":false,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}],\"refusal\":{\"class\":\"page\",\"code\":\"CURSOR_EXPIRED\",\"connect\":\"invalid_argument\",\"delivered_items\":2,\"delivered_pages\":1,\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Please review the highlighted fields and try again.\",\"text\":\"Validation failed\"},\"fr\":{\"hint\":\"Veuillez vérifier les champs indiqués et réessayer.\",\"text\":\"Échec de la validation\"}},\"message\":\"the list cursor expired\",\"page_kind\":\"cursor_expired\",\"platform\":\"VALIDATION_FAILED\",\"retryable\":false}}", "o2");
       return t;
     });
     await sc.op({ step: 4, stepText: "the caller's walk of the opened list by pages has been refused", index: 7, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o4", "{}"));
@@ -3889,7 +3900,7 @@ test("The first page of a list whose walk by pages was refused is refused as REA
       const started = performance.now();
       const t = await taken(() => r_o2.firstPage());
       out.took(started);
-      out.record("o5", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"READ_STARTED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"This change conflicts with another update. Please refresh and try again.\",\"text\":\"Conflict\"},\"fr\":{\"hint\":\"Ce changement est en conflit avec une autre mise à jour. Veuillez actualiser et réessayer.\",\"text\":\"Conflit\"}},\"message\":\"a read of this list has already begun\",\"platform\":\"CONFLICT\",\"retryable\":false}}", "o2");
+      out.record("o5", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"READ_STARTED\",\"connect\":\"failed_precondition\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"This change conflicts with another update. Please refresh and try again.\",\"text\":\"Conflict\"},\"fr\":{\"hint\":\"Ce changement est en conflit avec une autre mise à jour. Veuillez actualiser et réessayer.\",\"text\":\"Conflit\"}},\"message\":\"a read of this list has already begun\",\"platform\":\"CONFLICT\",\"retryable\":false}}", "o2");
       return t;
     });
     await sc.op({ step: 6, stepText: "the call is refused with the code \"READ_STARTED\"", index: 9, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o5", "{\"code\":\"READ_STARTED\"}"));
@@ -3919,14 +3930,14 @@ test("The first page of a list cancelled after a page was read is refused as CAN
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 3, stepText: "the caller has read the first page of the list", index: 5, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
       return t;
     });
     await sc.op({ step: 4, stepText: "the caller has cancelled the list", index: 6, op: "list.cancel", kind: "sdk", member: "cancel", idiom: "cancel" }, () => r_o2.cancel());
@@ -3934,7 +3945,7 @@ test("The first page of a list cancelled after a page was read is refused as CAN
       const started = performance.now();
       const t = await taken(() => r_o2.firstPage());
       out.took(started);
-      out.record("o5", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2");
+      out.record("o5", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2");
       return t;
     });
     await sc.op({ step: 6, stepText: "the call is refused with the code \"CANCELED\"", index: 8, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o5", "{\"code\":\"CANCELED\"}"));
@@ -3963,14 +3974,14 @@ test("A list cancelled while a page is pending abandons that request at the serv
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 3, stepText: "the caller has read the first page of the list", index: 5, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
       return t;
     });
     await sc.fixture({ step: 4, stepText: "the numbers server takes 10000 ms to answer each page", index: 6, op: "fixture", kind: "fixture" }, "{\"ms\":10000,\"op\":\"page_delay\"}");
@@ -3983,7 +3994,7 @@ test("A list cancelled while a page is pending abandons that request at the serv
       const started = performance.now();
       const t = await r_o5;
       out.took(started);
-      out.record("o7", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2");
+      out.record("o7", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2");
       return t;
     });
     await sc.op({ step: 7, stepText: "the pending read is refused with the code \"CANCELED\"", index: 12, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o7", "{\"code\":\"CANCELED\"}"));
@@ -4014,7 +4025,7 @@ test("The first page of a list left early by its items is refused as CANCELED", 
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 3, stepText: "the caller has walked the opened list by items and left after 1 item(s)", index: 5, op: "walk", kind: "sdk", member: "items", idiom: "leave" }, async () => {
@@ -4029,14 +4040,14 @@ test("The first page of a list left early by its items is refused as CANCELED", 
       });
       out.took(started);
       const over = t.refusal === undefined && items.length < 1;
-      out.record("o4", Projector.walk(null, items, over, t.refusal), "{\"items\":[1],\"kind\":\"walk\",\"over\":false,\"refusal\":null}", "o2");
+      out.record("o4", await Projector.walk(sdk, null, items, over, t.refusal, []), "{\"items\":[1],\"kind\":\"walk\",\"over\":false,\"refusal\":null}", "o2");
       return t;
     });
     const r_o5 = await sc.op({ step: 4, stepText: "the caller reads the first page of the opened list", index: 6, op: "list.first_page", kind: "sdk", member: "firstPage", idiom: "first_page" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o2.firstPage());
       out.took(started);
-      out.record("o5", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2");
+      out.record("o5", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2");
       return t;
     });
     await sc.op({ step: 5, stepText: "the call is refused with the code \"CANCELED\"", index: 7, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o5", "{\"code\":\"CANCELED\"}"));
@@ -4066,7 +4077,7 @@ test("A list asked not to fetch ahead overrides the call that chose to", async (
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     await sc.op({ step: 2, stepText: "the caller has opened a list of the numbers fetching ahead and then asked it not to fetch ahead through the SDK", index: 5, op: "list.with_prefetch", kind: "sdk", member: "withPrefetch", idiom: "prefetch" }, () => { r_o2 = r_o2.withPrefetch(0); });
@@ -4074,7 +4085,7 @@ test("A list asked not to fetch ahead overrides the call that chose to", async (
       const started = performance.now();
       const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
       out.took(started);
-      out.record("o4", Projector.of(t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value")), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
       return t;
     });
     await sc.op({ step: 4, stepText: "the caller waits 200 ms", index: 7, op: "wait", kind: "sdk" }, () => new Promise<void>((resolve) => setTimeout(resolve, 200)));
@@ -4105,7 +4116,7 @@ test("Every page of a list opened inside a caller trace continues that trace", a
       const started = performance.now();
       const t = await taken(() => r_o2.span?.spanContext());
       out.took(started);
-      out.record("o3", Projector.of(t, (v) => Projector.span(v)), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
       return t;
     });
     const r_o4 = await sc.op({ step: 4, stepText: "the caller walks the opened list by pages outside that trace", index: 6, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
@@ -4122,7 +4133,7 @@ test("Every page of a list opened inside a caller trace continues that trace", a
       });
       out.took(started);
       const over = t.refusal === undefined;
-      out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2");
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2");
       return t;
     });
     await sc.op({ step: 5, stepText: "the caller received the pages \"1,2|3\"", index: 7, op: "expect.pages", kind: "expect" }, () => Judge.pages(out, "o2", "[[1,2],[3]]"));

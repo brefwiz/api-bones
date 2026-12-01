@@ -22,6 +22,7 @@ pub(crate) fn param_of(name: &str) -> Param {
         name: name.to_owned(),
         ty: "String".to_owned(),
         by_ref: false,
+        object: false,
     }
 }
 

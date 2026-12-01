@@ -11,7 +11,10 @@
 //! entries makes that (emitter, locale) unusable, whichever came first.
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::sync::{Mutex, OnceLock, PoisonError};
+
+use sha2::{Digest, Sha256};
 
 use crate::locale::PLATFORM_LOCALES;
 
@@ -20,14 +23,93 @@ pub(crate) const BONES: &str = "bones";
 
 type Entries = BTreeMap<String, String>;
 
-/// The `(locale, json)` pairs of `catalogs/errors`, sorted by locale.
+/// The `(locale, json)` pairs of `catalogs/errors`, sorted by locale. Under
+/// wasm32 the build script writes the `en` row only; the other locales enter
+/// through [`load_bones_catalog`].
 const EMBEDDED: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/error_catalogs.rs"));
+
+/// The `(locale, lowercase hex SHA-256)` of every non-`en` file of
+/// `catalogs/errors`, sorted by locale: what [`load_bones_catalog`] admits a
+/// chunk against.
+const BONES_DIGESTS: &[(&str, &str)] =
+    include!(concat!(env!("OUT_DIR"), "/error_catalog_digests.rs"));
 
 /// The platform's own `(locale, json)` catalogs, sorted by locale: what a host
 /// that renders error text without this crate registers for `bones`.
 #[must_use]
 pub fn platform_catalogs() -> &'static [(&'static str, &'static str)] {
     EMBEDDED
+}
+
+/// A `bones` chunk was refused: its digest is not the one compiled into this
+/// build, or its locale has no chunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CatalogDigest;
+
+impl CatalogDigest {
+    /// The refusal rule, `catalog_digest`.
+    pub const RULE: &'static str = "catalog_digest";
+}
+
+impl fmt::Display for CatalogDigest {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(Self::RULE)
+    }
+}
+
+impl std::error::Error for CatalogDigest {}
+
+fn hex_sha256(text: &str) -> String {
+    use fmt::Write as _;
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .fold(String::with_capacity(64), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
+}
+
+/// Admit one non-`en` `bones` catalog chunk for `locale`.
+///
+/// `bones.*` keys come only from the package's own catalogs, so a chunk is
+/// accepted only when the SHA-256 of `json` equals the digest of that locale's
+/// file compiled into this build. Admitting the same chunk again, or a locale
+/// this build already embeds, is a no-op.
+///
+/// # Errors
+///
+/// [`CatalogDigest`] when `locale` has no compiled digest or `json` differs
+/// from the file it was compiled from.
+pub fn load_bones_catalog(locale: &str, json: &str) -> Result<(), CatalogDigest> {
+    let mut chunks = admitted().lock().unwrap_or_else(PoisonError::into_inner);
+    admit_into(&mut chunks, BONES_DIGESTS, locale, json)?;
+    if embedded().contains_key(locale) {
+        chunks.remove(locale);
+    }
+    Ok(())
+}
+
+fn admit_into(
+    chunks: &mut BTreeMap<String, Entries>,
+    digests: &[(&str, &str)],
+    locale: &str,
+    json: &str,
+) -> Result<(), CatalogDigest> {
+    let (_, digest) = digests
+        .iter()
+        .find(|(known, _)| *known == locale)
+        .ok_or(CatalogDigest)?;
+    if hex_sha256(json) != *digest {
+        return Err(CatalogDigest);
+    }
+    let parsed = parse(json).ok_or(CatalogDigest)?;
+    chunks.insert(locale.to_owned(), parsed);
+    Ok(())
+}
+
+fn admitted() -> &'static Mutex<BTreeMap<String, Entries>> {
+    static ADMITTED: OnceLock<Mutex<BTreeMap<String, Entries>>> = OnceLock::new();
+    ADMITTED.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
 
 /// One emitter's compile-time catalogs, as [`error_catalogs!`](crate::error_catalogs)
@@ -115,6 +197,20 @@ pub fn register_catalog(emitter: &str, locale: &str, json: &str) {
     register_into(&mut registry, emitter, locale, json);
 }
 
+/// Whether `emitter`'s catalog for `locale` is present: `bones` when embedded
+/// in this build, any other emitter once a registration for the pair arrived.
+pub(crate) fn loaded(emitter: &str, locale: &str) -> bool {
+    if emitter == BONES {
+        return embedded().contains_key(locale)
+            || admitted()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .contains_key(locale);
+    }
+    let registry = registry().lock().unwrap_or_else(PoisonError::into_inner);
+    registry.contains_key(&(emitter.to_owned(), locale.to_owned()))
+}
+
 fn embedded() -> &'static BTreeMap<&'static str, Entries> {
     static BONES_CATALOGS: OnceLock<BTreeMap<&'static str, Entries>> = OnceLock::new();
     BONES_CATALOGS.get_or_init(|| {
@@ -129,7 +225,15 @@ fn embedded() -> &'static BTreeMap<&'static str, Entries> {
 /// is usable.
 pub(crate) fn entry(emitter: &str, locale: &str, key: &str) -> Option<String> {
     if emitter == BONES {
-        return embedded().get(locale)?.get(key).cloned();
+        if let Some(entries) = embedded().get(locale) {
+            return entries.get(key).cloned();
+        }
+        return admitted()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(locale)?
+            .get(key)
+            .cloned();
     }
     let registry = registry().lock().unwrap_or_else(PoisonError::into_inner);
     match registry.get(&(emitter.to_owned(), locale.to_owned()))? {
@@ -304,5 +408,74 @@ mod tests {
                 .keys()
                 .any(|(emitter, _)| emitter == BONES)
         );
+    }
+
+    const CHUNK: &str = r#"{"bones.errors.BAD_REQUEST.title": "chunk"}"#;
+
+    fn digests() -> [(&'static str, String); 1] {
+        [("xx", hex_sha256(CHUNK))]
+    }
+
+    #[test]
+    fn a_chunk_is_admitted_only_by_its_compiled_digest() {
+        let table = digests();
+        let rows = [(table[0].0, table[0].1.as_str())];
+        let mut chunks = BTreeMap::new();
+        assert_eq!(
+            admit_into(&mut chunks, &rows, "xx", "{}"),
+            Err(CatalogDigest)
+        );
+        assert_eq!(
+            admit_into(&mut chunks, &rows, "yy", CHUNK),
+            Err(CatalogDigest)
+        );
+        assert!(chunks.is_empty());
+        assert_eq!(admit_into(&mut chunks, &rows, "xx", CHUNK), Ok(()));
+        assert_eq!(
+            chunks["xx"]
+                .get("bones.errors.BAD_REQUEST.title")
+                .map(String::as_str),
+            Some("chunk")
+        );
+        assert_eq!(CatalogDigest.to_string(), "catalog_digest");
+        assert_eq!(CatalogDigest::RULE, "catalog_digest");
+    }
+
+    #[test]
+    fn a_digest_matching_non_object_is_refused() {
+        let digest = hex_sha256("[1]");
+        let mut chunks = BTreeMap::new();
+        assert_eq!(
+            admit_into(&mut chunks, &[("xx", digest.as_str())], "xx", "[1]"),
+            Err(CatalogDigest)
+        );
+    }
+
+    #[test]
+    fn every_non_english_locale_has_a_digest_of_its_file() {
+        let locales: Vec<_> = BONES_DIGESTS.iter().map(|(locale, _)| *locale).collect();
+        assert_eq!(locales.len(), PLATFORM_LOCALES.len() - 1);
+        assert!(!locales.contains(&"en"));
+        for (locale, json) in EMBEDDED.iter().filter(|(locale, _)| *locale != "en") {
+            let digest = BONES_DIGESTS.iter().find(|(known, _)| known == locale);
+            assert_eq!(
+                digest.map(|(_, hex)| *hex),
+                Some(hex_sha256(json).as_str()),
+                "{locale}"
+            );
+        }
+    }
+
+    #[test]
+    fn loading_a_shipped_chunk_succeeds_and_a_changed_one_is_refused() {
+        let (_, fr) = EMBEDDED.iter().find(|(locale, _)| *locale == "fr").unwrap();
+        assert_eq!(load_bones_catalog("fr", fr), Ok(()));
+        assert_eq!(
+            load_bones_catalog("fr", &format!("{fr} ")),
+            Err(CatalogDigest)
+        );
+        assert_eq!(load_bones_catalog("en", "{}"), Err(CatalogDigest));
+        assert_eq!(load_bones_catalog("xx", fr), Err(CatalogDigest));
+        assert!(loaded(BONES, "fr"));
     }
 }

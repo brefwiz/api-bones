@@ -63,3 +63,9 @@ name = "api-bones-sdk-model"
 
 [[package]]
 name = "api-bones-sdk-gen"
+
+[[package]]
+name = "api-bones-sdk-testkit"
+
+[[package]]
+name = "api-bones-sdk-call-gen"

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! The generators of the sdk-call test surface.
 
+mod lane_common;
 mod lane_kotlin;
+mod lane_typescript;
 #[path = "tests/mod.rs"]
 mod native_tests;
 #[cfg(test)]
@@ -13,7 +15,7 @@ use clap::{Parser, Subcommand};
 #[command(
     name = "api-bones-sdk-call-gen",
     version,
-    about = "Generate the sdk-call native test suites and the Kotlin test lane"
+    about = "Generate the sdk-call native test suites and the Kotlin and TypeScript test lanes"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -36,6 +38,9 @@ enum Lane {
     /// Write `LaneDispatch.kt`, the Kotlin program that runs the commands of
     /// the lane harness against the Kotlin wrapper
     Kotlin(lane_kotlin::LaneKotlinArgs),
+    /// Write `LaneDispatch.ts`, the Node program that runs the commands of
+    /// the lane harness against the TypeScript wrapper
+    Typescript(lane_typescript::LaneTypescriptArgs),
 }
 
 fn main() -> anyhow::Result<()> {
@@ -44,5 +49,8 @@ fn main() -> anyhow::Result<()> {
         Cmd::Lane {
             command: Lane::Kotlin(args),
         } => lane_kotlin::run(&args),
+        Cmd::Lane {
+            command: Lane::Typescript(args),
+        } => lane_typescript::run(&args),
     }
 }

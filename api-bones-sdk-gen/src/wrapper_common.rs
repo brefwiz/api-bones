@@ -33,8 +33,8 @@ pub(crate) mod prelude {
     };
 
     pub(crate) use super::{
-        Contract, bound_fields, header, lower_first, merge_option, option_fields, pascal,
-        read_bindings, read_inputs, service_pascal, yaml_header,
+        Contract, bound_fields, header, lower_first, merge_option, object_params, object_type,
+        option_fields, pascal, read_bindings, read_inputs, service_pascal, yaml_header,
     };
     pub(crate) use crate::wrapper_files::{File, write};
     pub(crate) use crate::wrapper_package::{FfiLanguage, FfiWrapper as Package};
@@ -100,7 +100,9 @@ pub(crate) fn bound_fields(
     let message = contract.message(args)?;
     let at = || format!("`{}` (args `{args}`)", export.method);
     let names: Vec<String> = match &export.input {
-        Input::Fields(params) => {
+        Input::Fields(all) => {
+            // An object parameter crosses as a handle, never as a field.
+            let params: Vec<&Param> = all.iter().filter(|param| !param.object).collect();
             if params.is_empty() {
                 ensure!(
                     args == "google.protobuf.Empty",
@@ -108,7 +110,7 @@ pub(crate) fn bound_fields(
                     at()
                 );
             }
-            let wanted: BTreeSet<String> = params.iter().map(Param::json_name).collect();
+            let wanted: BTreeSet<String> = params.iter().map(|param| param.json_name()).collect();
             let declared: BTreeSet<String> =
                 message.fields().map(|f| f.json_name().to_owned()).collect();
             ensure!(
@@ -116,7 +118,7 @@ pub(crate) fn bound_fields(
                 "{}: the message declares fields {declared:?} but the parameters are {wanted:?}",
                 at()
             );
-            params.iter().map(Param::json_name).collect()
+            params.iter().map(|param| param.json_name()).collect()
         }
         // The parameter is the message itself: every declared field is an
         // argument, whatever the Rust signature spells.
@@ -139,6 +141,22 @@ pub(crate) fn bound_fields(
     Ok((message, bound))
 }
 
+/// The object parameters of `export` (`&T` of a `#[client(object)]` type), in
+/// signature order. Each crosses as a handle beside the args message.
+pub(crate) fn object_params(export: &Export) -> Vec<&Param> {
+    export
+        .input
+        .params()
+        .iter()
+        .filter(|param| param.object)
+        .collect()
+}
+
+/// The type an object parameter `&T` is taken as: `T`.
+pub(crate) fn object_type(param: &Param) -> String {
+    param.ty.trim_start_matches('&').trim().to_owned()
+}
+
 /// One argument of a call, in the position its parameter has.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bound {
@@ -154,7 +172,7 @@ pub struct Bound {
 
 /// The arguments `args` of `client::method`, in the order the wrappers
 /// declare the parameters: the order of `Export::input`, the one
-/// [`bound_fields`] binds fields in.
+/// `bound_fields` binds fields in.
 ///
 /// # Errors
 ///
@@ -455,6 +473,7 @@ mod tests {
             name: name.to_owned(),
             ty: "String".to_owned(),
             by_ref: false,
+            object: false,
         }
     }
 
@@ -530,6 +549,34 @@ mod tests {
     }
 
     #[test]
+    fn an_object_parameter_is_no_field_of_the_args_message() {
+        let contract = contract_of("message Args { string id = 1; }");
+        let mut export = fields_of(&["a", "id", "b"], message_wire("Args"));
+        let Input::Fields(params) = &mut export.input else {
+            unreachable!("fields_of builds fields");
+        };
+        params[0].object = true;
+        params[2].object = true;
+        let (_, fields) = bound_fields(&contract, &export, &[]).expect("bound");
+        assert_eq!(json_names(&fields), ["id"]);
+        assert_eq!(
+            object_params(&export)
+                .iter()
+                .map(|param| param.name.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "b"]
+        );
+        let mut alone = fields_of(&["a", "b"], Wire::Empty);
+        let Input::Fields(params) = &mut alone.input else {
+            unreachable!("fields_of builds fields");
+        };
+        params.iter_mut().for_each(|param| param.object = true);
+        let (message, fields) = bound_fields(&contract, &alone, &[]).expect("bound");
+        assert_eq!(message.full_name(), "google.protobuf.Empty");
+        assert!(fields.is_empty());
+    }
+
+    #[test]
     fn an_export_with_no_parameter_binds_no_field_to_the_empty_message() {
         let contract = contract_of("message Args { string id = 1; }");
         let export = fields_of(&[], Wire::Empty);
@@ -598,6 +645,7 @@ mod tests {
             clients: vec![Client {
                 ty: "NumbersClient".to_owned(),
                 module: false,
+                object: false,
                 surface: "sdk-call".to_owned(),
                 proto: None,
                 exports: Vec::new(),
@@ -955,6 +1003,42 @@ pub(crate) mod testkit {
         let home = spec_dir.join("api-bones-sdk-runtime-ts");
         std::fs::create_dir_all(&home).expect("home");
         std::fs::write(home.join("package.json"), package_json).expect("package.json");
+    }
+
+    /// The source of a crate whose clients make, take and own objects: the
+    /// `Widgets` client with `widgets_extra` among its exports, and the
+    /// `WidgetView` object with `view_extra` among its own.
+    pub(crate) fn objects_source(widgets_extra: &str, view_extra: &str) -> String {
+        format!(
+            r#"
+#[client(object)]
+pub struct WidgetView {{ inner: u8 }}
+#[client(object)]
+pub struct Label {{ inner: u8 }}
+
+#[client(surface = "s", proto = generated::t::v1)]
+impl Widgets {{
+    #[export]
+    pub async fn open_view(&self, id: String) -> Result<WidgetView, Error> {{ body() }}
+    #[export(sync)]
+    pub fn same_widget(&self, a: &WidgetView, b: &WidgetView) -> bool {{ body() }}
+{widgets_extra}}}
+
+#[client(object, surface = "s", proto = generated::t::v1)]
+impl WidgetView {{
+    #[export(sync)]
+    pub fn name(&self) -> String {{ body() }}
+    #[export(sync)]
+    pub fn label(&self) -> Label {{ body() }}
+{view_extra}}}
+
+#[client(object, surface = "s", proto = generated::t::v1)]
+impl Label {{
+    #[export(sync)]
+    pub fn text(&self) -> String {{ body() }}
+}}
+"#
+        )
     }
 
     pub(crate) const RUNTIME_JSON: &str = "{\"name\":\"@brefwiz/api-bones-sdk-runtime\"}";

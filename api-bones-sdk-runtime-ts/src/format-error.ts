@@ -2,30 +2,25 @@
 import { IntlMessageFormat } from "intl-messageformat";
 import type { BonesError } from "./errors.js";
 
-/** The ICU messages of one emitter in one locale, keyed `<emitter>.errors.<CODE>.title` and `.description`. */
-export type ErrorCatalog = Readonly<Record<string, string>>;
+/** What {@link FormatErrorBinding.resolve_error} answers: the patterns of the first catalog key that resolves, in the locale Rust negotiated. */
+export interface Resolved {
+  readonly tag: string;
+  readonly titlePattern: string;
+  readonly hintPattern?: string;
+  readonly args: Readonly<Record<string, unknown>>;
+}
 
-/** The entries of one (emitter, locale) slot; `null` once two different registrations disagreed. */
-const slots = new Map<string, ErrorCatalog | null>();
+/** The identity fields of a refusal, the only input that crosses the binding. */
+export interface ResolveInput {
+  readonly code: string;
+  readonly emitter: string;
+  readonly platform: string;
+  readonly args: Readonly<Record<string, unknown>>;
+}
 
-const slotOf = (emitter: string, locale: string): string => JSON.stringify([emitter, locale]);
-
-const byKey = ([a]: readonly [string, string], [b]: readonly [string, string]): number => (a < b ? -1 : a > b ? 1 : 0);
-
-const sameEntries = (a: ErrorCatalog, b: ErrorCatalog): boolean =>
-  JSON.stringify(Object.entries(a).sort(byKey)) === JSON.stringify(Object.entries(b).sort(byKey));
-
-/**
- * Adds an emitter's messages for one locale. Only keys prefixed `<emitter>.errors.` are kept; the same entries again change nothing, different ones make that emitter's locale unusable.
- */
-export function registerErrorCatalog(emitter: string, locale: string, messages: ErrorCatalog): void {
-  if (emitter === "") return;
-  const prefix = `${emitter}.errors.`;
-  const kept: ErrorCatalog = Object.fromEntries(Object.entries(messages).filter(([key]) => key.startsWith(prefix)));
-  const slot = slotOf(emitter, locale);
-  const held = slots.get(slot);
-  if (held === undefined) slots.set(slot, kept);
-  else if (held !== null && !sameEntries(held, kept)) slots.set(slot, null);
+/** The wasm export {@link makeErrorFormatter} binds to. It throws the string `locale_not_loaded` when the negotiated locale's chunk is not registered. */
+export interface FormatErrorBinding {
+  resolve_error(error: ResolveInput, locale: string): Resolved;
 }
 
 /** What {@link formatError} reads of an error. */
@@ -37,13 +32,14 @@ export interface FormatErrorOptions {
   readonly timeZone?: string;
 }
 
-/** The option is not a time zone the platform knows. */
+/** The option or the locale state refuses the call: an unknown time zone, or a locale whose catalog chunk is not loaded. */
 export class FormatErrorOptionError extends Error {
   override name = "FormatErrorOptionError";
-  readonly rule = "unknown_time_zone" as const;
+  readonly rule: "unknown_time_zone" | "locale_not_loaded";
 
-  constructor() {
-    super("option refused: unknown_time_zone");
+  constructor(rule: "unknown_time_zone" | "locale_not_loaded" = "unknown_time_zone") {
+    super(`option refused: ${rule}`);
+    this.rule = rule;
   }
 }
 
@@ -63,46 +59,42 @@ function checkTimeZone(timeZone: string): void {
 }
 
 /**
- * The error's message in `locale`, falling back to `en`, then to the platform text of its code; `text` is empty only while no platform catalog is registered.
+ * Binds `formatError` to a package's wasm module. Rust negotiates the locale, walks the key chain and checks the arguments; this only formats the patterns it answers with `intl-messageformat`. No locale rule, key chain or catalog text lives here.
  */
-export function formatError(error: FormattableError, locale: string, options: FormatErrorOptions = {}): FormattedError {
-  const timeZone = options.timeZone ?? "UTC";
-  checkTimeZone(timeZone);
-  const render = (pattern: string | undefined, tag: string): string | undefined => {
-    if (pattern === undefined) return undefined;
+export function makeErrorFormatter(
+  binding: FormatErrorBinding,
+): (error: FormattableError, locale: string, options?: FormatErrorOptions) => FormattedError {
+  return (error, locale, options = {}) => {
+    const timeZone = options.timeZone ?? "UTC";
+    checkTimeZone(timeZone);
+    let resolved: Resolved;
     try {
-      const format = new IntlMessageFormat(pattern, tag, undefined, {
-        formatters: {
-          // The message-format option type admits `trailingZeroDisplay` values newer than this build's lib typing; the runtime honors them.
-          getNumberFormat: (l, o) => new Intl.NumberFormat(l, o as Intl.NumberFormatOptions | undefined),
-          getPluralRules: (l, o) => new Intl.PluralRules(l, o),
-          getDateTimeFormat: (l, o) => new Intl.DateTimeFormat(l, { ...o, timeZone }),
-        },
-      });
-      return String(format.format({ ...error.args }));
-    } catch {
-      return undefined;
+      resolved = binding.resolve_error(
+        { code: error.code, emitter: error.emitter, platform: error.platform, args: { ...error.args } },
+        locale,
+      );
+    } catch (refused) {
+      if (refused === "locale_not_loaded") throw new FormatErrorOptionError("locale_not_loaded");
+      throw refused;
     }
+    const render = (pattern: string | undefined): string | undefined => {
+      if (pattern === undefined || pattern === "") return undefined;
+      try {
+        const format = new IntlMessageFormat(pattern, resolved.tag, undefined, {
+          formatters: {
+            // The message-format option type admits `trailingZeroDisplay` values newer than this build's lib typing; the runtime honors them.
+            getNumberFormat: (l, o) => new Intl.NumberFormat(l, o as Intl.NumberFormatOptions | undefined),
+            getPluralRules: (l, o) => new Intl.PluralRules(l, o),
+            getDateTimeFormat: (l, o) => new Intl.DateTimeFormat(l, { ...o, timeZone }),
+          },
+        });
+        return String(format.format({ ...error.args }));
+      } catch {
+        return undefined;
+      }
+    };
+    const text = render(resolved.titlePattern) ?? "";
+    const hint = render(resolved.hintPattern);
+    return hint === undefined ? { text } : { text, hint };
   };
-  const tags = locale === "en" ? ["en"] : [locale, "en"];
-  const owners: ReadonlyArray<readonly [string, string]> = [
-    [error.emitter, error.code],
-    ["bones", error.code],
-    ["bones", error.platform],
-    ["bones", "INTERNAL_SERVER_ERROR"],
-  ];
-  const tried = new Set<string>();
-  for (const [owner, code] of owners) {
-    const key = `${owner}.errors.${code}`;
-    if (owner === "" || code === "" || tried.has(key)) continue;
-    tried.add(key);
-    for (const tag of tags) {
-      const entries = slots.get(slotOf(owner, tag));
-      const text = render(entries?.[`${key}.title`], tag);
-      if (text === undefined) continue;
-      const hint = render(entries?.[`${key}.description`], tag);
-      return hint === undefined ? { text } : { text, hint };
-    }
-  }
-  return { text: "" };
 }

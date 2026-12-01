@@ -2,6 +2,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as http2 from "node:http2";
+import * as net from "node:net";
 import type { AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +10,7 @@ import { X509Certificate } from "node:crypto";
 import * as tls from "node:tls";
 import * as v8 from "node:v8";
 import * as vm from "node:vm";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { EXCHANGE_SLOT, createNodeExchange, installNodeExchange, type ExchangeRequest, type NodeExchange } from "../src/node-exchange.js";
 
 v8.setFlagsFromString("--expose-gc");
@@ -120,7 +121,42 @@ afterAll(() => {
   host.close();
 });
 
+/** The prototype that gives `instance` its `setTimeout`. */
+function timeoutOwner(instance: object): { setTimeout(ms: number): unknown } {
+  let owner: object | null = Object.getPrototypeOf(instance) as object | null;
+  while (owner !== null && !Object.prototype.hasOwnProperty.call(owner, "setTimeout")) owner = Object.getPrototypeOf(owner) as object | null;
+  if (owner === null) throw new Error("no prototype gives setTimeout");
+  return owner as { setTimeout(ms: number): unknown };
+}
+
 describe("the exchange over h2c", () => {
+  it("sets no idle timeout on the stream, the session or the socket of a streamed response", async () => {
+    const served: http2.ServerHttp2Stream[] = [];
+    const peer = await h2c((stream) => {
+      served.push(stream);
+      stream.respond({ ":status": 200 });
+      stream.write("first");
+    });
+    const probe = http2.connect(`http://127.0.0.1:${peer.port}`);
+    const probeStream = probe.request();
+    probeStream.on("error", () => undefined);
+    const spies = [timeoutOwner(probe), timeoutOwner(probeStream), timeoutOwner(new net.Socket())].map((owner) => vi.spyOn(owner, "setTimeout"));
+    await settled(() => served.length === 1);
+    probe.destroy();
+    served.length = 0;
+    try {
+      const response = await host.exchange(request(peer.port));
+      const text = read(response.body);
+      await settled(() => served.length === 1);
+      served[0]?.end("second");
+      expect(await text).toBe("firstsecond");
+      expect(spies.flatMap((spy) => spy.mock.calls).filter(([ms]) => (ms as number) > 0)).toEqual([]);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+      await peer.stop();
+    }
+  });
+
   it("carries method, path, headers and body, and returns the response bytes as sent", async () => {
     const seen: http2.IncomingHttpHeaders[] = [];
     const sent: string[] = [];

@@ -41,6 +41,10 @@ members = [
     # widgets and events services of the test contract and a control plane
     # scripts and observations go through.
     "tests/sdk-call/fixture",
+    # The interpreter of the `sdk-call` surface: runs a scenario program through
+    # the direct clients or the uniffi exports against the fixture. Unpublished:
+    # it needs the fixture and the test service, which the published lane cannot.
+    "tests/sdk-call/interp",
     # BDD proof for provider code no declared SDK surface reaches (SPEC.md
     # `internal_behavior_owners`). A separate crate so its single-language
     # feature directory stays its own corpus root, distinct from the
@@ -365,3 +369,4 @@ api-bones-page = { path = "api-bones-page" }
 api-bones-batch = { path = "api-bones-batch" }
 api-bones-rt = { path = "api-bones-rt" }
 api-bones-sdk-ffi = { path = "api-bones-sdk-ffi" }
+api-bones-sdk-testkit = { path = "api-bones-sdk-testkit" }

@@ -56,6 +56,11 @@ mod identity;
 mod refusal;
 mod reopen;
 mod run;
+#[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+mod signals;
+mod store;
+#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+mod web_signals;
 
 use std::sync::atomic::{AtomicBool, AtomicU8};
 use std::sync::{Arc, Mutex};
@@ -76,6 +81,7 @@ pub use abort::{AbortFlag, Aborted};
 pub use api_bones_batch::not_modified;
 pub use api_bones_page::{CanonicalPagedRequest, ListMetadata, ListResponse};
 pub use attempt::{Attempt, WithDeadline};
+pub use store::{HostStore, KEY_PREFIX, Store, StoreFault, StoreScope};
 
 use crate::ctx::CallCtx;
 use crate::error::Error;
@@ -84,6 +90,9 @@ use crate::span::{ActiveSpan, SpanKind, Tracer};
 use identity::{Session, WalkGuard};
 use reopen::Reopen;
 use run::{Plan, Route};
+#[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+use signals::{SessionSignals, SignalHost};
+use store::HostStores;
 
 /// The whole-call time limit, retries included. A fixed platform constant:
 /// there is no policy field and no consumer knob.
@@ -114,7 +123,28 @@ pub struct CallEnv {
     /// The server the env's calls go to, as [`CallEnv::at`] parsed it. The
     /// revision cache is scoped to it; an env without one caches nothing.
     pub(crate) origin: Option<Arc<str>>,
+    /// The scheme, host and port of that server as a page spells its origin;
+    /// the host's stores are partitioned by it.
+    service_origin: Option<Arc<str>>,
+    /// The Layer 2 surface the env's client belongs to; the host's stores are
+    /// partitioned by it.
+    surface: Option<Arc<str>>,
+    /// What the host supplied to keep entries in. An env of a native process
+    /// has none.
+    stores: HostStores,
     pub(crate) unauthenticated: Option<Notify>,
+    /// What a browser host gives the env to join the end-of-session signals
+    /// of its origin.
+    #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+    signal_host: Option<Arc<dyn SignalHost>>,
+    /// The signals the env joined once [`CallEnv::at`] named its origin; they
+    /// tell the host of an end in place of `unauthenticated`.
+    #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+    pub(crate) signals: Option<Arc<SessionSignals>>,
+    /// The env's calls are sent with the browser's credentials, so a success
+    /// of one proves the session live.
+    #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+    credentialed: bool,
     /// The env presents no credential: `credentials` is the empty identity.
     /// Only the test lane's host asks.
     #[cfg(all(feature = "testkit", not(target_arch = "wasm32")))]
@@ -122,6 +152,18 @@ pub struct CallEnv {
     /// The credential refreshes in flight, shared by every call of the env
     /// and its clones.
     pub(crate) flights: RefreshFlights,
+}
+
+/// Names where the env's calls go and under which surface; the credential
+/// source, the stores and the caches are left out so no credential is shown.
+impl std::fmt::Debug for CallEnv {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CallEnv")
+            .field("service_origin", &self.service_origin)
+            .field("surface", &self.surface)
+            .field("tracer", &self.tracer)
+            .finish_non_exhaustive()
+    }
 }
 
 impl CallEnv {
@@ -135,7 +177,16 @@ impl CallEnv {
             cache: None,
             session: None,
             origin: None,
+            service_origin: None,
+            surface: None,
+            stores: HostStores::default(),
             unauthenticated: None,
+            #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+            signal_host: None,
+            #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+            signals: None,
+            #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+            credentialed: false,
             #[cfg(all(feature = "testkit", not(target_arch = "wasm32")))]
             anonymous: false,
             flights: RefreshFlights::default(),
@@ -219,15 +270,99 @@ impl CallEnv {
     /// two deployments sharing identities and revisions never replay each
     /// other's pages.
     ///
+    /// A native process carries no workload identity, so a host of the fleet is
+    /// refused here, before anything is sent: `INSECURE_IN_FLEET` over `http`,
+    /// `WORKLOAD_IDENTITY_UNAVAILABLE` over `https`.
+    ///
     /// # Errors
-    /// `invalid_argument` when `base_url` is not a URI.
+    /// `invalid_argument` when `base_url` is not a URI; on a native target,
+    /// `INSECURE_IN_FLEET` or `WORKLOAD_IDENTITY_UNAVAILABLE` for a host of the
+    /// fleet.
     pub fn at(&self, base_url: &str) -> Result<(ClientConfig, Self), Error> {
         let uri: http::Uri = base_url
             .parse()
             .map_err(|_| Error::invalid_argument("base_url is not a URI"))?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(host) = uri.host() {
+            api_bones_transport::identity::refuse_without_identity(
+                uri.scheme_str().unwrap_or_default(),
+                host,
+            )?;
+        }
         let mut env = self.clone();
         env.origin = Some(Arc::from(uri.to_string()));
+        env.service_origin = store::service_origin(&uri).map(Arc::from);
+        #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+        env.join_signals(&uri);
         Ok((ClientConfig::new(uri), env))
+    }
+
+    /// The same env that learns of, and tells, the end of its session through
+    /// `host` once [`CallEnv::at`] binds it to an origin.
+    #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+    pub(crate) fn with_signals(mut self, host: Arc<dyn SignalHost>) -> Self {
+        self.signal_host = Some(host);
+        self
+    }
+
+    /// Joins the signals of the origin the env is now bound to, handing over
+    /// what the env drops when the session ends: the pages it holds for it.
+    #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+    fn join_signals(&mut self, base: &http::Uri) {
+        self.credentialed = api_bones_transport::takes_session_path(base);
+        self.signals = match (&self.signal_host, &self.service_origin) {
+            (Some(host), Some(origin)) => {
+                let session = self.session.clone();
+                let release: Notify = Arc::new(move || {
+                    if let Some(session) = &session {
+                        session.drop_filled(None);
+                    }
+                });
+                Some(host.join(base, origin, release))
+            }
+            _ => None,
+        };
+    }
+
+    /// The scheme, host and port of the server the env is bound to, spelled as
+    /// a page spells its origin (lowercase, no default port); `None` before
+    /// [`CallEnv::at`].
+    #[must_use]
+    pub fn service_origin(&self) -> Option<String> {
+        self.service_origin.as_deref().map(str::to_owned)
+    }
+
+    /// The same env for a client of the Layer 2 surface `surface` (the
+    /// `<surface>` of a store key).
+    #[must_use]
+    pub fn with_surface(mut self, surface: &str) -> Self {
+        self.surface = Some(Arc::from(surface));
+        self
+    }
+
+    /// The same env whose `scope` store is `store`, the host's raw key/value
+    /// store.
+    #[must_use]
+    pub fn with_store(mut self, scope: StoreScope, store: Arc<dyn HostStore>) -> Self {
+        self.stores = self.stores.with(scope, store);
+        self
+    }
+
+    /// The host's key/value store of `scope`, partitioned by the service origin
+    /// of this client and its Layer 2 surface. An export that needs one asks
+    /// for it before it sends anything.
+    ///
+    /// # Errors
+    /// `HOST_CAPABILITY_UNAVAILABLE` when the host supplies no store of that
+    /// scope, or the env is not yet bound to a server with [`CallEnv::at`] or
+    /// to a surface with [`CallEnv::with_surface`].
+    pub fn store(&self, scope: StoreScope) -> Result<Store, Error> {
+        match (&self.service_origin, &self.surface, self.stores.of(scope)) {
+            (Some(origin), Some(surface), Some(backend)) => {
+                Ok(Store::new(backend, origin, surface))
+            }
+            _ => Err(store::unavailable()),
+        }
     }
 
     /// Calls `notify` whenever a server refuses a call as unauthenticated.
@@ -606,5 +741,54 @@ async fn started<Item: MaybeSend + MaybeSync + 'static>(
             env.refused(&error, Some(identity.as_ref()), true);
             Box::pin(stream::once(std::future::ready(Err(Error::from(error)))))
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    fn refused(url: &str) -> Error {
+        CallEnv::anonymous().at(url).expect_err(url)
+    }
+
+    #[test]
+    fn the_debug_of_an_env_names_its_server_and_surface_and_no_credential() {
+        let env = CallEnv::anonymous().with_surface("sdk-call");
+        let text = format!("{env:?}");
+        assert!(text.starts_with("CallEnv {"), "{text}");
+        assert!(text.contains("surface: Some(\"sdk-call\")"), "{text}");
+        assert!(!text.contains("credentials"), "{text}");
+        let (_, bound) = CallEnv::anonymous()
+            .at("https://u:secret@example.com")
+            .expect("bound");
+        let text = format!("{bound:?}");
+        assert!(!text.contains("secret"), "{text}");
+        assert!(text.contains("service_origin"), "{text}");
+    }
+
+    #[test]
+    fn a_host_of_the_fleet_is_refused_over_http_and_over_https() {
+        let insecure = refused("http://billing.prod.svc");
+        assert_eq!(insecure.code, "INSECURE_IN_FLEET");
+        assert_eq!(insecure.emitter, "bones");
+        assert_eq!(insecure.platform, "PRECONDITION_FAILED");
+        let no_identity = refused("https://billing.prod.svc.cluster.local:8443");
+        assert_eq!(no_identity.code, "WORKLOAD_IDENTITY_UNAVAILABLE");
+        assert_eq!(no_identity.emitter, "bones");
+        assert_eq!(no_identity.platform, "SERVICE_UNAVAILABLE");
+    }
+
+    #[test]
+    fn any_other_host_is_bound_and_a_non_uri_is_refused() {
+        for url in [
+            "http://127.0.0.1:8080",
+            "http://localhost:8080",
+            "https://api.example.com",
+            "https://billing.prod.svc.evil.com",
+        ] {
+            assert!(CallEnv::anonymous().at(url).is_ok(), "{url}");
+        }
+        assert_eq!(refused("not a uri").platform, "VALIDATION_FAILED");
     }
 }

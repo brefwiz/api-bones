@@ -13,13 +13,15 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use api_bones_sdk_testkit::program::{Base, Op, SyncFn};
+use api_bones_sdk_testkit::catalog::loads_before_render;
+use api_bones_sdk_testkit::program::{Base, FLEET_HTTP, FLEET_HTTPS, Op, SyncFn};
 use serde_json::{Value, json};
 
 use api_bones_sdk_model::Model;
 
 use super::emit::{
-    At, Frame, Globals, Invocation, Paging, Probe, Rendered, SourceCall, Stop, Syntax, Walking, var,
+    At, Frame, Globals, Invocation, LocaleSyntax, Paging, Probe, Rendered, SourceCall, Stop,
+    Syntax, Walking, member_locales, recorded_locales, var,
 };
 use super::suite::{Feature, Planned, Scenario, Suite, camel, fill};
 
@@ -57,13 +59,108 @@ impl TypeScript {
     }
 }
 
+/// The opening of a scenario that reads or changes which locales an SDK holds:
+/// the scenario runs against a module instance of the package no other
+/// scenario touched.
+const OUTCOMES_IN_OWN_INSTANCE: &str =
+    "const out = new Outcomes();\nconst sdk: typeof Package = await SdkCallKit.freshSdk();";
+
+/// The call that makes `locale` renderable.
+fn load_call(p: &Planned, locale: &str) -> anyhow::Result<String> {
+    Ok(format!(
+        "sdk.{}({})",
+        p.row("catalog.load")?,
+        js_string(locale)
+    ))
+}
+
+/// Whether `op`, or the op it starts, reads or changes the loaded locales.
+fn catalog_op(op: &Op) -> bool {
+    match op {
+        Op::CatalogRender { .. } | Op::CatalogLoad { .. } | Op::CatalogChunks { .. } => true,
+        Op::Spawn { run, .. } => catalog_op(run),
+        _ => false,
+    }
+}
+
+/// Whether `p` judges which locales an SDK holds: the read of the chunk
+/// imports, or a render the lane records as refused (a locale not loaded) or
+/// an expectation of the scenario names as refused, which holds for a render
+/// the direct lane never recorded as well.
+fn judges_load_state(p: &Planned, refused: &BTreeSet<&str>) -> bool {
+    fn reads_chunks(op: &Op) -> bool {
+        match op {
+            Op::CatalogChunks { .. } => true,
+            Op::Spawn { run, .. } => reads_chunks(run),
+            _ => false,
+        }
+    }
+    reads_chunks(&p.op)
+        || (matches!(p.op, Op::CatalogRender { .. })
+            && (p.golden_kind() == "refused" || p.op.id().is_some_and(|id| refused.contains(id))))
+}
+
+/// A scenario that judges which locales are loaded must not hold a recorded
+/// op whose refusal is formatted in a locale other than English: projecting
+/// that refusal loads the locale and the scenario judges the load it never made.
+///
+/// # Errors
+/// When the scenario holds such an op.
+fn load_state_guard(scenario: &Scenario) -> anyhow::Result<()> {
+    let refused: BTreeSet<&str> = scenario
+        .ops()
+        .filter_map(|p| match &p.op {
+            Op::ExpectError { of, .. } => Some(of.as_str()),
+            _ => None,
+        })
+        .collect();
+    if !scenario.ops().any(|p| judges_load_state(p, &refused)) {
+        return Ok(());
+    }
+    for p in scenario.ops() {
+        if let Some(locale) = recorded_locales(p)
+            .into_iter()
+            .find(|locale| locale != "en")
+        {
+            anyhow::bail!(
+                "scenario `{}` of `{}` judges which locales are loaded, but op {} is recorded formatting a refusal in `{locale}`, which its projection loads",
+                scenario.slug,
+                scenario.feature,
+                p.op.id().unwrap_or(&p.name)
+            );
+        }
+    }
+    Ok(())
+}
+
 /// The projection of a refusal an op records, whatever the members file locks.
-const REFUSED: &str = "  static refused(e: unknown): Obj {\n    return SdkCallKit.obj({ kind: \"refused\", refusal: Projector.refusal(e) });\n  }";
+/// `locales` are the locales the refusal is formatted in.
+const REFUSED: &str = "  static async refused(sdk: unknown, e: unknown, locales: readonly string[]): Promise<Obj> {\n    return SdkCallKit.obj({ kind: \"refused\", refusal: await Projector.refusal(sdk, e, locales) });\n  }";
+
+/// The locale lists of the generated TypeScript.
+const LOCALES: LocaleSyntax = LocaleSyntax {
+    quote: js_string,
+    list: |items| format!("[{items}]"),
+    lookup: |table, index| format!("([{table}][{index}] ?? [])"),
+};
+
+/// The parameters of the arrow that projects one member of `p`: the member,
+/// and its position when the locales differ from member to member.
+fn member_params(p: &Planned, member: &str) -> String {
+    if member_locales(p).is_some() {
+        format!("({member}, nth)")
+    } else {
+        format!("({member})")
+    }
+}
 
 /// The refusal projection, or one that refuses to project when the members
 /// file gives it nothing to read a refusal with.
 fn refusal(globals: &Globals) -> String {
     let mut missing = globals.missing();
+    if !globals.locales.is_empty() && globals.get("catalog.load").is_none() {
+        missing.push("catalog.load");
+    }
     if let Some(member) = globals.get("error.detail") {
         let named = detail_fields(member);
         missing.extend(
@@ -86,7 +183,7 @@ fn refusal(globals: &Globals) -> String {
         "no projection of a refusal: the members file locks no {why}"
     ));
     [
-        "  static refusal(_e: unknown): Obj {".to_owned(),
+        "  static async refusal(_sdk: unknown, _e: unknown, _locales: readonly string[]): Promise<Obj> {".to_owned(),
         format!("    throw new AssertionError({{ message: {reason} }});"),
         "  }".to_owned(),
         String::new(),
@@ -99,12 +196,6 @@ fn refusal(globals: &Globals) -> String {
 /// The projection that reads the refusal with the rows the members file locks.
 fn projection(globals: &Globals, classes: &[(&str, &str)]) -> String {
     let read = |key: &str| js_string(globals.get(key).unwrap_or_default());
-    let locales = globals
-        .locales
-        .iter()
-        .map(|locale| js_string(locale))
-        .collect::<Vec<_>>()
-        .join(", ");
     let mut branches = Vec::new();
     for (member, class) in classes {
         branches.push(format!(
@@ -119,10 +210,8 @@ fn projection(globals: &Globals, classes: &[(&str, &str)]) -> String {
             .unwrap_or_default()
             .trim_end_matches('?'),
     );
-    let lines = [
-        format!("  static readonly #LOCALES: readonly string[] = [{locales}];"),
-        String::new(),
-        "  static refusal(e: unknown): Obj {".to_owned(),
+    let mut lines = vec![
+        "  static async refusal(sdk: unknown, e: unknown, locales: readonly string[]): Promise<Obj> {".to_owned(),
         "    const name = (e as { constructor?: { name?: string } }).constructor?.name;".to_owned(),
         "    let class_: string;".to_owned(),
         "    switch (name) {".to_owned(),
@@ -131,6 +220,7 @@ fn projection(globals: &Globals, classes: &[(&str, &str)]) -> String {
         "        throw new AssertionError({ message: `not a refusal of the SDK: ${String(e)}` });".to_owned(),
         "    }".to_owned(),
         "    const error = e as Obj;".to_owned(),
+        "    if (class_ === \"format\") return { class: class_, code: error[\"rule\"], message: (e as Error).message };".to_owned(),
         "    const connect = error[\"connectCode\"];".to_owned(),
         "    const out: Obj = {".to_owned(),
         "      class: class_,".to_owned(),
@@ -147,27 +237,46 @@ fn projection(globals: &Globals, classes: &[(&str, &str)]) -> String {
         "    }".to_owned(),
         "    const waitMs = error[\"retryAfterMs\"];".to_owned(),
         "    if (waitMs !== undefined && waitMs !== null) out[\"wait_ms\"] = waitMs;".to_owned(),
+        "    const emitter = error[\"emitter\"];".to_owned(),
+        "    if (typeof emitter === \"string\" && emitter !== \"\") out[\"emitter\"] = emitter;".to_owned(),
         format!(
-            "    const format = RUNTIME[{}] as ((error: unknown, locale: string) => Obj) | undefined;",
+            "    const format = (sdk as Obj)[{}] as ((error: unknown, locale: string) => Obj) | undefined;",
             read("error.format")
         ),
         "    if (typeof format !== \"function\") throw new AssertionError({ message: \"the SDK exports no error formatter\" });".to_owned(),
-        "    const formatted: Obj = {};".to_owned(),
-        "    for (const locale of Projector.#LOCALES) {".to_owned(),
-        "      const one = format(e, locale);".to_owned(),
-        {
-            let text = read("formatted.text");
+    ];
+    // A refusal is formatted in a locale only after the SDK loaded it; with no
+    // locale to format in anywhere, no loader is looked up.
+    let loads = !globals.locales.is_empty();
+    if loads {
+        lines.extend([
             format!(
-                "      formatted[locale] = SdkCallKit.obj(one[{hint}] == null ? {{ text: one[{text}] }} : {{ text: one[{text}], hint: one[{hint}] }});"
-            )
-        },
+                "    const load = (sdk as Obj)[{}] as ((locale: string) => Promise<void>) | undefined;",
+                read("catalog.load")
+            ),
+            "    if (typeof load !== \"function\") throw new AssertionError({ message: \"the SDK exports no catalog loader\" });".to_owned(),
+        ]);
+    }
+    lines.extend([
+        "    const formatted: Obj = {};".to_owned(),
+        "    for (const locale of locales) {".to_owned(),
+    ]);
+    if loads {
+        lines.push("      await load(locale);".to_owned());
+    }
+    let text = read("formatted.text");
+    lines.extend([
+        "      const one = format(e, locale);".to_owned(),
+        format!(
+            "      formatted[locale] = SdkCallKit.obj(one[{hint}] == null ? {{ text: one[{text}] }} : {{ text: one[{text}], hint: one[{hint}] }});"
+        ),
         "    }".to_owned(),
         "    out[\"formatted\"] = formatted;".to_owned(),
         "    return out;".to_owned(),
         "  }".to_owned(),
         String::new(),
         REFUSED.to_owned(),
-    ];
+    ]);
     lines.join("\n") + "\n"
 }
 
@@ -339,6 +448,14 @@ fn shape(p: &Planned, golden: &Value, v: &str) -> anyhow::Result<Option<String>>
     }))
 }
 
+/// The projection of `v`, the formatted error `catalog.render` gave: the
+/// `bones.sdk.v1.FormattedError` message with its text and hint.
+fn formatted_shape(v: &str) -> String {
+    format!(
+        "SdkCallKit.obj({{ kind: \"value\", message: \"bones.sdk.v1.FormattedError\", fields: {{ text: {v}.text, hint: {v}.hint ?? null }} }})"
+    )
+}
+
 /// The line of an outcome whose message is unknown.
 fn no_message() -> String {
     "the golden names no message to project the value through".into()
@@ -367,8 +484,9 @@ fn awaiting(
         format!("  const t = await {taken};"),
         "  out.took(started);".into(),
         format!(
-            "  out.record({}, Projector.of(t, (v) => {shape}), {}{of});",
+            "  out.record({}, await Projector.of(sdk, t, (v) => {shape}, {}), {}{of});",
             js_string(p.op.id().unwrap_or_default()),
+            LOCALES.of(p),
             TypeScript::golden_text(p),
         ),
         "  return t;".into(),
@@ -523,11 +641,11 @@ fn walk_list(at: At<'_>, walking: Walking<'_>) -> anyhow::Result<Vec<String>> {
         needs(p, "idiom.leave")?;
     }
     let source = format!("{}.{}()", var(of), p.row(flow)?);
-    let shown = if by_pages {
-        "Projector.walk(pages, items, over, t.refusal)"
-    } else {
-        "Projector.walk(null, items, over, t.refusal)"
-    };
+    let shown = format!(
+        "await Projector.walk(sdk, {}, items, over, t.refusal, {})",
+        if by_pages { "pages" } else { "null" },
+        LOCALES.of(p)
+    );
     let over = leave_after.map_or_else(
         || "t.refusal === undefined".to_owned(),
         |n| format!("t.refusal === undefined && items.length < {n}"),
@@ -536,6 +654,11 @@ fn walk_list(at: At<'_>, walking: Walking<'_>) -> anyhow::Result<Vec<String>> {
     if let Some(map) = recorded.as_object_mut().filter(|_| !by_pages) {
         map.remove("pages");
     }
+    let expected = if p.recorded {
+        TypeScript::json_string(&recorded)
+    } else {
+        "null".to_owned()
+    };
     let id = js_string(p.op.id().unwrap_or_default());
     let mut lines = vec![
         format!("const {name} = await sc.op({reference}, async () => {{"),
@@ -556,8 +679,7 @@ fn walk_list(at: At<'_>, walking: Walking<'_>) -> anyhow::Result<Vec<String>> {
         "  out.took(started);".to_owned(),
         format!("  const over = {over};"),
         format!(
-            "  out.record({id}, {shown}, {}, {});",
-            TypeScript::json_string(&recorded),
+            "  out.record({id}, {shown}, {expected}, {});",
             js_string(of)
         ),
         "  return t;".to_owned(),
@@ -610,7 +732,8 @@ fn watch_collect(
         "  });".to_owned(),
         "  out.took(started);".to_owned(),
         format!(
-            "  out.record({id}, Projector.ticks(ticks, t.refusal), {}, {});",
+            "  out.record({id}, await Projector.ticks(sdk, ticks, t.refusal, {}), {}, {});",
+            LOCALES.of(p),
             TypeScript::golden_text(p),
             js_string(of)
         ),
@@ -624,6 +747,14 @@ impl Syntax for TypeScript {
     const TARGET: &'static str = "typescript";
     const LANGUAGE: &'static str = "TypeScript";
     const HOST: &'static str = "sc.host";
+
+    fn l2_model(&self) -> &Model {
+        &self.model
+    }
+
+    fn check_scenario(scenario: &Scenario) -> anyhow::Result<()> {
+        load_state_guard(scenario)
+    }
 
     fn support_files(&self, globals: &Globals) -> anyhow::Result<Vec<(&'static str, String)>> {
         let header = header(&self.license);
@@ -654,8 +785,13 @@ impl Syntax for TypeScript {
             title = js_string(&scenario.title),
             slug = js_string(&scenario.slug),
         );
+        let own_instance = scenario.ops().any(|p| catalog_op(&p.op));
         Frame {
-            first: "const out = new Outcomes();",
+            first: if own_instance {
+                OUTCOMES_IN_OWN_INSTANCE
+            } else {
+                "const out = new Outcomes();"
+            },
             head,
             indent: "    ",
             foot: "  });\n});\n",
@@ -734,6 +870,10 @@ impl Syntax for TypeScript {
                     .map_or_else(String::new, |bearer| format!(", {}", js_string(bearer)))
             ),
             Op::HostAnonymous => "sc.host.anonymousCaller()".into(),
+            // The lane's host is the bare one the members file names: nothing
+            // to arrange, so the statement only records that the op ran.
+            // The host with no store is Node with no `hostIo`.
+            Op::FleetBare | Op::HostBare => "undefined".into(),
             Op::HostSource { mode } => {
                 let source = SourceCall::of(mode);
                 let delay = source.delay_ms.map(|ms| format!(", {{ ms: {ms} }}"));
@@ -762,8 +902,9 @@ impl Syntax for TypeScript {
                 format!("  const t = await taken(async () => {expr});"),
                 "  out.handle(t.value);".into(),
                 format!(
-                    "  out.record({}, Projector.of(t, () => Projector.unit(\"opened\")), {});",
+                    "  out.record({}, await Projector.of(sdk, t, () => Projector.unit(\"opened\"), {}), {});",
                     js_string(p.op.id().unwrap_or_default()),
+                    LOCALES.of(p),
                     TypeScript::golden_text(p),
                 ),
                 "  return t.value;".into(),
@@ -777,11 +918,7 @@ impl Syntax for TypeScript {
             format!(
                 "  out.record({}, Projector.unit({}), {});",
                 js_string(p.op.id().unwrap_or_default()),
-                js_string(if p.golden_kind() == "unit" {
-                    "opened"
-                } else {
-                    p.golden_kind()
-                }),
+                js_string(p.golden_kind()),
                 TypeScript::golden_text(p),
             ),
             "  return handle;".into(),
@@ -802,6 +939,8 @@ impl Syntax for TypeScript {
         match base {
             Base::Server => entries.push(("baseUrl".to_owned(), "sc.baseUrl".to_owned())),
             Base::Alt => entries.push(("baseUrl".to_owned(), "sc.altBaseUrl".to_owned())),
+            Base::FleetHttp => entries.push(("baseUrl".to_owned(), js_string(FLEET_HTTP))),
+            Base::FleetHttps => entries.push(("baseUrl".to_owned(), js_string(FLEET_HTTPS))),
             Base::None => {}
         }
         if let Some(n) = default_page_size {
@@ -879,6 +1018,89 @@ impl Syntax for TypeScript {
         }))
     }
 
+    fn remember(&self, at: At<'_>, sdk: &str, widget: &str) -> anyhow::Result<Rendered> {
+        let At { p, reference, name } = at;
+        let golden = p.golden.clone().unwrap_or(Value::Null);
+        Ok(Rendered::Lines({
+            needs(p, "idiom.unary")?;
+            let call = call_expr(
+                p,
+                sdk,
+                &api_bones_sdk_testkit::program::Client::Widgets,
+                "host.remember",
+                &js_string(widget),
+            )?;
+            let Some(shaped) = shape(p, &golden, "v")? else {
+                return Ok(Rendered::Unsupported(no_message()));
+            };
+            awaiting(p, reference, name, &Self::taken(&call), &shaped, None)
+        }))
+    }
+
+    fn catalog_render(
+        &self,
+        at: At<'_>,
+        of: &str,
+        locale: &str,
+        time_zone: Option<&str>,
+    ) -> anyhow::Result<Rendered> {
+        let At { p, reference, name } = at;
+        let options = time_zone.map_or_else(String::new, |zone| {
+            format!(", {{ timeZone: {} }}", js_string(zone))
+        });
+        let call = format!(
+            "sdk.{}({}.refusal, {}{options})",
+            p.row("catalog.render")?,
+            var(of),
+            js_string(locale),
+        );
+        // Whether the locale is loaded first is the rule the lane harness shares
+        // with this emitter: a render the golden records as refused is the
+        // formatter's own refusal and loads nothing.
+        let taken = if loads_before_render(p.golden_kind()) {
+            let load = load_call(p, locale)?;
+            format!("taken(async () => {{ await {load}; return {call}; }})")
+        } else {
+            Self::taken(&call)
+        };
+        Ok(Rendered::Lines(awaiting(
+            p,
+            reference,
+            name,
+            &taken,
+            &formatted_shape("v"),
+            None,
+        )))
+    }
+
+    fn catalog_load(&self, at: At<'_>, locale: &str) -> anyhow::Result<Rendered> {
+        let At { p, reference, name } = at;
+        let call = Self::taken(&load_call(p, locale)?);
+        let golden = p.golden.clone().unwrap_or(Value::Null);
+        let Some(shaped) = shape(p, &golden, "v")? else {
+            return Ok(Rendered::Unsupported(no_message()));
+        };
+        Ok(Rendered::Lines(awaiting(
+            p, reference, name, &call, &shaped, None,
+        )))
+    }
+
+    fn load_expr(p: &Planned, locale: &str) -> Result<String, Stop> {
+        Ok(Self::taken(&load_call(p, locale)?))
+    }
+
+    fn catalog_chunks(&self, at: At<'_>, _id: &str) -> anyhow::Result<Rendered> {
+        let At { p, reference, name } = at;
+        Ok(Rendered::Lines(awaiting(
+            p,
+            reference,
+            name,
+            &Self::taken("SdkCallKit.catalogChunks()"),
+            "Projector.static(v)",
+            None,
+        )))
+    }
+
     fn call_concurrent(&self, at: At<'_>, run: Invocation<'_>, n: u32) -> anyhow::Result<Rendered> {
         let At { p, reference, name } = at;
         Ok(Rendered::Lines({
@@ -897,7 +1119,11 @@ impl Syntax for TypeScript {
                 reference,
                 name,
                 &taken,
-                &format!("Projector.values(v.map((one) => Projector.of(one, (w) => {each})))"),
+                &format!(
+                    "Projector.values(v.map({} => Projector.of(sdk, one, (w) => {each}, {})))",
+                    member_params(p, "one"),
+                    LOCALES.at(p, "nth")
+                ),
                 None,
             )
         }))
@@ -983,8 +1209,9 @@ impl Syntax for TypeScript {
         };
         let one = match refusal {
             Some(error) => format!(
-                "item.{ok} !== undefined ? Projector.value(item.{ok}, sdk.{schema}) : Projector.refused(item.{})",
-                error.member
+                "item.{ok} !== undefined ? Projector.value(item.{ok}, sdk.{schema}) : Projector.refused(sdk, item.{}, {})",
+                error.member,
+                LOCALES.at(p, "nth")
             ),
             None if p.golden_has_refusal() => {
                 return Err(Stop::Unsupported(
@@ -993,7 +1220,10 @@ impl Syntax for TypeScript {
             }
             None => format!("Projector.value(item.{ok}, sdk.{schema})"),
         };
-        Ok(format!("Projector.values({v}.map((item) => {one}))"))
+        Ok(format!(
+            "Projector.values({v}.map({} => {one}))",
+            member_params(p, "item")
+        ))
     }
 
     fn golden_shape(p: &Planned, v: &str) -> Result<String, Stop> {
@@ -1188,7 +1418,7 @@ mod opening_tests {
         let text =
             TypeScript::opening(&p, "ref", "r_o1", "await sdk.apiBonesSdk(sc.host)").join("\n");
         assert!(text.contains("await taken(async () => await sdk.apiBonesSdk(sc.host))"));
-        assert!(text.contains("Projector.of(t, () => Projector.unit(\"opened\"))"));
+        assert!(text.contains("await Projector.of(sdk, t, () => Projector.unit(\"opened\"), [])"));
         assert!(text.contains("return t.value;"));
         assert!(!text.contains("Projector.unit(\"refused\")"));
     }
@@ -1196,13 +1426,14 @@ mod opening_tests {
     #[test]
     fn an_opened_open_stays_a_bare_await() {
         let text = TypeScript::opening(
-            &open(json!({"kind": "unit"})),
+            &open(json!({"kind": "opened"})),
             "ref",
             "r_o1",
             "await sdk.x()",
         )
         .join("\n");
         assert!(text.contains("const handle = await sdk.x();"));
+        assert!(text.contains("Projector.unit(\"opened\")"));
         assert!(!text.contains("taken("));
     }
 
@@ -1275,7 +1506,7 @@ mod read_tests {
 
     use super::super::emit::testing::{
         at, batch_read, contains_all, first_page, got, join, next, only_reads_are_read, op,
-        planned, spawn_of, stopped, text, why,
+        planned, spawn_of, stopped, text, why, widget_then_refusals,
     };
 
     const ROWS: [(&str, &str); 10] = [
@@ -1393,8 +1624,27 @@ mod read_tests {
         let shape = got(TypeScript::read_shape(&p, &batch_read(), "v"));
         assert_eq!(
             shape,
-            "Projector.values(v.map((item) => item.ok !== undefined ? Projector.value(item.ok, sdk.WidgetSchema) : Projector.refused(item.error)))"
+            "Projector.values(v.map((item) => item.ok !== undefined ? Projector.value(item.ok, sdk.WidgetSchema) : Projector.refused(sdk, item.error, [])))"
         );
+    }
+
+    #[test]
+    fn the_failed_items_of_a_batch_are_formatted_in_the_locales_each_recorded() {
+        let golden = widget_then_refusals(&[&["en"], &["en", "fr"]]);
+        let p = numbers(batch_read(), Some(golden));
+        let shape = got(TypeScript::read_shape(&p, &batch_read(), "v"));
+        assert_eq!(
+            shape,
+            "Projector.values(v.map((item, nth) => item.ok !== undefined ? Projector.value(item.ok, sdk.WidgetSchema) : Projector.refused(sdk, item.error, ([[], [\"en\"], [\"en\", \"fr\"]][nth] ?? []))))"
+        );
+        let same = widget_then_refusals(&[&["en"], &["en"]]);
+        let p = numbers(batch_read(), Some(same));
+        let shape = got(TypeScript::read_shape(&p, &batch_read(), "v"));
+        assert!(
+            shape.starts_with("Projector.values(v.map((item) => "),
+            "{shape}"
+        );
+        assert!(shape.contains("item.error, [\"en\"])"), "{shape}");
     }
 
     #[test]
@@ -1434,7 +1684,7 @@ mod read_tests {
         let p = numbers(next(), Some(json!({"kind": "end"})));
         let lines = text(ts().list_next(at(&p), "o2"));
         assert!(lines.starts_with("const r_o9 = await sc.op(ref, async () => {"));
-        assert!(lines.contains("out.record(\"o3\", Projector.of(t, (v) => v === null"));
+        assert!(lines.contains("out.record(\"o3\", await Projector.of(sdk, t, (v) => v === null"));
         assert!(lines.contains(", \"o2\");"));
         let p = numbers(first_page(), None);
         assert!(text(ts().list_first_page(at(&p), "o2")).contains("r_o2.firstPage()"));
@@ -1541,5 +1791,623 @@ mod read_tests {
             None,
         );
         assert!(ts().watch_collect(at(&bare), "o2", Some(1)).is_err());
+    }
+
+    #[test]
+    fn the_refusal_a_walk_or_a_stream_ends_with_is_formatted_in_the_locales_of_its_own_golden() {
+        let golden = json!({"kind": "walk", "refusal": {"formatted": {"en": {}, "fr": {}}}});
+        let mut walk_rows = rows();
+        walk_rows.extend([
+            ("idiom.walk_items", "walkItems"),
+            ("list_call.items", "items()"),
+        ]);
+        let walk = super::super::emit::testing::numbers(
+            &walk_rows,
+            op(json!({"op": "walk", "id": "o3", "of": "o2", "by": "items", "scoped": "none"})),
+            Some(golden.clone()),
+        );
+        let walking = Walking {
+            of: "o2",
+            by_pages: false,
+            leave_after: None,
+        };
+        let shown = walk_list(at(&walk), walking).unwrap().join("\n");
+        assert!(
+            shown.contains("Projector.walk(sdk, null, items, over, t.refusal, [\"en\", \"fr\"])"),
+            "{shown}"
+        );
+        let unrecorded = Planned {
+            recorded: false,
+            ..walk
+        };
+        let shown = walk_list(at(&unrecorded), walking).unwrap().join("\n");
+        assert!(shown.contains("t.refusal, [])"), "{shown}");
+        assert!(!shown.contains("\"fr\""), "{shown}");
+
+        let stream = numbers(
+            op(json!({"op": "watch.collect", "id": "o3", "of": "o2"})),
+            Some(golden),
+        );
+        let shown = watch_collect(&stream, "ref", "r_o9", "o2", None)
+            .unwrap()
+            .join("\n");
+        assert!(
+            shown.contains("Projector.ticks(sdk, ticks, t.refusal, [\"en\", \"fr\"])"),
+            "{shown}"
+        );
+        assert!(shown.contains(&TypeScript::golden_text(&stream)), "{shown}");
+    }
+}
+
+#[cfg(test)]
+mod host_capability_tests {
+    use super::*;
+
+    use super::super::emit::testing::{at, planned, text};
+
+    const ROWS: [(&str, &str); 3] = [
+        ("idiom.unary", "UNARY"),
+        ("client.widgets", "widgetsClient"),
+        ("host.remember", "rememberWidget"),
+    ];
+
+    fn remember(golden: Value) -> Planned {
+        planned(
+            Op::HostRemember {
+                id: "o2".into(),
+                sdk: "o1".into(),
+                widget: "w1".into(),
+            },
+            Some(golden),
+            &ROWS,
+            None,
+        )
+    }
+
+    #[test]
+    fn the_host_with_no_store_arranges_nothing() {
+        assert_eq!(
+            TypeScript::host_call(&Op::HostBare).as_deref(),
+            Some("undefined")
+        );
+    }
+
+    #[test]
+    fn a_remembered_widget_is_the_call_of_the_widgets_client_with_the_widget_id() {
+        let p = remember(json!({"kind": "refused"}));
+        let rendered =
+            text(TypeScript::new(Model::default(), "MIT".to_owned()).remember(at(&p), "o1", "w1"));
+        assert!(
+            rendered.contains("taken(() => r_o1.widgetsClient.rememberWidget(\"w1\"))"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("Projector.static(v)"), "{rendered}");
+    }
+
+    #[test]
+    fn a_remember_without_the_unary_idiom_row_is_an_error() {
+        let p = planned(
+            Op::HostRemember {
+                id: "o2".into(),
+                sdk: "o1".into(),
+                widget: "w1".into(),
+            },
+            Some(json!({"kind": "refused"})),
+            &[("client.widgets", "widgetsClient")],
+            None,
+        );
+        assert!(
+            TypeScript::new(Model::default(), "MIT".to_owned())
+                .remember(at(&p), "o1", "w1")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_remembered_value_names_the_message_it_is_projected_through() {
+        let p = remember(json!({"kind": "value"}));
+        let rendered = TypeScript::new(Model::default(), "MIT".to_owned())
+            .remember(at(&p), "o1", "w1")
+            .unwrap();
+        assert!(matches!(rendered, Rendered::Unsupported(_)));
+    }
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+
+    use super::super::emit::testing::{at, open, planned, suite_of, text, why};
+
+    fn ts() -> TypeScript {
+        TypeScript::new(Model::default(), "MIT".to_owned())
+    }
+
+    fn render_with(
+        rows: &[(&str, &str)],
+        time_zone: Option<&str>,
+        golden: Value,
+    ) -> anyhow::Result<Rendered> {
+        let p = planned(
+            Op::CatalogRender {
+                id: "o2".into(),
+                of: "o1".into(),
+                locale: "fr".into(),
+                time_zone: time_zone.map(str::to_owned),
+            },
+            Some(golden),
+            rows,
+            None,
+        );
+        ts().catalog_render(at(&p), "o1", "fr", time_zone)
+    }
+
+    fn render(rows: &[(&str, &str)], time_zone: Option<&str>) -> anyhow::Result<Rendered> {
+        render_with(
+            rows,
+            time_zone,
+            json!({"kind": "value", "message": "bones.sdk.v1.FormattedError"}),
+        )
+    }
+
+    #[test]
+    fn a_refusal_is_rendered_after_loading_its_locale_with_the_time_zone_option_when_named() {
+        let rows = [
+            ("catalog.render", "formatError"),
+            ("catalog.load", "loadErrorCatalog"),
+        ];
+        let shown = text(render(&rows, Some("Asia/Tokyo")));
+        assert!(
+            shown.contains(
+                "taken(async () => { await sdk.loadErrorCatalog(\"fr\"); return sdk.formatError(r_o1.refusal, \"fr\", { timeZone: \"Asia/Tokyo\" }); })"
+            ),
+            "{shown}"
+        );
+        assert!(shown.contains("hint: v.hint ?? null"), "{shown}");
+        let shown = text(render(&rows, None));
+        assert!(
+            shown.contains(
+                "taken(async () => { await sdk.loadErrorCatalog(\"fr\"); return sdk.formatError(r_o1.refusal, \"fr\"); })"
+            ),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn a_render_the_golden_refuses_stays_the_bare_formatter_call() {
+        let rows = [("catalog.render", "formatError")];
+        let shown = text(render_with(
+            &rows,
+            Some("Mars/Base"),
+            json!({"kind": "refused"}),
+        ));
+        assert!(
+            shown.contains(
+                "taken(() => sdk.formatError(r_o1.refusal, \"fr\", { timeZone: \"Mars/Base\" }))"
+            ),
+            "{shown}"
+        );
+        assert!(!shown.contains("loadErrorCatalog"), "{shown}");
+    }
+
+    #[test]
+    fn a_render_without_its_row_is_an_error() {
+        assert!(render(&[], None).is_err());
+    }
+
+    #[test]
+    fn a_value_render_without_the_load_row_is_an_error() {
+        let rows = [("catalog.render", "formatError")];
+        assert!(render(&rows, None).is_err());
+    }
+
+    fn load(rows: &[(&str, &str)], golden: Value) -> anyhow::Result<Rendered> {
+        let p = planned(
+            Op::CatalogLoad {
+                locale: "fr".into(),
+            },
+            Some(golden),
+            rows,
+            None,
+        );
+        ts().catalog_load(at(&p), "fr")
+    }
+
+    #[test]
+    fn a_load_calls_the_loader_and_records_its_unit_outcome() {
+        let rows = [("catalog.load", "loadErrorCatalog")];
+        let shown = text(load(&rows, json!({"kind": "unit"})));
+        assert!(
+            shown.contains("taken(() => sdk.loadErrorCatalog(\"fr\"))"),
+            "{shown}"
+        );
+        assert!(shown.contains("Projector.unit(\"unit\")"), "{shown}");
+        assert!(load(&[], json!({"kind": "unit"})).is_err());
+    }
+
+    fn scenario_of(ops: Vec<Planned>) -> Scenario {
+        let suite = suite_of(ops);
+        suite.scenarios().next().expect("a scenario").clone()
+    }
+
+    #[test]
+    fn a_scenario_of_the_catalogs_opens_its_own_module_instance_and_any_other_does_not() {
+        let plain = scenario_of(vec![planned(Op::HostBare, None, &[], None)]);
+        assert_eq!(
+            TypeScript::frame(&plain).first,
+            "const out = new Outcomes();"
+        );
+        let load = || Op::CatalogLoad {
+            locale: "de".into(),
+        };
+        let own = |op: Op| {
+            let first = TypeScript::frame(&scenario_of(vec![planned(op, None, &[], None)])).first;
+            assert!(
+                first.starts_with("const out = new Outcomes();\n"),
+                "{first}"
+            );
+            assert!(
+                first.ends_with("const sdk: typeof Package = await SdkCallKit.freshSdk();"),
+                "{first}"
+            );
+        };
+        own(load());
+        own(Op::CatalogChunks { id: "o3".into() });
+        own(Op::CatalogRender {
+            id: "o2".into(),
+            of: "o1".into(),
+            locale: "fr".into(),
+            time_zone: None,
+        });
+        own(Op::Spawn {
+            id: "o4".into(),
+            run: Box::new(load()),
+        });
+        let spawned_call = Op::Spawn {
+            id: "o4".into(),
+            run: Box::new(Op::HostBare),
+        };
+        let first =
+            TypeScript::frame(&scenario_of(vec![planned(spawned_call, None, &[], None)])).first;
+        assert_eq!(first, "const out = new Outcomes();");
+    }
+
+    #[test]
+    fn the_chunk_imports_are_the_kits_own_read_projected_as_a_static_answer() {
+        let p = planned(
+            Op::CatalogChunks { id: "o3".into() },
+            Some(json!({"kind": "static", "value": {}})),
+            &[],
+            None,
+        );
+        let shown = text(ts().catalog_chunks(at(&p), "o3"));
+        assert!(
+            shown.contains("const r_o9 = await sc.op(ref, async () => {"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("const t = await taken(() => SdkCallKit.catalogChunks());"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("await Projector.of(sdk, t, (v) => Projector.static(v), [])"),
+            "{shown}"
+        );
+        assert!(shown.contains("static"), "{shown}");
+    }
+
+    const DETAIL: &str =
+        "code, platform, connectCode, retryAfterMs; PageError kind, deliveredPages, deliveredItems";
+
+    fn projected(not_loaded: Option<&str>) -> String {
+        let mut rows = vec![
+            ("error.call", "CallError"),
+            ("error.detail", DETAIL),
+            ("error.format", "formatError"),
+            ("formatted.text", "text"),
+            ("formatted.hint", "hint?"),
+        ];
+        rows.extend(not_loaded.map(|member| ("catalog.not_loaded", member)));
+        let suite = suite_of(vec![planned(Op::HostBare, None, &rows, None)]);
+        refusal(&Globals::of(&suite))
+    }
+
+    #[test]
+    fn the_format_refusal_of_a_locale_not_loaded_is_projected_from_its_rule() {
+        let shown = projected(Some("FormatErrorOptionError"));
+        assert!(
+            shown.contains("case \"FormatErrorOptionError\":\n        class_ = \"format\";"),
+            "{shown}"
+        );
+        let format = shown
+            .lines()
+            .find(|line| line.contains("class_ === \"format\""))
+            .expect("a branch for the class");
+        assert!(
+            format.contains(
+                "return { class: class_, code: error[\"rule\"], message: (e as Error).message };"
+            ),
+            "{format}"
+        );
+        let at_format = shown.find("class_ === \"format\"").expect("the branch");
+        for later in ["connectCode", "retryable", "const formatted"] {
+            assert!(
+                shown.find(later).expect(later) > at_format,
+                "{later} before the branch"
+            );
+        }
+    }
+
+    fn projected_in_locales(load: Option<&str>) -> String {
+        let mut rows = vec![
+            ("error.call", "CallError"),
+            ("error.detail", DETAIL),
+            ("error.format", "formatError"),
+            ("formatted.text", "text"),
+            ("formatted.hint", "hint?"),
+        ];
+        rows.extend(load.map(|member| ("catalog.load", member)));
+        let golden = json!({"kind": "refused", "refusal": {"formatted": {"en": {}, "fr": {}}}});
+        let suite = suite_of(vec![planned(Op::HostBare, Some(golden), &rows, None)]);
+        refusal(&Globals::of(&suite))
+    }
+
+    #[test]
+    fn a_refusal_is_formatted_through_the_instance_given_after_loading_each_locale() {
+        let shown = projected_in_locales(Some("loadErrorCatalog"));
+        assert!(!shown.contains("#LOCALES"), "{shown}");
+        assert!(
+            shown.contains(
+                "static async refusal(sdk: unknown, e: unknown, locales: readonly string[]): Promise<Obj> {"
+            ),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("const format = (sdk as Obj)[\"formatError\"]"),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("const load = (sdk as Obj)[\"loadErrorCatalog\"]"),
+            "{shown}"
+        );
+        let loop_at = shown
+            .find("for (const locale of locales) {")
+            .expect("a loop over the locales");
+        let load_at = shown.find("await load(locale);").expect("a load");
+        let format_at = shown.find("format(e, locale)").expect("a format");
+        assert!(loop_at < load_at && load_at < format_at, "{shown}");
+        assert!(
+            shown.contains(
+                "static async refused(sdk: unknown, e: unknown, locales: readonly string[]): Promise<Obj> {\n    return SdkCallKit.obj({ kind: \"refused\", refusal: await Projector.refusal(sdk, e, locales) });"
+            ),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn the_projector_formats_through_no_module_instance_of_its_own() {
+        assert!(!PROJECTOR.contains("@PACKAGE@"));
+        assert!(!PROJECTOR.contains("import * as sdk"));
+        assert!(PROJECTOR.contains("static async of<T>(sdk: unknown, outcome: Taken<T>"));
+        assert!(PROJECTOR.contains("await Projector.refusal(sdk, refusal, locales)"));
+        assert!(PROJECTOR.contains(
+            "static async of<T>(sdk: unknown, outcome: Taken<T>, shape: (value: T) => Obj | Promise<Obj>, locales: readonly string[])"
+        ));
+        assert!(!PROJECTOR.contains("#LOCALES"));
+    }
+
+    #[test]
+    fn formatted_locales_without_a_catalog_loader_row_project_no_refusal() {
+        let shown = projected_in_locales(None);
+        assert!(
+            shown.contains("the members file locks no catalog.load"),
+            "{shown}"
+        );
+        assert!(!shown.contains("await load(locale)"), "{shown}");
+        assert!(shown.contains("_locales: readonly string[]"), "{shown}");
+    }
+
+    #[test]
+    fn no_locale_in_the_suite_projects_no_loader_lookup_and_no_throw() {
+        let shown = projected(None);
+        assert!(shown.contains("for (const locale of locales) {"), "{shown}");
+        assert!(!shown.contains("catalog loader"), "{shown}");
+        assert!(!shown.contains("const load"), "{shown}");
+        assert!(!shown.contains("await load("), "{shown}");
+    }
+
+    fn unrecorded(mut p: Planned) -> Planned {
+        p.recorded = false;
+        p
+    }
+
+    fn opened(p: &Planned) -> String {
+        TypeScript::opening(p, "ref", "r_o1", "await sdk.apiBonesSdk(sc.host)").join("\n")
+    }
+
+    #[test]
+    fn a_refusal_op_of_an_unrecorded_feature_formats_in_no_locale_and_asserts_nothing() {
+        let synthesized = json!({
+            "kind": "refused",
+            "refusal": {"code": "WIDGET_LOCKED", "formatted": {"en": {}, "fr": {}}}
+        });
+        let shown = opened(&unrecorded(open(synthesized.clone())));
+        assert!(
+            shown.contains("Projector.unit(\"opened\"), []), null);"),
+            "{shown}"
+        );
+        assert!(!shown.contains("load("), "{shown}");
+        assert!(!shown.contains("WIDGET_LOCKED"), "{shown}");
+        let rows = [("catalog.render", "formatError")];
+        let render = unrecorded(planned(
+            Op::CatalogRender {
+                id: "o2".into(),
+                of: "o1".into(),
+                locale: "de".into(),
+                time_zone: None,
+            },
+            Some(synthesized),
+            &rows,
+            None,
+        ));
+        let shown = text(ts().catalog_render(at(&render), "o1", "de", None));
+        assert!(shown.contains(", []), null);"), "{shown}");
+        assert!(!shown.contains("load("), "{shown}");
+        assert!(!shown.contains("loadErrorCatalog"), "{shown}");
+    }
+
+    #[test]
+    fn a_recorded_refusal_op_is_formatted_in_the_locales_of_its_own_golden() {
+        let golden = json!({"kind": "refused", "refusal": {"formatted": {"en": {}, "fr": {}}}});
+        let both = open(golden);
+        let shown = opened(&both);
+        assert!(
+            shown.contains("Projector.unit(\"opened\"), [\"en\", \"fr\"]), "),
+            "{shown}"
+        );
+        assert!(shown.contains(&TypeScript::golden_text(&both)), "{shown}");
+        let english = open(json!({"kind": "refused", "refusal": {"formatted": {"en": {}}}}));
+        let shown = opened(&english);
+        assert!(shown.contains("(\"opened\"), [\"en\"]), "), "{shown}");
+        assert!(!shown.contains("\"fr\""), "{shown}");
+    }
+
+    #[test]
+    fn a_members_file_without_the_typed_refusal_projects_no_format_class() {
+        let shown = projected(None);
+        assert!(
+            !shown.contains("case \"FormatErrorOptionError\""),
+            "{shown}"
+        );
+        assert!(shown.contains("case \"CallError\":"), "{shown}");
+    }
+
+    #[test]
+    fn a_load_whose_golden_is_a_message_without_a_schema_is_unsupported() {
+        let rows = [("catalog.load", "loadErrorCatalog")];
+        let line = why(load(&rows, json!({"kind": "value"})));
+        assert!(line.contains("no message"), "{line}");
+    }
+
+    fn formatted_in_french() -> Planned {
+        open(json!({"kind": "refused", "refusal": {"formatted": {"en": {}, "fr": {}}}}))
+    }
+
+    fn render_golden(golden: Value) -> Planned {
+        planned(
+            Op::CatalogRender {
+                id: "o2".into(),
+                of: "o1".into(),
+                locale: "fr".into(),
+                time_zone: None,
+            },
+            Some(golden),
+            &[],
+            None,
+        )
+    }
+
+    fn guard_error(ops: Vec<Planned>) -> Option<String> {
+        load_state_guard(&scenario_of(ops))
+            .err()
+            .map(|error| error.to_string())
+    }
+
+    #[test]
+    fn a_render_the_golden_records_as_refused_guards_a_scenario_holding_a_french_refusal() {
+        let error = guard_error(vec![
+            formatted_in_french(),
+            render_golden(json!({"kind": "refused"})),
+        ])
+        .expect("the render is judged by its load state");
+        assert!(error.contains("judges which locales are loaded"), "{error}");
+        assert!(error.contains("`fr`"), "{error}");
+
+        let rendered = json!({"kind": "value", "message": "bones.sdk.v1.FormattedError"});
+        assert_eq!(
+            guard_error(vec![formatted_in_french(), render_golden(rendered)]),
+            None
+        );
+        let english = open(json!({"kind": "refused", "refusal": {"formatted": {"en": {}}}}));
+        assert_eq!(
+            guard_error(vec![english, render_golden(json!({"kind": "refused"}))]),
+            None
+        );
+    }
+
+    #[test]
+    fn a_read_of_the_catalog_chunks_guards_a_scenario_holding_a_french_refusal() {
+        let chunks = || planned(Op::CatalogChunks { id: "o3".into() }, None, &[], None);
+        let spawned = |run: Op| {
+            planned(
+                Op::Spawn {
+                    id: "o4".into(),
+                    run: Box::new(run),
+                },
+                None,
+                &[],
+                None,
+            )
+        };
+        let error = guard_error(vec![formatted_in_french(), chunks()])
+            .expect("the chunk read is judged by its load state");
+        assert!(error.contains("judges which locales are loaded"), "{error}");
+        assert!(error.contains("`fr`"), "{error}");
+        assert!(
+            guard_error(vec![
+                formatted_in_french(),
+                spawned(Op::CatalogChunks { id: "o3".into() }),
+            ])
+            .is_some()
+        );
+        assert_eq!(guard_error(vec![chunks()]), None);
+        assert_eq!(
+            guard_error(vec![
+                formatted_in_french(),
+                spawned(Op::CatalogLoad {
+                    locale: "fr".into()
+                }),
+            ]),
+            None
+        );
+    }
+}
+
+#[cfg(test)]
+mod concurrent_tests {
+    use super::*;
+
+    use super::super::emit::testing::{at, clients, concurrent_planned, get_widget, text};
+
+    const ROWS: [(&str, &str); 4] = [
+        ("idiom.unary", "unary"),
+        ("idiom.concurrent", "all"),
+        ("client.widgets", "widgets"),
+        ("call.get_widget", "getWidget"),
+    ];
+
+    fn concurrent(members: &[&[&str]]) -> String {
+        let p = concurrent_planned(&ROWS, members);
+        let ts = TypeScript::new(clients(), "MIT".to_owned());
+        text(ts.call_concurrent(at(&p), get_widget(&json!({"id": "w1"})), 2))
+    }
+
+    #[test]
+    fn members_recorded_in_different_locales_project_each_in_its_own() {
+        let shown = concurrent(&[&["en"], &["en", "fr"]]);
+        assert!(shown.contains("(one, nth) =>"), "{shown}");
+        assert!(
+            shown.contains("([[\"en\"], [\"en\", \"fr\"]][nth] ?? [])"),
+            "{shown}"
+        );
+        assert!(shown.contains("r_o1.widgets.getWidget(\"w1\")"), "{shown}");
+    }
+
+    #[test]
+    fn members_recorded_in_the_same_locales_project_with_the_locales_of_the_op() {
+        let shown = concurrent(&[&["en", "fr"], &["en", "fr"]]);
+        assert!(shown.contains("(one) =>"), "{shown}");
+        assert!(!shown.contains("nth"), "{shown}");
+        assert!(shown.contains("[\"en\", \"fr\"]))"), "{shown}");
     }
 }

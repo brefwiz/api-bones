@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+// ===== ./browser.d.ts =====
+export * from "./index.js";
 // ===== ./call-error.d.ts =====
 import { type CallError } from "./generated/bones/sdk/v1/boundary_pb.js";
 import { BonesError, PageError } from "./errors.js";
@@ -97,12 +99,24 @@ export declare class PageError extends BonesError {
 export declare function isCursorRejected(error: unknown): boolean;
 // ===== ./format-error.d.ts =====
 import type { BonesError } from "./errors.js";
-/** The ICU messages of one emitter in one locale, keyed `<emitter>.errors.<CODE>.title` and `.description`. */
-export type ErrorCatalog = Readonly<Record<string, string>>;
-/**
- * Adds an emitter's messages for one locale. Only keys prefixed `<emitter>.errors.` are kept; the same entries again change nothing, different ones make that emitter's locale unusable.
- */
-export declare function registerErrorCatalog(emitter: string, locale: string, messages: ErrorCatalog): void;
+/** What {@link FormatErrorBinding.resolve_error} answers: the patterns of the first catalog key that resolves, in the locale Rust negotiated. */
+export interface Resolved {
+    readonly tag: string;
+    readonly titlePattern: string;
+    readonly hintPattern?: string;
+    readonly args: Readonly<Record<string, unknown>>;
+}
+/** The identity fields of a refusal, the only input that crosses the binding. */
+export interface ResolveInput {
+    readonly code: string;
+    readonly emitter: string;
+    readonly platform: string;
+    readonly args: Readonly<Record<string, unknown>>;
+}
+/** The wasm export {@link makeErrorFormatter} binds to. It throws the string `locale_not_loaded` when the negotiated locale's chunk is not registered. */
+export interface FormatErrorBinding {
+    resolve_error(error: ResolveInput, locale: string): Resolved;
+}
 /** What {@link formatError} reads of an error. */
 export type FormattableError = Pick<BonesError, "emitter" | "code" | "platform" | "args">;
 /** What a caller may pin when formatting. */
@@ -110,11 +124,11 @@ export interface FormatErrorOptions {
     /** The IANA time zone dates and times render in. Defaults to `UTC`. */
     readonly timeZone?: string;
 }
-/** The option is not a time zone the platform knows. */
+/** The option or the locale state refuses the call: an unknown time zone, or a locale whose catalog chunk is not loaded. */
 export declare class FormatErrorOptionError extends Error {
     name: string;
-    readonly rule: "unknown_time_zone";
-    constructor();
+    readonly rule: "unknown_time_zone" | "locale_not_loaded";
+    constructor(rule?: "unknown_time_zone" | "locale_not_loaded");
 }
 /** A formatted error: the text and, when its catalog has one, the longer hint. */
 export interface FormattedError {
@@ -122,9 +136,9 @@ export interface FormattedError {
     readonly hint?: string;
 }
 /**
- * The error's message in `locale`, falling back to `en`, then to the platform text of its code; `text` is empty only while no platform catalog is registered.
+ * Binds `formatError` to a package's wasm module. Rust negotiates the locale, walks the key chain and checks the arguments; this only formats the patterns it answers with `intl-messageformat`. No locale rule, key chain or catalog text lives here.
  */
-export declare function formatError(error: FormattableError, locale: string, options?: FormatErrorOptions): FormattedError;
+export declare function makeErrorFormatter(binding: FormatErrorBinding): (error: FormattableError, locale: string, options?: FormatErrorOptions) => FormattedError;
 // ===== ./generated/bones/sdk/v1/boundary_pb.d.ts =====
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { ErrorArg } from "../../v1/errors_pb.js";
@@ -616,6 +630,99 @@ export type BuildInfo = Message<"bones.sdk.v1.BuildInfo"> & {
  * Use `create(BuildInfoSchema)` to create a new message.
  */
 export declare const BuildInfoSchema: GenMessage<BuildInfo>;
+/**
+ * An error's message in a host's locale: the text, or the rule that refused to
+ * produce one.
+ *
+ * @generated from message bones.sdk.v1.FormatResult
+ */
+export type FormatResult = Message<"bones.sdk.v1.FormatResult"> & {
+    /**
+     * @generated from oneof bones.sdk.v1.FormatResult.outcome
+     */
+    outcome: {
+        /**
+         * @generated from field: bones.sdk.v1.FormatResult.Formatted formatted = 1;
+         */
+        value: FormatResult_Formatted;
+        case: "formatted";
+    } | {
+        /**
+         * @generated from field: string refused_rule = 2;
+         */
+        value: string;
+        case: "refusedRule";
+    } | {
+        case: undefined;
+        value?: undefined;
+    };
+};
+/**
+ * Describes the message bones.sdk.v1.FormatResult.
+ * Use `create(FormatResultSchema)` to create a new message.
+ */
+export declare const FormatResultSchema: GenMessage<FormatResult>;
+/**
+ * @generated from message bones.sdk.v1.FormatResult.Formatted
+ */
+export type FormatResult_Formatted = Message<"bones.sdk.v1.FormatResult.Formatted"> & {
+    /**
+     * @generated from field: string text = 1;
+     */
+    text: string;
+    /**
+     * @generated from field: optional string hint = 2;
+     */
+    hint?: string | undefined;
+};
+/**
+ * Describes the message bones.sdk.v1.FormatResult.Formatted.
+ * Use `create(FormatResult_FormattedSchema)` to create a new message.
+ */
+export declare const FormatResult_FormattedSchema: GenMessage<FormatResult_Formatted>;
+/**
+ * What one SDK instance broadcasts to the other instances of its service
+ * origin, on the channel `brefwiz.api-bones/v1/<service origin>`.
+ *
+ * @generated from message bones.sdk.v1.HostSignal
+ */
+export type HostSignal = Message<"bones.sdk.v1.HostSignal"> & {
+    /**
+     * @generated from oneof bones.sdk.v1.HostSignal.signal
+     */
+    signal: {
+        /**
+         * @generated from field: bones.sdk.v1.HostSignal.SessionEnded session_ended = 1;
+         */
+        value: HostSignal_SessionEnded;
+        case: "sessionEnded";
+    } | {
+        case: undefined;
+        value?: undefined;
+    };
+};
+/**
+ * Describes the message bones.sdk.v1.HostSignal.
+ * Use `create(HostSignalSchema)` to create a new message.
+ */
+export declare const HostSignalSchema: GenMessage<HostSignal>;
+/**
+ * @generated from message bones.sdk.v1.HostSignal.SessionEnded
+ */
+export type HostSignal_SessionEnded = Message<"bones.sdk.v1.HostSignal.SessionEnded"> & {
+    /**
+     * The origin's end-of-session counter. An instance applies an epoch only
+     * when it is greater than the last one it applied.
+     *
+     * @generated from field: uint64 epoch = 1;
+     */
+    epoch: bigint;
+};
+/**
+ * Describes the message bones.sdk.v1.HostSignal.SessionEnded.
+ * Use `create(HostSignal_SessionEndedSchema)` to create a new message.
+ */
+export declare const HostSignal_SessionEndedSchema: GenMessage<HostSignal_SessionEnded>;
 // ===== ./generated/bones/v1/annotations_pb.d.ts =====
 import type { GenEnum, GenExtension, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { EnumValueOptions, FieldOptions, MessageOptions, MethodOptions, ServiceOptions } from "@bufbuild/protobuf/wkt";
@@ -2225,7 +2332,7 @@ export declare const OffsetPageResponseSchema: GenMessage<OffsetPageResponse>;
 export { BonesError, PageError, isCursorRejected, type BonesErrorInit, type ErrorArg, type PageDetail, type PageErrorKind } from "./errors.js";
 export type { ListCall, Page, PagedList, PageOptions, Total } from "./list-call.js";
 export { iterableOf, type ErrorMapper, type Handle } from "./iterable.js";
-export { FormatErrorOptionError, formatError, registerErrorCatalog, type ErrorCatalog, type FormatErrorOptions, type FormattableError, type FormattedError } from "./format-error.js";
+export { FormatErrorOptionError, makeErrorFormatter, type FormatErrorBinding, type FormatErrorOptions, type FormattableError, type FormattedError, type ResolveInput, type Resolved } from "./format-error.js";
 export { JsSpanSink, callCtx, type CallCtx } from "./spans.js";
 export { mapCallError } from "./call-error.js";
 export * from "./codec.js";
@@ -2284,7 +2391,6 @@ export interface PagedList<T> {
     /** Active iteration span, usable by the UI for first-row measurements. */
     readonly span?: Span;
 }
-
 /**
  * The list a generated wrapper returns: one walk of the Rust core. Its
  * operations read, refuse and end the same walk, and every refusal
@@ -2405,6 +2511,37 @@ export interface CredentialAsk {
 }
 /** How a client authenticates: explicitly anonymous, or a credential answered whenever the core asks for it. */
 export type CredentialSource = "anonymous" | ((ask: CredentialAsk) => Promise<Credential>);
+/** A synchronous key/value store the host owns; the core decides every key and value. */
+export interface KeyValueStore {
+    getItem(key: string): string | null;
+    setItem(key: string, value: string): void;
+    removeItem(key: string): void;
+}
+/** A broadcast channel of raw message bytes; the core decides the name and the messages. */
+export interface SdkChannel {
+    postMessage(message: Uint8Array): void;
+    onmessage: ((message: Uint8Array) => void) | null;
+    close(): void;
+}
+/**
+ * The host I/O the core reaches through the call environment. An omitted member
+ * takes the default of the entry the runtime was loaded through (the browser
+ * entry supplies one in a Window or Worker); `null` removes the capability.
+ */
+export interface SdkHostIo {
+    /** Default in a Window: `localStorage`. */
+    readonly durableStore?: KeyValueStore | null;
+    /** Default in a Window: `sessionStorage`. */
+    readonly tabStore?: KeyValueStore | null;
+    /** Default in a Window or Worker: `BroadcastChannel`. */
+    readonly channel?: ((name: string) => SdkChannel) | null;
+    /** Default in a Window: `visibilitychange` to visible, `resume` and `pageshow`. Returns the unsubscribe. */
+    readonly onResume?: ((listener: () => void) => () => void) | null;
+}
+/** The raw I/O an entry of the runtime supplies where the session names none. */
+export type SdkHostIoDefaults = SdkHostIo;
+/** Installs the defaults of this entry. Only an entry that runs in a browser calls it. */
+export declare function installHostIoDefaults(defaults: SdkHostIoDefaults): void;
 /** The caller's session: what every client of an SDK opened from it authenticates with. */
 export interface SdkSession {
     /**
@@ -2413,6 +2550,8 @@ export interface SdkSession {
     readonly credential: CredentialSource;
     /** Called when a server refused the credential as unauthenticated and a renewed one did not cure it. */
     readonly onUnauthenticated?: () => void;
+    /** The host I/O of the core: stores, channel and resume signal. Omitted members take the entry's defaults. */
+    readonly hostIo?: SdkHostIo;
 }
 /** The object the Rust core calls back into: the credential, the unauthenticated notice and the span sink. */
 export interface SdkHost {
@@ -2422,6 +2561,11 @@ export interface SdkHost {
     readonly unauthenticated: () => void;
     readonly start: (bytes: Uint8Array) => Uint8Array;
     readonly end: (bytes: Uint8Array) => void;
+    /** Raw I/O for the core; absent when the host has none. */
+    readonly durableStore: KeyValueStore | null;
+    readonly tabStore: KeyValueStore | null;
+    readonly channel: ((name: string) => SdkChannel) | null;
+    readonly onResume: ((listener: () => void) => () => void) | null;
 }
 /**
  * The host object of one client built from `session`. It answers the core's

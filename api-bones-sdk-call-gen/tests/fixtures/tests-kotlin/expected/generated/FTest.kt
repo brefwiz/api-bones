@@ -24,17 +24,18 @@ class FTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller gets the widget \"w1\" through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
-            out.record("o1", Projector.unit("opened"), "{\"kind\":\"unit\"}")
-            handle
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller gets the widget \"w1\" through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("unit"), "{\"kind\":\"unit\"}")
+            t
         }
+        var r_o1 by Held(r_o1Opened)
         val r_o2 = op(OpRef(step = 2, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o2", Projector.of(t) { Projector.unit("unit") }, "{\"kind\":\"unit\"}")
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.unit("unit") }, "{\"kind\":\"unit\"}")
             t
         }
         op(OpRef(step = 3, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 4, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
@@ -49,17 +50,18 @@ class FTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller gets the widget \"w1\" through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
-            out.record("o1", Projector.unit("opened"), "{\"kind\":\"unit\"}")
-            handle
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller gets the widget \"w1\" through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("unit"), "{\"kind\":\"unit\"}")
+            t
         }
+        var r_o1 by Held(r_o1Opened)
         val r_o2 = op(OpRef(step = 2, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o2", Projector.of(t) { Projector.unit("unit") }, "{\"kind\":\"unit\"}")
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.unit("unit") }, "{\"kind\":\"unit\"}")
             t
         }
         op(OpRef(step = 3, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 4, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }

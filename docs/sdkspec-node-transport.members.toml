@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
+#
+# Native member names of the node-transport surfaces (sdk-fleet-identity), per target, for the generated native test emitters.
+# Authored by sdk-architect from `docs/sdkspec-node-transport.md` C1 only (the
+# per-target table); never from a wrapper, golden or generated package. Every
+# other member (open, clients, get_widget, error.*, idiom.*) comes from
+# `docs/sdkspec-sdk-call.members.toml`.
+#
+# Row key: `[<target>."fleet.<facet>"]` (sdk-fleet-identity: bare = how the
+# lane holds a host with no workload identity). C1 adds no public option.
+# Row state: locked only (`member` + `sig` + `src`; `sig` occurs verbatim in
+# C1 after whitespace collapse). No row is owed. rust has no emitter and no
+# table (direct backend). dart, python and go enter with their wrapper PRs
+# (language-scoped C5, sdk-call C15). sdk-node-transport and sdk-node-bare-host are hand-lane
+# surfaces (language-scoped C4) and have no members rows.
+
+schema = "bones.sdk.members.v1"
+surface = "sdk-fleet-identity"
+spec = "docs/sdkspec-node-transport.md"
+spec_lock_blob = "1be73c612ef368a0fe791a6fcb938ceaeeee9509"
+targets = ["typescript", "kotlin", "swift"]
+
+[[surfaces]]
+id = "sdk-fleet-identity"
+contract = "tests/sdk-call/features/sdk_fleet_identity.feature"
+targets = ["typescript", "kotlin", "swift"]
+
+# --------------------------------------------------------------------------
+# typescript
+# --------------------------------------------------------------------------
+[typescript."fleet.bare"]
+member = "openSdk"
+sig = "`openSdk(session)` under Node with no `SPIFFE_ENDPOINT_SOCKET`"
+src = "C1"
+
+# --------------------------------------------------------------------------
+# kotlin
+# --------------------------------------------------------------------------
+[kotlin."fleet.bare"]
+member = "FfiHost"
+sig = "`FfiHost` (no workload identity)"
+src = "C1"
+
+# --------------------------------------------------------------------------
+# swift
+# --------------------------------------------------------------------------
+[swift."fleet.bare"]
+member = "FfiHost"
+sig = "`FfiHost` (no workload identity)"
+src = "C1"

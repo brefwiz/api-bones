@@ -1,0 +1,18 @@
+error[E0382]: borrow of moved value: `view`
+  --> tests/compile_fail/object_use_after_drop.rs:18:13
+   |
+16 |     let view = View;
+   |         ---- move occurs because `view` has type `View`, which does not implement the `Copy` trait
+17 |     drop(view);
+   |          ---- value moved here
+18 |     let _ = view.name();
+   |             ^^^^ value borrowed here after move
+   |
+note: if `View` implemented `Clone`, you could clone the value
+  --> tests/compile_fail/object_use_after_drop.rs:5:1
+   |
+ 5 | pub struct View;
+   | ^^^^^^^^^^^^^^^ consider implementing `Clone` for this type
+...
+17 |     drop(view);
+   |          ---- you could clone this value

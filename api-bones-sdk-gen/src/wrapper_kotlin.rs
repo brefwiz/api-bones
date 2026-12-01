@@ -14,6 +14,8 @@
 
 use anyhow::Context;
 
+use api_bones_sdk_model::Input;
+
 use crate::wrapper_common::prelude::*;
 use crate::wrapper_ts::WRAPPER_PLACEHOLDER_VERSION;
 
@@ -495,6 +497,14 @@ fn request_kt(contract: &Contract, export: &Export, args: &[Arg]) -> anyhow::Res
 const GUARD: &str =
     "        } catch (e: FfiException) {\n            throw e.toError()\n        }\n";
 
+/// The code the core refuses a released object with.
+const RELEASED_CODE: &str = "HANDLE_RELEASED";
+
+/// The guard of a call on an object or with one: the binding's released-object
+/// check (an `IllegalStateException` of the uniffi object) is the core's
+/// `HANDLE_RELEASED`, as every other target refuses it.
+const GUARD_OBJECT: &str = "        } catch (e: FfiException) {\n            throw e.toError()\n        } catch (e: IllegalStateException) {\n            throw releasedError()\n        }\n";
+
 /// The Kotlin member for `export`. `imports` collects what the bindings
 /// declare that it calls. The call has the arity of the scaffolding function:
 /// the client for a method, the arguments unless the export is a constant, and
@@ -527,23 +537,45 @@ fn method_kt(
     } else {
         "callCtx(trace)"
     };
+    let objects = object_params(export);
+    let mut trail = String::new();
+    for object in &objects {
+        let _ = write!(trail, ", {}.ffi", ident(object.json_name())?);
+    }
     let call = match export.shape {
-        Shape::Method if export.sync => format!("{function}(ffi, request)"),
-        Shape::Method => format!("{function}(ffi, request, {context})"),
-        Shape::Function => format!("{function}(request)"),
+        Shape::Method if export.sync => format!("{function}(ffi, request{trail})"),
+        Shape::Method => format!("{function}(ffi, request, {context}{trail})"),
+        Shape::Function => format!("{function}(request{trail})"),
         Shape::Constant => format!("{function}()"),
     };
-    let mut params: Vec<String> = args
-        .iter()
-        .filter(|arg| !arg.optional)
-        .map(|arg| {
-            if arg.list {
-                format!("{}: List<{}>", arg.name, arg.ty)
-            } else {
-                format!("{}: {}", arg.name, arg.ty)
+    let data = |arg: &Arg| {
+        if arg.list {
+            format!("{}: List<{}>", arg.name, arg.ty)
+        } else {
+            format!("{}: {}", arg.name, arg.ty)
+        }
+    };
+    let mut params: Vec<String> = match &export.input {
+        Input::Fields(all) => {
+            let mut required = Vec::new();
+            for param in all {
+                if param.object {
+                    required.push(format!(
+                        "{}: {}",
+                        ident(param.json_name())?,
+                        object_type(param)
+                    ));
+                } else if let Some(arg) = args
+                    .iter()
+                    .find(|arg| arg.name == param.json_name() && !arg.optional)
+                {
+                    required.push(data(arg));
+                }
             }
-        })
-        .collect();
+            required
+        }
+        Input::Message(_) => args.iter().filter(|arg| !arg.optional).map(data).collect(),
+    };
     params.extend(
         args.iter()
             .filter(|arg| arg.optional)
@@ -562,11 +594,21 @@ fn method_kt(
             let (ret, body) = handle_kt(contract, kind, item, &call, &request, &at)?;
             (false, format!(": {ret}"), body)
         }
+        Return::Object { name: object, .. } => (
+            !export.sync,
+            format!(": {object}"),
+            guarded(&request, &format!("return {object}({call})")),
+        ),
         Return::Result { ok, .. } if !export.sync => call_kt(contract, ok, &call, &request, true)?,
         Return::Value(wire) | Return::Result { ok: wire, .. } => {
             call_kt(contract, wire, &call, &request, false)?
         }
         Return::Unit => (false, String::new(), guarded(&request, &call)),
+    };
+    let body = if client.object || !objects.is_empty() {
+        body.replace(GUARD, GUARD_OBJECT)
+    } else {
+        body
     };
     let lead = if suspend { "suspend fun" } else { "fun" };
     Ok(Method {
@@ -643,12 +685,13 @@ fn directory(package: &str) -> String {
     package.replace('.', "/")
 }
 
-/// Every file of the package, in path order.
+/// Every file of the package, in path order. An export of a surface that does
+/// not list the package, and a client left with no other export, are not part
+/// of it.
 ///
 /// # Errors
 ///
-/// A name that cannot be spelled, an export of a surface the package is not a
-/// target of, an export `l2_methods` does not list, a message the descriptor
+/// A name that cannot be spelled, an export `l2_methods` does not list, a message the descriptor
 /// set lacks or declares other than the export's parameters, a symbol the
 /// bindings do not declare, and a client whose options message declares a
 /// trust, pin, verifier or address field (see [`option_fields`]).
@@ -658,8 +701,10 @@ fn generate(
     contract: &Contract,
     bindings: &Bindings,
 ) -> anyhow::Result<Vec<File>> {
+    package.verify(model)?;
+    let scoped = package.spec.scope(model);
+    let model = &scoped;
     option_fields(contract, model)?;
-    package.verify(model, FfiLanguage::Kotlin)?;
     let document = l2_methods(
         model,
         &package.spec,
@@ -700,10 +745,26 @@ fn generate(
                 let _ = writeln!(surface, "{}", method.signature);
             }
         }
-        if client.module || members.is_empty() {
+        if client.module || (members.is_empty() && !client.object) {
             continue;
         }
         let ffi = format!("{}Ffi", client.ty);
+        if client.object {
+            imports.insert(bindings.import(&ffi)?);
+            let _ = write!(
+                classes,
+                "\n/** A native object an export made. `close` releases it at once and is idempotent; a later call refuses `HANDLE_RELEASED`. */\nclass {} internal constructor(internal val ffi: {ffi}) : AutoCloseable {{\n    override fun close() {{\n        ffi.close()\n    }}\n{}}}\n",
+                client.ty,
+                members.iter().map(|m| format!("\n{m}")).collect::<String>()
+            );
+            let _ = write!(
+                surface,
+                "class {} : AutoCloseable {{\n    override fun close()\n{}}}\n",
+                client.ty,
+                signatures.concat()
+            );
+            continue;
+        }
         let _ = write!(
             classes,
             "\nclass {} internal constructor(private val ffi: {ffi}) {{\n{}}}\n",
@@ -849,6 +910,12 @@ fn errors_kt(
         out,
         "\ninternal fun FfiException.toError(): {service}Error {{\n    val call = bones.sdk.v1.Boundary.CallError.parseFrom(callBytes())\n    return if (call.hasPage()) {service}Error.ListFailed(call) else {service}Error.Call(call)\n}}\n\nprivate fun FfiException.callBytes(): ByteArray = when (this) {{\n    is FfiException.Call -> bytes\n}}\n"
     );
+    if !model.objects.is_empty() {
+        let _ = write!(
+            out,
+            "\n/** The core's `{RELEASED_CODE}`: a call on an object, or with one, that was released. */\ninternal fun releasedError(): {service}Error = {service}Error.Call(\n    bones.sdk.v1.Boundary.CallError.newBuilder()\n        .setCode(\"{RELEASED_CODE}\")\n        .setEmitter(\"bones\")\n        .setPlatform(\"GONE\")\n        .setConnectCode(\"failed_precondition\")\n        .setMessage(\"this object handle was released or never issued\")\n        .build(),\n)\n"
+        );
+    }
     for error in &model.errors {
         let _ = write!(
             out,
@@ -1037,7 +1104,6 @@ internal fun <T> batchesOf(
 mod tests {
     use super::*;
     use crate::wrapper_common::testkit::{export_of, message_wire, param_of};
-    use api_bones_sdk_model::Input;
     use prost_reflect::DescriptorPool;
 
     #[test]
@@ -1319,6 +1385,7 @@ mod tests {
         let client = Client {
             ty: "TClient".to_owned(),
             module: false,
+            object: false,
             surface: "sdk-call".to_owned(),
             proto: None,
             exports: Vec::new(),
@@ -1432,6 +1499,7 @@ mod tests {
         let client = Client {
             ty: "T".to_owned(),
             module: false,
+            object: false,
             surface: "sdk-call".to_owned(),
             proto: None,
             exports: Vec::new(),
@@ -1524,6 +1592,213 @@ mod tests {
             "{}",
             synchronous.text
         );
+    }
+
+    /// The member of `ty`, an object class (or a client), whose one export is
+    /// `export`.
+    fn member_on(contract: &Contract, ty: &str, object: bool, export: &Export) -> Method {
+        let client = Client {
+            ty: ty.to_owned(),
+            module: false,
+            object,
+            surface: "sdk-call".to_owned(),
+            proto: None,
+            exports: Vec::new(),
+            options: None,
+        };
+        let function = kotlin_name(&ffi_symbol("svc", ty, &export.method).expect("a symbol"));
+        let bindings = Bindings {
+            files: vec![(
+                "t.kt".to_owned(),
+                format!("package p\nfun `{function}`(`client`: {ty}Ffi)\n"),
+            )],
+        };
+        method_kt(
+            contract,
+            "svc",
+            &bindings,
+            &client,
+            export,
+            &mut BTreeSet::new(),
+        )
+        .expect("a member")
+    }
+
+    fn object_return(name: &str, error: Option<api_bones_sdk_model::ErrorRef>) -> Return {
+        Return::Object {
+            name: name.to_owned(),
+            error,
+        }
+    }
+
+    #[test]
+    fn an_export_returning_an_object_wraps_the_ffi_object_in_its_class() {
+        let contract = contract_of("message Args { string id = 1; }");
+        let opened = member_on(
+            &contract,
+            "Widgets",
+            false,
+            &export_of(
+                "open_view",
+                &["id"],
+                message_wire("Args"),
+                object_return("WidgetView", Some(api_bones_sdk_model::ErrorRef::Sdk)),
+            ),
+        );
+        assert_eq!(
+            opened.signature,
+            "suspend fun openView(id: String, trace: CallTrace? = null): WidgetView"
+        );
+        assert!(
+            opened.text.contains(&format!(
+                "return WidgetView({}(ffi, request, callCtx(trace)))",
+                kotlin_name(&ffi_symbol("svc", "Widgets", "open_view").expect("a symbol"))
+            )),
+            "{}",
+            opened.text
+        );
+        let sub = member_on(
+            &contract,
+            "WidgetView",
+            true,
+            &Export {
+                sync: true,
+                ..export_of("label", &[], Wire::Empty, object_return("Label", None))
+            },
+        );
+        assert_eq!(sub.signature, "fun label(): Label");
+        assert!(sub.text.contains("return Label("), "{}", sub.text);
+        assert!(!sub.text.contains("callCtx"), "{}", sub.text);
+    }
+
+    #[test]
+    fn an_object_parameter_is_the_ffi_object_after_the_request_and_the_context() {
+        let contract = contract_of("message Args { string id = 1; }");
+        let view = |name: &str| {
+            let mut param = param_of(name);
+            param.ty = "&WidgetView".to_owned();
+            param.by_ref = true;
+            param.object = true;
+            param
+        };
+        let same = Export {
+            sync: true,
+            input: Input::Fields(vec![view("a"), param_of("id"), view("b")]),
+            ..export_of(
+                "same_widget",
+                &[],
+                message_wire("Args"),
+                Return::Value(Wire::Wrapper(Wrapper::Bool)),
+            )
+        };
+        let member = member_on(&contract, "Widgets", false, &same);
+        assert_eq!(
+            member.signature,
+            "fun sameWidget(a: WidgetView, id: String, b: WidgetView): Boolean"
+        );
+        assert!(
+            member.text.contains(&format!(
+                "{}(ffi, request, a.ffi, b.ffi)",
+                kotlin_name(&ffi_symbol("svc", "Widgets", "same_widget").expect("a symbol"))
+            )),
+            "{}",
+            member.text
+        );
+        assert!(member.text.contains("builder.setId(id)"), "{}", member.text);
+        let pin = Export {
+            input: Input::Fields(vec![view("view")]),
+            ..export_of("pin", &[], Wire::Empty, Return::Unit)
+        };
+        let member = member_on(&contract, "Widgets", false, &pin);
+        assert_eq!(
+            member.signature,
+            "fun pin(view: WidgetView, trace: CallTrace? = null)"
+        );
+        assert!(
+            member
+                .text
+                .contains("(ffi, request, callCtx(trace), view.ffi)"),
+            "{}",
+            member.text
+        );
+    }
+
+    #[test]
+    fn a_call_on_or_with_an_object_maps_the_released_check_to_the_typed_error() {
+        let contract = contract_of("message Args { string id = 1; }");
+        let sync = |name: &str| Export {
+            sync: true,
+            ..export_of(
+                name,
+                &[],
+                Wire::Empty,
+                Return::Value(Wire::Wrapper(Wrapper::String)),
+            )
+        };
+        let on_object = member_on(&contract, "WidgetView", true, &sync("name"));
+        assert!(
+            on_object.text.contains(
+                "        } catch (e: FfiException) {\n            throw e.toError()\n        } catch (e: IllegalStateException) {\n            throw releasedError()\n        }\n"
+            ),
+            "{}",
+            on_object.text
+        );
+        let mut view = param_of("view");
+        view.ty = "&WidgetView".to_owned();
+        view.object = true;
+        let with_object = member_on(
+            &contract,
+            "Widgets",
+            false,
+            &Export {
+                input: Input::Fields(vec![view]),
+                ..sync("describe")
+            },
+        );
+        assert!(
+            with_object.text.contains("throw releasedError()"),
+            "{}",
+            with_object.text
+        );
+        let plain = member_on(&contract, "Widgets", false, &sync("size"));
+        assert!(!plain.text.contains("releasedError"), "{}", plain.text);
+    }
+
+    #[test]
+    fn the_typed_released_error_is_written_only_for_a_service_with_objects() {
+        let package = Package {
+            service: "svc".to_owned(),
+            crate_name: "svc-l2".to_owned(),
+            name: "com.example.svc".to_owned(),
+            license: "Apache-2.0".to_owned(),
+            spec: api_bones_sdk_model::SpecL2Methods::default(),
+            listed: std::collections::BTreeMap::new(),
+        };
+        let bindings = Bindings {
+            files: vec![(
+                "ffi.kt".to_owned(),
+                "package p\nclass FfiException\nfun `formatError`(a: ByteArray)\n".to_owned(),
+            )],
+        };
+        let without = errors_kt(&Model::default(), &package, "Svc", &bindings).expect("errors");
+        assert!(!without.contains("releasedError"), "{without}");
+        let model = Model {
+            objects: vec!["WidgetView".to_owned()],
+            ..Model::default()
+        };
+        let with = errors_kt(&model, &package, "Svc", &bindings).expect("errors");
+        assert!(
+            with.contains("internal fun releasedError(): SvcError = SvcError.Call("),
+            "{with}"
+        );
+        for line in [
+            ".setCode(\"HANDLE_RELEASED\")",
+            ".setEmitter(\"bones\")",
+            ".setPlatform(\"GONE\")",
+            ".setConnectCode(\"failed_precondition\")",
+        ] {
+            assert!(with.contains(line), "{line}");
+        }
     }
 
     #[test]

@@ -1,0 +1,5 @@
+{
+  "api-bones-test-service.errors.WIDGET_LOCKED.title": "Το widget κλειδώθηκε από {holder}",
+  "api-bones-test-service.errors.WIDGET_LOCKED.description": "Ζητήστε από τον {holder} να το απελευθερώσει.",
+  "api-bones-test-service.errors.WIDGET_EMBARGOED.title": "Το widget είναι υπό embargo έως {until, date, medium}"
+}

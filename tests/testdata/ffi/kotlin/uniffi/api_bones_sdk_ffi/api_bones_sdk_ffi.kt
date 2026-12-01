@@ -691,8 +691,6 @@ internal object IntegrityCheckingUniffiLib {
     }
     external fun uniffi_api_bones_sdk_ffi_checksum_func_api_bones_sdk_build_info(
     ): Int
-    external fun uniffi_api_bones_sdk_ffi_checksum_func_format_error(
-    ): Int
     external fun uniffi_api_bones_sdk_ffi_checksum_method_ffihandle_cancel(
     ): Int
     external fun uniffi_api_bones_sdk_ffi_checksum_method_ffihandle_next(
@@ -783,8 +781,6 @@ internal object UniffiLib {
     external fun uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_with_prefetch(`ptr`: Long,`pages`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
     external fun uniffi_api_bones_sdk_ffi_fn_func_api_bones_sdk_build_info(uniffi_out_err: UniffiRustCallStatus, 
-    ): RustBuffer.ByValue
-    external fun uniffi_api_bones_sdk_ffi_fn_func_format_error(`error`: RustBuffer.ByValue,`locale`: RustBuffer.ByValue,`timeZone`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun ffi_api_bones_sdk_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
@@ -906,9 +902,6 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_api_bones_sdk_ffi_checksum_func_api_bones_sdk_build_info() != 38064) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_api_bones_sdk_ffi_checksum_func_format_error() != 41578) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_api_bones_sdk_ffi_checksum_method_ffihandle_cancel() != 7454) {
@@ -2610,7 +2603,7 @@ public object FfiConverterTypeFfiCallCtx: FfiConverterRustBuffer<FfiCallCtx> {
 /**
  * A failed call: the `bones.sdk.v1.CallError` bytes, the same value the
  * browser binding rejects with. The host decodes them, and renders text for a
- * person through `format_error`, never from the diagnostic message.
+ * person through the Layer 2 `format_error`, never from the diagnostic message.
  */
 sealed class FfiException: kotlin.Exception() {
     
@@ -2788,24 +2781,6 @@ public object FfiConverterOptionalByteArray: FfiConverterRustBuffer<kotlin.ByteA
     UniffiLib.uniffi_api_bones_sdk_ffi_fn_func_api_bones_sdk_build_info(
     
         _status)
-}
-    )
-    }
-    
-
-        /**
-         * The message of a failed call for a person, as `bones.sdk.v1.FormatResult`
-         * bytes: `error` is the `CallError` bytes the call failed with, `locale` a
-         * BCP 47 tag or an `Accept-Language` value, `time_zone` an IANA zone for the
-         * instants the message names (UTC when absent). The text comes from the
-         * error's catalog entry, never from its diagnostic message. A zone or error
-         * that cannot be read is answered as a refused rule.
-         */ fun `formatError`(`error`: kotlin.ByteArray, `locale`: kotlin.String, `timeZone`: kotlin.String?): kotlin.ByteArray {
-            return FfiConverterByteArray.lift(
-    uniffiRustCall() { _status ->
-    UniffiLib.uniffi_api_bones_sdk_ffi_fn_func_format_error(
-    
-        FfiConverterByteArray.lower(`error`),FfiConverterString.lower(`locale`),FfiConverterOptionalString.lower(`timeZone`),_status)
 }
     )
     }

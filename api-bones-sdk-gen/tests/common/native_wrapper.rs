@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 use crate::common::{descriptor, repo};
-use crate::generated::wrapper;
+use crate::generated::{read, wrapper};
 use crate::options::{add_option_field, copy_dir};
 
 /// What differs between the native languages a wrapper is generated for.
@@ -88,6 +88,23 @@ impl Language {
             String::from_utf8_lossy(&output.stderr)
         );
         out
+    }
+
+    /// Asserts that the package generated for the fixture SPEC carries no export
+    /// of a surface that does not list the package: the client file `client` and
+    /// the API surface file `surface` name none of them, and the widgets client
+    /// stays.
+    pub fn assert_unlisted_surface_left_out(&self, client: &str, surface: &str) {
+        let out = self.generate("browser-host-left-out");
+        let client = read(&out, client);
+        let surface = read(&out, surface);
+        let methods = read(&out, "l2-methods.json");
+        for text in [&client, &surface, &methods] {
+            for left_out in ["SessionClient", "openSession", "whoAmI"] {
+                assert!(!text.contains(left_out), "{text}");
+            }
+        }
+        assert!(client.contains("getWidget"), "{client}");
     }
 
     /// The error of a run over `spec`, `bindings` and `descriptor` that is

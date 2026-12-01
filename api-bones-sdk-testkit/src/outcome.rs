@@ -19,6 +19,9 @@ pub struct Refusal {
     pub platform: String,
     /// The Connect code.
     pub connect: String,
+    /// The emitter that stamped the refusal; empty when none did.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub emitter: String,
     /// The page-error kind, for a page refusal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page_kind: Option<String>,
@@ -172,6 +175,7 @@ mod tests {
             code: "CANCELED".into(),
             platform: String::new(),
             connect: "canceled".into(),
+            emitter: String::new(),
             page_kind: None,
             delivered_pages: None,
             delivered_items: None,

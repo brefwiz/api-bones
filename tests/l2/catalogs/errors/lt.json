@@ -1,0 +1,5 @@
+{
+  "api-bones-test-service.errors.WIDGET_LOCKED.title": "Valdiklį užrakino {holder}",
+  "api-bones-test-service.errors.WIDGET_LOCKED.description": "Paprašykite {holder} jį atlaisvinti.",
+  "api-bones-test-service.errors.WIDGET_EMBARGOED.title": "Valdiklis užblokuotas iki {until, date, medium}"
+}

@@ -13,7 +13,7 @@ authors = ["Gregoire Salingue"]
 license = "MIT"
 # The sources the published tarball compiles: the contract protos live in this
 # crate, the bones protos come from the api-bones-protos build dependency.
-include = ["src/**", "proto/**/*.proto", "build.rs", "LICENSE", "CHANGELOG.md"]
+include = ["src/**", "proto/**/*.proto", "catalogs/**/*.json", "build.rs", "LICENSE", "CHANGELOG.md"]
 description = "The api-bones test service's Rust Layer 2: the Numbers, Widgets and Events contract services behind the SDK macros."
 repository = "https://github.com/brefwiz/api-bones"
 
@@ -27,12 +27,29 @@ sdk-all = []
 sdk-m-MAX_PAGE_SIZE = []
 sdk-m-batch_get_widgets = []
 sdk-m-clamp = []
+sdk-m-draft = []
 sdk-m-echo_fields = []
 sdk-m-get_widget = []
+sdk-m-kind_is = []
+sdk-m-label = []
 sdk-m-list = []
 sdk-m-list_widget_parts = []
+sdk-m-live_views = []
+sdk-m-name = []
+sdk-m-open_session = []
+sdk-m-open_view = []
+sdk-m-recalled_widget_name = []
+sdk-m-reload = []
+sdk-m-remember_draft = []
+sdk-m-remember_widget = []
+sdk-m-same_widget = []
+sdk-m-text = []
 sdk-m-watch = []
+sdk-m-who_am_i = []
+sdk-sdk-browser-host = []
 sdk-sdk-call = []
+sdk-sdk-host-capability = []
+sdk-sdk-object = []
 wasm = ["api-bones-sdk/wasm"]
 # api-bones-sdk-gen features: end
 # The Kotlin and Swift binding: native only, and TLS to an `https` server.
@@ -66,6 +83,7 @@ uniffi = { version = "0.31", features = ["tokio"], optional = true }
 connectrpc = { version = "0.9.1", default-features = false, features = ["client"] }
 
 [build-dependencies]
+api-bones-i18n = { version = "0.3.3", path = "../../api-bones-i18n", registry = "brefwiz" }
 api-bones-protos = { version = "0.11.2", path = "../../api-bones-protos", registry = "brefwiz" }
 connectrpc-build = { version = "0.9", default-features = false }
 protox = "0.9"

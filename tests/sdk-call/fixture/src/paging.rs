@@ -66,11 +66,26 @@ pub fn widget(id: &str, name: &str) -> Widget {
     }
 }
 
+/// The widget `id` named `name` of kind `kind`.
+#[must_use]
+pub fn widget_of_kind(id: &str, name: &str, kind: &str) -> Widget {
+    Widget {
+        kind: kind.to_owned(),
+        ..widget(id, name)
+    }
+}
+
 /// The answer of `GetWidget`.
 #[must_use]
 pub fn widget_response(id: &str, name: &str) -> GetWidgetResponse {
+    widget_response_of_kind(id, name, "")
+}
+
+/// The answer of `GetWidget` for a widget of kind `kind`.
+#[must_use]
+pub fn widget_response_of_kind(id: &str, name: &str, kind: &str) -> GetWidgetResponse {
     GetWidgetResponse {
-        widget: widget(id, name).into(),
+        widget: widget_of_kind(id, name, kind).into(),
         ..Default::default()
     }
 }

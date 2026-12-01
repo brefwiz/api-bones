@@ -429,7 +429,7 @@ enum Step {
 impl Workload {
     /// The identity now, or the promise of the first one, opening the stream when
     /// none is open.
-    fn step(self: &Rc<Self>) -> Result<Step, ConnectError> {
+    fn step(self: &Rc<Self>, host: &str) -> Result<Step, ConnectError> {
         match &*self.state.borrow() {
             State::Live(identity) => return Ok(Step::Ready(Rc::clone(identity))),
             State::Opening(ready) => return Ok(Step::Wait(ready.clone())),
@@ -439,9 +439,7 @@ impl Workload {
         let global: JsValue = js_sys::global().into();
         let endpoint = lookup(&global, &["process", "env", "SPIFFE_ENDPOINT_SOCKET"])
             .and_then(|value| value.as_string())
-            .ok_or_else(|| {
-                Refusal::WorkloadIdentityUnavailable.into_error("SPIFFE_ENDPOINT_SOCKET is not set")
-            })?;
+            .ok_or_else(|| identity::no_workload_identity(host))?;
         let path = identity::workload_socket(&endpoint)
             .ok_or_else(|| {
                 Refusal::WorkloadIdentityUnavailable
@@ -509,10 +507,10 @@ impl Workload {
 }
 
 /// The identity of the caller now, waiting for the Workload API's first answer.
-async fn current_identity() -> Result<Rc<Identity>, ConnectError> {
+async fn current_identity(host: &str) -> Result<Rc<Identity>, ConnectError> {
     let workload = WORKLOAD.with(Rc::clone);
     loop {
-        match workload.step()? {
+        match workload.step(host)? {
             Step::Ready(identity) => return Ok(identity),
             Step::Wait(ready) => {
                 let _settled = JsFuture::from(ready).await.map_err(|detail| {
@@ -744,7 +742,7 @@ pub(crate) async fn send(
                 (target.connect(tls), 0, None, None)
             }
             (None, Profile::InFleet { label }) => {
-                let identity = current_identity().await?;
+                let identity = current_identity(&target.host).await?;
                 let peer = identity::peer_spiffe_id(&identity.svid.spiffe_id, &label)
                     .map_err(|refusal| refusal.into_error(&identity.svid.spiffe_id))?;
                 let check = identity.check_for(&peer);

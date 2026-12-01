@@ -1,31 +1,27 @@
 // SPDX-License-Identifier: MIT
 // The sdk-call contract lives beside this lane, at ../features. The Rust lane
-// answers the same file; the wasm-load, package-values, node-transport and list-abort contracts are this lane's alone. This lane
-// drives the generated wrapper of the test service over its wasm Layer 2 and
-// nothing else.
+// and the generated dispatch of this directory (ci-e2e-typescript-lane) answer
+// the same file; this project is its hand-written Cucumber face, together with the object,
+// error-catalog, fleet-identity and host-capability contracts shared with the
+// other languages. The wasm-load, package-values, node-transport, node-bare-host,
+// list-abort and object-wasm contracts belong to ../../sdk-wasm/typescript. These steps drive
+// the generated wrapper of the test service over its wasm Layer 2 and nothing
+// else.
 module.exports = {
   default: {
     paths: [
       "../features/sdk_call.feature",
-      "../features/sdk_wasm_load.feature",
-      "../features/sdk_package_values.feature",
-      "../features/sdk_node_transport.feature",
-      "../features/sdk_list_abort.feature",
+      "../features/sdk_object.feature",
+      "../features/sdk_object_release.feature",
+      "../features/sdk_error_catalogs.feature",
+      "../features/sdk_error_catalogs_loading.feature",
+      "../features/sdk_fleet_identity.feature",
+      "../features/sdk_host_capability.feature",
     ],
-    import: ["steps/sdk_call.ts", "steps/sdk_wasm_load.ts", "steps/sdk_package_values.ts", "steps/sdk_node_transport.ts"],
+    import: ["steps/sdk_call.ts", "steps/sdk_object.ts", "steps/sdk_error_catalogs.ts", "steps/sdk_fleet_identity.ts", "steps/sdk_host_capability.ts"],
     strict: true,
     // The summary formatter on stderr prints each failing scenario and its
     // assertion after the progress dots, which the streamed log otherwise cuts.
-    format: ["progress", "summary:/dev/stderr"],
-    publishQuiet: true,
-  },
-  // The installed exchange is permanent for the life of the process, so a host
-  // without one is a process that starts without one: bare_host.ts takes the
-  // slot before the SDK loads and leaves it holding no exchange.
-  bare_host: {
-    paths: ["../features/sdk_node_bare_host.feature"],
-    import: ["steps/bare_host.ts", "steps/sdk_call.ts", "steps/sdk_wasm_load.ts", "steps/sdk_package_values.ts", "steps/sdk_node_transport.ts"],
-    strict: true,
     format: ["progress", "summary:/dev/stderr"],
     publishQuiet: true,
   },

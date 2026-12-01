@@ -7,7 +7,11 @@
 //! caller's credential as the bytes of a `bones.sdk.v1.CredentialAnswer`
 //! (through a promise or not), `anonymous` says the caller presents none,
 //! `unauthenticated()` is told when a server refuses the caller, and
-//! `start(bytes)` / `end(bytes)` receive the call's spans.
+//! `start(bytes)` / `end(bytes)` receive the call's spans. `durableStore` and
+//! `tabStore` are the host's key/value stores (`getItem`, `setItem`,
+//! `removeItem`), `channel(name)` opens its broadcast channel and
+//! `onResume(listener)` subscribes to its resume events, each `null` or absent
+//! where it has none.
 
 /// The host's credential answer is not usable: it is not a function, not
 /// bytes, or ends before it names an answer. The call fails closed with
@@ -35,8 +39,15 @@ mod browser {
 
     use super::{unanswered, unreadable};
     use crate::boundary::credential_read;
-    use crate::call::CallEnv;
+    use crate::call::web_signals::WebSignals;
+    use crate::call::{CallEnv, HostStore, Notify, StoreFault, StoreScope};
     use crate::span::JsSink;
+
+    /// The host member that holds the store of each scope.
+    const STORES: [(StoreScope, &str); 2] = [
+        (StoreScope::Durable, "durableStore"),
+        (StoreScope::Tab, "tabStore"),
+    ];
 
     /// The member `name` of `host` when it is a function.
     fn function(host: &JsValue, name: &str) -> Option<Function> {
@@ -52,6 +63,15 @@ mod browser {
         /// never invalidate each other, and a refusal seen through one client
         /// clears what another client of the same caller filled.
         static REVISIONS: RevisionCache = RevisionCache::default();
+    }
+
+    /// Releases every chain of this instance's revision cache, so a scenario
+    /// starts from none. The test lane of the TypeScript SDK calls it between
+    /// scenarios; it exists only with the feature `testkit`.
+    #[cfg(feature = "testkit")]
+    #[wasm_bindgen::prelude::wasm_bindgen(js_name = "__testkit_clear_revisions")]
+    pub fn testkit_clear_revisions() {
+        REVISIONS.with(RevisionCache::clear);
     }
 
     /// The signal a credential read runs under: aborted when the read is
@@ -130,31 +150,100 @@ mod browser {
         }
     }
 
+    /// A key/value store object of the host. A method that is missing or
+    /// throws, and an item that is neither a string nor absent, are a fault.
+    struct WebStore(JsValue);
+
+    impl WebStore {
+        /// The store in the member `name` of `host`; `None` when the member is
+        /// not an object or reading it throws.
+        fn of(host: &JsValue, name: &str) -> Option<Self> {
+            Reflect::get(host, &JsValue::from_str(name))
+                .ok()
+                .filter(JsValue::is_object)
+                .map(Self)
+        }
+
+        /// The method `name` of the store.
+        fn method(&self, name: &str) -> Result<Function, StoreFault> {
+            function(&self.0, name).ok_or(StoreFault)
+        }
+    }
+
+    impl HostStore for WebStore {
+        fn get(&self, key: &str) -> Result<Option<String>, StoreFault> {
+            let item = self
+                .method("getItem")?
+                .call1(&self.0, &JsValue::from_str(key))
+                .map_err(|_| StoreFault)?;
+            if item.is_null() || item.is_undefined() {
+                return Ok(None);
+            }
+            item.as_string().map(Some).ok_or(StoreFault)
+        }
+
+        fn put(&self, key: &str, value: &str) -> Result<(), StoreFault> {
+            self.method("setItem")?
+                .call2(&self.0, &JsValue::from_str(key), &JsValue::from_str(value))
+                .map(drop)
+                .map_err(|_| StoreFault)
+        }
+
+        fn remove(&self, key: &str) -> Result<(), StoreFault> {
+            self.method("removeItem")?
+                .call1(&self.0, &JsValue::from_str(key))
+                .map(drop)
+                .map_err(|_| StoreFault)
+        }
+    }
+
     impl CallEnv {
         /// The env a browser host describes: its `credential(refresh,
         /// signal)` is read before every send and a rejection or unreadable
         /// answer fails the call closed; `anonymous === true` presents no
         /// credential; `unauthenticated()` is told of every unauthenticated
         /// refusal the host's own credential could not cure; `start` and
-        /// `end` receive the spans. Every call of the env shares the
-        /// instance's one revision cache, in the caller's own slot. Bind the
-        /// env to its server with [`CallEnv::at`] before listing.
+        /// `end` receive the spans; `durableStore` and `tabStore` serve
+        /// [`CallEnv::store`]. Once bound with [`CallEnv::at`], the envs of
+        /// one host share the end of their session with the other instances of
+        /// the origin through `durableStore`, `channel` and `onResume`, and
+        /// `unauthenticated()` is told of each end once. Every call of the env shares the instance's one
+        /// revision cache, in the caller's own slot. Bind the env to its
+        /// server with [`CallEnv::at`] before listing.
         #[must_use]
         pub fn from_host(host: JsValue) -> Self {
             let anonymous = Reflect::get(&host, &JsValue::from_str("anonymous"))
                 .is_ok_and(|value| value.as_bool() == Some(true));
             let credentials = (!anonymous).then(|| HostCredential::new(host.clone()));
             let told = host.clone();
-            Self::hosted(
+            let notify: Notify = Arc::new(move || {
+                if let Some(notify) = function(&told, "unauthenticated") {
+                    let _ = notify.call0(&told);
+                }
+            });
+            let stores = STORES.map(|(scope, name)| {
+                let store =
+                    WebStore::of(&host, name).map(|store| Arc::new(store) as Arc<dyn HostStore>);
+                (scope, store)
+            });
+            let durable = stores
+                .iter()
+                .find(|(scope, _)| *scope == StoreScope::Durable)
+                .and_then(|(_, store)| store.clone());
+            let signals = WebSignals::new(host.clone(), durable, Arc::clone(&notify));
+            let env = Self::hosted(
                 credentials,
                 Arc::new(JsSink::new(host)),
                 REVISIONS.with(RevisionCache::clone),
-                Arc::new(move || {
-                    if let Some(notify) = function(&told, "unauthenticated") {
-                        let _ = notify.call0(&told);
-                    }
-                }),
+                notify,
             )
+            .with_signals(Arc::new(signals));
+            stores
+                .into_iter()
+                .fold(env, |env, (scope, store)| match store {
+                    Some(store) => env.with_store(scope, store),
+                    None => env,
+                })
         }
     }
 }

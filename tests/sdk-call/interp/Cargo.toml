@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
+#
+# The interpreter of the `sdk-call` surface: runs a scenario program through the
+# direct Layer 2 clients or the uniffi exports against the one fixture server,
+# served in this process. It needs the fixture and the test service's Layer 2,
+# so it sits beside them and never ships with the published test lane. Never
+# published.
+[package]
+name = "api-bones-sdk-interp"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "LicenseRef-Brefwiz-Proprietary"
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+api-bones-batch = { path = "../../../api-bones-batch" }
+api-bones-page = { path = "../../../api-bones-page" }
+api-bones-sdk = { path = "../../../api-bones-sdk", features = ["testkit"] }
+# The one server every lane talks to, served in this process by `served`.
+api-bones-sdk-call-fixture = { path = "../fixture" }
+api-bones-sdk-ffi = { path = "../../../api-bones-sdk-ffi", features = ["testkit"] }
+# The program, goldens, outcomes and wire the interpreter judges against.
+api-bones-sdk-testkit = { path = "../../../api-bones-sdk-testkit", features = ["lane"] }
+api-bones-test-service-l2 = { path = "../../l2", features = ["uniffi", "sdk-all", "testkit"] }
+async-trait = "0.1"
+buffa = "0.9"
+buffa-types = "0.9"
+bytes = "1"
+connectrpc = { version = "0.9.1", default-features = false }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+

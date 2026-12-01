@@ -7,7 +7,7 @@ use api_bones_sdk::call::host::unanswered;
 
 /// A failed call: the `bones.sdk.v1.CallError` bytes, the same value the
 /// browser binding rejects with. The host decodes them, and renders text for a
-/// person through `format_error`, never from the diagnostic message.
+/// person through the Layer 2 `format_error`, never from the diagnostic message.
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum FfiError {
     /// The encoded `bones.sdk.v1.CallError`.

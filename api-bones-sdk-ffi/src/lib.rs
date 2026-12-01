@@ -12,7 +12,7 @@
 //!   prefetch and span.
 //! - [`FfiError`]: the `bones.sdk.v1.CallError` bytes of a failed call.
 //! - [`call_env`], [`transport`]: what a generated client's constructor wires.
-//! - [`format_error`]: an error's message in the viewer's language.
+//! - [`format::format_error_bytes`]: an error's message in the viewer's language.
 //!
 //! The crate holds no `unsafe` of its own: only the uniffi macros expand it.
 
@@ -23,7 +23,7 @@ compile_error!("api-bones-sdk-ffi is native-only: the browser binding is api-bon
 
 mod ctx;
 mod error;
-mod format;
+pub mod format;
 mod handle;
 mod host;
 mod list;
@@ -31,7 +31,7 @@ mod transport;
 
 pub use ctx::FfiCallCtx;
 pub use error::FfiError;
-pub use format::{api_bones_sdk_build_info, format_error};
+pub use format::api_bones_sdk_build_info;
 pub use handle::FfiHandle;
 pub use host::{FfiHost, call_env};
 pub use list::FfiListCall;

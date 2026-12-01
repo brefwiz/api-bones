@@ -14,13 +14,26 @@ import kotlinx.coroutines.channels.ChannelResult
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
+import kotlin.reflect.KProperty
 
 /** What an op gave: the value, or the refusal that replaced it. */
 class Taken<T>(private val result: Result<T>) {
     val value: T? get() = result.getOrNull()
     val refusal: Throwable? get() = result.exceptionOrNull()
 
+    /** The value, or the refusal thrown: a handle whose open was refused shows it at its first use. */
+    fun held(): T = result.getOrThrow()
+
     fun <R> fold(gave: (T) -> R, refused: (Throwable) -> R): R = result.fold(gave, refused)
+}
+
+/** A handle bound by `var name by Held(taken)`: reading it throws the open's refusal; assigning it replaces the open. */
+class Held<T>(private var taken: Taken<T>) {
+    operator fun getValue(owner: Any?, property: KProperty<*>): T = taken.held()
+
+    operator fun setValue(owner: Any?, property: KProperty<*>, value: T) {
+        taken = Taken(Result.success(value))
+    }
 }
 
 /** `value` as an object keyed by text; anything else is an AssertionError naming `what`. */
@@ -93,8 +106,9 @@ object Projector {
         else -> json(value)
     }
 
-    fun <T> of(taken: Taken<T>, shape: (T) -> Map<String, Any?>): Map<String, Any?> =
-        taken.fold(shape) { refused(it) }
+    /** A refusal is formatted in `locales` and no other. */
+    fun <T> of(taken: Taken<T>, locales: List<String>, shape: (T) -> Map<String, Any?>): Map<String, Any?> =
+        taken.fold(shape) { refused(it, locales) }
 
     /** One page as the lane records it: what a walk collects and a page outcome holds. */
     fun pageOf(items: Iterable<*>, hasNext: Boolean, fromCache: Boolean, revision: Boolean, field: String): Map<String, Any?> =
@@ -112,17 +126,17 @@ object Projector {
 
     fun values(of: List<Map<String, Any?>>): Map<String, Any?> = SdkCallKit.obj("kind" to "values", "of" to of)
 
-    fun walk(pages: List<Any?>?, items: List<Any?>, over: Boolean, refusal: Throwable?): Map<String, Any?> {
+    fun walk(pages: List<Any?>?, items: List<Any?>, over: Boolean, refusal: Throwable?, locales: List<String>): Map<String, Any?> {
         val out = linkedMapOf<String, Any?>("kind" to "walk")
         if (pages != null) out["pages"] = pages
         out["items"] = items
         out["over"] = over
-        out["refusal"] = refusal?.let { refusal(it) }
+        out["refusal"] = refusal?.let { refusal(it, locales) }
         return out
     }
 
-    fun ticks(ticks: List<Any?>, refusal: Throwable?): Map<String, Any?> =
-        SdkCallKit.obj("kind" to "ticks", "ticks" to ticks, "refusal" to refusal?.let { refusal(it) })
+    fun ticks(ticks: List<Any?>, refusal: Throwable?, locales: List<String>): Map<String, Any?> =
+        SdkCallKit.obj("kind" to "ticks", "ticks" to ticks, "refusal" to refusal?.let { refusal(it, locales) })
 
     /** A list item is judged by one field of its message: the number of a Number, the name of a WidgetPart. */
     fun item(item: Any?, field: String): Any? = (fields(item as MessageOrBuilder))[field]
@@ -130,11 +144,9 @@ object Projector {
     /** A tick is judged by its `sequence`, the field of the contract's Tick message. */
     fun tick(tick: Any?): Any? = (fields(tick as MessageOrBuilder))["sequence"]
 
-    private val LOCALES = listOf<String>("en", "fr")
-
-    fun refusal(e: Throwable): Map<String, Any?> = when (e) {
-        is ApiBonesError.Call -> detailed("call", e)
-        is ApiBonesError.ListFailed -> detailed("page", e)
+    fun refusal(e: Throwable, locales: List<String>): Map<String, Any?> = when (e) {
+        is ApiBonesError.Call -> detailed("call", e, locales)
+        is ApiBonesError.ListFailed -> detailed("page", e, locales)
         else -> throw AssertionError("not a refusal of the SDK: $e")
     }
 
@@ -150,7 +162,7 @@ object Projector {
 
     private val PAGE_KINDS = setOf("cursor_invalid", "cursor_expired", "cursor_query_mismatch")
 
-    private fun detailed(class_: String, e: ApiBonesError): Map<String, Any?> {
+    private fun detailed(class_: String, e: ApiBonesError, locales: List<String>): Map<String, Any?> {
         val detail = e.call
         val out = linkedMapOf<String, Any?>(
             "class" to class_,
@@ -169,7 +181,8 @@ object Projector {
         if (detail.hasRetryAfter()) {
             out["wait_ms"] = detail.retryAfter.seconds.coerceAtLeast(0) * 1000 + detail.retryAfter.nanos.coerceAtLeast(0) / 1_000_000
         }
-        out["formatted"] = LOCALES.associateWith { locale ->
+        if (detail.emitter.isNotEmpty()) out["emitter"] = detail.emitter
+        out["formatted"] = locales.associateWith { locale ->
             val formatted = formatError(e, locale)
             val shown = linkedMapOf<String, Any?>("text" to formatted.text)
             formatted.hint?.let { shown["hint"] = it }
@@ -178,7 +191,7 @@ object Projector {
         return out
     }
 
-    fun refused(e: Throwable): Map<String, Any?> = SdkCallKit.obj("kind" to "refused", "refusal" to refusal(e))
+    fun refused(e: Throwable, locales: List<String>): Map<String, Any?> = SdkCallKit.obj("kind" to "refused", "refusal" to refusal(e, locales))
 }
 
 /**
@@ -447,6 +460,8 @@ object Judge {
         check("class", "class", refusal["class"])
         check("code", "code", refusal["code"])
         check("platform", "platform", refusal["platform"])
+        check("connect", "connect", refusal["connect"])
+        check("emitter", "emitter", refusal["emitter"])
         check("kind", "kind", refusal["page_kind"])
         check("pages", "pages", refusal["delivered_pages"])
         check("items", "items", refusal["delivered_items"])
@@ -459,10 +474,6 @@ object Judge {
         if (want["unauthenticated"] == true && refusal["platform"] != "UNAUTHORIZED") {
             throw AssertionError("`${refusal["platform"]}` is not the unauthenticated refusal")
         }
-    }
-
-    fun elapsed(out: Outcomes, of: String, overMs: Long) {
-        if (out.elapsed(of) < overMs) throw AssertionError("`$of` took ${out.elapsed(of)} ms, not over $overMs ms")
     }
 
     fun noError(out: Outcomes, of: String) {
@@ -479,9 +490,11 @@ object Judge {
         }
     }
 
-    fun host(told: Long, refreshed: Long, wantTold: Long?, wantRefreshed: Long?) {
+    fun host(told: Long, refreshed: Long, wantTold: Long?, wantRefreshed: Long?, asked: List<String>) {
         if (wantTold != null) same("told", told, wantTold)
-        if (wantRefreshed != null) same("refreshed", refreshed, wantRefreshed)
+        if (wantRefreshed != null && refreshed != wantRefreshed) {
+            throw AssertionError("refreshed: expected $wantRefreshed, got $refreshed; the credential source was asked $asked")
+        }
     }
 
     /**

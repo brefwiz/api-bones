@@ -1,0 +1,5 @@
+{
+  "api-bones-test-service.errors.WIDGET_LOCKED.title": "الأداة مقفلة بواسطة {holder}",
+  "api-bones-test-service.errors.WIDGET_LOCKED.description": "اطلب من {holder} تحريرها.",
+  "api-bones-test-service.errors.WIDGET_EMBARGOED.title": "الأداة محظورة حتى {until, date, medium}"
+}

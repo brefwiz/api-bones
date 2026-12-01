@@ -9,11 +9,11 @@ Feature: A Layer 2 crate generates the Swift package that fronts its uniffi buil
   holds no file, when the bindings lack a function the package calls or declare
   it with other labels or effects than the package's call has, when no
   surface lists a swift package, when two packages are listed, when a surface
-  that lists the package names an endpoint the crate does not serve, when an
-  export belongs to a surface that does not list the package, when a parameter
-  of an export is a Swift keyword, and when a client's options message
+  that lists the package names an endpoint the crate does not serve, when a
+  parameter of an export is a Swift keyword, and when a client's options message
   declares a field that carries a root, a certificate, a pin, a verifier, a
-  TLS setting or a trust decision.
+  TLS setting or a trust decision. An export of a surface that does not list
+  the package belongs to another package and is left out.
 
   After any read of the walk by pages, whether the list ran out or the read
   failed, the wrapper does not cancel the list: the core already ended it, or a
@@ -115,12 +115,13 @@ Feature: A Layer 2 crate generates the Swift package that fronts its uniffi buil
     When the Swift wrapper is generated
     Then the generation is refused with "names endpoint `contract.v1.NumbersService/Unserved`, which no export of `api-bones-test-service-l2` serves"
 
-  @state:error
-  Scenario: An export of a surface that does not list the package is refused
+  @state:happy
+  Scenario: An export of a surface that does not list the package is left out
     Given the test service's Layer 2 crate, its SPEC and its swift bindgen output
     And the exports' surface is no swift target
     When the Swift wrapper is generated
-    Then the generation is refused with "package `ApiBonesTestService` is not a swift target of surface `sdk-call`, which the exports of `api-bones-test-service-l2` name"
+    Then the generation succeeded
+    And the client source never names "echoFields"
 
   @state:error
   Scenario: A parameter that is a Swift keyword is refused
