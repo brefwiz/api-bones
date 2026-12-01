@@ -26,6 +26,7 @@ mod precondition;
 pub mod rate_limit_retry;
 mod retry_after;
 mod root_store;
+mod shared_value_types;
 #[path = "../../../shared/shipped_resolver.rs"]
 mod shipped_resolver;
 mod state_catalog;

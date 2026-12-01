@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: MIT
+//
+// Canonical postal address shape shared across services.
+
+syntax = "proto3";
+
+package bones.v1;
+
+// One postal address. Every part is optional because addresses differ by
+// country.
+message PostalAddress {
+  optional string line1 = 1;
+  optional string line2 = 2;
+  optional string locality = 3;
+  optional string region = 4;
+  optional string postal_code = 5;
+  optional string country = 6;
+}
