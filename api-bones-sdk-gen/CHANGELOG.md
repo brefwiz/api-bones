@@ -3,11 +3,24 @@
 All notable changes to `api-bones-sdk-gen` are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [7.0.1] - 2026-11-28
+## [8.0.0] - 2026-11-28
 
 ### Other
 
 - updated the following local packages: api-bones-protos
+
+### Breaking changes merged after the version was prepared
+
+- feat(sdk-testkit)!: generate every language's sdk-call e2e from the Rust cucumber steps
+- feat(sdk)!: one Rust list walk behind generated TypeScript, Kotlin and Swift wrappers
+- feat(sdk)!: one Rust list walk behind generated TypeScript, Kotlin and Swift wrappers
+- feat(sdk)!: polyglot SDK foundation with TypeScript, Kotlin and Swift wrappers (epic #242 stage 1)
+- feat(sdk-macros)!: an export takes its request message whole
+- fix(sdk-gen)!: package manifest derives access, files and toolchain ranges from the package
+- feat(sdk-macros)!: handle-returning exports are plain functions
+- feat(sdk-macros)!: export free and associated sync functions and constants
+- feat(sdk-gen)!: refuse a package that tracks source the generator does not own; re-export the enum and schema values of signature types
+- feat(sdk-model)!: l2-methods carries type, rust, surface and kind; names and endpoints scope per surface and Type
 
 ## [7.0.0] - 2026-11-27
 
