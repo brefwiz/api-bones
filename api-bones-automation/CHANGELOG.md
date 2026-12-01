@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-01
+
+### Other
+
+- Merge pull request 'feat(batch): Paged<C> wrapper so any transport can page generated lists' (#346) from feat/paged-wrapper into rc
+
 ## [0.9.2] - 2026-12-01
 
 ### Other
