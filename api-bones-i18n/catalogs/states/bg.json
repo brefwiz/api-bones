@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "Извикването е в конфликт с едновременна промяна и беше прекратено",
+  "bones.states.already_exists.title": "Ресурсът, който трябва да се създаде, вече съществува",
+  "bones.states.canceled.title": "Извикващият отмени извикването, преди то да приключи",
+  "bones.states.data_loss.title": "Съхранените данни са изгубени или повредени",
+  "bones.states.deadline_exceeded.title": "Извикването не приключи преди крайния срок",
+  "bones.states.failed_precondition.title": "Системата не е в състояние, което позволява това извикване",
+  "bones.states.happy.title": "Заявката е валидна и извикването връща своя резултат",
+  "bones.states.internal.title": "Сървърът срещна вътрешна грешка",
+  "bones.states.invalid_argument.title": "Заявката съдържа стойност, която сървърът отхвърля",
+  "bones.states.not_found.title": "Поисканият ресурс не съществува",
+  "bones.states.out_of_range.title": "Стойност е извън диапазона, който сървърът приема",
+  "bones.states.permission_denied.title": "Извикващият е влязъл в системата, но няма право да направи това",
+  "bones.states.resource_exhausted.title": "Изчерпана е квота или ограничение на честотата",
+  "bones.states.unauthenticated.title": "Извикващият не е влязъл в системата",
+  "bones.states.unavailable.title": "Услугата е временно недостъпна",
+  "bones.states.unimplemented.title": "Сървърът не имплементира това извикване",
+  "bones.states.unknown.title": "Сървърът се провали по начин, който не може да класифицира"
+}

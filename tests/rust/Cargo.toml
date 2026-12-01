@@ -170,3 +170,11 @@ harness = false
 [[test]]
 name = "error_localization"
 harness = false
+
+[[test]]
+name = "docs_public"
+harness = false
+
+[[test]]
+name = "state_catalog"
+harness = false

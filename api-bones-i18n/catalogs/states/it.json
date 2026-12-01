@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "La chiamata è entrata in conflitto con una modifica concorrente ed è stata interrotta",
+  "bones.states.already_exists.title": "La risorsa da creare esiste già",
+  "bones.states.canceled.title": "Il chiamante ha annullato la chiamata prima che terminasse",
+  "bones.states.data_loss.title": "I dati archiviati sono andati persi o sono danneggiati",
+  "bones.states.deadline_exceeded.title": "La chiamata non è terminata entro la scadenza",
+  "bones.states.failed_precondition.title": "Il sistema non si trova in uno stato che consente questa chiamata",
+  "bones.states.happy.title": "La richiesta è valida e la chiamata restituisce il suo risultato",
+  "bones.states.internal.title": "Il server ha riscontrato un errore interno",
+  "bones.states.invalid_argument.title": "La richiesta contiene un valore che il server rifiuta",
+  "bones.states.not_found.title": "La risorsa richiesta non esiste",
+  "bones.states.out_of_range.title": "Un valore è fuori dall'intervallo accettato dal server",
+  "bones.states.permission_denied.title": "Il chiamante ha effettuato l'accesso ma non è autorizzato a farlo",
+  "bones.states.resource_exhausted.title": "Una quota o un limite di frequenza è esaurito",
+  "bones.states.unauthenticated.title": "Il chiamante non ha effettuato l'accesso",
+  "bones.states.unavailable.title": "Il servizio è temporaneamente non disponibile",
+  "bones.states.unimplemented.title": "Il server non implementa questa chiamata",
+  "bones.states.unknown.title": "Il server ha fallito in un modo che non sa classificare"
+}

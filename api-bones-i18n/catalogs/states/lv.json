@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "Izsaukums nonāca konfliktā ar vienlaicīgām izmaiņām un tika pārtraukts",
+  "bones.states.already_exists.title": "Izveidojamais resurss jau pastāv",
+  "bones.states.canceled.title": "Izsaucējs atcēla izsaukumu, pirms tas beidzās",
+  "bones.states.data_loss.title": "Saglabātie dati ir zuduši vai bojāti",
+  "bones.states.deadline_exceeded.title": "Izsaukums nebeidzās līdz termiņam",
+  "bones.states.failed_precondition.title": "Sistēma nav stāvoklī, kas ļauj šo izsaukumu",
+  "bones.states.happy.title": "Pieprasījums ir derīgs, un izsaukums atgriež savu rezultātu",
+  "bones.states.internal.title": "Serveris sastapās ar iekšēju kļūdu",
+  "bones.states.invalid_argument.title": "Pieprasījums satur vērtību, ko serveris noraida",
+  "bones.states.not_found.title": "Pieprasītais resurss nepastāv",
+  "bones.states.out_of_range.title": "Vērtība ir ārpus diapazona, ko serveris pieņem",
+  "bones.states.permission_denied.title": "Izsaucējs ir pieteicies, bet tam nav atļaujas to darīt",
+  "bones.states.resource_exhausted.title": "Kvota vai ātruma ierobežojums ir izsmelts",
+  "bones.states.unauthenticated.title": "Izsaucējs nav pieteicies",
+  "bones.states.unavailable.title": "Pakalpojums īslaicīgi nav pieejams",
+  "bones.states.unimplemented.title": "Serveris šo izsaukumu neievieš",
+  "bones.states.unknown.title": "Serveris cieta neveiksmi tādā veidā, ko tas nespēj klasificēt"
+}

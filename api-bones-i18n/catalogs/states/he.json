@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "הקריאה התנגשה עם שינוי במקביל והופסקה",
+  "bones.states.already_exists.title": "המשאב ליצירה כבר קיים",
+  "bones.states.canceled.title": "מבצע הקריאה ביטל את הקריאה לפני שהסתיימה",
+  "bones.states.data_loss.title": "נתונים שמורים אבדו או נפגמו",
+  "bones.states.deadline_exceeded.title": "הקריאה לא הסתיימה לפני המועד האחרון",
+  "bones.states.failed_precondition.title": "המערכת אינה במצב שמאפשר קריאה זו",
+  "bones.states.happy.title": "הבקשה תקינה והקריאה מחזירה את תוצאתה",
+  "bones.states.internal.title": "השרת נתקל בשגיאה פנימית",
+  "bones.states.invalid_argument.title": "הבקשה מכילה ערך שהשרת דוחה",
+  "bones.states.not_found.title": "המשאב המבוקש אינו קיים",
+  "bones.states.out_of_range.title": "ערך נמצא מחוץ לטווח שהשרת מקבל",
+  "bones.states.permission_denied.title": "מבצע הקריאה מחובר אך אינו מורשה לעשות זאת",
+  "bones.states.resource_exhausted.title": "מכסה או מגבלת קצב נוצלה עד תומה",
+  "bones.states.unauthenticated.title": "מבצע הקריאה אינו מחובר",
+  "bones.states.unavailable.title": "השירות אינו זמין זמנית",
+  "bones.states.unimplemented.title": "השרת אינו מממש קריאה זו",
+  "bones.states.unknown.title": "השרת נכשל באופן שהוא אינו יכול לסווג"
+}

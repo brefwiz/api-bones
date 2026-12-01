@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "Apelul a intrat în conflict cu o modificare simultană și a fost întrerupt",
+  "bones.states.already_exists.title": "Resursa de creat există deja",
+  "bones.states.canceled.title": "Apelantul a anulat apelul înainte să se termine",
+  "bones.states.data_loss.title": "Datele stocate sunt pierdute sau corupte",
+  "bones.states.deadline_exceeded.title": "Apelul nu s-a terminat înainte de termenul limită",
+  "bones.states.failed_precondition.title": "Sistemul nu se află într-o stare care permite acest apel",
+  "bones.states.happy.title": "Cererea este validă, iar apelul returnează rezultatul său",
+  "bones.states.internal.title": "Serverul a întâlnit o eroare internă",
+  "bones.states.invalid_argument.title": "Cererea conține o valoare pe care serverul o refuză",
+  "bones.states.not_found.title": "Resursa solicitată nu există",
+  "bones.states.out_of_range.title": "O valoare este în afara intervalului acceptat de server",
+  "bones.states.permission_denied.title": "Apelantul este conectat, dar nu are permisiunea să facă asta",
+  "bones.states.resource_exhausted.title": "O cotă sau o limită de frecvență a fost epuizată",
+  "bones.states.unauthenticated.title": "Apelantul nu este conectat",
+  "bones.states.unavailable.title": "Serviciul este temporar indisponibil",
+  "bones.states.unimplemented.title": "Serverul nu implementează acest apel",
+  "bones.states.unknown.title": "Serverul a eșuat într-un mod pe care nu îl poate clasifica"
+}

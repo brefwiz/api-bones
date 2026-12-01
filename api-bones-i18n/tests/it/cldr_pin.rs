@@ -7,7 +7,7 @@ use std::process::Command;
 use serde_json::Value;
 
 fn recorded() -> Value {
-    serde_json::from_str(include_str!("../cldr.json")).expect("cldr.json is valid JSON")
+    serde_json::from_str(include_str!("../../cldr.json")).expect("cldr.json is valid JSON")
 }
 
 fn recorded_rust_release() -> String {

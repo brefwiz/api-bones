@@ -632,6 +632,25 @@
 //     }
 //   }
 //
+// `bones.v1.docs_public` set to true, on a method whose authorization kind is
+// `AUTHZ_KIND_PUBLIC`, is the explicit opt-in that makes the RPC eligible for
+// public SDK documentation. `AUTHZ_KIND_PUBLIC` never implies it, because
+// that kind also covers operator and peer-attested RPCs that need no
+// credential from the caller: an RPC is documented publicly only when its
+// owner marks it. Absent or false means the RPC is not eligible through this
+// option. The marker is read, never enforced: it changes no authorization
+// decision and no wire behavior. On a method of any other authorization kind
+// it has no effect.
+//
+// Usage:
+//
+//   service SessionService {
+//     rpc GetSigningKeys(GetSigningKeysRequest) returns (GetSigningKeysResponse) {
+//       option (bones.v1.authz) = { kind: AUTHZ_KIND_PUBLIC };
+//       option (bones.v1.docs_public) = true;
+//     }
+//   }
+//
 // `bones.v1.nested_write_of` is set on the children field of a parent write
 // request and names the single child write that each child passes through: a
 // bare method name of the same service, like `batch_of`, or
@@ -1992,6 +2011,7 @@ export declare const attributes: GenExtension<ServiceOptions, AttributeDimension
  * @generated from extension: repeated bones.v1.ApprovalCapability approval_capabilities = 5102376;
  */
 export declare const approval_capabilities: GenExtension<ServiceOptions, ApprovalCapability[]>;
+
 /**
  * Invitation reference namespaces this service serves. Naming one does not
  * allocate it: each name must sit inside a namespace allocated to the
@@ -2072,6 +2092,16 @@ export declare const list_stream_of: GenExtension<MethodOptions, string>;
  * @generated from extension: bool idempotency_key = 5102375;
  */
 export declare const idempotency_key: GenExtension<MethodOptions, boolean>;
+
+/**
+ * Marks an RPC whose authorization kind is AUTHZ_KIND_PUBLIC (no
+ * credential) as eligible for public SDK documentation. AUTHZ_KIND_PUBLIC
+ * never implies it. Absent or false means not eligible through this option.
+ * See file header.
+ *
+ * @generated from extension: bool docs_public = 5102382;
+ */
+export declare const docs_public: GenExtension<MethodOptions, boolean>;
 
 /**
  * Declares this message a managed resource. See file header.

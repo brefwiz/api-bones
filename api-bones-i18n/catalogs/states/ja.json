@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "呼び出しが同時に行われた変更と競合し、中止されました",
+  "bones.states.already_exists.title": "作成しようとしたリソースはすでに存在します",
+  "bones.states.canceled.title": "呼び出し元が完了前に呼び出しをキャンセルしました",
+  "bones.states.data_loss.title": "保存されたデータが失われたか破損しています",
+  "bones.states.deadline_exceeded.title": "呼び出しが期限までに完了しませんでした",
+  "bones.states.failed_precondition.title": "システムがこの呼び出しを許可する状態にありません",
+  "bones.states.happy.title": "リクエストは有効で、呼び出しは結果を返します",
+  "bones.states.internal.title": "サーバーで内部エラーが発生しました",
+  "bones.states.invalid_argument.title": "リクエストにサーバーが拒否する値が含まれています",
+  "bones.states.not_found.title": "要求されたリソースは存在しません",
+  "bones.states.out_of_range.title": "値がサーバーの受け付ける範囲外です",
+  "bones.states.permission_denied.title": "呼び出し元はログイン済みですが、この操作は許可されていません",
+  "bones.states.resource_exhausted.title": "クォータまたはレート制限を使い切りました",
+  "bones.states.unauthenticated.title": "呼び出し元がログインしていません",
+  "bones.states.unavailable.title": "サービスは一時的に利用できません",
+  "bones.states.unimplemented.title": "サーバーはこの呼び出しを実装していません",
+  "bones.states.unknown.title": "サーバーが分類できない形で失敗しました"
+}

@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "调用与并发的更改冲突，已被中止",
+  "bones.states.already_exists.title": "要创建的资源已存在",
+  "bones.states.canceled.title": "调用方在调用完成前将其取消",
+  "bones.states.data_loss.title": "存储的数据已丢失或损坏",
+  "bones.states.deadline_exceeded.title": "调用未在截止时间前完成",
+  "bones.states.failed_precondition.title": "系统当前的状态不允许此调用",
+  "bones.states.happy.title": "请求有效，调用返回其结果",
+  "bones.states.internal.title": "服务器遇到内部错误",
+  "bones.states.invalid_argument.title": "请求包含服务器拒绝的值",
+  "bones.states.not_found.title": "请求的资源不存在",
+  "bones.states.out_of_range.title": "某个值超出了服务器接受的范围",
+  "bones.states.permission_denied.title": "调用方已登录，但无权执行此操作",
+  "bones.states.resource_exhausted.title": "配额或速率限制已用尽",
+  "bones.states.unauthenticated.title": "调用方未登录",
+  "bones.states.unavailable.title": "服务暂时不可用",
+  "bones.states.unimplemented.title": "服务器未实现此调用",
+  "bones.states.unknown.title": "服务器以无法归类的方式失败"
+}

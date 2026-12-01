@@ -1286,3 +1286,20 @@ impl std::fmt::Debug for AnchoredPeerWorld {
         f.debug_struct("AnchoredPeerWorld").finish_non_exhaustive()
     }
 }
+
+/// The public RPCs a scenario declares, and whether the one read back
+/// declares `bones.v1.docs_public`.
+#[derive(Debug, Default, cucumber::World)]
+pub struct DocsPublicWorld {
+    pub source: String,
+    pub documented: Option<bool>,
+}
+
+/// The state asked about and the answer the catalog gave.
+#[derive(Debug, Default, cucumber::World)]
+pub struct StateCatalogWorld {
+    pub state: String,
+    /// `Some(None)` is an answer of no phrase.
+    pub phrase: Option<Option<&'static str>>,
+    pub check: Option<Result<(), Vec<api_bones_i18n::states::StateIssue>>>,
+}

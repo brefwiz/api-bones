@@ -88,3 +88,60 @@ fn a_declaration_without_a_kind_is_refused_naming_the_value_and_argument() {
         "contract.v1.SeatError.SEAT_ERROR_UNKIND: argument `seat` has no valid kind (ErrorArgKind 0)"
     );
 }
+
+/// `bones.v1.docs_public` survives compilation and reads back through
+/// descriptor reflection; a method that does not say `true` declares nothing.
+mod docs_public {
+    use api_bones_protos::docs_public::declares_docs_public;
+    use prost_reflect::{DescriptorPool, MethodDescriptor};
+
+    fn method(pool: &DescriptorPool, name: &str) -> MethodDescriptor {
+        pool.get_service_by_name("contract.v1.S")
+            .expect("service")
+            .methods()
+            .find(|m| m.name() == name)
+            .unwrap_or_else(|| panic!("{name} is not declared"))
+    }
+
+    const SERVICE: &str = "syntax = \"proto3\";\npackage contract.v1;\n\
+        import \"bones/v1/annotations.proto\";\n\
+        message Req {}\n\
+        service S {\n\
+          rpc Marked(Req) returns (Req) {\n\
+            option (bones.v1.authz) = { kind: AUTHZ_KIND_PUBLIC };\n\
+            option (bones.v1.docs_public) = true;\n\
+          }\n\
+          rpc Declined(Req) returns (Req) {\n\
+            option (bones.v1.authz) = { kind: AUTHZ_KIND_PUBLIC };\n\
+            option (bones.v1.docs_public) = false;\n\
+          }\n\
+          rpc Unmarked(Req) returns (Req) {\n\
+            option (bones.v1.authz) = { kind: AUTHZ_KIND_PUBLIC };\n\
+          }\n\
+        }\n";
+
+    #[test]
+    fn a_method_marked_true_declares_docs_public() {
+        assert!(declares_docs_public(&method(
+            &super::compile(SERVICE),
+            "Marked"
+        )));
+    }
+
+    #[test]
+    fn a_method_marked_false_or_unmarked_declares_nothing() {
+        let pool = super::compile(SERVICE);
+        assert!(!declares_docs_public(&method(&pool, "Declined")));
+        assert!(!declares_docs_public(&method(&pool, "Unmarked")));
+    }
+
+    #[test]
+    fn a_pool_that_does_not_import_the_annotations_declares_nothing() {
+        let pool = super::compile(
+            "syntax = \"proto3\";\npackage contract.v1;\n\
+             message Req {}\n\
+             service S { rpc Plain(Req) returns (Req); }\n",
+        );
+        assert!(!declares_docs_public(&method(&pool, "Plain")));
+    }
+}

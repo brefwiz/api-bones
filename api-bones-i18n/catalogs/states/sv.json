@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "Anropet kolliderade med en samtidig ändring och avbröts",
+  "bones.states.already_exists.title": "Resursen som ska skapas finns redan",
+  "bones.states.canceled.title": "Anroparen avbröt anropet innan det var klart",
+  "bones.states.data_loss.title": "Lagrade data har gått förlorade eller är skadade",
+  "bones.states.deadline_exceeded.title": "Anropet blev inte klart före tidsgränsen",
+  "bones.states.failed_precondition.title": "Systemet är inte i ett tillstånd som tillåter det här anropet",
+  "bones.states.happy.title": "Begäran är giltig och anropet returnerar sitt resultat",
+  "bones.states.internal.title": "Servern stötte på ett internt fel",
+  "bones.states.invalid_argument.title": "Begäran innehåller ett värde som servern avvisar",
+  "bones.states.not_found.title": "Den begärda resursen finns inte",
+  "bones.states.out_of_range.title": "Ett värde ligger utanför det intervall som servern accepterar",
+  "bones.states.permission_denied.title": "Anroparen är inloggad men har inte behörighet att göra detta",
+  "bones.states.resource_exhausted.title": "En kvot eller hastighetsgräns är förbrukad",
+  "bones.states.unauthenticated.title": "Anroparen är inte inloggad",
+  "bones.states.unavailable.title": "Tjänsten är tillfälligt otillgänglig",
+  "bones.states.unimplemented.title": "Servern implementerar inte det här anropet",
+  "bones.states.unknown.title": "Servern misslyckades på ett sätt som den inte kan klassificera"
+}

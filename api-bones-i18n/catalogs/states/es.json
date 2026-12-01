@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "La llamada entró en conflicto con un cambio concurrente y se abortó",
+  "bones.states.already_exists.title": "El recurso que se va a crear ya existe",
+  "bones.states.canceled.title": "El emisor de la llamada la canceló antes de que terminara",
+  "bones.states.data_loss.title": "Los datos almacenados se han perdido o están dañados",
+  "bones.states.deadline_exceeded.title": "La llamada no terminó antes de su plazo límite",
+  "bones.states.failed_precondition.title": "El sistema no está en un estado que permita esta llamada",
+  "bones.states.happy.title": "La solicitud es válida y la llamada devuelve su resultado",
+  "bones.states.internal.title": "El servidor encontró un error interno",
+  "bones.states.invalid_argument.title": "La solicitud contiene un valor que el servidor rechaza",
+  "bones.states.not_found.title": "El recurso solicitado no existe",
+  "bones.states.out_of_range.title": "Un valor está fuera del rango que acepta el servidor",
+  "bones.states.permission_denied.title": "El emisor de la llamada ha iniciado sesión, pero no tiene permiso para hacerlo",
+  "bones.states.resource_exhausted.title": "Se agotó una cuota o un límite de frecuencia",
+  "bones.states.unauthenticated.title": "El emisor de la llamada no ha iniciado sesión",
+  "bones.states.unavailable.title": "El servicio no está disponible temporalmente",
+  "bones.states.unimplemented.title": "El servidor no implementa esta llamada",
+  "bones.states.unknown.title": "El servidor falló de una forma que no sabe clasificar"
+}

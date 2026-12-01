@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "Wywołanie weszło w konflikt z równoczesną zmianą i zostało przerwane",
+  "bones.states.already_exists.title": "Zasób do utworzenia już istnieje",
+  "bones.states.canceled.title": "Wywołujący anulował wywołanie przed jego zakończeniem",
+  "bones.states.data_loss.title": "Zapisane dane zostały utracone lub uszkodzone",
+  "bones.states.deadline_exceeded.title": "Wywołanie nie zakończyło się przed upływem terminu",
+  "bones.states.failed_precondition.title": "System nie znajduje się w stanie, który pozwala na to wywołanie",
+  "bones.states.happy.title": "Żądanie jest poprawne, a wywołanie zwraca swój wynik",
+  "bones.states.internal.title": "Serwer napotkał błąd wewnętrzny",
+  "bones.states.invalid_argument.title": "Żądanie zawiera wartość, którą serwer odrzuca",
+  "bones.states.not_found.title": "Żądany zasób nie istnieje",
+  "bones.states.out_of_range.title": "Wartość jest poza zakresem akceptowanym przez serwer",
+  "bones.states.permission_denied.title": "Wywołujący jest zalogowany, ale nie ma uprawnień do tej czynności",
+  "bones.states.resource_exhausted.title": "Limit przydziału lub liczby żądań został wyczerpany",
+  "bones.states.unauthenticated.title": "Wywołujący nie jest zalogowany",
+  "bones.states.unavailable.title": "Usługa jest tymczasowo niedostępna",
+  "bones.states.unimplemented.title": "Serwer nie implementuje tego wywołania",
+  "bones.states.unknown.title": "Serwer zawiódł w sposób, którego nie potrafi sklasyfikować"
+}

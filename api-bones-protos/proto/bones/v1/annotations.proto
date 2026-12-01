@@ -632,6 +632,25 @@
 //     }
 //   }
 //
+// `bones.v1.docs_public` set to true, on a method whose authorization kind is
+// `AUTHZ_KIND_PUBLIC`, is the explicit opt-in that makes the RPC eligible for
+// public SDK documentation. `AUTHZ_KIND_PUBLIC` never implies it, because
+// that kind also covers operator and peer-attested RPCs that need no
+// credential from the caller: an RPC is documented publicly only when its
+// owner marks it. Absent or false means the RPC is not eligible through this
+// option. The marker is read, never enforced: it changes no authorization
+// decision and no wire behavior. On a method of any other authorization kind
+// it has no effect.
+//
+// Usage:
+//
+//   service SessionService {
+//     rpc GetSigningKeys(GetSigningKeysRequest) returns (GetSigningKeysResponse) {
+//       option (bones.v1.authz) = { kind: AUTHZ_KIND_PUBLIC };
+//       option (bones.v1.docs_public) = true;
+//     }
+//   }
+//
 // `bones.v1.nested_write_of` is set on the children field of a parent write
 // request and names the single child write that each child passes through: a
 // bare method name of the same service, like `batch_of`, or
@@ -909,6 +928,12 @@ extend google.protobuf.MethodOptions {
   // person and method.
   // Absent or false means the RPC takes no key. See file header.
   bool idempotency_key = 5102375;
+
+  // Marks an RPC whose authorization kind is AUTHZ_KIND_PUBLIC (no
+  // credential) as eligible for public SDK documentation. AUTHZ_KIND_PUBLIC
+  // never implies it. Absent or false means not eligible through this option.
+  // See file header.
+  bool docs_public = 5102382;
 }
 
 extend google.protobuf.MessageOptions {

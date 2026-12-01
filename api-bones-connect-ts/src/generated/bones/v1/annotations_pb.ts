@@ -632,6 +632,25 @@
 //     }
 //   }
 //
+// `bones.v1.docs_public` set to true, on a method whose authorization kind is
+// `AUTHZ_KIND_PUBLIC`, is the explicit opt-in that makes the RPC eligible for
+// public SDK documentation. `AUTHZ_KIND_PUBLIC` never implies it, because
+// that kind also covers operator and peer-attested RPCs that need no
+// credential from the caller: an RPC is documented publicly only when its
+// owner marks it. Absent or false means the RPC is not eligible through this
+// option. The marker is read, never enforced: it changes no authorization
+// decision and no wire behavior. On a method of any other authorization kind
+// it has no effect.
+//
+// Usage:
+//
+//   service SessionService {
+//     rpc GetSigningKeys(GetSigningKeysRequest) returns (GetSigningKeysResponse) {
+//       option (bones.v1.authz) = { kind: AUTHZ_KIND_PUBLIC };
+//       option (bones.v1.docs_public) = true;
+//     }
+//   }
+//
 // `bones.v1.nested_write_of` is set on the children field of a parent write
 // request and names the single child write that each child passes through: a
 // bare method name of the same service, like `batch_of`, or
@@ -820,7 +839,7 @@
 
 import type { GenEnum, GenExtension, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { enumDesc, extDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
-import type { FieldOptions, MessageOptions, MethodOptions, ServiceOptions } from "@bufbuild/protobuf/wkt";
+import type { EnumValueOptions, FieldOptions, MessageOptions, MethodOptions, ServiceOptions } from "@bufbuild/protobuf/wkt";
 import { file_google_protobuf_descriptor } from "@bufbuild/protobuf/wkt";
 import type { Message } from "@bufbuild/protobuf";
 
@@ -828,7 +847,36 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file bones/v1/annotations.proto.
  */
 export const file_bones_v1_annotations: GenFile = /*@__PURE__*/
-  fileDesc("Chpib25lcy92MS9hbm5vdGF0aW9ucy5wcm90bxIIYm9uZXMudjEiMgoSUmVxdWlyZWRDYXBhYmlsaXR5EgwKBG5hbWUYASABKAkSDgoGc2NvcGVzGAIgAygJIoMBCgVMYWJlbBIMCgR0ZXh0GAEgASgJEjcKDHRyYW5zbGF0aW9ucxgCIAMoCzIhLmJvbmVzLnYxLkxhYmVsLlRyYW5zbGF0aW9uc0VudHJ5GjMKEVRyYW5zbGF0aW9uc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiPwoPQ2FwYWJpbGl0eUxhYmVsEgwKBG5hbWUYASABKAkSHgoFbGFiZWwYAiABKAsyDy5ib25lcy52MS5MYWJlbCJACg9QZXJtaXNzaW9uTGFiZWwSDQoFc2NvcGUYASABKAkSHgoFbGFiZWwYAiABKAsyDy5ib25lcy52MS5MYWJlbCJECgtCcm9rZXJTY29wZRISCgpjYXBhYmlsaXR5GAEgASgJEg0KBXNjb3BlGAIgASgJEhIKCmltcGxpZWRfYnkYAyABKAkiNgoQQ2FwYWJpbGl0eVNjb3BlcxISCgpjYXBhYmlsaXR5GAEgASgJEg4KBnNjb3BlcxgCIAMoCSJIChJBcHByb3ZhbENhcGFiaWxpdHkSEgoKY2FwYWJpbGl0eRgBIAEoCRIeCgVsYWJlbBgCIAEoCzIPLmJvbmVzLnYxLkxhYmVsIlAKCUF1dGh6UnVsZRIhCgRraW5kGAEgASgOMhMuYm9uZXMudjEuQXV0aHpLaW5kEg4KBnJlYXNvbhgCIAEoCRIQCghyZXF1aXJlcxgDIAMoCSLaAQoSQXR0cmlidXRlRGltZW5zaW9uEgwKBG5hbWUYASABKAkSJQoEdHlwZRgCIAEoDjIXLmJvbmVzLnYxLkF0dHJpYnV0ZVR5cGUSLQoIcG9sYXJpdHkYAyABKA4yGy5ib25lcy52MS5BdHRyaWJ1dGVQb2xhcml0eRItCghtYXRjaGluZxgEIAEoDjIbLmJvbmVzLnYxLkF0dHJpYnV0ZU1hdGNoaW5nEhEKCXNlcGFyYXRvchgFIAEoCRIeCgVsYWJlbBgGIAEoCzIPLmJvbmVzLnYxLkxhYmVsIisKDU1jcFByb2plY3Rpb24SDQoFdGl0bGUYAiABKAlKBAgBEAJSBXNoYXBlImIKDlJlc291cmNlT3B0aW9uEgwKBHR5cGUYASABKAkSFgoOaWRlbnRpdHlfZmllbGQYAiABKAkSKgoHbWV0aG9kcxgDIAEoCzIZLmJvbmVzLnYxLlJlc291cmNlTWV0aG9kcyJcCg9SZXNvdXJjZU1ldGhvZHMSDgoGY3JlYXRlGAEgASgJEgsKA2dldBgCIAEoCRIOCgZ1cGRhdGUYAyABKAkSDgoGZGVsZXRlGAQgASgJEgwKBGxpc3QYBSABKAkiMwoRQXV0b21hdGlvblRyaWdnZXISHgoFbGFiZWwYASABKAsyDy5ib25lcy52MS5MYWJlbCKHAgoQQXV0b21hdGlvbkFjdGlvbhIeCgVsYWJlbBgBIAEoCzIPLmJvbmVzLnYxLkxhYmVsEiYKBmVmZmVjdBgCIAEoDjIWLmJvbmVzLnYxLkFjdGlvbkVmZmVjdBIuCgtpZGVtcG90ZW5jeRgDIAEoDjIZLmJvbmVzLnYxLklkZW1wb3RlbmN5TW9kZRIeChZpZGVtcG90ZW5jeV9rZXlfZmllbGRzGAQgAygJEhcKD3BlcnNvbl9yZXNlcnZlZBgFIAEoCBIWCg5wbGFubmVyX3Bpbm5lZBgGIAEoCBIqCghyZXNvbHZlcxgHIAEoCzIYLmJvbmVzLnYxLkVudGl0eVJlc29sdmVyImYKDkVudGl0eVJlc29sdmVyEhMKC3F1ZXJ5X2ZpZWxkGAEgASgJEhUKDXJlc3VsdHNfZmllbGQYAiABKAkSEwoLdmFsdWVfZmllbGQYAyABKAkSEwoLbGFiZWxfZmllbGQYBCABKAkiQAoORmllbGRSZWZlcmVuY2USDwoFZmllbGQYASABKAlIABITCglwcmluY2lwYWwYAiABKAhIAEIICgZ0YXJnZXQqzQEKEkNhcGFiaWxpdHlBdWRpZW5jZRIjCh9DQVBBQklMSVRZX0FVRElFTkNFX1VOU1BFQ0lGSUVEEAASJgoiQ0FQQUJJTElUWV9BVURJRU5DRV9BRE1JTklTVFJBVE9SUxABEh8KG0NBUEFCSUxJVFlfQVVESUVOQ0VfTUVNQkVSUxACEiAKHENBUEFCSUxJVFlfQVVESUVOQ0VfRVZFUllPTkUQAxInCiNDQVBBQklMSVRZX0FVRElFTkNFX01FTUJFUlNfUkVMQVlFRBAEKo0BCglBdXRoektpbmQSGgoWQVVUSFpfS0lORF9VTlNQRUNJRklFRBAAEhUKEUFVVEhaX0tJTkRfUFVCTElDEAMSHAoYQVVUSFpfS0lORF9BVVRIRU5USUNBVEVEEAQiBAgBEAEiBAgCEAIqEkFVVEhaX0tJTkRfU0VSVklDRSoPQVVUSFpfS0lORF9VU0VSKmMKDUF0dHJpYnV0ZVR5cGUSHgoaQVRUUklCVVRFX1RZUEVfVU5TUEVDSUZJRUQQABIZChVBVFRSSUJVVEVfVFlQRV9TVFJJTkcQARIXChNBVFRSSUJVVEVfVFlQRV9VVUlEEAIqegoRQXR0cmlidXRlUG9sYXJpdHkSIgoeQVRUUklCVVRFX1BPTEFSSVRZX1VOU1BFQ0lGSUVEEAASHgoaQVRUUklCVVRFX1BPTEFSSVRZX0dSQU5URUQQARIhCh1BVFRSSUJVVEVfUE9MQVJJVFlfTkFSUk9XQUJMRRACKnwKEUF0dHJpYnV0ZU1hdGNoaW5nEiIKHkFUVFJJQlVURV9NQVRDSElOR19VTlNQRUNJRklFRBAAEhwKGEFUVFJJQlVURV9NQVRDSElOR19FWEFDVBABEiUKIUFUVFJJQlVURV9NQVRDSElOR19TRUdNRU5UX1BSRUZJWBACKrcBCglDYWxsU2hhcGUSGgoWQ0FMTF9TSEFQRV9VTlNQRUNJRklFRBAAEhQKEENBTExfU0hBUEVfVU5BUlkQARIcChhDQUxMX1NIQVBFX0NMSUVOVF9TVFJFQU0QAhIcChhDQUxMX1NIQVBFX0ZJTklURV9TVFJFQU0QAxIfChtDQUxMX1NIQVBFX1VOQk9VTkRFRF9TVFJFQU0QBBIbChdDQUxMX1NIQVBFX0xPTkdfUlVOTklORxAFKqcBCgxBY3Rpb25FZmZlY3QSHQoZQUNUSU9OX0VGRkVDVF9VTlNQRUNJRklFRBAAEhYKEkFDVElPTl9FRkZFQ1RfUFVSRRABEhsKF0FDVElPTl9FRkZFQ1RfRVBIRU1FUkFMEAISHQoZQUNUSU9OX0VGRkVDVF9DT01QRU5TQUJMRRADEiQKIEFDVElPTl9FRkZFQ1RfUE9JTlRfT0ZfTk9fUkVUVVJOEAQqbQoPSWRlbXBvdGVuY3lNb2RlEiAKHElERU1QT1RFTkNZX01PREVfVU5TUEVDSUZJRUQQABIcChhJREVNUE9URU5DWV9NT0RFX05BVFVSQUwQARIaChZJREVNUE9URU5DWV9NT0RFX0tFWUVEEAIqxQEKEkRhdGFDbGFzc2lmaWNhdGlvbhIjCh9EQVRBX0NMQVNTSUZJQ0FUSU9OX1VOU1BFQ0lGSUVEEAASHgoaREFUQV9DTEFTU0lGSUNBVElPTl9QVUJMSUMQARIgChxEQVRBX0NMQVNTSUZJQ0FUSU9OX0lOVEVSTkFMEAISJAogREFUQV9DTEFTU0lGSUNBVElPTl9DT05GSURFTlRJQUwQAxIiCh5EQVRBX0NMQVNTSUZJQ0FUSU9OX1JFU1RSSUNURUQQBCpYCgtWYWx1ZUZvcm1hdBIcChhWQUxVRV9GT1JNQVRfVU5TUEVDSUZJRUQQABIVChFWQUxVRV9GT1JNQVRfVVVJRBABEhQKEFZBTFVFX0ZPUk1BVF9VUkkQAjpCCgpjYXBhYmlsaXR5Eh8uZ29vZ2xlLnByb3RvYnVmLlNlcnZpY2VPcHRpb25zGI22twIgASgJUgpjYXBhYmlsaXR5OnUKFXJlcXVpcmVkX2NhcGFiaWxpdGllcxIfLmdvb2dsZS5wcm90b2J1Zi5TZXJ2aWNlT3B0aW9ucxiOtrcCIAMoCzIcLmJvbmVzLnYxLlJlcXVpcmVkQ2FwYWJpbGl0eVIUcmVxdWlyZWRDYXBhYmlsaXRpZXM6VwoVcHJvdmlkZWRfY2FwYWJpbGl0aWVzEh8uZ29vZ2xlLnByb3RvYnVmLlNlcnZpY2VPcHRpb25zGI+2twIgAygJUhRwcm92aWRlZENhcGFiaWxpdGllczpqChFjYXBhYmlsaXR5X2xhYmVscxIfLmdvb2dsZS5wcm90b2J1Zi5TZXJ2aWNlT3B0aW9ucxiQtrcCIAMoCzIZLmJvbmVzLnYxLkNhcGFiaWxpdHlMYWJlbFIQY2FwYWJpbGl0eUxhYmVsczpqChFwZXJtaXNzaW9uX2xhYmVscxIfLmdvb2dsZS5wcm90b2J1Zi5TZXJ2aWNlT3B0aW9ucxiRtrcCIAMoCzIZLmJvbmVzLnYxLlBlcm1pc3Npb25MYWJlbFIQcGVybWlzc2lvbkxhYmVsczpvChZwcm92aWRlZF9icm9rZXJfc2NvcGVzEh8uZ29vZ2xlLnByb3RvYnVmLlNlcnZpY2VPcHRpb25zGJK2twIgAygLMhUuYm9uZXMudjEuQnJva2VyU2NvcGVSFHByb3ZpZGVkQnJva2VyU2NvcGVzOnEKE2NhcGFiaWxpdHlfYXVkaWVuY2USHy5nb29nbGUucHJvdG9idWYuU2VydmljZU9wdGlvbnMYk7a3AiABKA4yHC5ib25lcy52MS5DYXBhYmlsaXR5QXVkaWVuY2VSEmNhcGFiaWxpdHlBdWRpZW5jZTprChFjYXBhYmlsaXR5X3Njb3BlcxIfLmdvb2dsZS5wcm90b2J1Zi5TZXJ2aWNlT3B0aW9ucxiUtrcCIAMoCzIaLmJvbmVzLnYxLkNhcGFiaWxpdHlTY29wZXNSEGNhcGFiaWxpdHlTY29wZXM6YAoKYXR0cmlidXRlcxIfLmdvb2dsZS5wcm90b2J1Zi5TZXJ2aWNlT3B0aW9ucxiWtrcCIAMoCzIcLmJvbmVzLnYxLkF0dHJpYnV0ZURpbWVuc2lvblIKYXR0cmlidXRlczp1ChVhcHByb3ZhbF9jYXBhYmlsaXRpZXMSHy5nb29nbGUucHJvdG9idWYuU2VydmljZU9wdGlvbnMYqLa3AiADKAsyHC5ib25lcy52MS5BcHByb3ZhbENhcGFiaWxpdHlSFGFwcHJvdmFsQ2FwYWJpbGl0aWVzOmoKH2ludml0YXRpb25fcmVmZXJlbmNlX25hbWVzcGFjZXMSHy5nb29nbGUucHJvdG9idWYuU2VydmljZU9wdGlvbnMYrba3AiADKAlSHWludml0YXRpb25SZWZlcmVuY2VOYW1lc3BhY2VzOjkKBmVycm9ycxIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGIu2twIgAygJUgZlcnJvcnM6TAoFYXV0aHoSHi5nb29nbGUucHJvdG9idWYuTWV0aG9kT3B0aW9ucxiMtrcCIAEoCzITLmJvbmVzLnYxLkF1dGh6UnVsZVIFYXV0aHo6TAoDbWNwEh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMYl7a3AiABKAsyFy5ib25lcy52MS5NY3BQcm9qZWN0aW9uUgNtY3A6VQoKY2FsbF9zaGFwZRIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGJq2twIgASgOMhMuYm9uZXMudjEuQ2FsbFNoYXBlUgljYWxsU2hhcGU6PAoIYmF0Y2hfb2YSHi5nb29nbGUucHJvdG9idWYuTWV0aG9kT3B0aW9ucxiftrcCIAEoCVIHYmF0Y2hPZjpqChFhdXRvbWF0aW9uX2FjdGlvbhIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGJy2twIgASgLMhouYm9uZXMudjEuQXV0b21hdGlvbkFjdGlvblIQYXV0b21hdGlvbkFjdGlvbjpHCg5saXN0X3N0cmVhbV9vZhIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGKO2twIgASgJUgxsaXN0U3RyZWFtT2Y6SgoPaWRlbXBvdGVuY3lfa2V5Eh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMYp7a3AiABKAhSDmlkZW1wb3RlbmN5S2V5OlgKCHJlc291cmNlEh8uZ29vZ2xlLnByb3RvYnVmLk1lc3NhZ2VPcHRpb25zGJm2twIgASgLMhguYm9uZXMudjEuUmVzb3VyY2VPcHRpb25SCHJlc291cmNlOm4KEmF1dG9tYXRpb25fdHJpZ2dlchIfLmdvb2dsZS5wcm90b2J1Zi5NZXNzYWdlT3B0aW9ucxibtrcCIAEoCzIbLmJvbmVzLnYxLkF1dG9tYXRpb25UcmlnZ2VyUhFhdXRvbWF0aW9uVHJpZ2dlcjpDCgtpbnN0YW5jZV9vZhIfLmdvb2dsZS5wcm90b2J1Zi5NZXNzYWdlT3B0aW9ucxihtrcCIAEoCVIKaW5zdGFuY2VPZjo0CgRhdHRyEh0uZ29vZ2xlLnByb3RvYnVmLkZpZWxkT3B0aW9ucxiYtrcCIAEoCVIEYXR0cjpmCg5jbGFzc2lmaWNhdGlvbhIdLmdvb2dsZS5wcm90b2J1Zi5GaWVsZE9wdGlvbnMYnba3AiABKA4yHC5ib25lcy52MS5EYXRhQ2xhc3NpZmljYXRpb25SDmNsYXNzaWZpY2F0aW9uOjoKB21lYW5pbmcSHS5nb29nbGUucHJvdG9idWYuRmllbGRPcHRpb25zGKC2twIgASgJUgdtZWFuaW5nOkcKDmRlZmF1bHRlZF9mcm9tEh0uZ29vZ2xlLnByb3RvYnVmLkZpZWxkT3B0aW9ucxiitrcCIAEoCVINZGVmYXVsdGVkRnJvbTo7Cgh0eXBlZF9ieRIdLmdvb2dsZS5wcm90b2J1Zi5GaWVsZE9wdGlvbnMYpLa3AiABKAlSB3R5cGVkQnk6SAoPbmVzdGVkX3dyaXRlX29mEh0uZ29vZ2xlLnByb3RvYnVmLkZpZWxkT3B0aW9ucxiltrcCIAEoCVINbmVzdGVkV3JpdGVPZjpPCgZmb3JtYXQSHS5nb29nbGUucHJvdG9idWYuRmllbGRPcHRpb25zGKm2twIgASgOMhUuYm9uZXMudjEuVmFsdWVGb3JtYXRSBmZvcm1hdDpaCgpyZWZlcmVuY2VzEh0uZ29vZ2xlLnByb3RvYnVmLkZpZWxkT3B0aW9ucxiqtrcCIAEoCzIYLmJvbmVzLnYxLkZpZWxkUmVmZXJlbmNlUgpyZWZlcmVuY2VzYgZwcm90bzM", [file_google_protobuf_descriptor]);
+  fileDesc("Chpib25lcy92MS9hbm5vdGF0aW9ucy5wcm90bxIIYm9uZXMudjEiSQoTRXJyb3JBcmdEZWNsYXJhdGlvbhIMCgRuYW1lGAEgASgJEiQKBGtpbmQYAiABKA4yFi5ib25lcy52MS5FcnJvckFyZ0tpbmQiMgoSUmVxdWlyZWRDYXBhYmlsaXR5EgwKBG5hbWUYASABKAkSDgoGc2NvcGVzGAIgAygJIoMBCgVMYWJlbBIMCgR0ZXh0GAEgASgJEjcKDHRyYW5zbGF0aW9ucxgCIAMoCzIhLmJvbmVzLnYxLkxhYmVsLlRyYW5zbGF0aW9uc0VudHJ5GjMKEVRyYW5zbGF0aW9uc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiPwoPQ2FwYWJpbGl0eUxhYmVsEgwKBG5hbWUYASABKAkSHgoFbGFiZWwYAiABKAsyDy5ib25lcy52MS5MYWJlbCJACg9QZXJtaXNzaW9uTGFiZWwSDQoFc2NvcGUYASABKAkSHgoFbGFiZWwYAiABKAsyDy5ib25lcy52MS5MYWJlbCJECgtCcm9rZXJTY29wZRISCgpjYXBhYmlsaXR5GAEgASgJEg0KBXNjb3BlGAIgASgJEhIKCmltcGxpZWRfYnkYAyABKAkiNgoQQ2FwYWJpbGl0eVNjb3BlcxISCgpjYXBhYmlsaXR5GAEgASgJEg4KBnNjb3BlcxgCIAMoCSJIChJBcHByb3ZhbENhcGFiaWxpdHkSEgoKY2FwYWJpbGl0eRgBIAEoCRIeCgVsYWJlbBgCIAEoCzIPLmJvbmVzLnYxLkxhYmVsIlAKCUF1dGh6UnVsZRIhCgRraW5kGAEgASgOMhMuYm9uZXMudjEuQXV0aHpLaW5kEg4KBnJlYXNvbhgCIAEoCRIQCghyZXF1aXJlcxgDIAMoCSLaAQoSQXR0cmlidXRlRGltZW5zaW9uEgwKBG5hbWUYASABKAkSJQoEdHlwZRgCIAEoDjIXLmJvbmVzLnYxLkF0dHJpYnV0ZVR5cGUSLQoIcG9sYXJpdHkYAyABKA4yGy5ib25lcy52MS5BdHRyaWJ1dGVQb2xhcml0eRItCghtYXRjaGluZxgEIAEoDjIbLmJvbmVzLnYxLkF0dHJpYnV0ZU1hdGNoaW5nEhEKCXNlcGFyYXRvchgFIAEoCRIeCgVsYWJlbBgGIAEoCzIPLmJvbmVzLnYxLkxhYmVsIisKDU1jcFByb2plY3Rpb24SDQoFdGl0bGUYAiABKAlKBAgBEAJSBXNoYXBlImIKDlJlc291cmNlT3B0aW9uEgwKBHR5cGUYASABKAkSFgoOaWRlbnRpdHlfZmllbGQYAiABKAkSKgoHbWV0aG9kcxgDIAEoCzIZLmJvbmVzLnYxLlJlc291cmNlTWV0aG9kcyJcCg9SZXNvdXJjZU1ldGhvZHMSDgoGY3JlYXRlGAEgASgJEgsKA2dldBgCIAEoCRIOCgZ1cGRhdGUYAyABKAkSDgoGZGVsZXRlGAQgASgJEgwKBGxpc3QYBSABKAkiMwoRQXV0b21hdGlvblRyaWdnZXISHgoFbGFiZWwYASABKAsyDy5ib25lcy52MS5MYWJlbCKHAgoQQXV0b21hdGlvbkFjdGlvbhIeCgVsYWJlbBgBIAEoCzIPLmJvbmVzLnYxLkxhYmVsEiYKBmVmZmVjdBgCIAEoDjIWLmJvbmVzLnYxLkFjdGlvbkVmZmVjdBIuCgtpZGVtcG90ZW5jeRgDIAEoDjIZLmJvbmVzLnYxLklkZW1wb3RlbmN5TW9kZRIeChZpZGVtcG90ZW5jeV9rZXlfZmllbGRzGAQgAygJEhcKD3BlcnNvbl9yZXNlcnZlZBgFIAEoCBIWCg5wbGFubmVyX3Bpbm5lZBgGIAEoCBIqCghyZXNvbHZlcxgHIAEoCzIYLmJvbmVzLnYxLkVudGl0eVJlc29sdmVyImYKDkVudGl0eVJlc29sdmVyEhMKC3F1ZXJ5X2ZpZWxkGAEgASgJEhUKDXJlc3VsdHNfZmllbGQYAiABKAkSEwoLdmFsdWVfZmllbGQYAyABKAkSEwoLbGFiZWxfZmllbGQYBCABKAkiQAoORmllbGRSZWZlcmVuY2USDwoFZmllbGQYASABKAlIABITCglwcmluY2lwYWwYAiABKAhIAEIICgZ0YXJnZXQqnAEKDEVycm9yQXJnS2luZBIeChpFUlJPUl9BUkdfS0lORF9VTlNQRUNJRklFRBAAEhkKFUVSUk9SX0FSR19LSU5EX1NUUklORxABEhgKFEVSUk9SX0FSR19LSU5EX0lOVDY0EAISGQoVRVJST1JfQVJHX0tJTkRfRE9VQkxFEAMSHAoYRVJST1JfQVJHX0tJTkRfVElNRVNUQU1QEAQqzQEKEkNhcGFiaWxpdHlBdWRpZW5jZRIjCh9DQVBBQklMSVRZX0FVRElFTkNFX1VOU1BFQ0lGSUVEEAASJgoiQ0FQQUJJTElUWV9BVURJRU5DRV9BRE1JTklTVFJBVE9SUxABEh8KG0NBUEFCSUxJVFlfQVVESUVOQ0VfTUVNQkVSUxACEiAKHENBUEFCSUxJVFlfQVVESUVOQ0VfRVZFUllPTkUQAxInCiNDQVBBQklMSVRZX0FVRElFTkNFX01FTUJFUlNfUkVMQVlFRBAEKo0BCglBdXRoektpbmQSGgoWQVVUSFpfS0lORF9VTlNQRUNJRklFRBAAEhUKEUFVVEhaX0tJTkRfUFVCTElDEAMSHAoYQVVUSFpfS0lORF9BVVRIRU5USUNBVEVEEAQiBAgBEAEiBAgCEAIqEkFVVEhaX0tJTkRfU0VSVklDRSoPQVVUSFpfS0lORF9VU0VSKmMKDUF0dHJpYnV0ZVR5cGUSHgoaQVRUUklCVVRFX1RZUEVfVU5TUEVDSUZJRUQQABIZChVBVFRSSUJVVEVfVFlQRV9TVFJJTkcQARIXChNBVFRSSUJVVEVfVFlQRV9VVUlEEAIqegoRQXR0cmlidXRlUG9sYXJpdHkSIgoeQVRUUklCVVRFX1BPTEFSSVRZX1VOU1BFQ0lGSUVEEAASHgoaQVRUUklCVVRFX1BPTEFSSVRZX0dSQU5URUQQARIhCh1BVFRSSUJVVEVfUE9MQVJJVFlfTkFSUk9XQUJMRRACKnwKEUF0dHJpYnV0ZU1hdGNoaW5nEiIKHkFUVFJJQlVURV9NQVRDSElOR19VTlNQRUNJRklFRBAAEhwKGEFUVFJJQlVURV9NQVRDSElOR19FWEFDVBABEiUKIUFUVFJJQlVURV9NQVRDSElOR19TRUdNRU5UX1BSRUZJWBACKrcBCglDYWxsU2hhcGUSGgoWQ0FMTF9TSEFQRV9VTlNQRUNJRklFRBAAEhQKEENBTExfU0hBUEVfVU5BUlkQARIcChhDQUxMX1NIQVBFX0NMSUVOVF9TVFJFQU0QAhIcChhDQUxMX1NIQVBFX0ZJTklURV9TVFJFQU0QAxIfChtDQUxMX1NIQVBFX1VOQk9VTkRFRF9TVFJFQU0QBBIbChdDQUxMX1NIQVBFX0xPTkdfUlVOTklORxAFKqcBCgxBY3Rpb25FZmZlY3QSHQoZQUNUSU9OX0VGRkVDVF9VTlNQRUNJRklFRBAAEhYKEkFDVElPTl9FRkZFQ1RfUFVSRRABEhsKF0FDVElPTl9FRkZFQ1RfRVBIRU1FUkFMEAISHQoZQUNUSU9OX0VGRkVDVF9DT01QRU5TQUJMRRADEiQKIEFDVElPTl9FRkZFQ1RfUE9JTlRfT0ZfTk9fUkVUVVJOEAQqbQoPSWRlbXBvdGVuY3lNb2RlEiAKHElERU1QT1RFTkNZX01PREVfVU5TUEVDSUZJRUQQABIcChhJREVNUE9URU5DWV9NT0RFX05BVFVSQUwQARIaChZJREVNUE9URU5DWV9NT0RFX0tFWUVEEAIqxQEKEkRhdGFDbGFzc2lmaWNhdGlvbhIjCh9EQVRBX0NMQVNTSUZJQ0FUSU9OX1VOU1BFQ0lGSUVEEAASHgoaREFUQV9DTEFTU0lGSUNBVElPTl9QVUJMSUMQARIgChxEQVRBX0NMQVNTSUZJQ0FUSU9OX0lOVEVSTkFMEAISJAogREFUQV9DTEFTU0lGSUNBVElPTl9DT05GSURFTlRJQUwQAxIiCh5EQVRBX0NMQVNTSUZJQ0FUSU9OX1JFU1RSSUNURUQQBCpYCgtWYWx1ZUZvcm1hdBIcChhWQUxVRV9GT1JNQVRfVU5TUEVDSUZJRUQQABIVChFWQUxVRV9GT1JNQVRfVVVJRBABEhQKEFZBTFVFX0ZPUk1BVF9VUkkQAjpCCgpjYXBhYmlsaXR5Eh8uZ29vZ2xlLnByb3RvYnVmLlNlcnZpY2VPcHRpb25zGI22twIgASgJUgpjYXBhYmlsaXR5OnUKFXJlcXVpcmVkX2NhcGFiaWxpdGllcxIfLmdvb2dsZS5wcm90b2J1Zi5TZXJ2aWNlT3B0aW9ucxiOtrcCIAMoCzIcLmJvbmVzLnYxLlJlcXVpcmVkQ2FwYWJpbGl0eVIUcmVxdWlyZWRDYXBhYmlsaXRpZXM6VwoVcHJvdmlkZWRfY2FwYWJpbGl0aWVzEh8uZ29vZ2xlLnByb3RvYnVmLlNlcnZpY2VPcHRpb25zGI+2twIgAygJUhRwcm92aWRlZENhcGFiaWxpdGllczpqChFjYXBhYmlsaXR5X2xhYmVscxIfLmdvb2dsZS5wcm90b2J1Zi5TZXJ2aWNlT3B0aW9ucxiQtrcCIAMoCzIZLmJvbmVzLnYxLkNhcGFiaWxpdHlMYWJlbFIQY2FwYWJpbGl0eUxhYmVsczpqChFwZXJtaXNzaW9uX2xhYmVscxIfLmdvb2dsZS5wcm90b2J1Zi5TZXJ2aWNlT3B0aW9ucxiRtrcCIAMoCzIZLmJvbmVzLnYxLlBlcm1pc3Npb25MYWJlbFIQcGVybWlzc2lvbkxhYmVsczpvChZwcm92aWRlZF9icm9rZXJfc2NvcGVzEh8uZ29vZ2xlLnByb3RvYnVmLlNlcnZpY2VPcHRpb25zGJK2twIgAygLMhUuYm9uZXMudjEuQnJva2VyU2NvcGVSFHByb3ZpZGVkQnJva2VyU2NvcGVzOnEKE2NhcGFiaWxpdHlfYXVkaWVuY2USHy5nb29nbGUucHJvdG9idWYuU2VydmljZU9wdGlvbnMYk7a3AiABKA4yHC5ib25lcy52MS5DYXBhYmlsaXR5QXVkaWVuY2VSEmNhcGFiaWxpdHlBdWRpZW5jZTprChFjYXBhYmlsaXR5X3Njb3BlcxIfLmdvb2dsZS5wcm90b2J1Zi5TZXJ2aWNlT3B0aW9ucxiUtrcCIAMoCzIaLmJvbmVzLnYxLkNhcGFiaWxpdHlTY29wZXNSEGNhcGFiaWxpdHlTY29wZXM6YAoKYXR0cmlidXRlcxIfLmdvb2dsZS5wcm90b2J1Zi5TZXJ2aWNlT3B0aW9ucxiWtrcCIAMoCzIcLmJvbmVzLnYxLkF0dHJpYnV0ZURpbWVuc2lvblIKYXR0cmlidXRlczp1ChVhcHByb3ZhbF9jYXBhYmlsaXRpZXMSHy5nb29nbGUucHJvdG9idWYuU2VydmljZU9wdGlvbnMYqLa3AiADKAsyHC5ib25lcy52MS5BcHByb3ZhbENhcGFiaWxpdHlSFGFwcHJvdmFsQ2FwYWJpbGl0aWVzOmoKH2ludml0YXRpb25fcmVmZXJlbmNlX25hbWVzcGFjZXMSHy5nb29nbGUucHJvdG9idWYuU2VydmljZU9wdGlvbnMYrba3AiADKAlSHWludml0YXRpb25SZWZlcmVuY2VOYW1lc3BhY2VzOjkKBmVycm9ycxIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGIu2twIgAygJUgZlcnJvcnM6TAoFYXV0aHoSHi5nb29nbGUucHJvdG9idWYuTWV0aG9kT3B0aW9ucxiMtrcCIAEoCzITLmJvbmVzLnYxLkF1dGh6UnVsZVIFYXV0aHo6TAoDbWNwEh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMYl7a3AiABKAsyFy5ib25lcy52MS5NY3BQcm9qZWN0aW9uUgNtY3A6VQoKY2FsbF9zaGFwZRIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGJq2twIgASgOMhMuYm9uZXMudjEuQ2FsbFNoYXBlUgljYWxsU2hhcGU6PAoIYmF0Y2hfb2YSHi5nb29nbGUucHJvdG9idWYuTWV0aG9kT3B0aW9ucxiftrcCIAEoCVIHYmF0Y2hPZjpqChFhdXRvbWF0aW9uX2FjdGlvbhIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGJy2twIgASgLMhouYm9uZXMudjEuQXV0b21hdGlvbkFjdGlvblIQYXV0b21hdGlvbkFjdGlvbjpHCg5saXN0X3N0cmVhbV9vZhIeLmdvb2dsZS5wcm90b2J1Zi5NZXRob2RPcHRpb25zGKO2twIgASgJUgxsaXN0U3RyZWFtT2Y6SgoPaWRlbXBvdGVuY3lfa2V5Eh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMYp7a3AiABKAhSDmlkZW1wb3RlbmN5S2V5OkIKC2RvY3NfcHVibGljEh4uZ29vZ2xlLnByb3RvYnVmLk1ldGhvZE9wdGlvbnMYrra3AiABKAhSCmRvY3NQdWJsaWM6WAoIcmVzb3VyY2USHy5nb29nbGUucHJvdG9idWYuTWVzc2FnZU9wdGlvbnMYmba3AiABKAsyGC5ib25lcy52MS5SZXNvdXJjZU9wdGlvblIIcmVzb3VyY2U6bgoSYXV0b21hdGlvbl90cmlnZ2VyEh8uZ29vZ2xlLnByb3RvYnVmLk1lc3NhZ2VPcHRpb25zGJu2twIgASgLMhsuYm9uZXMudjEuQXV0b21hdGlvblRyaWdnZXJSEWF1dG9tYXRpb25UcmlnZ2VyOkMKC2luc3RhbmNlX29mEh8uZ29vZ2xlLnByb3RvYnVmLk1lc3NhZ2VPcHRpb25zGKG2twIgASgJUgppbnN0YW5jZU9mOjQKBGF0dHISHS5nb29nbGUucHJvdG9idWYuRmllbGRPcHRpb25zGJi2twIgASgJUgRhdHRyOmYKDmNsYXNzaWZpY2F0aW9uEh0uZ29vZ2xlLnByb3RvYnVmLkZpZWxkT3B0aW9ucxidtrcCIAEoDjIcLmJvbmVzLnYxLkRhdGFDbGFzc2lmaWNhdGlvblIOY2xhc3NpZmljYXRpb246OgoHbWVhbmluZxIdLmdvb2dsZS5wcm90b2J1Zi5GaWVsZE9wdGlvbnMYoLa3AiABKAlSB21lYW5pbmc6RwoOZGVmYXVsdGVkX2Zyb20SHS5nb29nbGUucHJvdG9idWYuRmllbGRPcHRpb25zGKK2twIgASgJUg1kZWZhdWx0ZWRGcm9tOjsKCHR5cGVkX2J5Eh0uZ29vZ2xlLnByb3RvYnVmLkZpZWxkT3B0aW9ucxiktrcCIAEoCVIHdHlwZWRCeTpICg9uZXN0ZWRfd3JpdGVfb2YSHS5nb29nbGUucHJvdG9idWYuRmllbGRPcHRpb25zGKW2twIgASgJUg1uZXN0ZWRXcml0ZU9mOk8KBmZvcm1hdBIdLmdvb2dsZS5wcm90b2J1Zi5GaWVsZE9wdGlvbnMYqba3AiABKA4yFS5ib25lcy52MS5WYWx1ZUZvcm1hdFIGZm9ybWF0OloKCnJlZmVyZW5jZXMSHS5nb29nbGUucHJvdG9idWYuRmllbGRPcHRpb25zGKq2twIgASgLMhguYm9uZXMudjEuRmllbGRSZWZlcmVuY2VSCnJlZmVyZW5jZXM6RQoLb3V0cHV0X29ubHkSIS5nb29nbGUucHJvdG9idWYuRW51bVZhbHVlT3B0aW9ucxirtrcCIAEoCFIKb3V0cHV0T25seTpiCgplcnJvcl9hcmdzEiEuZ29vZ2xlLnByb3RvYnVmLkVudW1WYWx1ZU9wdGlvbnMYrLa3AiADKAsyHS5ib25lcy52MS5FcnJvckFyZ0RlY2xhcmF0aW9uUgllcnJvckFyZ3NiBnByb3RvMw", [file_google_protobuf_descriptor]);
+
+/**
+ * One declared argument of an error code: the name a catalog placeholder
+ * refers to and the kind of value the emitter always supplies for it.
+ *
+ * @generated from message bones.v1.ErrorArgDeclaration
+ */
+export type ErrorArgDeclaration = Message<"bones.v1.ErrorArgDeclaration"> & {
+  /**
+   * The placeholder name, e.g. `seat` for `{seat}` in the catalog string.
+   *
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * The kind of value carried in `bones.v1.ErrorArg`.
+   *
+   * @generated from field: bones.v1.ErrorArgKind kind = 2;
+   */
+  kind: ErrorArgKind;
+};
+
+/**
+ * Describes the message bones.v1.ErrorArgDeclaration.
+ * Use `create(ErrorArgDeclarationSchema)` to create a new message.
+ */
+export const ErrorArgDeclarationSchema: GenMessage<ErrorArgDeclaration> = /*@__PURE__*/
+  messageDesc(file_bones_v1_annotations, 0);
 
 /**
  * One capability a service depends on, and the authority it intends to
@@ -864,7 +912,7 @@ export type RequiredCapability = Message<"bones.v1.RequiredCapability"> & {
  * Use `create(RequiredCapabilitySchema)` to create a new message.
  */
 export const RequiredCapabilitySchema: GenMessage<RequiredCapability> = /*@__PURE__*/
-  messageDesc(file_bones_v1_annotations, 0);
+  messageDesc(file_bones_v1_annotations, 1);
 
 /**
  * Text a person reads in place of an identifier.
@@ -894,7 +942,7 @@ export type Label = Message<"bones.v1.Label"> & {
  * Use `create(LabelSchema)` to create a new message.
  */
 export const LabelSchema: GenMessage<Label> = /*@__PURE__*/
-  messageDesc(file_bones_v1_annotations, 1);
+  messageDesc(file_bones_v1_annotations, 2);
 
 /**
  * The label of one capability this contract provides.
@@ -921,7 +969,7 @@ export type CapabilityLabel = Message<"bones.v1.CapabilityLabel"> & {
  * Use `create(CapabilityLabelSchema)` to create a new message.
  */
 export const CapabilityLabelSchema: GenMessage<CapabilityLabel> = /*@__PURE__*/
-  messageDesc(file_bones_v1_annotations, 2);
+  messageDesc(file_bones_v1_annotations, 3);
 
 /**
  * The label of one scope this contract's RPCs require or it declares in
@@ -949,7 +997,7 @@ export type PermissionLabel = Message<"bones.v1.PermissionLabel"> & {
  * Use `create(PermissionLabelSchema)` to create a new message.
  */
 export const PermissionLabelSchema: GenMessage<PermissionLabel> = /*@__PURE__*/
-  messageDesc(file_bones_v1_annotations, 3);
+  messageDesc(file_bones_v1_annotations, 4);
 
 /**
  * One scope of a provided capability that no RPC requires and a broker
@@ -1000,7 +1048,7 @@ export type BrokerScope = Message<"bones.v1.BrokerScope"> & {
  * Use `create(BrokerScopeSchema)` to create a new message.
  */
 export const BrokerScopeSchema: GenMessage<BrokerScope> = /*@__PURE__*/
-  messageDesc(file_bones_v1_annotations, 4);
+  messageDesc(file_bones_v1_annotations, 5);
 
 /**
  * One permission group: a provided capability and the scopes it confers.
@@ -1030,7 +1078,7 @@ export type CapabilityScopes = Message<"bones.v1.CapabilityScopes"> & {
  * Use `create(CapabilityScopesSchema)` to create a new message.
  */
 export const CapabilityScopesSchema: GenMessage<CapabilityScopes> = /*@__PURE__*/
-  messageDesc(file_bones_v1_annotations, 5);
+  messageDesc(file_bones_v1_annotations, 6);
 
 /**
  * One provided capability flagged as conferring approval of a class of
@@ -1062,7 +1110,7 @@ export type ApprovalCapability = Message<"bones.v1.ApprovalCapability"> & {
  * Use `create(ApprovalCapabilitySchema)` to create a new message.
  */
 export const ApprovalCapabilitySchema: GenMessage<ApprovalCapability> = /*@__PURE__*/
-  messageDesc(file_bones_v1_annotations, 6);
+  messageDesc(file_bones_v1_annotations, 7);
 
 /**
  * Authorization declaration attached to an RPC.
@@ -1106,7 +1154,7 @@ export type AuthzRule = Message<"bones.v1.AuthzRule"> & {
  * Use `create(AuthzRuleSchema)` to create a new message.
  */
 export const AuthzRuleSchema: GenMessage<AuthzRule> = /*@__PURE__*/
-  messageDesc(file_bones_v1_annotations, 7);
+  messageDesc(file_bones_v1_annotations, 8);
 
 /**
  * One resource attribute a credential can be narrowed on at a service.
@@ -1162,7 +1210,7 @@ export type AttributeDimension = Message<"bones.v1.AttributeDimension"> & {
  * Use `create(AttributeDimensionSchema)` to create a new message.
  */
 export const AttributeDimensionSchema: GenMessage<AttributeDimension> = /*@__PURE__*/
-  messageDesc(file_bones_v1_annotations, 8);
+  messageDesc(file_bones_v1_annotations, 9);
 
 /**
  * The MCP projection of one RPC. The shape of the call is
@@ -1185,7 +1233,7 @@ export type McpProjection = Message<"bones.v1.McpProjection"> & {
  * Use `create(McpProjectionSchema)` to create a new message.
  */
 export const McpProjectionSchema: GenMessage<McpProjection> = /*@__PURE__*/
-  messageDesc(file_bones_v1_annotations, 9);
+  messageDesc(file_bones_v1_annotations, 10);
 
 /**
  * A message declared as a managed resource.
@@ -1220,7 +1268,7 @@ export type ResourceOption = Message<"bones.v1.ResourceOption"> & {
  * Use `create(ResourceOptionSchema)` to create a new message.
  */
 export const ResourceOptionSchema: GenMessage<ResourceOption> = /*@__PURE__*/
-  messageDesc(file_bones_v1_annotations, 10);
+  messageDesc(file_bones_v1_annotations, 11);
 
 /**
  * The RPCs implementing each verb of a resource. Each is the name of a method
@@ -1261,7 +1309,7 @@ export type ResourceMethods = Message<"bones.v1.ResourceMethods"> & {
  * Use `create(ResourceMethodsSchema)` to create a new message.
  */
 export const ResourceMethodsSchema: GenMessage<ResourceMethods> = /*@__PURE__*/
-  messageDesc(file_bones_v1_annotations, 11);
+  messageDesc(file_bones_v1_annotations, 12);
 
 /**
  * A domain event declared as a trigger.
@@ -1282,7 +1330,7 @@ export type AutomationTrigger = Message<"bones.v1.AutomationTrigger"> & {
  * Use `create(AutomationTriggerSchema)` to create a new message.
  */
 export const AutomationTriggerSchema: GenMessage<AutomationTrigger> = /*@__PURE__*/
-  messageDesc(file_bones_v1_annotations, 12);
+  messageDesc(file_bones_v1_annotations, 13);
 
 /**
  * A public RPC declared as an action.
@@ -1350,7 +1398,7 @@ export type AutomationAction = Message<"bones.v1.AutomationAction"> & {
  * Use `create(AutomationActionSchema)` to create a new message.
  */
 export const AutomationActionSchema: GenMessage<AutomationAction> = /*@__PURE__*/
-  messageDesc(file_bones_v1_annotations, 13);
+  messageDesc(file_bones_v1_annotations, 14);
 
 /**
  * How a read action turns a person's search text into candidates. Every path
@@ -1393,7 +1441,7 @@ export type EntityResolver = Message<"bones.v1.EntityResolver"> & {
  * Use `create(EntityResolverSchema)` to create a new message.
  */
 export const EntityResolverSchema: GenMessage<EntityResolver> = /*@__PURE__*/
-  messageDesc(file_bones_v1_annotations, 14);
+  messageDesc(file_bones_v1_annotations, 15);
 
 /**
  * What a string field's value refers to.
@@ -1432,7 +1480,57 @@ export type FieldReference = Message<"bones.v1.FieldReference"> & {
  * Use `create(FieldReferenceSchema)` to create a new message.
  */
 export const FieldReferenceSchema: GenMessage<FieldReference> = /*@__PURE__*/
-  messageDesc(file_bones_v1_annotations, 15);
+  messageDesc(file_bones_v1_annotations, 16);
+
+/**
+ * The kind of an error argument, matching the member of `bones.v1.ErrorArg`
+ * that carries it. The members are prefixed because proto enum values share
+ * their enum's scope.
+ *
+ * @generated from enum bones.v1.ErrorArgKind
+ */
+export enum ErrorArgKind {
+  /**
+   * No declared kind. A declaration with it is refused.
+   *
+   * @generated from enum value: ERROR_ARG_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * `ErrorArg.string`: text, for `{x}` and `{x, select, ...}`.
+   *
+   * @generated from enum value: ERROR_ARG_KIND_STRING = 1;
+   */
+  STRING = 1,
+
+  /**
+   * `ErrorArg.int64`: a whole number, for `{x, number}` and `{x, plural, ...}`.
+   *
+   * @generated from enum value: ERROR_ARG_KIND_INT64 = 2;
+   */
+  INT64 = 2,
+
+  /**
+   * `ErrorArg.double`: a real number, for `{x, number}` and `{x, plural, ...}`.
+   *
+   * @generated from enum value: ERROR_ARG_KIND_DOUBLE = 3;
+   */
+  DOUBLE = 3,
+
+  /**
+   * `ErrorArg.timestamp`: an instant, for `{x, date, ...}` and `{x, time, ...}`.
+   *
+   * @generated from enum value: ERROR_ARG_KIND_TIMESTAMP = 4;
+   */
+  TIMESTAMP = 4,
+}
+
+/**
+ * Describes the enum bones.v1.ErrorArgKind.
+ */
+export const ErrorArgKindSchema: GenEnum<ErrorArgKind> = /*@__PURE__*/
+  enumDesc(file_bones_v1_annotations, 0);
 
 /**
  * Who a product's capability is granted to when an organization enables the
@@ -1485,7 +1583,7 @@ export enum CapabilityAudience {
  * Describes the enum bones.v1.CapabilityAudience.
  */
 export const CapabilityAudienceSchema: GenEnum<CapabilityAudience> = /*@__PURE__*/
-  enumDesc(file_bones_v1_annotations, 0);
+  enumDesc(file_bones_v1_annotations, 1);
 
 /**
  * Whether an RPC requires a credential at all.
@@ -1536,7 +1634,7 @@ export enum AuthzKind {
  * Describes the enum bones.v1.AuthzKind.
  */
 export const AuthzKindSchema: GenEnum<AuthzKind> = /*@__PURE__*/
-  enumDesc(file_bones_v1_annotations, 1);
+  enumDesc(file_bones_v1_annotations, 2);
 
 /**
  * The type of values a dimension carries.
@@ -1566,7 +1664,7 @@ export enum AttributeType {
  * Describes the enum bones.v1.AttributeType.
  */
 export const AttributeTypeSchema: GenEnum<AttributeType> = /*@__PURE__*/
-  enumDesc(file_bones_v1_annotations, 2);
+  enumDesc(file_bones_v1_annotations, 3);
 
 /**
  * What an absent restriction on a dimension means.
@@ -1601,7 +1699,7 @@ export enum AttributePolarity {
  * Describes the enum bones.v1.AttributePolarity.
  */
 export const AttributePolaritySchema: GenEnum<AttributePolarity> = /*@__PURE__*/
-  enumDesc(file_bones_v1_annotations, 3);
+  enumDesc(file_bones_v1_annotations, 4);
 
 /**
  * How a restriction value is compared with a request value.
@@ -1634,7 +1732,7 @@ export enum AttributeMatching {
  * Describes the enum bones.v1.AttributeMatching.
  */
 export const AttributeMatchingSchema: GenEnum<AttributeMatching> = /*@__PURE__*/
-  enumDesc(file_bones_v1_annotations, 4);
+  enumDesc(file_bones_v1_annotations, 5);
 
 /**
  * What kind of call an RPC is.
@@ -1690,7 +1788,7 @@ export enum CallShape {
  * Describes the enum bones.v1.CallShape.
  */
 export const CallShapeSchema: GenEnum<CallShape> = /*@__PURE__*/
-  enumDesc(file_bones_v1_annotations, 5);
+  enumDesc(file_bones_v1_annotations, 6);
 
 /**
  * What running an action changes in the world.
@@ -1738,7 +1836,7 @@ export enum ActionEffect {
  * Describes the enum bones.v1.ActionEffect.
  */
 export const ActionEffectSchema: GenEnum<ActionEffect> = /*@__PURE__*/
-  enumDesc(file_bones_v1_annotations, 6);
+  enumDesc(file_bones_v1_annotations, 7);
 
 /**
  * How a repeated invocation of one business operation behaves.
@@ -1773,7 +1871,7 @@ export enum IdempotencyMode {
  * Describes the enum bones.v1.IdempotencyMode.
  */
 export const IdempotencyModeSchema: GenEnum<IdempotencyMode> = /*@__PURE__*/
-  enumDesc(file_bones_v1_annotations, 7);
+  enumDesc(file_bones_v1_annotations, 8);
 
 /**
  * How sensitive a field's data is. Each value is more sensitive than the
@@ -1825,7 +1923,7 @@ export enum DataClassification {
  * Describes the enum bones.v1.DataClassification.
  */
 export const DataClassificationSchema: GenEnum<DataClassification> = /*@__PURE__*/
-  enumDesc(file_bones_v1_annotations, 8);
+  enumDesc(file_bones_v1_annotations, 9);
 
 /**
  * The format a string field's value takes.
@@ -1861,7 +1959,7 @@ export enum ValueFormat {
  * Describes the enum bones.v1.ValueFormat.
  */
 export const ValueFormatSchema: GenEnum<ValueFormat> = /*@__PURE__*/
-  enumDesc(file_bones_v1_annotations, 9);
+  enumDesc(file_bones_v1_annotations, 10);
 
 /**
  * Singular predecessor of `provided_capabilities`, still read. Empty or
@@ -2046,12 +2144,23 @@ export const idempotency_key: GenExtension<MethodOptions, boolean> = /*@__PURE__
   extDesc(file_bones_v1_annotations, 18);
 
 /**
+ * Marks an RPC whose authorization kind is AUTHZ_KIND_PUBLIC (no
+ * credential) as eligible for public SDK documentation. AUTHZ_KIND_PUBLIC
+ * never implies it. Absent or false means not eligible through this option.
+ * See file header.
+ *
+ * @generated from extension: bool docs_public = 5102382;
+ */
+export const docs_public: GenExtension<MethodOptions, boolean> = /*@__PURE__*/
+  extDesc(file_bones_v1_annotations, 19);
+
+/**
  * Declares this message a managed resource. See file header.
  *
  * @generated from extension: bones.v1.ResourceOption resource = 5102361;
  */
 export const resource: GenExtension<MessageOptions, ResourceOption> = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 19);
+  extDesc(file_bones_v1_annotations, 20);
 
 /**
  * Declares this domain-event message a trigger of the product's automation
@@ -2060,7 +2169,7 @@ export const resource: GenExtension<MessageOptions, ResourceOption> = /*@__PURE_
  * @generated from extension: bones.v1.AutomationTrigger automation_trigger = 5102363;
  */
 export const automation_trigger: GenExtension<MessageOptions, AutomationTrigger> = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 20);
+  extDesc(file_bones_v1_annotations, 21);
 
 /**
  * The fully-qualified name of the message this message is instantiated
@@ -2070,7 +2179,7 @@ export const automation_trigger: GenExtension<MessageOptions, AutomationTrigger>
  * @generated from extension: string instance_of = 5102369;
  */
 export const instance_of: GenExtension<MessageOptions, string> = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 21);
+  extDesc(file_bones_v1_annotations, 22);
 
 /**
  * The attribute dimension this field carries, naming one declared in the
@@ -2079,7 +2188,7 @@ export const instance_of: GenExtension<MessageOptions, string> = /*@__PURE__*/
  * @generated from extension: string attr = 5102360;
  */
 export const attr: GenExtension<FieldOptions, string> = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 22);
+  extDesc(file_bones_v1_annotations, 23);
 
 /**
  * How sensitive this field's data is. Absent reads as
@@ -2088,7 +2197,7 @@ export const attr: GenExtension<FieldOptions, string> = /*@__PURE__*/
  * @generated from extension: bones.v1.DataClassification classification = 5102365;
  */
 export const classification: GenExtension<FieldOptions, DataClassification> = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 23);
+  extDesc(file_bones_v1_annotations, 24);
 
 /**
  * What this field denotes, as one term of the curated vocabulary (schema.org
@@ -2098,7 +2207,7 @@ export const classification: GenExtension<FieldOptions, DataClassification> = /*
  * @generated from extension: string meaning = 5102368;
  */
 export const meaning: GenExtension<FieldOptions, string> = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 24);
+  extDesc(file_bones_v1_annotations, 25);
 
 /**
  * The fully-qualified field (`<package>.<Message>.<field>`) on the
@@ -2109,7 +2218,7 @@ export const meaning: GenExtension<FieldOptions, string> = /*@__PURE__*/
  * @generated from extension: string defaulted_from = 5102370;
  */
 export const defaulted_from: GenExtension<FieldOptions, string> = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 25);
+  extDesc(file_bones_v1_annotations, 26);
 
 /**
  * F1: The sibling string field holding the definition id that types this
@@ -2118,7 +2227,7 @@ export const defaulted_from: GenExtension<FieldOptions, string> = /*@__PURE__*/
  * @generated from extension: string typed_by = 5102372;
  */
 export const typed_by: GenExtension<FieldOptions, string> = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 26);
+  extDesc(file_bones_v1_annotations, 27);
 
 /**
  * The single child write of the same service that each child in this
@@ -2128,7 +2237,7 @@ export const typed_by: GenExtension<FieldOptions, string> = /*@__PURE__*/
  * @generated from extension: string nested_write_of = 5102373;
  */
 export const nested_write_of: GenExtension<FieldOptions, string> = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 27);
+  extDesc(file_bones_v1_annotations, 28);
 
 /**
  * The format this string field's value takes. Absent reads as
@@ -2138,7 +2247,7 @@ export const nested_write_of: GenExtension<FieldOptions, string> = /*@__PURE__*/
  * @generated from extension: bones.v1.ValueFormat format = 5102377;
  */
 export const format: GenExtension<FieldOptions, ValueFormat> = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 28);
+  extDesc(file_bones_v1_annotations, 29);
 
 /**
  * What this string field's value refers to. Absent means the field refers
@@ -2147,5 +2256,32 @@ export const format: GenExtension<FieldOptions, ValueFormat> = /*@__PURE__*/
  * @generated from extension: bones.v1.FieldReference references = 5102378;
  */
 export const references: GenExtension<FieldOptions, FieldReference> = /*@__PURE__*/
-  extDesc(file_bones_v1_annotations, 29);
+  extDesc(file_bones_v1_annotations, 30);
+
+/**
+ * This enum value is output-only: the service reports it, but no request
+ * may set it. A consumer that builds or validates a request, such as a
+ * Terraform provider's schema or a conformance sampler, leaves it out of
+ * the values a caller may choose; one that decodes a response still accepts
+ * it. Absent reads as false: the value is settable.
+ *
+ * @generated from extension: bool output_only = 5102379;
+ */
+export const output_only: GenExtension<EnumValueOptions, boolean> = /*@__PURE__*/
+  extDesc(file_bones_v1_annotations, 31);
+
+/**
+ * The typed arguments of this error code's message, in the order the code's
+ * owner declares them. Goes on the value of the companion error enum that
+ * `bones.v1.errors` names, so the code and its arguments are one
+ * declaration. The code's catalog strings may use exactly these
+ * placeholders, each with a compatible kind, and the `error-catalog` check
+ * refuses a string that does not. Absent reads as no arguments. A name is
+ * unique within the value and follows the `ErrorArg` key grammar
+ * `^[a-z][a-z0-9_]{0,63}$`.
+ *
+ * @generated from extension: repeated bones.v1.ErrorArgDeclaration error_args = 5102380;
+ */
+export const error_args: GenExtension<EnumValueOptions, ErrorArgDeclaration[]> = /*@__PURE__*/
+  extDesc(file_bones_v1_annotations, 32);
 

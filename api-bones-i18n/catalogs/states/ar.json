@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "تعارض الاستدعاء مع تغيير متزامن وأُوقف",
+  "bones.states.already_exists.title": "المورد المراد إنشاؤه موجود بالفعل",
+  "bones.states.canceled.title": "ألغى المستدعي الاستدعاء قبل اكتماله",
+  "bones.states.data_loss.title": "البيانات المخزنة مفقودة أو تالفة",
+  "bones.states.deadline_exceeded.title": "لم يكتمل الاستدعاء قبل موعده النهائي",
+  "bones.states.failed_precondition.title": "النظام ليس في حالة تسمح بهذا الاستدعاء",
+  "bones.states.happy.title": "الطلب صالح ويعيد الاستدعاء نتيجته",
+  "bones.states.internal.title": "واجه الخادم خطأً داخليًا",
+  "bones.states.invalid_argument.title": "يحتوي الطلب على قيمة يرفضها الخادم",
+  "bones.states.not_found.title": "المورد المطلوب غير موجود",
+  "bones.states.out_of_range.title": "قيمة خارج النطاق الذي يقبله الخادم",
+  "bones.states.permission_denied.title": "المستدعي مسجّل الدخول لكنه غير مسموح له بذلك",
+  "bones.states.resource_exhausted.title": "استُنفدت حصة أو حد معدل الطلبات",
+  "bones.states.unauthenticated.title": "المستدعي غير مسجّل الدخول",
+  "bones.states.unavailable.title": "الخدمة غير متاحة مؤقتًا",
+  "bones.states.unimplemented.title": "لا ينفّذ الخادم هذا الاستدعاء",
+  "bones.states.unknown.title": "فشل الخادم بطريقة لا يستطيع تصنيفها"
+}

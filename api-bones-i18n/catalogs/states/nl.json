@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "De aanroep was in conflict met een gelijktijdige wijziging en is afgebroken",
+  "bones.states.already_exists.title": "De aan te maken resource bestaat al",
+  "bones.states.canceled.title": "De aanroeper heeft de aanroep geannuleerd voordat die klaar was",
+  "bones.states.data_loss.title": "Opgeslagen gegevens zijn verloren of beschadigd",
+  "bones.states.deadline_exceeded.title": "De aanroep is niet voor de deadline afgerond",
+  "bones.states.failed_precondition.title": "Het systeem verkeert niet in een toestand waarin deze aanroep is toegestaan",
+  "bones.states.happy.title": "Het verzoek is geldig en de aanroep geeft zijn resultaat terug",
+  "bones.states.internal.title": "De server heeft een interne fout aangetroffen",
+  "bones.states.invalid_argument.title": "Het verzoek bevat een waarde die de server weigert",
+  "bones.states.not_found.title": "De gevraagde resource bestaat niet",
+  "bones.states.out_of_range.title": "Een waarde valt buiten het bereik dat de server accepteert",
+  "bones.states.permission_denied.title": "De aanroeper is aangemeld, maar mag dit niet doen",
+  "bones.states.resource_exhausted.title": "Een quotum of snelheidslimiet is opgebruikt",
+  "bones.states.unauthenticated.title": "De aanroeper is niet aangemeld",
+  "bones.states.unavailable.title": "De service is tijdelijk niet beschikbaar",
+  "bones.states.unimplemented.title": "De server implementeert deze aanroep niet",
+  "bones.states.unknown.title": "De server is mislukt op een manier die hij niet kan indelen"
+}

@@ -11,6 +11,7 @@ pub mod emitters;
 mod format;
 mod locale;
 mod localize;
+pub mod states;
 #[cfg(test)]
 mod test_support;
 

@@ -38,6 +38,7 @@ fixed_decimal = { version = "0.7", features = ["ryu"] }
 inventory = "0.3"
 jiff = { version = "0.2", default-features = false, features = ["std", "tzdb-bundle-always"] }
 serde_json = "1"
+unicode-normalization = "0.1"
 
 [dev-dependencies]
 serde_json = "1"
