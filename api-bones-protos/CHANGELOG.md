@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-01
+
+### Added
+
+- *(i18n)* bones.v1.docs_public method option and the canonical @state catalog
+
 ## [0.11.0] - 2026-11-28
 
 ### Added
