@@ -13,7 +13,9 @@ use crate::key::{Credential, CredentialAsk, CredentialGuard, CredentialSource};
 
 /// What a call that was refused needs of its identity: whether a renewed
 /// credential still speaks for the caller the call started as, and how a
-/// source that cannot answer reads to that call's caller.
+/// source that cannot answer reads to that call's caller. A source that cannot
+/// answer ends the call as the fixed `unavailable` refusal, never as a changed
+/// identity: only a credential for a different caller is that.
 pub trait RefreshGuard {
     /// Whether `credential` is still the one the call started as.
     ///

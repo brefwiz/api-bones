@@ -230,13 +230,14 @@ impl Wire {
         Ok(credential)
     }
 
-    /// The credential the source holds now. A source that cannot answer reads
-    /// as a changed identity.
+    /// The credential the source holds now. A source that cannot answer ends
+    /// the call as the fixed `unavailable` refusal; only a credential for a
+    /// different caller reads as a changed identity.
     pub(crate) async fn read(&self) -> Result<Credential, ConnectError> {
         self.credentials
             .current(CredentialAsk::default())
             .await
-            .map_err(|_| item_error::identity_changed())
+            .map_err(|_| item_error::unanswered())
     }
 
     /// Send one batch request under a wire slot. The credential is re-read and
@@ -289,9 +290,9 @@ impl Wire {
                 .instrument(span.clone())
             })
             .await;
-        if self.verify(call.guard).await.is_err() {
+        if let Err(error) = self.verify(call.guard).await {
             completion.finish(0, Outcome::Error);
-            return Err(item_error::identity_changed());
+            return Err(error);
         }
         let results = match answer {
             Ok(results) => results,
@@ -373,8 +374,9 @@ impl Wire {
         let failed = |error: &ConnectError| -> Vec<Result<R, ConnectError>> {
             (0..requested).map(|_| Err(error.clone())).collect()
         };
-        let Ok(credential) = self.read().await else {
-            return (failed(&item_error::identity_changed()), None);
+        let credential = match self.read().await {
+            Ok(credential) => credential,
+            Err(error) => return (failed(&error), None),
         };
         let guard = match CredentialGuard::capture(&credential) {
             Ok(guard) => guard,
@@ -462,7 +464,7 @@ fn record(call: &ChunkCall<'_>, items: usize, item_errors: usize, outcome: Outco
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Duration;
 
     use connectrpc::ErrorCode;
@@ -767,6 +769,49 @@ mod tests {
         assert!(!format!("{refusal:?}").contains("secret detail"));
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
         assert_eq!(refreshes.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_source_that_cannot_answer_ends_the_call_as_unavailable_and_sends_nothing() {
+        let wire = Wire::new(
+            Arc::new(|_: CredentialAsk| async {
+                Err::<Credential, ConnectError>(ConnectError::unauthenticated(
+                    "secret detail of the source",
+                ))
+            }),
+            None,
+        );
+        let (attempts, batch) = refuses(0);
+        let refusal = run_one(&wire, &batch).await.expect_err("closed");
+        assert_eq!(refusal.code, ErrorCode::Unavailable);
+        assert!(!item_error::is_identity_changed(&refusal));
+        assert!(!format!("{refusal:?}").contains("secret detail"));
+        assert_eq!(attempts.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_source_that_fails_while_the_server_answers_discards_the_answer_as_unavailable() {
+        let failing = Arc::new(AtomicBool::new(false));
+        let flag = failing.clone();
+        let wire = Wire::new(
+            Arc::new(move |_: CredentialAsk| {
+                let answer = if flag.load(Ordering::SeqCst) {
+                    Err(ConnectError::internal("secret detail of the source"))
+                } else {
+                    Ok(bearer("a", 1))
+                };
+                async move { answer }
+            }),
+            None,
+        );
+        let batch: BatchFn<(), String, u32> = Arc::new(move |(), ids, _| {
+            failing.store(true, Ordering::SeqCst);
+            Box::pin(async move { Ok(ids.into_iter().map(|id| (id, Ok(7))).collect()) })
+        });
+        let refusal = run_one(&wire, &batch).await.expect_err("discarded");
+        assert_eq!(refusal.code, ErrorCode::Unavailable);
+        assert!(!item_error::is_identity_changed(&refusal));
+        assert!(!format!("{refusal:?}").contains("secret detail"));
     }
 
     #[tokio::test]

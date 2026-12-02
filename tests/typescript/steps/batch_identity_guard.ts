@@ -110,11 +110,17 @@ When("a grouped single-List continuation encounters a {string} in flight", async
   assert.equal((await iterator.next()).done, true);
 });
 
-Then("the grouped continuation retains its delivered prefix and independent group", function (this: BatchWorld) {
+Then("the grouped continuation retains its delivered prefix and independent group and is refused as {string}", function (this: BatchWorld, refusal: string) {
   const s = state(this);
   assert.deepEqual(s.groups[0], { parentId: "complete", items: ["kept"] });
   assert.deepEqual(s.groups[1].items, ["prefix"]);
-  assert.equal(s.groups[1].error?.code, Code.Unauthenticated);
-  assert.equal(errorInfoOf(s.groups[1].error!)?.code, "BATCH_IDENTITY_CHANGED");
+  if (refusal === "identity changed") {
+    assert.equal(s.groups[1].error?.code, Code.Unauthenticated);
+    assert.equal(errorInfoOf(s.groups[1].error!)?.code, "BATCH_IDENTITY_CHANGED");
+  } else {
+    assert.equal(refusal, "source unavailable");
+    assert.equal(s.groups[1].error?.code, Code.Unavailable);
+    assert.equal(errorInfoOf(s.groups[1].error!), undefined);
+  }
   assert.equal(s.requests.length, 2);
 });

@@ -89,7 +89,15 @@ pub(crate) fn identity_changed() -> ConnectError {
 /// caller.
 #[must_use]
 pub fn unanswered() -> ConnectError {
-    ConnectError::unavailable("the host's credential source could not answer")
+    ConnectError::unavailable(UNANSWERED)
+}
+
+const UNANSWERED: &str = "the host's credential source could not answer";
+
+/// Whether `error` is the fixed refusal for a credential source that could not
+/// answer.
+pub(crate) fn is_unanswered(error: &ConnectError) -> bool {
+    error.code == ErrorCode::Unavailable && error.message.as_deref() == Some(UNANSWERED)
 }
 
 pub(crate) fn queue_full() -> ConnectError {
@@ -232,6 +240,9 @@ mod tests {
         let error = unanswered();
         assert_eq!(error.code, ErrorCode::Unavailable);
         assert!(!is_identity_changed(&error));
+        assert!(is_unanswered(&error));
+        assert!(!is_unanswered(&ConnectError::unavailable("down")));
+        assert!(!is_unanswered(&identity_changed()));
     }
 
     #[test]

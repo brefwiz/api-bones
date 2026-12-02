@@ -2,7 +2,7 @@
 import type { DescService, DescMethodUnary } from "@bufbuild/protobuf";
 import { Code, ConnectError, createClient, createContextKey, createContextValues, type Client, type Interceptor, type Transport } from "@connectrpc/connect";
 
-import { identityChanged } from "./batch-primitives.js";
+import { identityChanged, sourceUnanswered } from "./batch-primitives.js";
 import { batchedClient, type BatchedClient } from "./batch.js";
 import { pagedClient, type PagedClient } from "./page.js";
 import type { GeneratedMethodPolicyDocument } from "./policy.js";
@@ -21,8 +21,10 @@ const captured = /* @__PURE__ */ new ConnectError("batch headers prepared", Code
 /** Platform transport adapters alone install preparation support. */
 export function preparedTransport<T extends Transport>(transport: T, session?: SessionSource): T { transports.set(transport, { session }); return transport; }
 function snapshot(source: SessionSource, state?: Preparation): SessionSnapshot {
+  let read: SessionSnapshot;
+  try { read = source.snapshot(); } catch { throw sourceUnanswered(); }
   try {
-    const { identityKey, token, relayedCredential } = source.snapshot();
+    const { identityKey, token, relayedCredential } = read;
     if (typeof identityKey !== "string" || !identityKey || (state?.identityKey !== undefined && identityKey !== state.identityKey)) throw identityChanged();
     if ((token !== null && token !== undefined && (typeof token !== "string" || !token)) ||
       (relayedCredential !== undefined && (typeof relayedCredential !== "string" || !relayedCredential)) ||

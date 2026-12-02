@@ -2416,8 +2416,10 @@ async fn when_grouped_identity_in_flight(world: &mut BatchWorld, failure: String
     });
 }
 
-#[then(expr = "the grouped continuation retains its delivered prefix and independent group")]
-fn then_grouped_identity_prefix(world: &mut BatchWorld) {
+#[then(
+    expr = "the grouped continuation retains its delivered prefix and independent group and is refused as {string}"
+)]
+fn then_grouped_identity_prefix(world: &mut BatchWorld, refusal: String) {
     assert_eq!(world.groups.len(), 2);
     assert_eq!(world.groups[0].parent_id, "complete");
     assert_eq!(world.groups[0].items, list_of("kept"));
@@ -2425,11 +2427,23 @@ fn then_grouped_identity_prefix(world: &mut BatchWorld) {
     assert_eq!(world.groups[1].parent_id, "continuing");
     assert_eq!(world.groups[1].items, list_of("prefix"));
     let error = world.groups[1].error.as_ref().expect("identity rejection");
-    assert_eq!(error.code, ErrorCode::Unauthenticated);
-    assert_eq!(
-        error_info(error).expect("ErrorInfo").code,
-        "BATCH_IDENTITY_CHANGED"
-    );
+    match refusal.as_str() {
+        "identity changed" => {
+            assert_eq!(error.code, ErrorCode::Unauthenticated);
+            assert_eq!(
+                error_info(error).expect("ErrorInfo").code,
+                "BATCH_IDENTITY_CHANGED"
+            );
+        }
+        "source unavailable" => {
+            assert_eq!(error.code, ErrorCode::Unavailable);
+            assert!(
+                error_info(error).is_none(),
+                "a source failure carries no ErrorInfo"
+            );
+        }
+        other => panic!("unknown grouped refusal: {other}"),
+    }
     assert_eq!(
         seen(world).len(),
         2,
@@ -2592,6 +2606,18 @@ fn then_every_info(world: &mut BatchWorld, code: String) {
             .collect::<Vec<_>>(),
         vec![Some(code); world.results.len()]
     );
+}
+
+#[then("no position carries an ErrorInfo")]
+fn then_no_position_info(world: &mut BatchWorld) {
+    assert!(!world.results.is_empty(), "the caller got no results");
+    for outcome in &world.results {
+        let error = outcome.as_ref().expect_err("the position was served");
+        assert!(
+            error_info(error).is_none(),
+            "the position carries an ErrorInfo"
+        );
+    }
 }
 
 fn shape(error: &ConnectError) -> (ErrorCode, Option<String>, Option<String>) {

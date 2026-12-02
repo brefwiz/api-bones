@@ -68,10 +68,15 @@ export function batchError(code: Code, token: string, message: string): ConnectE
 export function identityChanged(): ConnectError {
   return batchError(Code.Unauthenticated, "BATCH_IDENTITY_CHANGED", "batch identity changed");
 }
-/** Session-source failures and changes both fail closed. */
+/** What a caller is told when its session source could not answer: the fixed `unavailable` refusal, carrying none of the source's own words. */
+export function sourceUnanswered(): ConnectError {
+  return new ConnectError("the host's credential source could not answer", Code.Unavailable);
+}
+/** A source that cannot answer ends the call as `unavailable`; only a different caller reads as a changed identity. */
 export function checkBatchIdentity(source: () => string, captured: string): void {
-  try { if (source() === captured) return; } catch { /* Fail closed below. */ }
-  throw identityChanged();
+  let current: string;
+  try { current = source(); } catch (error) { throw error instanceof ConnectError ? error : sourceUnanswered(); }
+  if (current !== captured) throw identityChanged();
 }
 export interface BatchPlan {
   readonly chunks: readonly (readonly string[])[];
