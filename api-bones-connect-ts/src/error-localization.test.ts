@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
+import { readFileSync } from "node:fs";
+
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, it, vi } from "vitest";
 
 import { encodeErrorInfo, encodeValidationFailure, ERROR_INFO_TYPE, VALIDATION_FAILURE_TYPE } from "./error-info.js";
 import {
+  canonicalTag,
   DEFAULT_LOCALE,
   errorArgs,
   ErrorArgError,
@@ -12,6 +15,7 @@ import {
   localize,
   LocalizeOptionsError,
   negotiateLocale,
+  pickContentLocale,
   PLATFORM_LOCALES,
   registerErrorCatalogs,
   violationsOf as i18nViolationsOf,
@@ -292,4 +296,36 @@ describe("lazy error catalogs", () => {
     expect(ruleOf(() => localize(new ConnectError("x", Code.NotFound), "sk"))).toBeUndefined();
     vi.resetModules();
   });
+});
+
+interface ContentLocaleCase {
+  readonly name: string;
+  readonly fn: "canonical_tag" | "pick_content_locale";
+  readonly tag?: string;
+  readonly accept_language?: string;
+  readonly available?: readonly string[];
+  readonly primary?: string;
+  readonly expect: string | null;
+}
+
+const CONTENT_LOCALE_CASES: readonly ContentLocaleCase[] = JSON.parse(
+  readFileSync(
+    new URL("../../tests/features/fixtures/error_localization/content_locale_cases.json", import.meta.url),
+    "utf8",
+  ),
+);
+
+describe("stored content locales (shared fixture)", () => {
+  it("reads the fixture", () => {
+    expect(CONTENT_LOCALE_CASES.length).toBeGreaterThan(0);
+  });
+  for (const c of CONTENT_LOCALE_CASES) {
+    it(c.name, () => {
+      if (c.fn === "canonical_tag") {
+        expect(canonicalTag(c.tag ?? "")).toBe(c.expect);
+      } else {
+        expect(pickContentLocale(c.accept_language ?? "", c.available ?? [], c.primary ?? "")).toBe(c.expect);
+      }
+    });
+  }
 });

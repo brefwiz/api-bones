@@ -34,7 +34,9 @@ import {
   i18n,
   loadErrorCatalog,
   localize,
+  canonicalTag,
   negotiateLocale,
+  pickContentLocale,
   registerErrorCatalogs,
   type ErrorArg,
   type Localizable,
@@ -53,6 +55,15 @@ const OPERATOR_MESSAGE = "seat limit reached";
 const fixtureUrl = (path: string): URL =>
   new URL(`../../features/fixtures/error_localization/${path}`, import.meta.url);
 
+interface ContentLocaleCase {
+  name: string;
+  tag?: string;
+  accept_language?: string;
+  available?: string[];
+  primary?: string;
+  expect: string | null;
+}
+
 interface LocalizationWorld extends World {
   subject?: Localizable;
   violations?: Violation[];
@@ -62,6 +73,8 @@ interface LocalizationWorld extends World {
   registry?: { default: string; locales: string[]; aliases: Record<string, string> };
   negotiated?: Array<[string, string, string]>;
   cldrPin?: string;
+  contentCase?: ContentLocaleCase;
+  contentResult?: string | null;
 }
 
 /** Expand `repeat(<text>,<n>)` and `\uXXXX` the way the feature defines them. */
@@ -414,4 +427,35 @@ Given("the CLDR release pinned in {string}", function (this: LocalizationWorld, 
 
 Then("this language's formatting data is that CLDR release", function (this: LocalizationWorld) {
   assert.equal(process.versions.cldr, this.cldrPin);
+});
+
+Given("the content-locale case {string}", function (this: LocalizationWorld, name: string) {
+  const cases: ContentLocaleCase[] = JSON.parse(readFileSync(fixtureUrl("content_locale_cases.json"), "utf8"));
+  const found = cases.find((c) => c.name === name);
+  if (!found) throw new Error(`no content-locale case named ${name}`);
+  this.contentCase = found;
+});
+
+When("the tag is canonicalised", function (this: LocalizationWorld) {
+  const c = this.contentCase;
+  if (c?.tag === undefined) throw new Error("no canonical_tag case given");
+  const canonical = canonicalTag(c.tag);
+  this.contentResult = canonical;
+});
+
+When("the content locale is picked", function (this: LocalizationWorld) {
+  const c = this.contentCase;
+  if (c?.accept_language === undefined || c.available === undefined || c.primary === undefined) {
+    throw new Error("no pick_content_locale case given");
+  }
+  const picked = pickContentLocale(c.accept_language, c.available, c.primary);
+  this.contentResult = picked;
+});
+
+Then("the result is the case's expected tag or its InvalidLanguageTag refusal", function (this: LocalizationWorld) {
+  assert.equal(this.contentResult, this.contentCase?.expect, `case ${this.contentCase?.name}`);
+});
+
+Then("the result is the case's expected content locale", function (this: LocalizationWorld) {
+  assert.equal(this.contentResult, this.contentCase?.expect, `case ${this.contentCase?.name}`);
 });

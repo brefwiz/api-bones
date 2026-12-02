@@ -21,7 +21,10 @@ pub use args::{
 pub use catalog::{platform_catalogs, register_catalog};
 pub use check::{ArgDeclaration, ArgKind, Issue, Problem, check_catalog, check_error_catalogs};
 pub use format::{Expected, FormatError, Message, ParseError, ParseErrorKind};
-pub use locale::{ALIASES, DEFAULT_LOCALE, PLATFORM_LOCALES, match_locale, negotiate_locale};
+pub use locale::{
+    ALIASES, DEFAULT_LOCALE, InvalidLanguageTag, PLATFORM_LOCALES, canonical_tag, match_locale,
+    negotiate_locale, pick_content_locale,
+};
 pub use localize::{
     ErrorIdentity, Localizable, LocalizeError, LocalizeOptions, Localized, PLATFORM_CODES,
     Violation, localize,
