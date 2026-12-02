@@ -5,14 +5,14 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use api_bones_batch::Credential;
+use api_bones_batch::{Credential, Refreshed};
 use api_bones_rt::{BoxStream, MaybeSend};
 use connectrpc::ConnectError;
 use futures_util::{Stream as FutureStream, StreamExt as _, stream};
 
 use super::abort::AbortFlag;
 use super::attempt::Attempt;
-use super::identity::{Refreshed, WalkGuard};
+use super::identity::WalkGuard;
 use super::run::{Plan, Route, guarded, is_refused_credential};
 use super::{CALL_BUDGET, CallEnv};
 use crate::ctx::CallCtx;
@@ -187,7 +187,7 @@ async fn renewal(
         (walk.get(source, false).await).expect("an open that answered captured the identity");
     match env
         .flights
-        .refresh(&identity, &env.credentials, &held)
+        .refresh(&*identity, &env.credentials, &held)
         .await
     {
         Err(error) => {

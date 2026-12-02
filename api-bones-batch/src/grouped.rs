@@ -168,12 +168,10 @@ where
                 let guard = guard.clone();
                 let headers = headers.clone();
                 Box::pin(async move {
-                    let credential = wire.verify(&guard).await?;
-                    headers.validate(&credential.headers)?;
-                    let response =
-                        single(request, headers.call_options(&credential.headers)?).await;
-                    wire.verify(&guard).await?;
-                    response
+                    wire.send_single(&guard, &headers, request, &|request, options| {
+                        single(request, options)
+                    })
+                    .await
                 })
             });
         let page = Page {

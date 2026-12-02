@@ -824,6 +824,13 @@ pub struct WidgetsData {
     pub max_in_flight: usize,
     /// Every request seen, in arrival order.
     pub seen: Vec<WidgetRequest>,
+    /// The bearer token of every request that reached the server, in arrival
+    /// order, the refused ones included.
+    pub arrivals: Vec<String>,
+    /// Bearer tokens the server refuses as unauthenticated.
+    pub refused_credentials: Vec<String>,
+    /// The server refuses every credential as unauthenticated.
+    pub refuse_every_credential: bool,
 }
 
 impl Default for WidgetsData {
@@ -845,6 +852,9 @@ impl Default for WidgetsData {
             in_flight: 0,
             max_in_flight: 0,
             seen: Vec::new(),
+            arrivals: Vec::new(),
+            refused_credentials: Vec::new(),
+            refuse_every_credential: false,
         }
     }
 }
@@ -908,6 +918,13 @@ pub struct BatchWorld {
     pub credential: Arc<Mutex<api_bones_batch::Credential>>,
     pub issuers: WidgetIssuers,
     pub source_failed: Arc<std::sync::atomic::AtomicBool>,
+    /// What the token source answers when asked to renew the credential the
+    /// server refused; taken by the first renewal.
+    pub renewal: Arc<Mutex<Option<Result<api_bones_batch::Credential, ConnectError>>>>,
+    /// The credential the source renews to, once a Given scripted it.
+    pub renewed_to: Option<api_bones_batch::Credential>,
+    /// How many times the source was asked to renew.
+    pub renewals_asked: Arc<std::sync::atomic::AtomicUsize>,
     pub metadata: Arc<Mutex<String>>,
     /// Installed as the credential once the first chunk has been delivered.
     pub after_first_chunk: Arc<Mutex<Option<api_bones_batch::Credential>>>,
@@ -957,6 +974,9 @@ impl BatchWorld {
             credential: Arc::default(),
             issuers: Arc::default(),
             source_failed: Arc::default(),
+            renewal: Arc::default(),
+            renewed_to: None,
+            renewals_asked: Arc::default(),
             metadata: Arc::default(),
             after_first_chunk: Arc::default(),
             records: Arc::default(),

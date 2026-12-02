@@ -17,13 +17,10 @@ pub(crate) fn unreadable(why: &str) -> connectrpc::ConnectError {
     crate::error::sdk_refusal(format!("the host's credential {why}"))
 }
 
-/// The host's `credential()` threw or rejected: the source could not answer.
-/// The call fails closed with nothing sent.
+// The host's `credential()` threw or rejected: the source could not answer.
+// The call fails closed with nothing sent.
 #[doc(hidden)]
-#[must_use]
-pub fn unanswered() -> connectrpc::ConnectError {
-    connectrpc::ConnectError::unavailable("the host's credential source could not answer")
-}
+pub use api_bones_batch::unanswered;
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 mod browser {

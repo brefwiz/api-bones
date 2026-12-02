@@ -131,6 +131,10 @@ name = "connect_batch_fleet_transport"
 harness = false
 
 [[test]]
+name = "connect_batch_credential_renewal"
+harness = false
+
+[[test]]
 name = "connect_paged_without_batch"
 harness = false
 

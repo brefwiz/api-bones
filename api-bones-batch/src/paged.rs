@@ -102,18 +102,16 @@ impl<C> Batched<C> {
             Box::pin(async move {
                 let result = async {
                     let guard = capture.await?;
-                    let credential = wire.verify(&guard).await?;
-                    headers.validate(&credential.headers)?;
                     if metadata.cache_opt_in {
                         headers = headers.header(BONES_LIST_CACHE.as_str(), b"1".to_vec());
                     }
                     if let Some(revision) = metadata.if_none_match {
                         headers = headers.header(IF_NONE_MATCH.as_str(), revision.into_bytes());
                     }
-                    let response =
-                        single(request, headers.call_options(&credential.headers)?).await;
-                    wire.verify(&guard).await?;
-                    response
+                    wire.send_single(&guard, &headers, request, &|request, options| {
+                        single(request, options)
+                    })
+                    .await
                 }
                 .await;
                 if result

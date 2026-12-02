@@ -84,6 +84,14 @@ pub(crate) fn identity_changed() -> ConnectError {
     )
 }
 
+/// What a caller is told when its credential source could not answer: the
+/// fixed `unavailable` refusal, so none of the source's own text reaches the
+/// caller.
+#[must_use]
+pub fn unanswered() -> ConnectError {
+    ConnectError::unavailable("the host's credential source could not answer")
+}
+
 pub(crate) fn queue_full() -> ConnectError {
     ConnectError::resource_exhausted("too many batch requests are queued for this identity")
 }
@@ -94,6 +102,12 @@ pub(crate) fn abandoned() -> ConnectError {
 
 pub(crate) fn is_identity_changed(error: &ConnectError) -> bool {
     api_bones::connect::error_info(error).is_some_and(|i| i.code == BATCH_IDENTITY_CHANGED)
+}
+
+/// Whether `error` is a server refusing the credential it was sent, as
+/// opposed to the SDK refusing a changed identity.
+pub(crate) fn is_refused_credential(error: &ConnectError) -> bool {
+    error.code == ErrorCode::Unauthenticated && !is_identity_changed(error)
 }
 
 /// Whether a failed chunk may be retried by a retry policy: `unauthenticated`
@@ -211,6 +225,20 @@ mod tests {
         assert!(is_never_retried(&identity_changed()));
         assert!(is_never_retried(&ConnectError::unauthenticated("no")));
         assert!(!is_never_retried(&ConnectError::unavailable("down")));
+    }
+
+    #[test]
+    fn an_unanswered_source_is_the_fixed_unavailable_refusal() {
+        let error = unanswered();
+        assert_eq!(error.code, ErrorCode::Unavailable);
+        assert!(!is_identity_changed(&error));
+    }
+
+    #[test]
+    fn only_a_servers_unauthenticated_refusal_is_a_refused_credential() {
+        assert!(is_refused_credential(&ConnectError::unauthenticated("no")));
+        assert!(!is_refused_credential(&identity_changed()));
+        assert!(!is_refused_credential(&ConnectError::unavailable("down")));
     }
 
     #[test]

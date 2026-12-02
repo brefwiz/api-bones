@@ -19,6 +19,14 @@
 //! the identity it was keyed under, at most [`MAX_WIRE_IN_FLIGHT`] requests are
 //! in flight per client instance, and at most [`MAX_QUEUED_CHUNKS`] chunks wait
 //! per identity. These are platform constants with no knob.
+//!
+//! A server that refuses the credential a call carried as `unauthenticated` is
+//! answered once: the client source renews that credential, calls refused on
+//! the same credential share one renewal, and the call is sent again with the
+//! renewed one when it still speaks for the same caller. A source that cannot
+//! renew fails the call as `unavailable`; a renewal for another caller fails
+//! it as an identity change; a source with nothing newer leaves the server's
+//! own refusal.
 
 mod admit;
 mod chunk;
@@ -31,6 +39,7 @@ mod key;
 mod macros;
 mod paged;
 mod paged_client;
+mod refresh;
 mod results;
 mod span;
 mod wire;
@@ -47,7 +56,7 @@ pub use grouped::{
 };
 pub use item_error::{
     BATCH_IDENTITY_CHANGED, BATCH_ITEM_TOO_LARGE, BATCH_RESPONSE_MISMATCH, BATCH_TOO_LARGE,
-    ItemErrorParts, is_never_retried, item_error_to_connect,
+    ItemErrorParts, is_never_retried, item_error_to_connect, unanswered,
 };
 pub use items::{ItemsSpec, run_items};
 pub use key::{
@@ -57,6 +66,7 @@ pub use key::{
 };
 pub use paged::{BONES_LIST_CACHE, BONES_NOT_MODIFIED, ListFn, not_modified};
 pub use paged_client::Paged;
+pub use refresh::{RefreshFlights, RefreshGuard, Refreshed};
 pub use results::{BatchResults, ItemResult};
 pub use span::{BatchRecord, Observer, Outcome};
 pub use wire::{BatchFn, Boxed, Wire, WireResults};
