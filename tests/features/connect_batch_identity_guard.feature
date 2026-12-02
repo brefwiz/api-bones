@@ -7,7 +7,9 @@ Feature: Batched reads under an identity guard
   and organization. The SDK re-reads the credential before each send and again
   before the answer is delivered. A changed identity fails every caller of the
   window or chunk as unauthenticated with BATCH_IDENTITY_CHANGED, sends nothing
-  further, and keeps the results already delivered.
+  further, and keeps the results already delivered. A session source that
+  cannot answer fails every caller as unavailable, with no ErrorInfo and none
+  of the source's own words.
 
   @db
   Scenario Outline: A <failure> during a grouped continuation preserves delivered items only
@@ -17,14 +19,14 @@ Feature: Batched reads under an identity guard
     And the part lists page 1 at a time
     And the caller has started the grouped parts continuation
     When a grouped single-List continuation encounters a "<failure>" in flight
-    Then the grouped continuation retains its delivered prefix and independent group
+    Then the grouped continuation retains its delivered prefix and independent group and is refused as "<refusal>"
     And the server received 1 "BatchListWidgetParts" request
     And the server received 1 "ListWidgetParts" request
 
     Examples:
-      | failure        |
-      | identity change |
-      | source failure  |
+      | failure         | refusal            |
+      | identity change | identity changed   |
+      | source failure  | source unavailable |
 
   Scenario: An identity change before the flush fails the whole window as unauthenticated and sends nothing
     Given the organization "acme" has widgets "w1,w2"
@@ -112,8 +114,8 @@ Feature: Batched reads under an identity guard
     Given the organization "acme" has widgets "w1,w2"
     And the caller is "ada" of organization "acme"
     When the callers get "w1,w2" and the session source fails before flush
-    Then every position fails with "unauthenticated"
-    And every position carries the ErrorInfo "BATCH_IDENTITY_CHANGED"
+    Then every position fails with "unavailable"
+    And no position carries an ErrorInfo
     And the server received no request
 
   Scenario: A session source failure during a request discards its response
@@ -121,8 +123,8 @@ Feature: Batched reads under an identity guard
     And the caller is "ada" of organization "acme"
     And the session source fails while the server handles a batch request
     When the caller batch-gets "w1,w2"
-    Then every position fails with "unauthenticated"
-    And every position carries the ErrorInfo "BATCH_IDENTITY_CHANGED"
+    Then every position fails with "unavailable"
+    And no position carries an ErrorInfo
     And the server received 1 "BatchGetWidgets" request
 
   Scenario Outline: A same-identity source returning <failure> before flush sends nothing

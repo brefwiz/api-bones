@@ -114,10 +114,12 @@ impl<C> Batched<C> {
                     .await
                 }
                 .await;
-                if result
-                    .as_ref()
-                    .is_err_and(|error| error.code == connectrpc::ErrorCode::Unauthenticated)
-                {
+                // A credential lost to the caller or a source that cannot
+                // answer both end the chain the cache holds for the walk.
+                if result.as_ref().is_err_and(|error| {
+                    error.code == connectrpc::ErrorCode::Unauthenticated
+                        || crate::item_error::is_unanswered(error)
+                }) {
                     cache.clear();
                 }
                 result
@@ -697,10 +699,15 @@ mod tests {
                 .first_page()
                 .await
                 .expect_err("lost credential");
-            assert_eq!(
-                rpc_error(&error).code,
+            // A source that cannot answer ends the chain as the fixed
+            // `unavailable` refusal; only a credential lost to the caller is
+            // an `unauthenticated` one.
+            let expected = if failure {
+                connectrpc::ErrorCode::Unavailable
+            } else {
                 connectrpc::ErrorCode::Unauthenticated
-            );
+            };
+            assert_eq!(rpc_error(&error).code, expected);
             assert!(client.revisions.is_empty());
             assert_eq!(&*held.items, &[7]);
         }

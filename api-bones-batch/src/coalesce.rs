@@ -423,8 +423,8 @@ where
                     )
                 })
                 .await;
-            if self.wire.verify(call.guard).await.is_err() {
-                return fail(item_error::identity_changed());
+            if let Err(error) = self.wire.verify(call.guard).await {
+                return fail(error);
             }
             return vec![answer];
         }

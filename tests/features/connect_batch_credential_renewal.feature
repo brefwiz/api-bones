@@ -36,7 +36,7 @@ Feature: Batched reads renew a refused credential once
 
     Examples:
       | failure                                    | sent       | code            |
-      | cannot answer                              | 0 requests | unauthenticated |
+      | cannot answer                              | 0 requests | unavailable     |
       | cannot renew the caller's credential       | 1 request  | unavailable     |
 
   Scenario: A credential renewed to another caller is refused and nothing more is sent
