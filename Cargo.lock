@@ -105,7 +105,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "api-bones"
-version = "28.4.0"
+version = "28.5.0"
 dependencies = [
  "api-bones-i18n",
  "api-bones-rt",
@@ -165,7 +165,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-batch"
-version = "0.14.5"
+version = "0.14.6"
 dependencies = [
  "api-bones",
  "api-bones-page",
@@ -341,7 +341,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-page"
-version = "0.14.5"
+version = "0.14.6"
 dependencies = [
  "api-bones",
  "api-bones-rt",
@@ -375,7 +375,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-reqwest"
-version = "24.0.5"
+version = "24.0.6"
 dependencies = [
  "api-bones",
  "mockito",
@@ -412,7 +412,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "api-bones",
  "api-bones-batch",
@@ -500,7 +500,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk-ffi"
-version = "0.4.5"
+version = "0.4.6"
 dependencies = [
  "api-bones",
  "api-bones-batch",
@@ -553,7 +553,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk-macros"
-version = "0.7.5"
+version = "0.7.6"
 dependencies = [
  "api-bones-sdk",
  "api-bones-sdk-model",
@@ -618,7 +618,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-test"
-version = "25.0.5"
+version = "25.0.6"
 dependencies = [
  "api-bones",
  "async-nats",
@@ -640,7 +640,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-test-service-l2"
-version = "0.8.5"
+version = "0.8.6"
 dependencies = [
  "api-bones",
  "api-bones-page",
@@ -663,7 +663,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-tower"
-version = "14.0.5"
+version = "14.0.6"
 dependencies = [
  "api-bones",
  "http",
@@ -678,7 +678,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-transport"
-version = "0.9.5"
+version = "0.9.6"
 dependencies = [
  "api-bones",
  "api-bones-rt",
