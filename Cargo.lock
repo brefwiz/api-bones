@@ -165,7 +165,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-batch"
-version = "0.14.6"
+version = "0.14.7"
 dependencies = [
  "api-bones",
  "api-bones-page",
@@ -412,7 +412,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk"
-version = "0.9.6"
+version = "0.9.7"
 dependencies = [
  "api-bones",
  "api-bones-batch",
@@ -500,7 +500,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk-ffi"
-version = "0.4.6"
+version = "0.4.7"
 dependencies = [
  "api-bones",
  "api-bones-batch",
@@ -553,7 +553,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk-macros"
-version = "0.7.6"
+version = "0.7.7"
 dependencies = [
  "api-bones-sdk",
  "api-bones-sdk-model",
@@ -640,7 +640,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-test-service-l2"
-version = "0.8.6"
+version = "0.8.7"
 dependencies = [
  "api-bones",
  "api-bones-page",

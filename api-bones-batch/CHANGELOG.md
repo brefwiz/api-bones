@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.14.7] - 2026-12-02
+
+### Other
+
+- Merge pull request 'fix(batch): a credential source that cannot answer ends the call as unavailable' (#359) from fix/batch-source-failure-unavailable into rc
+
 ## [0.14.6] - 2026-12-02
 
 ### Other

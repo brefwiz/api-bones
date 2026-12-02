@@ -1,6 +1,6 @@
 [package]
 name = "api-bones-batch"
-version = "0.14.6"
+version = "0.14.7"
 publish = ["brefwiz"]
 edition = "2024"
 rust-version = "1.85"
