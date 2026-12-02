@@ -1,0 +1,37 @@
+{
+  "name": "@brefwiz/api-bones-i18n",
+  "version": "0.1.0",
+  "description": "Platform locale negotiation and stored content locales, the TypeScript twin of the api-bones-i18n crate",
+  "author": "Brefwiz Team",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "main": "dist/index.js",
+  "module": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "test": "tsc -p tsconfig.test.json && vitest run"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^22.20.1",
+    "typescript": "^5.0.0",
+    "vitest": "^4.1.0"
+  },
+  "publishConfig": {
+    "registry": "https://git.brefwiz.com/api/packages/brefwiz/npm/",
+    "access": "public"
+  }
+}

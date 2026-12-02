@@ -120,6 +120,8 @@ Feature: Errors render in the viewer's locale from the owner's catalog
       | data_loss           | Server error              | Something went wrong on our end. Please try again later.                    |
       | unauthenticated     | Sign in required          | Your session has expired. Please sign in again.                             |
 
+  # A locale or tag expands `\uXXXX` as arguments do, written `\\uXXXX` in a
+  # table cell: only ASCII letters fold, and U+0085 is white space.
   Scenario Outline: The viewer's locale is negotiated over the platform locales
     Given a Connect error "failed_precondition" whose ErrorInfo has code "ARCHIVED", emitter "acme" and args "(none)"
     When the error is localized for "<locale>"
@@ -145,6 +147,8 @@ Feature: Errors render in the viewer's locale from the owner's catalog
       | zh-Hans-HK | 此工作区已归档。                        |
       | zh-TW      | This workspace is archived.             |
       | zh-Hant    | This workspace is archived.             |
+      | \\u212ao   | This workspace is archived.             |
+      | \\u0085fr  | Cet espace de travail est archivé.      |
       | ar         | This workspace is archived.             |
       | xx         | This workspace is archived.             |
       | *          | This workspace is archived.             |
@@ -517,29 +521,40 @@ Feature: Errors render in the viewer's locale from the owner's catalog
     Then the result is the case's expected tag or its InvalidLanguageTag refusal
 
     Examples:
-      | case                                 |
-      | canonical lower-case language        |
-      | canonical region                     |
-      | canonical underscore                 |
-      | canonical script                     |
-      | canonical script and region, trimmed |
-      | canonical tag outside the registry   |
-      | canonical variant                    |
-      | canonical extension                  |
-      | canonical three-letter language      |
-      | refused empty                        |
-      | refused blank                        |
-      | refused one letter                   |
-      | refused trailing hyphen              |
-      | refused leading hyphen               |
-      | refused empty subtag                 |
-      | refused space                        |
-      | refused punctuation                  |
-      | refused digits as language           |
-      | refused long subtag                  |
-      | refused dangling singleton           |
-      | refused non-ascii                    |
-      | refused over 35 characters           |
+      | case                                    |
+      | canonical lower-case language           |
+      | canonical region                        |
+      | canonical underscore                    |
+      | canonical script                        |
+      | canonical script and region, trimmed    |
+      | canonical tag outside the registry      |
+      | canonical variant                       |
+      | canonical extension                     |
+      | canonical three-letter language         |
+      | refused empty                           |
+      | refused blank                           |
+      | refused one letter                      |
+      | refused trailing hyphen                 |
+      | refused leading hyphen                  |
+      | refused empty subtag                    |
+      | refused space                           |
+      | refused punctuation                     |
+      | refused digits as language              |
+      | refused long subtag                     |
+      | refused dangling singleton              |
+      | refused non-ascii                       |
+      | refused over 35 characters              |
+      | refused four-letter language            |
+      | refused eight-letter language           |
+      | refused grandfathered irregular         |
+      | refused private-use only                |
+      | canonical extlang and region            |
+      | canonical numeric region                |
+      | canonical script title case             |
+      | canonical private-use tail lower case   |
+      | refused extension ending on a singleton |
+      | refused byte-order mark                 |
+      | canonical next-line is trimmed          |
 
   Scenario Outline: A same-language content locale is picked
     Given the content-locale case "<case>"
@@ -557,6 +572,14 @@ Feature: Errors render in the viewer's locale from the owner's catalog
       | pick exact tag outside the registry             |
       | pick no reader gets nb content                  |
       | pick iw reader gets he content                  |
+      | pick pt reader gets pt-BR content               |
+      | pick pt-BR reader gets pt-PT content            |
+      | pick nn reader gets nb content                  |
+      | pick no-NO reader gets nb content               |
+      | pick he reader gets iw content                  |
+      | pick zh reader gets zh-Hans content             |
+      | pick zh-CN reader gets zh-Hans content          |
+      | pick zh-SG reader gets zh-Hans content          |
 
   Scenario Outline: A content locale is never picked across scripts
     Given the content-locale case "<case>"
@@ -568,6 +591,8 @@ Feature: Errors render in the viewer's locale from the owner's catalog
       | pick zh-Hant reader is not served zh-Hans                   |
       | pick zh-TW reader gets zh-Hant content outside the registry |
       | pick zh-Hans-CN reader gets zh-CN content                   |
+      | pick zh-TW reader is not served zh-Hans                     |
+      | pick zh-Hant-TW reader is not served zh-Hans                |
 
   Scenario Outline: Accept-Language q-order decides the pick
     Given the content-locale case "<case>"
@@ -591,6 +616,10 @@ Feature: Errors render in the viewer's locale from the owner's catalog
       | pick exponent q=1e0 ranks as 1               |
       | pick q=nan skips the entry                   |
       | pick q=inf skips the entry                   |
+      | pick four-letter language entry is skipped   |
+      | pick byte-order-mark entry is skipped        |
+      | pick byte-order mark in q skips the entry    |
+      | pick next-line around a tag is trimmed       |
 
   Scenario Outline: The fallback content locale is served
     Given the content-locale case "<case>"
@@ -598,10 +627,32 @@ Feature: Errors render in the viewer's locale from the owner's catalog
     Then the result is the case's expected content locale
 
     Examples:
-      | case                                                          |
-      | pick primary outside the registry                             |
-      | pick unmatched request serves the primary                     |
-      | pick empty header serves the primary                          |
-      | pick primary absent from available serves the first available |
-      | pick empty available serves the primary                       |
-      | pick malformed available tag is kept verbatim and not matched |
+      | case                                                            |
+      | pick primary outside the registry                               |
+      | pick unmatched request serves the primary                       |
+      | pick empty header serves the primary                            |
+      | pick primary absent from available serves the first available   |
+      | pick empty available serves the primary                         |
+      | pick malformed available tag is kept verbatim and not matched   |
+      | pick Kelvin-sign available tag is kept verbatim and not matched |
+
+  # S36: one tag, with no list, quality or default.
+  Scenario Outline: One tag selects a platform locale or none
+    When the tag "<tag>" is matched to a platform locale
+    Then the matched locale is "<matched>"
+
+    Examples:
+      | tag        | matched |
+      | fr         | fr      |
+      | pt_br      | pt-BR   |
+      | pt-PT      | pt-BR   |
+      | no         | nb      |
+      | iw         | he      |
+      | zh-Hans-CN | zh-Hans |
+      | zh-TW      | (none)  |
+      | xx         | (none)  |
+      | *          | (none)  |
+      |            | (none)  |
+      | Ko         | ko      |
+      | \\u212ao   | (none)  |
+      | \\u0085fr  | fr      |

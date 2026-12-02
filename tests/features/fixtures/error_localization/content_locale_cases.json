@@ -449,5 +449,217 @@
     "primary": "fr",
     "expect": "en",
     "group": "q_order"
+  },
+  {
+    "name": "refused four-letter language",
+    "fn": "canonical_tag",
+    "tag": "abcd",
+    "expect": null,
+    "group": "canonical"
+  },
+  {
+    "name": "refused eight-letter language",
+    "fn": "canonical_tag",
+    "tag": "abcdefgh-CA",
+    "expect": null,
+    "group": "canonical"
+  },
+  {
+    "name": "refused grandfathered irregular",
+    "fn": "canonical_tag",
+    "tag": "i-klingon",
+    "expect": null,
+    "group": "canonical"
+  },
+  {
+    "name": "refused private-use only",
+    "fn": "canonical_tag",
+    "tag": "x-private",
+    "expect": null,
+    "group": "canonical"
+  },
+  {
+    "name": "canonical extlang and region",
+    "fn": "canonical_tag",
+    "tag": "zh-yue-hk",
+    "expect": "zh-yue-HK",
+    "group": "canonical"
+  },
+  {
+    "name": "canonical numeric region",
+    "fn": "canonical_tag",
+    "tag": "es-419",
+    "expect": "es-419",
+    "group": "canonical"
+  },
+  {
+    "name": "canonical script title case",
+    "fn": "canonical_tag",
+    "tag": "sr-latn-rs",
+    "expect": "sr-Latn-RS",
+    "group": "canonical"
+  },
+  {
+    "name": "canonical private-use tail lower case",
+    "fn": "canonical_tag",
+    "tag": "EN-us-X-Twain",
+    "expect": "en-US-x-twain",
+    "group": "canonical"
+  },
+  {
+    "name": "refused extension ending on a singleton",
+    "fn": "canonical_tag",
+    "tag": "en-a-x",
+    "expect": null,
+    "group": "canonical"
+  },
+  {
+    "name": "refused byte-order mark",
+    "fn": "canonical_tag",
+    "tag": "\ufefffr",
+    "expect": null,
+    "group": "canonical"
+  },
+  {
+    "name": "canonical next-line is trimmed",
+    "fn": "canonical_tag",
+    "tag": "\u0085fr",
+    "expect": "fr",
+    "group": "canonical"
+  },
+  {
+    "name": "pick pt reader gets pt-BR content",
+    "fn": "pick_content_locale",
+    "accept_language": "pt",
+    "available": ["pt-BR", "en"],
+    "primary": "en",
+    "expect": "pt-BR",
+    "group": "same_language"
+  },
+  {
+    "name": "pick pt-BR reader gets pt-PT content",
+    "fn": "pick_content_locale",
+    "accept_language": "pt-BR",
+    "available": ["pt-PT", "en"],
+    "primary": "en",
+    "expect": "pt-PT",
+    "group": "same_language"
+  },
+  {
+    "name": "pick nn reader gets nb content",
+    "fn": "pick_content_locale",
+    "accept_language": "nn",
+    "available": ["nb", "en"],
+    "primary": "en",
+    "expect": "nb",
+    "group": "same_language"
+  },
+  {
+    "name": "pick no-NO reader gets nb content",
+    "fn": "pick_content_locale",
+    "accept_language": "no-NO",
+    "available": ["nb", "en"],
+    "primary": "en",
+    "expect": "nb",
+    "group": "same_language"
+  },
+  {
+    "name": "pick he reader gets iw content",
+    "fn": "pick_content_locale",
+    "accept_language": "he",
+    "available": ["iw", "en"],
+    "primary": "en",
+    "expect": "iw",
+    "group": "same_language"
+  },
+  {
+    "name": "pick zh reader gets zh-Hans content",
+    "fn": "pick_content_locale",
+    "accept_language": "zh",
+    "available": ["zh-Hans", "en"],
+    "primary": "en",
+    "expect": "zh-Hans",
+    "group": "same_language"
+  },
+  {
+    "name": "pick zh-CN reader gets zh-Hans content",
+    "fn": "pick_content_locale",
+    "accept_language": "zh-CN",
+    "available": ["zh-Hans", "en"],
+    "primary": "en",
+    "expect": "zh-Hans",
+    "group": "same_language"
+  },
+  {
+    "name": "pick zh-SG reader gets zh-Hans content",
+    "fn": "pick_content_locale",
+    "accept_language": "zh-SG",
+    "available": ["zh-Hans", "en"],
+    "primary": "en",
+    "expect": "zh-Hans",
+    "group": "same_language"
+  },
+  {
+    "name": "pick zh-TW reader is not served zh-Hans",
+    "fn": "pick_content_locale",
+    "accept_language": "zh-TW",
+    "available": ["zh-Hans", "en"],
+    "primary": "en",
+    "expect": "en",
+    "group": "cross_script"
+  },
+  {
+    "name": "pick zh-Hant-TW reader is not served zh-Hans",
+    "fn": "pick_content_locale",
+    "accept_language": "zh-Hant-TW",
+    "available": ["zh-Hans", "en"],
+    "primary": "en",
+    "expect": "en",
+    "group": "cross_script"
+  },
+  {
+    "name": "pick four-letter language entry is skipped",
+    "fn": "pick_content_locale",
+    "accept_language": "abcd, fr",
+    "available": ["fr", "en"],
+    "primary": "en",
+    "expect": "fr",
+    "group": "q_order"
+  },
+  {
+    "name": "pick byte-order-mark entry is skipped",
+    "fn": "pick_content_locale",
+    "accept_language": "\ufeffja, fr",
+    "available": ["ja", "fr"],
+    "primary": "en",
+    "expect": "fr",
+    "group": "q_order"
+  },
+  {
+    "name": "pick byte-order mark in q skips the entry",
+    "fn": "pick_content_locale",
+    "accept_language": "ja;q=\ufeff0.9, fr;q=0.5",
+    "available": ["ja", "fr"],
+    "primary": "en",
+    "expect": "fr",
+    "group": "q_order"
+  },
+  {
+    "name": "pick next-line around a tag is trimmed",
+    "fn": "pick_content_locale",
+    "accept_language": "\u0085ja, fr",
+    "available": ["ja", "fr"],
+    "primary": "en",
+    "expect": "ja",
+    "group": "q_order"
+  },
+  {
+    "name": "pick Kelvin-sign available tag is kept verbatim and not matched",
+    "fn": "pick_content_locale",
+    "accept_language": "ko",
+    "available": ["\u212ao", "en"],
+    "primary": "en",
+    "expect": "en",
+    "group": "fallback"
   }
 ]

@@ -21,10 +21,11 @@ for (const file of readdirSync(source).sort()) {
 }
 if (!catalogs[BASE]) throw new Error("catalogs/errors/en.json is missing");
 
-// The platform locale list is the one in the module that negotiates over it.
-const module = readFileSync(join(here, "..", "src", "error-localization.ts"), "utf8");
-const listed = /export const PLATFORM_LOCALES[^=]*=\s*\[([^\]]*)\]/.exec(module);
-if (!listed) throw new Error("PLATFORM_LOCALES not found in src/error-localization.ts");
+// The platform locale list is the one @brefwiz/api-bones-i18n negotiates over,
+// read from its source so embedding does not wait for that package's build.
+const registry = readFileSync(join(here, "..", "..", "api-bones-i18n-ts", "src", "locale.ts"), "utf8");
+const listed = /export const PLATFORM_LOCALES[^=]*=\s*\[([^\]]*)\]/.exec(registry);
+if (!listed) throw new Error("PLATFORM_LOCALES not found in api-bones-i18n-ts/src/locale.ts");
 const platform = [...listed[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
 
 const loaderLocales = Object.keys(catalogs).filter((locale) => locale !== BASE).sort();

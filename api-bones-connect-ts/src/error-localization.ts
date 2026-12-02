@@ -6,6 +6,7 @@
  * `api-bones-i18n` crate and both answer `tests/features/error_localization.feature`.
  */
 
+import { DEFAULT_LOCALE, negotiateLocale, PLATFORM_LOCALES } from "@brefwiz/api-bones-i18n";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { parse, TYPE, type MessageFormatElement } from "@formatjs/icu-messageformat-parser";
 import { IntlMessageFormat, type Formats } from "intl-messageformat";
@@ -23,6 +24,14 @@ import {
 } from "./error-info.js";
 
 export { ErrorArgError, type ErrorArgRule } from "./error-info.js";
+export {
+  canonicalTag,
+  DEFAULT_LOCALE,
+  LOCALE_ALIASES,
+  negotiateLocale,
+  pickContentLocale,
+  PLATFORM_LOCALES,
+} from "@brefwiz/api-bones-i18n";
 
 /** The typed, bounded arguments of one message, in ascending key order. */
 export type ErrorArgs = ReadonlyMap<string, ErrorArg>;
@@ -69,186 +78,6 @@ export class LocalizeOptionsError extends Error {
     super(`option refused: ${rule}`);
     this.rule = rule;
   }
-}
-
-// ---------------------------------------------------------------------------
-// Locale negotiation: the committed copy of core-ui's platform locale registry.
-
-export const DEFAULT_LOCALE = "en";
-export const PLATFORM_LOCALES: readonly string[] = [
-  "en", "fr", "de", "es", "it", "pt-BR", "nl", "sv", "da", "fi", "nb", "pl", "cs", "sk", "sl",
-  "hr", "hu", "ro", "bg", "el", "et", "lv", "lt", "tr", "ja", "ko", "zh-Hans", "he", "ar",
-];
-export const LOCALE_ALIASES: Readonly<Record<string, string>> = {
-  no: "nb",
-  nn: "nb",
-  iw: "he",
-  pt: "pt-BR",
-  zh: "zh-Hans",
-  "zh-cn": "zh-Hans",
-  "zh-sg": "zh-Hans",
-};
-
-function exactLocale(lower: string): string | undefined {
-  return (
-    PLATFORM_LOCALES.find((code) => code.toLowerCase() === lower) ??
-    (own(LOCALE_ALIASES, lower) ? LOCALE_ALIASES[lower] : undefined)
-  );
-}
-
-function matchLocale(tag: string): string | undefined {
-  const lower = tag.trim().replaceAll("_", "-").toLowerCase();
-  if (lower === "" || lower === "*") return undefined;
-  const exact = exactLocale(lower);
-  if (exact) return exact;
-  const [language, ...subtags] = lower.split("-");
-  if (language === "zh") return subtags.includes("hans") ? "zh-Hans" : undefined;
-  return exactLocale(language);
-}
-
-// The forms a Rust `f64` parse accepts. `inf` and `nan` parse, so a later
-// `q` overrides them; the range check refuses them as a final value.
-const QUALITY_NUMBER = /^[+-]?((\d+\.?\d*|\.\d+)(e[+-]?\d+)?|inf(inity)?|nan)$/i;
-
-// Any `q` that is not a number refuses the whole entry. Rust counterpart: `quality`.
-function quality(params: string): number | undefined {
-  let q = 1;
-  for (const raw of params.split(";")) {
-    const param = raw.trim();
-    if (param.startsWith("q=") || param.startsWith("Q=")) {
-      const text = param.slice(2).trim();
-      if (!QUALITY_NUMBER.test(text)) return undefined;
-      q = Number(text);
-    }
-  }
-  return Number.isFinite(q) && q > 0 && q <= 1 ? q : undefined;
-}
-
-/** A BCP 47 tag or an Accept-Language value, as a platform locale. */
-export function negotiateLocale(requested: string): string {
-  const entries: Array<{ q: number; tag: string }> = [];
-  for (const entry of requested.split(",")) {
-    const cut = entry.indexOf(";");
-    const q = quality(cut < 0 ? "" : entry.slice(cut + 1));
-    if (q !== undefined) entries.push({ q, tag: cut < 0 ? entry : entry.slice(0, cut) });
-  }
-  entries.sort((a, b) => b.q - a.q);
-  for (const { tag } of entries) {
-    const matched = matchLocale(tag);
-    if (matched) return matched;
-  }
-  return DEFAULT_LOCALE;
-}
-
-// ---------------------------------------------------------------------------
-// Stored content locales: per-locale content keeps its tag as written.
-// Rust counterpart: `canonical_tag` and `pick_content_locale`, same fixture.
-
-const MAX_TAG_LEN = 35;
-const ALPHANUMERIC = /^[A-Za-z0-9]+$/;
-const ALPHABETIC = /^[A-Za-z]+$/;
-
-/**
- * The canonical BCP 47 form of a language tag, for stored content, or `null`
- * when the text is not a language tag.
- *
- * The language is lower case, a four-letter script title case, a two-letter
- * region upper case, everything else lower case; `_` reads as `-` and
- * surrounding blanks are trimmed. Any well-formed tag is accepted, not only
- * the platform's locales: a tour written for French Polynesia is `ty-PF`.
- *
- * The rules are api-bones' own, written out rather than delegated to
- * `Intl.getCanonicalLocales`, whose accept/reject set and output depend on the
- * runtime's CLDR data (it resolves extlangs and aliases, and rejects tags the
- * platform stores). Rules: at most 35 characters;
- * subtags of 1 to 8 ASCII letters or digits; a 2 or 3 letter language first;
- * a single-character subtag opens an extension whose remaining subtags are
- * kept lower case, and a tag may not end on that singleton.
- */
-export function canonicalTag(raw: string): string | null {
-  const tag = raw.trim().replace(/_/g, "-");
-  if (tag === "" || tag.length > MAX_TAG_LEN) return null;
-  const out: string[] = [];
-  let afterSingleton = false;
-  const subtags = tag.split("-");
-  for (let index = 0; index < subtags.length; index++) {
-    const subtag = subtags[index] as string;
-    if (subtag.length === 0 || subtag.length > 8 || !ALPHANUMERIC.test(subtag)) return null;
-    const lower = subtag.toLowerCase();
-    const alphabetic = ALPHABETIC.test(subtag);
-    if (index === 0) {
-      if (subtag.length < 2 || subtag.length > 3 || !alphabetic) return null;
-      out.push(lower);
-    } else if (afterSingleton) {
-      out.push(lower);
-    } else if (subtag.length === 1) {
-      afterSingleton = true;
-      out.push(lower);
-    } else if (subtag.length === 4 && alphabetic) {
-      out.push(lower.charAt(0).toUpperCase() + lower.slice(1));
-    } else if (subtag.length === 2 && alphabetic) {
-      out.push(subtag.toUpperCase());
-    } else {
-      out.push(lower);
-    }
-  }
-  if (afterSingleton && (out[out.length - 1] as string).length === 1) return null;
-  return out.join("-");
-}
-
-function requestedContentTags(acceptLanguage: string): string[] {
-  const entries: { q: number; tag: string }[] = [];
-  for (const entry of acceptLanguage.split(",")) {
-    const at = entry.indexOf(";");
-    const tag = at < 0 ? entry : entry.slice(0, at);
-    const q = quality(at < 0 ? "" : entry.slice(at + 1));
-    const canonical = canonicalTag(tag);
-    if (q !== undefined && canonical !== null) entries.push({ q, tag: canonical });
-  }
-  return entries.sort((a, b) => b.q - a.q).map((e) => e.tag);
-}
-
-function contentLanguageOf(tag: string): string {
-  return tag.split("-")[0] as string;
-}
-
-function sameContentLanguage(a: string, b: string): boolean {
-  const x = matchLocale(a);
-  const y = matchLocale(b);
-  if (x !== undefined && y !== undefined) return x === y;
-  if (x === undefined && y === undefined) {
-    return contentLanguageOf(a.trim()).toLowerCase() === contentLanguageOf(b.trim()).toLowerCase();
-  }
-  return false;
-}
-
-/**
- * The locale of stored per-locale content a reader is served.
- *
- * Stored content tags are not UI locales: `fr-CA` and `ty-PF` are kept as
- * written. For each tag the reader asks for (`acceptLanguage`, by `q`): the
- * same canonical tag in `available`, else the first available tag of the same
- * language (both select the same platform locale through `matchLocale`, or
- * both are outside the registry with the same language subtag; `zh-Hant` is
- * not `zh-Hans`). When nothing matches: `primary` if available, else the first
- * available tag. Never empty: with nothing available the answer is `primary`.
- */
-export function pickContentLocale(
-  acceptLanguage: string,
-  available: readonly string[],
-  primary: string,
-): string {
-  const key = (tag: string): string => canonicalTag(tag) ?? tag;
-  const keys = available.map(key);
-  for (const wanted of requestedContentTags(acceptLanguage)) {
-    const exact = keys.indexOf(wanted);
-    if (exact >= 0) return available[exact] as string;
-    const same = keys.findIndex((have) => sameContentLanguage(have, wanted));
-    if (same >= 0) return available[same] as string;
-  }
-  const primaryAt = keys.indexOf(key(primary));
-  if (primaryAt >= 0) return available[primaryAt] as string;
-  return available.length > 0 ? (available[0] as string) : primary;
 }
 
 // ---------------------------------------------------------------------------

@@ -296,6 +296,7 @@ fn given_problem(world: &mut LocalizationWorld, fixture: String) {
 
 #[when(expr = "the error is localized for {string}")]
 fn when_localized(world: &mut LocalizationWorld, locale: String) {
+    let locale = expand(&locale);
     let options = LocalizeOptions::default();
     let localized = match world.subject.as_ref().expect("no error given") {
         LocalizationSubject::Connect(error) => api_bones::i18n::localize(error, &locale, &options),
@@ -670,4 +671,16 @@ fn then_content_result(world: &mut LocalizationWorld) {
         "{}",
         world.content_case.as_ref().expect("no case given")["name"]
     );
+}
+
+#[when(expr = "the tag {string} is matched to a platform locale")]
+fn when_tag_matched(world: &mut LocalizationWorld, tag: String) {
+    let matched = api_bones_i18n::match_locale(&expand(&tag));
+    world.matched = Some(matched);
+}
+
+#[then(expr = "the matched locale is {string}")]
+fn then_matched(world: &mut LocalizationWorld, expected: String) {
+    let expected = (expected != "(none)").then_some(expected.as_str());
+    assert_eq!(world.matched.expect("no tag was matched"), expected);
 }
