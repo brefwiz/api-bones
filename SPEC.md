@@ -470,8 +470,10 @@ sdk_surfaces:
   # renders in the viewer's locale from the owner's catalog. Catalog key
   # resolution, fallback, locale negotiation and argument bounds have one
   # definition tested in both languages; CLDR plural/number/date formatting is
-  # native per language (CTO carve-out 2026-11-20). No `owns:` — this surface
-  # names no RPC endpoint.
+  # native per language (CTO carve-out 2026-11-20), and content-locale
+  # negotiation: canonical BCP 47 tags and picking a content locale from
+  # Accept-Language (same language, never across scripts, q-order). No `owns:` —
+  # this surface names no RPC endpoint.
   error-localization:
     contract: tests/features/error_localization.feature
     targets:

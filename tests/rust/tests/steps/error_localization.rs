@@ -618,3 +618,56 @@ fn then_cldr(world: &mut LocalizationWorld) {
         assert_eq!(tagged, pin, "{name} is not CLDR {pin}");
     }
 }
+
+#[given(expr = "the content-locale case {string}")]
+fn given_content_case(world: &mut LocalizationWorld, name: String) {
+    let body = std::fs::read_to_string(fixtures().join("content_locale_cases.json"))
+        .expect("the content-locale fixture is readable");
+    let cases: Vec<serde_json::Value> =
+        serde_json::from_str(&body).expect("the content-locale fixture is JSON");
+    let case = cases
+        .into_iter()
+        .find(|case| case["name"] == name.as_str())
+        .unwrap_or_else(|| panic!("no content-locale case named {name}"));
+    world.content_case = Some(case);
+}
+
+#[when(expr = "the tag is canonicalised")]
+fn when_tag_canonicalised(world: &mut LocalizationWorld) {
+    let case = world.content_case.as_ref().expect("no case given");
+    let tag = case["tag"]
+        .as_str()
+        .expect("a canonical_tag case has a tag");
+    let canonical = api_bones_i18n::canonical_tag(tag).ok();
+    world.content_result = Some(canonical);
+}
+
+#[when(expr = "the content locale is picked")]
+fn when_content_locale_picked(world: &mut LocalizationWorld) {
+    let case = world.content_case.as_ref().expect("no case given");
+    let available: Vec<String> = case["available"]
+        .as_array()
+        .expect("a pick case has available tags")
+        .iter()
+        .map(|tag| tag.as_str().expect("a string").to_owned())
+        .collect();
+    let picked = api_bones_i18n::pick_content_locale(
+        case["accept_language"]
+            .as_str()
+            .expect("an Accept-Language"),
+        &available,
+        case["primary"].as_str().expect("a primary"),
+    );
+    world.content_result = Some(Some(picked));
+}
+
+#[then(expr = "the result is the case's expected tag or its InvalidLanguageTag refusal")]
+#[then(expr = "the result is the case's expected content locale")]
+fn then_content_result(world: &mut LocalizationWorld) {
+    assert_eq!(
+        world.content_result.as_ref().map(Option::as_deref),
+        Some(world.content_case.as_ref().expect("no case given")["expect"].as_str()),
+        "{}",
+        world.content_case.as_ref().expect("no case given")["name"]
+    );
+}

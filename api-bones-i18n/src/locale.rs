@@ -90,6 +90,137 @@ pub fn negotiate_locale(requested: &str) -> &'static str {
         .unwrap_or(DEFAULT_LOCALE)
 }
 
+/// The longest language tag [`canonical_tag`] accepts.
+const MAX_TAG_LEN: usize = 35;
+
+/// The text is not a well-formed language tag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvalidLanguageTag {
+    /// The text as given.
+    pub tag: String,
+}
+
+impl std::fmt::Display for InvalidLanguageTag {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "'{}' is not a language tag", self.tag)
+    }
+}
+
+impl std::error::Error for InvalidLanguageTag {}
+
+/// The canonical BCP 47 form of a language tag, for stored content.
+///
+/// The language is lower case, a four-letter script title case, a two-letter
+/// region upper case, everything else lower case; `_` reads as `-` and
+/// surrounding blanks are trimmed. Any well-formed tag is accepted, not only
+/// the platform's locales: a tour written for French Polynesia is `ty-PF`.
+///
+/// # Errors
+/// [`InvalidLanguageTag`] naming the text when it is not a language tag.
+pub fn canonical_tag(raw: &str) -> Result<String, InvalidLanguageTag> {
+    let bad = || InvalidLanguageTag {
+        tag: raw.to_owned(),
+    };
+    let tag = raw.trim().replace('_', "-");
+    if tag.is_empty() || tag.len() > MAX_TAG_LEN {
+        return Err(bad());
+    }
+    let mut out = Vec::new();
+    let mut after_singleton = false;
+    for (index, subtag) in tag.split('-').enumerate() {
+        if subtag.is_empty()
+            || subtag.len() > 8
+            || !subtag.chars().all(|c| c.is_ascii_alphanumeric())
+        {
+            return Err(bad());
+        }
+        let lower = subtag.to_ascii_lowercase();
+        let alphabetic = subtag.chars().all(|c| c.is_ascii_alphabetic());
+        if index == 0 {
+            if !(2..=3).contains(&subtag.len()) || !alphabetic {
+                return Err(bad());
+            }
+            out.push(lower);
+        } else if after_singleton {
+            out.push(lower);
+        } else if subtag.len() == 1 {
+            after_singleton = true;
+            out.push(lower);
+        } else if subtag.len() == 4 && alphabetic {
+            let mut chars = lower.chars();
+            let head = chars.next().map(|c| c.to_ascii_uppercase());
+            out.push(head.into_iter().chain(chars).collect());
+        } else if subtag.len() == 2 && alphabetic {
+            out.push(subtag.to_ascii_uppercase());
+        } else {
+            out.push(lower);
+        }
+    }
+    if after_singleton && out.last().is_some_and(|last| last.len() == 1) {
+        return Err(bad());
+    }
+    Ok(out.join("-"))
+}
+
+fn language(tag: &str) -> &str {
+    tag.split('-').next().unwrap_or(tag)
+}
+
+/// Whether two tags are the same language for stored content: both select the
+/// same platform locale, or both are outside the registry and share their
+/// language subtag.
+fn same_language(a: &str, b: &str) -> bool {
+    match (match_locale(a), match_locale(b)) {
+        (Some(x), Some(y)) => x == y,
+        (None, None) => language(a.trim()).eq_ignore_ascii_case(language(b.trim())),
+        _ => false,
+    }
+}
+
+/// The canonical tags an Accept-Language value asks for, best first (by
+/// descending `q`, ties in header order; `q=0` and `*` are not asked for; a
+/// malformed entry is skipped).
+fn requested_tags(accept_language: &str) -> Vec<String> {
+    let mut entries: Vec<(f64, String)> = accept_language
+        .split(',')
+        .filter_map(|entry| {
+            let (tag, params) = entry.split_once(';').unwrap_or((entry, ""));
+            Some((quality(params)?, canonical_tag(tag).ok()?))
+        })
+        .collect();
+    entries.sort_by(|a, b| b.0.total_cmp(&a.0));
+    entries.into_iter().map(|(_, tag)| tag).collect()
+}
+
+/// The locale of stored per-locale content a reader is served.
+///
+/// Stored content tags are not UI locales: `fr-CA` and `ty-PF` are kept as
+/// written. For each tag the reader asks for (`accept_language`, by `q`):
+/// the same canonical tag in `available`, else the first available tag of the
+/// same language (both select the same platform locale through
+/// [`match_locale`], or both are outside the registry with the same language
+/// subtag; `zh-Hant` is not `zh-Hans`). When nothing matches: `primary` if
+/// available, else the first available tag. Never empty: with nothing
+/// available the answer is `primary`.
+#[must_use]
+pub fn pick_content_locale(accept_language: &str, available: &[String], primary: &str) -> String {
+    let canonical = |tag: &str| canonical_tag(tag).unwrap_or_else(|_| tag.to_owned());
+    let keys: Vec<String> = available.iter().map(|tag| canonical(tag)).collect();
+    for wanted in requested_tags(accept_language) {
+        if let Some(at) = keys.iter().position(|have| *have == wanted) {
+            return available[at].clone();
+        }
+        if let Some(at) = keys.iter().position(|have| same_language(have, &wanted)) {
+            return available[at].clone();
+        }
+    }
+    let primary_key = canonical(primary);
+    keys.iter()
+        .position(|have| *have == primary_key)
+        .or(if available.is_empty() { None } else { Some(0) })
+        .map_or_else(|| primary.to_owned(), |at| available[at].clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,5 +298,45 @@ mod tests {
             "a malformed q refuses the entry"
         );
         assert_eq!(negotiate_locale("zh-TW, ja;q=0.2"), "ja");
+    }
+
+    /// The shared contract for content-locale negotiation. This unit test, the
+    /// Gherkin scenarios and the TypeScript twin in `api-bones-connect-ts` all
+    /// drive the cases of `content_locale_cases.json`.
+    #[test]
+    fn every_content_locale_case_holds() {
+        let cases: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+            "../../tests/features/fixtures/error_localization/content_locale_cases.json"
+        ))
+        .unwrap();
+        assert!(cases.len() > 30);
+        for case in cases {
+            let name = case["name"].as_str().unwrap();
+            let expect = case["expect"].as_str().map(str::to_owned);
+            let got = if case["fn"] == "canonical_tag" {
+                canonical_tag(case["tag"].as_str().unwrap()).ok()
+            } else {
+                assert_eq!(case["fn"], "pick_content_locale", "{name}");
+                let available: Vec<String> = case["available"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.as_str().unwrap().to_owned())
+                    .collect();
+                Some(pick_content_locale(
+                    case["accept_language"].as_str().unwrap(),
+                    &available,
+                    case["primary"].as_str().unwrap(),
+                ))
+            };
+            assert_eq!(got, expect, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_refused_tag_names_itself() {
+        let err = canonical_tag("fr CA").unwrap_err();
+        assert_eq!(err.tag, "fr CA");
+        assert_eq!(err.to_string(), "'fr CA' is not a language tag");
     }
 }

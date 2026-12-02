@@ -1,0 +1,453 @@
+[
+  {
+    "name": "canonical lower-case language",
+    "fn": "canonical_tag",
+    "tag": "FR",
+    "expect": "fr",
+    "group": "canonical"
+  },
+  {
+    "name": "canonical region",
+    "fn": "canonical_tag",
+    "tag": "fr-ca",
+    "expect": "fr-CA",
+    "group": "canonical"
+  },
+  {
+    "name": "canonical underscore",
+    "fn": "canonical_tag",
+    "tag": "pt_br",
+    "expect": "pt-BR",
+    "group": "canonical"
+  },
+  {
+    "name": "canonical script",
+    "fn": "canonical_tag",
+    "tag": "zh-hant",
+    "expect": "zh-Hant",
+    "group": "canonical"
+  },
+  {
+    "name": "canonical script and region, trimmed",
+    "fn": "canonical_tag",
+    "tag": " zh-hans-cn ",
+    "expect": "zh-Hans-CN",
+    "group": "canonical"
+  },
+  {
+    "name": "canonical tag outside the registry",
+    "fn": "canonical_tag",
+    "tag": "ty-pf",
+    "expect": "ty-PF",
+    "group": "canonical"
+  },
+  {
+    "name": "canonical variant",
+    "fn": "canonical_tag",
+    "tag": "de-CH-1996",
+    "expect": "de-CH-1996",
+    "group": "canonical"
+  },
+  {
+    "name": "canonical extension",
+    "fn": "canonical_tag",
+    "tag": "en-u-ca-gregory",
+    "expect": "en-u-ca-gregory",
+    "group": "canonical"
+  },
+  {
+    "name": "canonical three-letter language",
+    "fn": "canonical_tag",
+    "tag": "FIL",
+    "expect": "fil",
+    "group": "canonical"
+  },
+  {
+    "name": "refused empty",
+    "fn": "canonical_tag",
+    "tag": "",
+    "expect": null,
+    "group": "canonical"
+  },
+  {
+    "name": "refused blank",
+    "fn": "canonical_tag",
+    "tag": " ",
+    "expect": null,
+    "group": "canonical"
+  },
+  {
+    "name": "refused one letter",
+    "fn": "canonical_tag",
+    "tag": "x",
+    "expect": null,
+    "group": "canonical"
+  },
+  {
+    "name": "refused trailing hyphen",
+    "fn": "canonical_tag",
+    "tag": "fr-",
+    "expect": null,
+    "group": "canonical"
+  },
+  {
+    "name": "refused leading hyphen",
+    "fn": "canonical_tag",
+    "tag": "-fr",
+    "expect": null,
+    "group": "canonical"
+  },
+  {
+    "name": "refused empty subtag",
+    "fn": "canonical_tag",
+    "tag": "fr--CA",
+    "expect": null,
+    "group": "canonical"
+  },
+  {
+    "name": "refused space",
+    "fn": "canonical_tag",
+    "tag": "fr CA",
+    "expect": null,
+    "group": "canonical"
+  },
+  {
+    "name": "refused punctuation",
+    "fn": "canonical_tag",
+    "tag": "fr_CA?",
+    "expect": null,
+    "group": "canonical"
+  },
+  {
+    "name": "refused digits as language",
+    "fn": "canonical_tag",
+    "tag": "123",
+    "expect": null,
+    "group": "canonical"
+  },
+  {
+    "name": "refused long subtag",
+    "fn": "canonical_tag",
+    "tag": "fr-toolongsub9",
+    "expect": null,
+    "group": "canonical"
+  },
+  {
+    "name": "refused dangling singleton",
+    "fn": "canonical_tag",
+    "tag": "en-u",
+    "expect": null,
+    "group": "canonical"
+  },
+  {
+    "name": "refused non-ascii",
+    "fn": "canonical_tag",
+    "tag": "fr-é",
+    "expect": null,
+    "group": "canonical"
+  },
+  {
+    "name": "refused over 35 characters",
+    "fn": "canonical_tag",
+    "tag": "fr-aaaaaaaa-aaaaaaaa-aaaaaaaa-aaaaaaaa",
+    "expect": null,
+    "group": "canonical"
+  },
+  {
+    "name": "pick exact tag beats same language",
+    "fn": "pick_content_locale",
+    "accept_language": "fr-CA",
+    "available": ["fr", "fr-CA", "en"],
+    "primary": "en",
+    "expect": "fr-CA",
+    "group": "same_language"
+  },
+  {
+    "name": "pick same language when the exact tag is absent",
+    "fn": "pick_content_locale",
+    "accept_language": "fr-BE",
+    "available": ["fr", "fr-CA", "en"],
+    "primary": "en",
+    "expect": "fr",
+    "group": "same_language"
+  },
+  {
+    "name": "pick pt-PT reader gets pt-BR content",
+    "fn": "pick_content_locale",
+    "accept_language": "pt-PT",
+    "available": ["pt-BR", "en"],
+    "primary": "en",
+    "expect": "pt-BR",
+    "group": "same_language"
+  },
+  {
+    "name": "pick zh-Hant reader is not served zh-Hans",
+    "fn": "pick_content_locale",
+    "accept_language": "zh-Hant",
+    "available": ["zh-Hans", "en"],
+    "primary": "en",
+    "expect": "en",
+    "group": "cross_script"
+  },
+  {
+    "name": "pick zh-TW reader gets zh-Hant content outside the registry",
+    "fn": "pick_content_locale",
+    "accept_language": "zh-TW",
+    "available": ["zh-Hant", "en"],
+    "primary": "en",
+    "expect": "zh-Hant",
+    "group": "cross_script"
+  },
+  {
+    "name": "pick zh-Hans-CN reader gets zh-CN content",
+    "fn": "pick_content_locale",
+    "accept_language": "zh-Hans-CN",
+    "available": ["zh-CN", "en"],
+    "primary": "en",
+    "expect": "zh-CN",
+    "group": "cross_script"
+  },
+  {
+    "name": "pick q order",
+    "fn": "pick_content_locale",
+    "accept_language": "en;q=0.5, ja",
+    "available": ["en", "ja"],
+    "primary": "fr",
+    "expect": "ja",
+    "group": "q_order"
+  },
+  {
+    "name": "pick ties keep header order",
+    "fn": "pick_content_locale",
+    "accept_language": "de, fr",
+    "available": ["fr", "de"],
+    "primary": "en",
+    "expect": "de",
+    "group": "q_order"
+  },
+  {
+    "name": "pick q=0 and star are not asked for",
+    "fn": "pick_content_locale",
+    "accept_language": "*, de;q=0, fr",
+    "available": ["de", "fr"],
+    "primary": "de",
+    "expect": "fr",
+    "group": "q_order"
+  },
+  {
+    "name": "pick malformed entry is skipped",
+    "fn": "pick_content_locale",
+    "accept_language": "not a tag, ja",
+    "available": ["fr", "ja"],
+    "primary": "fr",
+    "expect": "ja",
+    "group": "q_order"
+  },
+  {
+    "name": "pick tag spelling is canonicalised",
+    "fn": "pick_content_locale",
+    "accept_language": "FR_ca",
+    "available": ["en", "fr-CA"],
+    "primary": "en",
+    "expect": "fr-CA",
+    "group": "same_language"
+  },
+  {
+    "name": "pick tour tag fr-CA is exact",
+    "fn": "pick_content_locale",
+    "accept_language": "fr-CA",
+    "available": ["fr-CA", "en"],
+    "primary": "en",
+    "expect": "fr-CA",
+    "group": "same_language"
+  },
+  {
+    "name": "pick primary outside the registry",
+    "fn": "pick_content_locale",
+    "accept_language": "ja",
+    "available": ["ty-PF", "en"],
+    "primary": "ty-PF",
+    "expect": "ty-PF",
+    "group": "fallback"
+  },
+  {
+    "name": "pick same language outside the registry",
+    "fn": "pick_content_locale",
+    "accept_language": "ty-TH",
+    "available": ["ty-PF", "en"],
+    "primary": "en",
+    "expect": "ty-PF",
+    "group": "same_language"
+  },
+  {
+    "name": "pick exact tag outside the registry",
+    "fn": "pick_content_locale",
+    "accept_language": "ty-PF",
+    "available": ["en", "ty-PF"],
+    "primary": "en",
+    "expect": "ty-PF",
+    "group": "same_language"
+  },
+  {
+    "name": "pick unmatched request serves the primary",
+    "fn": "pick_content_locale",
+    "accept_language": "ja",
+    "available": ["fr", "en"],
+    "primary": "fr",
+    "expect": "fr",
+    "group": "fallback"
+  },
+  {
+    "name": "pick empty header serves the primary",
+    "fn": "pick_content_locale",
+    "accept_language": "",
+    "available": ["fr", "en"],
+    "primary": "fr",
+    "expect": "fr",
+    "group": "fallback"
+  },
+  {
+    "name": "pick primary absent from available serves the first available",
+    "fn": "pick_content_locale",
+    "accept_language": "ja",
+    "available": ["de", "fr"],
+    "primary": "en",
+    "expect": "de",
+    "group": "fallback"
+  },
+  {
+    "name": "pick empty available serves the primary",
+    "fn": "pick_content_locale",
+    "accept_language": "fr",
+    "available": [],
+    "primary": "en",
+    "expect": "en",
+    "group": "fallback"
+  },
+  {
+    "name": "pick malformed available tag is kept verbatim and not matched",
+    "fn": "pick_content_locale",
+    "accept_language": "fr-CA",
+    "available": ["fr CA", "en"],
+    "primary": "en",
+    "expect": "en",
+    "group": "fallback"
+  },
+  {
+    "name": "pick no reader gets nb content",
+    "fn": "pick_content_locale",
+    "accept_language": "no",
+    "available": ["nb", "en"],
+    "primary": "en",
+    "expect": "nb",
+    "group": "same_language"
+  },
+  {
+    "name": "pick iw reader gets he content",
+    "fn": "pick_content_locale",
+    "accept_language": "iw",
+    "available": ["he", "en"],
+    "primary": "en",
+    "expect": "he",
+    "group": "same_language"
+  },
+  {
+    "name": "pick q without a leading zero is 0.5",
+    "fn": "pick_content_locale",
+    "accept_language": "en;q=.5, ja;q=0.4",
+    "available": ["en", "ja"],
+    "primary": "fr",
+    "expect": "en",
+    "group": "q_order"
+  },
+  {
+    "name": "pick q=1.0 ranks as 1",
+    "fn": "pick_content_locale",
+    "accept_language": "en;q=0.9, ja;q=1.0",
+    "available": ["en", "ja"],
+    "primary": "fr",
+    "expect": "ja",
+    "group": "q_order"
+  },
+  {
+    "name": "pick q=1.000 ranks as 1",
+    "fn": "pick_content_locale",
+    "accept_language": "en;q=0.9, ja;q=1.000",
+    "available": ["en", "ja"],
+    "primary": "fr",
+    "expect": "ja",
+    "group": "q_order"
+  },
+  {
+    "name": "pick q above 1 skips the entry",
+    "fn": "pick_content_locale",
+    "accept_language": "ja;q=1.5, en",
+    "available": ["en", "ja"],
+    "primary": "fr",
+    "expect": "en",
+    "group": "q_order"
+  },
+  {
+    "name": "pick q that is not a number skips the entry",
+    "fn": "pick_content_locale",
+    "accept_language": "ja;q=abc, en",
+    "available": ["en", "ja"],
+    "primary": "fr",
+    "expect": "en",
+    "group": "q_order"
+  },
+  {
+    "name": "pick spaces around the semicolon are allowed",
+    "fn": "pick_content_locale",
+    "accept_language": "ja;q=0.05, en ; q=0.1",
+    "available": ["en", "ja"],
+    "primary": "fr",
+    "expect": "en",
+    "group": "q_order"
+  },
+  {
+    "name": "pick upper-case Q is a quality",
+    "fn": "pick_content_locale",
+    "accept_language": "ja;q=0.1, en;Q=0.5",
+    "available": ["en", "ja"],
+    "primary": "fr",
+    "expect": "en",
+    "group": "q_order"
+  },
+  {
+    "name": "pick space after the equals sign is allowed",
+    "fn": "pick_content_locale",
+    "accept_language": "en;q=0.05, ja;q= 0.1",
+    "available": ["en", "ja"],
+    "primary": "fr",
+    "expect": "ja",
+    "group": "q_order"
+  },
+  {
+    "name": "pick exponent q=1e0 ranks as 1",
+    "fn": "pick_content_locale",
+    "accept_language": "en;q=0.9, ja;q=1e0",
+    "available": ["en", "ja"],
+    "primary": "fr",
+    "expect": "ja",
+    "group": "q_order"
+  },
+  {
+    "name": "pick q=nan skips the entry",
+    "fn": "pick_content_locale",
+    "accept_language": "ja;q=nan, en",
+    "available": ["en", "ja"],
+    "primary": "fr",
+    "expect": "en",
+    "group": "q_order"
+  },
+  {
+    "name": "pick q=inf skips the entry",
+    "fn": "pick_content_locale",
+    "accept_language": "ja;q=inf, en",
+    "available": ["en", "ja"],
+    "primary": "fr",
+    "expect": "en",
+    "group": "q_order"
+  }
+]

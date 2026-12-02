@@ -506,3 +506,102 @@ Feature: Errors render in the viewer's locale from the owner's catalog
     When the error is localized for "en"
     Then the localized text is "Renews Friday, November 20, 2026."
     And this language's formatting data is that CLDR release
+
+  # S31-S35: content-locale negotiation. The cases are the shared fixture
+  # content_locale_cases.json, grouped by behaviour; each language drives the
+  # same rows through canonical_tag / canonicalTag and pick_content_locale /
+  # pickContentLocale.
+  Scenario Outline: A language tag is canonicalised
+    Given the content-locale case "<case>"
+    When the tag is canonicalised
+    Then the result is the case's expected tag or its InvalidLanguageTag refusal
+
+    Examples:
+      | case                                 |
+      | canonical lower-case language        |
+      | canonical region                     |
+      | canonical underscore                 |
+      | canonical script                     |
+      | canonical script and region, trimmed |
+      | canonical tag outside the registry   |
+      | canonical variant                    |
+      | canonical extension                  |
+      | canonical three-letter language      |
+      | refused empty                        |
+      | refused blank                        |
+      | refused one letter                   |
+      | refused trailing hyphen              |
+      | refused leading hyphen               |
+      | refused empty subtag                 |
+      | refused space                        |
+      | refused punctuation                  |
+      | refused digits as language           |
+      | refused long subtag                  |
+      | refused dangling singleton           |
+      | refused non-ascii                    |
+      | refused over 35 characters           |
+
+  Scenario Outline: A same-language content locale is picked
+    Given the content-locale case "<case>"
+    When the content locale is picked
+    Then the result is the case's expected content locale
+
+    Examples:
+      | case                                            |
+      | pick exact tag beats same language              |
+      | pick same language when the exact tag is absent |
+      | pick pt-PT reader gets pt-BR content            |
+      | pick tag spelling is canonicalised              |
+      | pick tour tag fr-CA is exact                    |
+      | pick same language outside the registry         |
+      | pick exact tag outside the registry             |
+      | pick no reader gets nb content                  |
+      | pick iw reader gets he content                  |
+
+  Scenario Outline: A content locale is never picked across scripts
+    Given the content-locale case "<case>"
+    When the content locale is picked
+    Then the result is the case's expected content locale
+
+    Examples:
+      | case                                                        |
+      | pick zh-Hant reader is not served zh-Hans                   |
+      | pick zh-TW reader gets zh-Hant content outside the registry |
+      | pick zh-Hans-CN reader gets zh-CN content                   |
+
+  Scenario Outline: Accept-Language q-order decides the pick
+    Given the content-locale case "<case>"
+    When the content locale is picked
+    Then the result is the case's expected content locale
+
+    Examples:
+      | case                                         |
+      | pick q order                                 |
+      | pick ties keep header order                  |
+      | pick q=0 and star are not asked for          |
+      | pick malformed entry is skipped              |
+      | pick q without a leading zero is 0.5         |
+      | pick q=1.0 ranks as 1                        |
+      | pick q=1.000 ranks as 1                      |
+      | pick q above 1 skips the entry               |
+      | pick q that is not a number skips the entry  |
+      | pick spaces around the semicolon are allowed |
+      | pick upper-case Q is a quality               |
+      | pick space after the equals sign is allowed  |
+      | pick exponent q=1e0 ranks as 1               |
+      | pick q=nan skips the entry                   |
+      | pick q=inf skips the entry                   |
+
+  Scenario Outline: The fallback content locale is served
+    Given the content-locale case "<case>"
+    When the content locale is picked
+    Then the result is the case's expected content locale
+
+    Examples:
+      | case                                                          |
+      | pick primary outside the registry                             |
+      | pick unmatched request serves the primary                     |
+      | pick empty header serves the primary                          |
+      | pick primary absent from available serves the first available |
+      | pick empty available serves the primary                       |
+      | pick malformed available tag is kept verbatim and not matched |

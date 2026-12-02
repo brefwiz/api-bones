@@ -160,6 +160,10 @@ pub struct LocalizationWorld {
     /// What the empty request negotiated to.
     pub negotiated_empty: Option<String>,
     pub cldr_pin: Option<String>,
+    /// The content-locale fixture case a scenario row names.
+    pub content_case: Option<serde_json::Value>,
+    /// What the case's function returned: the tag or content locale, or `None` for a refused tag.
+    pub content_result: Option<Option<String>>,
 }
 
 /// What `localize` is given.
