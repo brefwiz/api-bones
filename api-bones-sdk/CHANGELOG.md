@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.4] - 2026-12-02
+
+### Added
+
+- *(batch)* renew a refused credential once
+
 ## [0.9.3] - 2026-12-01
 
 ### Other
