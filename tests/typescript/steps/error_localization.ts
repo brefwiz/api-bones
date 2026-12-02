@@ -34,15 +34,14 @@ import {
   i18n,
   loadErrorCatalog,
   localize,
-  canonicalTag,
   negotiateLocale,
-  pickContentLocale,
   registerErrorCatalogs,
   type ErrorArg,
   type Localizable,
   type ProblemJson,
   type Violation,
 } from "@brefwiz/api-bones-connect";
+import { canonicalTag, matchLocale, pickContentLocale } from "@brefwiz/api-bones-i18n";
 
 import {
   ErrorInfoSchema,
@@ -75,6 +74,7 @@ interface LocalizationWorld extends World {
   cldrPin?: string;
   contentCase?: ContentLocaleCase;
   contentResult?: string | null;
+  matched?: { locale: string | undefined };
 }
 
 /** Expand `repeat(<text>,<n>)` and `\uXXXX` the way the feature defines them. */
@@ -296,7 +296,7 @@ Given("the problem+json body from fixture {string}", function (this: Localizatio
 
 When("the error is localized for {string}", function (this: LocalizationWorld, locale: string) {
   const subject = subjectOf(this);
-  const localized = localize(subject, locale);
+  const localized = localize(subject, expand(locale));
   this.localized = localized;
 });
 
@@ -458,4 +458,14 @@ Then("the result is the case's expected tag or its InvalidLanguageTag refusal", 
 
 Then("the result is the case's expected content locale", function (this: LocalizationWorld) {
   assert.equal(this.contentResult, this.contentCase?.expect, `case ${this.contentCase?.name}`);
+});
+
+When("the tag {string} is matched to a platform locale", function (this: LocalizationWorld, tag: string) {
+  const matched = matchLocale(expand(tag));
+  this.matched = { locale: matched };
+});
+
+Then("the matched locale is {string}", function (this: LocalizationWorld, expected: string) {
+  assert.ok(this.matched, "no tag was matched");
+  assert.equal(this.matched.locale, expected === "(none)" ? undefined : expected);
 });

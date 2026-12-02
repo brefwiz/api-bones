@@ -31,22 +31,23 @@ ImplementationSpec; it owns no implementation, architecture or QA verdict.
 
 Status: locked
 SPEC revision: the commit that adds this file, whose parent is
-6326300cfb65439e99f4267307d9020224b2376c; `SPEC.md` blob
-bfbda774c0deb842a4165f428cc561ca89a6323a. The lock is valid only while
+0d03d4b285c7659049931ed960c9fb83b2e673bb; `SPEC.md` blob
+3a8cbc1210f213b42d4a9745ae17f9bd3cf56fe0. The lock is valid only while
 `git rev-parse <reviewed commit>:SPEC.md` equals that blob.
 SDK targets: [rust, typescript]
 SDK surfaces:
   - id: error-localization
     contract: tests/features/error_localization.feature
     targets: [rust, typescript]
-    packages: {rust: [api-bones-i18n, api-bones], typescript: ["@brefwiz/api-bones-connect"]}
+    packages: {rust: [api-bones-i18n, api-bones], typescript: ["@brefwiz/api-bones-connect", "@brefwiz/api-bones-i18n"]}
     canonical_endpoints: []
-    canonical_scenarios: [S01 … S35, listed in the parity matrix]
+    canonical_scenarios: [S01 … S36, listed in the parity matrix]
 
 Normalized by `spec-load --sdk-surfaces` at that blob: `languages: [rust,
 typescript]`, `ownership: {}`, surface `error-localization` with `owns: []`,
 targets rust `delivery: package, packages: [api-bones-i18n, api-bones]` and
-typescript `delivery: package, packages: ["@brefwiz/api-bones-connect"]`. The
+typescript `delivery: package, packages: ["@brefwiz/api-bones-connect",
+"@brefwiz/api-bones-i18n"]`. The
 surface owns no RPC endpoint, so the matrix has no endpoint rows. `api-bones-i18n`
 is in `library_crates`.
 
@@ -240,8 +241,16 @@ Content-locale negotiation (stored per-locale content; shared cases in
 `tests/features/fixtures/error_localization/content_locale_cases.json`,
 scenarios S31-S35):
 
+TypeScript's locale and content-locale negotiation is the package
+`@brefwiz/api-bones-i18n`, with no peer and no runtime dependency. It trims
+Unicode `White_Space` and lower-cases ASCII only, as Rust does.
+`@brefwiz/api-bones-connect` peers on it and re-exports the same names, also
+under `i18n`; `matchLocale` is exported by the package only (S36).
+
 | Rust | TypeScript | Meaning |
 |---|---|---|
+| `match_locale(tag) -> Option<&str>` | `matchLocale(tag): string \| undefined` | the platform locale one tag selects |
+| `negotiate_locale(requested) -> &str` | `negotiateLocale(requested): string` | the platform locale for a tag or an Accept-Language value, else `en` |
 | `canonical_tag(raw) -> Result<String, InvalidLanguageTag>` | `canonicalTag(raw): string \| null` | canonical BCP 47 spelling; a refused tag is `InvalidLanguageTag` in Rust and `null` in TypeScript |
 | `pick_content_locale(accept_language, available, primary) -> String` | `pickContentLocale(acceptLanguage, available, primary): string` | exact tag, else same language, never across scripts, by descending `q`; else `primary` |
 | `InvalidLanguageTag` | (none: `null`) | Rust error naming the refused text; TypeScript has no error type for it |
@@ -458,15 +467,17 @@ typescript `make ts-test` (feature listed in `tests/typescript/cucumber.cjs`).
 | connect-tree-shaking | rust | scenario | S29 Importing the error renderer carries English and no other platform catalog | true | false | false | n/a — Rust embeds every locale at compile time | none | n/a — no call | sync | n/a | n/a | n/a | n/a | n/a | n/a | n/a — Rust embeds every locale at compile time |
 | connect-tree-shaking | typescript | scenario | S29 Importing the error renderer carries English and no other platform catalog | true | false | false | C10: other locales are lazily imported chunks | none | n/a — no call | sync | n/a | n/a | n/a | camelCase, throws on refusal only | generated/bones/v1/errors_pb.ts | @brefwiz/api-bones-connect localize | `make ts-test` |
 | error-localization | rust | scenario | S31 A language tag is canonicalised | true | false | false | C5: canonical BCP 47 spelling, malformed tags refused | InvalidLanguageTag naming the refused text | n/a — no call | sync | n/a | n/a | n/a | snake_case, Result | errors.proto via field-locked codec | api_bones_i18n::canonical_tag | `cargo test --locked -p api-bones-contract-rust --test error_localization`; unit `every_content_locale_case_holds` (`api-bones-i18n/src/locale.rs`) |
-| error-localization | typescript | scenario | S31 A language tag is canonicalised | true | false | false | C5: canonical BCP 47 spelling, malformed tags refused | none (a refused tag is null) | n/a — no call | sync | n/a | n/a | n/a | camelCase, throws on refusal only | generated/bones/v1/errors_pb.ts | @brefwiz/api-bones-connect canonicalTag | `make ts-test`; unit `src/error-localization.test.ts` |
+| error-localization | typescript | scenario | S31 A language tag is canonicalised | true | false | false | C5: canonical BCP 47 spelling, malformed tags refused | none (a refused tag is null) | n/a — no call | sync | n/a | n/a | n/a | camelCase, throws on refusal only | n/a — pure function, no wire message | @brefwiz/api-bones-i18n canonicalTag | `make ts-test`; unit `api-bones-i18n-ts/src/locale.test.ts` and the `tests/typescript` cucumber |
 | error-localization | rust | scenario | S32 A same-language content locale is picked | true | false | false | C5: exact tag, else same language, in or outside the registry | none | n/a — no call | sync | n/a | n/a | n/a | snake_case, Result | errors.proto via field-locked codec | api_bones_i18n::pick_content_locale | `cargo test --locked -p api-bones-contract-rust --test error_localization`; unit `every_content_locale_case_holds` (`api-bones-i18n/src/locale.rs`) |
-| error-localization | typescript | scenario | S32 A same-language content locale is picked | true | false | false | C5: exact tag, else same language, in or outside the registry | none | n/a — no call | sync | n/a | n/a | n/a | camelCase, throws on refusal only | generated/bones/v1/errors_pb.ts | @brefwiz/api-bones-connect pickContentLocale | `make ts-test`; unit `src/error-localization.test.ts` |
+| error-localization | typescript | scenario | S32 A same-language content locale is picked | true | false | false | C5: exact tag, else same language, in or outside the registry | none | n/a — no call | sync | n/a | n/a | n/a | camelCase, throws on refusal only | n/a — pure function, no wire message | @brefwiz/api-bones-i18n pickContentLocale | `make ts-test`; unit `api-bones-i18n-ts/src/locale.test.ts` and the `tests/typescript` cucumber |
 | error-localization | rust | scenario | S33 A content locale is never picked across scripts | true | false | false | C5: zh-Hant is never served zh-Hans | none | n/a — no call | sync | n/a | n/a | n/a | snake_case, Result | errors.proto via field-locked codec | api_bones_i18n::pick_content_locale | `cargo test --locked -p api-bones-contract-rust --test error_localization`; unit `every_content_locale_case_holds` (`api-bones-i18n/src/locale.rs`) |
-| error-localization | typescript | scenario | S33 A content locale is never picked across scripts | true | false | false | C5: zh-Hant is never served zh-Hans | none | n/a — no call | sync | n/a | n/a | n/a | camelCase, throws on refusal only | generated/bones/v1/errors_pb.ts | @brefwiz/api-bones-connect pickContentLocale | `make ts-test`; unit `src/error-localization.test.ts` |
+| error-localization | typescript | scenario | S33 A content locale is never picked across scripts | true | false | false | C5: zh-Hant is never served zh-Hans | none | n/a — no call | sync | n/a | n/a | n/a | camelCase, throws on refusal only | n/a — pure function, no wire message | @brefwiz/api-bones-i18n pickContentLocale | `make ts-test`; unit `api-bones-i18n-ts/src/locale.test.ts` and the `tests/typescript` cucumber |
 | error-localization | rust | scenario | S34 Accept-Language q-order decides the pick | true | false | false | C5: descending q, ties in header order, q=0, * and malformed entries skipped | none | n/a — no call | sync | n/a | n/a | n/a | snake_case, Result | errors.proto via field-locked codec | api_bones_i18n::pick_content_locale | `cargo test --locked -p api-bones-contract-rust --test error_localization`; unit `every_content_locale_case_holds` (`api-bones-i18n/src/locale.rs`) |
-| error-localization | typescript | scenario | S34 Accept-Language q-order decides the pick | true | false | false | C5: descending q, ties in header order, q=0, * and malformed entries skipped | none | n/a — no call | sync | n/a | n/a | n/a | camelCase, throws on refusal only | generated/bones/v1/errors_pb.ts | @brefwiz/api-bones-connect pickContentLocale | `make ts-test`; unit `src/error-localization.test.ts` |
+| error-localization | typescript | scenario | S34 Accept-Language q-order decides the pick | true | false | false | C5: descending q, ties in header order, q=0, * and malformed entries skipped | none | n/a — no call | sync | n/a | n/a | n/a | camelCase, throws on refusal only | n/a — pure function, no wire message | @brefwiz/api-bones-i18n pickContentLocale | `make ts-test`; unit `api-bones-i18n-ts/src/locale.test.ts` and the `tests/typescript` cucumber |
 | error-localization | rust | scenario | S35 The fallback content locale is served | true | false | false | C5: primary if available, else first available, else primary; a malformed available tag is kept verbatim | none | n/a — no call | sync | n/a | n/a | n/a | snake_case, Result | errors.proto via field-locked codec | api_bones_i18n::pick_content_locale | `cargo test --locked -p api-bones-contract-rust --test error_localization`; unit `every_content_locale_case_holds` (`api-bones-i18n/src/locale.rs`) |
-| error-localization | typescript | scenario | S35 The fallback content locale is served | true | false | false | C5: primary if available, else first available, else primary; a malformed available tag is kept verbatim | none | n/a — no call | sync | n/a | n/a | n/a | camelCase, throws on refusal only | generated/bones/v1/errors_pb.ts | @brefwiz/api-bones-connect pickContentLocale | `make ts-test`; unit `src/error-localization.test.ts` |
+| error-localization | typescript | scenario | S35 The fallback content locale is served | true | false | false | C5: primary if available, else first available, else primary; a malformed available tag is kept verbatim | none | n/a — no call | sync | n/a | n/a | n/a | camelCase, throws on refusal only | n/a — pure function, no wire message | @brefwiz/api-bones-i18n pickContentLocale | `make ts-test`; unit `api-bones-i18n-ts/src/locale.test.ts` and the `tests/typescript` cucumber |
+| error-localization | rust | scenario | S36 One tag selects a platform locale or none | true | false | false | C5: one tag selects a platform locale or none | none | n/a — no call | sync | n/a | n/a | n/a | snake_case, Result | n/a — pure function, no wire message | api_bones_i18n::match_locale | `cargo test --locked -p api-bones-contract-rust --test error_localization`; unit tests in `api-bones-i18n/src/locale.rs` |
+| error-localization | typescript | scenario | S36 One tag selects a platform locale or none | true | false | false | C5: one tag selects a platform locale or none | none | n/a — no call | sync | n/a | n/a | n/a | camelCase, throws on refusal only | n/a — pure function, no wire message | @brefwiz/api-bones-i18n matchLocale | `make ts-test`; unit `api-bones-i18n-ts/src/locale.test.ts` and the `tests/typescript` cucumber |
 | error-catalog-declarations | rust | scenario | E01 An error code's catalog strings match the arguments it declares | true | false | false | C4, C6, C10: placeholder-vs-kind rule, undeclared names and codes flagged, unused declared args allowed | none | n/a — no call | sync | n/a | n/a | n/a | snake_case, Result | annotations.proto via descriptor | api_bones_protos::error_args::declared_error_args, api_bones_i18n::check_catalog, check_error_catalogs | `cargo test --locked -p api-bones-contract-rust --test error_catalog_declarations` |
 | error-catalog-declarations | typescript | scenario | E01 An error code's catalog strings match the arguments it declares | true | false | false | n/a — build-time Rust check | none | n/a — no call | sync | n/a | n/a | n/a | n/a | n/a | n/a | n/a — build-time Rust check |
 

@@ -482,7 +482,7 @@ sdk_surfaces:
         packages: [api-bones-i18n, api-bones]
       typescript:
         delivery: package
-        packages: ["@brefwiz/api-bones-connect"]
+        packages: ["@brefwiz/api-bones-connect", "@brefwiz/api-bones-i18n"]
   # The TypeScript base module carries English only and every other platform
   # catalog loads on demand through loadErrorCatalog. Rust embeds all 29
   # catalogs at compile time and has nothing to load, so this surface is TS
@@ -821,8 +821,9 @@ It publishes on two ecosystems, and they release on separate lineages:
 
 - Rust crates to crates.io on `v*` tags.
 - npm packages (`api-bones-connect`, `api-bones-axios`, `api-bones-otel`,
-  `api-bones-types`, `api-bones-sdk-runtime`, `api-bones-test-service`,
-  `api-bones-test-service-sdk`) on their own prefixed tags.
+  `api-bones-types`, `api-bones-sdk-runtime`, `api-bones-i18n`,
+  `api-bones-test-service`, `api-bones-test-service-sdk`) on their own prefixed
+  tags.
   `api-bones-connect` publishes to the brefwiz
   registry, because packages published there depend on it and npm resolves a
   registry per scope rather than per package.

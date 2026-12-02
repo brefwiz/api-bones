@@ -415,6 +415,7 @@ ci-sdk-publish-rust-dry-run: ## Rehearse the crate publish without uploading
 	cargo package --locked --keep-going -p api-bones-connect --allow-dirty --no-verify
 
 ci-sdk-publish-typescript-dry-run: ts-types-generate ## Rehearse the npm publish without uploading
+	cd api-bones-i18n-ts && npm install --no-audit --no-fund && npm run build && npm publish --dry-run
 	cd api-bones-connect-ts && npm install --no-audit --no-fund && npm publish --dry-run
 	cd api-bones-types && npm install --no-audit --no-fund && npm run build && npm publish --dry-run
 
@@ -557,7 +558,7 @@ spec-check: ## L1 ADR-0086: SPEC.md exists and wire_surface is valid
 # api-bones-axios shipped without its build or tests ever running in CI despite
 # having both scripts. A list makes adding a package a one-line change and makes
 # an omission visible.
-TS_PACKAGES := api-bones-otel api-bones-axios api-bones-sdk-runtime-ts api-bones-connect-ts api-bones-types
+TS_PACKAGES := api-bones-otel api-bones-axios api-bones-sdk-runtime-ts api-bones-i18n-ts api-bones-connect-ts api-bones-types
 # The contract lane is its own TypeScript package; ts-test runs it where npm
 # credentials already exist. tests/typescript-floor compiles the generated wrapper
 # against the runtime at the generator's floor version: the registry's release, or,
@@ -655,6 +656,13 @@ ts-test: ts-types-generate ## Test TypeScript packages
 		rc=$$?; cat "$$log"; rm -f "$$log"; \
 		echo "TEST-FAIL api-bones-sdk-runtime-ts exit=$$rc" >&2; exit 1; \
 	fi
+	@echo "==> prebuild i18n"; log=$$(mktemp); \
+	if ( cd api-bones-i18n-ts && npm install --no-audit --no-fund && npm run build ) >"$$log" 2>&1; then \
+		cat "$$log"; rm -f "$$log"; \
+	else \
+		rc=$$?; cat "$$log"; rm -f "$$log"; \
+		echo "TEST-FAIL api-bones-i18n-ts exit=$$rc" >&2; exit 1; \
+	fi
 	@echo "==> prebuild connect"; log=$$(mktemp); \
 	if ( cd api-bones-connect-ts && npm install --no-audit --no-fund && npm run build ) >"$$log" 2>&1; then \
 		cat "$$log"; rm -f "$$log"; \
@@ -722,6 +730,7 @@ ci-sdk-autogenerate: ts-types-generate ## Generate canonical TypeScript typed-fi
 	: 'The test service wrapper links the built sdk-runtime package, which links otel.'
 	cd api-bones-otel && npm install --no-audit --no-fund && npm run build
 	cd api-bones-sdk-runtime-ts && npm install --no-audit --no-fund && npm run build
+	cd api-bones-i18n-ts && npm install --no-audit --no-fund && npm run build
 	: 'The wrapper reads the test contract descriptor set, which the test service package'
 	: 'writes on build once connect is built.'
 	cd api-bones-connect-ts && npm install --no-audit --no-fund && npm run build

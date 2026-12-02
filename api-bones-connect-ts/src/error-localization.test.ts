@@ -1,25 +1,19 @@
 // SPDX-License-Identifier: MIT
-import { readFileSync } from "node:fs";
-
+import * as localePackage from "@brefwiz/api-bones-i18n";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, it, vi } from "vitest";
 
 import { encodeErrorInfo, encodeValidationFailure, ERROR_INFO_TYPE, VALIDATION_FAILURE_TYPE } from "./error-info.js";
 import {
-  canonicalTag,
-  DEFAULT_LOCALE,
   errorArgs,
   ErrorArgError,
   loadErrorCatalog,
-  LOCALE_ALIASES,
   localize,
   LocalizeOptionsError,
-  negotiateLocale,
-  pickContentLocale,
-  PLATFORM_LOCALES,
   registerErrorCatalogs,
   violationsOf as i18nViolationsOf,
 } from "./error-localization.js";
+import * as connectPackage from "./index.js";
 
 const str = (value: string) => ({ kind: "string", value }) as const;
 const int = (value: bigint) => ({ kind: "int64", value }) as const;
@@ -32,17 +26,20 @@ const rule = (fn: () => unknown) => {
   return undefined;
 };
 
-describe("negotiateLocale", () => {
-  it("matches tags, aliases and Accept-Language values", () => {
-    expect(negotiateLocale("fr-CA")).toBe("fr");
-    expect(negotiateLocale("pt")).toBe("pt-BR");
-    expect(negotiateLocale("zh-TW")).toBe(DEFAULT_LOCALE);
-    expect(negotiateLocale("de;q=0.5, fr;q=0.9")).toBe("fr");
-    expect(negotiateLocale("de, fr")).toBe("de");
-    expect(negotiateLocale("fr;q=0, de;q=0.1")).toBe("de");
-    expect(negotiateLocale("*")).toBe("en");
-    expect(PLATFORM_LOCALES).toHaveLength(29);
-    expect(LOCALE_ALIASES.iw).toBe("he");
+describe("locale negotiation surface", () => {
+  it("is the one definition of @brefwiz/api-bones-i18n, by name and under i18n", () => {
+    const names = [
+      "DEFAULT_LOCALE",
+      "PLATFORM_LOCALES",
+      "LOCALE_ALIASES",
+      "negotiateLocale",
+      "canonicalTag",
+      "pickContentLocale",
+    ] as const;
+    for (const name of names) {
+      expect(connectPackage[name]).toBe(localePackage[name]);
+      expect(connectPackage.i18n[name]).toBe(localePackage[name]);
+    }
   });
 });
 
@@ -296,36 +293,4 @@ describe("lazy error catalogs", () => {
     expect(ruleOf(() => localize(new ConnectError("x", Code.NotFound), "sk"))).toBeUndefined();
     vi.resetModules();
   });
-});
-
-interface ContentLocaleCase {
-  readonly name: string;
-  readonly fn: "canonical_tag" | "pick_content_locale";
-  readonly tag?: string;
-  readonly accept_language?: string;
-  readonly available?: readonly string[];
-  readonly primary?: string;
-  readonly expect: string | null;
-}
-
-const CONTENT_LOCALE_CASES: readonly ContentLocaleCase[] = JSON.parse(
-  readFileSync(
-    new URL("../../tests/features/fixtures/error_localization/content_locale_cases.json", import.meta.url),
-    "utf8",
-  ),
-);
-
-describe("stored content locales (shared fixture)", () => {
-  it("reads the fixture", () => {
-    expect(CONTENT_LOCALE_CASES.length).toBeGreaterThan(0);
-  });
-  for (const c of CONTENT_LOCALE_CASES) {
-    it(c.name, () => {
-      if (c.fn === "canonical_tag") {
-        expect(canonicalTag(c.tag ?? "")).toBe(c.expect);
-      } else {
-        expect(pickContentLocale(c.accept_language ?? "", c.available ?? [], c.primary ?? "")).toBe(c.expect);
-      }
-    });
-  }
 });

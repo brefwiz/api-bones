@@ -164,6 +164,8 @@ pub struct LocalizationWorld {
     pub content_case: Option<serde_json::Value>,
     /// What the case's function returned: the tag or content locale, or `None` for a refused tag.
     pub content_result: Option<Option<String>>,
+    /// The platform locale one tag selected, or `None` for none.
+    pub matched: Option<Option<&'static str>>,
 }
 
 /// What `localize` is given.
