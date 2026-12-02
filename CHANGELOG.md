@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [28.4.0] - 2026-12-02
+
+### Added
+
+- *(i18n)* content locale negotiation for stored per-locale content
+
 ## [28.3.0] - 2026-12-02
 
 ### Added
