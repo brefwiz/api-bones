@@ -23,6 +23,7 @@ use api_bones_batch::{
     BatchRecord, BatchResults, Batched, CallHeaders, Credential, CredentialAsk, Observer,
 };
 use api_bones_connect::{ErrorInfo, error_info, with_error_info};
+use api_bones_contract_rust::batch_descriptor::{self, DescriptorGets};
 use api_bones_contract_rust::{
     BatchDescribeWidgetsRequest, BatchDescribeWidgetsResponse, BatchGetWidgetsRequest,
     BatchGetWidgetsResponse, BatchListWidgetPartsRequest, BatchListWidgetPartsResponse,
@@ -1359,6 +1360,97 @@ async fn when_batch_get(world: &mut BatchWorld, ids: String) {
         })
         .await
         .into_vec();
+}
+
+/// Build one platform client over `config` per entry of `descriptors`, each
+/// answering with the caller's current credential, and batch-get `ids` through
+/// each; every client's results, in the order the clients were built.
+async fn batch_get_through_each(
+    config: ClientConfig,
+    credential: Arc<Mutex<Credential>>,
+    descriptors: impl Iterator<Item = Option<usize>>,
+    ids: &str,
+) -> Vec<Outcome> {
+    let mut received = Vec::new();
+    for ordinal in descriptors {
+        let current = lock(&credential).clone();
+        let platform = Batched::new(
+            batch_descriptor::client_over(config.clone(), ordinal),
+            move |_: CredentialAsk| {
+                let answer = Ok(current.clone());
+                async move { answer }
+            },
+        )
+        .expect("the descriptor binds");
+        received.extend(
+            platform
+                .batch_get_by_descriptor(BatchGetWidgetsRequest {
+                    ids: list_of(ids),
+                    ..Default::default()
+                })
+                .await
+                .into_vec(),
+        );
+    }
+    received
+}
+
+#[when(expr = "{int} platform clients over one descriptor each batch-get {string}")]
+async fn when_clients_share_a_descriptor(world: &mut BatchWorld, count: usize, ids: String) {
+    // The scenario's own client is the first of them.
+    let batched = client(world).await;
+    let config = batched.raw().config().clone();
+    let credential = world.credential.clone();
+    world.results = batched
+        .batch_get_widgets(BatchGetWidgetsRequest {
+            ids: list_of(&ids),
+            ..Default::default()
+        })
+        .await
+        .into_vec();
+    world.other_client_results = batch_get_through_each(
+        config,
+        credential,
+        std::iter::repeat_n(None, count - 1),
+        &ids,
+    )
+    .await;
+}
+
+#[when(expr = "{int} platform clients over distinct descriptors each batch-get {string}")]
+async fn when_clients_have_distinct_descriptors(world: &mut BatchWorld, count: usize, ids: String) {
+    let config = world
+        .client
+        .as_ref()
+        .expect("the scenario's own client was built")
+        .raw()
+        .config()
+        .clone();
+    let credential = world.credential.clone();
+    let received = batch_get_through_each(config, credential, (0..count).map(Some), &ids).await;
+    world.other_client_results.extend(received);
+}
+
+#[then(expr = "each of the {int} platform clients received the widgets {string}")]
+fn then_each_client_widgets(world: &mut BatchWorld, clients: usize, ids: String) {
+    let expected = list_of(&ids);
+    assert_eq!(
+        world.results.len(),
+        expected.len(),
+        "the scenario's own client got one result per id"
+    );
+    assert_eq!(
+        world.other_client_results.len(),
+        (clients - 1) * expected.len(),
+        "every other client got one result per id"
+    );
+    let received = world.results.iter().chain(&world.other_client_results);
+    for (position, outcome) in received.enumerate() {
+        let answered = outcome
+            .as_ref()
+            .unwrap_or_else(|error| panic!("result {position} failed: {error:?}"));
+        assert_eq!(widget_of(answered).id, expected[position % expected.len()]);
+    }
 }
 
 fn with_last(mut ids: Vec<String>, last: String) -> Vec<String> {

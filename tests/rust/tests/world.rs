@@ -950,6 +950,9 @@ pub struct BatchWorld {
     /// Ids a Given generated, in order.
     pub generated: Vec<String>,
     pub results: Vec<Result<api_bones_contract_rust::GetWidgetResponse, ConnectError>>,
+    /// What the platform clients built beside the scenario's own client
+    /// received, in the order they were built.
+    pub other_client_results: Vec<Result<api_bones_contract_rust::GetWidgetResponse, ConnectError>>,
     /// How many leading results belong to the first token's callers.
     pub first_token_calls: usize,
     pub batch_headers: api_bones_batch::CallHeaders,
@@ -995,6 +998,7 @@ impl BatchWorld {
             client: None,
             generated: Vec::new(),
             results: Vec::new(),
+            other_client_results: Vec::new(),
             first_token_calls: 0,
             batch_headers: api_bones_batch::CallHeaders::new(),
             groups: Vec::new(),

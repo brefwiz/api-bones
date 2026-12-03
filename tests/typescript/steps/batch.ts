@@ -5,7 +5,8 @@ import { EventEmitter, once } from "node:events";
 import { readFileSync } from "node:fs";
 import { type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { type DescService } from "@bufbuild/protobuf";
+import { create, createFileRegistry, type DescFile, type DescService } from "@bufbuild/protobuf";
+import { FileDescriptorProtoSchema, FileDescriptorSetSchema } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, type CallOptions, type Transport } from "@connectrpc/connect";
 import { After, AfterAll, Given, Then, When, World } from "@cucumber/cucumber";
 import { startWidgetsProvider, stopWidgetsProvider, stopWidgetPostgres, storedWidgetOwner, type WidgetDatabase } from "../provider/widgets.ts";
@@ -178,6 +179,27 @@ Then("no item error contains {string} or the requested ids", function (this: Bat
   }
 });
 When("the caller batch-gets {string}", async function (this: BatchWorld, ids: string) { const s = await prepareBatch(this); const client = batchedClient(createPlatformClient(s.service!, s.transport!), s.policy!) as unknown as BatchClient; this.batchResults = [...await client.batchGetWidgets(split(ids))]; });
+/** `service` rebuilt from a descriptor set made distinct in content by one more empty file named after `ordinal`. */
+function distinctService(service: DescService, ordinal: number): DescService {
+  const files = new Map<string, DescFile>();
+  const collect = (file: DescFile) => { if (files.has(file.name)) return; file.dependencies.forEach(collect); files.set(file.name, file); };
+  collect(service.file);
+  const set = create(FileDescriptorSetSchema, { file: [...[...files.values()].map(file => file.proto), create(FileDescriptorProtoSchema, { name: `distinct/${ordinal}.proto` })] });
+  return createFileRegistry(set).getService(service.typeName)!;
+}
+async function batchGetThroughEach(world: BatchWorld, count: number, serviceOf: (service: DescService, index: number) => DescService, ids: string) {
+  const s = await prepareBatch(world);
+  for (let index = 0; index < count; index++) {
+    const client = batchedClient(createPlatformClient(serviceOf(s.service!, index), s.transport!), s.policy!) as unknown as BatchClient;
+    world.batchResults = [...world.batchResults ?? [], ...await client.batchGetWidgets(split(ids))];
+  }
+}
+When("{int} platform clients over one descriptor each batch-get {string}", async function (this: BatchWorld, count: number, ids: string) { await batchGetThroughEach(this, count, service => service, ids); });
+When("{int} platform clients over distinct descriptors each batch-get {string}", async function (this: BatchWorld, count: number, ids: string) { await batchGetThroughEach(this, count, distinctService, ids); });
+Then("each of the {int} platform clients received the widgets {string}", function (this: BatchWorld, clients: number, ids: string) {
+  const expected = split(ids);
+  assert.deepEqual(this.batchResults.map(result => { assert.ok(result.ok); return result.value.widget.id; }), Array.from({ length: clients }, () => expected).flat());
+});
 When("the caller batch-gets {string} with a per-call {string} credential override", async function (this: BatchWorld, ids: string, header: string) {
   const s = await prepareBatch(this); assert.ok(header === "authorization" || header === "brefwiz-relayed-credential");
   const client = batchedClient(createPlatformClient(s.service!, s.transport!), s.policy!) as unknown as BatchClient;
