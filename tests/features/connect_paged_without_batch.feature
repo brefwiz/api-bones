@@ -39,3 +39,21 @@ Feature: Paged lists without batch siblings
     And the list requests carried the credentials "ada,ada,ada,bob,bob,bob"
     And every list request asked for list caching
     And no list request carried if-none-match
+
+  Scenario: A source that cannot answer fails a paged list closed as unavailable at the first page
+    Given a list-only service whose pages are "1,2|3,4|5"
+    And a client whose transport carries the credential of "ada" and whose caller holds a list cache
+    And the caller's list cache holds the pages of an earlier walk
+    When the caller walks the paged list-only service while its identity source stops answering after 0 pages
+    Then the paged walk fails as unavailable after 0 pages
+    And the list-only service answered 0 list requests
+    And the caller's list cache holds no pages
+
+  Scenario: A source that cannot answer fails a paged list closed as unavailable at a later page boundary
+    Given a list-only service whose pages are "1,2|3,4|5"
+    And a client whose transport carries the credential of "ada" and whose caller holds a list cache
+    And the caller's list cache holds the pages of an earlier walk
+    When the caller walks the paged list-only service while its identity source stops answering after 1 pages
+    Then the paged walk fails as unavailable after 1 pages
+    And the caller receives the numbers "1,2"
+    And the caller's list cache holds no pages

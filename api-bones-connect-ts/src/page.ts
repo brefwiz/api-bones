@@ -8,6 +8,7 @@ import { BonesError } from "./error-info.js";
 import { assertSupportedPolicySchema, indexGeneratedPolicy, type GeneratedMethodPolicyDocument, type GeneratedPagingPolicy } from "./policy.js";
 import { RevisionCache } from "./revision-cache.js";
 import { descriptorBinding } from "./platform-client.js";
+import { sourceUnanswered } from "./batch-primitives.js";
 import { Total_Kind } from "./generated/bones/v1/pagination_pb.js";
 import { list_stream_of } from "./generated/bones/v1/annotations_pb.js";
 
@@ -108,8 +109,17 @@ export function listCall<T>(fetchPage: PageFetch, request: Record<string, unknow
     const base = { ...request, [pageField]: basePage };
     let key: string | undefined;
     const cache = options.cache === "bypass" || config.initialPage || inputPage.cursor ? undefined : config.cache;
-    const identityCurrent = () => key !== undefined && cache?.key(config.method, hash) === key;
     let hash = "";
+    // A source that cannot answer ends the walk as `unavailable` and drops the
+    // cache the caller held; only a different caller reads as a changed identity.
+    const resolveKey = (): string | undefined => {
+      try { return cache?.key(config.method, hash); }
+      catch (error) {
+        cache?.clear();
+        throw error instanceof ConnectError ? error : sourceUnanswered();
+      }
+    };
+    const identityCurrent = () => key !== undefined && resolveKey() === key;
     const delivered = (page: Page<T>) => {
       count++;
       if (count === 1 && config.paging.kind === "stream") {
@@ -141,7 +151,7 @@ export function listCall<T>(fetchPage: PageFetch, request: Record<string, unknow
     try {
       const ahead = prefetch >= 1 ? 1 : 0;
       hash = await requestHash(base);
-      key = cache?.key(config.method, hash);
+      key = resolveKey();
       const cached = key && !inputPage.cursor && !config.initialPage ? cache?.replay<T>(key) : undefined;
       if (key) cache?.begin(key);
       let cursor = config.nextCursor ?? String(inputPage.cursor ?? "");

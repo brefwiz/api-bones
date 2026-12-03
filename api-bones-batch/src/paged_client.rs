@@ -34,6 +34,7 @@ struct Held {
 /// the identity the caller's hook names, read when a walk starts and before
 /// every replayed or retained page. A changed identity clears the cache and
 /// fails the walk as unauthenticated; so does any unauthenticated response.
+/// A hook that fails clears the cache and ends the walk with its failure.
 ///
 /// Clones share the client and the cache.
 pub struct Paged<C> {
@@ -503,7 +504,7 @@ mod tests {
             .first_page()
             .await
             .expect_err("no identity");
-        assert_eq!(rpc_error(&error).code, ErrorCode::Unauthenticated);
+        assert_eq!(rpc_error(&error).code, ErrorCode::Unavailable);
         assert!(cache.is_empty());
         assert_eq!(server.requests().len(), sent);
     }

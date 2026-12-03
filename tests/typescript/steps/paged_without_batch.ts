@@ -6,7 +6,8 @@ import type { AddressInfo } from "node:net";
 import { create, type DescMethodUnary, type DescService } from "@bufbuild/protobuf";
 import { After, Given, Then, When, World } from "@cucumber/cucumber";
 import { connectNodeAdapter } from "@connectrpc/connect-node";
-import { anonymousSession, createPlatformClient, pagedClient, RevisionCache, type GeneratedMethodPolicyDocument } from "@brefwiz/api-bones-connect";
+import { Code } from "@connectrpc/connect";
+import { anonymousSession, createPlatformClient, PageError, pagedClient, RevisionCache, type GeneratedMethodPolicyDocument } from "@brefwiz/api-bones-connect";
 import { configureConnectTransport } from "@brefwiz/api-bones-connect/web";
 import { compileContract } from "./descriptor_contract.ts";
 
@@ -42,8 +43,9 @@ type OwnClient = { list(request: object): { pages(): AsyncIterable<{ items: numb
 interface UnbatchedPagingWorld extends World {
   unbatched?: {
     pages: number[][]; requests: number; server?: Server; workdir?: string; service?: DescService;
-    seen: SeenListRequest[]; who: string; baseUrl?: string; cache?: RevisionCache;
+    seen: SeenListRequest[]; who: string; baseUrl?: string; cache?: RevisionCache; sourceDown?: boolean;
   };
+  walkFailure?: unknown;
   constructionError?: unknown;
   items?: number[];
   walk?: { items: number[]; fromCache: boolean }[];
@@ -110,13 +112,58 @@ Given("a client whose transport carries the credential of {string} and whose cal
   const s = unbatched(this);
   s.baseUrl = await servePages(s);
   s.who = who;
-  s.cache = new RevisionCache(() => s.who);
+  s.cache = new RevisionCache(() => {
+    if (s.sourceDown) throw new Error("the identity source is down");
+    return s.who;
+  });
+});
+/** The transport to the world's service, carrying the caller's credential. */
+function ownTransport(s: NonNullable<UnbatchedPagingWorld["unbatched"]>) {
+  return configureConnectTransport({ baseUrl: s.baseUrl!, profile: "service", policy: LIST_POLICY, getToken: () => s.who });
+}
+/** The paged client over the world's service, holding the world's list cache. */
+function ownPagedClient(s: NonNullable<UnbatchedPagingWorld["unbatched"]>): OwnClient {
+  const transport = ownTransport(s);
+  const client = createPlatformClient(s.service!, transport);
+  return pagedClient(client, LIST_POLICY, s.cache) as unknown as OwnClient;
+}
+/**
+ * Walks a list of another page size, so the walk under test finds the cache
+ * occupied without having a chain of its own to replay. The requests of this
+ * walk are not counted against the walk under test.
+ */
+Given("the caller's list cache holds the pages of an earlier walk", async function (this: UnbatchedPagingWorld) {
+  const s = unbatched(this);
+  await Array.fromAsync(ownPagedClient(s).list({ page: { pageSize: 7 } }).pages());
+  assert.equal(s.cache!.isEmpty(), false);
+  s.requests = 0;
+  s.seen.length = 0;
+});
+Then("the caller's list cache holds no pages", function (this: UnbatchedPagingWorld) {
+  assert.equal(unbatched(this).cache!.isEmpty(), true);
+});
+When("the caller walks the paged list-only service while its identity source stops answering after {int} pages", async function (this: UnbatchedPagingWorld, answered: number) {
+  const s = unbatched(this);
+  s.sourceDown = answered === 0;
+  this.items = [];
+  let delivered = 0;
+  try {
+    const transport = ownTransport(s);
+    const client = pagedClient(createPlatformClient(s.service!, transport), LIST_POLICY, s.cache) as unknown as OwnClient;
+    for await (const page of client.list({}).pages()) {
+      this.items = [...this.items, ...page.items];
+      if (++delivered === answered) s.sourceDown = true;
+    }
+  } catch (error) { this.walkFailure = error; }
+});
+Then("the paged walk fails as unavailable after {int} pages", function (this: UnbatchedPagingWorld, pages: number) {
+  assert.ok(this.walkFailure instanceof PageError);
+  assert.equal(this.walkFailure.cause.code, Code.Unavailable);
+  assert.equal(this.walkFailure.deliveredPages, pages);
 });
 When("the caller walks the paged list-only service through that client", async function (this: UnbatchedPagingWorld) {
   const s = unbatched(this);
-  const transport = configureConnectTransport({ baseUrl: s.baseUrl!, profile: "service", policy: LIST_POLICY, getToken: () => s.who });
-  const client = createPlatformClient(s.service!, transport);
-  this.walk = await Array.fromAsync((pagedClient(client, LIST_POLICY, s.cache) as unknown as OwnClient).list({}).pages());
+  this.walk = await Array.fromAsync(ownPagedClient(s).list({}).pages());
   this.items = this.walk.flatMap(page => page.items);
   this.replayed = (this.replayed ?? 0) + this.walk.filter(page => page.fromCache).length;
 });

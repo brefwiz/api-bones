@@ -452,7 +452,7 @@ sdk_surfaces:
     targets:
       rust:
         delivery: package
-        packages: [api-bones-batch, api-bones-automation]
+        packages: [api-bones-batch, api-bones-page, api-bones-automation]
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-connect"]
