@@ -22,6 +22,7 @@ import { createConnectTransport, createGrpcWebTransport } from "@connectrpc/conn
 
 import { preparedTransport, preparationMetadata, preparationBoundary, preparationAttempt, preparationAuth, preparationSession, anonymousSession, type SessionSource } from "./platform-client.js";
 export { createPlatformClient, anonymousSession, type SessionSource, type SessionSnapshot } from "./platform-client.js";
+export { localeInterceptor, setLocaleSource, type LocaleSource } from "./locale.js";
 import type { BackoffOptions } from "./backoff.js";
 import {
   eligibleBrowserReadPolicy,
@@ -287,10 +288,16 @@ function withCredentials(fetchImpl: typeof globalThis.fetch): typeof globalThis.
   return classifiedFetch(fetchImpl, "include");
 }
 
+/** The one caller header the public lane carries: the viewer's language, which its answers vary on. */
+function languageOnly(header: HeadersInit | undefined): HeadersInit | undefined {
+  const language = new Headers(header).get("accept-language");
+  return language === null ? undefined : { "accept-language": language };
+}
+
 /**
  * The public lane's path: nothing that identifies the caller -- no cookie, no
- * stored credential, and, since it adds no header of its own, nothing that
- * would make a cross-origin browser ask permission first. Its answers are
+ * stored credential, and no header but `Accept-Language`, which a
+ * cross-origin browser sends without asking permission first. Its answers are
  * shared-cacheable, so the browser cache is left to honour them.
  */
 function anonymous(fetchImpl: typeof globalThis.fetch): typeof globalThis.fetch {
@@ -390,7 +397,7 @@ export function configureConnectTransport(opts: ConnectTransportOptions): Transp
     async unary(method, signal, timeoutMs, header, input, contextValues) {
       const declared = policyByRpc.get(rpcIdentity(method));
       if (eligiblePublicReadPolicy(declared)) {
-        return lane().unary(method, signal, timeoutMs, undefined, input, contextValues);
+        return lane().unary(method, signal, timeoutMs, languageOnly(header), input, contextValues);
       }
       const methodPolicy = eligibleBrowserReadPolicy(declared);
       if (!methodPolicy) {

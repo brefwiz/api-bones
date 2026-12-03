@@ -4,6 +4,7 @@ import { Code, ConnectError, createClient, createContextKey, createContextValues
 
 import { identityChanged, sourceUnanswered } from "./batch-primitives.js";
 import { batchedClient, type BatchedClient } from "./batch.js";
+import { withLocale } from "./locale.js";
 import { pagedClient, type PagedClient } from "./page.js";
 import type { GeneratedMethodPolicyDocument } from "./policy.js";
 import { RevisionCache } from "./revision-cache.js";
@@ -101,6 +102,18 @@ export function preparationAttempt(getToken?: () => string | null | undefined, s
     return response;
   };
 }
+/** Names the active locale on every call; a batch names it once, when its headers are prepared. */
+function localized(transport: Transport): Transport {
+  return {
+    unary(method, signal, timeoutMs, header, input, contextValues) {
+      const dispatch = contextValues?.get(preparation)?.phase === "dispatch";
+      return transport.unary(method, signal, timeoutMs, dispatch ? header : withLocale(header), input, contextValues);
+    },
+    stream(method, signal, timeoutMs, header, input, contextValues) {
+      return transport.stream(method, signal, timeoutMs, withLocale(header), input, contextValues);
+    },
+  };
+}
 /** Shared SDK composition constructor; descriptor and transport stay private. */
 export type PlatformClient<S extends DescService> = PagedClient<S, BatchedClient<S>>;
 export function createPlatformClient<S extends DescService>(service: S, transport: Transport): Client<S>;
@@ -108,8 +121,9 @@ export function createPlatformClient<S extends DescService>(service: S, transpor
 export function createPlatformClient<S extends DescService>(service: S, transport: Transport, policy?: GeneratedMethodPolicyDocument): Client<S> | PlatformClient<S> {
   const prepared = transports.get(transport);
   if (!prepared) throw new Error("platform client requires a prepared platform transport");
-  const client = createClient(service, transport);
-  bindings.set(client, { service, transport, session: prepared.session });
+  const bound = localized(transport);
+  const client = createClient(service, bound);
+  bindings.set(client, { service, transport: bound, session: prepared.session });
   if (policy === undefined) return client;
   const batched = batchedClient(client, policy);
   const { session } = platformBinding(batched);

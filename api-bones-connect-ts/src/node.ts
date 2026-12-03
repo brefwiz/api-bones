@@ -26,6 +26,7 @@ import {
 
 import { preparedTransport, preparationMetadata, preparationBoundary, preparationAttempt, preparationAuth, preparationSession, type SessionSource } from "./platform-client.js";
 export { createPlatformClient, anonymousSession, type SessionSource, type SessionSnapshot } from "./platform-client.js";
+export { localeInterceptor, setLocaleSource, type LocaleSource } from "./locale.js";
 import type { BackoffOptions } from "./backoff.js";
 import { ObservedHttp2SessionManager } from "./node-http2.js";
 import {
