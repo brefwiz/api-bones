@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [30.0.1] - 2026-12-03
+
+### Other
+
+- *(batch)* decode a batch client descriptor once per process
+
 ## [30.0.0] - 2026-12-03
 
 ### Added
