@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-03
+
+### Added
+
+- *(i18n)* [**breaking**] keep ty-PF as a UI and error locale beside the platform set
+
 ## [0.4.0] - 2026-12-03
 
 ### Added

@@ -3,6 +3,12 @@
 All notable changes to `api-bones-sdk-gen` are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [10.0.0] - 2026-12-03
+
+### Added
+
+- *(i18n)* [**breaking**] keep ty-PF as a UI and error locale beside the platform set
+
 ## [9.0.0] - 2026-12-03
 
 ### Added
