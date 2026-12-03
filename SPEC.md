@@ -189,6 +189,14 @@ sdk_surfaces:
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-connect"]
+  # The locale a page publishes, sent as Accept-Language by every platform
+  # client: only a page has a viewer's picked locale, so this surface is TS alone.
+  connect-locale:
+    contract: tests/features/connect_locale.feature
+    targets:
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-connect"]
   # A relative base URL is resolved against the page: only the TypeScript
   # transport has a page, so this surface is TS alone.
   connect-rate-limit-relative-base:

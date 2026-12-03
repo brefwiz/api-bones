@@ -8,6 +8,7 @@ import { BonesError } from "./error-info.js";
 import { assertSupportedPolicySchema, indexGeneratedPolicy, type GeneratedMethodPolicyDocument, type GeneratedPagingPolicy } from "./policy.js";
 import { RevisionCache } from "./revision-cache.js";
 import { descriptorBinding } from "./platform-client.js";
+import { activeLocale } from "./locale.js";
 import { sourceUnanswered } from "./batch-primitives.js";
 import { Total_Kind } from "./generated/bones/v1/pagination_pb.js";
 import { list_stream_of } from "./generated/bones/v1/annotations_pb.js";
@@ -150,7 +151,9 @@ export function listCall<T>(fetchPage: PageFetch, request: Record<string, unknow
     };
     try {
       const ahead = prefetch >= 1 ? 1 : 0;
-      hash = await requestHash(base);
+      // Pages read in one locale are never replayed into a walk in another.
+      const locale = activeLocale();
+      hash = `${await requestHash(base)}:${locale ?? ""}`;
       key = resolveKey();
       const cached = key && !inputPage.cursor && !config.initialPage ? cache?.replay<T>(key) : undefined;
       if (key) cache?.begin(key);
@@ -192,7 +195,7 @@ export function listCall<T>(fetchPage: PageFetch, request: Record<string, unknow
           };
           cursor = String(metadata.nextCursor ?? "");
         }
-        if (key && retain && identityCurrent()) cache?.keep(key, page, cursor === "", config.itemSchema);
+        if (key && retain && identityCurrent() && activeLocale() === locale) cache?.keep(key, page, cursor === "", config.itemSchema);
         if (cursor && ahead) { pending = fetch(cursor); prefetched = true; }
         delivered(page);
         yield page;
