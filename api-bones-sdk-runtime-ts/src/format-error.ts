@@ -5,6 +5,10 @@ import type { BonesError } from "./errors.js";
 /** What {@link FormatErrorBinding.resolve_error} answers: the patterns of the first catalog key that resolves, in the locale Rust negotiated. */
 export interface Resolved {
   readonly tag: string;
+  /** The locale whose number, date and time data formats the patterns. */
+  readonly formatTag: string;
+  /** The locale whose plural rules select the patterns' branches. */
+  readonly pluralTag: string;
   readonly titlePattern: string;
   readonly hintPattern?: string;
   readonly args: Readonly<Record<string, unknown>>;
@@ -80,11 +84,11 @@ export function makeErrorFormatter(
     const render = (pattern: string | undefined): string | undefined => {
       if (pattern === undefined || pattern === "") return undefined;
       try {
-        const format = new IntlMessageFormat(pattern, resolved.tag, undefined, {
+        const format = new IntlMessageFormat(pattern, resolved.formatTag, undefined, {
           formatters: {
             // The message-format option type admits `trailingZeroDisplay` values newer than this build's lib typing; the runtime honors them.
             getNumberFormat: (l, o) => new Intl.NumberFormat(l, o as Intl.NumberFormatOptions | undefined),
-            getPluralRules: (l, o) => new Intl.PluralRules(l, o),
+            getPluralRules: (_, o) => new Intl.PluralRules(resolved.pluralTag, o),
             getDateTimeFormat: (l, o) => new Intl.DateTimeFormat(l, { ...o, timeZone }),
           },
         });

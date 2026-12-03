@@ -6,11 +6,14 @@ import { describe, expect, it } from "vitest";
 import {
   canonicalTag,
   DEFAULT_LOCALE,
+  FORMAT_LOCALES,
+  KEPT_LOCALES,
   LOCALE_ALIASES,
   matchLocale,
   negotiateLocale,
   pickContentLocale,
   PLATFORM_LOCALES,
+  UI_LOCALES,
 } from "./index.js";
 
 const fixture = <T>(name: string): T =>
@@ -44,11 +47,14 @@ describe("stored content locales (shared fixture)", () => {
 
 describe("platform locale registry", () => {
   it("equals the committed copy of the platform locale registry", () => {
-    const committed = fixture<{ default: string; locales: string[]; aliases: Record<string, string> }>(
+    const committed = fixture<{ default: string; locales: string[]; kept: string[]; formats: Record<string, { format: string; plural: string }>; aliases: Record<string, string> }>(
       "platform_locales.json",
     );
     expect(DEFAULT_LOCALE).toBe(committed.default);
     expect(PLATFORM_LOCALES).toEqual(committed.locales);
+    expect(KEPT_LOCALES).toEqual(committed.kept);
+    expect(FORMAT_LOCALES).toEqual(committed.formats);
+    expect(UI_LOCALES).toEqual([...committed.locales, ...committed.kept]);
     expect(LOCALE_ALIASES).toEqual(committed.aliases);
   });
 });
@@ -73,6 +79,11 @@ describe("matchLocale", () => {
     ["zh-hans", "zh-Hans"],
     ["zh-Hant", undefined],
     ["zh-TW", undefined],
+    ["ty-PF", "ty-PF"],
+    [" TY_pf ", "ty-PF"],
+    ["ty", "ty-PF"],
+    ["ty-FR", "ty-PF"],
+    ["fr-PF", "fr"],
     ["*", undefined],
     ["", undefined],
     ["  ", undefined],

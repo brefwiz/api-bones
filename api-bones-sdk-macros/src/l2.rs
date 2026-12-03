@@ -119,6 +119,8 @@ fn generate(catalogs: &Expr) -> TokenStream {
                     );
                 };
                 set("tag", wasm_bindgen::JsValue::from_str(resolved.tag));
+                set("formatTag", wasm_bindgen::JsValue::from_str(resolved.format_tag));
+                set("pluralTag", wasm_bindgen::JsValue::from_str(resolved.plural_tag));
                 set("titlePattern", wasm_bindgen::JsValue::from_str(&resolved.title));
                 if let Some(hint) = &resolved.hint {
                     set("hintPattern", wasm_bindgen::JsValue::from_str(hint));

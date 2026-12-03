@@ -16,6 +16,7 @@ import { pathToFileURL } from "node:url";
 
 import { create, fromBinary, toBinary, type MessageInitShape } from "@bufbuild/protobuf";
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
+import { FORMAT_LOCALES } from "@brefwiz/api-bones-i18n";
 import { After, Before, BeforeAll, Given, Then, When, World, type DataTable } from "@cucumber/cucumber";
 import { ROOT_CONTEXT, SpanStatusCode, context, createTraceState, propagation, trace } from "@opentelemetry/api";
 import type { Context, Span } from "@opentelemetry/api";
@@ -321,6 +322,8 @@ function corpusBinding(messages: ErrorCatalog, tag: string): FormatErrorBinding 
   return {
     resolve_error: (error) => ({
       tag,
+      formatTag: FORMAT_LOCALES[tag]?.format ?? tag,
+      pluralTag: FORMAT_LOCALES[tag]?.plural ?? tag,
       titlePattern: messages[`${error.emitter}.errors.${error.code}.title`] ?? "",
       args: error.args,
     }),

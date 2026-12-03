@@ -15,7 +15,7 @@ use jiff::tz::TimeZone;
 use crate::args::{ArgError, Args};
 use crate::catalog::{BONES, entry};
 use crate::format::Message;
-use crate::locale::{DEFAULT_LOCALE, negotiate_locale};
+use crate::locale::{DEFAULT_LOCALE, formatting_locales, negotiate_locale};
 
 /// The platform error codes: the `SCREAMING_SNAKE` form of the `ErrorCode`
 /// variants, in declaration order. Each has an English `title` without
@@ -304,6 +304,12 @@ pub fn localize(error: &impl Localizable, locale: &str, options: &LocalizeOption
 pub struct Resolved {
     /// The platform locale the viewer's tag negotiated to.
     pub tag: &'static str,
+    /// The locale whose number, date and time data formats the patterns: that
+    /// of the catalog they came from, through
+    /// [`FORMAT_LOCALES`](crate::FORMAT_LOCALES).
+    pub format_tag: &'static str,
+    /// The locale whose plural rules select the patterns' branches.
+    pub plural_tag: &'static str,
     /// The `title` pattern of the first key that resolves.
     pub title: String,
     /// The `description` pattern of the same key and locale, when it has one.
@@ -353,14 +359,19 @@ pub fn resolve(error: &impl Localizable, locale: &str) -> Result<Resolved, NotLo
         .flat_map(|(emitter, base)| locales.iter().map(move |loc| (emitter, base, *loc)))
         .find_map(|(emitter, base, loc)| {
             let title = entry(emitter, loc, &format!("{base}.title"))?;
+            let (format_tag, plural_tag) = formatting_locales(loc);
             Some(Resolved {
                 tag: viewer,
+                format_tag,
+                plural_tag,
                 title,
                 hint: entry(emitter, loc, &format!("{base}.description")),
             })
         })
         .unwrap_or(Resolved {
             tag: viewer,
+            format_tag: DEFAULT_LOCALE,
+            plural_tag: DEFAULT_LOCALE,
             title: String::new(),
             hint: None,
         }))
@@ -376,6 +387,15 @@ mod tests {
         let resolved = resolve(&platform("CONFLICT"), "en").unwrap();
         assert_eq!(resolved.tag, "en");
         assert_eq!(resolved.title, en_title("CONFLICT"));
+    }
+
+    #[test]
+    fn resolve_names_the_formatting_locales_of_the_catalog_that_answered() {
+        let resolved = resolve(&platform("CONFLICT"), "ty-PF").unwrap();
+        assert_eq!(
+            (resolved.tag, resolved.format_tag, resolved.plural_tag),
+            ("ty-PF", "fr-PF", "ja")
+        );
     }
 
     #[test]

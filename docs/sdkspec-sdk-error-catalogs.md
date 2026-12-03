@@ -446,6 +446,11 @@ anonymous":
   Scenario Outline over the 29 platform locales. The E01 refusal renders, in
   `<locale>`, the fixture catalog's `WIDGET_LOCKED` title with holder "ada",
   and never another locale's text.
+- **E06 A code the service's ty-PF catalog lacks renders the service's English
+  text.** The E01 refusal renders in `ty-PF` as the `en` text and hint.
+- **E07 A ty-PF text formats its date as fr-PF.** `WIDGET_EMBARGOED`, until
+  `2026-03-01T23:30:00Z`, renders in `ty-PF` as "[ty-PF] Widget embargoed until
+  1 mars 2026", no hint.
 
 On TypeScript, "renders in `<locale>`" lowers to `await
 loadErrorCatalog(locale)` followed by `formatError`. On every other target it

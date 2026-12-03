@@ -13,6 +13,19 @@ export const PLATFORM_LOCALES: readonly string[] = [
   "en", "fr", "de", "es", "it", "pt-BR", "nl", "sv", "da", "fi", "nb", "pl", "cs", "sk", "sl",
   "hr", "hu", "ro", "bg", "el", "et", "lv", "lt", "tr", "ja", "ko", "zh-Hans", "he", "ar",
 ];
+/** The locales kept for UI and error text beside the platform set. */
+export const KEPT_LOCALES: readonly string[] = ["ty-PF"];
+/** Every locale UI and error text is negotiated over: the platform set, then the kept locales. */
+export const UI_LOCALES: readonly string[] = [...PLATFORM_LOCALES, ...KEPT_LOCALES];
+/**
+ * How a kept locale CLDR has no data for is formatted: `format` supplies number,
+ * date and time data, `plural` the plural rules. `ja` selects the `other`
+ * category only, so a `ty-PF` message writes `other` and, where it needs them,
+ * `=N` branches. The host's `Intl` is never asked to resolve such a locale.
+ */
+export const FORMAT_LOCALES: Readonly<Record<string, { readonly format: string; readonly plural: string }>> = {
+  "ty-PF": { format: "fr-PF", plural: "ja" },
+};
 export const LOCALE_ALIASES: Readonly<Record<string, string>> = {
   no: "nb",
   nn: "nb",
@@ -43,15 +56,15 @@ function rustTrim(text: string): string {
 
 function exactLocale(lower: string): string | undefined {
   return (
-    PLATFORM_LOCALES.find((code) => asciiLower(code) === lower) ??
+    UI_LOCALES.find((code) => asciiLower(code) === lower) ??
     (Object.prototype.hasOwnProperty.call(LOCALE_ALIASES, lower) ? LOCALE_ALIASES[lower] : undefined)
   );
 }
 
 /**
- * The platform locale one tag selects: trim, `_` to `-`, case-insensitive;
- * the exact code, else an alias, else the language subtag (through the
- * aliases). A `zh-*` tag selects `zh-Hans` by its language only when a subtag
+ * The UI locale one tag selects: trim, `_` to `-`, case-insensitive; the
+ * exact code, else an alias, else the language subtag (through the aliases,
+ * else the kept locale of that language). A `zh-*` tag selects `zh-Hans` by its language only when a subtag
  * is `hans`. `*` and the empty tag select nothing.
  */
 export function matchLocale(tag: string): string | undefined {
@@ -61,7 +74,7 @@ export function matchLocale(tag: string): string | undefined {
   if (exact) return exact;
   const [language, ...subtags] = lower.split("-");
   if (language === "zh") return subtags.includes("hans") ? "zh-Hans" : undefined;
-  return exactLocale(language);
+  return exactLocale(language) ?? KEPT_LOCALES.find((code) => contentLanguageOf(code) === language);
 }
 
 // The forms a Rust `f64` parse accepts. `inf` and `nan` parse, so a later
@@ -82,7 +95,7 @@ function quality(params: string): number | undefined {
   return Number.isFinite(q) && q > 0 && q <= 1 ? q : undefined;
 }
 
-/** A BCP 47 tag or an Accept-Language value, as a platform locale. */
+/** A BCP 47 tag or an Accept-Language value, as a UI locale. */
 export function negotiateLocale(requested: string): string {
   const entries: Array<{ q: number; tag: string }> = [];
   for (const entry of requested.split(",")) {

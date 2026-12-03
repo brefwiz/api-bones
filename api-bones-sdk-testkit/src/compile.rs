@@ -1086,8 +1086,8 @@ mod tests {
         .map(|compiled| compiled.expect("every step has a row"));
         assert_eq!(compiled[1].program.scenarios.len(), 8);
         assert_eq!(compiled[2].program.scenarios.len(), 5);
-        // 4 plain scenarios and the 29 locales of the outline.
-        assert_eq!(compiled[3].program.scenarios.len(), 33);
+        // 6 plain scenarios and the 29 locales of the outline.
+        assert_eq!(compiled[3].program.scenarios.len(), 35);
         // 4 plain scenarios and the 28 non-English locales of the outline.
         assert_eq!(compiled[4].program.scenarios.len(), 32);
         assert_eq!(compiled[5].program.scenarios.len(), 1);

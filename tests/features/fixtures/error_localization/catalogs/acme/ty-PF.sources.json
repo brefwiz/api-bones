@@ -1,0 +1,11 @@
+{
+  "acme.errors.ARCHIVED.title": "bcb0dba91ccdb410",
+  "acme.errors.SEATS_EXHAUSTED.title": "1fc2fff33acf8d8a",
+  "acme.errors.QUOTA_USED.title": "9d0ee68e3cbc9d93",
+  "acme.errors.RATE_SET.title": "f3d82b38d391b42a",
+  "acme.errors.RENEWS_SHORT.title": "15474043a709c654",
+  "acme.errors.RENEWS_MEDIUM.title": "3c887887ab121fcf",
+  "acme.errors.RENEWS_LONG.title": "8dfa98718058af32",
+  "acme.errors.RENEWS_FULL.title": "4fe46b63462c73dd",
+  "acme.errors.RENEWS_AT.title": "7d8ab3f3cb5feb8d"
+}

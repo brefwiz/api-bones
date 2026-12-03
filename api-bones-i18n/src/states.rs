@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The canonical `@state` catalog: one developer-facing phrase per scenario
-//! state, in the platform locales.
+//! state, in the UI locales.
 //!
 //! A state is `happy` or one of the sixteen lowercase Connect error codes
 //! ([`STATE_CODES`], a closed set). Its phrase describes the situation the
@@ -22,8 +22,8 @@
 //! `pending.locales.json`, dated and shrink-only: the list may only lose
 //! locales of the [`PENDING_BASELINE`], and a locale whose catalog exists
 //! must leave it.
-//! Every platform locale ships a catalog, so the file is absent; it
-//! returns only if a new platform locale is added and owed.
+//! The file is absent while every UI locale ships a catalog. A kept locale
+//! is outside the baseline, so its catalog cannot be owed.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -32,7 +32,7 @@ use std::{fmt, fs};
 
 use unicode_normalization::UnicodeNormalization as _;
 
-use crate::locale::PLATFORM_LOCALES;
+use crate::locale::UI_LOCALES;
 
 /// The closed set of scenario states: `happy` and the sixteen Connect codes,
 /// each matching `^[a-z][a-z0-9_]{0,63}$`.
@@ -131,7 +131,7 @@ pub enum StateProblem {
     Unreadable(String),
     /// A `.json` file that is neither a catalog, a sidecar nor the allowlist.
     UnexpectedFile,
-    /// A catalog whose locale is not one of the 29 platform locales.
+    /// A catalog whose locale is not one of the [`UI_LOCALES`].
     NotPlatformLocale,
     /// The directory has no `en.json`.
     NoEnglish,
@@ -192,7 +192,7 @@ impl fmt::Display for StateProblem {
         match self {
             Self::Unreadable(why) => write!(f, "cannot be read: {why}"),
             Self::UnexpectedFile => f.write_str("is not a catalog, a sidecar or the allowlist"),
-            Self::NotPlatformLocale => f.write_str("is not named after a platform locale"),
+            Self::NotPlatformLocale => f.write_str("is not named after a platform or kept locale"),
             Self::NoEnglish => f.write_str("the English catalog en.json is missing"),
             Self::EnglishSidecar => f.write_str("English is the source and has no sidecar"),
             Self::NotACatalog => f.write_str("is not a JSON object of strings"),
@@ -296,8 +296,8 @@ fn plain_stem(stem: &str) -> bool {
 ///
 /// Every catalog must be canonical JSON holding exactly one plain-text,
 /// NFC phrase for each of [`STATE_CODES`] and nothing else, and be named after
-/// a platform locale. Each translation's sidecar must hold, for every key, the
-/// [`source_hash`] of the current English phrase. Every platform locale
+/// a UI locale. Each translation's sidecar must hold, for every key, the
+/// [`source_hash`] of the current English phrase. Every UI locale
 /// without a catalog must be in the pending allowlist, and the allowlist must
 /// hold only [`PENDING_BASELINE`] locales that have no catalog.
 ///
@@ -329,7 +329,7 @@ pub fn check_state_catalogs(dir: &Path) -> Result<(), Vec<StateIssue>> {
         issues.push(issue("en.sources.json", StateProblem::EnglishSidecar));
     }
     for locale in &listing.catalogs {
-        if !PLATFORM_LOCALES.contains(&locale.as_str()) {
+        if !UI_LOCALES.contains(&locale.as_str()) {
             issues.push(issue(
                 &format!("{locale}.json"),
                 StateProblem::NotPlatformLocale,
@@ -532,7 +532,7 @@ fn check_pending(dir: &Path, listing: &Listing, issues: &mut Vec<StateIssue>) {
             ));
         }
     }
-    for locale in PLATFORM_LOCALES {
+    for locale in UI_LOCALES {
         if !listing.catalogs.contains(locale) && !seen.contains(locale) && locale != "en" {
             issues.push(issue(locale, StateProblem::MissingLocale));
         }
@@ -542,6 +542,7 @@ fn check_pending(dir: &Path, listing: &Listing, issues: &mut Vec<StateIssue>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::locale::PLATFORM_LOCALES;
     use crate::test_support::scratch_dir;
 
     const SHIPPED: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/catalogs/states");
@@ -649,7 +650,7 @@ mod tests {
 
     #[test]
     fn every_state_has_a_distinct_phrase_in_each_shipped_locale() {
-        for locale in PLATFORM_LOCALES {
+        for locale in UI_LOCALES {
             let all: BTreeSet<&str> = STATE_CODES
                 .iter()
                 .map(|code| phrase(code, locale).expect("a phrase"))

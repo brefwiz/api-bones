@@ -12,11 +12,12 @@
 # tarballs back and names every lane that is missing or red.
 #
 # The sdk-call, contract and golden test targets are not in the archive:
-# `ci-e2e-lane-0` compiles and runs the sdk-call package (e2e-sdk-call-rust) and
-# compiles the others (e2e-lane-rust-build) before the rust lane starts. The prebuild runs no scenario.
+# `ci-e2e-lane-0` compiles and runs the sdk-call package (e2e-sdk-call-rust),
+# compiles the others (e2e-lane-rust-build) and runs the Gherkin contracts
+# (e2e-contract-rust) before the rust lane starts. The prebuild runs no scenario.
 #
 #   index  lane        work
-#   0      rust        the sdk-call contract, sdk-call-record, the Gherkin contracts
+#   0      rust        the sdk-call contract, the Gherkin contracts, sdk-call-record
 #   1      kotlin      the Kotlin lane, the Kotlin sdk-call proof, the ffi lane
 #   2      typescript  the TypeScript sdk-call proof
 #   3      typescript-browser  the TypeScript browser host proof (B01-B09, headless Chromium)
@@ -233,7 +234,9 @@ e2e-lane-rust-build: ## Compile the contract and golden test targets of the rust
 
 # The rust lane. Its prerequisites unpack the archive, which holds the generated
 # packages, run the sdk-call guard self-tests for all lanes and the sdk-call
-# contract, and compile the contract and golden test targets; ci-e2e-lane takes
+# contract, compile the contract and golden test targets and run the Gherkin
+# contracts (a prerequisite, so the feature-closure checker reads the runs from
+# this job's make target); ci-e2e-lane takes
 # its fingerprint snapshot after those compiles and runs the rest from the archive. The lane's tarball is
 # written whether the lane passed or not, so the joiner names a red lane from
 # its status; a red prerequisite writes none. A restored target/ cache may hold
@@ -242,7 +245,7 @@ e2e-lane-rust-build: ## Compile the contract and golden test targets of the rust
 # prebuilt artifacts.
 ci-e2e-lane-0: export CARGO_PROFILE_DEV_DEBUG := 0
 ci-e2e-lane-0: export CARGO_PROFILE_TEST_DEBUG := 0
-ci-e2e-lane-0: e2e-lane-clean e2e-lane-unpack sdk-call-guard e2e-sdk-call-rust e2e-lane-rust-build ## The rust e2e lane: the sdk-call contract, then the lane from the unpacked archive
+ci-e2e-lane-0: e2e-lane-clean e2e-lane-unpack sdk-call-guard e2e-sdk-call-rust e2e-lane-rust-build e2e-contract-rust ## The rust e2e lane: the sdk-call contract and the Gherkin contracts, then the lane from the unpacked archive
 	$(MAKE) ci-e2e-lane E2E_LANE_INDEX=0 E2E_BINS=$(CURDIR)/dist/e2e
 
 e2e-lane-clean:

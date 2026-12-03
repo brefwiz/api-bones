@@ -1,0 +1,19 @@
+{
+  "bones.states.aborted.title": "Ua pātoʻi te piʻiraa i te hōʻē tauiraa i tupu i te taime hōʻē, e ua faʻaorehia",
+  "bones.states.already_exists.title": "Te vai aʻena ra te taoʻa e hāmanihia",
+  "bones.states.canceled.title": "Ua faʻaore te taata piʻi i te piʻiraa hou a oti ai",
+  "bones.states.data_loss.title": "Ua moʻe aore ra ua ʻino te mau haʻamāramaramaraa i tāpeʻahia",
+  "bones.states.deadline_exceeded.title": "Aita te piʻiraa i oti hou te taime hopeʻa",
+  "bones.states.failed_precondition.title": "Aita te faanahoraa i roto i te hōʻē huru e faʻatiʻa i teie piʻiraa",
+  "bones.states.happy.title": "Ua tano te ani e te faʻahoʻi mai nei te piʻiraa i tōna faahopearaa",
+  "bones.states.internal.title": "Ua tupu te hōʻē hape i roto i te serveur",
+  "bones.states.invalid_argument.title": "Tei roto i te ani te hōʻē faufaʻa tā te serveur e pātoʻi nei",
+  "bones.states.not_found.title": "Aita te taoʻa i anihia e vai ra",
+  "bones.states.out_of_range.title": "Tei rāpae te hōʻē faufaʻa i te ʻōtiʻa tā te serveur e fāriʻi",
+  "bones.states.permission_denied.title": "Ua tomo te taata piʻi, aita rā ʻoia e faʻatiʻahia ia rave i teie ʻohipa",
+  "bones.states.resource_exhausted.title": "Ua pau te hōʻē tuhaa faʻatiʻahia aore ra te ʻōtiʻa rahiraa ani",
+  "bones.states.unauthenticated.title": "Aita te taata piʻi i tomo",
+  "bones.states.unavailable.title": "Aita te tāvini e vai nei no te tahi taime poto",
+  "bones.states.unimplemented.title": "Aita te serveur e faʻatupu ra i teie piʻiraa",
+  "bones.states.unknown.title": "Ua hape te serveur ma te huru aita e nehenehe iāna e faʻataa"
+}

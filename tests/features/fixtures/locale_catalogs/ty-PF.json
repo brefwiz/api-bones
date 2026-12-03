@@ -1,0 +1,7 @@
+{
+  "corpus.errors.ITEMS_LEFT.title": "{count, plural, other {Toe: # tauhaʻa}}",
+  "corpus.errors.RANK.title": "{place, selectordinal, other {Tiʻaraa #}}",
+  "corpus.errors.QUOTA.title": "Faito: {used, number} / {limit, number}",
+  "corpus.errors.LOCKED.title": "Ua ʻōpanihia: {label}",
+  "corpus.errors.SINCE.title": "Ua ʻōpanihia mai te {at, date}"
+}

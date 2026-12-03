@@ -33,6 +33,8 @@ function formatterOf(answer: Resolved | ((error: ResolveInput, locale: string) =
 
 const en = (titlePattern: string, hintPattern?: string, args: Resolved["args"] = {}): Resolved => ({
   tag: "en",
+  formatTag: "en",
+  pluralTag: "en",
   titlePattern,
   ...(hintPattern === undefined ? {} : { hintPattern }),
   args,
@@ -94,16 +96,30 @@ describe("makeErrorFormatter", () => {
   it("formats plurals and numbers in the tag Rust negotiated, not the one the caller asked for", () => {
     const format = formatterOf({
       tag: "de",
+      formatTag: "de",
+      pluralTag: "de",
       titlePattern: "{count, plural, one {Ein Tag} other {# Tags}} von {limit, number}",
       args: {},
     });
     expect(format(failure("TAGS_LIMIT", { count: 3, limit: 1234567n }), "de-AT").text).toBe("3 Tags von 1.234.567");
   });
 
+  it("formats numbers with the format tag and selects plurals with the plural tag", () => {
+    const format = formatterOf({
+      tag: "ty-PF",
+      formatTag: "fr-PF",
+      pluralTag: "ja",
+      titlePattern: "{count, plural, one {one} other {other #}} {rate, number}",
+      args: {},
+    });
+    const french = new Intl.NumberFormat("fr-PF");
+    expect(format(failure("SEATS", { count: 1, rate: 1234.5 }), "ty-PF").text).toBe(`other ${french.format(1)} ${french.format(1234.5)}`);
+  });
+
   it("formats dates and times in UTC unless a time zone is given", () => {
     const at = new Date(Date.UTC(2026, 10, 22, 20));
     const tokyo = { timeZone: "Asia/Tokyo" };
-    const on = (tag: string, pattern: string) => formatterOf({ tag, titlePattern: pattern, args: {} });
+    const on = (tag: string, pattern: string) => formatterOf({ tag, formatTag: tag, pluralTag: tag, titlePattern: pattern, args: {} });
     const error = failure("DATE", { at });
     expect(on("en-GB", "{at, date, short}")(error, "en-GB").text).toBe("22/11/26");
     expect(on("en-GB", "{at, date, short}")(error, "en-GB", tokyo).text).toBe("23/11/26");

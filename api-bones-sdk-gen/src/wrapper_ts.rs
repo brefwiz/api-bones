@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 
-use anyhow::{Context, anyhow, ensure};
+use anyhow::{Context, anyhow, bail, ensure};
 use api_bones_sdk_model::{
     Client, Export, HandleKind, Input, L2Methods, Model, Return, Shape, SpecL2Methods, Wire,
     Wrapper, export_name, l2_methods, typescript_name,
@@ -1615,11 +1615,12 @@ fn emitters_of(locale: &str, json: &str) -> anyhow::Result<BTreeSet<String>> {
 ///
 /// A catalog that is not a JSON object, an emitter name that cannot be a
 /// directory name, or an emitter that has no file for a non-English platform
-/// locale.
+/// locale. A kept locale is chunked from the emitter's file, or as an empty
+/// catalog when only `bones` has it.
 fn chunks_of(catalogs: &Catalogs) -> anyhow::Result<Vec<Chunk>> {
     let mut found: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
     for (locale, json) in &catalogs.platform {
-        if !api_bones_i18n::PLATFORM_LOCALES.contains(&locale.as_str()) {
+        if !api_bones_i18n::UI_LOCALES.contains(&locale.as_str()) {
             continue;
         }
         emitters_of(locale, json)?;
@@ -1629,7 +1630,7 @@ fn chunks_of(catalogs: &Catalogs) -> anyhow::Result<Vec<Chunk>> {
             .insert(locale.clone(), json.clone());
     }
     for (locale, json) in &catalogs.service {
-        if !api_bones_i18n::PLATFORM_LOCALES.contains(&locale.as_str()) {
+        if !api_bones_i18n::UI_LOCALES.contains(&locale.as_str()) {
             continue;
         }
         for emitter in emitters_of(locale, json)? {
@@ -1655,17 +1656,31 @@ fn chunks_of(catalogs: &Catalogs) -> anyhow::Result<Vec<Chunk>> {
         let Some(files) = found.get(&emitter) else {
             continue;
         };
-        for locale in api_bones_i18n::PLATFORM_LOCALES
+        for locale in api_bones_i18n::UI_LOCALES
             .iter()
             .filter(|locale| **locale != api_bones_i18n::DEFAULT_LOCALE)
         {
-            let json = files.get(*locale).with_context(|| {
-                format!("the `{emitter}` error catalogs have no `{locale}` file")
-            })?;
+            let json = match files.get(*locale) {
+                Some(json) => json.clone(),
+                // A kept locale an emitter has no file for gets an empty chunk
+                // beside the `bones` one: the emitter counts as loaded and its
+                // keys render in English.
+                None if api_bones_i18n::KEPT_LOCALES.contains(locale) => {
+                    if emitter == BONES
+                        || !found
+                            .get(BONES)
+                            .is_some_and(|bones| bones.contains_key(*locale))
+                    {
+                        continue;
+                    }
+                    "{}".to_owned()
+                }
+                None => bail!("the `{emitter}` error catalogs have no `{locale}` file"),
+            };
             chunks.push(Chunk {
                 emitter: emitter.clone(),
                 locale: (*locale).to_owned(),
-                json: json.clone(),
+                json,
             });
         }
     }
@@ -1680,7 +1695,7 @@ fn chunk_ts(package: &Package, chunk: &Chunk) -> anyhow::Result<String> {
     Ok(out)
 }
 
-/// The loader table: for each non-English platform locale, one dynamic
+/// The loader table: for each non-English UI locale with chunks, one dynamic
 /// `import()` per chunk, in the order of `chunkEmitters`.
 fn loaders_ts(package: &Package, chunks: &[Chunk]) -> anyhow::Result<String> {
     let mut emitters: Vec<&str> = Vec::new();
@@ -2843,6 +2858,42 @@ impl Items {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn a_kept_locale_file_is_chunked() {
+        let mut package = package_for(false);
+        package.catalogs.platform = full_set("bones");
+        package.catalogs.service = full_set("svc");
+        package.catalogs.service.push((
+            "ty-PF".to_owned(),
+            "{\"svc.errors.A.title\":\"kept\"}".to_owned(),
+        ));
+        let chunks = chunks_of(&package.catalogs).expect("chunks");
+        let kept: Vec<&str> = chunks
+            .iter()
+            .filter(|chunk| chunk.locale == "ty-PF")
+            .map(|chunk| chunk.emitter.as_str())
+            .collect();
+        assert_eq!(kept, ["svc"]);
+    }
+
+    #[test]
+    fn a_service_without_a_kept_locale_file_gets_an_empty_chunk() {
+        let mut package = package_for(false);
+        package.catalogs.platform = full_set("bones");
+        package.catalogs.platform.push((
+            "ty-PF".to_owned(),
+            "{\"bones.errors.CONFLICT.title\":\"kept\"}".to_owned(),
+        ));
+        package.catalogs.service = full_set("svc");
+        let chunks = chunks_of(&package.catalogs).expect("chunks");
+        let kept: Vec<(&str, bool)> = chunks
+            .iter()
+            .filter(|chunk| chunk.locale == "ty-PF")
+            .map(|chunk| (chunk.emitter.as_str(), chunk.json == "{}"))
+            .collect();
+        assert_eq!(kept, [("bones", false), ("svc", true)]);
     }
 
     #[test]

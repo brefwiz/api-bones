@@ -256,6 +256,13 @@ Feature: The TypeScript SDK runtime revives errors and formats them
       | tr | QUOTA | {"used":{"kind":"double","value":1234567.891},"limit":{"kind":"double","value":2000000}} | Kota: 1.234.567,891 / 2.000.000 |
       | tr | LOCKED | {"label":{"kind":"string","value":"Team"}} | Team kilitli |
       | tr | SINCE | {"at":{"kind":"timestamp","value":"1970-01-01T20:00:00Z"}} | 01.01.1970 tarihinden beri kilitli |
+      # ty-PF: cardinal other; ordinal other. fr-PF data formats, ja rules select
+      | ty-PF | ITEMS_LEFT | {"count":{"kind":"double","value":1}} | Toe: 1 tauhaʻa |
+      | ty-PF | ITEMS_LEFT | {"count":{"kind":"double","value":1000000}} | Toe: 1\u{202F}000\u{202F}000 tauhaʻa |
+      | ty-PF | RANK | {"place":{"kind":"double","value":1}} | Tiʻaraa 1 |
+      | ty-PF | QUOTA | {"used":{"kind":"double","value":1234567.891},"limit":{"kind":"double","value":2000000}} | Faito: 1\u{202F}234\u{202F}567,891 / 2\u{202F}000\u{202F}000 |
+      | ty-PF | LOCKED | {"label":{"kind":"string","value":"Team"}} | Ua ʻōpanihia: Team |
+      | ty-PF | SINCE | {"at":{"kind":"timestamp","value":"1970-01-01T20:00:00Z"}} | Ua ʻōpanihia mai te 01/01/1970 |
       # zh-Hans: cardinal other; ordinal other
       | zh-Hans | ITEMS_LEFT | {"count":{"kind":"double","value":1}} | 还剩1项 |
       | zh-Hans | RANK | {"place":{"kind":"double","value":1}} | 第1名 |
@@ -301,6 +308,7 @@ Feature: The TypeScript SDK runtime revives errors and formats them
       | sl | Asia/Tokyo | Zaklenjeno od 2. 1. 1970 |
       | sv | Asia/Tokyo | Låst sedan 1970-01-02 |
       | tr | Asia/Tokyo | 02.01.1970 tarihinden beri kilitli |
+      | ty-PF | Asia/Tokyo | Ua ʻōpanihia mai te 02/01/1970 |
       | zh-Hans | Asia/Tokyo | 自1970/1/2起锁定 |
 
   Scenario: A time zone the runtime does not know is refused

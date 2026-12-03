@@ -1,6 +1,6 @@
 # Makefile for api-bones
 
-.PHONY: help fmt ci-format ci-lint ci-no-std ci-wasm ci-wasm-test ci-ffi-golden ci-e2e-ffi-lane ci-e2e-kotlin-lane ci-e2e-typescript-lane ci-test ci-e2e-rust e2e-lane-rust e2e-lane-kotlin ci-coverage \
+.PHONY: help fmt ci-format ci-lint ci-no-std ci-wasm ci-wasm-test ci-ffi-golden ci-e2e-ffi-lane ci-e2e-kotlin-lane ci-e2e-typescript-lane ci-test ci-e2e-rust e2e-contract-rust e2e-lane-rust e2e-lane-kotlin ci-coverage \
 	ci-sdk-publish-rust-dry-run ci-sdk-publish-typescript-dry-run ci-audit ci-deny build clean \
 	proto-lint proto-breaking ci-release-readiness spec-check \
 	ci-build-check library-darwin-tree-check sdk-e2e-check sdk-e2e-prebuild sc-001-check ci-doc \
@@ -377,33 +377,23 @@ e2e-lane-rust: export CUCUMBER_OUT_JUNIT := $(CURDIR)/target/cucumber-junit.xml
 ci-e2e-rust: ci-sdk-autogenerate ## Run what nextest cannot carry: the Gherkin contracts and doctests (local one-shot; CI fans these out)
 	$(MAKE) e2e-doctest-stream
 	$(MAKE) e2e-sdk-call-rust
+	$(MAKE) e2e-contract-rust
 	$(MAKE) e2e-lane-rust
 	$(MAKE) e2e-lane-kotlin
 
 e2e-lane-kotlin: ci-e2e-kotlin-lane ci-e2e-ffi-lane ## The Kotlin sdk-call lane (gate-e2e-1 also runs the Kotlin proof)
 
-# sdk-call-record comes first, so the generated suites exist and are tarred
-# before any gate below can stop the run. This target does not hold them
-# to the committed state: sdk-call-tracked-guard does, as the join of the gate-e2e-<n> jobs
-# and as a prerequisite of ci-test and ci-coverage.
-# The contract and golden runs are literal `cargo test` lines, which the checkers
-# read; CI compiles them first (e2e-lane-rust-build, mk/e2e-fanout.mk). The other
-# runs start from the unpacked archive in CI: E2E_CARGO_TEST is then the runner of
-# the prebuilt test executables and their --no-run lines compile nothing. The
-# sdk-call contract targets run before this one (e2e-sdk-call-rust).
-e2e-lane-rust: sdk-call-record ## The generated suites, then the Gherkin contracts (gate-e2e-0)
-	# The job has a fixed ceiling and these runs share it. Compile and link a
-	# package's test targets before its runs, so its binaries link in parallel
-	# rather than one per serial run. The prebuild is per package and directly
-	# before that package's runs because a switch of feature graph invalidates
-	# the binaries prebuilt earlier. One line per feature graph: cargo unifies
-	# features across the packages one command selects, so a combined -p list
-	# builds other artifacts than the runs below and they would relink (and it
-	# would give api-bones-library-roots the operating system roots it exists to
-	# exclude).
-	# A cucumber suite is its own harness (harness = false), so nextest cannot
-	# carry it. Both contracts are pure classification/config assertions, so
-	# neither needs a live stack and both run synchronously.
+# The Gherkin contracts, one literal `cargo test` line per target. The target is
+# a prerequisite of ci-e2e-lane-0 because the feature-closure checker credits a
+# run only through prerequisite edges from a job's make target, never through a
+# recursive make or a Make variable. A cucumber suite is its own harness
+# (harness = false), so nextest cannot carry it. The contracts are pure
+# classification/config assertions: no live stack, synchronous runs. Their
+# JUnit stem is their own, so the rust lane's later suites do not overwrite it.
+e2e-contract-rust: export CARGO_PROFILE_DEV_DEBUG := 0
+e2e-contract-rust: export CARGO_PROFILE_TEST_DEBUG := 0
+e2e-contract-rust: export CUCUMBER_OUT_JUNIT := $(CURDIR)/target/cucumber-junit-contract.xml
+e2e-contract-rust: ## The Gherkin contracts of api-bones-contract-rust (gate-e2e-0)
 	cargo test --locked --no-run --timings -p api-bones-contract-rust --tests
 	# The step lane's own unit tests, over its generated stream response type.
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --lib
@@ -437,6 +427,27 @@ e2e-lane-rust: sdk-call-record ## The generated suites, then the Gherkin contrac
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_rate_limit_retry
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_retry_after
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test typed_fields
+
+# sdk-call-record comes first, so the generated suites exist and are tarred
+# before any gate below can stop the run. This target does not hold them
+# to the committed state: sdk-call-tracked-guard does, as the join of the gate-e2e-<n> jobs
+# and as a prerequisite of ci-test and ci-coverage.
+# The golden runs are literal `cargo test` lines, which the checkers read; CI
+# compiles them first (e2e-lane-rust-build, mk/e2e-fanout.mk). The other runs
+# start from the unpacked archive in CI: E2E_CARGO_TEST is then the runner of
+# the prebuilt test executables and their --no-run lines compile nothing. The
+# sdk-call contract targets and the Gherkin contracts run before this one
+# (e2e-sdk-call-rust, e2e-contract-rust).
+e2e-lane-rust: sdk-call-record ## The generated suites, then the archived suites (gate-e2e-0)
+	# The job has a fixed ceiling and these runs share it. Compile and link a
+	# package's test targets before its runs, so its binaries link in parallel
+	# rather than one per serial run. The prebuild is per package and directly
+	# before that package's runs because a switch of feature graph invalidates
+	# the binaries prebuilt earlier. One line per feature graph: cargo unifies
+	# features across the packages one command selects, so a combined -p list
+	# builds other artifacts than the runs below and they would relink (and it
+	# would give api-bones-library-roots the operating system roots it exists to
+	# exclude).
 	$(E2E_COMPILE_SKIP) cargo test --locked --no-run --timings -p api-bones-library-roots --tests
 	$(E2E_CARGO_TEST) -p api-bones-library-roots --test connect_root_store
 	# The webpki-only root source never builds under --all-features, where

@@ -31,6 +31,8 @@ describe("locale negotiation surface", () => {
     const names = [
       "DEFAULT_LOCALE",
       "PLATFORM_LOCALES",
+      "KEPT_LOCALES",
+      "UI_LOCALES",
       "LOCALE_ALIASES",
       "negotiateLocale",
       "canonicalTag",

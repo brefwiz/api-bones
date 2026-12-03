@@ -16,7 +16,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 use sha2::{Digest, Sha256};
 
-use crate::locale::PLATFORM_LOCALES;
+use crate::locale::UI_LOCALES;
 
 /// The emitter of the platform's own keys.
 pub(crate) const BONES: &str = "bones";
@@ -144,7 +144,7 @@ fn parse(json: &str) -> Option<Entries> {
 }
 
 fn register_into(registry: &mut Registry, emitter: &str, locale: &str, json: &str) {
-    if emitter.is_empty() || emitter == BONES || !PLATFORM_LOCALES.contains(&locale) {
+    if emitter.is_empty() || emitter == BONES || !UI_LOCALES.contains(&locale) {
         return;
     }
     let Some(parsed) = parse(json) else {
@@ -185,7 +185,7 @@ fn registry() -> &'static Mutex<Registry> {
     })
 }
 
-/// Register one emitter's catalog for one platform locale at run time,
+/// Register one emitter's catalog for one UI locale at run time,
 /// through the store [`error_catalogs!`](crate::error_catalogs) feeds.
 ///
 /// `json` is an object of `"<emitter>.errors.<CODE>.title"` /
@@ -257,7 +257,7 @@ mod tests {
         assert!(!embedded().is_empty());
         assert_eq!(embedded().len(), EMBEDDED.len());
         for (locale, entries) in embedded() {
-            assert!(PLATFORM_LOCALES.contains(locale), "{locale}");
+            assert!(UI_LOCALES.contains(locale), "{locale}");
             assert!(
                 entries
                     .keys()
@@ -454,7 +454,7 @@ mod tests {
     #[test]
     fn every_non_english_locale_has_a_digest_of_its_file() {
         let locales: Vec<_> = BONES_DIGESTS.iter().map(|(locale, _)| *locale).collect();
-        assert_eq!(locales.len(), PLATFORM_LOCALES.len() - 1);
+        assert_eq!(locales.len(), UI_LOCALES.len() - 1);
         assert!(!locales.contains(&"en"));
         for (locale, json) in EMBEDDED.iter().filter(|(locale, _)| *locale != "en") {
             let digest = BONES_DIGESTS.iter().find(|(known, _)| known == locale);

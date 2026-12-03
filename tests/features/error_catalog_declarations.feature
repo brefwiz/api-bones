@@ -129,3 +129,4 @@ Feature: Error catalog strings match the arguments their code declares
       | zh-Hans |
       | he |
       | ar |
+      | ty-PF |

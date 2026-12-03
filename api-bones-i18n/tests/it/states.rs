@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use api_bones_i18n::PLATFORM_LOCALES;
+use api_bones_i18n::UI_LOCALES;
 use api_bones_i18n::states::{STATE_CODES, check_state_catalogs, phrase};
 
 const CATALOGS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/catalogs/states");
@@ -16,7 +16,7 @@ fn the_shipped_catalogs_pass_the_check() {
 #[test]
 fn every_platform_locale_answers_every_state() {
     for code in STATE_CODES {
-        for locale in PLATFORM_LOCALES {
+        for locale in UI_LOCALES {
             let text = phrase(code, locale).unwrap_or_else(|| panic!("{code} in {locale}"));
             assert_ne!(text, "", "{code} in {locale}");
         }
