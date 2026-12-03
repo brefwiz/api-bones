@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { create, createFileRegistry, setExtension } from "@bufbuild/protobuf";
 import { FileDescriptorSetSchema, MethodOptionsSchema } from "@bufbuild/protobuf/wkt";
-import { createClient } from "@connectrpc/connect";
+import { Code, createClient } from "@connectrpc/connect";
 import { describe, expect, it, vi } from "vitest";
 import { batchedClient } from "./batch.js";
 import { list_stream_of } from "./generated/bones/v1/annotations_pb.js";
@@ -143,6 +143,40 @@ describe("list prefetch choice", () => {
     await iterator.next();
     expect(fetchPage).toHaveBeenCalledTimes(2);
     await iterator.return?.();
+  });
+});
+
+describe("list identity source that cannot answer", () => {
+  it.each([0, 1])("ends the walk as unavailable after %s delivered pages", async (answered) => {
+    let down = false;
+    const cache = new RevisionCache(() => {
+      if (down) throw new Error("keychain locked");
+      return "alice/acme";
+    });
+    const earlier = cache.key("/paging.v1.Widgets/ListOtherWidgets", "earlier");
+    cache.begin(earlier);
+    cache.keep(earlier, { items: ["w0"], revision: "r0", fromCache: false, hasNext: false }, true);
+    expect(cache.replay(earlier)).toHaveLength(1);
+    down = answered === 0;
+    const cleared = vi.spyOn(cache, "clear");
+    const fetchPage = vi.fn(async () => ({ widgets: [{ id: "w1" }], page: { revision: "r1", nextCursor: "c2" } }));
+    const list = listCall<{ id: string }>(fetchPage, { page: {} }, { method: "/paging.v1.Widgets/ListWidgets", paging, cache }, { prefetch: 0 });
+    const delivered: Page<{ id: string }>[] = [];
+    let failure: unknown;
+    try {
+      for await (const page of list.pages()) {
+        delivered.push(page);
+        down = true;
+      }
+    } catch (error) { failure = error; }
+    expect(failure).toMatchObject({ name: "PageError", deliveredPages: answered, deliveredItems: answered, cause: { code: Code.Unavailable } });
+    expect((failure as Error).message).not.toContain("keychain locked");
+    expect(delivered).toHaveLength(answered);
+    // A later page is already requested when its answer is checked; it is never delivered.
+    expect(fetchPage).toHaveBeenCalledTimes(answered * 2);
+    expect(cleared).toHaveBeenCalledTimes(1);
+    expect(cache.replay(earlier)).toBeUndefined();
+    expect(cache.isEmpty()).toBe(true);
   });
 });
 

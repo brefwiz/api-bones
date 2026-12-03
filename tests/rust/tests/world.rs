@@ -569,6 +569,9 @@ pub struct UnbatchedPagingWorld {
     pub config: Option<connectrpc::client::ClientConfig>,
     pub cache: Option<api_bones_page::RevisionCache>,
     pub replayed: usize,
+    /// Set once the identity source of the client stops answering.
+    pub source_down: Arc<std::sync::atomic::AtomicBool>,
+    pub walk_failure: Option<api_bones_page::PageError>,
 }
 
 impl std::fmt::Debug for UnbatchedPagingWorld {
@@ -593,6 +596,8 @@ impl UnbatchedPagingWorld {
             config: None,
             cache: None,
             replayed: 0,
+            source_down: Arc::default(),
+            walk_failure: None,
         }
     }
 }

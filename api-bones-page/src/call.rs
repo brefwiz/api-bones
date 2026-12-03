@@ -65,8 +65,8 @@ impl CacheIdentity {
 }
 
 /// Resolves the identity a cached chain belongs to, when a walk first needs
-/// it and again at every page boundary. A failure ends the walk: it is never
-/// continued uncached.
+/// it and again at every page boundary. A failure ends the walk with that
+/// failure: it is never continued uncached.
 pub type IdentityFn = SharedFn<(), BoxFuture<'static, Result<CacheIdentity, ConnectError>>>;
 
 /// Whether to consult and rebuild a revision chain.
@@ -589,12 +589,14 @@ impl<Req: PagedRequest, Resp: PagedResponse> Walk<Req, Resp> {
 
     /// Resolves the caller's identity at a page boundary. The first boundary
     /// adopts it, with its replayable chain and generation; later ones refuse
-    /// the walk when the identity or the cache generation moved, or when the
-    /// identity can no longer be resolved.
+    /// the walk as unauthenticated when the identity or the cache generation
+    /// moved. An identity that cannot be resolved ends the walk with the
+    /// hook's own failure.
     async fn guard(&mut self) -> Option<PageError> {
         let resolving = (self.cache.as_ref()?.identity)(());
-        let Ok(current) = resolving.await else {
-            return Some(self.refuse(true, None));
+        let current = match resolving.await {
+            Ok(current) => current,
+            Err(cause) => return Some(self.refuse(true, Some(cause))),
         };
         let binding = self.cache.as_ref()?;
         binding.cache.identity(current.as_str());
@@ -634,9 +636,9 @@ impl<Req: PagedRequest, Resp: PagedResponse> Walk<Req, Resp> {
         }
     }
 
-    /// Ends the walk as unauthenticated, with `refused` as the cause when the
-    /// walk knows one. A walk that outlives its caller drops the chains of the
-    /// identity it started as, and of no other.
+    /// Ends the walk with `refused` as the cause when the walk knows one, and
+    /// as unauthenticated otherwise. A walk that outlives its caller drops the
+    /// chains of the identity it started as, and of no other.
     fn refuse(&mut self, drop_started_as: bool, refused: Option<ConnectError>) -> PageError {
         if drop_started_as && let (Some(binding), Some(started_as)) = (&self.cache, &self.identity)
         {
@@ -1154,8 +1156,9 @@ mod tests {
         let refusal = walk.next().await.expect("a refusal").expect_err("refused");
         assert!(matches!(
             refusal.kind,
-            PageErrorKind::Rpc(error) if error.code == connectrpc::ErrorCode::Unauthenticated
+            PageErrorKind::Rpc(error) if error.code == connectrpc::ErrorCode::Unavailable
         ));
+        assert_eq!(refusal.delivered_pages, 0);
         assert!(walk.next().await.is_none());
         assert_eq!(fetches.load(Ordering::SeqCst), 0);
         assert!(cache.is_empty());
@@ -1186,9 +1189,14 @@ mod tests {
         // next one fails.
         let (_, hook) = failing_after(3, "alice");
         let mut walk = Box::pin(two_page_call(&cache, &fetches, hook).pages());
-        walk.next().await.expect("a page").expect("delivered");
+        let first = walk.next().await.expect("a page").expect("delivered");
         let refusal = walk.next().await.expect("a refusal").expect_err("refused");
+        assert!(matches!(
+            &refusal.kind,
+            PageErrorKind::Rpc(error) if error.code == connectrpc::ErrorCode::Unavailable
+        ));
         assert_eq!(refusal.delivered_pages, 1);
+        assert_eq!(refusal.delivered_items, first.items.len() as u64);
         assert!(
             cache
                 .replay::<u32>("alice", "/contract.v1.Numbers/List", key)

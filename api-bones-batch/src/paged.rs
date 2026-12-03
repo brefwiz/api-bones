@@ -723,10 +723,7 @@ mod tests {
             .first_page()
             .await
             .expect_err("no credential");
-        assert_eq!(
-            rpc_error(&error).code,
-            connectrpc::ErrorCode::Unauthenticated
-        );
+        assert_eq!(rpc_error(&error).code, connectrpc::ErrorCode::Unavailable);
         assert_eq!(calls.load(Ordering::SeqCst), 0);
     }
 

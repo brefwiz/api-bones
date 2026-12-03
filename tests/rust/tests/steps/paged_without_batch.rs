@@ -12,7 +12,7 @@ use api_bones_contract_rust::{
     ListNoSideEffectsResponse, ListRequest, ListResponse, NumbersService, NumbersServiceClient,
     NumbersServiceExt, NumbersServiceLists, PageResponse,
 };
-use api_bones_page::{CacheIdentity, IdentityFn, RevisionCache};
+use api_bones_page::{CacheIdentity, IdentityFn, PageErrorKind, PageOptions, RevisionCache};
 use api_bones_transport::HttpTransport;
 use connectrpc::client::ClientConfig;
 use connectrpc::{
@@ -183,24 +183,38 @@ async fn given_cached_client(world: &mut UnbatchedPagingWorld, who: String) {
     world.cache = Some(RevisionCache::default());
 }
 
-#[when("the caller walks the paged list-only service through that client")]
-async fn when_page_own_client(world: &mut UnbatchedPagingWorld) {
+/// The paged client over the world's service, holding the world's list cache
+/// under an identity source that answers until the world takes it down.
+fn own_paged_client(
+    world: &UnbatchedPagingWorld,
+) -> Paged<NumbersServiceClient<BearerTransport<HttpTransport>>> {
     let transport = BearerTransport {
         inner: HttpTransport::h2c(),
         who: world.who.clone(),
     };
     let generated = NumbersServiceClient::new(transport, world.config.clone().expect("a service"));
-    let client = match world.cache.clone() {
+    match world.cache.clone() {
         Some(cache) => {
             let who = world.who.clone();
+            let down = world.source_down.clone();
             let identity: IdentityFn = Arc::new(move |()| {
-                let who = who.lock().expect("who").clone();
-                Box::pin(async move { Ok(CacheIdentity::new(who).expect("a named identity")) })
+                let answer = if down.load(Ordering::SeqCst) {
+                    Err(ConnectError::unavailable("the identity source is down"))
+                } else {
+                    let who = who.lock().expect("who").clone();
+                    Ok(CacheIdentity::new(who).expect("a named identity"))
+                };
+                Box::pin(async move { answer })
             });
             Paged::with_cache(generated, cache, identity)
         }
         None => Paged::new(generated),
-    };
+    }
+}
+
+#[when("the caller walks the paged list-only service through that client")]
+async fn when_page_own_client(world: &mut UnbatchedPagingWorld) {
+    let client = own_paged_client(world);
     let pages: Vec<_> = client
         .list_no_side_effects(ListNoSideEffectsRequest::default())
         .pages()
@@ -215,6 +229,70 @@ async fn when_page_own_client(world: &mut UnbatchedPagingWorld) {
         .iter()
         .flat_map(|page| page.items.iter().copied())
         .collect();
+}
+
+/// Walks a list of another page size, so the walk under test finds the cache
+/// occupied without having a chain of its own to replay. The requests of this
+/// walk are not counted against the walk under test.
+#[given("the caller's list cache holds the pages of an earlier walk")]
+async fn given_occupied_cache(world: &mut UnbatchedPagingWorld) {
+    let pages: Vec<_> = own_paged_client(world)
+        .list_no_side_effects(ListNoSideEffectsRequest::default())
+        .options(PageOptions {
+            page_size: Some(7),
+            ..PageOptions::default()
+        })
+        .pages()
+        .collect()
+        .await;
+    assert!(pages.iter().all(Result::is_ok), "the earlier walk succeeds");
+    assert!(!world.cache.as_ref().expect("a list cache").is_empty());
+    world.requests.store(0, Ordering::SeqCst);
+    world.seen.lock().expect("seen").clear();
+}
+
+#[then("the caller's list cache holds no pages")]
+fn then_cache_empty(world: &mut UnbatchedPagingWorld) {
+    assert!(world.cache.as_ref().expect("a list cache").is_empty());
+}
+
+#[when(
+    expr = "the caller walks the paged list-only service while its identity source stops answering after {int} pages"
+)]
+async fn when_source_stops_answering(world: &mut UnbatchedPagingWorld, answered: usize) {
+    let client = own_paged_client(world);
+    world.source_down.store(answered == 0, Ordering::SeqCst);
+    let mut pages = Box::pin(
+        client
+            .list_no_side_effects(ListNoSideEffectsRequest::default())
+            .pages(),
+    );
+    let mut delivered = 0;
+    while let Some(page) = pages.next().await {
+        match page {
+            Ok(page) => {
+                world.items.extend(page.items.iter().copied());
+                delivered += 1;
+                if delivered == answered {
+                    world.source_down.store(true, Ordering::SeqCst);
+                }
+            }
+            Err(failure) => world.walk_failure = Some(failure),
+        }
+    }
+}
+
+#[then(expr = "the paged walk fails as unavailable after {int} pages")]
+fn then_walk_unavailable(world: &mut UnbatchedPagingWorld, pages: u32) {
+    let failure = world.walk_failure.as_ref().expect("the walk failed");
+    assert!(
+        matches!(
+            &failure.kind,
+            PageErrorKind::Rpc(error) if error.code == ErrorCode::Unavailable
+        ),
+        "expected unavailable, got {failure}"
+    );
+    assert_eq!(failure.delivered_pages, pages);
 }
 
 #[when(expr = "the credential of that client changes to {string}")]
