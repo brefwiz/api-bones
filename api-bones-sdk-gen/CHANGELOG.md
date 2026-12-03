@@ -3,6 +3,12 @@
 All notable changes to `api-bones-sdk-gen` are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [9.0.0] - 2026-12-03
+
+### Added
+
+- *(sdk-testkit)* [**breaking**] TypeScript lane over a unix socket; publish testkit and call-gen privately
+
 ## [8.0.3] - 2026-12-02
 
 ### Other
