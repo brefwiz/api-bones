@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [29.1.0] - 2026-12-03
+
+### Added
+
+- *(connect-ts)* platform clients send the viewer's locale as Accept-Language
+
 ## [29.0.0] - 2026-12-03
 
 ### Added
