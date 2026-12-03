@@ -25,7 +25,7 @@ Feature: TypeScript error catalogs load per locale
     Given a Connect error "resource_exhausted" whose ErrorInfo has code "RATE_LIMITED", emitter "" and args "(none)"
 
   Scenario Outline: Before a catalog loads, only English and an unmatched tag render
-    Given no platform catalog but English is loaded
+    Given no catalog but English is loaded
     When the error is localized for "<locale>" from the loaded catalogs
     Then the localization outcome is "<outcome>"
 
@@ -33,6 +33,7 @@ Feature: TypeScript error catalogs load per locale
       | locale   | outcome                    |
       | fr       | refused: locale_not_loaded |
       | de-CH,en | refused: locale_not_loaded |
+      | ty-PF    | refused: locale_not_loaded |
       | xx       | Too many requests          |
       | en       | Too many requests          |
 

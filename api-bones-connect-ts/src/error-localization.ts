@@ -6,7 +6,7 @@
  * `api-bones-i18n` crate and both answer `tests/features/error_localization.feature`.
  */
 
-import { DEFAULT_LOCALE, negotiateLocale, PLATFORM_LOCALES } from "@brefwiz/api-bones-i18n";
+import { DEFAULT_LOCALE, FORMAT_LOCALES, negotiateLocale, UI_LOCALES } from "@brefwiz/api-bones-i18n";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { parse, TYPE, type MessageFormatElement } from "@formatjs/icu-messageformat-parser";
 import { IntlMessageFormat, type Formats } from "intl-messageformat";
@@ -30,7 +30,9 @@ export {
   LOCALE_ALIASES,
   negotiateLocale,
   pickContentLocale,
+  KEPT_LOCALES,
   PLATFORM_LOCALES,
+  UI_LOCALES,
 } from "@brefwiz/api-bones-i18n";
 
 /** The typed, bounded arguments of one message, in ascending key order. */
@@ -385,7 +387,7 @@ const isPending = (emitter: string, locale: string): boolean =>
 
 /**
  * Register an emitter's catalogs, `locale` to `key` to pattern. Only keys
- * prefixed `<emitter>.errors.` and locale names of the platform are kept; the
+ * prefixed `<emitter>.errors.` and {@link UI_LOCALES} names are kept; the
  * same entries again are a no-op and different entries make that locale unusable.
  * A locale may instead be a loader, a dynamic `import()` of the catalog, fetched
  * by {@link loadErrorCatalog} so a page carries only the locales it renders.
@@ -396,7 +398,7 @@ export function registerErrorCatalogs(
 ): void {
   if (emitter === "" || emitter === "bones") return;
   for (const [locale, raw] of Object.entries(catalogs)) {
-    if (!PLATFORM_LOCALES.includes(locale)) continue;
+    if (!UI_LOCALES.includes(locale)) continue;
     if (typeof raw === "function") {
       const byEmitter = loading().pending.get(locale) ?? new Map<string, Set<ErrorCatalogLoader>>();
       const loaders = byEmitter.get(emitter) ?? new Set<ErrorCatalogLoader>();
@@ -603,13 +605,14 @@ function formatValue(value: Value): string | number | bigint | Date {
 function render(pattern: string, locale: string, args: ErrorArgs, timeZone: string): string | undefined {
   try {
     const ast = parse(pattern, { ignoreTag: true, requiresOtherClause: true });
-    const flat = flatten(ast, args, new Intl.PluralRules(locale), 0, undefined);
+    const { format, plural } = FORMAT_LOCALES[locale] ?? { format: locale, plural: locale };
+    const flat = flatten(ast, args, new Intl.PluralRules(plural), 0, undefined);
     const formats: Partial<Formats> = {
       date: Object.fromEntries(DATE_STYLES.map((style) => [`explicit-${style}`, { dateStyle: style, timeZone }])) as Formats["date"],
       time: Object.fromEntries(TIME_STYLES.map((style) => [`explicit-${style}`, { timeStyle: style, timeZone }])) as Formats["time"],
     };
     const values = Object.fromEntries([...args].map(([name, value]) => [name, formatValue(value)]));
-    return new IntlMessageFormat(flat, locale, formats, { ignoreTag: true }).format(values) as string;
+    return new IntlMessageFormat(flat, format, formats, { ignoreTag: true }).format(values) as string;
   } catch (error) {
     if (error instanceof Unresolved || error instanceof Error) return undefined;
     throw error;
@@ -629,7 +632,7 @@ function zoneOf(options: { timeZone?: string } | undefined): string {
 
 /**
  * Render `error` for a viewer: `locale` is a BCP 47 tag or an Accept-Language
- * value, negotiated over the platform locales. The last key of the chain
+ * value, negotiated over the UI locales. The last key of the chain
  * always resolves, so neither the raw code nor the operator's message is
  * rendered.
  *

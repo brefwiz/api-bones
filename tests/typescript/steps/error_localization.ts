@@ -28,7 +28,9 @@ import {
   VALIDATION_FAILURE_TYPE,
   DEFAULT_LOCALE,
   LOCALE_ALIASES,
+  KEPT_LOCALES,
   PLATFORM_LOCALES,
+  UI_LOCALES,
   encodeErrorInfo,
   errorArgs,
   i18n,
@@ -41,7 +43,7 @@ import {
   type ProblemJson,
   type Violation,
 } from "@brefwiz/api-bones-connect";
-import { canonicalTag, matchLocale, pickContentLocale } from "@brefwiz/api-bones-i18n";
+import { canonicalTag, FORMAT_LOCALES, matchLocale, pickContentLocale } from "@brefwiz/api-bones-i18n";
 
 import {
   ErrorInfoSchema,
@@ -69,7 +71,7 @@ interface LocalizationWorld extends World {
   localized?: { text: string; hint?: string };
   refused?: string;
   built?: string;
-  registry?: { default: string; locales: string[]; aliases: Record<string, string> };
+  registry?: { default: string; locales: string[]; kept: string[]; formats: Record<string, { format: string; plural: string }>; aliases: Record<string, string> };
   negotiated?: Array<[string, string, string]>;
   cldrPin?: string;
   contentCase?: ContentLocaleCase;
@@ -201,7 +203,7 @@ function catalogsOf(fixture: string): Record<string, Record<string, string>> {
 }
 
 Given("the platform error catalogs are loaded", async function () {
-  await Promise.all(PLATFORM_LOCALES.map(loadErrorCatalog));
+  await Promise.all(UI_LOCALES.map(loadErrorCatalog));
 });
 
 Given(
@@ -393,7 +395,7 @@ When("each of its locales and aliases is negotiated", function (this: Localizati
   if (!registry) throw new Error("no registry given");
   const empty = negotiateLocale("");
   const requests: Array<[string, string]> = [
-    ...registry.locales.map((code): [string, string] => [code, code]),
+    ...[...registry.locales, ...registry.kept].map((code): [string, string] => [code, code]),
     ...Object.entries(registry.aliases),
   ];
   const negotiated: Array<[string, string, string]> = [["", empty, registry.default]];
@@ -415,6 +417,8 @@ Then(
     const registry = this.registry;
     if (!registry) throw new Error("no registry given");
     assert.deepEqual([...PLATFORM_LOCALES], registry.locales);
+    assert.deepEqual([...KEPT_LOCALES], registry.kept);
+    assert.deepEqual(FORMAT_LOCALES, registry.formats);
     assert.equal(DEFAULT_LOCALE, registry.default);
     assert.deepEqual({ ...LOCALE_ALIASES }, registry.aliases);
   },

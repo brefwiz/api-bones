@@ -12,6 +12,32 @@ pub const PLATFORM_LOCALES: [&str; 29] = [
     "hr", "hu", "ro", "bg", "el", "et", "lv", "lt", "tr", "ja", "ko", "zh-Hans", "he", "ar",
 ];
 
+/// The locales kept for UI and error text beside the platform set.
+pub const KEPT_LOCALES: [&str; 1] = ["ty-PF"];
+
+/// Every locale UI and error text is negotiated over: [`PLATFORM_LOCALES`] in
+/// registry order, then [`KEPT_LOCALES`].
+pub const UI_LOCALES: [&str; 30] = [
+    "en", "fr", "de", "es", "it", "pt-BR", "nl", "sv", "da", "fi", "nb", "pl", "cs", "sk", "sl",
+    "hr", "hu", "ro", "bg", "el", "et", "lv", "lt", "tr", "ja", "ko", "zh-Hans", "he", "ar",
+    "ty-PF",
+];
+
+/// How a kept locale CLDR has no data for is formatted: `(locale, locale whose
+/// number, date and time data it uses, locale whose plural rules it uses)`.
+/// `ja` selects the `other` category only, so a `ty-PF` message writes `other`
+/// and, where it needs them, `=N` branches.
+pub const FORMAT_LOCALES: [(&str, &str, &str); 1] = [("ty-PF", "fr-PF", "ja")];
+
+/// The `(formatting, plural rules)` locales of `locale`: its
+/// [`FORMAT_LOCALES`] entry, else `locale` itself for both.
+pub(crate) fn formatting_locales(locale: &str) -> (&str, &str) {
+    FORMAT_LOCALES
+        .iter()
+        .find(|(code, _, _)| code.eq_ignore_ascii_case(locale))
+        .map_or((locale, locale), |&(_, format, plural)| (format, plural))
+}
+
 /// Lower-case alias to platform locale.
 pub const ALIASES: [(&str, &str); 7] = [
     ("no", "nb"),
@@ -24,7 +50,7 @@ pub const ALIASES: [(&str, &str); 7] = [
 ];
 
 fn exact(lower: &str) -> Option<&'static str> {
-    PLATFORM_LOCALES
+    UI_LOCALES
         .iter()
         .copied()
         .find(|code| code.eq_ignore_ascii_case(lower))
@@ -36,9 +62,9 @@ fn exact(lower: &str) -> Option<&'static str> {
         })
 }
 
-/// The platform locale one tag selects: trim, `_` to `-`, case-insensitive;
-/// the exact code, else an alias, else the language subtag (through the
-/// aliases). A `zh-*` tag selects `zh-Hans` by its language only when a subtag
+/// The UI locale one tag selects: trim, `_` to `-`, case-insensitive; the
+/// exact code, else an alias, else the language subtag (through the aliases,
+/// else the kept locale of that language). A `zh-*` tag selects `zh-Hans` by its language only when a subtag
 /// is `hans`. `*` and the empty tag select nothing.
 #[must_use]
 pub fn match_locale(tag: &str) -> Option<&'static str> {
@@ -50,11 +76,16 @@ pub fn match_locale(tag: &str) -> Option<&'static str> {
         return Some(code);
     }
     let mut subtags = lower.split('-');
-    let language = subtags.next()?;
-    if language == "zh" {
+    let primary = subtags.next()?;
+    if primary == "zh" {
         return subtags.any(|subtag| subtag == "hans").then_some("zh-Hans");
     }
-    exact(language)
+    exact(primary).or_else(|| {
+        KEPT_LOCALES
+            .iter()
+            .copied()
+            .find(|code| language(code) == primary)
+    })
 }
 
 fn quality(params: &str) -> Option<f64> {
@@ -71,7 +102,7 @@ fn quality(params: &str) -> Option<f64> {
     (q.is_finite() && q > 0.0 && q <= 1.0).then_some(q)
 }
 
-/// The platform locale for a BCP 47 tag or an Accept-Language value: entries
+/// The UI locale for a BCP 47 tag or an Accept-Language value: entries
 /// by descending `q` (ties in header order, `q=0` refused), the first that
 /// matches, else [`DEFAULT_LOCALE`].
 #[must_use]
@@ -239,6 +270,19 @@ mod tests {
             .map(|v| v.as_str().unwrap())
             .collect();
         assert_eq!(locales, PLATFORM_LOCALES);
+        assert_eq!(fixture["kept"], serde_json::json!(KEPT_LOCALES));
+        assert_eq!(
+            UI_LOCALES.to_vec(),
+            [&PLATFORM_LOCALES[..], &KEPT_LOCALES[..]].concat()
+        );
+        let formats = fixture["formats"].as_object().unwrap();
+        assert_eq!(formats.len(), FORMAT_LOCALES.len());
+        for (code, format, plural) in FORMAT_LOCALES {
+            assert_eq!(formats[code]["format"], format, "{code}");
+            assert_eq!(formats[code]["plural"], plural, "{code}");
+            assert_eq!(formatting_locales(code), (format, plural));
+        }
+        assert_eq!(formatting_locales("fr"), ("fr", "fr"));
         let aliases = fixture["aliases"].as_object().unwrap();
         assert_eq!(aliases.len(), ALIASES.len());
         for (alias, code) in ALIASES {
@@ -267,6 +311,11 @@ mod tests {
             ("zh-hans", Some("zh-Hans")),
             ("zh-Hant", None),
             ("zh-TW", None),
+            ("ty-PF", Some("ty-PF")),
+            (" TY_pf ", Some("ty-PF")),
+            ("ty", Some("ty-PF")),
+            ("ty-FR", Some("ty-PF")),
+            ("fr-PF", Some("fr")),
             ("*", None),
             ("", None),
             ("  ", None),
@@ -280,6 +329,7 @@ mod tests {
     #[test]
     fn negotiates_a_tag_and_a_header() {
         assert_eq!(negotiate_locale("fr"), "fr");
+        assert_eq!(negotiate_locale("ty-PF, fr;q=0.8"), "ty-PF");
         assert_eq!(negotiate_locale("xx"), "en");
         assert_eq!(negotiate_locale(""), "en");
         assert_eq!(negotiate_locale("de;q=0.5, fr;q=0.9"), "fr");

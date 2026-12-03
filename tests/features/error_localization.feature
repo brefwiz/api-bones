@@ -12,8 +12,9 @@ Feature: Errors render in the viewer's locale from the owner's catalog
   message and the raw code are never shown. Rust and TypeScript share one
   definition of key resolution, fallback, locale negotiation and argument
   bounds; plural, number and date formatting are each language's own CLDR
-  formatting from one pinned CLDR release. A row only one language satisfies
-  is a divergence.
+  formatting from one pinned CLDR release. A kept locale CLDR has no data for
+  formats and selects plurals as the shared registry says, never as the host
+  resolves it. A row only one language satisfies is a divergence.
 
   Text is compared after every Unicode white-space character becomes one
   U+0020, so a narrow no-break space in a CLDR time compares as a space;
@@ -147,6 +148,9 @@ Feature: Errors render in the viewer's locale from the owner's catalog
       | zh-Hans-HK | 此工作区已归档。                        |
       | zh-TW      | This workspace is archived.             |
       | zh-Hant    | This workspace is archived.             |
+      | ty-PF      | [ty-PF] This workspace is archived.     |
+      | TY_pf      | [ty-PF] This workspace is archived.     |
+      | ty         | [ty-PF] This workspace is archived.     |
       | \\u212ao   | This workspace is archived.             |
       | \\u0085fr  | Cet espace de travail est archivé.      |
       | ar         | This workspace is archived.             |
@@ -246,6 +250,25 @@ Feature: Errors render in the viewer's locale from the owner's catalog
       | Asia/Tokyo          | Your trial ended on Nov 20, 2026 at 11:05 PM. |
       | Pacific/Kiritimati  | Your trial ended on Nov 21, 2026 at 4:05 AM.  |
       | America/Los_Angeles | Your trial ended on Nov 20, 2026 at 6:05 AM.  |
+
+  Scenario Outline: A kept locale CLDR does not cover formats as the shared registry pins it
+    Given a Connect error "failed_precondition" whose ErrorInfo has code "<code>", emitter "acme" and args "<args>"
+    When the error is localized for "ty-PF"
+    Then the localized text is "<text>"
+
+    Examples:
+      | code            | args                                                 | text                              |
+      | SEATS_EXHAUSTED | count=int64:0                                        | [ty-PF] none                      |
+      | SEATS_EXHAUSTED | count=int64:1                                        | [ty-PF] other 1                   |
+      | SEATS_EXHAUSTED | count=double:1.5                                     | [ty-PF] other 1,5                 |
+      | SEATS_EXHAUSTED | count=int64:1234                                     | [ty-PF] other 1 234               |
+      | QUOTA_USED      | used=int64:1234; limit=int64:5000; ratio=double:0.25 | [ty-PF] 1 234 / 5 000 (25 %)      |
+      | RATE_SET        | rate=double:1234.5                                   | [ty-PF] 1 234,5                   |
+      | RENEWS_SHORT    | at=timestamp:2026-11-20T14:05:00Z                    | [ty-PF] 20/11/2026                |
+      | RENEWS_MEDIUM   | at=timestamp:2026-11-20T14:05:00Z                    | [ty-PF] 20 nov. 2026              |
+      | RENEWS_LONG     | at=timestamp:2026-11-20T14:05:00Z                    | [ty-PF] 20 novembre 2026          |
+      | RENEWS_FULL     | at=timestamp:2026-11-20T14:05:00Z                    | [ty-PF] vendredi 20 novembre 2026 |
+      | RENEWS_AT       | at=timestamp:2026-11-20T14:05:00Z                    | [ty-PF] 14:05:00                  |
 
   Scenario Outline: An unknown time zone is refused
     Given a Connect error "failed_precondition" whose ErrorInfo has code "ARCHIVED", emitter "acme" and args "(none)"
@@ -654,5 +677,8 @@ Feature: Errors render in the viewer's locale from the owner's catalog
       | *          | (none)  |
       |            | (none)  |
       | Ko         | ko      |
+      | ty-PF      | ty-PF   |
+      | TY_pf      | ty-PF   |
+      | ty         | ty-PF   |
       | \\u212ao   | (none)  |
       | \\u0085fr  | fr      |

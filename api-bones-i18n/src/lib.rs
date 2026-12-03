@@ -23,8 +23,8 @@ pub use catalog::{CatalogDigest, load_bones_catalog, platform_catalogs, register
 pub use check::{ArgDeclaration, ArgKind, Issue, Problem, check_catalog, check_error_catalogs};
 pub use format::{Expected, FormatError, Message, ParseError, ParseErrorKind};
 pub use locale::{
-    ALIASES, DEFAULT_LOCALE, InvalidLanguageTag, PLATFORM_LOCALES, canonical_tag, match_locale,
-    negotiate_locale, pick_content_locale,
+    ALIASES, DEFAULT_LOCALE, FORMAT_LOCALES, InvalidLanguageTag, KEPT_LOCALES, PLATFORM_LOCALES,
+    UI_LOCALES, canonical_tag, match_locale, negotiate_locale, pick_content_locale,
 };
 pub use localize::{
     ErrorIdentity, Localizable, LocalizeError, LocalizeOptions, Localized, NotLoaded,

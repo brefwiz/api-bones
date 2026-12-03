@@ -130,7 +130,7 @@ fn failure_with(connect_code: &str, detail: Option<ErrorDetail>) -> ConnectError
 #[given(expr = "the platform error catalogs are loaded")]
 fn given_platform_catalogs(_world: &mut LocalizationWorld) {
     let dir = repo_root().join("api-bones-i18n/catalogs/errors");
-    for locale in api_bones_i18n::PLATFORM_LOCALES {
+    for locale in api_bones_i18n::UI_LOCALES {
         let body = std::fs::read_to_string(dir.join(format!("{locale}.json")))
             .unwrap_or_else(|error| panic!("the {locale} catalog is unreadable: {error}"));
         let entries: BTreeMap<String, serde_json::Value> =
@@ -477,6 +477,16 @@ fn when_negotiated(world: &mut LocalizationWorld) {
         })
         .collect();
     requests.extend(
+        registry["kept"]
+            .as_array()
+            .expect("an array")
+            .iter()
+            .map(|code| {
+                let code = code.as_str().expect("a string");
+                (code.to_owned(), code.to_owned())
+            }),
+    );
+    requests.extend(
         registry["aliases"]
             .as_object()
             .expect("an object")
@@ -523,6 +533,26 @@ fn then_registry(world: &mut LocalizationWorld) {
     assert_eq!(
         Some(api_bones_i18n::DEFAULT_LOCALE),
         registry["default"].as_str()
+    );
+    assert_eq!(
+        api_bones_i18n::KEPT_LOCALES.map(str::to_owned).to_vec(),
+        strings(&registry["kept"])
+    );
+    let formats: BTreeMap<&str, (&str, &str)> = registry["formats"]
+        .as_object()
+        .expect("an object")
+        .iter()
+        .map(|(code, entry)| {
+            let tag = |name: &str| entry[name].as_str().expect("a string");
+            (code.as_str(), (tag("format"), tag("plural")))
+        })
+        .collect();
+    assert_eq!(
+        api_bones_i18n::FORMAT_LOCALES
+            .iter()
+            .map(|&(code, format, plural)| (code, (format, plural)))
+            .collect::<BTreeMap<_, _>>(),
+        formats
     );
     let expected_aliases = registry["aliases"].as_object().expect("an object");
     let aliases: BTreeMap<String, String> = api_bones_i18n::ALIASES

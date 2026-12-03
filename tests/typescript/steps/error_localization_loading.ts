@@ -16,7 +16,7 @@ import {
   DEFAULT_LOCALE,
   ERROR_INFO_TYPE,
   LocalizeOptionsError,
-  PLATFORM_LOCALES,
+  UI_LOCALES,
   encodeErrorInfo,
   loadErrorCatalog,
   localize,
@@ -48,9 +48,9 @@ async function loadersOf(fixture: string): Promise<Record<string, ErrorCatalogLo
   return loaders;
 }
 
-Given("no platform catalog but English is loaded", function (this: LoadingWorld) {
+Given("no catalog but English is loaded", function (this: LoadingWorld) {
   const subject = subjectOf(this);
-  for (const locale of PLATFORM_LOCALES.filter((tag) => tag !== DEFAULT_LOCALE)) {
+  for (const locale of UI_LOCALES.filter((tag) => tag !== DEFAULT_LOCALE)) {
     assert.throws(
       () => localize(subject, locale),
       (error: unknown) => error instanceof LocalizeOptionsError && error.rule === "locale_not_loaded",

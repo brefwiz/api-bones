@@ -62,11 +62,11 @@ pub struct Args;                       // checked map, ascending key order
 impl Args { pub fn new() -> Self; pub fn insert(&mut self, key: &str, value: ArgValue) -> Result<(), ArgError>; }
 pub struct ArgError { pub rule: ArgRule }   // ArgRule::as_str() is the Gherkin rule
 pub fn error_args<'a, I: IntoIterator<Item = (&'a str, ArgValue)>>(entries: I) -> Result<Args, ArgError>;  // Args::insert folded in input order
-pub fn negotiate_locale(requested: &str) -> &'static str;   // tag or Accept-Language to a platform locale
+pub fn negotiate_locale(requested: &str) -> &'static str;   // tag or Accept-Language to a UI locale
 pub struct InvalidLanguageTag { pub tag: String }
 pub fn canonical_tag(raw: &str) -> Result<String, InvalidLanguageTag>;   // canonical BCP 47 form of a stored content tag
 pub fn pick_content_locale(accept_language: &str, available: &[String], primary: &str) -> String;   // stored content locale a reader is served
-pub const PLATFORM_LOCALES: [&str; 29];  pub const ALIASES: &[(&str, &str)];  pub const DEFAULT_LOCALE: &str;
+pub const PLATFORM_LOCALES: [&str; 29];  pub const KEPT_LOCALES: [&str; 1];  pub const UI_LOCALES: [&str; 30];  pub const ALIASES: &[(&str, &str)];  pub const DEFAULT_LOCALE: &str;
 pub struct ErrorIdentity { /* platform code, Option<code>, Option<emitter>, args: Result<Args, ArgError> */ }
 pub trait Localizable { fn identity(&self) -> ErrorIdentity; }
 pub struct LocalizeOptions;            // Default = UTC
@@ -112,10 +112,10 @@ function errorArgs(entries: Readonly<Record<string, ErrorArgValue>>): ErrorArgs;
 class ErrorArgError extends Error { readonly rule: ErrorArgRule }
 class LocalizeOptionsError extends Error { readonly rule: "unknown_time_zone" | "locale_not_loaded" }
 type Localizable = ConnectError | ProblemJson | ValidationFailure | Violation;
-function negotiateLocale(requested: string): string;   // tag or Accept-Language to a platform locale
+function negotiateLocale(requested: string): string;   // tag or Accept-Language to a UI locale
 function canonicalTag(raw: string): string | null;   // canonical BCP 47 form of a stored content tag
 function pickContentLocale(acceptLanguage: string, available: readonly string[], primary: string): string;   // stored content locale a reader is served
-const PLATFORM_LOCALES: readonly string[];  const LOCALE_ALIASES: Readonly<Record<string, string>>;  const DEFAULT_LOCALE: string;
+const PLATFORM_LOCALES: readonly string[];  const KEPT_LOCALES: readonly string[];  const UI_LOCALES: readonly string[];  const LOCALE_ALIASES: Readonly<Record<string, string>>;  const DEFAULT_LOCALE: string;
 function loadErrorCatalog(locale: string): Promise<void>;   // makes a platform locale renderable; en and unmatched tags are always ready
 function localize(error: Localizable, locale: string, options?: { timeZone?: string }): { text: string; hint?: string };
 function violationsOf(error: ConnectError | ProblemJson): Violation[];   // exported as the namespace `i18n.violationsOf`
@@ -288,7 +288,11 @@ int64 within ±(2^53−1) as `number`, otherwise as `bigint`, and selects the
 plural category from the exact decimal; Rust uses `i64`/`f64` operands.
 Dates/times: the four date styles and two time styles of C6 only, rendered in
 `options.timeZone` (IANA name), default `UTC`; an unknown or empty zone is
-refused with rule `unknown_time_zone` before any lookup. Equality: plural and
+refused with rule `unknown_time_zone` before any lookup. A kept locale CLDR
+has no data for is never resolved by the host: the shared registry
+(`FORMAT_LOCALES` in both languages) names the locale it formats with and the
+locale whose plural rules it uses (`ty-PF`: `fr-PF`, and `ja`, so `other`
+only beside `=N`). Equality: plural and
 select branch and argument substitution exact; numbers and dates exact after
 every Unicode `White_Space` character becomes U+0020. CLDR pin: the file
 `api-bones-i18n/cldr.json` records one CLDR release per runtime, as

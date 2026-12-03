@@ -20,7 +20,7 @@ import { rolldown } from "rolldown";
 import {
   DEFAULT_LOCALE,
   FieldDefinitionSchema,
-  PLATFORM_LOCALES,
+  UI_LOCALES,
   isReplayableTransportFailure,
   localize,
   validateDefinition,
@@ -114,10 +114,10 @@ Then("the bundle carries the English platform error strings", function (this: Tr
   assert.ok(code.includes(titleIn(DEFAULT_LOCALE)), "the English strings are missing from the bundle");
 });
 
-Then("the bundle carries no other platform locale's error strings", function (this: TreeShakingWorld) {
+Then("the bundle carries no other UI locale's error strings", function (this: TreeShakingWorld) {
   const { code, modules } = this.bundle ?? { code: "", modules: [] };
-  const others = PLATFORM_LOCALES.filter((locale) => locale !== DEFAULT_LOCALE);
-  assert.equal(others.length, 28);
+  const others = UI_LOCALES.filter((locale) => locale !== DEFAULT_LOCALE);
+  assert.equal(others.length, 29);
   for (const locale of others) {
     assert.deepEqual(
       modules.filter((id) => id.includes(`error-catalogs/${locale}.generated`)),

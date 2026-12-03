@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use api_bones_i18n::{ArgDeclaration, ArgKind, PLATFORM_LOCALES, check_catalog, platform_catalogs};
+use api_bones_i18n::{ArgDeclaration, ArgKind, UI_LOCALES, check_catalog, platform_catalogs};
 use api_bones_protos::error_args::{ErrorArgKind, declared_error_args};
 use cucumber::{given, then, when};
 
@@ -150,7 +150,7 @@ fn when_checked_platform(world: &mut ErrorCatalogWorld, locale: String) {
 fn then_platform_locales_covered(world: &mut ErrorCatalogWorld) {
     let mut covered = world.checked_locales.clone();
     covered.sort();
-    let mut expected: Vec<String> = PLATFORM_LOCALES.iter().map(|l| (*l).to_owned()).collect();
+    let mut expected: Vec<String> = UI_LOCALES.iter().map(|l| (*l).to_owned()).collect();
     expected.sort();
     assert_eq!(covered, expected);
 }

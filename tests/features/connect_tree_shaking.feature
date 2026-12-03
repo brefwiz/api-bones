@@ -29,7 +29,7 @@ Feature: The Connect package ships only what a page imports
     Given a page that imports only "localize" from the "root" entry
     When the page is bundled for the browser
     Then the bundle carries the English platform error strings
-    And the bundle carries no other platform locale's error strings
+    And the bundle carries no other UI locale's error strings
     And the bundle is smaller than 55627 bytes
     And the error renderer still renders English text
 

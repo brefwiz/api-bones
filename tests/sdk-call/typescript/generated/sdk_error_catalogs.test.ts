@@ -11,7 +11,7 @@ import { Judge, Outcomes, Projector, taken } from "./Projector.ts";
 // The scenarios of the feature `sdk_error_catalogs`: one flat test each, run by the host kit.
 // A scenario of the error catalogs opens its own module instance of the package (`SdkCallKit.freshSdk`).
 // The suite runs as one process (`node --test --test-isolation=none`).
-SdkCallKit.pin("a04ffc7067ac3d590b8ec6fa41f6654b76bf8b7a36d10edd0b0be9d36fbc0a8b", "f81c76ed77117b4fc590a886e066c82ad044a2aaf7fb0b10308e7571729c5c8e");
+SdkCallKit.pin("825b9bac147905638e3bb8ac429f1ec259de3e1804a2dc8954ede6cf9ec8860e", "44996dc37a1ecf911de93d80580b516afaeba0af419414d9c46ff17ac38c058c");
 
 test("A service refusal renders from the service's own catalog", async () => {
   await SdkCallKit.scenario("A service refusal renders from the service's own catalog", "a_service_refusal_renders_from_the_service_s_own_catalog", 10, null, async (sc) => {
@@ -1042,5 +1042,65 @@ test("Every platform locale renders the service's own text [ar]", async () => {
       return t;
     });
     await sc.op({ step: 3, stepText: "the refusal renders in \"ar\" as the catalog title of \"WIDGET_LOCKED\" with the holder \"ada\"", index: 5, op: "expect.value", kind: "expect" }, () => Judge.value(out, "o3", "{\"text\":\"الأداة مقفلة بواسطة ada\"}"));
+  });
+});
+
+test("A code the service's ty-PF catalog lacks renders the service's English text", async () => {
+  await SdkCallKit.scenario("A code the service's ty-PF catalog lacks renders the service's English text", "a_code_the_service_s_ty_pf_catalog_lacks_renders_the_service_s_english_text", 6, null, async (sc) => {
+    const out = new Outcomes();
+    const sdk: typeof Package = await SdkCallKit.freshSdk();
+    await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
+    await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+      const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
+      out.handle(handle);
+      out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+      const started = performance.now();
+      const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
+      out.took(started);
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"WIDGET_LOCKED\",\"connect\":\"aborted\",\"emitter\":\"api-bones-test-service\",\"formatted\":{\"en\":{\"hint\":\"Ask ada to release it.\",\"text\":\"Widget locked by ada\"},\"fr\":{\"hint\":\"Demandez à ada de le libérer.\",\"text\":\"Widget verrouillé par ada\"}},\"message\":\"the widget is refused\",\"platform\":\"CONFLICT\",\"retryable\":false}}");
+      return t;
+    });
+    const r_o3 = await sc.op({ step: 3, stepText: "the refusal renders in \"ty-PF\" as \"Widget locked by ada\" with the hint \"Ask ada to release it.\"", index: 4, op: "catalog.render", kind: "sdk", member: "formatError", idiom: "catalog.render" }, async () => {
+      const started = performance.now();
+      const t = await taken(async () => { await sdk.loadErrorCatalog("ty-PF"); return sdk.formatError(r_o2.refusal, "ty-PF"); });
+      out.took(started);
+      out.record("o3", await Projector.of(sdk, t, (v) => SdkCallKit.obj({ kind: "value", message: "bones.sdk.v1.FormattedError", fields: { text: v.text, hint: v.hint ?? null } }), []), "{\"fields\":{\"hint\":\"Ask ada to release it.\",\"text\":\"Widget locked by ada\"},\"kind\":\"value\",\"message\":\"bones.sdk.v1.FormattedError\"}");
+      return t;
+    });
+    await sc.op({ step: 3, stepText: "the refusal renders in \"ty-PF\" as \"Widget locked by ada\" with the hint \"Ask ada to release it.\"", index: 5, op: "expect.value", kind: "expect" }, () => Judge.value(out, "o3", "{\"hint\":\"Ask ada to release it.\",\"text\":\"Widget locked by ada\"}"));
+  });
+});
+
+test("A ty-PF text formats its date as fr-PF", async () => {
+  await SdkCallKit.scenario("A ty-PF text formats its date as fr-PF", "a_ty_pf_text_formats_its_date_as_fr_pf", 6, null, async (sc) => {
+    const out = new Outcomes();
+    const sdk: typeof Package = await SdkCallKit.freshSdk();
+    await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
+    await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_EMBARGOED\" until \"2026-03-01T23:30:00Z\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_EMBARGOED\",\"id\":\"w1\",\"op\":\"refuse_widget\",\"until\":\"2026-03-01T23:30:00Z\"}");
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+      const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
+      out.handle(handle);
+      out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+      const started = performance.now();
+      const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
+      out.took(started);
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"WIDGET_EMBARGOED\",\"connect\":\"failed_precondition\",\"emitter\":\"api-bones-test-service\",\"formatted\":{\"en\":{\"text\":\"Widget embargoed until Mar 1, 2026\"},\"fr\":{\"text\":\"Widget sous embargo jusqu’au 1 mars 2026\"}},\"message\":\"the widget is refused\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}");
+      return t;
+    });
+    const r_o3 = await sc.op({ step: 3, stepText: "the refusal renders in \"ty-PF\" as \"[ty-PF] Widget embargoed until 1 mars 2026\" with no hint", index: 4, op: "catalog.render", kind: "sdk", member: "formatError", idiom: "catalog.render" }, async () => {
+      const started = performance.now();
+      const t = await taken(async () => { await sdk.loadErrorCatalog("ty-PF"); return sdk.formatError(r_o2.refusal, "ty-PF"); });
+      out.took(started);
+      out.record("o3", await Projector.of(sdk, t, (v) => SdkCallKit.obj({ kind: "value", message: "bones.sdk.v1.FormattedError", fields: { text: v.text, hint: v.hint ?? null } }), []), "{\"fields\":{\"hint\":null,\"text\":\"[ty-PF] Widget embargoed until 1 mars 2026\"},\"kind\":\"value\",\"message\":\"bones.sdk.v1.FormattedError\"}");
+      return t;
+    });
+    await sc.op({ step: 3, stepText: "the refusal renders in \"ty-PF\" as \"[ty-PF] Widget embargoed until 1 mars 2026\" with no hint", index: 5, op: "expect.value", kind: "expect" }, () => Judge.value(out, "o3", "{\"hint\":null,\"text\":\"[ty-PF] Widget embargoed until 1 mars 2026\"}"));
   });
 });

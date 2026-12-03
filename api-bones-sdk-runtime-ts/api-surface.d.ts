@@ -102,6 +102,10 @@ import type { BonesError } from "./errors.js";
 /** What {@link FormatErrorBinding.resolve_error} answers: the patterns of the first catalog key that resolves, in the locale Rust negotiated. */
 export interface Resolved {
     readonly tag: string;
+    /** The locale whose number, date and time data formats the patterns. */
+    readonly formatTag: string;
+    /** The locale whose plural rules select the patterns' branches. */
+    readonly pluralTag: string;
     readonly titlePattern: string;
     readonly hintPattern?: string;
     readonly args: Readonly<Record<string, unknown>>;

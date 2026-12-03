@@ -77,3 +77,15 @@ Feature: A service refusal renders from the service's own error catalog
       | zh-Hans |
       | he |
       | ar |
+
+  @state:happy
+  Scenario: A code the service's ty-PF catalog lacks renders the service's English text
+    Given the widgets server refuses the widget "w1" as "WIDGET_LOCKED" with the holder "ada"
+    When the caller gets the widget "w1" through the SDK
+    Then the refusal renders in "ty-PF" as "Widget locked by ada" with the hint "Ask ada to release it."
+
+  @state:happy
+  Scenario: A ty-PF text formats its date as fr-PF
+    Given the widgets server refuses the widget "w1" as "WIDGET_EMBARGOED" until "2026-03-01T23:30:00Z"
+    When the caller gets the widget "w1" through the SDK
+    Then the refusal renders in "ty-PF" as "[ty-PF] Widget embargoed until 1 mars 2026" with no hint

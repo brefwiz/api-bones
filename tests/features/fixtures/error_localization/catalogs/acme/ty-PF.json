@@ -1,0 +1,11 @@
+{
+  "acme.errors.ARCHIVED.title": "[ty-PF] This workspace is archived.",
+  "acme.errors.SEATS_EXHAUSTED.title": "{count, plural, =0 {[ty-PF] none} one {[ty-PF] one #} other {[ty-PF] other #}}",
+  "acme.errors.QUOTA_USED.title": "[ty-PF] {used, number} / {limit, number} ({ratio, number, percent})",
+  "acme.errors.RATE_SET.title": "[ty-PF] {rate, number}",
+  "acme.errors.RENEWS_SHORT.title": "[ty-PF] {at, date, short}",
+  "acme.errors.RENEWS_MEDIUM.title": "[ty-PF] {at, date, medium}",
+  "acme.errors.RENEWS_LONG.title": "[ty-PF] {at, date, long}",
+  "acme.errors.RENEWS_FULL.title": "[ty-PF] {at, date, full}",
+  "acme.errors.RENEWS_AT.title": "[ty-PF] {at, time, medium}"
+}

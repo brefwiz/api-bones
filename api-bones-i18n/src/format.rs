@@ -22,6 +22,7 @@ use icu_plurals::{PluralCategory, PluralRules};
 use jiff::tz::TimeZone;
 
 use crate::args::{ArgValue, Args, key_ok};
+use crate::locale::formatting_locales;
 
 const MAX_DEPTH: usize = 16;
 const HALF_EXPAND: SignedRoundingMode =
@@ -201,8 +202,10 @@ impl Message {
         found.into_iter().collect()
     }
 
-    /// Render in `locale` (a BCP 47 tag, normally a platform locale) with
-    /// dates and times in `time_zone`.
+    /// Render in `locale` (a BCP 47 tag, normally a UI locale) with dates and
+    /// times in `time_zone`. A locale in
+    /// [`FORMAT_LOCALES`](crate::FORMAT_LOCALES) formats and selects plurals
+    /// as its entry says.
     ///
     /// # Errors
     ///
@@ -214,12 +217,15 @@ impl Message {
         locale: &str,
         time_zone: &TimeZone,
     ) -> Result<String, FormatError> {
-        let locale: Locale = locale
-            .parse()
-            .map_err(|_| FormatError::Locale(locale.to_owned()))?;
+        let (format, plural) = formatting_locales(locale);
+        let parse = |tag: &str| {
+            tag.parse::<Locale>()
+                .map_err(|_| FormatError::Locale(tag.to_owned()))
+        };
         let cx = Cx {
             args,
-            locale,
+            locale: parse(format)?,
+            plural_locale: parse(plural)?,
             time_zone,
         };
         let mut out = String::new();
@@ -567,6 +573,7 @@ fn plural_key(selector: &str) -> Key {
 struct Cx<'a> {
     args: &'a Args,
     locale: Locale,
+    plural_locale: Locale,
     time_zone: &'a TimeZone,
 }
 
@@ -673,7 +680,7 @@ impl<'a> Cx<'a> {
         if let Some((_, body)) = exact {
             return Ok(body);
         }
-        let rules = PluralRules::try_new_cardinal((&self.locale).into())
+        let rules = PluralRules::try_new_cardinal((&self.plural_locale).into())
             .map_err(|e| FormatError::Data(e.to_string()))?;
         let category = rules.category_for(decimal);
         Ok(branches
