@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [28.5.2] - 2026-12-03
+
+### Fixed
+
+- *(page)* a source that cannot answer ends a list walk as unavailable
+
 ## [28.5.1] - 2026-12-02
 
 ### Other
