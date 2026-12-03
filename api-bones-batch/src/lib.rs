@@ -194,7 +194,7 @@ impl<C> Batched<C> {
             inner: Arc::new(inner),
             wire: Arc::new(Wire::new(Arc::new(source), None)),
             coalescers: Arc::new(Mutex::new(HashMap::new())),
-            methods: Arc::new(methods),
+            methods,
             revisions: api_bones_page::RevisionCache::default(),
         })
     }

@@ -386,3 +386,11 @@ Feature: Batched reads
       | header                     |
       | authorization              |
       | brefwiz-relayed-credential |
+
+  Scenario: Clients over one descriptor and over more than 256 distinct descriptors all batch
+    Given the organization "acme" has widgets "w1,w2"
+    And the caller is "ada" of organization "acme"
+    When 20 platform clients over one descriptor each batch-get "w1,w2"
+    And 300 platform clients over distinct descriptors each batch-get "w1,w2"
+    Then each of the 320 platform clients received the widgets "w1,w2"
+    And the server received 320 "BatchGetWidgets" requests

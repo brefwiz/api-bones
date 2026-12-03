@@ -7,7 +7,10 @@ use connectrpc::ConnectError;
 use connectrpc::client::ClientConfig;
 use prost_reflect::{DescriptorPool, DynamicMessage, Value, prost::Message};
 
-use crate::{CONTRACT_DESCRIPTOR, WidgetsServiceClient};
+use crate::{
+    BatchGetWidgetsRequest, CONTRACT_DESCRIPTOR, GetWidgetRequest, GetWidgetResponse,
+    WidgetsServiceClient, widget_result,
+};
 
 /// Generated WidgetsService client bound to its changed method-option descriptor.
 pub struct DescriptorClient {
@@ -26,6 +29,58 @@ impl CredentialNeutralClient for DescriptorClient {
 
     fn batch_client_service(&self) -> &str {
         "contract.v1.WidgetsService"
+    }
+}
+
+impl std::ops::Deref for DescriptorClient {
+    type Target = WidgetsServiceClient<HttpTransport>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.inner
+    }
+}
+
+api_bones_batch::batch_method! {
+    ext: DescriptorGets,
+    client: DescriptorClient,
+    get: {
+        method: "contract.v1.WidgetsService/GetWidget",
+        name: get_by_descriptor,
+        with_options: get_widget_with_options,
+        request: GetWidgetRequest,
+        id: id,
+        item: GetWidgetResponse,
+    },
+    batch: {
+        method: "contract.v1.WidgetsService/BatchGetWidgets",
+        name: batch_get_by_descriptor,
+        with_options: batch_get_widgets_with_options,
+        template: BatchGetWidgetsRequest,
+        ids: ids,
+        ids_field: 1,
+        results: results,
+        outcome: widget_result::Outcome,
+    },
+}
+
+/// The contract descriptor set, made distinct in content by one more empty
+/// file named after `ordinal`.
+fn distinct_descriptor(ordinal: usize) -> Vec<u8> {
+    // Serialized descriptor sets concatenate: each `file` entry appends.
+    let name = format!("distinct/{ordinal}.proto");
+    let length = u8::try_from(name.len()).expect("a short file name");
+    let mut set = CONTRACT_DESCRIPTOR.to_vec();
+    set.extend([0x0a, length + 2, 0x0a, length]);
+    set.extend(name.into_bytes());
+    set
+}
+
+/// A generated WidgetsService client over `config`, bound to the contract
+/// descriptor, or with an `ordinal` to a descriptor of its own.
+pub fn client_over(config: ClientConfig, ordinal: Option<usize>) -> DescriptorClient {
+    DescriptorClient {
+        inner: WidgetsServiceClient::new(HttpTransport::h2c(), config),
+        descriptor: ordinal.map_or_else(|| CONTRACT_DESCRIPTOR.to_vec(), distinct_descriptor),
     }
 }
 
