@@ -18,7 +18,7 @@ use std::sync::{Arc, OnceLock};
 use api_bones_sdk::lane;
 use api_bones_sdk_ffi::FfiHost;
 
-use crate::census::{self, Census, IDIOMS};
+use crate::census::{self, Census, owed_idioms};
 use crate::lane::ForeignLane;
 use crate::pump::{Contract, Core};
 use crate::wire;
@@ -154,10 +154,8 @@ impl LaneHarness {
             .build()
             .map_err(|error| HarnessError::Runtime(error.to_string()))?;
         let core = Core::new(runner.contract.clone());
-        lane::install(ForeignLane::new(
-            Arc::clone(&core),
-            runtime.handle().clone(),
-        ));
+        let lane = ForeignLane::new(Arc::clone(&core), runtime.handle().clone());
+        lane::install(lane);
         let evidence = Some(config.evidence_dir.as_str())
             .filter(|dir| !dir.is_empty())
             .map(PathBuf::from)
@@ -211,7 +209,8 @@ fn conclude(core: &Core, census: &Census, passed: bool, evidence: Option<&Path>)
         eprintln!("the lane run ended: {why}");
         return 2;
     }
-    let census_green = match census.finish(&core.contract().exports(), &IDIOMS, evidence) {
+    let owed = owed_idioms(core.contract().catalogs());
+    let census_green = match census.finish(&core.contract().required(), &owed, evidence) {
         Ok(summary) => {
             println!(
                 "lane {}: {} commands, {} with a native report",
@@ -312,7 +311,7 @@ mod tests {
                 .record("a step", "kotlin", Subject::Export(export.to_owned()))
                 .report();
         }
-        for idiom in IDIOMS {
+        for idiom in owed_idioms(false) {
             census
                 .record("a step", "kotlin", Subject::Idiom(idiom))
                 .report();
@@ -334,6 +333,80 @@ mod tests {
         let stale = hello("kotlin", &["stale"], &[]);
         assert_eq!(exit_code(&harness, stale).await, 2);
         assert!(harness.core().ended().is_some());
+    }
+
+    /// The runner of a lane that executes the surface of the loading feature.
+    fn catalog_runner() -> Runner {
+        let contract = crate::pump::Contract::surfaced([
+            ("a__get", crate::pump::Shape::Await, "run"),
+            ("a__list", crate::pump::Shape::List, "run"),
+        ])
+        .executing(["run", crate::pump::CATALOG_SURFACE])
+        .expect("surfaces");
+        Runner::new(contract, |_| Box::pin(async { true }))
+    }
+
+    /// The first report of a lane that says `catalogs` and carries `idioms`.
+    fn catalog_hello(catalogs: bool, idioms: Vec<&'static str>) -> Vec<u8> {
+        pb::Report {
+            outcome: Some(pb::report::Outcome::Hello(Box::new(pb::Hello {
+                lane: "typescript".to_owned(),
+                exports: vec!["a__get".to_owned(), "a__list".to_owned()],
+                idioms: idioms.into_iter().map(str::to_owned).collect(),
+                catalogs,
+                ..pb::Hello::default()
+            }))),
+            ..pb::Report::default()
+        }
+        .encode_to_vec()
+    }
+
+    #[tokio::test]
+    async fn a_lane_owed_catalogs_that_says_hello_without_them_ends_with_exit_code_two() {
+        let harness = LaneHarness::start(&[], catalog_runner(), leaked()).expect("starts");
+        let hello = catalog_hello(false, owed_idioms(true));
+        assert_eq!(exit_code(&harness, hello).await, 2);
+        assert!(harness.core().ended().expect("ended").contains("catalogs"));
+    }
+
+    /// A census of a typescript lane that called both exports and every idiom
+    /// a lane owed catalogs carries except those `skipping` names.
+    fn catalog_census(skipping: &[&str]) -> &'static Census {
+        let census = leaked();
+        census.set_provenance(Provenance {
+            lane: "typescript".to_owned(),
+            ..Provenance::default()
+        });
+        for export in ["a__get", "a__list"] {
+            census
+                .record("a step", "typescript", Subject::Export(export.to_owned()))
+                .report();
+        }
+        for idiom in owed_idioms(true) {
+            if !skipping.contains(&idiom) {
+                census
+                    .record("a step", "typescript", Subject::Idiom(idiom))
+                    .report();
+            }
+        }
+        census
+    }
+
+    #[tokio::test]
+    async fn a_lane_owed_catalogs_that_runs_no_catalog_render_makes_the_census_red() {
+        let census = catalog_census(&["catalog.render"]);
+        let harness = LaneHarness::start(&[], catalog_runner(), census).expect("starts");
+        let hello = catalog_hello(true, owed_idioms(true));
+        assert_eq!(exit_code(&harness, hello).await, 1);
+        assert!(harness.core().ended().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_lane_owed_catalogs_that_ran_every_catalog_idiom_is_green() {
+        let harness =
+            LaneHarness::start(&[], catalog_runner(), catalog_census(&[])).expect("starts");
+        let hello = catalog_hello(true, owed_idioms(true));
+        assert_eq!(exit_code(&harness, hello).await, 0);
     }
 
     #[tokio::test]

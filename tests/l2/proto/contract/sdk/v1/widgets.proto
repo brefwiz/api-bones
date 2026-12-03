@@ -36,3 +36,28 @@ message ListWidgetPartsArgs {
 message BatchGetWidgetsArgs {
   repeated string ids = 1;
 }
+
+// The parameters of `WidgetsClient::open_view`.
+message OpenViewArgs {
+  string id = 1;
+}
+
+// The parameters of `WidgetView::kind_is`.
+message KindIsArgs {
+  string kind = 1;
+}
+
+// The parameters of `WidgetsClient::remember_widget`.
+message RememberWidgetArgs {
+  string id = 1;
+}
+
+// The parameters of `WidgetsClient::recalled_widget_name`.
+message RecalledWidgetNameArgs {
+  string id = 1;
+}
+
+// The parameters of `WidgetsClient::remember_draft`.
+message RememberDraftArgs {
+  string text = 1;
+}

@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
+#
+# Native member names of the sdk-error-catalogs surfaces (sdk-error-catalogs,
+# sdk-error-catalogs-loading), per target, for the generated native test
+# emitters. Authored by sdk-architect from `docs/sdkspec-sdk-error-catalogs.md`
+# C1 only (the per-target table); never from a wrapper, golden or generated
+# package. Every other member (open, clients, get_widget, error.*) comes from
+# `docs/sdkspec-sdk-call.members.toml`.
+#
+# Row key: `[<target>."catalog.<facet>"]`. Facets: render (`catalog.render`
+# op: format a refusal in a locale, with an optional time zone), load
+# (`catalog.load` op: make a locale renderable), not_loaded (the typed refusal
+# of a locale not loaded; typescript only).
+# Row state: locked only (`member` + `sig` + `src`; `sig` occurs verbatim in
+# C1 after whitespace collapse). No row is owed. rust has no emitter and no
+# table (direct backend). dart, python and go enter with their wrapper PRs
+# (language-scoped C5, sdk-call C15). kotlin and swift `catalog.load` is the
+# embedded-locale idiom (no member); sdk-error-catalogs-loading has no kotlin
+# or swift target (C8).
+
+schema = "bones.sdk.members.v1"
+surface = "sdk-error-catalogs"
+spec = "docs/sdkspec-sdk-error-catalogs.md"
+spec_lock_blob = "1e0accf7bba478d2c67b989b6c7565df6f1873a6"
+targets = ["typescript", "kotlin", "swift"]
+
+[[surfaces]]
+id = "sdk-error-catalogs"
+contract = "tests/sdk-call/features/sdk_error_catalogs.feature"
+targets = ["typescript", "kotlin", "swift"]
+
+[[surfaces]]
+id = "sdk-error-catalogs-loading"
+contract = "tests/sdk-call/features/sdk_error_catalogs_loading.feature"
+targets = ["typescript"]
+
+# --------------------------------------------------------------------------
+# typescript
+# --------------------------------------------------------------------------
+[typescript."catalog.render"]
+member = "formatError"
+sig = "`formatError(error: BonesError, locale: string, options?: { timeZone?: string }): FormattedError`"
+src = "C1"
+
+[typescript."catalog.load"]
+member = "loadErrorCatalog"
+sig = "`loadErrorCatalog(locale: string): Promise<void>`"
+src = "C1"
+
+[typescript."catalog.not_loaded"]
+member = "FormatErrorOptionError"
+sig = "`FormatErrorOptionError` rule `locale_not_loaded`"
+src = "C1"
+
+# --------------------------------------------------------------------------
+# kotlin
+# --------------------------------------------------------------------------
+[kotlin."catalog.render"]
+member = "formatError"
+sig = "`formatError(error: ApiBonesError, locale: String, timeZone: String? = null): FormattedError`"
+src = "C1"
+
+[kotlin."catalog.load"]
+member = "none"
+sig = "`none: the native core embeds every locale`"
+src = "C1"
+
+# --------------------------------------------------------------------------
+# swift
+# --------------------------------------------------------------------------
+[swift."catalog.render"]
+member = "formatError"
+sig = "`formatError(_ error: ApiBonesError, locale: String, timeZone: String? = nil) throws -> FormattedError`"
+src = "C1"
+
+[swift."catalog.load"]
+member = "none"
+sig = "`none: the native core embeds every locale`"
+src = "C1"

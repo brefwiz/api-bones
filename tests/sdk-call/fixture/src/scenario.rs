@@ -6,7 +6,7 @@
 //! A scenario owns a path namespace of its own, so state, revision chains and
 //! records never cross from one scenario to the next.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -33,7 +33,29 @@ pub const SERVED: &[&str] = &[
     "contract.v1.NumbersService/ListIdempotent",
     "contract.v1.NumbersService/List",
     "contract.v1.EventsService/Watch",
+    "contract.v1.SessionService/OpenSession",
+    "contract.v1.SessionService/WhoAmI",
 ];
+
+/// The cookie the session service sets and reads.
+pub const SESSION_COOKIE: &str = "bw_session";
+
+/// The header a backend for a frontend hands a page its CSRF token in, and
+/// the page echoes it back in.
+pub const CSRF_HEADER: &str = "x-csrf-token";
+
+/// The header that relays the identity of a caller from one peer to another.
+pub const RELAYED_HEADER: &str = "brefwiz-relayed-credential";
+
+/// The value of the cookie `name` in the `Cookie` header `header`; `None` when
+/// the header has no such cookie.
+#[must_use]
+pub fn cookie_of<'a>(header: &'a str, name: &str) -> Option<&'a str> {
+    header.split(';').find_map(|pair| {
+        let (key, value) = pair.trim().split_once('=')?;
+        (key == name).then_some(value)
+    })
+}
 
 /// The services of the fixture, as a script names them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -42,6 +64,7 @@ pub enum Service {
     Widgets,
     Numbers,
     Events,
+    Session,
 }
 
 /// How a scripted refusal answers.
@@ -81,6 +104,13 @@ pub struct Seen {
     pub first_page: bool,
     /// Whether the request offered the revision of a list it already holds.
     pub revision_carried: bool,
+    /// The `Cookie` header; empty when the request carried none.
+    pub cookie: String,
+    /// The CSRF header; empty when the request carried none.
+    pub csrf: String,
+    /// The header that relays a caller's identity; empty when the request
+    /// carried none.
+    pub relayed: String,
 }
 
 /// A request to park, named by the gate that holds it.
@@ -93,9 +123,23 @@ struct Gate {
     abandoned: bool,
 }
 
+/// How `GetWidget` refuses a widget: the Connect code, whose platform code
+/// the SDK reads, and the service code with the argument its message takes.
+#[derive(Debug, Clone)]
+pub struct WidgetRefusal {
+    pub connect: connectrpc::ErrorCode,
+    pub info: api_bones::connect::ErrorInfo,
+}
+
 #[derive(Debug)]
 pub(crate) struct State {
     pub widgets: HashMap<String, String>,
+    /// The widgets `GetWidget` refuses, by id, ahead of serving them.
+    pub refused_widgets: HashMap<String, WidgetRefusal>,
+    /// The kind of each widget, by id; empty for a widget with none.
+    pub kinds: HashMap<String, String>,
+    /// How long `GetWidget` takes to answer, in milliseconds.
+    pub widget_delay_ms: u64,
     /// The pages the numbers server serves; the cursor `cN` names page `N`.
     pub pages: Vec<Vec<u32>>,
     /// The pages of parts each widget has; the cursor `cN` names page `N`.
@@ -110,6 +154,10 @@ pub(crate) struct State {
     pub expire: Option<(Service, usize)>,
     /// Whether the numbers server answers bytes no decoder reads.
     pub garble: bool,
+    /// The sessions `OpenSession` opened, in order.
+    pub sessions: Vec<String>,
+    /// The sessions the script revoked: a request on one is unauthenticated.
+    pub revoked: HashSet<String>,
     pub seen: Vec<Seen>,
     /// The number of requests seen when the script last marked a window.
     pub mark: usize,
@@ -135,6 +183,9 @@ pub struct Arrival<'a> {
     pub page_size: u32,
     pub first_page: bool,
     pub revision_carried: bool,
+    pub cookie: String,
+    pub csrf: String,
+    pub relayed: String,
 }
 
 /// What admitting a request decided.
@@ -211,6 +262,9 @@ impl Scenario {
             program_sha256,
             state: Mutex::new(State {
                 widgets: HashMap::new(),
+                refused_widgets: HashMap::new(),
+                kinds: HashMap::new(),
+                widget_delay_ms: 0,
                 pages: Vec::new(),
                 parts: HashMap::new(),
                 page_delay_ms: 0,
@@ -219,6 +273,8 @@ impl Scenario {
                 refuse_after_tick: false,
                 expire: None,
                 garble: false,
+                sessions: Vec::new(),
+                revoked: HashSet::new(),
                 seen: Vec::new(),
                 mark: 0,
                 owed: Vec::new(),
@@ -281,6 +337,9 @@ impl Scenario {
             page_size: arrival.page_size,
             first_page: arrival.first_page,
             revision_carried: arrival.revision_carried,
+            cookie: arrival.cookie.clone(),
+            csrf: arrival.csrf.clone(),
+            relayed: arrival.relayed.clone(),
         });
         let method = arrival.method;
         let arrived = state.seen.iter().filter(|s| s.method == method).count();
@@ -339,6 +398,32 @@ impl Scenario {
                 }
             });
         }
+    }
+
+    /// Opens a session: its id, which the cookie the server sets carries.
+    pub(crate) fn open_session(&self) -> String {
+        self.with(|state| {
+            let session = format!("s{}", state.sessions.len() + 1);
+            state.sessions.push(session.clone());
+            session
+        })
+    }
+
+    /// Whether the script revoked `session`.
+    pub(crate) fn session_revoked(&self, session: &str) -> bool {
+        self.with(|state| state.revoked.contains(session))
+    }
+
+    /// Revokes a session the server opened: its requests are refused as
+    /// unauthenticated from now on.
+    pub(crate) fn revoke_session(&self, session: &str) -> Result<(), String> {
+        self.with(|state| {
+            if !state.sessions.iter().any(|s| s == session) {
+                return Err(format!("the server opened no session {session:?}"));
+            }
+            state.revoked.insert(session.to_owned());
+            Ok(())
+        })
     }
 
     /// Arms the gate `name` to park the `nth` request, of `method` when named.
@@ -522,6 +607,9 @@ impl State {
 #[derive(Debug, Default)]
 pub struct Registry {
     scenarios: Mutex<HashMap<String, Arc<Scenario>>>,
+    /// The token of the scenario opened last: the one a call to a page origin
+    /// (a path with no token) belongs to.
+    latest: Mutex<Option<String>>,
 }
 
 impl Registry {
@@ -532,6 +620,10 @@ impl Registry {
     }
 
     /// Opens a scenario under a token no other scenario has.
+    ///
+    /// # Panics
+    ///
+    /// If a thread panicked while it held the registry.
     #[must_use]
     pub fn open(&self, slug: String, program_sha256: String) -> (String, Arc<Scenario>) {
         let mut scenarios = self.lock();
@@ -543,12 +635,29 @@ impl Registry {
         };
         let scenario = Scenario::new(slug, program_sha256);
         scenarios.insert(token.clone(), Arc::clone(&scenario));
+        drop(scenarios);
+        *self.latest.lock().expect("the registry is never poisoned") = Some(token.clone());
         (token, scenario)
     }
 
     #[must_use]
     pub fn get(&self, token: &str) -> Option<Arc<Scenario>> {
         self.lock().get(token).cloned()
+    }
+
+    /// The token of the scenario opened last, while it is open.
+    ///
+    /// # Panics
+    ///
+    /// If a thread panicked while it held the registry.
+    #[must_use]
+    pub fn current(&self) -> Option<String> {
+        let latest = self
+            .latest
+            .lock()
+            .expect("the registry is never poisoned")
+            .clone()?;
+        self.lock().contains_key(&latest).then_some(latest)
     }
 
     /// Removes the scenario under `token`.
@@ -568,4 +677,58 @@ fn fresh_token() -> String {
     let mut low = state.build_hasher();
     low.write_u8(2);
     format!("t-{:016x}{:016x}", high.finish(), low.finish())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cookie_of_finds_the_named_cookie_among_several() {
+        assert_eq!(
+            cookie_of("a=1; bw_session=s7; b=2", "bw_session"),
+            Some("s7")
+        );
+        assert_eq!(cookie_of("bw_session=s1", "bw_session"), Some("s1"));
+    }
+
+    #[test]
+    fn cookie_of_is_none_without_the_cookie_or_a_pair() {
+        assert_eq!(cookie_of("a=1; b=2", "bw_session"), None);
+        assert_eq!(cookie_of("bw_session", "bw_session"), None);
+        assert_eq!(cookie_of("", "bw_session"), None);
+    }
+
+    #[test]
+    fn open_session_numbers_sessions_in_order() {
+        let scenario = Scenario::new("s".into(), "00".into());
+        assert_eq!(scenario.open_session(), "s1");
+        assert_eq!(scenario.open_session(), "s2");
+    }
+
+    #[test]
+    fn revoke_session_revokes_a_known_session_only() {
+        let scenario = Scenario::new("s".into(), "00".into());
+        let session = scenario.open_session();
+        assert!(!scenario.session_revoked(&session));
+        scenario.revoke_session(&session).unwrap();
+        assert!(scenario.session_revoked(&session));
+        let error = scenario.revoke_session("ghost").unwrap_err();
+        assert!(error.contains("ghost"), "{error}");
+        assert!(!scenario.session_revoked("ghost"));
+    }
+
+    #[test]
+    fn registry_current_is_the_last_opened_while_open() {
+        let registry = Registry::default();
+        assert_eq!(registry.current(), None);
+        let (first, _) = registry.open("a".into(), "00".into());
+        assert_eq!(registry.current(), Some(first.clone()));
+        let (second, _) = registry.open("b".into(), "00".into());
+        assert_eq!(registry.current(), Some(second.clone()));
+        let _ = registry.close(&first);
+        assert_eq!(registry.current(), Some(second.clone()));
+        let _ = registry.close(&second);
+        assert_eq!(registry.current(), None);
+    }
 }

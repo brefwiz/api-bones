@@ -19,6 +19,11 @@ message Command {
     HandleOp handle = 4;
     Gc gc = 5;
     Finish finish = 6;
+    // Empties the revision cache of the process that holds it.
+    Reset reset = 7;
+    // An error-catalog operation; sent only to a child whose `Hello.catalogs`
+    // is true.
+    Catalog catalog = 8;
   }
 }
 
@@ -35,12 +40,17 @@ message Open {
   bytes options = 4;
 }
 
-// Calls one export; client 0 is a static, with no client.
+// Calls one export; client 0 is a static, with no client. `client` is a client
+// the lane opened, or an object an earlier call returned: an object is kept
+// under an id like a client and reported with `Report.kept`.
 message Call {
   uint64 client = 1;
   string export = 2;
   bytes args = 3;
   CallCtx ctx = 4;
+  // The objects the export takes, in parameter order; each is the id of an
+  // object an earlier call returned.
+  repeated uint64 objects = 5;
 }
 
 // What the caller chose around one call.
@@ -57,15 +67,18 @@ message CallCtx {
 message HandleOp {
   enum Kind {
     KIND_UNSPECIFIED = 0;
-    NEXT = 1;
-    CANCEL = 2;
-    SPAN = 3;
-    DROP = 4;
+    KIND_NEXT = 1;
+    KIND_CANCEL = 2;
+    KIND_SPAN = 3;
+    KIND_DROP = 4;
     // Reads `arg` pages ahead from the next read on.
-    PREFETCH = 5;
+    KIND_PREFETCH = 5;
     // Reads the first page of a list alone and ends its walk; answered with
     // the page as an `Item`, or the refusal.
-    FIRST_PAGE = 6;
+    KIND_FIRST_PAGE = 6;
+    // Releases an object at once; `handle` is the object. Releasing it again
+    // is a no-op, and a call on it afterwards is refused by the wrapper.
+    KIND_RELEASE = 7;
   }
 
   uint64 handle = 1;
@@ -73,8 +86,58 @@ message HandleOp {
   uint32 arg = 3;
 }
 
-// Collects the garbage of the foreign runtime.
-message Gc {}
+// Collects the garbage of the foreign runtime. With `objects` the lane first
+// drops every object it holds without releasing it, so the collection frees
+// them.
+message Gc {
+  bool objects = 1;
+}
+
+// One operation on the error catalogs of the foreign runtime.
+message Catalog {
+  oneof op {
+    CatalogRender render = 1;
+    CatalogLoad load = 2;
+    CatalogChunks chunks = 3;
+  }
+}
+
+// Formats a refusal in the foreign runtime; answered with a `Report.ok` holding
+// an encoded `bones.sdk.v1.FormatResult`, or a `Report.format_refused`.
+message CatalogRender {
+  // The `bones.sdk.v1.CallError` bytes of the refusal.
+  bytes call_error = 1;
+  string locale = 2;
+  // Absent renders in UTC.
+  optional string time_zone = 3;
+  // Loads `locale` before formatting, as a viewer does before it renders a
+  // locale the runtime does not embed.
+  bool load_first = 4;
+}
+
+// Makes a locale renderable; answered with a `Report.unit`.
+message CatalogLoad {
+  string locale = 1;
+}
+
+// Reads the catalog chunk imports recorded so far; answered with a
+// `Report.chunk_imports`.
+message CatalogChunks {}
+
+// The formatter refused to produce a message: `rule` is the rule that refused.
+message FormatRefused {
+  string rule = 1;
+  string message = 2;
+}
+
+// How many times each catalog chunk was imported, by `<emitter>/<locale>`.
+message ChunkImports {
+  map<string, uint32> imported = 1;
+}
+
+// Every scenario starts from an empty revision cache in the process that holds
+// it; answered with a `Report.unit`. Not counted by the census.
+message Reset {}
 
 // Ends the run; the foreign process exits with `exit_code`.
 message Finish {
@@ -101,6 +164,10 @@ message Report {
     Crash crash = 12;
     // The clients an `Open` of the SDK constructed together.
     OpenedSdk opened_sdk = 13;
+    // The answer of a `Catalog.render` the formatter refused.
+    FormatRefused format_refused = 14;
+    // The answer of a `Catalog.chunks`.
+    ChunkImports chunk_imports = 15;
   }
 }
 
@@ -124,6 +191,9 @@ message Hello {
   string dispatch_sha256 = 5;
   repeated string exports = 6;
   repeated string idioms = 7;
+  // Whether the dispatcher formats and loads error catalogs itself, so the
+  // parent sends it `Catalog` commands instead of formatting in the Rust core.
+  bool catalogs = 8;
 }
 
 // One read of a handle. Absent is an exhausted handle. A list carries a
@@ -162,4 +232,55 @@ message LaneConfig {
   string tags = 2;
   // The directory evidence is written to; empty reads `BREFWIZ_SDK_EVIDENCE`.
   string evidence_dir = 3;
+}
+
+// One frame on the socket of a child process: a varint length prefix, then the
+// message. The child opens with a `Report` and only the parent sends commands.
+message ChildFrame {
+  oneof frame {
+    // Parent to child.
+    Command command = 1;
+    // Child to parent.
+    Report report = 2;
+    // Child to parent: the child's host asks the parent.
+    HostCall host_call = 3;
+    // Parent to child: the answer of a `HostCall`.
+    HostAnswer host_answer = 4;
+  }
+}
+
+// Asks for the caller's credential.
+message CredentialAsk {
+  bool refresh = 1;
+}
+
+// A call of the child's host into the parent. `call` is above zero and unique
+// within a child run; `host` is the `Open.host` of the client it is made for.
+message HostCall {
+  uint64 call = 1;
+  uint64 host = 2;
+  oneof ask {
+    CredentialAsk credential = 3;
+    Unit anonymous = 4;
+    Unit unauthenticated = 5;
+    // A `bones.sdk.v1.SpanStart`.
+    bytes span_start = 6;
+    // A `bones.sdk.v1.SpanEnd`.
+    bytes span_end = 7;
+  }
+}
+
+// The parent's answer of the `HostCall` of the same `call`.
+message HostAnswer {
+  uint64 call = 1;
+  oneof answer {
+    // A `bones.sdk.v1.CredentialAnswer`.
+    bytes credential = 2;
+    bool anonymous = 3;
+    // The answer of `unauthenticated` and `span_end`.
+    Unit done = 4;
+    // A `bones.sdk.v1.SpanStarted`.
+    bytes span_started = 5;
+    bones.sdk.v1.CallError error = 6;
+  }
 }

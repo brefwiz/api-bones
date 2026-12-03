@@ -54,6 +54,10 @@ pub use generated::contract::v1::{
 pub use generated::contract::v1::{
     FieldsService, FieldsServiceClient, FieldsServiceExt, ValidateRequest, ValidateResponse,
 };
+pub use generated::contract::v1::{
+    OpenSessionRequest, OpenSessionResponse, SessionService, SessionServiceClient,
+    SessionServiceExt, WhoAmIRequest, WhoAmIResponse,
+};
 
 /// Generated list glue. It lives in its own module so the root scope binds no
 /// name the opaque generated file could shadow; only the list traits are

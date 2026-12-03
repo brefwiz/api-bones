@@ -1,0 +1,5 @@
+{
+  "api-bones-test-service.errors.WIDGET_LOCKED.title": "小部件已被 {holder} 锁定",
+  "api-bones-test-service.errors.WIDGET_LOCKED.description": "请让 {holder} 将其释放。",
+  "api-bones-test-service.errors.WIDGET_EMBARGOED.title": "小部件在 {until, date, medium} 之前被禁用"
+}

@@ -254,7 +254,7 @@ pub fn build(
     tools.run(&Step {
         what: "npm ci",
         program: "npm",
-        args: ["ci", "--no-audit", "--no-fund"]
+        args: ["ci", "--ignore-scripts", "--no-audit", "--no-fund"]
             .into_iter()
             .map(OsString::from)
             .collect(),
@@ -487,7 +487,7 @@ mod tests {
         assert_eq!(steps[3].dir.as_deref(), Some(out.as_path()));
         assert_eq!(
             args(&steps[3]),
-            ["ci", "--no-audit", "--no-fund"].map(str::to_owned)
+            ["ci", "--ignore-scripts", "--no-audit", "--no-fund"].map(str::to_owned)
         );
         assert_eq!(steps[4].dir.as_deref(), Some(out.as_path()));
         assert_eq!(steps[4].program, "./node_modules/.bin/buf");

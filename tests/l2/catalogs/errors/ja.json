@@ -1,0 +1,5 @@
+{
+  "api-bones-test-service.errors.WIDGET_LOCKED.title": "ウィジェットは {holder} によりロックされています",
+  "api-bones-test-service.errors.WIDGET_LOCKED.description": "{holder} に解除を依頼してください。",
+  "api-bones-test-service.errors.WIDGET_EMBARGOED.title": "ウィジェットは {until, date, medium} まで禁止されています"
+}

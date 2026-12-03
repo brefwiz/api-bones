@@ -145,12 +145,39 @@ impl Target {
         self.run(&root, &members)
     }
 
+    /// A `SPEC.md` whose `sdk-call` stanza, the surface every members file of
+    /// the project names, owns the one feature under `root/features` for this
+    /// language and for rust, whose direct lane records the goldens the
+    /// generation reads, written beside `root`.
+    fn spec_for(&self, root: &Path) -> PathBuf {
+        let names: Vec<String> = fs::read_dir(root.join("features"))
+            .expect("features")
+            .filter_map(Result::ok)
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| name.ends_with(".feature"))
+            .collect();
+        let [name] = names.as_slice() else {
+            panic!("a project holds one feature: {names:?}");
+        };
+        let spec = format!(
+            "sdk_surfaces:\n  sdk-call:\n    contract: {}/features/{name}\n    targets:\n      rust:\n        delivery: package\n      {}:\n        delivery: package\n",
+            root.display().to_string().replace('\\', "/"),
+            self.command
+        );
+        let path = root.join("SPEC.md");
+        fs::write(&path, spec).expect("spec");
+        path
+    }
+
     fn run(&self, root: &Path, members: &Path) -> BTreeMap<PathBuf, String> {
+        let spec = self.spec_for(root);
         let output = Command::new(env!("CARGO_BIN_EXE_api-bones-sdk-call-gen"))
             .args(["tests", self.command, "--root"])
             .arg(root)
             .arg("--members")
             .arg(members)
+            .arg("--spec")
+            .arg(&spec)
             .arg("--crate")
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/l2"))
             .output()

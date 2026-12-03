@@ -7,3 +7,10 @@
 junit = { path = "junit.xml" }
 # A failing assertion prints where it fails, not only in the final summary.
 failure-output = "immediate-final"
+
+[profile.default]
+# The transport test binary runs a 250ms fleet-connect timer; under full
+# concurrency it fires late, so it holds four test slots.
+[[profile.default.overrides]]
+filter = 'binary_id(api-bones-transport::transport)'
+threads-required = 4

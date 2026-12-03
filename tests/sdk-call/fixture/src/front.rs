@@ -12,13 +12,19 @@
 //! - `POST /scenario/end {token}` closes the scenario: red on an unscripted
 //!   request or a gate still held.
 //! - `/<token>/<service>/<method>` is a Connect call into the scenario.
+//! - `/<service>/<method>` and `/public/<service>/<method>`, for a service of
+//!   the contract package, are Connect calls with no token in the path: the
+//!   address a page served from this origin calls, which every browser lane
+//!   scenario owns alone. They go to the scenario opened last.
 
 use std::convert::Infallible;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use api_bones_contract_rust::{EventsServiceExt, NumbersServiceExt, WidgetsServiceExt};
+use api_bones_contract_rust::{
+    EventsServiceExt, NumbersServiceExt, SessionServiceExt, WidgetsServiceExt,
+};
 use bytes::Bytes;
 use connectrpc::{ConnectRpcService, Router};
 use http::{HeaderValue, Method, Request, Response, StatusCode, Uri, header};
@@ -35,7 +41,7 @@ use tower_service::Service as _;
 
 use crate::ops::Op;
 use crate::scenario::{Registry, SCENARIO_HEADER, SERVED};
-use crate::services::{Events, Numbers, Widgets};
+use crate::services::{Events, Numbers, Session, Widgets};
 
 type Body = UnsyncBoxBody<Bytes, Infallible>;
 
@@ -112,6 +118,7 @@ impl Bound {
             WidgetsServiceExt::register(Arc::new(Widgets(Arc::clone(&registry))), Router::new());
         let router = NumbersServiceExt::register(Arc::new(Numbers(Arc::clone(&registry))), router);
         let router = EventsServiceExt::register(Arc::new(Events(Arc::clone(&registry))), router);
+        let router = SessionServiceExt::register(Arc::new(Session(Arc::clone(&registry))), router);
         let front = Arc::new(Front {
             registry,
             connect: ConnectRpcService::new(router),
@@ -177,6 +184,15 @@ fn bad_request(text: impl Into<String>) -> Response<Body> {
     )
 }
 
+/// The Connect method of a call to a page origin: the contract service and
+/// method a path names at `/` or under `/public/`, which carries no scenario
+/// token.
+fn page_route(path: &str) -> Option<&str> {
+    let rest = path.strip_prefix("/public").unwrap_or(path);
+    rest.strip_prefix('/')
+        .filter(|rest| rest.starts_with("contract.v1."))
+}
+
 /// The host a request addressed, without its port.
 fn host_of<B>(request: &Request<B>) -> String {
     let authority = request
@@ -209,6 +225,7 @@ impl Front {
             (Method::POST, "/scenario") => self.begin(request).await,
             (Method::POST, "/op") => self.run(request).await,
             (Method::POST, "/scenario/end") => self.end(request).await,
+            _ if page_route(&path).is_some() => self.page_call(request, &path).await,
             _ => match path.strip_prefix('/').and_then(|p| p.split_once('/')) {
                 Some((token, rest)) if self.registry.get(token).is_some() => {
                     self.connect(request, token, rest).await
@@ -281,6 +298,17 @@ impl Front {
             Ok(()) => respond(StatusCode::OK, &json!({"ok": true})),
             Err(text) => red(format!("scenario {}: {text}", scenario.slug)),
         }
+    }
+
+    /// Hands a call to a page origin to the scenario opened last.
+    async fn page_call(&self, request: Request<Incoming>, path: &str) -> Response<Body> {
+        let (Some(rest), Some(token)) = (page_route(path), self.registry.current()) else {
+            return respond(
+                StatusCode::NOT_FOUND,
+                &json!({"ok": false, "text": format!("no scenario is open for {path}")}),
+            );
+        };
+        self.connect(request, &token, rest).await
     }
 
     /// Hands a Connect call to the services, from the namespace of its

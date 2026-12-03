@@ -1,0 +1,17 @@
+error[E0277]: the trait bound `Unmarked: ObjectType` is not satisfied
+  --> tests/compile_fail/unmarked_object.rs:11:37
+   |
+11 |     pub async fn f(&self) -> Result<Unmarked, Error> {
+   |                                     ^^^^^^^^ unsatisfied trait bound
+   |
+help: the trait `ObjectType` is not implemented for `Unmarked`
+  --> tests/compile_fail/unmarked_object.rs:6:1
+   |
+ 6 | struct Unmarked;
+   | ^^^^^^^^^^^^^^^
+note: required by a bound in `object`
+  --> tests/compile_fail/unmarked_object.rs:8:1
+   |
+ 8 | #[client(surface = "s")]
+   | ^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `object`
+   = note: this error originates in the attribute macro `client` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -17,12 +17,16 @@ use std::time::Duration;
 
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot, watch};
 
-use crate::census::{self, IDIOMS, Provenance};
+use crate::census::{self, Provenance, owed_idioms};
 use crate::host::LaneHost;
 use crate::wire::{self, pb};
 
 /// How long a command waits for its report before the lane gives up on it.
 pub const REPORT_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The `sdk_surfaces` surface of the error-catalog loading feature; a lane that
+/// executes it is owed `catalogs`.
+pub const CATALOG_SURFACE: &str = "sdk-error-catalogs-loading";
 
 /// What a call of an export hands back, which decides the idiom the census
 /// counts for it and for the reads of its handle.
@@ -39,7 +43,7 @@ pub enum Shape {
 }
 
 impl Shape {
-    /// The idiom of [`IDIOMS`] a call of this shape exercises.
+    /// The idiom of [`crate::census::IDIOMS`] a call of this shape exercises.
     #[must_use]
     pub fn idiom(self) -> &'static str {
         match self {
@@ -51,23 +55,115 @@ impl Shape {
     }
 }
 
-/// The exports a lane must dispatch, each with the shape of what it returns:
-/// the content of `l2-methods.json`.
+/// One export of the contract: what it returns and the `sdk_surfaces` surface
+/// that exports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Declared {
+    name: String,
+    shape: Shape,
+    surface: String,
+}
+
+/// The exports a lane may dispatch, each with the shape of what it returns and
+/// the surface that names it: the content of `l2-methods.json`. A lane is held
+/// to the exports of the surfaces whose contract it executes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Contract {
-    exports: Vec<(String, Shape)>,
+    exports: Vec<Declared>,
+    /// The surfaces whose contract the lane executes; none holds the lane to
+    /// every export.
+    executed: Option<BTreeSet<String>>,
 }
 
 impl Contract {
-    /// A contract of `exports`.
+    /// A contract of `exports` that name no surface: every export is required
+    /// until [`Contract::executing`] names the surfaces a lane executes, and
+    /// none is then.
     #[must_use]
     pub fn new<S: Into<String>>(exports: impl IntoIterator<Item = (S, Shape)>) -> Self {
+        Self::surfaced(
+            exports
+                .into_iter()
+                .map(|(export, shape)| (export, shape, String::new())),
+        )
+    }
+
+    /// A contract of `exports`, each with the surface that names it.
+    #[must_use]
+    pub fn surfaced<N: Into<String>, U: Into<String>>(
+        exports: impl IntoIterator<Item = (N, Shape, U)>,
+    ) -> Self {
         Self {
             exports: exports
                 .into_iter()
-                .map(|(export, shape)| (export.into(), shape))
+                .map(|(name, shape, surface)| Declared {
+                    name: name.into(),
+                    shape,
+                    surface: surface.into(),
+                })
                 .collect(),
+            executed: None,
         }
+    }
+
+    /// The contract the document `methods` declares: the `l2-methods.json` the
+    /// wrapper's emitter writes, a `methods` list of `export`, `surface` and
+    /// `kind`.
+    ///
+    /// # Errors
+    /// What is wrong with the document: it does not parse, has no methods, or
+    /// declares an export without a name or a surface, or of a kind the lane
+    /// cannot carry.
+    pub fn from_methods(methods: &str) -> Result<Self, String> {
+        let document: serde_json::Value = serde_json::from_str(methods)
+            .map_err(|error| format!("l2-methods.json does not parse: {error}"))?;
+        let methods = document["methods"]
+            .as_array()
+            .ok_or_else(|| "l2-methods.json has no `methods` list".to_owned())?;
+        let exports = methods
+            .iter()
+            .map(|method| {
+                let export = method["export"].as_str().ok_or_else(|| {
+                    format!("a method of l2-methods.json has no export: {method}")
+                })?;
+                let surface = method["surface"].as_str().ok_or_else(|| {
+                    format!("export {export} of l2-methods.json names no surface")
+                })?;
+                let shape = match method["kind"].as_str() {
+                    Some("unary" | "sync") => Shape::Await,
+                    Some("list") => Shape::List,
+                    Some("batch") => Shape::Batch,
+                    Some("stream") => Shape::Stream,
+                    other => return Err(format!("export {export} is of kind {other:?}")),
+                };
+                Ok((export.to_owned(), shape, surface.to_owned()))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok(Self::surfaced(exports))
+    }
+
+    /// The contract held to the exports of `surfaces`: the surfaces whose
+    /// contract the lane executes. An export of another surface may be carried
+    /// but is never required.
+    ///
+    /// # Errors
+    /// An empty set of surfaces: a lane that executes no surface requires no
+    /// export, so every census and greeting against it would pass owing
+    /// nothing.
+    pub fn executing<S: Into<String>>(
+        mut self,
+        surfaces: impl IntoIterator<Item = S>,
+    ) -> Result<Self, String> {
+        let surfaces: BTreeSet<String> = surfaces.into_iter().map(Into::into).collect();
+        if surfaces.is_empty() {
+            return Err(
+                "the lane executes no surface, so its contract would require no export; \
+                 the features in its scope name no surface of SPEC.md"
+                    .to_owned(),
+            );
+        }
+        self.executed = Some(surfaces);
+        Ok(self)
     }
 
     /// The shape of `export`; none when the contract does not declare it.
@@ -75,15 +171,84 @@ impl Contract {
     pub fn shape(&self, export: &str) -> Option<Shape> {
         self.exports
             .iter()
-            .find(|(name, _)| name == export)
-            .map(|(_, shape)| *shape)
+            .find(|declared| declared.name == export)
+            .map(|declared| declared.shape)
     }
 
-    /// The names of the exports, in declaration order.
+    /// The names of every export the contract declares, in declaration order.
     #[must_use]
     pub fn exports(&self) -> Vec<&str> {
-        self.exports.iter().map(|(name, _)| name.as_str()).collect()
+        self.exports
+            .iter()
+            .map(|declared| declared.name.as_str())
+            .collect()
     }
+
+    /// Whether the lane is owed the error catalogs: it executes the surface of
+    /// the loading feature, which only a lane that formats and loads catalogs
+    /// itself can run. Never read from the lane's own hello.
+    #[must_use]
+    pub fn catalogs(&self) -> bool {
+        self.executed
+            .as_ref()
+            .is_some_and(|surfaces| surfaces.contains(CATALOG_SURFACE))
+    }
+
+    /// The names of the exports the lane must carry and call, in declaration
+    /// order: those whose surface the lane executes, or every export when no
+    /// surface set was given.
+    #[must_use]
+    pub fn required(&self) -> Vec<&str> {
+        self.exports
+            .iter()
+            .filter(|declared| {
+                self.executed
+                    .as_ref()
+                    .is_none_or(|surfaces| surfaces.contains(&declared.surface))
+            })
+            .map(|declared| declared.name.as_str())
+            .collect()
+    }
+}
+
+/// The surfaces of the `sdk_surfaces` mapping of `spec_md` whose `contract` is
+/// one of `contracts`, so the lane that executes those features executes those
+/// surfaces. `spec_md` is `SPEC.md`: YAML front matter, or YAML throughout.
+///
+/// # Errors
+/// A `spec_md` whose front matter is not YAML, and a contract no surface owns.
+pub fn surfaces_of_contracts<S: AsRef<str>>(
+    spec_md: &str,
+    contracts: &[S],
+) -> Result<BTreeSet<String>, String> {
+    let front = match spec_md.strip_prefix("---\n") {
+        Some(rest) => rest.find("\n---").map_or(rest, |end| &rest[..=end]),
+        None => spec_md,
+    };
+    let document: serde_yaml::Value = serde_yaml::from_str(front)
+        .map_err(|why| format!("SPEC.md front matter is not YAML: {why}"))?;
+    let owners: Vec<(&str, &str)> = document
+        .get("sdk_surfaces")
+        .and_then(serde_yaml::Value::as_mapping)
+        .into_iter()
+        .flatten()
+        .filter_map(|(id, stanza)| Some((id.as_str()?, stanza.get("contract")?.as_str()?)))
+        .collect();
+    contracts
+        .iter()
+        .map(|contract| {
+            owners
+                .iter()
+                .find(|(_, owned)| *owned == contract.as_ref())
+                .map(|(id, _)| (*id).to_owned())
+                .ok_or_else(|| {
+                    format!(
+                        "no sdk_surfaces surface has the contract {}",
+                        contract.as_ref()
+                    )
+                })
+        })
+        .collect()
 }
 
 /// Why a command got no report.
@@ -114,6 +279,7 @@ fn lane_name(declared: &str) -> &'static str {
     match declared {
         "ffi" => "ffi",
         "kotlin" => "kotlin",
+        "typescript" => "typescript",
         "swift" => "swift",
         "go" => "go",
         _ => "foreign",
@@ -322,10 +488,11 @@ impl Core {
             return;
         }
         let declared: BTreeSet<&str> = hello.exports.iter().map(String::as_str).collect();
-        let wanted: BTreeSet<&str> = self.contract.exports().into_iter().collect();
-        if declared != wanted {
-            let missing: Vec<_> = wanted.difference(&declared).copied().collect();
-            let extra: Vec<_> = declared.difference(&wanted).copied().collect();
+        let known: BTreeSet<&str> = self.contract.exports().into_iter().collect();
+        let owed: BTreeSet<&str> = self.contract.required().into_iter().collect();
+        let missing: Vec<_> = owed.difference(&declared).copied().collect();
+        let extra: Vec<_> = declared.difference(&known).copied().collect();
+        if !missing.is_empty() || !extra.is_empty() {
             self.end(
                 2,
                 &format!(
@@ -335,8 +502,23 @@ impl Core {
             );
             return;
         }
+        let expected = self.contract.catalogs();
+        if expected && !hello.catalogs {
+            self.end(
+                2,
+                &format!(
+                    "the dispatch of lane {} says catalogs: false, but the features in its scope require catalogs: true",
+                    hello.lane
+                ),
+            );
+            return;
+        }
         let idioms: BTreeSet<&str> = hello.idioms.iter().map(String::as_str).collect();
-        let owed: BTreeSet<&str> = IDIOMS.into_iter().collect();
+        // A lane that carries catalogs the scope does not run is judged by its
+        // own declaration: the census owes it nothing it does not execute.
+        let owed: BTreeSet<&str> = owed_idioms(expected || hello.catalogs)
+            .into_iter()
+            .collect();
         if idioms != owed {
             let missing: Vec<_> = owed.difference(&idioms).copied().collect();
             self.end(
@@ -384,6 +566,7 @@ pub(crate) mod fixtures {
     use buffa::Message as _;
 
     use super::*;
+    use crate::census::IDIOMS;
 
     pub(crate) fn contract() -> Contract {
         Contract::new([("a__get", Shape::Await), ("a__list", Shape::List)])
@@ -408,6 +591,17 @@ pub(crate) mod fixtures {
 
     pub(crate) fn good_hello() -> Vec<u8> {
         hello("kotlin", &["a__get", "a__list"], &IDIOMS)
+    }
+
+    /// The hello of a foreign side that advertises catalogs and every owed idiom.
+    pub(crate) fn catalog_advertising_hello() -> pb::Hello {
+        pb::Hello {
+            lane: "kotlin".to_owned(),
+            exports: vec!["a__get".to_owned(), "a__list".to_owned()],
+            idioms: owed_idioms(true).into_iter().map(str::to_owned).collect(),
+            catalogs: true,
+            ..pb::Hello::default()
+        }
     }
 
     pub(crate) fn pull() -> Vec<u8> {
@@ -440,6 +634,7 @@ pub(crate) mod fixtures {
 mod tests {
     use super::fixtures::{answer, command, contract, gc, good_hello, hello, pull};
     use super::*;
+    use crate::census::IDIOMS;
 
     #[test]
     fn a_shape_names_its_idiom_and_the_contract_looks_up_shapes_and_exports() {
@@ -455,10 +650,108 @@ mod tests {
     }
 
     #[test]
+    fn a_contract_is_read_from_the_methods_document_of_the_wrapper() {
+        let contract = Contract::from_methods(
+            r#"{"methods":[{"export":"a__get","surface":"s","kind":"unary"},
+            {"export":"a__sync","surface":"s","kind":"sync"},
+            {"export":"a__list","surface":"s","kind":"list"},
+            {"export":"a__batch","surface":"t","kind":"batch"},
+            {"export":"a__watch","surface":"t","kind":"stream"}]}"#,
+        )
+        .expect("a contract");
+        assert_eq!(
+            contract.exports(),
+            ["a__get", "a__sync", "a__list", "a__batch", "a__watch"]
+        );
+        assert_eq!(contract.shape("a__sync"), Some(Shape::Await));
+        assert_eq!(contract.shape("a__list"), Some(Shape::List));
+        assert_eq!(contract.shape("a__batch"), Some(Shape::Batch));
+        assert_eq!(contract.shape("a__watch"), Some(Shape::Stream));
+        assert_eq!(contract.required(), contract.exports());
+        assert_eq!(
+            contract
+                .clone()
+                .executing(["t"])
+                .expect("a surface")
+                .required(),
+            ["a__batch", "a__watch"]
+        );
+        assert_eq!(
+            contract
+                .clone()
+                .executing(["s", "t"])
+                .expect("surfaces")
+                .required(),
+            contract.exports()
+        );
+        let none = contract
+            .executing(Vec::<String>::new())
+            .expect_err("an empty set of surfaces is no lane");
+        assert!(none.contains("executes no surface"), "{none}");
+    }
+
+    #[test]
+    fn an_export_that_names_no_surface_is_required_until_surfaces_are_given() {
+        let contract = contract();
+        assert_eq!(contract.required(), ["a__get", "a__list"]);
+        assert_eq!(
+            contract.executing(["s"]).expect("a surface").required(),
+            Vec::<&str>::new()
+        );
+    }
+
+    #[test]
+    fn a_document_that_is_not_a_contract_names_what_is_wrong() {
+        let parse = Contract::from_methods("{").expect_err("not json");
+        assert!(parse.contains("does not parse"), "{parse}");
+        let none = Contract::from_methods("{}").expect_err("no methods");
+        assert!(none.contains("no `methods`"), "{none}");
+        let nameless =
+            Contract::from_methods(r#"{"methods":[{"kind":"list"}]}"#).expect_err("no export");
+        assert!(nameless.contains("has no export"), "{nameless}");
+        let unplaced = Contract::from_methods(r#"{"methods":[{"export":"a__b","kind":"list"}]}"#)
+            .expect_err("no surface");
+        assert!(
+            unplaced.contains("a__b") && unplaced.contains("no surface"),
+            "{unplaced}"
+        );
+        let kind = Contract::from_methods(
+            r#"{"methods":[{"export":"a__b","surface":"s","kind":"push"}]}"#,
+        )
+        .expect_err("unknown kind");
+        assert!(kind.contains("a__b"), "{kind}");
+    }
+
+    #[test]
+    fn the_surfaces_of_contracts_are_read_from_the_spec() {
+        let spec = "---\nsdk_surfaces:\n  one:\n    contract: f/one.feature\n  two:\n    contract: f/two.feature\n    targets: {rust: {}}\n  bare: {}\n---\n# body\nsdk_surfaces: [\n";
+        assert_eq!(
+            surfaces_of_contracts(spec, &["f/two.feature", "f/one.feature"]),
+            Ok(["one", "two"].map(str::to_owned).into())
+        );
+        assert_eq!(
+            surfaces_of_contracts(
+                "sdk_surfaces:\n  yaml:\n    contract: f/y.feature\n",
+                &["f/y.feature"]
+            ),
+            Ok(["yaml".to_owned()].into())
+        );
+        let none: [&str; 0] = [];
+        assert_eq!(surfaces_of_contracts(spec, &none), Ok(BTreeSet::new()));
+        let unowned = surfaces_of_contracts(spec, &["f/none.feature"]).expect_err("no owner");
+        assert!(unowned.contains("f/none.feature"), "{unowned}");
+        let unmapped =
+            surfaces_of_contracts("service: x\n", &["f/one.feature"]).expect_err("no mapping");
+        assert!(unmapped.contains("f/one.feature"), "{unmapped}");
+        let broken = surfaces_of_contracts("sdk_surfaces: [\n", &none).expect_err("not yaml");
+        assert!(broken.contains("not YAML"), "{broken}");
+    }
+
+    #[test]
     fn a_lane_is_named_for_the_foreign_side_or_foreign() {
         assert_eq!(
-            ["ffi", "kotlin", "swift", "go", "cobol"].map(lane_name),
-            ["ffi", "kotlin", "swift", "go", "foreign"]
+            ["ffi", "kotlin", "typescript", "swift", "go", "cobol"].map(lane_name),
+            ["ffi", "kotlin", "typescript", "swift", "go", "foreign"]
         );
     }
 
@@ -521,6 +814,37 @@ mod tests {
         assert!(matches!(refused, Lost::Ended(_)), "{refused}");
     }
 
+    /// Why a dispatch of `lane` that carries `exports` ends the run of
+    /// `contract`; none when the greeting is accepted.
+    fn greeted(contract: &Contract, exports: &[&str]) -> Option<String> {
+        let core = Core::new(contract.clone());
+        core.greet(pb::Hello {
+            lane: "typescript".to_owned(),
+            exports: exports.iter().map(|e| (*e).to_owned()).collect(),
+            idioms: IDIOMS.iter().map(|i| (*i).to_owned()).collect(),
+            ..pb::Hello::default()
+        });
+        core.ended().map(str::to_owned)
+    }
+
+    #[test]
+    fn a_hello_may_omit_an_export_of_a_surface_the_lane_does_not_execute() {
+        let contract = Contract::surfaced([
+            ("a__get", Shape::Await, "run"),
+            ("a__open", Shape::Await, "other"),
+        ])
+        .executing(["run"])
+        .expect("a surface");
+        assert_eq!(greeted(&contract, &["a__get"]), None);
+        // A dispatch may carry the exports of a surface the lane does not
+        // execute, but must carry every one of the surfaces it does.
+        assert_eq!(greeted(&contract, &["a__get", "a__open"]), None);
+        let lacking = greeted(&contract, &["a__open"]).expect("a stale dispatch");
+        assert!(lacking.contains("a__get"), "{lacking}");
+        let unknown = greeted(&contract, &["a__get", "other"]).expect("a stale dispatch");
+        assert!(unknown.contains("other"), "{unknown}");
+    }
+
     #[tokio::test]
     async fn a_hello_whose_exports_differ_from_the_contract_ends_the_run() {
         let core = Core::new(contract());
@@ -536,6 +860,93 @@ mod tests {
         assert!(why.contains("stale") && why.contains("a__list"), "{why}");
         let lost = core.ready().await.expect_err("never ready");
         assert!(matches!(lost, Lost::Ended(_)));
+    }
+
+    /// The core of a lane that executes the surface of the loading feature.
+    fn catalog_core() -> Arc<Core> {
+        Core::new(
+            Contract::surfaced([("a__get", Shape::Await, "run")])
+                .executing(["run", CATALOG_SURFACE])
+                .expect("surfaces"),
+        )
+    }
+
+    fn catalog_hello(says: bool, idioms: Vec<String>) -> pb::Hello {
+        pb::Hello {
+            lane: "typescript".to_owned(),
+            exports: vec!["a__get".to_owned()],
+            idioms,
+            catalogs: says,
+            ..pb::Hello::default()
+        }
+    }
+
+    #[test]
+    fn a_lane_is_owed_catalogs_when_it_executes_the_loading_surface() {
+        assert!(catalog_core().contract().catalogs());
+        let without = Contract::surfaced([("a__get", Shape::Await, "run")])
+            .executing(["run"])
+            .expect("a surface");
+        assert!(!without.catalogs());
+        assert!(!contract().catalogs());
+    }
+
+    #[test]
+    fn a_lane_owed_catalogs_that_says_hello_without_them_ends_the_run_with_exit_code_two() {
+        let core = catalog_core();
+        core.greet(catalog_hello(
+            false,
+            owed_idioms(true).into_iter().map(str::to_owned).collect(),
+        ));
+        let why = core.ended().expect("ended");
+        assert!(why.contains("catalogs"), "{why}");
+        assert!(core.hello.borrow().is_none());
+    }
+
+    #[test]
+    fn a_lane_not_owed_catalogs_that_advertises_them_is_accepted() {
+        let core = Core::new(contract());
+        core.greet(super::fixtures::catalog_advertising_hello());
+        assert_eq!(core.ended(), None);
+        assert!(core.hello.borrow().is_some());
+    }
+
+    #[test]
+    fn a_lane_advertising_catalogs_without_their_idioms_ends_the_run() {
+        let core = Core::new(contract());
+        core.greet(pb::Hello {
+            lane: "kotlin".to_owned(),
+            exports: vec!["a__get".to_owned(), "a__list".to_owned()],
+            idioms: IDIOMS.iter().map(|i| (*i).to_owned()).collect(),
+            catalogs: true,
+            ..pb::Hello::default()
+        });
+        let why = core.ended().expect("ended");
+        assert!(
+            why.contains("idioms") && why.contains("catalog.render"),
+            "{why}"
+        );
+    }
+
+    #[test]
+    fn a_lane_owed_catalogs_must_carry_the_catalog_idioms() {
+        let core = catalog_core();
+        core.greet(catalog_hello(
+            true,
+            IDIOMS.iter().map(|i| (*i).to_owned()).collect(),
+        ));
+        let why = core.ended().expect("ended");
+        assert!(
+            why.contains("idioms") && why.contains("catalog.render"),
+            "{why}"
+        );
+        let accepted = catalog_core();
+        accepted.greet(catalog_hello(
+            true,
+            owed_idioms(true).into_iter().map(str::to_owned).collect(),
+        ));
+        assert_eq!(accepted.ended(), None);
+        assert!(accepted.hello.borrow().is_some());
     }
 
     #[tokio::test]

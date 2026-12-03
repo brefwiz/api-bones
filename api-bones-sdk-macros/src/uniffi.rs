@@ -22,6 +22,12 @@
 //!   `(client, args, ctx)`.
 //! - A sync export and a constant are plain functions; a constant takes no
 //!   arguments, and neither has a context parameter.
+//! - A `#[client(object)]` type `T` is an object `TFfi` that holds an
+//!   `Arc<T>` and has no constructor. An export that returns a `T` returns an
+//!   `Arc<TFfi>`; one that accepts a `&T` accepts an `Arc<TFfi>` after `ctx` (after
+//!   `args` when it has none). The exports of the object's own impl are free
+//!   functions over `Arc<TFfi>` like those of a client; a call in flight holds
+//!   its own clone of the `Arc<T>`, so releasing the object never cuts it short.
 //!
 //! `ctx` is an `api_bones_sdk_ffi::FfiCallCtx`: the call's trace fields and,
 //! for a list, its prefetch. It belongs to the call, never to the client or
@@ -35,6 +41,7 @@ use std::collections::BTreeSet;
 use api_bones_sdk_model::{Client, Export, HandleKind, Input, Return, Shape, Wire, export_name};
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
+use syn::{Ident, Type};
 
 use crate::common::private;
 use crate::wasm::{
@@ -51,6 +58,19 @@ fn gate(features: &BTreeSet<String>) -> TokenStream {
             not(target_arch = "wasm32"),
             any(#(feature = #features),*)
         ))]
+    }
+}
+
+/// The object of a `#[client(object)]` type: it holds the shared value, has no
+/// constructor and is made by the exports that return the type.
+pub(crate) fn object_type(ty: &Ident) -> TokenStream {
+    let ffi = format_ident!("{}Ffi", ty);
+    quote! {
+        #[cfg(all(feature = "uniffi", not(target_arch = "wasm32")))]
+        #[derive(::uniffi::Object)]
+        pub struct #ffi {
+            pub(crate) inner: ::std::sync::Arc<#ty>,
+        }
     }
 }
 
@@ -103,8 +123,8 @@ pub(crate) fn expand(
         items.push(shell.expand(&name)?);
     }
     let object = match home {
-        Home::Impl(self_ty) => object(client, &ffi, self_ty, &gate(&all))?,
-        Home::Module(_) => TokenStream::new(),
+        Home::Impl(self_ty) if !client.object => object(client, &ffi, self_ty, &gate(&all))?,
+        Home::Impl(_) | Home::Module(_) => TokenStream::new(),
     };
     Ok(quote! {
         #object
@@ -173,7 +193,11 @@ impl Shell<'_> {
                 .into_iter()
                 .collect();
         let gate = gate(&features);
-        let reads = self.decode()?;
+        let reads = {
+            let lookups = self.lookups();
+            let decode = self.decode()?;
+            quote!(#lookups #decode)
+        };
         let call = self.call();
         let shell = if self.export.shape == Shape::Constant {
             self.constant_shell(name, &call)?
@@ -240,7 +264,14 @@ impl Shell<'_> {
                         let __req = #private::decode_strict::<#path>(&args)?;
                     });
                 }
-                let names = &self.function.params;
+                let names: Vec<&Ident> = self
+                    .function
+                    .params
+                    .iter()
+                    .zip(self.export.input.params())
+                    .filter(|(_, param)| !param.object)
+                    .map(|(name, _)| name)
+                    .collect();
                 Ok(quote! {
                     let #path { #(#names,)* .. } =
                         #private::decode_strict::<#path>(&args)?;
@@ -253,17 +284,68 @@ impl Shell<'_> {
         }
     }
 
+    /// The object parameters, in signature order: the parameter, the shell
+    /// parameter that carries its object and that object's type.
+    fn objects(&self) -> Vec<(&Ident, Ident, Ident)> {
+        self.function
+            .inputs
+            .iter()
+            .zip(self.export.input.params())
+            .filter(|(_, param)| param.object)
+            .filter_map(|((name, ty), _)| {
+                let Type::Reference(reference) = ty else {
+                    return None;
+                };
+                let Type::Path(path) = &*reference.elem else {
+                    return None;
+                };
+                let elem = &path.path.segments.last()?.ident;
+                Some((
+                    name,
+                    format_ident!("__obj_{}", name),
+                    format_ident!("{}Ffi", elem),
+                ))
+            })
+            .collect()
+    }
+
+    /// The statements that bind each object parameter to the shared value of
+    /// the object the shell received.
+    fn lookups(&self) -> TokenStream {
+        let objects = self.objects();
+        let names = objects.iter().map(|(name, _, _)| name);
+        let shells = objects.iter().map(|(_, shell, _)| shell);
+        quote!(#(let #names = ::std::sync::Arc::clone(&#shells.inner);)*)
+    }
+
     /// The parameters of a shell: the client for a method, then the arguments,
-    /// then the call's context for a shell that has one.
+    /// then the call's context for a shell that has one, then the objects the
+    /// export takes.
     fn params(&self, with_ctx: bool) -> TokenStream {
         let ffi = self.ffi;
         let ctx = with_ctx.then(|| quote!(, ctx: ::api_bones_sdk_ffi::FfiCallCtx));
+        let objects = self
+            .objects()
+            .into_iter()
+            .map(|(_, shell, ty)| quote!(, #shell: ::std::sync::Arc<#ty>));
         match self.export.shape {
             Shape::Method => {
-                quote!(client: ::std::sync::Arc<#ffi>, args: ::std::vec::Vec<u8> #ctx)
+                quote!(client: ::std::sync::Arc<#ffi>, args: ::std::vec::Vec<u8> #ctx #(#objects)*)
             }
-            Shape::Function | Shape::Constant => quote!(args: ::std::vec::Vec<u8> #ctx),
+            Shape::Function | Shape::Constant => {
+                quote!(args: ::std::vec::Vec<u8> #ctx #(#objects)*)
+            }
         }
+    }
+
+    /// The type of the object an export that returns the object type `name`
+    /// delivers and the expression that makes it of `__out`.
+    fn made(name: &str) -> (TokenStream, TokenStream) {
+        let ffi = format_ident!("{}Ffi", name);
+        (
+            quote!(::std::sync::Arc<#ffi>),
+            quote!(::std::sync::Arc::new(#ffi { inner: ::std::sync::Arc::new(__out) })),
+        )
     }
 
     /// The binding of the shared instance a method reads.
@@ -303,12 +385,28 @@ impl Shell<'_> {
         let params = self.params(false);
         let instance = self.instance();
         let failed = Self::failed();
-        let outcome = self.sync_outcome(call)?;
+        let (ok, outcome) = if let Return::Object { name, error } = &self.export.ret {
+            let (ok, made) = Self::made(name);
+            let call = if error.is_some() {
+                quote!(#call.map_err(::core::convert::Into::<::api_bones_sdk::Error>::into)?)
+            } else {
+                call.clone()
+            };
+            (
+                ok,
+                quote! {
+                    let __out = #call;
+                    ::core::result::Result::Ok(#made)
+                },
+            )
+        } else {
+            (quote!(::std::vec::Vec<u8>), self.sync_outcome(call)?)
+        };
         Ok(quote! {
             #[::uniffi::export]
-            pub fn #name(#params) -> ::core::result::Result<::std::vec::Vec<u8>, #failed> {
+            pub fn #name(#params) -> ::core::result::Result<#ok, #failed> {
                 #instance
-                (|| -> ::core::result::Result<::std::vec::Vec<u8>, ::api_bones_sdk::Error> {
+                (|| -> ::core::result::Result<#ok, ::api_bones_sdk::Error> {
                     #reads
                     #outcome
                 })()
@@ -328,16 +426,17 @@ impl Shell<'_> {
         reads: &TokenStream,
         call: &TokenStream,
     ) -> syn::Result<TokenStream> {
-        let Return::Result { ok, .. } = &self.export.ret else {
-            return Err(named("an async export returns Result<T, E> or a handle"));
+        let (ok, encoded) = match &self.export.ret {
+            Return::Result { ok, .. } => (quote!(::std::vec::Vec<u8>), encode(ok, &quote!(&__out))),
+            Return::Object { name, .. } => Self::made(name),
+            _ => return Err(named("an async export returns Result<T, E> or a handle")),
         };
         let params = self.params(true);
         let instance = self.instance();
         let failed = Self::failed();
-        let encoded = encode(ok, &quote!(&__out));
         Ok(quote! {
             #[::uniffi::export(async_runtime = "tokio")]
-            pub async fn #name(#params) -> ::core::result::Result<::std::vec::Vec<u8>, #failed> {
+            pub async fn #name(#params) -> ::core::result::Result<#ok, #failed> {
                 #instance
                 let __ctx = ctx.call_ctx(false);
                 ::api_bones_sdk::CallCtx::scope(__ctx, async move {
@@ -345,7 +444,7 @@ impl Shell<'_> {
                     let __out = #call
                         .await
                         .map_err(::core::convert::Into::<::api_bones_sdk::Error>::into)?;
-                    ::core::result::Result::Ok::<::std::vec::Vec<u8>, ::api_bones_sdk::Error>(#encoded)
+                    ::core::result::Result::Ok::<#ok, ::api_bones_sdk::Error>(#encoded)
                 })
                 .await
                 .map_err(#failed::from)
@@ -826,5 +925,163 @@ mod tests {
     #[test]
     fn a_service_name_the_wasm_export_refuses_is_refused() {
         assert!(symbol("a__b", "T", "m").is_err());
+    }
+
+    /// The impl of an object first: the expansion reads the first impl.
+    const OBJECT_FIRST: &str = r#"
+        #[client(object)]
+        pub struct WidgetView;
+        #[client(object)]
+        pub struct Label;
+        #[client(object, surface = "s")]
+        impl WidgetView {
+            #[export(sync)]
+            pub fn name(&self) -> String { body() }
+            #[export(sync)]
+            pub fn label(&self) -> Label { body() }
+            #[export(sync)]
+            pub fn peer(&self) -> Result<Label, Error> { body() }
+            #[export]
+            pub async fn reload(&self) -> Result<WidgetView, Error> { body() }
+        }
+    "#;
+
+    /// The client of the objects first.
+    const CLIENT_FIRST: &str = crate::common::PIN_CLIENT_FIRST;
+
+    fn objects(source: &str) -> String {
+        flat(&built(source, |_| {}).expect("expanded"))
+    }
+
+    #[test]
+    fn the_impl_of_an_object_has_free_functions_over_its_object_and_no_constructor() {
+        let text = objects(OBJECT_FIRST);
+        assert!(
+            text.contains(
+                "#[::uniffi::export]pubfnapi_bones_widgetview_name(client:::std::sync::Arc<WidgetViewFfi>,args:::std::vec::Vec<u8>)->::core::result::Result<::std::vec::Vec<u8>,::api_bones_sdk_ffi::FfiError>"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("::std::sync::Arc::clone(&client.inner)"),
+            "{text}"
+        );
+        assert!(text.contains("__client.name()"), "{text}");
+        for absent in [
+            "uniffi::Object",
+            "uniffi::constructor",
+            "from_ffi_host",
+            "implWidgetViewFfi",
+        ] {
+            assert!(!text.contains(absent), "{absent}: {text}");
+        }
+        syn::parse2::<syn::File>(built(OBJECT_FIRST, |_| {}).expect("expanded")).expect("a file");
+    }
+
+    #[test]
+    fn a_sync_export_returning_an_object_delivers_the_object_of_its_type() {
+        let text = objects(OBJECT_FIRST);
+        let label = export_of(&text, "api_bones_widgetview_label(");
+        assert!(
+            label.contains(
+                "->::core::result::Result<::std::sync::Arc<LabelFfi>,::api_bones_sdk_ffi::FfiError>"
+            ),
+            "{label}"
+        );
+        assert!(label.contains("let__out=__client.label();"), "{label}");
+        assert!(
+            label.contains(
+                "::core::result::Result::Ok(::std::sync::Arc::new(LabelFfi{inner:::std::sync::Arc::new(__out)}))"
+            ),
+            "{label}"
+        );
+        assert!(!label.contains("encode"), "{label}");
+        // A fallible one converts its error before it keeps the object.
+        let peer = export_of(&text, "api_bones_widgetview_peer(");
+        assert!(
+            peer.contains(
+                "let__out=__client.peer().map_err(::core::convert::Into::<::api_bones_sdk::Error>::into)?;"
+            ),
+            "{peer}"
+        );
+        assert!(peer.contains("Arc<LabelFfi>"), "{peer}");
+    }
+
+    #[test]
+    fn an_async_export_returning_an_object_runs_on_the_runtime_and_keeps_the_object() {
+        let text = objects(OBJECT_FIRST);
+        assert!(
+            text.contains(
+                "#[::uniffi::export(async_runtime=\"tokio\")]pubasyncfnapi_bones_widgetview_reload("
+            ),
+            "{text}"
+        );
+        let reload = export_of(&text, "api_bones_widgetview_reload(");
+        assert!(
+            reload.contains("client:::std::sync::Arc<WidgetViewFfi>,args:::std::vec::Vec<u8>,ctx:::api_bones_sdk_ffi::FfiCallCtx"),
+            "{reload}"
+        );
+        assert!(
+            reload.contains(
+                "->::core::result::Result<::std::sync::Arc<WidgetViewFfi>,::api_bones_sdk_ffi::FfiError>"
+            ),
+            "{reload}"
+        );
+        assert!(
+            reload.contains("::core::result::Result::Ok::<::std::sync::Arc<WidgetViewFfi>,::api_bones_sdk::Error>(::std::sync::Arc::new(WidgetViewFfi{inner:::std::sync::Arc::new(__out)}))"),
+            "{reload}"
+        );
+        assert!(reload.contains("__client.reload().await"), "{reload}");
+    }
+
+    #[test]
+    fn an_object_parameter_is_an_object_after_the_context_and_never_a_field() {
+        let text = objects(CLIENT_FIRST);
+        let same = export_of(&text, "api_bones_widgetsclient_same_widget(");
+        assert!(
+            same.starts_with(
+                "api_bones_widgetsclient_same_widget(client:::std::sync::Arc<WidgetsClientFfi>,args:::std::vec::Vec<u8>,__obj_a:::std::sync::Arc<WidgetViewFfi>,__obj_b:::std::sync::Arc<WidgetViewFfi>)"
+            ),
+            "{same}"
+        );
+        assert!(
+            same.contains("leta=::std::sync::Arc::clone(&__obj_a.inner);letb=::std::sync::Arc::clone(&__obj_b.inner);"),
+            "{same}"
+        );
+        assert!(same.contains("__client.same_widget(&a,&b)"), "{same}");
+        let pin = export_of(&text, "api_bones_widgetsclient_pin(");
+        assert!(
+            pin.contains("args:::std::vec::Vec<u8>,ctx:::api_bones_sdk_ffi::FfiCallCtx,__obj_view:::std::sync::Arc<WidgetViewFfi>)"),
+            "{pin}"
+        );
+        assert!(
+            pin.contains("letview=::std::sync::Arc::clone(&__obj_view.inner);"),
+            "{pin}"
+        );
+        assert!(pin.contains("PinArgs{tag,..}="), "{pin}");
+        assert!(!pin.contains("PinArgs{view"), "{pin}");
+        assert!(pin.contains("__client.pin(&view,tag).await"), "{pin}");
+    }
+
+    #[test]
+    fn a_client_that_makes_an_object_still_has_its_own_object_and_constructor() {
+        let text = objects(CLIENT_FIRST);
+        assert!(
+            text.contains("#[derive(::uniffi::Object)]pubstructWidgetsClientFfi{"),
+            "{text}"
+        );
+        assert!(text.contains("#[::uniffi::constructor]"), "{text}");
+        let open = export_of(&text, "api_bones_widgetsclient_open_view(");
+        assert!(open.contains("Arc<WidgetViewFfi>"), "{open}");
+    }
+
+    #[test]
+    fn an_async_export_answering_a_bare_value_is_refused() {
+        let error = built(OBJECT_FIRST, |client| client.exports[0].sync = false)
+            .expect_err("a value is no Result");
+        assert!(
+            error.to_string().contains("async export returns"),
+            "{error}"
+        );
     }
 }

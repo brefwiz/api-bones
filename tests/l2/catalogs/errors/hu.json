@@ -1,0 +1,5 @@
+{
+  "api-bones-test-service.errors.WIDGET_LOCKED.title": "A widgetet {holder} zárolta",
+  "api-bones-test-service.errors.WIDGET_LOCKED.description": "Kérje meg {holder} felhasználót, hogy oldja fel.",
+  "api-bones-test-service.errors.WIDGET_EMBARGOED.title": "A widget zárolva eddig: {until, date, medium}"
+}

@@ -26,16 +26,25 @@ import uniffi.api_bones_sdk_ffi.FfiHost
 import uniffi.api_bones_sdk_lane.registerLaneRunner
 import uniffi.api_bones_sdk_testkit.LaneHarness
 
-/** Every export the dispatch below calls; the harness refuses a run whose list differs from `l2-methods.json`. */
-private val EXPORTS = listOf(
-    "api_bones__EventsClient__watch",
-    "api_bones__NumbersClient__MAX_PAGE_SIZE",
-    "api_bones__NumbersClient__clamp",
-    "api_bones__NumbersClient__echo_fields",
-    "api_bones__NumbersClient__list",
-    "api_bones__WidgetsClient__batch_get_widgets",
-    "api_bones__WidgetsClient__get_widget",
-    "api_bones__WidgetsClient__list_widget_parts",
+/** Every export the dispatch below calls, with the surface that names it; the harness refuses a run that leaves out an export of a surface it executes or carries one `l2-methods.json` does not list. */
+private val EXPORTS: List<Pair<String, String>> = listOf(
+    "api_bones__EventsClient__watch" to "sdk-call",
+    "api_bones__Label__text" to "sdk-object",
+    "api_bones__NumbersClient__MAX_PAGE_SIZE" to "sdk-call",
+    "api_bones__NumbersClient__clamp" to "sdk-call",
+    "api_bones__NumbersClient__echo_fields" to "sdk-call",
+    "api_bones__NumbersClient__list" to "sdk-call",
+    "api_bones__WidgetView__kind_is" to "sdk-object",
+    "api_bones__WidgetView__label" to "sdk-object",
+    "api_bones__WidgetView__name" to "sdk-object",
+    "api_bones__WidgetView__reload" to "sdk-object",
+    "api_bones__WidgetsClient__batch_get_widgets" to "sdk-call",
+    "api_bones__WidgetsClient__get_widget" to "sdk-call",
+    "api_bones__WidgetsClient__list_widget_parts" to "sdk-call",
+    "api_bones__WidgetsClient__live_views" to "sdk-object",
+    "api_bones__WidgetsClient__open_view" to "sdk-object",
+    "api_bones__WidgetsClient__remember_widget" to "sdk-host-capability",
+    "api_bones__WidgetsClient__same_widget" to "sdk-object",
 )
 
 /** The idioms the dispatch below carries; each is also a command the harness counts. */
@@ -106,7 +115,7 @@ private fun hello(): Wire.Report.Builder =
             .setVersion(System.getenv("LANE_WRAPPER_VERSION") ?: "0.0.0")
             .setRuntime("kotlin ${KotlinVersion.CURRENT} jvm ${System.getProperty("java.version")}")
             .setDispatchSha256(System.getenv("LANE_DISPATCH_SHA256") ?: "")
-            .addAllExports(EXPORTS)
+            .addAllExports(EXPORTS.map { it.first })
             .addAllIdioms(IDIOMS),
     )
 
@@ -227,10 +236,34 @@ private class Lane(private val h: LaneHarness, private val scope: CoroutineScope
     private val handles = ConcurrentHashMap<Long, Entry>()
     private val ids = AtomicLong()
 
+    /** The ids of `clients` that are objects a call returned. */
+    private val objects = ConcurrentHashMap.newKeySet<Long>()
+
     private fun client(opened: Any): Wire.Report.Builder {
         val id = ids.incrementAndGet()
         clients[id] = opened
         return Wire.Report.newBuilder().setKept(id)
+    }
+
+    /** Registers one object a call returned under an id of its own and reports it as kept. */
+    private fun obj(opened: Any): Wire.Report.Builder {
+        val id = ids.incrementAndGet()
+        clients[id] = opened
+        objects.add(id)
+        return Wire.Report.newBuilder().setKept(id)
+    }
+
+    /** The object a call takes as its `index`th object argument. */
+    private inline fun <reified T> ob(c: Wire.Call, index: Int): T {
+        val id = c.getObjects(index)
+        val found = if (objects.contains(id)) clients[id] else null
+        return found as? T ?: throw IllegalStateException("no object argument $index")
+    }
+
+    /** Lets go of every object the lane holds without releasing it, so the collection that follows frees them. */
+    private fun forgetObjects() {
+        for (id in objects) clients.remove(id)
+        objects.clear()
     }
 
     /** The clients of one SDK, registered together and reported by the name each is opened under. */
@@ -274,38 +307,59 @@ private class Lane(private val h: LaneHarness, private val scope: CoroutineScope
         "api_bones__NumbersClient__clamp" -> contract.sdk.v1.Numbers.ClampArgs.parseFrom(c.args).let { a -> ok(com.google.protobuf.UInt32Value.of(clamp(a.value.toUInt(), a.low.toUInt(), a.high.toUInt()).toInt())) }
         "api_bones__NumbersClient__echo_fields" -> contract.sdk.v1.Numbers.EightFields.parseFrom(c.args).let { a -> ok(echoFields(a.name, a.quantity.toUInt(), a.active, a.ratio, a.offset, a.note, a.limit, a.serial.toULong())) }
         "api_bones__WidgetsClient__get_widget" -> contract.sdk.v1.Widgets.GetWidgetArgs.parseFrom(c.args).let { a -> ok(cl<WidgetsClient>(c).getWidget(a.id, trace = trace(c.ctx))) }
+        "api_bones__WidgetsClient__remember_widget" -> contract.sdk.v1.Widgets.RememberWidgetArgs.parseFrom(c.args).let { a -> ok(cl<WidgetsClient>(c).rememberWidget(a.id, trace = trace(c.ctx))) }
+        "api_bones__WidgetsClient__open_view" -> contract.sdk.v1.Widgets.OpenViewArgs.parseFrom(c.args).let { a -> obj(cl<WidgetsClient>(c).openView(a.id, trace = trace(c.ctx))) }
+        "api_bones__WidgetsClient__same_widget" -> ok(com.google.protobuf.BoolValue.of(cl<WidgetsClient>(c).sameWidget(ob<WidgetView>(c, 0), ob<WidgetView>(c, 1))))
+        "api_bones__WidgetsClient__live_views" -> ok(com.google.protobuf.UInt32Value.of(cl<WidgetsClient>(c).liveViews().toInt()))
         "api_bones__WidgetsClient__list_widget_parts" -> contract.sdk.v1.Widgets.ListWidgetPartsArgs.parseFrom(c.args).let { a -> walk(cl<WidgetsClient>(c).listWidgetParts(a.widgetId, if (a.hasPageSize()) a.pageSize.toUInt() else null, prefetch = prefetch(c.ctx), trace = trace(c.ctx))) }
         "api_bones__WidgetsClient__batch_get_widgets" -> contract.sdk.v1.Widgets.BatchGetWidgetsArgs.parseFrom(c.args).let { a -> handle(cl<WidgetsClient>(c).batchGetWidgets(a.idsList, trace = trace(c.ctx))) { chunk(it) } }
+        "api_bones__WidgetView__name" -> ok(com.google.protobuf.StringValue.of(cl<WidgetView>(c).name()))
+        "api_bones__WidgetView__label" -> obj(cl<WidgetView>(c).label())
+        "api_bones__WidgetView__kind_is" -> contract.sdk.v1.Widgets.KindIsArgs.parseFrom(c.args).let { a -> ok(com.google.protobuf.BoolValue.of(cl<WidgetView>(c).kindIs(a.kind))) }
+        "api_bones__WidgetView__reload" -> obj(cl<WidgetView>(c).reload())
+        "api_bones__Label__text" -> ok(com.google.protobuf.StringValue.of(cl<Label>(c).text()))
         "api_bones__EventsClient__watch" -> contract.sdk.v1.Events.WatchArgs.parseFrom(c.args).let { a -> handle(cl<EventsClient>(c).watch(a.ticks.toUInt(), trace = trace(c.ctx))) { it.toByteArray() } }
         else -> unsupported("export ${c.export}")
     }
 
+    /** Releases an object at once; a second release is the wrapper's no-op. */
+    private fun release(id: Long): Wire.Report.Builder {
+        val opened = (if (objects.contains(id)) clients[id] else null) ?: return unsupported("object $id")
+        return when (opened) {
+            is WidgetView -> { opened.close(); unit() }
+            is Label -> { opened.close(); unit() }
+            else -> unsupported("object $id")
+        }
+    }
+
     suspend fun op(o: Wire.HandleOp): Wire.Report.Builder {
+        if (o.kind == Wire.HandleOp.Kind.KIND_RELEASE) return release(o.handle)
         val entry = handles[o.handle] ?: return unsupported("handle ${o.handle}")
         return when (o.kind) {
-            Wire.HandleOp.Kind.NEXT -> item(entry.next())
-            Wire.HandleOp.Kind.CANCEL -> {
+            Wire.HandleOp.Kind.KIND_NEXT -> item(entry.next())
+            Wire.HandleOp.Kind.KIND_CANCEL -> {
                 entry.cancel()
                 unit()
             }
-            Wire.HandleOp.Kind.DROP -> {
+            Wire.HandleOp.Kind.KIND_DROP -> {
                 handles.remove(o.handle)
                 entry.drop()
                 unit()
             }
-            Wire.HandleOp.Kind.SPAN -> if (entry is Walk<*>) span(entry.span()) else unsupported("span")
-            Wire.HandleOp.Kind.PREFETCH -> if (entry is Walk<*>) {
+            Wire.HandleOp.Kind.KIND_SPAN -> if (entry is Walk<*>) span(entry.span()) else unsupported("span")
+            Wire.HandleOp.Kind.KIND_PREFETCH -> if (entry is Walk<*>) {
                 entry.withPrefetch(o.arg.toUInt())
                 unit()
             } else {
                 unsupported("prefetch")
             }
-            Wire.HandleOp.Kind.FIRST_PAGE -> if (entry is Walk<*>) item(entry.firstPage()) else unsupported("first page")
+            Wire.HandleOp.Kind.KIND_FIRST_PAGE -> if (entry is Walk<*>) item(entry.firstPage()) else unsupported("first page")
             else -> unsupported("handle op ${o.kind}")
         }
     }
 
-    fun gc(): Wire.Report.Builder {
+    fun gc(g: Wire.Gc): Wire.Report.Builder {
+        if (g.objects) forgetObjects()
         System.gc()
         return unit()
     }
@@ -317,7 +371,8 @@ private class Lane(private val h: LaneHarness, private val scope: CoroutineScope
                 Wire.Command.OpCase.OPEN -> open(cmd.open)
                 Wire.Command.OpCase.CALL -> call(cmd.call)
                 Wire.Command.OpCase.HANDLE -> op(cmd.handle)
-                Wire.Command.OpCase.GC -> gc()
+                Wire.Command.OpCase.GC -> gc(cmd.gc)
+                Wire.Command.OpCase.RESET -> unit()
                 else -> unsupported("command ${cmd.opCase}")
             }
         } catch (e: ApiBonesError) {

@@ -1,0 +1,21 @@
+{
+  "name": "api-bones-sdk-wasm-contract-ts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "TypeScript step lane for the wasm contracts: wasm load, package values, node transport, node bare host and list abort, every call through the generated test-service wrapper alone.",
+  "scripts": {
+    "test": "cucumber-js",
+    "test:bare-host": "cucumber-js --profile bare_host"
+  },
+  "devDependencies": {
+    "@brefwiz/api-bones-sdk-runtime": "file:../../../api-bones-sdk-runtime-ts",
+    "@brefwiz/api-bones-test-service": "file:../../../api-bones-test-service-ts",
+    "@brefwiz/api-bones-test-service-sdk": "file:../../../api-bones-test-service-sdk-ts",
+    "@cucumber/cucumber": "^12.0.0",
+    "@opentelemetry/api": "^1.9.0",
+    "@opentelemetry/core": "^2.0.0",
+    "@opentelemetry/sdk-trace-base": "^2.0.0",
+    "tsx": "^4.0.0"
+  }
+}

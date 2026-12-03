@@ -33,6 +33,7 @@
 mod client;
 mod common;
 mod error_type;
+mod l2;
 mod proxy;
 mod service;
 mod uniffi;
@@ -52,6 +53,16 @@ pub fn error(args: TokenStream, item: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn client(args: TokenStream, item: TokenStream) -> TokenStream {
     client::expand(args.into(), item.into()).into()
+}
+
+/// Names the Layer 2 crate's service error catalogs once, at the crate root:
+/// `l2! { error_catalogs = <table> }`, `error_catalogs = &[]` when it has none.
+/// Generates the one-time registration every `#[export]` runs first and the
+/// crate's formatter exports; a crate with a `#[client]` and no `l2!` does not
+/// compile.
+#[proc_macro]
+pub fn l2(input: TokenStream) -> TokenStream {
+    l2::expand(input.into()).into()
 }
 
 /// A method, function or const of a `#[client]` impl or module. `#[client]`

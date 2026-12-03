@@ -30,6 +30,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use super::{EVIDENCE_FILE, IDIOMS, json};
+use crate::program::{By, Op};
 
 /// The schema of the evidence lines.
 pub const EVIDENCE_SCHEMA: &str = "bones.sdk.evidence.v2";
@@ -40,9 +41,9 @@ pub const MANIFEST_SCHEMA: &str = "bones.sdk.manifest.v1";
 /// The kind of every suite that writes this evidence.
 pub const LANE_KIND: &str = "generated-native";
 
-/// The idioms a target must have passed besides [`IDIOMS`]: walking by pages
-/// and by items, leaving early, classifying and formatting an
-/// error, running calls concurrently, spawning one and reading the cache.
+/// The idioms every target must have passed besides [`IDIOMS`]: walking by
+/// pages and by items, leaving early, classifying and formatting an error,
+/// running calls concurrently, spawning one and reading the cache.
 pub const EXTRA_IDIOMS: [&str; 8] = [
     "pages",
     "items",
@@ -54,10 +55,51 @@ pub const EXTRA_IDIOMS: [&str; 8] = [
     "cache",
 ];
 
-/// Every idiom the manifest requires, in the order it lists them.
+/// The idioms a manifest lists only when an op of its scenarios carries them:
+/// releasing an object at once and letting the host collect the objects the
+/// caller dropped, holding a host with no workload identity, rendering a
+/// refusal from the service's error catalog and making a locale renderable,
+/// then asking the call environment for a store and holding a host that
+/// supplies none. The features that exercise them are not compiled into every
+/// lane's suite, so a lane owes one only when its own ops carry it.
+pub const SCOPED_IDIOMS: [&str; 7] = [
+    "object.release",
+    "object.collect",
+    "fleet.bare",
+    "catalog.render",
+    "catalog.load",
+    "host.remember",
+    "host.bare",
+];
+
+/// Every idiom an op of a manifest may name: the unconditional ones, then
+/// [`SCOPED_IDIOMS`].
 #[must_use]
 pub fn required_idioms() -> Vec<&'static str> {
-    IDIOMS.iter().chain(EXTRA_IDIOMS.iter()).copied().collect()
+    IDIOMS
+        .iter()
+        .chain(EXTRA_IDIOMS.iter())
+        .chain(SCOPED_IDIOMS.iter())
+        .copied()
+        .collect()
+}
+
+/// The idioms a manifest of `scenarios` lists: [`IDIOMS`], [`EXTRA_IDIOMS`],
+/// and each of [`SCOPED_IDIOMS`] that an op of `scenarios` carries.
+#[must_use]
+pub fn manifest_idioms(scenarios: &[ManifestScenario]) -> Vec<&'static str> {
+    let carried = |idiom: &str| {
+        scenarios
+            .iter()
+            .flat_map(|scenario| &scenario.ops)
+            .any(|op| op.idiom.as_deref() == Some(idiom))
+    };
+    IDIOMS
+        .iter()
+        .chain(EXTRA_IDIOMS.iter())
+        .copied()
+        .chain(SCOPED_IDIOMS.iter().copied().filter(|idiom| carried(idiom)))
+        .collect()
 }
 
 /// The kind of an operation of a program.
@@ -633,7 +675,21 @@ impl std::error::Error for ManifestError {}
 /// the SDK, a canary designates something that is not an expectation, or an
 /// operation names an unknown idiom.
 pub fn render_manifest(scenarios: &[ManifestScenario]) -> Result<String, ManifestError> {
-    let idioms = required_idioms();
+    render_manifest_scoped(scenarios, &std::collections::BTreeMap::new())
+}
+
+/// [`render_manifest`], recording `scope`: for each feature the lane ran, the
+/// targets whose scope holds it. An empty `scope` writes no `scope` key.
+///
+/// # Errors
+///
+/// As [`render_manifest`].
+pub fn render_manifest_scoped(
+    scenarios: &[ManifestScenario],
+    scope: &std::collections::BTreeMap<String, Vec<String>>,
+) -> Result<String, ManifestError> {
+    let known = required_idioms();
+    let idioms = manifest_idioms(scenarios);
     let mut sorted: Vec<&ManifestScenario> = scenarios.iter().collect();
     sorted.sort_by(|a, b| (&a.feature, &a.slug).cmp(&(&b.feature, &b.slug)));
     for pair in sorted.windows(2) {
@@ -648,6 +704,16 @@ pub fn render_manifest(scenarios: &[ManifestScenario]) -> Result<String, Manifes
     let _ = writeln!(out, "  \"schema\": {},", json(MANIFEST_SCHEMA));
     let list: Vec<String> = idioms.iter().map(|idiom| json(idiom)).collect();
     let _ = writeln!(out, "  \"idioms\": [{}],", list.join(", "));
+    if !scope.is_empty() {
+        let entries: Vec<String> = scope
+            .iter()
+            .map(|(feature, targets)| {
+                let targets: Vec<String> = targets.iter().map(|t| json(t)).collect();
+                format!("{}: [{}]", json(feature), targets.join(", "))
+            })
+            .collect();
+        let _ = writeln!(out, "  \"scope\": {{{}}},", entries.join(", "));
+    }
     out.push_str("  \"scenarios\": [");
     for (n, scenario) in sorted.iter().enumerate() {
         let at = format!("{}/{}", scenario.feature, scenario.slug);
@@ -667,7 +733,7 @@ pub fn render_manifest(scenarios: &[ManifestScenario]) -> Result<String, Manifes
         let mut ops = Vec::new();
         for op in &scenario.ops {
             if let Some(idiom) = &op.idiom
-                && !idioms.contains(&idiom.as_str())
+                && !known.contains(&idiom.as_str())
             {
                 return Err(ManifestError::Idiom(idiom.clone()));
             }
@@ -694,6 +760,60 @@ pub fn render_manifest(scenarios: &[ManifestScenario]) -> Result<String, Manifes
     }
     out.push_str("\n  ]\n}\n");
     Ok(out)
+}
+
+/// The idiom of the manifest an op exercises, when it exercises one.
+///
+/// Host ops stand for the host call they cause: the credential source is read
+/// when a caller is set, a tracer starts spans when it records and an
+/// expectation over them reads the ended ones.
+#[must_use]
+pub fn idiom_of(op: &Op) -> Option<&'static str> {
+    Some(match op {
+        Op::Call { .. } | Op::ObjectOpen { .. } => "await",
+        Op::CallConcurrent { .. } => "concurrent",
+        Op::ListOpen { .. } | Op::ListNext { .. } => "list",
+        Op::ListFirstPage { .. } => "first_page",
+        Op::ListWithPrefetch { .. } => "prefetch",
+        Op::ListCancel { .. } => "cancel",
+        Op::ListSpan { .. } => "span",
+        Op::Walk {
+            leave_after: Some(_),
+            ..
+        }
+        | Op::WatchCollect {
+            leave_after: Some(_),
+            ..
+        } => "leave",
+        Op::Walk { by: By::Items, .. } => "items",
+        Op::Walk { .. } => "pages",
+        Op::BatchRead { .. } => "batch",
+        Op::WatchNext { .. } | Op::WatchCollect { .. } => "stream",
+        Op::Spawn { .. } => "spawn",
+        Op::Release { gc } => {
+            if *gc {
+                "gc"
+            } else {
+                "drop"
+            }
+        }
+        Op::ObjectRelease { .. } => "object.release",
+        Op::ObjectCollect => "object.collect",
+        Op::HostCaller { .. } => "host.credential",
+        Op::HostAnonymous => "host.anonymous",
+        Op::FleetBare => "fleet.bare",
+        Op::HostRemember { .. } => "host.remember",
+        Op::HostBare => "host.bare",
+        Op::CatalogRender { .. } => "catalog.render",
+        Op::CatalogLoad { .. } => "catalog.load",
+        Op::HostTracer { .. } => "host.span_start",
+        Op::ExpectHost { told: Some(_), .. } => "host.unauthenticated",
+        Op::ExpectTracer { .. } => "host.span_end",
+        Op::ExpectError { check, .. } if check.says.is_some() => "error.format",
+        Op::ExpectError { .. } => "error.class",
+        Op::ExpectCache { .. } => "cache",
+        _ => return None,
+    })
 }
 
 #[cfg(test)]
@@ -1001,14 +1121,60 @@ mod tests {
     }
 
     #[test]
-    fn the_manifest_requires_the_fifteen_idioms_and_nine_more() {
+    fn the_manifest_knows_thirty_idioms_and_requires_twenty_three() {
         let idioms = required_idioms();
-        assert_eq!(idioms.len(), 23);
+        assert_eq!(idioms.len(), 30);
         assert!(idioms.contains(&"host.span_end") && idioms.contains(&"error.format"));
+        assert!(idioms.contains(&"host.remember") && idioms.contains(&"host.bare"));
         let mut seen = idioms.clone();
         seen.sort_unstable();
         seen.dedup();
-        assert_eq!(seen.len(), 23);
+        assert_eq!(seen.len(), 30);
+        assert_eq!(manifest_idioms(&[]).len(), 23);
+        assert!(
+            SCOPED_IDIOMS
+                .iter()
+                .all(|idiom| !manifest_idioms(&[]).contains(idiom))
+        );
+    }
+
+    #[test]
+    fn a_scoped_idiom_is_listed_only_when_an_op_carries_it() {
+        let plain = mscenario("a", vec![mop("call", OpKind::Sdk, Some("await"))], None);
+        let rendered = render_manifest(std::slice::from_ref(&plain)).expect("manifest");
+        for idiom in SCOPED_IDIOMS {
+            assert!(!rendered.contains(&format!("\"{idiom}\"")), "{idiom}");
+        }
+        assert!(rendered.contains("\"cache\""));
+        assert!(!rendered.contains("object."));
+
+        let loads = mscenario(
+            "b",
+            vec![
+                mop("call", OpKind::Sdk, None),
+                mop("catalog.load", OpKind::Sdk, Some("catalog.load")),
+            ],
+            None,
+        );
+        let rendered = render_manifest(&[plain, loads]).expect("manifest");
+        let listed = rendered
+            .lines()
+            .find(|line| line.starts_with("  \"idioms\""))
+            .expect("the idioms line");
+        assert!(listed.contains("\"catalog.load\""));
+        assert!(!listed.contains("\"catalog.render\"") && !listed.contains("\"object."));
+    }
+
+    #[test]
+    fn an_op_idiom_outside_the_known_set_is_refused_and_a_scoped_one_is_known() {
+        let sdk = |idiom: &str| mscenario("a", vec![mop("call", OpKind::Sdk, Some(idiom))], None);
+        assert_eq!(
+            render_manifest(&[sdk("nonsense")]),
+            Err(ManifestError::Idiom("nonsense".into()))
+        );
+        for idiom in required_idioms() {
+            assert!(render_manifest(&[sdk(idiom)]).is_ok(), "{idiom}");
+        }
     }
 
     #[test]
@@ -1057,6 +1223,65 @@ mod tests {
             ManifestError::Idiom("x".into()),
         ] {
             assert!(error.to_string().contains('x'));
+        }
+    }
+
+    #[test]
+    fn every_idiom_the_manifest_requires_has_an_op_that_exercises_it() {
+        use serde_json::json;
+
+        let ops = [
+            json!({"op": "call", "id": "o1", "sdk": "o0", "client": "widgets", "method": "get_widget", "args": {}}),
+            json!({"op": "call.concurrent", "id": "o1", "sdk": "o0", "client": "widgets", "method": "get_widget", "args": {}, "n": 2}),
+            json!({"op": "list.open", "id": "o2", "sdk": "o0", "client": "numbers", "method": "list", "args": {}}),
+            json!({"op": "list.next", "id": "o3", "of": "o2"}),
+            json!({"op": "list.first_page", "id": "o3", "of": "o2"}),
+            json!({"op": "list.with_prefetch", "of": "o2", "pages": 1}),
+            json!({"op": "list.cancel", "of": "o2"}),
+            json!({"op": "list.span", "id": "o3", "of": "o2"}),
+            json!({"op": "walk", "id": "o3", "of": "o2", "by": "pages", "scoped": "none"}),
+            json!({"op": "walk", "id": "o3", "of": "o2", "by": "items", "scoped": "none"}),
+            json!({"op": "walk", "id": "o3", "of": "o2", "by": "items", "leave_after": 2, "scoped": "none"}),
+            json!({"op": "batch.read", "id": "o3", "of": "o2"}),
+            json!({"op": "watch.next", "id": "o3", "of": "o2"}),
+            json!({"op": "spawn", "id": "o4", "run": {"op": "wait", "ms": 1}}),
+            json!({"op": "release", "gc": true}),
+            json!({"op": "release", "gc": false}),
+            json!({"op": "object.release", "of": "o3"}),
+            json!({"op": "object.collect"}),
+            json!({"op": "host.caller", "subject": "a", "org": "b"}),
+            json!({"op": "host.anonymous"}),
+            json!({"op": "fleet.bare"}),
+            json!({"op": "host.remember", "id": "o6", "sdk": "o0", "widget": "w1"}),
+            json!({"op": "host.bare"}),
+            json!({"op": "catalog.render", "id": "o5", "of": "o1", "locale": "fr"}),
+            json!({"op": "catalog.load", "locale": "de"}),
+            json!({"op": "host.tracer", "records": true}),
+            json!({"op": "expect.host", "told": 1}),
+            json!({"op": "expect.tracer", "spans": []}),
+            json!({"op": "expect.error", "of": "o1", "class": "call"}),
+            json!({"op": "expect.error", "of": "o1", "says": "x"}),
+            json!({"op": "expect.cache", "client": "numbers", "method": "list", "args": {}, "holds": true}),
+        ];
+        let produced: std::collections::BTreeSet<&str> = ops
+            .iter()
+            .map(|value| idiom_of(&serde_json::from_value(value.clone()).expect("an op")))
+            .map(|idiom| idiom.expect("every op of the list exercises an idiom"))
+            .collect();
+        let required: std::collections::BTreeSet<&str> = required_idioms().into_iter().collect();
+        assert_eq!(produced, required);
+        for plain in [
+            json!({"op": "open", "id": "o0", "base": "server"}),
+            json!({"op": "object.call", "id": "o5", "of": "o3", "method": "name", "args": {}}),
+            json!({"op": "expect.host", "refreshed": 1}),
+            json!({"op": "gate.release"}),
+            json!({"op": "host.trace", "trace": "t", "span": "s"}),
+            json!({"op": "join", "id": "o5", "of": "o4"}),
+        ] {
+            assert_eq!(
+                idiom_of(&serde_json::from_value(plain).expect("an op")),
+                None
+            );
         }
     }
 }

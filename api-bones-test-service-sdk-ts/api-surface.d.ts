@@ -5,11 +5,11 @@ import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { CallOptions, ListOptions } from "./src/generated/types.js";
 import type { WatchArgs, WatchArgsSchema } from "./src/generated/proto/contract/sdk/v1/events_pb.js";
 import type { ClampArgs, ClampArgsSchema, EightFields, EightFieldsSchema, ListNumbersArgs, ListNumbersArgsSchema, Number as contract_sdk_v1_Number, NumberSchema as contract_sdk_v1_NumberSchema, NumbersOptions, NumbersOptionsSchema } from "./src/generated/proto/contract/sdk/v1/numbers_pb.js";
-import type { BatchGetWidgetsArgs, BatchGetWidgetsArgsSchema, GetWidgetArgs, GetWidgetArgsSchema, ListWidgetPartsArgs, ListWidgetPartsArgsSchema, WidgetPart, WidgetPartSchema } from "./src/generated/proto/contract/sdk/v1/widgets_pb.js";
+import type { BatchGetWidgetsArgs, BatchGetWidgetsArgsSchema, GetWidgetArgs, GetWidgetArgsSchema, KindIsArgs, KindIsArgsSchema, ListWidgetPartsArgs, ListWidgetPartsArgsSchema, OpenViewArgs, OpenViewArgsSchema, RecalledWidgetNameArgs, RecalledWidgetNameArgsSchema, RememberDraftArgs, RememberDraftArgsSchema, RememberWidgetArgs, RememberWidgetArgsSchema, WidgetPart, WidgetPartSchema } from "./src/generated/proto/contract/sdk/v1/widgets_pb.js";
 import type { Tick, TickSchema } from "./src/generated/proto/contract/v1/events_pb.js";
 import type { Widget, WidgetSchema } from "./src/generated/proto/contract/v1/widgets_pb.js";
 import type { Empty, EmptySchema } from "@bufbuild/protobuf/wkt";
-import type { UInt32Value, UInt32ValueSchema } from "@bufbuild/protobuf/wkt";
+import type { BoolValue, BoolValueSchema, StringValue, StringValueSchema, UInt32Value, UInt32ValueSchema } from "@bufbuild/protobuf/wkt";
 
 /** What the entry takes besides the session: the server's address and the options of its clients. */
 export interface ApiBonesSdkOptions {
@@ -23,6 +23,7 @@ export interface ApiBonesSdk {
   readonly numbersClient: NumbersClient;
   readonly widgetsClient: WidgetsClient;
   readonly eventsClient: EventsClient;
+  readonly sessionClient: SessionClient;
 }
 
 export declare class NumbersClient {
@@ -33,13 +34,43 @@ export declare class NumbersClient {
 export declare class WidgetsClient {
   private constructor();
   getWidget(id: string, opts?: CallOptions): Promise<Widget>;
+  rememberWidget(id: string, opts?: CallOptions): Promise<Widget>;
+  recalledWidgetName(id: string): string;
+  rememberDraft(text: string): void;
+  draft(): string;
+  openView(id: string, opts?: CallOptions): Promise<WidgetView>;
+  sameWidget(a: WidgetView, b: WidgetView): boolean;
+  liveViews(): number;
   listWidgetParts(widgetId: string, opts?: ListOptions): ListCall<WidgetPart>;
   batchGetWidgets(ids: readonly (string)[], opts?: CallOptions): AsyncIterable<BatchItem<Widget>[]>;
+}
+
+export declare class WidgetView {
+  private constructor();
+  free(): void;
+  [Symbol.dispose](): void;
+  name(): string;
+  label(): Label;
+  kindIs(kind: string): boolean;
+  reload(opts?: CallOptions): Promise<WidgetView>;
+}
+
+export declare class Label {
+  private constructor();
+  free(): void;
+  [Symbol.dispose](): void;
+  text(): string;
 }
 
 export declare class EventsClient {
   private constructor();
   watch(ticks: number, opts?: CallOptions): AsyncIterable<Tick>;
+}
+
+export declare class SessionClient {
+  private constructor();
+  openSession(opts?: CallOptions): Promise<string>;
+  whoAmI(opts?: CallOptions): Promise<string>;
 }
 
 /** Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */

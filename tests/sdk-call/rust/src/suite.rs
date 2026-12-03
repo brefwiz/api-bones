@@ -9,11 +9,12 @@
 //! after the features, so their ops reach its evidence.
 
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 
 use api_bones_sdk_testkit::canary::{self, Form};
 use gherkin::tagexpr::TagOperation;
 
+use crate::corpus::Corpus;
 use crate::lane::{Kind, Lane};
 
 /// Who may use the process's one ffi revision cache: any number of tests
@@ -178,8 +179,9 @@ async fn run_features(lane: &Lane, base: Option<&TagOperation>) -> bool {
     passed
 }
 
-/// The features of the contract this lane drives. The scenarios only the
-/// TypeScript lane answers carry `@ts-sdk-only` and belong to no other lane.
+/// The features of the contract this lane drives. A feature whose scope does
+/// not hold the lane's language is not run by it: scope comes from `SPEC.md`
+/// and the members files.
 #[must_use]
 pub fn contract_features() -> String {
     format!("{}/../features", env!("CARGO_MANIFEST_DIR"))
@@ -192,17 +194,17 @@ fn golden_directory() -> PathBuf {
 
 /// The directory a run reads: `path` itself, or the directory of the feature
 /// file it names.
-fn features_directory(path: PathBuf) -> PathBuf {
+pub(crate) fn features_directory(path: PathBuf) -> PathBuf {
     let directory = path.parent().filter(|_| path.is_file());
     directory.map_or_else(|| path.clone(), Path::to_path_buf)
 }
 
 /// Runs the scenarios of the contract that `tags` selects, one at a time,
 /// through `kind`, and says whether every one passed. `features` is the
-/// contract's feature file or the directory that holds it. A feature tagged
-/// `@ts-sdk-only` belongs to the TypeScript SDK alone; an empty `tags` selects
-/// every other scenario, and then every canary.
-pub async fn run_kind(kind: Kind, features: String, tags: String) -> bool {
+/// contract's feature file or the directory that holds it. A feature outside
+/// the scope of `target` is not loaded; an empty `tags` selects every other
+/// scenario, and then every canary.
+pub async fn run_kind(kind: Kind, target: &str, features: String, tags: String) -> bool {
     let features = features_directory(features.into());
     let narrowed = !tags.trim().is_empty();
     let base = if narrowed {
@@ -216,7 +218,7 @@ pub async fn run_kind(kind: Kind, features: String, tags: String) -> bool {
     } else {
         None
     };
-    let lane = match Lane::start(kind, &features, golden_directory()).await {
+    let lane = match Lane::start(kind, target, &features, golden_directory()).await {
         Ok(lane) => lane,
         Err(error) => {
             eprintln!("the {} lane cannot start: {error}", kind.name());
@@ -270,18 +272,27 @@ where
     }
 }
 
+/// The contract's corpus, compiled once for every canary of the process.
+fn canary_corpus() -> Result<Arc<Corpus>, String> {
+    static CORPUS: OnceLock<Result<Arc<Corpus>, String>> = OnceLock::new();
+    CORPUS
+        .get_or_init(|| Corpus::load(&PathBuf::from(contract_features()), "rust").map(Arc::new))
+        .clone()
+}
+
 /// Runs the canary of `form` alone through `kind`, against the committed
 /// goldens, and says whether its wrong expectation went red by assertion.
 #[must_use]
 pub fn canary_goes_red(kind: Kind, form: Form) -> bool {
-    // The ffi lane's revision cache is the process's: one canary at a time,
-    // and an ffi canary only while no other test walks an ffi list.
-    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
-    let _held = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+    // The ffi lane's revision cache is the process's: an ffi canary runs alone,
+    // while no other test walks an ffi list. A direct canary holds nothing.
     let _cache = matches!(kind, Kind::Ffi).then(exclusive_cache);
     on_big_stack(kind, move || async move {
-        let features = PathBuf::from(contract_features());
-        let lane = match Lane::start(kind, &features, golden_directory()).await {
+        let started = match canary_corpus() {
+            Ok(corpus) => Lane::over(kind, corpus, golden_directory()).await,
+            Err(error) => Err(error),
+        };
+        let lane = match started {
             Ok(lane) => lane,
             Err(error) => {
                 eprintln!("the {} lane cannot start: {error}", kind.name());
@@ -305,16 +316,19 @@ pub fn canary_goes_red(kind: Kind, form: Form) -> bool {
 /// Runs the contract through `kind` and exits the process with the verdict.
 pub fn exit_with(kind: Kind) -> ! {
     let passed = on_big_stack(kind, move || {
-        run_kind(kind, contract_features(), String::new())
+        run_kind(kind, "rust", contract_features(), String::new())
     });
     std::process::exit(i32::from(!passed));
 }
 
-/// Runs the scenarios `tags` selects through the direct lane, on a thread of
-/// its own, and says whether every one passed. It reads no verdict from the
-/// harness and never exits the process.
-pub async fn run(features: String, tags: String) -> bool {
-    on_big_stack(Kind::Direct, move || run_kind(Kind::Direct, features, tags))
+/// Runs the scenarios `tags` selects, of the features the lane of `target`
+/// carries, through the direct lane, on a thread of its own, and says whether
+/// every one passed. It reads no verdict from the harness and never exits the
+/// process.
+pub async fn run(target: String, features: String, tags: String) -> bool {
+    on_big_stack(Kind::Direct, move || async move {
+        run_kind(Kind::Direct, &target, features, tags).await
+    })
 }
 
 #[cfg(test)]
@@ -339,7 +353,8 @@ mod tests {
 
     #[tokio::test]
     async fn an_unparsable_tag_expression_fails_the_run() {
-        assert!(!run_kind(Kind::Direct, contract_features(), "@a and (".into()).await);
+        let run = run_kind(Kind::Direct, "rust", contract_features(), "@a and (".into());
+        assert!(!run.await);
     }
 
     #[test]
@@ -362,7 +377,7 @@ mod tests {
                 .replace(picked, &format!("  @picked\n{picked}"));
             std::fs::write(features.join("sdk_call.feature"), changed).unwrap();
 
-            let mut lane = Lane::start(Kind::Direct, &features, goldens.clone())
+            let mut lane = Lane::start(Kind::Direct, "rust", &features, goldens.clone())
                 .await
                 .ok()
                 .and_then(std::sync::Arc::into_inner)
@@ -397,7 +412,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_tag_expression_that_selects_nothing_fails_the_run() {
-        assert!(!run_kind(Kind::Direct, contract_features(), "@no-such-tag".into()).await);
+        let run = run_kind(
+            Kind::Direct,
+            "rust",
+            contract_features(),
+            "@no-such-tag".into(),
+        );
+        assert!(!run.await);
     }
 
     /// The order in which a holder and an asker ran their critical sections on

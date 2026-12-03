@@ -4,8 +4,9 @@
 //! answered it with a native report.
 //!
 //! A step that sent a command nobody answered is red, and so is a foreign lane
-//! that never carried one of the exports the contract declares or one of the
-//! idioms the steps use. A scenario that sent no command to a foreign lane is
+//! that never called one of the exports its run requires (those of the
+//! surfaces whose contract the lane executed) or one of the idioms the steps
+//! use. A scenario that sent no command to a foreign lane is
 //! red too: it was answered by the Rust steps alone, so it proves nothing of
 //! the lane. What each lane carried is written to
 //! `$BREFWIZ_SDK_EVIDENCE/sdk-provenance.jsonl`, one line per command, naming
@@ -52,6 +53,21 @@ pub const IDIOMS: [&str; 15] = [
     "host.span_start",
     "host.span_end",
 ];
+
+/// The idioms a lane that formats and loads error catalogs itself must carry
+/// besides [`IDIOMS`]: formatting a refusal and loading a locale.
+pub const CATALOG_IDIOMS: [&str; 2] = ["catalog.render", "catalog.load"];
+
+/// The idioms a lane must carry: [`IDIOMS`], and [`CATALOG_IDIOMS`] when the lane
+/// is owed `catalogs`.
+#[must_use]
+pub fn owed_idioms(catalogs: bool) -> Vec<&'static str> {
+    let mut owed = IDIOMS.to_vec();
+    if catalogs {
+        owed.extend(CATALOG_IDIOMS);
+    }
+    owed
+}
 
 /// What the foreign side said about itself in its first report.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -140,7 +156,7 @@ pub struct Summary {
 pub struct Red {
     /// `step: subject` of each command that has no native report.
     pub unreported: Vec<String>,
-    /// The exports of the contract that no command called.
+    /// The required exports that no command called.
     pub exports: Vec<String>,
     /// The idioms that no command exercised.
     pub idioms: Vec<String>,
@@ -282,7 +298,9 @@ impl Census {
 
     /// Closes the census: red when a command has no native report, and, for a
     /// foreign lane, when an export of `exports` or an idiom of `idioms` has no
-    /// command. Evidence goes to `evidence` when given, red or not.
+    /// command. `exports` are the exports the run requires: those whose surface
+    /// contract the lane executed, never the exports of a surface another lane
+    /// proves. Evidence goes to `evidence` when given, red or not.
     ///
     /// # Errors
     ///
@@ -531,6 +549,44 @@ mod tests {
         let red = census.finish(&[GET], &IDIOMS, None).expect_err("red");
         assert_eq!(red.exports, [GET]);
         assert_eq!(red.idioms.len(), IDIOMS.len());
+    }
+
+    #[test]
+    fn a_lane_owed_catalogs_owes_the_catalog_idioms_and_the_others_do_not() {
+        assert_eq!(owed_idioms(false), IDIOMS.to_vec());
+        let owed = owed_idioms(true);
+        assert_eq!(owed.len(), IDIOMS.len() + CATALOG_IDIOMS.len());
+        assert!(
+            IDIOMS
+                .iter()
+                .chain(&CATALOG_IDIOMS)
+                .all(|i| owed.contains(i))
+        );
+    }
+
+    #[test]
+    fn a_lane_owed_catalogs_that_rendered_none_is_red_and_one_that_did_is_green() {
+        let carried = |idioms: &[&'static str]| {
+            let census = Census::default();
+            census.set_provenance(kotlin());
+            for idiom in idioms {
+                census
+                    .record("a step", "kotlin", Subject::Idiom(idiom))
+                    .report();
+            }
+            census
+        };
+        let without_render = carried(&["await", "catalog.load"]);
+        let red = without_render
+            .finish(&[], &["await", "catalog.render", "catalog.load"], None)
+            .expect_err("no catalog.render ran");
+        assert_eq!(red.idioms, ["catalog.render"]);
+        let every = carried(&["await", "catalog.render", "catalog.load"]);
+        every
+            .finish(&[], &["await", "catalog.render", "catalog.load"], None)
+            .expect("green");
+        let not_owed = carried(&["await"]);
+        not_owed.finish(&[], &["await"], None).expect("green");
     }
 
     #[test]

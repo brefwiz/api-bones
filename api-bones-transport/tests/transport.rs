@@ -661,6 +661,8 @@ async fn an_http1_only_server_fails_cleanly() {
 struct Seen {
     first_wire_bytes: Mutex<Vec<u8>>,
     application_data: Mutex<Vec<u8>>,
+    /// Signalled once the listener is done with a connection.
+    closed: tokio::sync::Notify,
 }
 
 /// A TLS listener that completes the handshakes its ALPN offer allows, records
@@ -681,6 +683,7 @@ async fn spy(acceptor: tokio_rustls::TlsAcceptor) -> (SocketAddr, Arc<Seen>) {
                     .expect("seen")
                     .extend_from_slice(&head[..peeked]);
                 let Ok(mut tls) = acceptor.accept(tcp).await else {
+                    seen.closed.notify_one();
                     return;
                 };
                 let mut buf = [0_u8; 4096];
@@ -695,6 +698,7 @@ async fn spy(acceptor: tokio_rustls::TlsAcceptor) -> (SocketAddr, Arc<Seen>) {
                         .expect("seen")
                         .extend_from_slice(&buf[..n]);
                 }
+                seen.closed.notify_one();
             });
         }
     });
@@ -721,6 +725,9 @@ async fn assert_fails_without_http1(alpn: Vec<Vec<u8>>) {
         "fails, and does not hang: {outcome:?}"
     );
 
+    tokio::time::timeout(Duration::from_secs(10), seen.closed.notified())
+        .await
+        .expect("spy saw the connection end");
     let wire = seen.first_wire_bytes.lock().expect("seen").clone();
     assert_eq!(
         wire.first(),
@@ -1147,10 +1154,12 @@ async fn an_anchored_transport_sends_a_foreign_peer_none_of_the_callers_credenti
 async fn a_fleet_transport_still_carries_the_callers_credentials() {
     let (acceptor, client) = tls_pair();
     let server = Server::start_with(Policy::Answer, Some(acceptor)).await;
+    // The certificate lists the loopback address, so the connection needs no name lookup.
+    let uri = format!("https://127.0.0.1:{}/test.v1.Echo/Call", server.addr.port());
     let t = std::time::Instant::now();
     let status = call(
         &HttpTransport::fleet(client),
-        with_credentials(&server.uri("https"), "creds"),
+        with_credentials(&uri, "creds"),
     )
     .await;
     assert_eq!(

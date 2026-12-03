@@ -19,7 +19,8 @@ use api_bones_contract_rust::{
     PageResponse, Widget, WidgetsService, WidgetsServiceExt,
 };
 use api_bones_sdk::__private::decode_call_error;
-use api_bones_sdk_ffi::{FfiCallCtx, FfiError, FfiHost, FfiListCall, format_error};
+use api_bones_sdk_ffi::format::format_error_bytes as format_error;
+use api_bones_sdk_ffi::{FfiCallCtx, FfiError, FfiHost, FfiListCall};
 use api_bones_test_service_l2 as l2;
 use connectrpc::{
     ConnectError, Encodable, RequestContext, Response, Router, ServiceRequest, ServiceResult,

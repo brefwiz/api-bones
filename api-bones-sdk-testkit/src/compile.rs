@@ -7,22 +7,28 @@
 //! pending read", "the opened SDK") and resolve it to op ids, so no emitter
 //! ever sees a description.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use crate::program::{
-    Base, Identity, Kind, Op, OpId, OpKind, PROGRAM_SCHEMA, Program, ScenarioProgram, StepProgram,
+    Base, BrowserBase, Identity, Kind, Op, OpId, OpKind, PROGRAM_SCHEMA, Program, ScenarioProgram,
+    StepProgram,
 };
 use crate::table::{Pattern, Row, rows};
 
 /// The step keywords of Gherkin.
 pub const KEYWORDS: [&str; 5] = ["Given", "When", "Then", "And", "But"];
 
-/// The tag, without its `@`, of a feature that only the TypeScript SDK carries.
-pub const TS_ONLY_TAG: &str = "ts-sdk-only";
-
 /// The tags, without their `@`, that would skip a scenario or a feature. The
 /// contract has no skip: a feature carrying one does not compile.
 pub const SKIP_TAGS: [&str; 3] = ["wip", "skip", "ignore"];
+
+/// The features the table does not compile: the object contracts, whose
+/// stateful handles each lane drives through its own literal steps (the Rust
+/// lane through the cucumber steps of `tests/steps/object.rs`, the TypeScript
+/// lane through `tests/sdk-call/typescript`). No program is compiled for them,
+/// no golden is recorded and no generator plans them.
+pub const LITERAL_STEP_FEATURES: [&str; 2] = ["sdk_object", "sdk_object_release"];
 
 /// Why a feature does not compile.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,10 +74,22 @@ pub struct Pending {
     pub gated: bool,
 }
 
+/// The SDK a tab of the browser lane holds, and how it was opened, so a reload
+/// of the page can open the same one again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TabSdk {
+    /// The `browser.open` outcome.
+    pub id: OpId,
+    /// The base address it was opened at.
+    pub base: BrowserBase,
+    /// Whether the session passed an in-memory durable store.
+    pub in_memory_store: bool,
+}
+
 /// The registers of one scenario.
 #[derive(Debug, Default)]
 pub struct Regs {
-    counter: usize,
+    pub(crate) counter: usize,
     /// The SDK the calls of the scenario go through, once opened.
     pub sdk: Option<OpId>,
     /// The SDK the scenario opened on purpose ("the opened SDK").
@@ -112,6 +130,20 @@ pub struct Regs {
     pub trigger: Option<Trigger>,
     /// Whether the step being lowered is a `When`.
     pub in_when: bool,
+    /// The views the steps opened, in order: "the view" is the first.
+    pub views: Vec<OpId>,
+    /// "The label" of the view, once a step read it.
+    pub label: Option<OpId>,
+    /// "The reloaded view".
+    pub reloaded: Option<OpId>,
+    /// The calls one step made together, each judged on its own.
+    pub calls: Vec<OpId>,
+    /// The tab of the browser lane the ops run in; none outside that lane.
+    pub tab: Option<String>,
+    /// The SDK each tab holds, by the tab's name.
+    pub tab_sdks: BTreeMap<String, TabSdk>,
+    /// The session the latest `browser.open_session` opened.
+    pub session: Option<OpId>,
 }
 
 impl Regs {
@@ -218,22 +250,73 @@ pub struct Parsed {
 }
 
 /// The scenarios of a feature file: its tags, comments and prose are skipped.
+/// The steps of the `Background:` open every scenario of the feature.
+/// A `Scenario Outline:` expands into one scenario per row of its `Examples:`
+/// table, each `<column>` replaced by the row's cell.
 #[must_use]
 pub fn parse_feature(text: &str) -> Vec<Parsed> {
     let mut scenarios: Vec<Parsed> = Vec::new();
+    // The table of each outline: its header and its rows, by scenario index.
+    let mut tables: BTreeMap<usize, (Vec<String>, Vec<Vec<String>>)> = BTreeMap::new();
+    let mut in_examples = false;
+    let mut background: Vec<(String, String)> = Vec::new();
+    let mut in_background = false;
     for (index, raw) in text.lines().enumerate() {
         let line = raw.trim();
-        if let Some(title) = line.strip_prefix("Scenario:") {
+        if line.starts_with("Background:") {
+            in_background = true;
+            continue;
+        }
+        let title = line
+            .strip_prefix("Scenario:")
+            .map(|title| (title, false))
+            .or_else(|| {
+                line.strip_prefix("Scenario Outline:")
+                    .map(|title| (title, true))
+            });
+        if let Some((title, outline)) = title {
+            in_examples = false;
+            in_background = false;
             scenarios.push(Parsed {
                 title: title.trim().to_owned(),
                 line: index + 1,
                 steps: Vec::new(),
             });
+            if outline {
+                tables.insert(scenarios.len() - 1, (Vec::new(), Vec::new()));
+            }
+            continue;
+        }
+        if in_background {
+            for keyword in KEYWORDS {
+                if let Some(step) = line.strip_prefix(keyword).and_then(|r| r.strip_prefix(' ')) {
+                    background.push((keyword.to_owned(), step.trim().to_owned()));
+                }
+            }
             continue;
         }
         let Some(current) = scenarios.last_mut() else {
             continue;
         };
+        if line.starts_with("Examples:") {
+            in_examples = true;
+            continue;
+        }
+        if in_examples && line.starts_with('|') {
+            let cells: Vec<String> = line
+                .trim_matches('|')
+                .split('|')
+                .map(|cell| cell.trim().to_owned())
+                .collect();
+            if let Some((header, rows)) = tables.get_mut(&(scenarios.len() - 1)) {
+                if header.is_empty() {
+                    *header = cells;
+                } else {
+                    rows.push(cells);
+                }
+            }
+            continue;
+        }
         for keyword in KEYWORDS {
             if let Some(step) = line.strip_prefix(keyword).and_then(|r| r.strip_prefix(' ')) {
                 current
@@ -242,22 +325,54 @@ pub fn parse_feature(text: &str) -> Vec<Parsed> {
             }
         }
     }
-    scenarios
+    for scenario in &mut scenarios {
+        scenario.steps.splice(0..0, background.iter().cloned());
+    }
+    let mut expanded = Vec::new();
+    for (index, scenario) in scenarios.into_iter().enumerate() {
+        let Some((header, rows)) = tables.remove(&index) else {
+            expanded.push(scenario);
+            continue;
+        };
+        for row in rows {
+            let fill = |text: &str| {
+                header
+                    .iter()
+                    .zip(&row)
+                    .fold(text.to_owned(), |text, (name, cell)| {
+                        text.replace(&format!("<{name}>"), cell)
+                    })
+            };
+            expanded.push(Parsed {
+                title: format!("{} [{}]", scenario.title, row.join(", ")),
+                line: scenario.line,
+                steps: scenario
+                    .steps
+                    .iter()
+                    .map(|(keyword, step)| (keyword.clone(), fill(step)))
+                    .collect(),
+            });
+        }
+    }
+    expanded
 }
 
-/// Whether the feature `text` belongs to the TypeScript SDK alone, and so to no
-/// other lane and no native suite.
+/// Whether `tag` (without its `@`) names a language rather than a behaviour:
+/// `<word>-only` or `not-<word>`.
+fn is_language_tag(tag: &str) -> bool {
+    (tag.len() > "-only".len() && tag.ends_with("-only"))
+        || (tag.len() > "not-".len() && tag.starts_with("not-"))
+}
+
+/// Refuses a feature whose tags skip something or select a language. Scope
+/// comes from [`scope`] alone; a feature, scenario or rule carries no
+/// language tag.
 ///
 /// # Errors
-/// When a tag would skip a scenario or a feature, or `@ts-sdk-only` sits
-/// anywhere but above the `Feature:` line.
-pub fn ts_only(text: &str) -> Result<bool, CompileError> {
-    let mut only = false;
-    let mut in_header = true;
-    for line in text.lines().map(str::trim) {
-        if line.starts_with("Feature:") {
-            in_header = false;
-        }
+/// When a tag would skip a scenario or a feature, or is of the form
+/// `@<word>-only` or `@not-<word>`; the message names the tag and the line.
+pub fn refuse_tags(text: &str) -> Result<(), CompileError> {
+    for (index, line) in text.lines().map(str::trim).enumerate() {
         if !line.starts_with('@') {
             continue;
         }
@@ -267,20 +382,202 @@ pub fn ts_only(text: &str) -> Result<bool, CompileError> {
         {
             if SKIP_TAGS.contains(&tag) {
                 return Err(CompileError::Build(format!(
-                    "`@{tag}` skips what it tags; nothing in the contract is skipped"
+                    "line {}: `@{tag}` skips what it tags; nothing in the contract is skipped",
+                    index + 1
                 )));
             }
-            if tag == TS_ONLY_TAG {
-                if !in_header {
-                    return Err(CompileError::Build(format!(
-                        "`@{tag}` tags a feature, not a scenario"
-                    )));
-                }
-                only = true;
+            if is_language_tag(tag) {
+                return Err(CompileError::Build(format!(
+                    "line {}: language tag @{tag} is not a selector; scope comes from SPEC.md and the members file",
+                    index + 1
+                )));
             }
         }
     }
-    Ok(only)
+    Ok(())
+}
+
+/// The targets whose lane runs the feature at `feature_path`: the targets of
+/// the one `SPEC.md` `sdk_surfaces` stanza whose `contract` is the feature,
+/// united with the targets of every members-file surface entry whose
+/// `contract` is the feature. `members_files` are the texts of the
+/// `docs/sdkspec-*.members.toml` files.
+///
+/// A members file without `[[surfaces]]` declares one entry: its `surface`,
+/// the `SPEC.md` contract of that surface, and its top-level `targets`.
+///
+/// # Errors
+/// `orphan feature`, `two surfaces own <F>`, `members surface <id> has no
+/// SPEC.md stanza` and `members contract differs from SPEC.md for <id>`.
+pub fn scope(
+    feature_path: &str,
+    spec_md: &str,
+    members_files: &[&str],
+) -> Result<BTreeSet<String>, CompileError> {
+    let stanzas = spec_stanzas(spec_md)?;
+    let owners: Vec<&SpecStanza> = stanzas
+        .iter()
+        .filter(|stanza| stanza.contract == feature_path)
+        .collect();
+    let mut targets: BTreeSet<String> = BTreeSet::new();
+    match owners.as_slice() {
+        [] => {
+            return Err(CompileError::Build(format!(
+                "{feature_path}: orphan feature; no SPEC.md sdk_surfaces stanza names it as its contract"
+            )));
+        }
+        [one] => targets.extend(one.targets.iter().cloned()),
+        _ => {
+            return Err(CompileError::Build(format!(
+                "{feature_path}: two surfaces own {feature_path}"
+            )));
+        }
+    }
+    for file in members_files {
+        for entry in members_surfaces(file) {
+            let Some(stanza) = stanzas.iter().find(|stanza| stanza.id == entry.id) else {
+                return Err(CompileError::Build(format!(
+                    "members surface {} has no SPEC.md stanza",
+                    entry.id
+                )));
+            };
+            if entry.contract.as_deref().unwrap_or(&stanza.contract) != stanza.contract {
+                return Err(CompileError::Build(format!(
+                    "members contract differs from SPEC.md for {}",
+                    entry.id
+                )));
+            }
+            if stanza.contract == feature_path {
+                targets.extend(entry.targets);
+            }
+        }
+    }
+    Ok(targets)
+}
+
+/// One `SPEC.md` `sdk_surfaces` stanza, reduced to what scope reads.
+struct SpecStanza {
+    id: String,
+    contract: String,
+    targets: Vec<String>,
+}
+
+/// One surface a members file declares.
+struct MembersSurface {
+    id: String,
+    contract: Option<String>,
+    targets: Vec<String>,
+}
+
+fn unquote(value: &str) -> String {
+    value
+        .trim()
+        .trim_matches(|c| c == '"' || c == '\'')
+        .to_owned()
+}
+
+/// The YAML front matter of a `SPEC.md`: the text between a leading `---` line
+/// and the next one. A text without the fence is YAML throughout.
+fn front_matter(spec_md: &str) -> &str {
+    let Some(rest) = spec_md.strip_prefix("---\n") else {
+        return spec_md;
+    };
+    match rest.find("\n---") {
+        Some(end) => &rest[..=end],
+        None => rest,
+    }
+}
+
+/// The stanzas of the top-level `sdk_surfaces:` mapping of `SPEC.md`. A target
+/// is a key of the stanza's `targets` mapping, whether its value is written in
+/// block or flow style.
+fn spec_stanzas(spec_md: &str) -> Result<Vec<SpecStanza>, CompileError> {
+    let document: serde_yaml::Value = serde_yaml::from_str(front_matter(spec_md))
+        .map_err(|why| CompileError::Build(format!("SPEC.md front matter is not YAML: {why}")))?;
+    let text = |value: &serde_yaml::Value| value.as_str().map(str::to_owned);
+    let Some(surfaces) = document
+        .get("sdk_surfaces")
+        .and_then(serde_yaml::Value::as_mapping)
+    else {
+        return Ok(Vec::new());
+    };
+    Ok(surfaces
+        .iter()
+        .filter_map(|(id, stanza)| {
+            Some(SpecStanza {
+                id: text(id)?,
+                contract: stanza.get("contract").and_then(text).unwrap_or_default(),
+                targets: stanza
+                    .get("targets")
+                    .and_then(serde_yaml::Value::as_mapping)
+                    .map(|targets| targets.keys().filter_map(text).collect())
+                    .unwrap_or_default(),
+            })
+        })
+        .collect())
+}
+
+fn toml_list(value: &str) -> Vec<String> {
+    value
+        .trim()
+        .trim_start_matches('[')
+        .trim_end_matches(']')
+        .split(',')
+        .map(unquote)
+        .filter(|item| !item.is_empty())
+        .collect()
+}
+
+/// The surfaces a members file declares: its `[[surfaces]]` entries, or the
+/// one its top-level `surface` and `targets` keys stand for.
+fn members_surfaces(text: &str) -> Vec<MembersSurface> {
+    let mut entries: Vec<MembersSurface> = Vec::new();
+    let mut top = MembersSurface {
+        id: String::new(),
+        contract: None,
+        targets: Vec::new(),
+    };
+    let mut in_entry = false;
+    let mut in_top = true;
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line.starts_with('[') {
+            in_top = false;
+            in_entry = line == "[[surfaces]]";
+            if in_entry {
+                entries.push(MembersSurface {
+                    id: String::new(),
+                    contract: None,
+                    targets: Vec::new(),
+                });
+            }
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let (key, value) = (key.trim(), value.trim());
+        let target = if in_entry {
+            entries.last_mut()
+        } else if in_top {
+            Some(&mut top)
+        } else {
+            None
+        };
+        let Some(target) = target else { continue };
+        match (key, in_entry) {
+            ("id", true) | ("surface", false) => target.id = unquote(value),
+            ("contract", true) => target.contract = Some(unquote(value)),
+            ("targets", _) => target.targets = toml_list(value),
+            _ => {}
+        }
+    }
+    if entries.is_empty() && !top.id.is_empty() {
+        entries.push(top);
+    }
+    entries
 }
 
 /// A title as an identifier: lower case, one underscore between words.
@@ -374,8 +671,9 @@ fn is_sdk_call(op: &Op) -> bool {
 }
 
 /// Whether a step of `kind` may build `op`. Gates are legal anywhere; an sdk
-/// step may also forget what a cache-filling walk did (fixture and host) and
-/// switch the caller while the server holds a request.
+/// step may also forget what a cache-filling walk did (fixture and host),
+/// switch the caller while the server holds a request, and act on a tab of the
+/// browser lane or judge what its origins saw around the call it makes.
 fn allowed(kind: Kind, op: &Op) -> bool {
     match (kind, op.kind()) {
         (_, OpKind::Gate)
@@ -386,7 +684,14 @@ fn allowed(kind: Kind, op: &Op) -> bool {
             matches!(op, Op::ExpectHost { .. } | Op::ExpectTracer { .. })
         }
         (Kind::Sdk, OpKind::Fixture) => is_forget(op),
-        (Kind::Sdk, OpKind::Host) => matches!(op, Op::HostForget | Op::HostCaller { .. }),
+        (Kind::Sdk, OpKind::Host) => matches!(
+            op,
+            Op::HostForget
+                | Op::HostCaller { .. }
+                | Op::BrowserTab { .. }
+                | Op::BrowserIn { .. }
+                | Op::BrowserExpect { .. }
+        ),
         _ => false,
     }
 }
@@ -470,11 +775,35 @@ pub fn validate(compiled: &Compiled) -> Vec<String> {
     problems
 }
 
+/// The ways one feature `compiled` breaks the validator, leaving out the rows
+/// of the table it does not use: whether every row is used is a property of
+/// the whole corpus, not of one feature.
+#[must_use]
+pub fn validate_feature(compiled: &Compiled) -> Vec<String> {
+    validate(compiled)
+        .into_iter()
+        .filter(|problem| !problem.starts_with("unused row"))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const SDK_CALL: &str = include_str!("../../tests/sdk-call/features/sdk_call.feature");
+    const SDK_OBJECT: &str = include_str!("../../tests/sdk-call/features/sdk_object.feature");
+    const SDK_HOST_CAPABILITY: &str =
+        include_str!("../../tests/sdk-call/features/sdk_host_capability.feature");
+    const SDK_BROWSER_HOST: &str =
+        include_str!("../../tests/sdk-browser/features/sdk_browser_host.feature");
+    const SDK_FLEET_IDENTITY: &str =
+        include_str!("../../tests/sdk-call/features/sdk_fleet_identity.feature");
+    const SDK_OBJECT_RELEASE: &str =
+        include_str!("../../tests/sdk-call/features/sdk_object_release.feature");
+    const SDK_ERROR_CATALOGS: &str =
+        include_str!("../../tests/sdk-call/features/sdk_error_catalogs.feature");
+    const SDK_ERROR_CATALOGS_LOADING: &str =
+        include_str!("../../tests/sdk-call/features/sdk_error_catalogs_loading.feature");
 
     #[test]
     fn a_feature_parses_into_scenarios_and_steps() {
@@ -496,13 +825,39 @@ mod tests {
     }
 
     #[test]
-    fn only_the_feature_can_be_tagged_for_one_language() {
-        assert_eq!(ts_only("@library @ts-sdk-only\nFeature: F\n"), Ok(true));
-        assert_eq!(ts_only("@library @sdk-call\nFeature: F\n"), Ok(false));
-        let scenario = ts_only("@library\nFeature: F\n  @ts-sdk-only\n  Scenario: S\n");
-        assert!(
-            matches!(scenario, Err(CompileError::Build(why)) if why.contains("not a scenario"))
+    fn the_background_opens_every_scenario() {
+        let parsed = parse_feature(
+            "Feature: f\n  Background:\n    Given b\n    And c\n\n  Scenario: One\n    When x\n\n  Scenario Outline: Two\n    When <v>\n    Examples:\n      | v |\n      | y |\n",
         );
+        assert_eq!(parsed.len(), 2);
+        for scenario in &parsed {
+            assert_eq!(
+                scenario.steps[..2],
+                [
+                    ("Given".to_owned(), "b".to_owned()),
+                    ("And".to_owned(), "c".to_owned()),
+                ]
+            );
+        }
+        assert_eq!(parsed[0].steps.len(), 3);
+        assert_eq!(parsed[1].steps[2], ("When".to_owned(), "y".to_owned()));
+    }
+
+    #[test]
+    fn a_language_tag_is_refused_with_its_line() {
+        for (text, tag) in [
+            ("@library @ts-sdk-only\nFeature: F\n", "ts-sdk-only"),
+            ("Feature: F\n  @swift-only\n  Scenario: S\n", "swift-only"),
+            ("Feature: F\n  @not-rust\n  Scenario: S\n", "not-rust"),
+        ] {
+            let error = refuse_tags(text).unwrap_err();
+            assert!(
+                matches!(&error, CompileError::Build(why)
+                    if why.contains(&format!("@{tag} is not a selector")) && why.contains("line ")),
+                "{error}"
+            );
+        }
+        assert_eq!(refuse_tags("@library @sdk-call\nFeature: F\n"), Ok(()));
     }
 
     #[test]
@@ -513,9 +868,95 @@ mod tests {
             "Feature: F\n  @ignore\n  Scenario: S\n",
             "Feature: F\n  @sdk-call @wip\n  Scenario: S\n",
         ] {
-            let error = ts_only(text).unwrap_err();
+            let error = refuse_tags(text).unwrap_err();
             assert!(matches!(error, CompileError::Build(why) if why.contains("skips")));
         }
+    }
+
+    const SPEC: &str = "sdk_languages: [rust]\nsdk_surfaces:\n  alpha:\n    contract: f/a.feature\n    l2_methods:\n      x: 1\n    targets:\n      rust:\n        delivery: package\n      typescript:\n        delivery: package\n  beta:\n    contract: f/b.feature\n    targets:\n      typescript:\n        delivery: package\n  gamma:\n    contract: f/dup.feature\n    targets:\n      rust:\n        delivery: package\n  delta:\n    contract: f/dup.feature\n    targets:\n      rust:\n        delivery: package\ninternal_behavior_owners:\n  - feature: f/zzz.feature\n";
+
+    fn set(targets: &[&str]) -> BTreeSet<String> {
+        targets.iter().map(|t| (*t).to_owned()).collect()
+    }
+
+    #[test]
+    fn scope_is_the_union_of_spec_and_members() {
+        let implicit = "schema = \"bones.sdk.members.v1\"\nsurface = \"alpha\"\ntargets = [\"kotlin\", \"typescript\"]\n[kotlin.\"x.y\"]\nmember = \"m\"\n";
+        assert_eq!(
+            scope("f/a.feature", SPEC, &[implicit]),
+            Ok(set(&["rust", "typescript", "kotlin"]))
+        );
+        assert_eq!(
+            scope("f/b.feature", SPEC, &[implicit]),
+            Ok(set(&["typescript"]))
+        );
+        let explicit = "surface = \"alpha\"\ntargets = [\"go\"]\n[[surfaces]]\nid = \"beta\"\ncontract = \"f/b.feature\"\ntargets = [\"dart\", \"go\"]\n[go.\"x.y\"]\nmember = \"m\"\n";
+        assert_eq!(
+            scope("f/b.feature", SPEC, &[explicit]),
+            Ok(set(&["typescript", "dart", "go"]))
+        );
+        assert_eq!(
+            scope("f/a.feature", SPEC, &[explicit]),
+            Ok(set(&["rust", "typescript"]))
+        );
+    }
+
+    #[test]
+    fn spec_stanzas_read_block_and_flow_style_targets() {
+        let spec = "---\nservice: x\nsdk_surfaces:\n  block:\n    contract: f/block.feature\n    targets:\n      rust:\n        delivery: package\n      \"typescript\":\n        delivery: package\n  flow:\n    contract: \"f/flow.feature\"\n    targets:\n      rust: {delivery: package, packages: [a, b]}\n      kotlin: {delivery: member}\n  bare:\n    contract: f/bare.feature\n---\n# body\nsdk_surfaces: not yaml: [\n";
+        let stanzas = spec_stanzas(spec).unwrap();
+        let view: Vec<(&str, &str, Vec<&str>)> = stanzas
+            .iter()
+            .map(|s| {
+                (
+                    s.id.as_str(),
+                    s.contract.as_str(),
+                    s.targets.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            view,
+            vec![
+                ("block", "f/block.feature", vec!["rust", "typescript"]),
+                ("flow", "f/flow.feature", vec!["rust", "kotlin"]),
+                ("bare", "f/bare.feature", vec![]),
+            ]
+        );
+        assert_eq!(
+            scope("f/flow.feature", spec, &[]),
+            Ok(set(&["rust", "kotlin"]))
+        );
+    }
+
+    #[test]
+    fn spec_stanzas_refuse_invalid_yaml_and_tolerate_a_missing_mapping() {
+        let error = spec_stanzas("sdk_surfaces: [\n").err().unwrap();
+        assert!(matches!(error, CompileError::Build(why) if why.contains("not YAML")));
+        assert!(spec_stanzas("service: x\n").unwrap().is_empty());
+        assert!(spec_stanzas("---\nservice: x\n").unwrap().is_empty());
+    }
+
+    #[test]
+    fn scope_refuses_orphans_double_owners_and_bad_members() {
+        let why = |result: Result<BTreeSet<String>, CompileError>| match result {
+            Err(CompileError::Build(why)) => why,
+            other => panic!("expected a refusal, got {other:?}"),
+        };
+        assert!(why(scope("f/zzz.feature", SPEC, &[])).contains("orphan feature"));
+        assert!(why(scope("f/dup.feature", SPEC, &[])).contains("two surfaces own f/dup.feature"));
+        let unknown =
+            "[[surfaces]]\nid = \"nope\"\ncontract = \"f/a.feature\"\ntargets = [\"go\"]\n";
+        assert!(
+            why(scope("f/a.feature", SPEC, &[unknown]))
+                .contains("members surface nope has no SPEC.md stanza")
+        );
+        let differs =
+            "[[surfaces]]\nid = \"beta\"\ncontract = \"f/a.feature\"\ntargets = [\"go\"]\n";
+        assert!(
+            why(scope("f/a.feature", SPEC, &[differs]))
+                .contains("members contract differs from SPEC.md for beta")
+        );
     }
 
     #[test]
@@ -610,8 +1051,287 @@ mod tests {
     fn the_sdk_call_feature_compiles_and_validates() {
         let compiled = compile_feature("sdk_call", SDK_CALL).expect("every step has a row");
         assert_eq!(compiled.program.scenarios.len(), 90);
-        let problems = validate(&compiled);
+        let problems = validate_feature(&compiled);
         assert!(problems.is_empty(), "{problems:#?}");
+    }
+
+    #[test]
+    fn a_feature_is_not_judged_on_the_rows_it_leaves_unused() {
+        let mut compiled = compile_feature("sdk_call", SDK_CALL).expect("every step has a row");
+        assert!(
+            validate(&compiled)
+                .iter()
+                .any(|problem| problem.starts_with("unused row `"))
+        );
+        assert_eq!(validate_feature(&compiled), Vec::<String>::new());
+        let slug = compiled.program.scenarios[0].slug.clone();
+        for step in &mut compiled.program.scenarios[0].steps {
+            step.ops.clear();
+        }
+        assert_eq!(validate_feature(&compiled), [format!("{slug}: no sdk op")]);
+    }
+
+    #[test]
+    fn the_object_features_compile_validate_and_use_every_row_with_the_rest() {
+        let compiled = [
+            compile_feature("sdk_call", SDK_CALL),
+            compile_feature("sdk_object", SDK_OBJECT),
+            compile_feature("sdk_object_release", SDK_OBJECT_RELEASE),
+            compile_feature("sdk_error_catalogs", SDK_ERROR_CATALOGS),
+            compile_feature("sdk_error_catalogs_loading", SDK_ERROR_CATALOGS_LOADING),
+            compile_feature("sdk_host_capability", SDK_HOST_CAPABILITY),
+            compile_feature("sdk_browser_host", SDK_BROWSER_HOST),
+            compile_feature("sdk_fleet_identity", SDK_FLEET_IDENTITY),
+        ]
+        .map(|compiled| compiled.expect("every step has a row"));
+        assert_eq!(compiled[1].program.scenarios.len(), 8);
+        assert_eq!(compiled[2].program.scenarios.len(), 5);
+        // 4 plain scenarios and the 29 locales of the outline.
+        assert_eq!(compiled[3].program.scenarios.len(), 33);
+        // 4 plain scenarios and the 28 non-English locales of the outline.
+        assert_eq!(compiled[4].program.scenarios.len(), 32);
+        assert_eq!(compiled[5].program.scenarios.len(), 1);
+        assert_eq!(compiled[6].program.scenarios.len(), 9);
+        assert_eq!(compiled[7].program.scenarios.len(), 2);
+        let table = rows();
+        let mut used = vec![false; table.len()];
+        for one in &compiled {
+            for index in one.used.iter().flatten() {
+                used[*index] = true;
+            }
+            let problems = validate_feature(one);
+            assert!(problems.is_empty(), "{problems:#?}");
+        }
+        let unused: Vec<&str> = table
+            .iter()
+            .zip(&used)
+            .filter(|(_, used)| !**used)
+            .map(|(row, _)| row.pattern)
+            .collect();
+        assert!(unused.is_empty(), "{unused:#?}");
+    }
+
+    #[test]
+    fn an_object_scenario_lowers_to_object_ops_and_judges_each_answer() {
+        let ops = lowered(
+            "  Given the caller is anonymous\n  And the widgets server has the widget \"w1\" named \"Anvil\" of kind \"tool\"\n  When the caller opens the view of the widget \"w1\" through the SDK\n  Then the label of the view reads \"Anvil (tool)\"\n  And the view is not of the kind \"toy\"\n",
+        );
+        let names: Vec<String> = ops
+            .iter()
+            .map(|op| op.head().expect("an op serialises").op)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "host.anonymous",
+                "fixture",
+                "open",
+                "object.open",
+                "object.sub",
+                "object.call",
+                "expect.static",
+                "object.call",
+                "expect.static",
+            ]
+        );
+        assert!(matches!(
+            &ops[8],
+            Op::ExpectStatic { eq, .. } if eq == &serde_json::json!(false)
+        ));
+    }
+
+    #[test]
+    fn letting_go_of_a_view_while_its_reload_is_pending_releases_between_spawn_and_join() {
+        let ops = lowered(
+            "  Given the caller is anonymous\n  And the caller has opened the view of the widget \"w1\" through the SDK\n  When the caller reloads the view and lets go of it while the reload is pending\n  Then the reload answers a view named \"Anvil\"\n",
+        );
+        assert!(matches!(
+            &ops[3..6],
+            [Op::Spawn { run, .. }, Op::ObjectRelease { .. }, Op::Join { .. }]
+                if matches!(run.as_ref(), Op::ObjectCall { method, .. } if method == "reload")
+        ));
+    }
+
+    #[test]
+    fn a_step_about_the_view_before_one_is_opened_says_so() {
+        let error = compile_feature("f", "Scenario: s\n  When the caller lets go of the view\n")
+            .unwrap_err();
+        assert!(matches!(error, CompileError::Build(why) if why.contains("the view")));
+        let error = compile_feature(
+            "f",
+            "Scenario: s\n  Then each of the three calls is refused with the code \"X\"\n",
+        )
+        .unwrap_err();
+        assert!(matches!(error, CompileError::Build(why) if why.contains("calls")));
+    }
+
+    #[test]
+    fn an_outline_expands_into_one_scenario_per_example_row() {
+        let parsed = parse_feature(
+            "Scenario Outline: o\n  When the caller loads the error catalog \"<locale>\"\n\n  Examples:\n    | locale |\n    | fr |\n    | de |\n\nScenario: s\n  When the caller loads the error catalog \"it\"\n",
+        );
+        let titles: Vec<&str> = parsed.iter().map(|p| p.title.as_str()).collect();
+        assert_eq!(titles, ["o [fr]", "o [de]", "s"]);
+        assert_eq!(
+            parsed[0].steps[0].1,
+            "the caller loads the error catalog \"fr\""
+        );
+        assert_eq!(
+            parsed[1].steps[0].1,
+            "the caller loads the error catalog \"de\""
+        );
+        assert_eq!(parsed[2].steps.len(), 1);
+    }
+
+    const REFUSED: &str = "  Given the caller is anonymous\n  And the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"\n  When the caller gets the widget \"w1\" through the SDK\n";
+
+    #[test]
+    fn a_rendering_lowers_to_a_render_of_the_refusal_judged_by_its_text_and_hint() {
+        let ops = lowered(&format!(
+            "{REFUSED}  Then the refusal renders in \"en\" in the time zone \"Asia/Tokyo\" as \"T\" with no hint\n  And the refusal renders in \"fr\" as \"U\" with the hint \"H\"\n"
+        ));
+        let renders: Vec<&Op> = ops
+            .iter()
+            .filter(|op| matches!(op, Op::CatalogRender { .. }))
+            .collect();
+        assert_eq!(renders.len(), 2);
+        let Op::CatalogRender {
+            of,
+            locale,
+            time_zone,
+            ..
+        } = renders[0]
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            (locale.as_str(), time_zone.as_deref()),
+            ("en", Some("Asia/Tokyo"))
+        );
+        assert!(
+            ops.iter()
+                .any(|op| matches!(op, Op::Call { id, .. } if id == of)),
+            "the render names the refused call"
+        );
+        assert!(matches!(
+            renders[1],
+            Op::CatalogRender { locale, time_zone: None, .. } if locale == "fr"
+        ));
+        assert!(ops.iter().any(|op| matches!(
+            op,
+            Op::ExpectValue { fields, .. }
+                if fields == &serde_json::json!({"text": "T", "hint": null})
+        )));
+        assert!(ops.iter().any(|op| matches!(
+            op,
+            Op::ExpectValue { fields, .. }
+                if fields == &serde_json::json!({"text": "U", "hint": "H"})
+        )));
+    }
+
+    #[test]
+    fn a_catalog_title_is_judged_against_the_fixture_catalog_not_a_literal() {
+        let ops = lowered(&format!(
+            "{REFUSED}  Then the refusal renders in \"de\" as the catalog title of \"WIDGET_LOCKED\" with the holder \"ada\"\n"
+        ));
+        assert!(ops.iter().any(|op| matches!(
+            op,
+            Op::ExpectValue { fields, .. }
+                if fields == &serde_json::json!({"text": {"$catalog_title": {
+                    "code": "WIDGET_LOCKED", "locale": "de", "args": {"holder": "ada"},
+                }}})
+        )));
+    }
+
+    #[test]
+    fn a_locale_not_loaded_is_a_format_refusal_with_its_rule() {
+        let ops = lowered(&format!(
+            "{REFUSED}  Then rendering the refusal in \"de\" is refused with the rule \"locale_not_loaded\"\n"
+        ));
+        let [
+            ..,
+            Op::CatalogRender { id, .. },
+            Op::ExpectError { of, check },
+        ] = ops.as_slice()
+        else {
+            panic!("a render then its refusal: {ops:#?}");
+        };
+        assert_eq!(id, of);
+        assert_eq!(check.class.as_deref(), Some("format"));
+        assert_eq!(check.code.as_deref(), Some("locale_not_loaded"));
+    }
+
+    #[test]
+    fn a_load_is_one_op_and_a_concurrent_load_is_two_spawned_loads_joined() {
+        let ops = lowered("  When the caller loads the error catalog \"fr\"\n");
+        assert!(matches!(ops.as_slice(), [Op::CatalogLoad { locale }] if locale == "fr"));
+        let ops = lowered("  When the caller loads the error catalog \"de\" twice at once\n");
+        let spawned = ops
+            .iter()
+            .filter(|op| {
+                matches!(op, Op::Spawn { run, .. }
+                if matches!(run.as_ref(), Op::CatalogLoad { locale } if locale == "de"))
+            })
+            .count();
+        assert_eq!(spawned, 2);
+        assert_eq!(
+            ops.iter()
+                .filter(|op| matches!(op, Op::Join { .. }))
+                .count(),
+            2
+        );
+        assert_eq!(
+            ops.iter()
+                .filter(|op| matches!(op, Op::ExpectNoError { .. }))
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn the_chunk_steps_read_the_imports_and_judge_them_whole() {
+        let ops = lowered(
+            "  When the caller loads the error catalog \"fr\"\n  Then the catalog chunks imported are the \"bones\" and \"svc\" chunks of \"fr\" and nothing else\n  And no catalog chunk was imported\n  And each catalog chunk of \"de\" was imported once\n",
+        );
+        let judged: Vec<&serde_json::Value> = ops
+            .iter()
+            .filter_map(|op| match op {
+                Op::ExpectStatic { eq, .. } => Some(eq),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            judged,
+            [
+                &serde_json::json!({"bones/fr": 1, "svc/fr": 1}),
+                &serde_json::json!({}),
+                &serde_json::json!({
+                    "bones/de": 1, "api-bones-test-service/de": 1,
+                }),
+            ]
+        );
+        assert_eq!(
+            ops.iter()
+                .filter(|op| matches!(op, Op::CatalogChunks { .. }))
+                .count(),
+            3
+        );
+    }
+
+    #[test]
+    fn a_rendering_before_any_refusal_says_so() {
+        let error = compile_feature(
+            "f",
+            "Scenario: s\n  Given the caller is anonymous\n  Then the refusal renders in \"en\" as \"T\" with no hint\n",
+        )
+        .unwrap_err();
+        assert!(matches!(error, CompileError::Build(why) if why.contains("refused")));
+        let error = compile_feature(
+            "f",
+            "Scenario: s\n  Then rendering the refusal in \"de\" is refused with the rule \"locale_not_loaded\"\n",
+        )
+        .unwrap_err();
+        assert!(matches!(error, CompileError::Build(why) if why.contains("refused")));
     }
 
     #[test]
@@ -840,12 +1560,126 @@ mod tests {
         ));
         assert!(!allowed(Kind::Sdk, &Op::HostAnonymous));
         assert!(allowed(Kind::Host, &Op::HostAnonymous));
+        assert!(allowed(Kind::Host, &Op::FleetBare));
+        assert!(!allowed(Kind::Sdk, &Op::FleetBare));
         assert!(allowed(Kind::Host, &host_expect));
         assert!(allowed(Kind::Host, &tracer));
         assert!(!allowed(Kind::Host, &expect));
         assert!(!allowed(Kind::Host, &open));
         assert!(!allowed(Kind::Fixture, &open));
         assert!(!allowed(Kind::Fixture, &Op::HostAnonymous));
+    }
+
+    #[test]
+    fn host_and_browser_ops_are_built_only_by_the_steps_that_own_them() {
+        let sdk_only = [
+            Op::HostRemember {
+                id: "r".into(),
+                sdk: "o".into(),
+                widget: "w1".into(),
+            },
+            Op::BrowserOpen {
+                id: "o".into(),
+                tab: "A".into(),
+                base: BrowserBase::Page,
+                in_memory_store: false,
+            },
+            Op::BrowserRecall {
+                id: "r".into(),
+                sdk: "o".into(),
+                widget: "w1".into(),
+            },
+            Op::BrowserRememberDraft {
+                sdk: "o".into(),
+                text: "t".into(),
+            },
+            Op::BrowserDraft {
+                id: "d".into(),
+                sdk: "o".into(),
+            },
+            Op::BrowserOpenSession {
+                id: "s".into(),
+                sdk: "o".into(),
+            },
+            Op::BrowserWhoAmI {
+                id: "w".into(),
+                sdk: "o".into(),
+            },
+        ];
+        for op in &sdk_only {
+            assert!(allowed(Kind::Sdk, op), "{op:?}");
+            assert!(!allowed(Kind::Host, op), "{op:?}");
+            assert!(!allowed(Kind::Fixture, op), "{op:?}");
+        }
+        assert!(allowed(Kind::Host, &Op::HostBare));
+        assert!(!allowed(Kind::Sdk, &Op::HostBare));
+        assert!(!allowed(Kind::Fixture, &Op::HostBare));
+        let both = [
+            Op::BrowserTab {
+                tab: "A".into(),
+                action: crate::program::TabAction::Open,
+            },
+            Op::BrowserIn { tab: "A".into() },
+            Op::BrowserExpect {
+                claim: crate::program::BrowserClaim::NoStoredKey,
+            },
+        ];
+        for op in &both {
+            assert!(allowed(Kind::Host, op), "{op:?}");
+            assert!(allowed(Kind::Sdk, op), "{op:?}");
+            assert!(!allowed(Kind::Fixture, op), "{op:?}");
+        }
+    }
+
+    #[test]
+    fn a_host_without_a_store_refuses_the_remembering_export_by_its_capability() {
+        let compiled = compile_feature("sdk_host_capability", SDK_HOST_CAPABILITY)
+            .expect("every step has a row");
+        let ops: Vec<&Op> = compiled.program.scenarios[0]
+            .steps
+            .iter()
+            .flat_map(|step| step.ops.iter())
+            .collect();
+        assert!(ops.iter().any(|op| matches!(op, Op::HostBare)));
+        assert!(
+            ops.iter()
+                .any(|op| matches!(op, Op::HostRemember { widget, .. } if widget == "w1"))
+        );
+        assert!(ops.iter().any(|op| matches!(
+            op,
+            Op::ExpectError { check, .. } if check.capability.as_deref() == Some("storage")
+        )));
+        assert!(
+            validate(&compiled)
+                .iter()
+                .all(|p| p.starts_with("unused row"))
+        );
+    }
+
+    #[test]
+    fn a_browser_scenario_opens_a_tab_remembers_and_recalls_in_its_page() {
+        let compiled =
+            compile_feature("sdk_browser_host", SDK_BROWSER_HOST).expect("every step has a row");
+        let scenario = &compiled.program.scenarios[1];
+        assert_eq!(
+            scenario.title,
+            "A remembered value outlives a reload of the page"
+        );
+        let ops: Vec<&Op> = scenario
+            .steps
+            .iter()
+            .flat_map(|step| step.ops.iter())
+            .collect();
+        assert!(ops.iter().any(|op| matches!(op, Op::BrowserTab { .. })));
+        assert!(ops.iter().any(|op| matches!(op, Op::BrowserOpen { .. })));
+        assert!(ops.iter().any(|op| matches!(op, Op::HostRemember { .. })));
+        assert!(ops.iter().any(|op| matches!(op, Op::BrowserRecall { .. })));
+        assert!(ops.iter().any(|op| matches!(op, Op::BrowserExpect { .. })));
+        assert!(
+            validate(&compiled)
+                .iter()
+                .all(|p| p.starts_with("unused row"))
+        );
     }
 
     #[test]

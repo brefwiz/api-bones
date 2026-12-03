@@ -1,11 +1,17 @@
 # SPDX-License-Identifier: MIT
 """Keeps the lane harness out of every release and published artifact.
 
-The harness lives behind the `testkit` feature of the SDK and in two crates
-that never publish. A release build of the test service's Layer 2 must hold
-neither the feature nor an export of the harness, no published crate may turn
-the feature on by default or depend on a harness crate, and no release
-workflow or release recipe may name it.
+The harness lives behind the `testkit` feature of the SDK and in four crates.
+The two library crates (testkit, call-gen) publish to the private brefwiz
+registry only, under the proprietary license; the lane and interp crates never
+publish. A release build of the test service's Layer 2 must hold neither the
+feature nor an export of the harness, no published SDK crate may turn the
+feature on by default or depend on a harness crate outside dev-dependencies,
+no release workflow or release recipe may name the harness except as a
+release-plz package entry. With `--artifacts`, after the TypeScript packages
+are built, the published wasm, declaration and runtime files are scanned and
+none may carry a lane symbol; a scan that finds no runtime package, wasm or
+declaration file fails.
 """
 
 import glob
@@ -16,9 +22,15 @@ import subprocess
 import sys
 from typing import Any
 
-HARNESS_CRATES = {"api-bones-sdk-testkit", "api-bones-sdk-lane"}
+PUBLISHABLE_HARNESS = {"api-bones-sdk-testkit", "api-bones-sdk-call-gen"}
+UNPUBLISHED_HARNESS = {"api-bones-sdk-lane", "api-bones-sdk-interp"}
+HARNESS_CRATES = PUBLISHABLE_HARNESS | UNPUBLISHED_HARNESS
+PRIVATE_REGISTRY = ["brefwiz"]
+PACKAGE_ENTRY = re.compile(r'^\s*name\s*=\s*"[A-Za-z0-9_-]+"\s*$')
+LANE_SYMBOL = re.compile(rb"__testkit_|BREFWIZ_LANE_SOCKET|LaneDispatch|sdk\.testkit")
 PROPRIETARY = "LicenseRef-Brefwiz-Proprietary"
 FEATURE = "testkit"
+FEATURE_WORD = re.compile(r"(?<![A-Za-z0-9_-])testkit(?![A-Za-z0-9_-])")
 EXPORT_PATTERN = re.compile(r"testkit|laneharness", re.IGNORECASE)
 RELEASE_FILES = [
     ".cds/workflows/release.yml",
@@ -36,6 +48,11 @@ NATIVE_SUITE_GLOBS = [
     "api-bones-sdk-call-gen/templates/tests/**/*",
     "tests/sdk-call/*/generated/**/*",
 ]
+# The files the npm packages ship; the lane's names (`__testkit_clear_revisions`,
+# which exists only behind the `testkit` feature of api-bones-sdk, the lane
+# socket, the dispatch and the lane protocol) must never reach them.
+RUNTIME_PACKAGE = "api-bones-sdk-runtime-ts/dist/"
+PUBLISHED_ARTIFACT_GLOBS = ["*/pkg/**/*", "*/dist/**/*", "tests/*/pkg/**/*", "tests/*/dist/**/*"]
 RELEASE_TARGETS = ["build", "ci-sdk-publish-rust-dry-run", "ci-sdk-publish-typescript-dry-run", "ci-release-readiness"]
 RELEASE_LIBRARY = ["-p", "api-bones-test-service-l2", "--features", "uniffi,sdk-all"]
 
@@ -64,12 +81,13 @@ def metadata_failures(packages: list[dict[str, Any]]) -> list[str]:
     failures = []
     for package in packages:
         name, published = package["name"], package.get("publish") != []
-        if name in HARNESS_CRATES:
-            if published:
-                failures.append(f"{name} publishes; the harness crates are publish = false")
-            if package["license"] != PROPRIETARY:
-                failures.append(f"{name} is licensed {package['license']}; the harness is {PROPRIETARY}")
-        if not published:
+        if name in UNPUBLISHED_HARNESS and published:
+            failures.append(f"{name} publishes; it is publish = false")
+        if name in PUBLISHABLE_HARNESS and package.get("publish") != PRIVATE_REGISTRY:
+            failures.append(f"{name} publishes to {package.get('publish')}; it may only publish to {PRIVATE_REGISTRY}")
+        if name in HARNESS_CRATES and package["license"] != PROPRIETARY:
+            failures.append(f"{name} is licensed {package['license']}; the harness is {PROPRIETARY}")
+        if not published or name in HARNESS_CRATES:
             continue
         for entry in default_features(package):
             if entry == FEATURE or entry.endswith("/" + FEATURE):
@@ -82,12 +100,33 @@ def metadata_failures(packages: list[dict[str, Any]]) -> list[str]:
     return failures
 
 
+def harness_name_failures(path: str, text: str) -> list[str]:
+    """Release text may name a publishable harness crate only as a release-plz package entry."""
+    failures = []
+    lines = text.splitlines()
+    for number, line in enumerate(lines):
+        for crate in sorted(HARNESS_CRATES):
+            if not re.search(re.escape(crate) + r"(?![A-Za-z0-9_-])", line):
+                continue
+            entry = (
+                path.endswith("release-plz.toml")
+                and crate in PUBLISHABLE_HARNESS
+                and PACKAGE_ENTRY.match(line)
+                and number > 0
+                and lines[number - 1].strip() == "[[package]]"
+            )
+            if not entry:
+                failures.append(f"{path}:{number + 1} names the harness crate {crate} outside a release-plz package entry")
+    return failures
+
+
 def text_failures(files: dict[str, str], makefile: str) -> list[str]:
     """The release files, by path, and the Makefile text that name the harness."""
     failures = []
     for path, text in files.items():
-        if FEATURE in text:
+        if FEATURE_WORD.search(text) and not path.endswith("release-plz.toml"):
             failures.append(f"{path} names `{FEATURE}`")
+        failures.extend(harness_name_failures(path, text))
     recipe = None
     for line in makefile.splitlines():
         header = re.match(r"([A-Za-z0-9_.-]+):", line)
@@ -101,6 +140,31 @@ def text_failures(files: dict[str, str], makefile: str) -> list[str]:
 def read(path: str, errors: str = "strict") -> str:
     with open(path, encoding="utf-8", errors=errors) as handle:
         return handle.read()
+
+
+def artifact_failures(files: dict[str, bytes]) -> list[str]:
+    """The published files, by path and bytes, that carry a lane symbol, and what a scan of them lacks."""
+    required = [(RUNTIME_PACKAGE, str.startswith), (".wasm", str.endswith), (".d.ts", str.endswith)]
+    failures = [
+        f"no `{needle}` file was scanned; build the TypeScript packages before the artifact scan"
+        for needle, matches in required
+        if not any(matches(path, needle) for path in files)
+    ]
+    return failures + [
+        f"{path} carries a lane symbol; the published artifact must not hold the harness"
+        for path, data in sorted(files.items())
+        if LANE_SYMBOL.search(data)
+    ]
+
+
+def published_artifacts() -> dict[str, bytes]:
+    files = {}
+    for pattern in PUBLISHED_ARTIFACT_GLOBS:
+        for path in glob.glob(pattern, recursive=True):
+            if os.path.isfile(path):
+                with open(path, "rb") as handle:
+                    files[path] = handle.read()
+    return files
 
 
 def release_text_failures() -> list[str]:
@@ -158,8 +222,11 @@ def release_build_failures() -> list[str]:
 
 
 def main() -> None:
-    document = json.loads(run("cargo", "metadata", "--locked", "--format-version", "1", "--no-deps"))
-    failures = metadata_failures(document["packages"]) + release_text_failures() + writer_failures(native_suite_files()) + release_build_failures()
+    if "--artifacts" in sys.argv[1:]:
+        failures = artifact_failures(published_artifacts())
+    else:
+        document = json.loads(run("cargo", "metadata", "--locked", "--format-version", "1", "--no-deps"))
+        failures = metadata_failures(document["packages"]) + release_text_failures() + writer_failures(native_suite_files()) + release_build_failures()
     for failure in failures:
         print(f"testkit-guard: {failure}", file=sys.stderr)
     sys.exit(1 if failures else 0)

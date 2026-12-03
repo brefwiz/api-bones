@@ -4,7 +4,7 @@
 //! Every language binding speaks through these types:
 //!
 //! - [`Error`]: the `api-bones.error/v1` wire error, with the local refusals
-//!   the core makes itself (`HANDLE_BUSY`, `READ_STARTED`, `CANCELED`,
+//!   the core makes itself (`HANDLE_BUSY`, `HANDLE_RELEASED`, `HANDLE_FOREIGN`, `READ_STARTED`, `CANCELED`,
 //!   `IDENTITY_CHANGED`, `CALL_BUDGET_ELAPSED`).
 //! - The protobuf boundary: every value that crosses between a host and the
 //!   core is the encoding of a `bones.sdk.v1` message, never text. The
@@ -28,6 +28,7 @@ mod error;
 mod handle;
 #[cfg(all(feature = "testkit", not(target_arch = "wasm32")))]
 pub mod lane;
+mod object;
 mod span;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod test_pages;
@@ -42,12 +43,14 @@ pub const BOUNDARY: u32 = 1;
 pub use api_bones_rt::NoRandomSource;
 pub use ctx::CallCtx;
 pub use error::{
-    Arg, CALL_BUDGET_ELAPSED, CANCELED, EMITTER, Error, HANDLE_BUSY, IDENTITY_CHANGED,
-    INSECURE_ANCHORED_PEER, INSECURE_IN_FLEET, PEER_ANCHOR_REFUSED, PEER_DESTINATION_REFUSED,
-    PEER_IDENTITY_REFUSED, PageDetail, PageKind, READ_STARTED, SDK_BOUNDARY_MISMATCH,
-    UNUSABLE_ANCHOR, UNUSABLE_PEER_IDENTITY, WORKLOAD_IDENTITY_UNAVAILABLE, platform_of_connect,
+    Arg, CALL_BUDGET_ELAPSED, CANCELED, EMITTER, Error, HANDLE_BUSY, HANDLE_FOREIGN,
+    HANDLE_RELEASED, HOST_CAPABILITY_UNAVAILABLE, IDENTITY_CHANGED, INSECURE_ANCHORED_PEER,
+    INSECURE_IN_FLEET, PEER_ANCHOR_REFUSED, PEER_DESTINATION_REFUSED, PEER_IDENTITY_REFUSED,
+    PageDetail, PageKind, READ_STARTED, SDK_BOUNDARY_MISMATCH, UNUSABLE_ANCHOR,
+    UNUSABLE_PEER_IDENTITY, WORKLOAD_IDENTITY_UNAVAILABLE, platform_of_connect,
 };
 pub use handle::{Batch, Handle, ListCall, Stream};
+pub use object::ObjectType;
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 pub use span::JsSink;
 pub use span::{

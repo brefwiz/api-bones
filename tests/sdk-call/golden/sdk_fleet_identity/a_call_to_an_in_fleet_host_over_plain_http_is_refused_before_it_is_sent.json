@@ -1,0 +1,118 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "c8ff9152884f3a1791525460facad98eac07bd3c418f42825b9bd8adc9d60e96",
+  "fixture_sha256": "36f6541dcc39991917f242c8b77bdd91d1a1e07a8fd8d5d5e20f54bd8b663c33",
+  "feature": "sdk_fleet_identity",
+  "line": 15,
+  "title": "A call to an in-fleet host over plain http is refused before it is sent",
+  "steps": [
+    {
+      "text": "the caller is anonymous",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.anonymous"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK is opened at \"http://billing.prod.svc\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "fleet_http"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        }
+      }
+    },
+    {
+      "text": "the caller gets the widget \"w1\" through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "call",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "widgets",
+          "method": "get_widget",
+          "args": {
+            "id": "w1"
+          }
+        }
+      ],
+      "outcome": {
+        "o2": {
+          "kind": "refused",
+          "refusal": {
+            "class": "call",
+            "code": "INSECURE_IN_FLEET",
+            "connect": "failed_precondition",
+            "emitter": "bones",
+            "formatted": {
+              "en": {
+                "hint": "This service is part of the fleet and is reached over https only.",
+                "text": "Insecure connection refused"
+              },
+              "fr": {
+                "hint": "This service is part of the fleet and is reached over https only.",
+                "text": "Insecure connection refused"
+              }
+            },
+            "message": "INSECURE_IN_FLEET: billing.prod.svc is a workload of the fleet and needs https",
+            "platform": "PRECONDITION_FAILED",
+            "retryable": false
+          }
+        }
+      }
+    },
+    {
+      "text": "the call is refused with the code \"INSECURE_IN_FLEET\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.error",
+          "of": "o2",
+          "code": "INSECURE_IN_FLEET"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the call is refused by the emitter \"bones\" as \"failed_precondition\" with the platform code \"PRECONDITION_FAILED\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.error",
+          "of": "o2",
+          "platform": "PRECONDITION_FAILED",
+          "emitter": "bones",
+          "connect": "failed_precondition"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the server served 0 request(s) to GetWidget",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": 0,
+            "method": "WidgetsService/GetWidget",
+            "op": "count"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

@@ -5,8 +5,8 @@
  *
  * Template values: HEADER (the SPDX and generated-by lines, newline-ended).
  * Nothing else is filled: the kit holds no expected value. Uses only Node
- * built-ins (node:assert, node:async_hooks, node:crypto, node:fs, node:path,
- * node:v8, node:vm, global fetch) and the packages the generated wrapper
+ * built-ins (node:assert, node:async_hooks, node:crypto, node:fs, node:module,
+ * node:path, node:url, node:v8, node:vm, node:worker_threads, global fetch) and the packages the generated wrapper
  * already needs (@brefwiz/api-bones-sdk-runtime for the session types and
  * @opentelemetry/api, a peer of the runtime). JSON is the platform's. Written
  * as erasable TypeScript (no enums, namespaces or parameter properties), so
@@ -30,6 +30,13 @@
  *   SdkCallKit.obj({ k: v, ... })                     ordered projection object
  *   SdkCallKit.bearer(subject, org, tag?)             "Bearer bones:<subject>:<org>[:<tag>]"
  *   await SdkCallKit.gc()                             collects what can be collected
+ *   await SdkCallKit.freshSdk<T>()                    a new module instance of the SDK package
+ *                                                     (SDK_CALL_PACKAGE), its wasm module and
+ *                                                     loaded-locale state included; the shared
+ *                                                     packages of its node_modules stay shared
+ *   SdkCallKit.catalogChunks()                        the catalog chunk imports the running
+ *                                                     scenario's fresh SDK instance made, an object
+ *                                                     of `<emitter>/<locale>` to its import count
  *
  *   inside the body (the Scenario, written sc below):
  *     sc.host                      NativeHost, the SdkSession the SDK under test is opened with
@@ -59,8 +66,9 @@
  *     trace(trace, span): CallTrace          the caller's trace context, sampled;
  *                                            CallTrace.run(fn) runs fn inside it
  *     tracer(records)                        false: the tracer gives no span
- *     forget()                               clears told, refreshed, reads and spans
+ *     forget()                               clears told, refreshed, reads, asked and spans
  *     told, refreshed: number                unauthenticated() and refresh credential() counts
+ *     asked: string[]                        each credential() ask: refresh, bearer, ms asked and answered
  *     spans(): SpanRecord[]                  name, status (ok, error, unset, null while open),
  *                                            parent, traceparent
  *
@@ -79,11 +87,15 @@
 import { AssertionError } from "node:assert";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { register } from "node:module";
+import { dirname, join, sep } from "node:path";
 import { after } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
+import { MessageChannel, receiveMessageOnPort } from "node:worker_threads";
+import type { MessagePort } from "node:worker_threads";
 
 import { INVALID_SPAN_CONTEXT, ROOT_CONTEXT, SpanStatusCode, context, propagation, trace as otelTrace } from "@opentelemetry/api";
 import type {
@@ -116,6 +128,39 @@ const FIXTURE_LIMIT_MS = 30_000;
 
 /** The authorization a refreshing credential source answers. */
 const RENEWED_BEARER = "Bearer refreshed";
+
+/**
+ * The module customization hooks of a fresh SDK instance, run in the loader's
+ * thread. A module resolved from an importer that carries the instance's query
+ * carries it too, inside the package's own files, so every file of the package
+ * evaluates again: its wasm module, its loaded locales and its chunk imports
+ * belong to the instance. Each resolved catalog chunk
+ * (`error-catalogs/<emitter>/<locale>.generated.js`) is posted as
+ * `<emitter>/<locale>` over the port.
+ */
+const INSTANCE_HOOKS = `
+const KEY = "sdk-call-instance";
+const CHUNK = /\\/error-catalogs\\/([^/]+)\\/([^/]+?)\\.generated\\.js(?:[?#]|$)/;
+let port;
+let root;
+export function initialize(data) {
+  port = data.port;
+  root = data.root;
+}
+export async function resolve(specifier, context, next) {
+  const resolved = await next(specifier, context);
+  const parent = context.parentURL === undefined ? null : new URL(context.parentURL).searchParams.get(KEY);
+  let url = resolved.url;
+  if (parent !== null && url.startsWith(root) && !url.slice(root.length - 1).includes("/node_modules/")) {
+    const marked = new URL(url);
+    marked.searchParams.set(KEY, parent);
+    url = marked.href;
+  }
+  const chunk = CHUNK.exec(url);
+  if (chunk !== null) port.postMessage(decodeURIComponent(chunk[1]) + "/" + decodeURIComponent(chunk[2]));
+  return { ...resolved, url };
+}
+`;
 
 /** One op of a scenario, as the manifest and the evidence name it. */
 export interface OpRef {
@@ -166,6 +211,9 @@ export class SdkCallKit {
   static #pinned: [string, string] | undefined;
   static #fixture: FixtureClient | undefined;
   static #closing: (() => Promise<void>)[] = [];
+  static #instances = 0;
+  static #chunks: Map<string, number> = new Map();
+  static #hooked: { port: MessagePort; root: string } | undefined;
 
   /** Registers what releases a scenario's handles; it runs when the scenario ends, however it ended. */
   static closing(close: () => Promise<void>): void {
@@ -194,6 +242,7 @@ export class SdkCallKit {
   ): Promise<void> {
     const pins = SdkCallKit.#pinned;
     if (pins === undefined) throw new Error("the suite never pinned its program");
+    SdkCallKit.#forgetChunks();
     const record = Evidence.begin(title, slug, opsExpected, designated, pins[0], pins[1]);
     const started = performance.now();
     let failure: unknown;
@@ -276,10 +325,66 @@ export class SdkCallKit {
     collect();
   }
 
+  /**
+   * A new module instance of the SDK package named by SDK_CALL_PACKAGE: nothing
+   * a scenario loaded into another instance is visible in it. The first call
+   * installs the hooks that record the catalog chunks the instances import.
+   */
+  static async freshSdk<T>(): Promise<T> {
+    const entry = import.meta.resolve(Settings.required("SDK_CALL_PACKAGE"));
+    SdkCallKit.#hooked ??= SdkCallKit.#install(packageRoot(entry));
+    SdkCallKit.#instances += 1;
+    const url = new URL(entry);
+    url.searchParams.set("sdk-call-instance", String(SdkCallKit.#instances));
+    return (await import(url.href)) as T;
+  }
+
+  /** The catalog chunk imports of the running scenario so far, as `<emitter>/<locale>` to a count. */
+  static catalogChunks(): Record<string, number> {
+    SdkCallKit.#drainChunks();
+    return Object.fromEntries([...SdkCallKit.#chunks.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  }
+
+  static #install(root: string): { port: MessagePort; root: string } {
+    const { port1, port2 } = new MessageChannel();
+    register(`data:text/javascript,${encodeURIComponent(INSTANCE_HOOKS)}`, {
+      parentURL: import.meta.url,
+      data: { port: port2, root },
+      transferList: [port2],
+    });
+    return { port: port1, root };
+  }
+
+  /** Reads what the hooks posted; the posts of a resolution are queued before its module loads. */
+  static #drainChunks(): void {
+    const hooked = SdkCallKit.#hooked;
+    if (hooked === undefined) return;
+    for (let next = receiveMessageOnPort(hooked.port); next !== undefined; next = receiveMessageOnPort(hooked.port)) {
+      const key = String(next.message);
+      SdkCallKit.#chunks.set(key, (SdkCallKit.#chunks.get(key) ?? 0) + 1);
+    }
+  }
+
+  static #forgetChunks(): void {
+    SdkCallKit.#drainChunks();
+    SdkCallKit.#chunks.clear();
+  }
+
   static #client(): FixtureClient {
     SdkCallKit.#fixture ??= new FixtureClient(Settings.required("SDK_CALL_FIXTURE"));
     return SdkCallKit.#fixture;
   }
+}
+
+/** The `file:` URL, ending in a separator, of the directory of the package that holds `entry`. */
+function packageRoot(entry: string): string {
+  let dir = dirname(fileURLToPath(entry));
+  while (!existsSync(join(dir, "package.json"))) {
+    const up = dirname(dir);
+    if (up === dir) throw new Error(`${entry} lies in no package`);
+    dir = up;
+  }
+  return pathToFileURL(dir + sep).href;
 }
 
 /** The gc function: the one the process exposes, else the one a new context exposes once the flag is set. */
@@ -478,6 +583,8 @@ export class NativeHost implements SdkSession {
   #reads = 0;
   #refreshCount = 0;
   #toldCount = 0;
+  #asks: string[] = [];
+  #firstAsk: number | null = null;
   readonly #recorder = new Recorder();
 
   constructor() {
@@ -492,6 +599,14 @@ export class NativeHost implements SdkSession {
   /** How often the core asked the source to refresh. */
   get refreshed(): number {
     return this.#refreshCount;
+  }
+
+  /**
+   * What the credential source was asked and answered since `forget()`, in order, one text per ask as
+   * `refresh=<bool> bearer=<json> asked=<ms>ms answered=<ms>ms`, the times counted from the first ask.
+   */
+  get asked(): string[] {
+    return [...this.#asks];
   }
 
   /** Switches the caller and signs it in. */
@@ -554,6 +669,8 @@ export class NativeHost implements SdkSession {
     this.#toldCount = 0;
     this.#reads = 0;
     this.#refreshCount = 0;
+    this.#asks = [];
+    this.#firstAsk = null;
     this.#recorder.clear();
   }
 
@@ -572,7 +689,28 @@ export class NativeHost implements SdkSession {
     this.#toldCount += 1;
   };
 
-  async #answer({ refresh, signal }: CredentialAsk): Promise<Credential> {
+  async #answer(ask: CredentialAsk): Promise<Credential> {
+    const asked = this.#elapsed();
+    let bearer = "";
+    try {
+      const credential = await this.#respond(ask);
+      bearer = credential.headers["authorization"] ?? "";
+      return credential;
+    } finally {
+      this.#asks.push(
+        `refresh=${ask.refresh} bearer=${JSON.stringify(bearer)} asked=${asked}ms answered=${this.#elapsed()}ms`,
+      );
+    }
+  }
+
+  /** Milliseconds since the first ask after the last `forget()`. */
+  #elapsed(): number {
+    const now = Date.now();
+    this.#firstAsk ??= now;
+    return now - this.#firstAsk;
+  }
+
+  async #respond({ refresh, signal }: CredentialAsk): Promise<Credential> {
     if (this.#delayMs > 0) await pause(this.#delayMs, signal);
     if (this.#broken) throw new Error("the credential source is down");
     if (refresh) {

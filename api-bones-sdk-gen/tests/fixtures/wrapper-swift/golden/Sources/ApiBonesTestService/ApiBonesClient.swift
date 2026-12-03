@@ -121,6 +121,50 @@ public final class WidgetsClient: Sendable {
         }
     }
 
+    public func rememberWidget(id: String, trace: CallTrace? = nil) async throws -> Contract_V1_Widget {
+        var args = Contract_Sdk_V1_RememberWidgetArgs()
+        args.id = id
+        let request = try args.serializedData()
+        do {
+            let bytes = try await apiBonesWidgetsclientRememberWidget(client: ffi, args: request, ctx: callCtx(trace: trace))
+            return try Contract_V1_Widget(serializedBytes: bytes)
+        } catch {
+            throw ApiBonesError.mapped(error)
+        }
+    }
+
+    public func openView(id: String, trace: CallTrace? = nil) async throws -> WidgetView {
+        var args = Contract_Sdk_V1_OpenViewArgs()
+        args.id = id
+        let request = try args.serializedData()
+        do {
+            let bytes = try await apiBonesWidgetsclientOpenView(client: ffi, args: request, ctx: callCtx(trace: trace))
+            return WidgetView(ffi: bytes)
+        } catch {
+            throw ApiBonesError.mapped(error)
+        }
+    }
+
+    public func sameWidget(a: WidgetView, b: WidgetView) throws -> Bool {
+        let request = try Google_Protobuf_Empty().serializedData()
+        do {
+            let bytes = try apiBonesWidgetsclientSameWidget(client: ffi, args: request, objA: a.ffi, objB: b.ffi)
+            return try Google_Protobuf_BoolValue(serializedBytes: bytes).value
+        } catch {
+            throw ApiBonesError.mapped(error)
+        }
+    }
+
+    public func liveViews() throws -> UInt32 {
+        let request = try Google_Protobuf_Empty().serializedData()
+        do {
+            let bytes = try apiBonesWidgetsclientLiveViews(client: ffi, args: request)
+            return try Google_Protobuf_UInt32Value(serializedBytes: bytes).value
+        } catch {
+            throw ApiBonesError.mapped(error)
+        }
+    }
+
     public func listWidgetParts(widgetId: String, pageSize: UInt32? = nil, prefetch: UInt8? = nil, trace: CallTrace? = nil) -> ListCall<Contract_Sdk_V1_WidgetPart> {
         let ffi = self.ffi
         return ListCall(
@@ -146,6 +190,74 @@ public final class WidgetsClient: Sendable {
             },
             decode: { bytes in try decodeBatchChunk(bytes, as: Contract_V1_Widget.self) }
         )
+    }
+}
+
+public final class WidgetView: Sendable {
+    let ffi: WidgetViewFfi
+
+    init(ffi: WidgetViewFfi) {
+        self.ffi = ffi
+    }
+
+    public func name() throws -> String {
+        let request = try Google_Protobuf_Empty().serializedData()
+        do {
+            let bytes = try apiBonesWidgetviewName(client: ffi, args: request)
+            return try Google_Protobuf_StringValue(serializedBytes: bytes).value
+        } catch {
+            throw ApiBonesError.mapped(error)
+        }
+    }
+
+    public func label() throws -> Label {
+        let request = try Google_Protobuf_Empty().serializedData()
+        do {
+            let bytes = try apiBonesWidgetviewLabel(client: ffi, args: request)
+            return Label(ffi: bytes)
+        } catch {
+            throw ApiBonesError.mapped(error)
+        }
+    }
+
+    public func kindIs(kind: String) throws -> Bool {
+        var args = Contract_Sdk_V1_KindIsArgs()
+        args.kind = kind
+        let request = try args.serializedData()
+        do {
+            let bytes = try apiBonesWidgetviewKindIs(client: ffi, args: request)
+            return try Google_Protobuf_BoolValue(serializedBytes: bytes).value
+        } catch {
+            throw ApiBonesError.mapped(error)
+        }
+    }
+
+    public func reload(trace: CallTrace? = nil) async throws -> WidgetView {
+        let request = try Google_Protobuf_Empty().serializedData()
+        do {
+            let bytes = try await apiBonesWidgetviewReload(client: ffi, args: request, ctx: callCtx(trace: trace))
+            return WidgetView(ffi: bytes)
+        } catch {
+            throw ApiBonesError.mapped(error)
+        }
+    }
+}
+
+public final class Label: Sendable {
+    let ffi: LabelFfi
+
+    init(ffi: LabelFfi) {
+        self.ffi = ffi
+    }
+
+    public func text() throws -> String {
+        let request = try Google_Protobuf_Empty().serializedData()
+        do {
+            let bytes = try apiBonesLabelText(client: ffi, args: request)
+            return try Google_Protobuf_StringValue(serializedBytes: bytes).value
+        } catch {
+            throw ApiBonesError.mapped(error)
+        }
     }
 }
 

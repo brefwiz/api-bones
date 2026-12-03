@@ -28,10 +28,12 @@ api-bones-test-service-l2 = { path = "../../l2", features = ["uniffi", "sdk-all"
 # The native host boundary the uniffi exports of the test service are driven through.
 # `testkit` exposes the process-wide revision cache a foreign lane's calls fill.
 api-bones-sdk-ffi = { path = "../../../api-bones-sdk-ffi", features = ["testkit"] }
-# The test lane: the step table, the interpreter and the goldens.
-api-bones-sdk-testkit = { path = "../../../api-bones-sdk-testkit", features = ["runtime"] }
+# The test lane: the step table, the program and the goldens.
+api-bones-sdk-testkit = { path = "../../../api-bones-sdk-testkit", features = ["lane"] }
+# The interpreter of a program against a backend and the fixture served in this process.
+api-bones-sdk-interp = { path = "../interp" }
 # The one server every lane talks to; the testkit serves it in this process
-# (`interp::served`), and the steps read its paging bounds.
+# (`api_bones_sdk_interp::served`), and the steps read its paging bounds.
 api-bones-sdk-call-fixture = { path = "../fixture" }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "net", "io-util", "time", "sync"] }
@@ -51,7 +53,7 @@ cucumber = "0.23"
 brefwiz-cucumber-steps = { version = "0.4.26", registry = "brefwiz" }
 
 [[test]]
-name = "sdk_call"
+name = "sdk_call_direct"
 path = "tests/direct.rs"
 harness = false
 
@@ -63,10 +65,30 @@ path = "tests/ffi.rs"
 harness = false
 
 # The contract's literal cucumber steps over the idiomatic Layer 2 clients,
-# with their own world and loopback server.
+# one target per contract, each with its own world and loopback server.
 [[test]]
-name = "sdk_call_steps"
-path = "tests/sdk_call.rs"
+name = "sdk_call"
+path = "tests/literal_sdk_call.rs"
+harness = false
+
+[[test]]
+name = "sdk_error_catalogs"
+path = "tests/literal_sdk_error_catalogs.rs"
+harness = false
+
+[[test]]
+name = "sdk_fleet_identity"
+path = "tests/literal_sdk_fleet_identity.rs"
+harness = false
+
+[[test]]
+name = "sdk_host_capability"
+path = "tests/literal_sdk_host_capability.rs"
+harness = false
+
+[[test]]
+name = "sdk_object"
+path = "tests/literal_sdk_object.rs"
 harness = false
 
 # The one libtest binary of the package. Plain tokio tests: the uniffi exports

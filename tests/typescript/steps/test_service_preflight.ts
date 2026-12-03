@@ -8,6 +8,7 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import * as http2 from "node:http2";
 import { request } from "node:http";
 import type { ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -77,11 +78,86 @@ Then("the preflight allows the headers {string}", function (headers: string) {
   assert.equal(preflight().headers.get("access-control-allow-headers"), headers);
 });
 
+Then("the preflight allows credentials", function () {
+  assert.equal(preflight().headers.get("access-control-allow-credentials"), "true");
+});
+
 Then("the preflight allows no origin", function () {
   const response = preflight();
   for (const name of ["access-control-allow-origin", "access-control-allow-headers", "access-control-allow-methods"]) {
     assert.equal(response.headers.get(name), null, name);
   }
+});
+
+When("a page at {string} calls the widget {string} with its credentials", async function (origin: string, id: string) {
+  answer = await fetch(`${url}/contract.v1.WidgetsService/GetWidget`, {
+    method: "POST",
+    headers: { origin, "content-type": "application/json", "connect-protocol-version": "1" },
+    body: JSON.stringify({ id }),
+  });
+});
+
+Then("the call is answered with status {int}", function (status: number) {
+  assert.equal(preflight().status, status);
+});
+
+Then("the answer names the origin {string} and grants credentials", function (origin: string) {
+  const response = preflight();
+  assert.equal(response.headers.get("access-control-allow-origin"), origin);
+  assert.equal(response.headers.get("access-control-allow-credentials"), "true");
+});
+
+Then("the answer varies on the origin", function () {
+  assert.match(preflight().headers.get("vary") ?? "", /(^|,\s*)origin(,|$)/i);
+});
+
+Then("the answer carries no CORS header", function () {
+  for (const name of ["access-control-allow-origin", "access-control-allow-credentials", "access-control-expose-headers", "vary"]) {
+    assert.equal(preflight().headers.get(name), null, name);
+  }
+});
+
+/** The Connect envelope of one server-streaming request message: a zero flag byte, the big-endian length, the JSON. */
+function watchBody(count: number): Buffer {
+  const message = Buffer.from(JSON.stringify({ count }));
+  const envelope = Buffer.alloc(5 + message.length);
+  envelope.writeUInt32BE(message.length, 1);
+  message.copy(envelope, 5);
+  return envelope;
+}
+
+const WATCH = "/contract.v1.EventsService/Watch";
+const WATCH_HEADERS = { "content-type": "application/connect+json", "connect-protocol-version": "1" };
+
+When("a page at {string} opens a watch of {int} tick with its credentials", async function (origin: string, count: number) {
+  answer = await fetch(`${url}${WATCH}`, { method: "POST", headers: { origin, ...WATCH_HEADERS }, body: new Uint8Array(watchBody(count)) });
+  await answer.arrayBuffer();
+});
+
+When("a page at {string} opens a watch of {int} tick over HTTP\\/2 with its credentials", async function (origin: string, count: number) {
+  const session = http2.connect(url);
+  try {
+    answer = await new Promise<Response>((resolve, reject) => {
+      session.once("error", reject);
+      const stream = session.request({ ":method": "POST", ":path": WATCH, origin, ...WATCH_HEADERS });
+      stream.once("error", reject);
+      stream.once("response", (headers) => {
+        const received = new Headers();
+        for (const [name, value] of Object.entries(headers)) if (!name.startsWith(":") && typeof value === "string") received.set(name, value);
+        stream.once("close", () => resolve(new Response(null, { status: Number(headers[":status"]), headers: received })));
+        stream.resume();
+      });
+      stream.end(watchBody(count));
+    });
+  } finally {
+    session.close();
+  }
+});
+
+Then("the response exposes {string}", function (names: string) {
+  const exposed = (preflight().headers.get("access-control-expose-headers") ?? "").split(",").map((name) => name.trim());
+  for (const name of names.split(",").map((entry) => entry.trim())) assert.ok(exposed.includes(name), name);
+  assert.ok(!exposed.includes("*"), "a wildcard is not valid alongside credentials");
 });
 
 let controlStatus = 0;

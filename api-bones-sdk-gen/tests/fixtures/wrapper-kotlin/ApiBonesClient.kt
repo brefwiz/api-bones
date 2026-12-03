@@ -5,9 +5,12 @@ package com.brefwiz.apibones.testservice
 import uniffi.api_bones_sdk_ffi.FfiException
 import uniffi.api_bones_sdk_ffi.FfiHost
 import uniffi.api_bones_test_service_l2.EventsClientFfi
+import uniffi.api_bones_test_service_l2.LabelFfi
 import uniffi.api_bones_test_service_l2.NumbersClientFfi
+import uniffi.api_bones_test_service_l2.WidgetViewFfi
 import uniffi.api_bones_test_service_l2.WidgetsClientFfi
 import uniffi.api_bones_test_service_l2.apiBonesEventsclientWatch
+import uniffi.api_bones_test_service_l2.apiBonesLabelText
 import uniffi.api_bones_test_service_l2.apiBonesNumbersclientClamp
 import uniffi.api_bones_test_service_l2.apiBonesNumbersclientEchoFields
 import uniffi.api_bones_test_service_l2.apiBonesNumbersclientList
@@ -15,6 +18,14 @@ import uniffi.api_bones_test_service_l2.apiBonesNumbersclientMaxPageSize
 import uniffi.api_bones_test_service_l2.apiBonesWidgetsclientBatchGetWidgets
 import uniffi.api_bones_test_service_l2.apiBonesWidgetsclientGetWidget
 import uniffi.api_bones_test_service_l2.apiBonesWidgetsclientListWidgetParts
+import uniffi.api_bones_test_service_l2.apiBonesWidgetsclientLiveViews
+import uniffi.api_bones_test_service_l2.apiBonesWidgetsclientOpenView
+import uniffi.api_bones_test_service_l2.apiBonesWidgetsclientRememberWidget
+import uniffi.api_bones_test_service_l2.apiBonesWidgetsclientSameWidget
+import uniffi.api_bones_test_service_l2.apiBonesWidgetviewKindIs
+import uniffi.api_bones_test_service_l2.apiBonesWidgetviewLabel
+import uniffi.api_bones_test_service_l2.apiBonesWidgetviewName
+import uniffi.api_bones_test_service_l2.apiBonesWidgetviewReload
 import kotlinx.coroutines.flow.Flow
 
 /** What the entry takes besides the server's address and the host: the options of its clients. */
@@ -73,6 +84,48 @@ class WidgetsClient internal constructor(private val ffi: WidgetsClientFfi) {
         }
     }
 
+    suspend fun rememberWidget(id: String, trace: CallTrace? = null): contract.v1.Widgets.Widget {
+        val builder = contract.sdk.v1.Widgets.RememberWidgetArgs.newBuilder()
+        builder.setId(id)
+        val request = builder.build().toByteArray()
+        try {
+            return contract.v1.Widgets.Widget.parseFrom(apiBonesWidgetsclientRememberWidget(ffi, request, callCtx(trace)))
+        } catch (e: FfiException) {
+            throw e.toError()
+        }
+    }
+
+    suspend fun openView(id: String, trace: CallTrace? = null): WidgetView {
+        val builder = contract.sdk.v1.Widgets.OpenViewArgs.newBuilder()
+        builder.setId(id)
+        val request = builder.build().toByteArray()
+        try {
+            return WidgetView(apiBonesWidgetsclientOpenView(ffi, request, callCtx(trace)))
+        } catch (e: FfiException) {
+            throw e.toError()
+        }
+    }
+
+    fun sameWidget(a: WidgetView, b: WidgetView): Boolean {
+        val request = com.google.protobuf.Empty.getDefaultInstance().toByteArray()
+        try {
+            return com.google.protobuf.BoolValue.parseFrom(apiBonesWidgetsclientSameWidget(ffi, request, a.ffi, b.ffi)).value
+        } catch (e: FfiException) {
+            throw e.toError()
+        } catch (e: IllegalStateException) {
+            throw releasedError()
+        }
+    }
+
+    fun liveViews(): UInt {
+        val request = com.google.protobuf.Empty.getDefaultInstance().toByteArray()
+        try {
+            return com.google.protobuf.UInt32Value.parseFrom(apiBonesWidgetsclientLiveViews(ffi, request)).value.toUInt()
+        } catch (e: FfiException) {
+            throw e.toError()
+        }
+    }
+
     fun listWidgetParts(widgetId: String, pageSize: UInt? = null, prefetch: UInt? = null, trace: CallTrace? = null): ListCall<contract.sdk.v1.Widgets.WidgetPart> {
         val builder = contract.sdk.v1.Widgets.ListWidgetPartsArgs.newBuilder()
         builder.setWidgetId(widgetId)
@@ -90,6 +143,77 @@ class WidgetsClient internal constructor(private val ffi: WidgetsClientFfi) {
         builder.addAllIds(ids)
         val request = builder.build().toByteArray()
         return batchesOf({ apiBonesWidgetsclientBatchGetWidgets(ffi, request, callCtx(trace)) }, { contract.v1.Widgets.Widget.parseFrom(it) })
+    }
+}
+
+/** A native object an export made. `close` releases it at once and is idempotent; a later call refuses `HANDLE_RELEASED`. */
+class WidgetView internal constructor(internal val ffi: WidgetViewFfi) : AutoCloseable {
+    override fun close() {
+        ffi.close()
+    }
+
+    fun name(): String {
+        val request = com.google.protobuf.Empty.getDefaultInstance().toByteArray()
+        try {
+            return com.google.protobuf.StringValue.parseFrom(apiBonesWidgetviewName(ffi, request)).value
+        } catch (e: FfiException) {
+            throw e.toError()
+        } catch (e: IllegalStateException) {
+            throw releasedError()
+        }
+    }
+
+    fun label(): Label {
+        val request = com.google.protobuf.Empty.getDefaultInstance().toByteArray()
+        try {
+            return Label(apiBonesWidgetviewLabel(ffi, request))
+        } catch (e: FfiException) {
+            throw e.toError()
+        } catch (e: IllegalStateException) {
+            throw releasedError()
+        }
+    }
+
+    fun kindIs(kind: String): Boolean {
+        val builder = contract.sdk.v1.Widgets.KindIsArgs.newBuilder()
+        builder.setKind(kind)
+        val request = builder.build().toByteArray()
+        try {
+            return com.google.protobuf.BoolValue.parseFrom(apiBonesWidgetviewKindIs(ffi, request)).value
+        } catch (e: FfiException) {
+            throw e.toError()
+        } catch (e: IllegalStateException) {
+            throw releasedError()
+        }
+    }
+
+    suspend fun reload(trace: CallTrace? = null): WidgetView {
+        val request = com.google.protobuf.Empty.getDefaultInstance().toByteArray()
+        try {
+            return WidgetView(apiBonesWidgetviewReload(ffi, request, callCtx(trace)))
+        } catch (e: FfiException) {
+            throw e.toError()
+        } catch (e: IllegalStateException) {
+            throw releasedError()
+        }
+    }
+}
+
+/** A native object an export made. `close` releases it at once and is idempotent; a later call refuses `HANDLE_RELEASED`. */
+class Label internal constructor(internal val ffi: LabelFfi) : AutoCloseable {
+    override fun close() {
+        ffi.close()
+    }
+
+    fun text(): String {
+        val request = com.google.protobuf.Empty.getDefaultInstance().toByteArray()
+        try {
+            return com.google.protobuf.StringValue.parseFrom(apiBonesLabelText(ffi, request)).value
+        } catch (e: FfiException) {
+            throw e.toError()
+        } catch (e: IllegalStateException) {
+            throw releasedError()
+        }
     }
 }
 

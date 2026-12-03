@@ -3,7 +3,7 @@
 package com.brefwiz.apibones.testservice
 
 import uniffi.api_bones_sdk_ffi.FfiException
-import uniffi.api_bones_sdk_ffi.formatError as ffiFormatError
+import uniffi.api_bones_test_service_l2.formatError as ffiFormatError
 
 /**
  * A failed call: the core's error, decoded once. The exception text is the
@@ -25,6 +25,17 @@ internal fun FfiException.toError(): ApiBonesError {
 private fun FfiException.callBytes(): ByteArray = when (this) {
     is FfiException.Call -> bytes
 }
+
+/** The core's `HANDLE_RELEASED`: a call on an object, or with one, that was released. */
+internal fun releasedError(): ApiBonesError = ApiBonesError.Call(
+    bones.sdk.v1.Boundary.CallError.newBuilder()
+        .setCode("HANDLE_RELEASED")
+        .setEmitter("bones")
+        .setPlatform("GONE")
+        .setConnectCode("failed_precondition")
+        .setMessage("this object handle was released or never issued")
+        .build(),
+)
 
 /** An error rendered for a person, in the locale and time zone asked for. */
 data class FormattedError(val text: String, val hint: String?)

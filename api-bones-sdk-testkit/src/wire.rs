@@ -11,6 +11,7 @@ use buffa::Message as _;
 #[expect(
     clippy::cast_lossless,
     clippy::elidable_lifetime_names,
+    clippy::match_same_arms,
     clippy::missing_fields_in_debug,
     clippy::pub_underscore_fields,
     clippy::default_trait_access,
@@ -19,15 +20,14 @@ use buffa::Message as _;
     clippy::single_match_else,
     clippy::too_many_lines,
     clippy::unreadable_literal,
-    clippy::wrong_self_convention,
-    reason = "connectrpc and buffa generate this module; a fix here dies at the next codegen run"
+    reason = "connectrpc and buffa generate this module (buffa 0.9 emits identical match arms for oneofs whose variants share a type); a fix here dies at the next codegen run"
 )]
 mod generated {
     connectrpc::include_generated!();
 }
 
 pub use generated::bones::sdk::testkit::v1 as pb;
-pub(crate) use generated::bones::sdk::v1 as boundary;
+pub use generated::bones::sdk::v1 as boundary;
 pub use generated::bones::sdk::v1::CallError;
 
 /// What the lane could not read from the foreign side.
@@ -117,6 +117,94 @@ pub fn encode_config(features: &str, tags: &str) -> Vec<u8> {
 pub fn decode_config(bytes: &[u8]) -> Result<pb::LaneConfig, Malformed> {
     pb::LaneConfig::decode_from_slice(bytes)
         .map_err(|error| Malformed(format!("the lane configuration does not decode: {error}")))
+}
+
+/// The most bytes one frame of a child's socket may carry: the largest answer
+/// of the contract (a list page over 1 MiB) fits with room to spare.
+pub const MAX_FRAME: usize = 64 * 1024 * 1024;
+
+/// The most bytes a varint length prefix takes.
+const MAX_PREFIX: usize = 10;
+
+fn len64(length: usize) -> u64 {
+    u64::try_from(length).unwrap_or(u64::MAX)
+}
+
+fn put_varint(out: &mut Vec<u8>, mut value: u64) {
+    while value >= 0x80 {
+        out.push(u8::try_from(value & 0x7f).unwrap_or(0) | 0x80);
+        value >>= 7;
+    }
+    out.push(u8::try_from(value).unwrap_or(0));
+}
+
+/// The varint at the start of `bytes` and the bytes it took; none while the
+/// prefix is incomplete.
+fn read_varint(bytes: &[u8]) -> Result<Option<(u64, usize)>, Malformed> {
+    let mut value = 0_u64;
+    for (index, byte) in bytes.iter().take(MAX_PREFIX).enumerate() {
+        value |= u64::from(byte & 0x7f) << (7 * index);
+        if byte & 0x80 == 0 {
+            return Ok(Some((value, index + 1)));
+        }
+    }
+    if bytes.len() >= MAX_PREFIX {
+        return Err(Malformed(
+            "the length prefix of a frame is not a varint".to_owned(),
+        ));
+    }
+    Ok(None)
+}
+
+/// A frame of the socket: its varint length prefix, then `body`.
+fn delimited(body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(body.len() + MAX_PREFIX);
+    put_varint(&mut out, len64(body.len()));
+    out.extend_from_slice(body);
+    out
+}
+
+/// The delimited bytes of `frame`.
+#[must_use]
+pub fn encode_frame(frame: &pb::ChildFrame) -> Vec<u8> {
+    delimited(&frame.encode_to_vec())
+}
+
+/// The delimited frame that carries the encoded `Command` in `command`, which
+/// is never decoded on the way.
+#[must_use]
+pub fn command_frame(command: &[u8]) -> Vec<u8> {
+    // Field 1 of `ChildFrame`, length-delimited.
+    let mut body = vec![0x0a];
+    put_varint(&mut body, len64(command.len()));
+    body.extend_from_slice(command);
+    delimited(&body)
+}
+
+/// The first frame of `buffer`, with the bytes it took; none while the buffer
+/// holds less than one whole frame.
+///
+/// # Errors
+/// [`Malformed`] when the prefix is no varint, announces more than
+/// [`MAX_FRAME`] bytes, or the frame does not decode.
+pub fn split_frame(buffer: &[u8]) -> Result<Option<(pb::ChildFrame, usize)>, Malformed> {
+    let Some((length, prefix)) = read_varint(buffer)? else {
+        return Ok(None);
+    };
+    let length = usize::try_from(length)
+        .ok()
+        .filter(|length| *length <= MAX_FRAME)
+        .ok_or_else(|| {
+            Malformed(format!(
+                "a frame announces {length} bytes, more than the {MAX_FRAME} a frame may carry"
+            ))
+        })?;
+    let Some(body) = buffer.get(prefix..prefix + length) else {
+        return Ok(None);
+    };
+    pb::ChildFrame::decode_from_slice(body)
+        .map(|frame| Some((frame, prefix + length)))
+        .map_err(|error| Malformed(format!("the frame does not decode: {error}")))
 }
 
 #[cfg(test)]
@@ -217,5 +305,89 @@ mod tests {
         );
         let error = decode_config(&[0xff, 0xff]).expect_err("garbage");
         assert!(error.to_string().contains("configuration does not decode"));
+    }
+
+    fn host_answer(call: u64) -> pb::ChildFrame {
+        pb::ChildFrame {
+            frame: Some(pb::child_frame::Frame::HostAnswer(Box::new(
+                pb::HostAnswer {
+                    call,
+                    answer: Some(pb::host_answer::Answer::Anonymous(true)),
+                    ..pb::HostAnswer::default()
+                },
+            ))),
+            ..pb::ChildFrame::default()
+        }
+    }
+
+    #[test]
+    fn a_frame_round_trips_and_leaves_what_follows_it() {
+        let mut bytes = encode_frame(&host_answer(3));
+        let first = bytes.len();
+        bytes.extend_from_slice(&encode_frame(&host_answer(4)));
+        let (frame, used) = split_frame(&bytes).expect("decodes").expect("a frame");
+        assert_eq!((frame, used), (host_answer(3), first));
+        let (frame, _) = split_frame(&bytes[used..])
+            .expect("decodes")
+            .expect("a frame");
+        assert_eq!(frame, host_answer(4));
+    }
+
+    #[test]
+    fn a_partial_frame_waits_for_the_rest() {
+        let bytes = encode_frame(&host_answer(3));
+        assert_eq!(split_frame(&[]).expect("empty"), None);
+        assert_eq!(split_frame(&[0x80]).expect("prefix cut"), None);
+        assert_eq!(
+            split_frame(&bytes[..bytes.len() - 1]).expect("body cut"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_command_frame_carries_the_command_bytes_untouched() {
+        let command = finish_command(5, 1);
+        let (frame, used) = split_frame(&command_frame(&command))
+            .expect("decodes")
+            .expect("a frame");
+        assert_eq!(used, command_frame(&command).len());
+        let Some(pb::child_frame::Frame::Command(carried)) = frame.frame else {
+            panic!("not a command: {frame:?}");
+        };
+        assert_eq!(carried.encode_to_vec(), command);
+    }
+
+    #[test]
+    fn a_frame_over_the_limit_is_refused_before_it_is_read() {
+        let mut prefix = Vec::new();
+        put_varint(&mut prefix, len64(MAX_FRAME) + 1);
+        let error = split_frame(&prefix).expect_err("too large");
+        assert!(error.to_string().contains("more than"), "{error}");
+        let mut exact = Vec::new();
+        put_varint(&mut exact, len64(MAX_FRAME));
+        assert_eq!(split_frame(&exact).expect("fits, not whole"), None);
+    }
+
+    #[test]
+    fn a_prefix_that_is_no_varint_and_a_body_that_is_no_frame_are_refused() {
+        let error = split_frame(&[0xff; 10]).expect_err("endless prefix");
+        assert!(error.to_string().contains("not a varint"), "{error}");
+        let error = split_frame(&delimited(&[0xff, 0xff])).expect_err("garbage");
+        assert!(
+            error.to_string().contains("the frame does not decode"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_varint_of_every_width_reads_back() {
+        for value in [0, 1, 127, 128, 300, u64::from(u32::MAX), u64::MAX] {
+            let mut bytes = Vec::new();
+            put_varint(&mut bytes, value);
+            assert_eq!(
+                read_varint(&bytes).expect("reads"),
+                Some((value, bytes.len()))
+            );
+        }
     }
 }

@@ -3,7 +3,7 @@
 //! go red.
 //!
 //! A suite whose expectations accept whatever the SDK returns would pass
-//! whatever the SDK did. Each form of expectation but `expect.elapsed` has one
+//! whatever the SDK did. Each form of expectation has one
 //! canary: the steps of a contract scenario through the step that expects
 //! that form, then the same form with one wrong literal. The canary passes
 //! only when its last op fails by assertion; it fails when that op passes,
@@ -400,7 +400,7 @@ mod tests {
     }
 
     #[test]
-    fn every_expect_op_of_the_contract_but_elapsed_has_a_form() {
+    fn every_expect_op_of_the_contract_has_a_form() {
         let program = compile_feature("sdk_call", SDK_CALL).unwrap().program;
         let used: BTreeSet<String> = program
             .scenarios
@@ -408,7 +408,7 @@ mod tests {
             .flat_map(|scenario| &scenario.steps)
             .flat_map(|step| &step.ops)
             .map(name)
-            .filter(|op| op.starts_with("expect.") && op != "expect.elapsed")
+            .filter(|op| op.starts_with("expect."))
             .collect();
         let forms: BTreeSet<String> = ALL
             .into_iter()

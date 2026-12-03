@@ -88,7 +88,7 @@ impl Session {
     /// it too. Clearing a name twice is harmless. The set holds the distinct
     /// identities this session's walks started as, one short string each,
     /// which is as many as the callers that signed in on this env.
-    fn drop_filled(&self, keep: Option<&str>) {
+    pub(super) fn drop_filled(&self, keep: Option<&str>) {
         for name in self
             .filled
             .lock()
@@ -296,6 +296,9 @@ pub(super) fn checked<T: MaybeSend + 'static>(
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    use crate::boundary::session_ended_bytes;
+    use crate::call::Notify;
+    use crate::call::signals::{SessionSignals, SignalHost};
     use api_bones_batch::{Identity, RefreshFlights, Refreshed};
     use api_bones_rt::BoxFuture;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -479,6 +482,10 @@ mod tests {
         renewed: Mutex<Result<Credential, ConnectError>>,
         adopted: Mutex<Option<Credential>>,
         gate: AtomicBool,
+        /// Whether the next plain read is held until `plain_gate` opens; it
+        /// answers what the source held when it began.
+        hold_plain: AtomicBool,
+        plain_gate: AtomicBool,
         refreshes: AtomicUsize,
         /// Refresh reads that were dropped before they answered.
         aborted: AtomicUsize,
@@ -502,6 +509,8 @@ mod tests {
                 renewed: Mutex::new(renewed),
                 adopted: Mutex::new(None),
                 gate: AtomicBool::new(true),
+                hold_plain: AtomicBool::new(false),
+                plain_gate: AtomicBool::new(true),
                 refreshes: AtomicUsize::new(0),
                 aborted: AtomicUsize::new(0),
             })
@@ -513,7 +522,13 @@ mod tests {
                 let lab = Arc::clone(&lab);
                 async move {
                     if !ask.refresh {
-                        return Ok(lab.plain.lock().expect("plain").clone());
+                        let seen = lab.plain.lock().expect("plain").clone();
+                        if lab.hold_plain.swap(false, Ordering::SeqCst) {
+                            while !lab.plain_gate.load(Ordering::SeqCst) {
+                                tokio::task::yield_now().await;
+                            }
+                        }
+                        return Ok(seen);
                     }
                     lab.refreshes.fetch_add(1, Ordering::SeqCst);
                     let mut unanswered = Unanswered(&lab, true);
@@ -729,6 +744,41 @@ mod tests {
         pages
     }
 
+    /// A host with no channel and no store that keeps the signals it made.
+    #[derive(Clone, Default)]
+    struct Joined(Arc<Mutex<Vec<Arc<SessionSignals>>>>);
+
+    impl SignalHost for Joined {
+        fn join(&self, _: &http::Uri, origin: &str, release: Notify) -> Arc<SessionSignals> {
+            let signals = Arc::new(SessionSignals::new(origin, None, Arc::new(|| {})));
+            signals.holds(release);
+            self.0.lock().expect("joined").push(Arc::clone(&signals));
+            signals
+        }
+    }
+
+    #[tokio::test]
+    async fn an_end_signalled_by_another_instance_stops_the_replay_of_cached_pages() {
+        let host = Joined::default();
+        let env = CallEnv::new(source(token(1)))
+            .with_revision_cache(api_bones_page::RevisionCache::default())
+            .with_signals(Arc::new(host.clone()))
+            .at("http://widgets.example")
+            .expect("a URI")
+            .1;
+        walked(&env).await;
+        assert!(
+            walked(&env).await.iter().all(|page| page.from_cache),
+            "the walk left a slot to replay from"
+        );
+        let signals = Arc::clone(&host.0.lock().expect("joined")[0]);
+        signals.received(&session_ended_bytes(1));
+        assert!(
+            walked(&env).await.iter().all(|page| !page.from_cache),
+            "the ended session's pages are gone"
+        );
+    }
+
     #[tokio::test]
     async fn waiters_of_different_walks_on_one_ended_flight_clear_their_own_slots_and_the_host_hears_once()
      {
@@ -852,6 +902,43 @@ mod tests {
         let late = together(&flights, &source, &token(1), 1).await.remove(0);
         assert_eq!(replayed(late), token(2));
         assert_eq!(lab.refreshed(), 1, "the finished flight is not reused");
+    }
+
+    #[tokio::test]
+    async fn a_call_whose_read_began_before_a_renewal_does_not_refresh_it_again() {
+        let lab = Lab::new(token(1), Ok(token(2)));
+        lab.adopt(token(2));
+        lab.gate.store(false, Ordering::SeqCst);
+        lab.hold_plain.store(true, Ordering::SeqCst);
+        lab.plain_gate.store(false, Ordering::SeqCst);
+        let (flights, source, guard) = (
+            RefreshFlights::default(),
+            lab.source(),
+            captured(token(1)).await,
+        );
+        let refused = token(1);
+        let refresh = || Box::pin(flights.refresh(&guard, &source, &refused));
+        // The first call starts the flight and its credential read is held; the second joins that flight.
+        let mut c = refresh();
+        assert!(poll_once(&mut c).is_pending());
+        let mut a = refresh();
+        assert!(poll_once(&mut a).is_pending());
+        lab.gate.store(true, Ordering::SeqCst);
+        let mut drained = None;
+        for _ in 0..20 {
+            if let std::task::Poll::Ready(outcome) = poll_once(&mut a) {
+                drained = Some(outcome);
+                break;
+            }
+        }
+        lab.plain_gate.store(true, Ordering::SeqCst);
+        let drained = match drained {
+            Some(outcome) => outcome,
+            None => a.await,
+        };
+        assert_eq!(replayed(drained), token(2));
+        assert_eq!(replayed(c.await), token(2));
+        assert_eq!(lab.refreshed(), 1, "the renewal is replayed, not refreshed");
     }
 
     #[tokio::test]

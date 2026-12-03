@@ -133,6 +133,10 @@ impl<F> Reopen<F> {
                 }
             }
         }
+        #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+        if !matches!(first, Some(Err(_))) {
+            self.env.answered();
+        }
         let first = first.map(|frame| frame.map_err(|error| told(&self.env, &self.walk, error)));
         (first, items)
     }

@@ -1,0 +1,132 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "024165109dc4706b5adcccb8448514991e0bc98c2975695a142b7f1d632a14dd",
+  "fixture_sha256": "36f6541dcc39991917f242c8b77bdd91d1a1e07a8fd8d5d5e20f54bd8b663c33",
+  "feature": "sdk_call",
+  "line": 465,
+  "title": "A stream of several ticks is opened with no call budget",
+  "steps": [
+    {
+      "text": "the events server streams 4 ticks",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "count": 4,
+            "op": "ticks"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller watches the events through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "watch.open",
+          "id": "o2",
+          "sdk": "o1",
+          "ticks": 4
+        },
+        {
+          "op": "watch.collect",
+          "id": "o3",
+          "of": "o2"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "opened"
+        },
+        "o3": {
+          "kind": "ticks",
+          "refusal": null,
+          "ticks": [
+            0,
+            1,
+            2,
+            3
+          ]
+        }
+      }
+    },
+    {
+      "text": "the caller received the ticks \"0,1,2,3\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.ticks",
+          "of": "o2",
+          "eq": [
+            0,
+            1,
+            2,
+            3
+          ]
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the watch was not refused",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.no_error",
+          "of": "o3"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the server saw 1 request(s)",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": 1,
+            "op": "count"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the request the server saw stated no call budget",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "op": "no_budget"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

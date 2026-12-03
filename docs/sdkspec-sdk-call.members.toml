@@ -565,8 +565,8 @@ sig = "none: no bytes cross the wasm binding; the program validator refuses an `
 src = "C12"
 
 [typescript."error.detail"]
-member = "code, platform, connectCode, retryAfterMs; PageError kind, deliveredPages, deliveredItems"
-sig = "`code`, `platform`, `connectCode`, `retryAfterMs`; `PageError` adds `kind`, `deliveredPages`, `deliveredItems`"
+member = "code, platform, connectCode, emitter, retryAfterMs; PageError kind, deliveredPages, deliveredItems"
+sig = "`code`, `platform`, `connectCode`, `emitter`, `retryAfterMs`; `PageError` adds `kind`, `deliveredPages`, `deliveredItems`"
 src = "C12"
 
 [typescript."error.format"]
@@ -1406,6 +1406,8 @@ sig = "`google.protobuf.message.DecodeError` from `CallError.FromString`, propag
 src = "C12"
 
 [python."error.detail"]
+# Note: `.emitter` is owed (same gap as typescript; node-transport C4 checks
+# emitter on every target). It lands with the Python wrapper PR.
 member = "call"
 sig = "`.call`, `.code`, `.platform`, `.connect_code`"
 src = "C12"

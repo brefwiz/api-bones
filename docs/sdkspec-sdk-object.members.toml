@@ -1,0 +1,297 @@
+# SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
+#
+# Native member names of the sdk-object surfaces (sdk-object,
+# sdk-object-release), per target, for the generated native test emitters.
+# Authored by sdk-architect from `docs/sdkspec-sdk-object.md` C1 only (the
+# per-target table); never from a wrapper, golden or generated package. An
+# emitter reads object members from this file and nowhere else; every other
+# member (open, clients, errors, idiom.gc) comes from
+# `docs/sdkspec-sdk-call.members.toml`.
+#
+# Row key: `[<target>."object.<facet>"]`. Facets: type, open_view (the client
+# export returning the object), sync_method (`name`, the form of every sync
+# method: `name`, `label`, `kind_is`, `Label.text`, `same_widget`,
+# `live_views`), async_method (`reload`), sub_object (`label`), pass
+# (`same_widget` with objects), release (`object.release` op), collect
+# (`object.collect` op; collection itself is the sdk-call `idiom.gc` row).
+# Row state: locked only (`member` + `sig` + `src`; `sig` occurs verbatim in
+# C1 after whitespace collapse). No row is owed. rust has no emitter and no
+# table (direct backend). swift `object.release` is the ARC idiom (no member);
+# sdk-object-release has no swift target (C8).
+
+schema = "bones.sdk.members.v1"
+surface = "sdk-object"
+spec = "docs/sdkspec-sdk-object.md"
+spec_lock_blob = "1e0accf7bba478d2c67b989b6c7565df6f1873a6"
+targets = ["typescript", "kotlin", "swift", "dart", "python", "go"]
+
+# The surfaces this file declares for the language scope of each feature
+# (`docs/sdkspec-language-scoped-features.md` C1). sdk-object-release has no
+# swift target: ARC leaves no released object to call (C8).
+[[surfaces]]
+id = "sdk-object"
+contract = "tests/sdk-call/features/sdk_object.feature"
+targets = ["typescript", "kotlin", "swift", "dart", "python", "go"]
+
+[[surfaces]]
+id = "sdk-object-release"
+contract = "tests/sdk-call/features/sdk_object_release.feature"
+targets = ["typescript", "kotlin", "dart", "python", "go"]
+
+# --------------------------------------------------------------------------
+# typescript
+# --------------------------------------------------------------------------
+[typescript."object.type"]
+member = "class WidgetView"
+sig = "`class WidgetView`"
+src = "C1"
+
+[typescript."object.open_view"]
+member = "await sdk.widgetsClient.openView(id)"
+sig = "`await sdk.widgetsClient.openView(id)`"
+src = "C1"
+
+[typescript."object.sync_method"]
+member = "view.name(): string"
+sig = "`view.name(): string`"
+src = "C1"
+
+[typescript."object.async_method"]
+member = "await view.reload(): Promise<WidgetView>"
+sig = "`await view.reload(): Promise<WidgetView>`"
+src = "C1"
+
+[typescript."object.sub_object"]
+member = "view.label(): Label"
+sig = "`view.label(): Label`"
+src = "C1"
+
+[typescript."object.pass"]
+member = "sdk.widgetsClient.sameWidget(a, b): boolean"
+sig = "`sdk.widgetsClient.sameWidget(a, b): boolean`"
+src = "C1"
+
+[typescript."object.release"]
+member = "view.free(): void"
+sig = "`view.free(): void`, `view[Symbol.dispose]()`"
+src = "C1"
+
+[typescript."object.collect"]
+member = "FinalizationRegistry"
+sig = "`FinalizationRegistry` frees the slot"
+src = "C1"
+
+# --------------------------------------------------------------------------
+# kotlin
+# --------------------------------------------------------------------------
+[kotlin."object.type"]
+member = "class WidgetView : AutoCloseable"
+sig = "`class WidgetView : AutoCloseable`"
+src = "C1"
+
+[kotlin."object.open_view"]
+member = "widgetsClient.openView(id)"
+sig = "`widgetsClient.openView(id)` (suspend)"
+src = "C1"
+
+[kotlin."object.sync_method"]
+member = "fun name(): String"
+sig = "`fun name(): String`"
+src = "C1"
+
+[kotlin."object.async_method"]
+member = "suspend fun reload(): WidgetView"
+sig = "`suspend fun reload(): WidgetView`"
+src = "C1"
+
+[kotlin."object.sub_object"]
+member = "fun label(): Label"
+sig = "`fun label(): Label`"
+src = "C1"
+
+[kotlin."object.pass"]
+member = "widgetsClient.sameWidget(a, b): Boolean"
+sig = "`widgetsClient.sameWidget(a, b): Boolean`"
+src = "C1"
+
+[kotlin."object.release"]
+member = "close()"
+sig = "`close()`"
+src = "C1"
+
+[kotlin."object.collect"]
+member = "Cleaner"
+sig = "UniFFI `Cleaner`"
+src = "C1"
+
+# --------------------------------------------------------------------------
+# swift
+# --------------------------------------------------------------------------
+[swift."object.type"]
+member = "final class WidgetView"
+sig = "`final class WidgetView`"
+src = "C1"
+
+[swift."object.open_view"]
+member = "try await widgetsClient.openView(id: id)"
+sig = "`try await widgetsClient.openView(id: id)`"
+src = "C1"
+
+[swift."object.sync_method"]
+member = "func name() throws -> String"
+sig = "`func name() throws -> String`"
+src = "C1"
+
+[swift."object.async_method"]
+member = "func reload() async throws -> WidgetView"
+sig = "`func reload() async throws -> WidgetView`"
+src = "C1"
+
+[swift."object.sub_object"]
+member = "func label() throws -> Label"
+sig = "`func label() throws -> Label`"
+src = "C1"
+
+[swift."object.pass"]
+member = "try widgetsClient.sameWidget(a: a, b: b)"
+sig = "`try widgetsClient.sameWidget(a: a, b: b)`"
+src = "C1"
+
+[swift."object.release"]
+member = "none: ARC"
+sig = "none: ARC"
+src = "C1"
+
+[swift."object.collect"]
+member = "deinit"
+sig = "ARC `deinit`"
+src = "C1"
+
+# --------------------------------------------------------------------------
+# dart
+# --------------------------------------------------------------------------
+[dart."object.type"]
+member = "class WidgetView"
+sig = "`class WidgetView` (int id)"
+src = "C1"
+
+[dart."object.open_view"]
+member = "await widgetsClient.openView(id)"
+sig = "`await widgetsClient.openView(id)`"
+src = "C1"
+
+[dart."object.sync_method"]
+member = "Future<String> name()"
+sig = "`Future<String> name()`"
+src = "C1"
+
+[dart."object.async_method"]
+member = "Future<WidgetView> reload()"
+sig = "`Future<WidgetView> reload()`"
+src = "C1"
+
+[dart."object.sub_object"]
+member = "Future<Label> label()"
+sig = "`Future<Label> label()`"
+src = "C1"
+
+[dart."object.pass"]
+member = "Future<bool> sameWidget(a, b)"
+sig = "`Future<bool> sameWidget(a, b)`"
+src = "C1"
+
+[dart."object.release"]
+member = "Future<void> release()"
+sig = "`Future<void> release()`"
+src = "C1"
+
+[dart."object.collect"]
+member = "Finalizer"
+sig = "`Finalizer` sends `release(id)`"
+src = "C1"
+
+# --------------------------------------------------------------------------
+# python
+# --------------------------------------------------------------------------
+[python."object.type"]
+member = "class WidgetView"
+sig = "`class WidgetView`"
+src = "C1"
+
+[python."object.open_view"]
+member = "await sdk.widgets_client.open_view(id)"
+sig = "`await sdk.widgets_client.open_view(id)`"
+src = "C1"
+
+[python."object.sync_method"]
+member = "def name(self) -> str"
+sig = "`def name(self) -> str`"
+src = "C1"
+
+[python."object.async_method"]
+member = "async def reload(self) -> WidgetView"
+sig = "`async def reload(self) -> WidgetView`"
+src = "C1"
+
+[python."object.sub_object"]
+member = "def label(self) -> Label"
+sig = "`def label(self) -> Label`"
+src = "C1"
+
+[python."object.pass"]
+member = "sdk.widgets_client.same_widget(a, b) -> bool"
+sig = "`sdk.widgets_client.same_widget(a, b) -> bool`"
+src = "C1"
+
+[python."object.release"]
+member = "close()"
+sig = "`close()`, `with view:`"
+src = "C1"
+
+[python."object.collect"]
+member = "refcount drop"
+sig = "refcount drop"
+src = "C1"
+
+# --------------------------------------------------------------------------
+# go
+# --------------------------------------------------------------------------
+[go."object.type"]
+member = "*WidgetView"
+sig = "`*WidgetView`"
+src = "C1"
+
+[go."object.open_view"]
+member = "client.WidgetsClient.OpenView(ctx, id)"
+sig = "`client.WidgetsClient.OpenView(ctx, id)`"
+src = "C1"
+
+[go."object.sync_method"]
+member = "Name() (string, error)"
+sig = "`Name() (string, error)`"
+src = "C1"
+
+[go."object.async_method"]
+member = "Reload(ctx) (*WidgetView, error)"
+sig = "`Reload(ctx) (*WidgetView, error)`"
+src = "C1"
+
+[go."object.sub_object"]
+member = "Label() (*Label, error)"
+sig = "`Label() (*Label, error)`"
+src = "C1"
+
+[go."object.pass"]
+member = "SameWidget(a, b) (bool, error)"
+sig = "`SameWidget(a, b) (bool, error)`"
+src = "C1"
+
+[go."object.release"]
+member = "Close() error"
+sig = "`Close() error` (`io.Closer`)"
+src = "C1"
+
+[go."object.collect"]
+member = "runtime.SetFinalizer"
+sig = "`runtime.SetFinalizer`"
+src = "C1"

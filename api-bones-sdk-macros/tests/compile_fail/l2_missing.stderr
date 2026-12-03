@@ -1,0 +1,7 @@
+error[E0425]: cannot find function `__api_bones_l2_register` in the crate root
+ --> tests/compile_fail/l2_missing.rs:9:1
+  |
+9 | #[client(surface = "numbers")]
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ not found in the crate root
+  |
+  = note: this error originates in the attribute macro `client` (in Nightly builds, run with -Z macro-backtrace for more info)

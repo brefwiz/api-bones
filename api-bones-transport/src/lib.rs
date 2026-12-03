@@ -134,9 +134,17 @@ pub use body::ResponseBody;
 pub use classify::{NeverRan, failed_to_connect, never_ran, reach_of};
 pub use deadline::Deadline;
 #[cfg(target_arch = "wasm32")]
-pub use fetch::{FetchBody, HttpTransport};
+pub use fetch::{FetchBody, HttpTransport, forget_session_csrf};
 #[cfg(not(target_arch = "wasm32"))]
 pub use transport::HttpTransport;
+
+/// Whether a request for `uri` takes the session-bearing path, on which a
+/// browser sends its cookies: every path but one under a `public` first
+/// segment.
+#[must_use]
+pub fn takes_session_path(uri: &http::Uri) -> bool {
+    uri.path().trim_start_matches('/').split('/').next() != Some("public")
+}
 
 /// The request and response header that carries the BFF's CSRF token.
 pub(crate) const CSRF_HEADER: &str = "x-csrf-token";
@@ -197,3 +205,21 @@ pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(30);
 /// How long a keepalive PING may go unanswered before the connection is
 /// closed.
 pub const KEEPALIVE_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[cfg(test)]
+mod session_path_tests {
+    use super::takes_session_path;
+
+    #[test]
+    fn only_a_public_first_segment_leaves_the_session_path() {
+        for (uri, session) in [
+            ("https://a.example", true),
+            ("https://a.example/api/public", true),
+            ("https://a.example/publicity", true),
+            ("https://a.example/public", false),
+            ("https://a.example/public/acme.v1.Widgets/Get", false),
+        ] {
+            assert_eq!(takes_session_path(&uri.parse().unwrap()), session, "{uri}");
+        }
+    }
+}

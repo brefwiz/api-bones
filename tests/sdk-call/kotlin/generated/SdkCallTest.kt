@@ -12,7 +12,7 @@ class SdkCallTest {
     companion object {
         @JvmStatic
         @BeforeClass
-        fun pin() = SdkCallKit.pin("aa1ae533bfe2b41e854c42b7639c409a6ddaf2f5d2a4f5b495e6e0b65f239ac4", "51d6132242d6242dedc6964e074a10196c8612cdb2e87d263fabb9988c1474bf")
+        fun pin() = SdkCallKit.pin("18c11717ae787eaf09be68a63fdff3f0c995d07ad908b4dec9d4b324673257e3", "f81c76ed77117b4fc590a886e066c82ad044a2aaf7fb0b10308e7571729c5c8e")
     }
 
     @Test
@@ -25,23 +25,25 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         fixture(OpRef(step = 1, stepText = "the widget \"w1\" has the parts \"bolt,nut|washer\"", index = 1, op = "fixture", kind = "fixture"), "{\"op\":\"parts\",\"pages\":[[\"bolt\",\"nut\"],[\"washer\"]],\"widget\":\"w1\"}")
         op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 3, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 4, op = "list.open", kind = "sdk", member = "listWidgetParts", idiom = "list")) {
-            val handle = r_o1.widgetsClient.listWidgetParts(widgetId = "w1")
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 4, op = "list.open", kind = "sdk", member = "listWidgetParts", idiom = "list")) {
+            val t = taken { r_o1.widgetsClient.listWidgetParts(widgetId = "w1") }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 3, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 5, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 3, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 6, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -57,7 +59,7 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[\"bolt\",\"nut\",\"washer\"],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[\"bolt\",\"nut\"],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[\"washer\"],\"revision\":true}],\"refusal\":null}", "o2")
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[\"bolt\",\"nut\",\"washer\"],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[\"bolt\",\"nut\"],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[\"washer\"],\"revision\":true}],\"refusal\":null}", "o2")
             t
         }
         op(OpRef(step = 4, stepText = "the caller received the part pages \"bolt,nut|washer\"", index = 7, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o2", "[[\"bolt\",\"nut\"],[\"washer\"]]") }
@@ -77,23 +79,25 @@ class SdkCallTest {
         fixture(OpRef(step = 2, stepText = "the widget \"w1\" has the parts \"bolt,nut\"", index = 2, op = "fixture", kind = "fixture"), "{\"op\":\"parts\",\"pages\":[[\"bolt\",\"nut\"]],\"widget\":\"w1\"}")
         fixture(OpRef(step = 3, stepText = "the widget \"w2\" has the parts \"handle\"", index = 3, op = "fixture", kind = "fixture"), "{\"op\":\"parts\",\"pages\":[[\"handle\"]],\"widget\":\"w2\"}")
         op(OpRef(step = 4, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 4, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 5, stepText = "the caller lists the parts of the widget \"w2\" through the SDK", index = 5, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 5, stepText = "the caller lists the parts of the widget \"w2\" through the SDK", index = 5, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 5, stepText = "the caller lists the parts of the widget \"w2\" through the SDK", index = 6, op = "list.open", kind = "sdk", member = "listWidgetParts", idiom = "list")) {
-            val handle = r_o1.widgetsClient.listWidgetParts(widgetId = "w2")
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 5, stepText = "the caller lists the parts of the widget \"w2\" through the SDK", index = 6, op = "list.open", kind = "sdk", member = "listWidgetParts", idiom = "list")) {
+            val t = taken { r_o1.widgetsClient.listWidgetParts(widgetId = "w2") }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 5, stepText = "the caller lists the parts of the widget \"w2\" through the SDK", index = 7, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 5, stepText = "the caller lists the parts of the widget \"w2\" through the SDK", index = 8, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -109,7 +113,7 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[\"handle\"],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":false,\"items\":[\"handle\"],\"revision\":true}],\"refusal\":null}", "o2")
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[\"handle\"],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":false,\"items\":[\"handle\"],\"revision\":true}],\"refusal\":null}", "o2")
             t
         }
         op(OpRef(step = 6, stepText = "the caller received the part pages \"handle\"", index = 9, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o2", "[[\"handle\"]]") }
@@ -126,23 +130,25 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         fixture(OpRef(step = 1, stepText = "the widget \"w1\" has the parts \"bolt,nut|washer\"", index = 1, op = "fixture", kind = "fixture"), "{\"op\":\"parts\",\"pages\":[[\"bolt\",\"nut\"],[\"washer\"]],\"widget\":\"w1\"}")
         op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the revision cache holds the parts of the widget \"w1\"", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the revision cache holds the parts of the widget \"w1\"", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 3, stepText = "the revision cache holds the parts of the widget \"w1\"", index = 4, op = "list.open", kind = "sdk", member = "listWidgetParts", idiom = "list")) {
-            val handle = r_o1.widgetsClient.listWidgetParts(widgetId = "w1")
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the revision cache holds the parts of the widget \"w1\"", index = 4, op = "list.open", kind = "sdk", member = "listWidgetParts", idiom = "list")) {
+            val t = taken { r_o1.widgetsClient.listWidgetParts(widgetId = "w1") }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 3, stepText = "the revision cache holds the parts of the widget \"w1\"", index = 5, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 3, stepText = "the revision cache holds the parts of the widget \"w1\"", index = 6, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -158,29 +164,31 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[\"bolt\",\"nut\",\"washer\"],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[\"bolt\",\"nut\"],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[\"washer\"],\"revision\":true}],\"refusal\":null}", "o2")
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[\"bolt\",\"nut\",\"washer\"],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[\"bolt\",\"nut\"],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[\"washer\"],\"revision\":true}],\"refusal\":null}", "o2")
             t
         }
         op(OpRef(step = 3, stepText = "the revision cache holds the parts of the widget \"w1\"", index = 7, op = "expect.no_error", kind = "expect")) { Judge.noError(out, "o4") }
         fixture(OpRef(step = 3, stepText = "the revision cache holds the parts of the widget \"w1\"", index = 8, op = "fixture", kind = "fixture"), "{\"op\":\"forget\"}")
         op(OpRef(step = 3, stepText = "the revision cache holds the parts of the widget \"w1\"", index = 9, op = "host.forget", kind = "host")) { host.forget() }
-        var r_o5 = op(OpRef(step = 4, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 10, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o5Opened = op(OpRef(step = 4, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 10, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o5", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o6 = op(OpRef(step = 4, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 11, op = "list.open", kind = "sdk", member = "listWidgetParts", idiom = "list")) {
-            val handle = r_o5.widgetsClient.listWidgetParts(widgetId = "w1")
-            out.handle(handle)
+        var r_o5 by Held(r_o5Opened)
+        val r_o6Opened = op(OpRef(step = 4, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 11, op = "list.open", kind = "sdk", member = "listWidgetParts", idiom = "list")) {
+            val t = taken { r_o5.widgetsClient.listWidgetParts(widgetId = "w1") }
+            t.value?.let { out.handle(it) }
             out.record("o6", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o6 by Held(r_o6Opened)
         val r_o7 = op(OpRef(step = 4, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 12, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o6.span }
             out.took(started)
-            out.record("o7", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}")
+            out.record("o7", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}")
             t
         }
         val r_o8 = op(OpRef(step = 4, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 13, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -196,7 +204,7 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o8", Projector.walk(pages, items, over, t.refusal), "{\"items\":[\"bolt\",\"nut\",\"washer\"],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":true,\"has_next\":true,\"items\":[\"bolt\",\"nut\"],\"revision\":true},{\"from_cache\":true,\"has_next\":false,\"items\":[\"washer\"],\"revision\":true}],\"refusal\":null}", "o6")
+            out.record("o8", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[\"bolt\",\"nut\",\"washer\"],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":true,\"has_next\":true,\"items\":[\"bolt\",\"nut\"],\"revision\":true},{\"from_cache\":true,\"has_next\":false,\"items\":[\"washer\"],\"revision\":true}],\"refusal\":null}", "o6")
             t
         }
         op(OpRef(step = 5, stepText = "the caller received the part pages \"bolt,nut|washer\"", index = 14, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o6", "[[\"bolt\",\"nut\"],[\"washer\"]]") }
@@ -215,23 +223,25 @@ class SdkCallTest {
         fixture(OpRef(step = 1, stepText = "the widget \"w1\" has the parts \"bolt|nut|washer\"", index = 1, op = "fixture", kind = "fixture"), "{\"op\":\"parts\",\"pages\":[[\"bolt\"],[\"nut\"],[\"washer\"]],\"widget\":\"w1\"}")
         fixture(OpRef(step = 2, stepText = "the widgets server refuses the cursor of part page 3 as expired", index = 2, op = "fixture", kind = "fixture"), "{\"op\":\"expire_cursor\",\"page\":3,\"service\":\"widgets\"}")
         op(OpRef(step = 3, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 3, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 4, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 4, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 4, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 5, op = "list.open", kind = "sdk", member = "listWidgetParts", idiom = "list")) {
-            val handle = r_o1.widgetsClient.listWidgetParts(widgetId = "w1")
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 4, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 5, op = "list.open", kind = "sdk", member = "listWidgetParts", idiom = "list")) {
+            val t = taken { r_o1.widgetsClient.listWidgetParts(widgetId = "w1") }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 4, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 6, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 4, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 7, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -247,7 +257,7 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[\"bolt\",\"nut\"],\"kind\":\"walk\",\"over\":false,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[\"bolt\"],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[\"nut\"],\"revision\":true}],\"refusal\":{\"class\":\"page\",\"code\":\"CURSOR_EXPIRED\",\"connect\":\"invalid_argument\",\"delivered_items\":2,\"delivered_pages\":2,\"formatted\":{\"en\":{\"hint\":\"Please review the highlighted fields and try again.\",\"text\":\"Validation failed\"},\"fr\":{\"hint\":\"Veuillez vérifier les champs indiqués et réessayer.\",\"text\":\"Échec de la validation\"}},\"message\":\"the list cursor expired\",\"page_kind\":\"cursor_expired\",\"platform\":\"VALIDATION_FAILED\",\"retryable\":false}}", "o2")
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>("en", "fr")), "{\"items\":[\"bolt\",\"nut\"],\"kind\":\"walk\",\"over\":false,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[\"bolt\"],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[\"nut\"],\"revision\":true}],\"refusal\":{\"class\":\"page\",\"code\":\"CURSOR_EXPIRED\",\"connect\":\"invalid_argument\",\"delivered_items\":2,\"delivered_pages\":2,\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Please review the highlighted fields and try again.\",\"text\":\"Validation failed\"},\"fr\":{\"hint\":\"Veuillez vérifier les champs indiqués et réessayer.\",\"text\":\"Échec de la validation\"}},\"message\":\"the list cursor expired\",\"page_kind\":\"cursor_expired\",\"platform\":\"VALIDATION_FAILED\",\"retryable\":false}}", "o2")
             t
         }
         op(OpRef(step = 5, stepText = "the caller received the part pages \"bolt|nut\"", index = 8, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o2", "[[\"bolt\"],[\"nut\"]]") }
@@ -264,23 +274,25 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         fixture(OpRef(step = 1, stepText = "the widget \"w1\" has the parts \"bolt,nut|washer\"", index = 1, op = "fixture", kind = "fixture"), "{\"op\":\"parts\",\"pages\":[[\"bolt\",\"nut\"],[\"washer\"]],\"widget\":\"w1\"}")
         op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller lists the parts of the widget \"w1\" with the page size 2 through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller lists the parts of the widget \"w1\" with the page size 2 through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 3, stepText = "the caller lists the parts of the widget \"w1\" with the page size 2 through the SDK", index = 4, op = "list.open", kind = "sdk", member = "listWidgetParts", idiom = "list")) {
-            val handle = r_o1.widgetsClient.listWidgetParts(widgetId = "w1", pageSize = 2u)
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the caller lists the parts of the widget \"w1\" with the page size 2 through the SDK", index = 4, op = "list.open", kind = "sdk", member = "listWidgetParts", idiom = "list")) {
+            val t = taken { r_o1.widgetsClient.listWidgetParts(widgetId = "w1", pageSize = 2u) }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 3, stepText = "the caller lists the parts of the widget \"w1\" with the page size 2 through the SDK", index = 5, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 3, stepText = "the caller lists the parts of the widget \"w1\" with the page size 2 through the SDK", index = 6, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -296,7 +308,7 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[\"bolt\",\"nut\",\"washer\"],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[\"bolt\",\"nut\"],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[\"washer\"],\"revision\":true}],\"refusal\":null}", "o2")
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[\"bolt\",\"nut\",\"washer\"],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[\"bolt\",\"nut\"],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[\"washer\"],\"revision\":true}],\"refusal\":null}", "o2")
             t
         }
         op(OpRef(step = 4, stepText = "the caller received the part pages \"bolt,nut|washer\"", index = 7, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o2", "[[\"bolt\",\"nut\"],[\"washer\"]]") }
@@ -313,23 +325,25 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         fixture(OpRef(step = 1, stepText = "the widget \"w1\" has the parts \"bolt,nut|washer\"", index = 1, op = "fixture", kind = "fixture"), "{\"op\":\"parts\",\"pages\":[[\"bolt\",\"nut\"],[\"washer\"]],\"widget\":\"w1\"}")
         op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller lists the parts of the widget \"w9\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller lists the parts of the widget \"w9\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 3, stepText = "the caller lists the parts of the widget \"w9\" through the SDK", index = 4, op = "list.open", kind = "sdk", member = "listWidgetParts", idiom = "list")) {
-            val handle = r_o1.widgetsClient.listWidgetParts(widgetId = "w9")
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the caller lists the parts of the widget \"w9\" through the SDK", index = 4, op = "list.open", kind = "sdk", member = "listWidgetParts", idiom = "list")) {
+            val t = taken { r_o1.widgetsClient.listWidgetParts(widgetId = "w9") }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 3, stepText = "the caller lists the parts of the widget \"w9\" through the SDK", index = 5, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 3, stepText = "the caller lists the parts of the widget \"w9\" through the SDK", index = 6, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -345,7 +359,7 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[],\"kind\":\"walk\",\"over\":false,\"pages\":[],\"refusal\":{\"class\":\"page\",\"code\":\"RESOURCE_NOT_FOUND\",\"connect\":\"not_found\",\"delivered_items\":0,\"delivered_pages\":0,\"formatted\":{\"en\":{\"text\":\"Not found\"},\"fr\":{\"text\":\"Introuvable\"}},\"message\":\"no such widget\",\"page_kind\":\"rpc\",\"platform\":\"RESOURCE_NOT_FOUND\",\"retryable\":false}}", "o2")
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>("en", "fr")), "{\"items\":[],\"kind\":\"walk\",\"over\":false,\"pages\":[],\"refusal\":{\"class\":\"page\",\"code\":\"RESOURCE_NOT_FOUND\",\"connect\":\"not_found\",\"delivered_items\":0,\"delivered_pages\":0,\"formatted\":{\"en\":{\"text\":\"Not found\"},\"fr\":{\"text\":\"Introuvable\"}},\"message\":\"no such widget\",\"page_kind\":\"rpc\",\"platform\":\"RESOURCE_NOT_FOUND\",\"retryable\":false}}", "o2")
             t
         }
         op(OpRef(step = 4, stepText = "the call is refused with the platform code \"RESOURCE_NOT_FOUND\"", index = 7, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o4", "{\"platform\":\"RESOURCE_NOT_FOUND\"}") }
@@ -362,17 +376,18 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller gets the widget \"w1\" through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller gets the widget \"w1\" through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o1 by Held(r_o1Opened)
         val r_o2 = op(OpRef(step = 2, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o2", Projector.of(t) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
             t
         }
         op(OpRef(step = 3, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 4, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
@@ -390,17 +405,18 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
         op(OpRef(step = 2, stepText = "the caller is inside the trace \"0af7651916cd43dd8448eb211c80319c\" at the span \"b7ad6b7169203331\"", index = 2, op = "host.trace", kind = "host")) { host.trace("0af7651916cd43dd8448eb211c80319c", "b7ad6b7169203331") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o1 by Held(r_o1Opened)
         val r_o2 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1", trace = CallTrace(traceparent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")) } }
             out.took(started)
-            out.record("o2", Projector.of(t) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
             t
         }
         op(OpRef(step = 4, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 5, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
@@ -416,17 +432,18 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller gets the widget \"w1\" through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller gets the widget \"w1\" through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o1 by Held(r_o1Opened)
         val r_o2 = op(OpRef(step = 2, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o2", Projector.of(t) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
             t
         }
         op(OpRef(step = 3, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 4, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
@@ -443,24 +460,26 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         fixture(OpRef(step = 1, stepText = "the widgets server has the widget \"w2\" named \"Bolt\"", index = 1, op = "fixture", kind = "fixture"), "{\"id\":\"w2\",\"name\":\"Bolt\",\"op\":\"widget\"}")
         op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller has opened a batch of the widgets \"w1,w2\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller has opened a batch of the widgets \"w1,w2\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 3, stepText = "the caller has opened a batch of the widgets \"w1,w2\" through the SDK", index = 4, op = "batch.open", kind = "sdk", member = "batchGetWidgets")) {
-            val handle = r_o1.widgetsClient.batchGetWidgets(listOf("w1", "w2"))
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the caller has opened a batch of the widgets \"w1,w2\" through the SDK", index = 4, op = "batch.open", kind = "sdk", member = "batchGetWidgets")) {
+            val t = taken { r_o1.widgetsClient.batchGetWidgets(listOf("w1", "w2")) }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        op(OpRef(step = 4, stepText = "the caller waits 1100 ms", index = 5, op = "wait", kind = "sdk")) { delay(1100L) }
+        var r_o2 by Held(r_o2Opened)
+        fixture(OpRef(step = 4, stepText = "the server saw 0 request(s)", index = 5, op = "fixture", kind = "fixture"), "{\"eq\":0,\"op\":\"count\"}")
         val r_o3 = op(OpRef(step = 5, stepText = "the caller reads the batch", index = 6, op = "batch.read", kind = "sdk", member = "BatchItem.Found(item)", idiom = "batch")) {
             val started = System.nanoTime()
             val t = taken { r_o2.toList().flatten() }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.values(it.map { item -> Projector.value((item as BatchItem.Found).item) }) }, "{\"kind\":\"values\",\"of\":[{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w2\",\"kind\":\"\",\"name\":\"Bolt\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}]}", "o2")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.values(it.map { item -> Projector.value((item as BatchItem.Found).item) }) }, "{\"kind\":\"values\",\"of\":[{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w2\",\"kind\":\"\",\"name\":\"Bolt\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}]}", "o2")
             t
         }
         op(OpRef(step = 6, stepText = "the batch delivered the widgets \"w1=Anvil,w2=Bolt\" in request order", index = 7, op = "expect.batch", kind = "expect", member = "BatchItem.Found(item)")) { Judge.batch(out, "o3", "[{\"id\":\"w1\",\"name\":\"Anvil\"},{\"id\":\"w2\",\"name\":\"Bolt\"}]", true) }
@@ -478,17 +497,18 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         fixture(OpRef(step = 1, stepText = "the widgets server refuses the first 2 requests as unavailable", index = 1, op = "fixture", kind = "fixture"), "{\"first\":2,\"kind\":\"unavailable\",\"op\":\"refuse\",\"service\":\"widgets\"}")
         op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o1 by Held(r_o1Opened)
         val r_o2 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o2", Projector.of(t) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
             t
         }
         op(OpRef(step = 4, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 5, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
@@ -506,17 +526,18 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         fixture(OpRef(step = 1, stepText = "the widgets server refuses the first 1 requests as resource exhausted with a Retry-After of 1 seconds", index = 1, op = "fixture", kind = "fixture"), "{\"first\":1,\"kind\":\"resource_exhausted\",\"op\":\"refuse\",\"retry_after_s\":1,\"service\":\"widgets\"}")
         op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o1 by Held(r_o1Opened)
         val r_o2 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o2", Projector.of(t) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
             t
         }
         op(OpRef(step = 4, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 5, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
@@ -533,17 +554,18 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         fixture(OpRef(step = 1, stepText = "the widgets server refuses the first 1 requests as resource exhausted with a Retry-After of 6 seconds", index = 1, op = "fixture", kind = "fixture"), "{\"first\":1,\"kind\":\"resource_exhausted\",\"op\":\"refuse\",\"retry_after_s\":6,\"service\":\"widgets\"}")
         op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o1 by Held(r_o1Opened)
         val r_o2 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o2", Projector.of(t) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"RATE_LIMITED\",\"connect\":\"resource_exhausted\",\"formatted\":{\"en\":{\"hint\":\"You're going too fast. Please slow down and try again.\",\"text\":\"Too many requests\"},\"fr\":{\"hint\":\"Vous allez trop vite. Veuillez ralentir et réessayer.\",\"text\":\"Trop de requêtes\"}},\"message\":\"the server is throttling\",\"platform\":\"RATE_LIMITED\",\"retryable\":true,\"wait_ms\":6000}}")
+            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"RATE_LIMITED\",\"connect\":\"resource_exhausted\",\"formatted\":{\"en\":{\"hint\":\"You're going too fast. Please slow down and try again.\",\"text\":\"Too many requests\"},\"fr\":{\"hint\":\"Vous allez trop vite. Veuillez ralentir et réessayer.\",\"text\":\"Trop de requêtes\"}},\"message\":\"the server is throttling\",\"platform\":\"RATE_LIMITED\",\"retryable\":true,\"wait_ms\":6000}}")
             t
         }
         op(OpRef(step = 4, stepText = "the call is refused with the platform code \"RATE_LIMITED\"", index = 5, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"platform\":\"RATE_LIMITED\"}") }
@@ -561,17 +583,18 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         fixture(OpRef(step = 1, stepText = "the widgets server fails the first 2 requests as internal", index = 1, op = "fixture", kind = "fixture"), "{\"first\":2,\"kind\":\"internal\",\"op\":\"refuse\",\"service\":\"widgets\"}")
         op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o1 by Held(r_o1Opened)
         val r_o2 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o2", Projector.of(t) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"INTERNAL_SERVER_ERROR\",\"connect\":\"internal\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the server failed\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}")
+            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"INTERNAL_SERVER_ERROR\",\"connect\":\"internal\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the server failed\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}")
             t
         }
         op(OpRef(step = 4, stepText = "the call is refused with the platform code \"INTERNAL_SERVER_ERROR\"", index = 5, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"platform\":\"INTERNAL_SERVER_ERROR\"}") }
@@ -588,17 +611,18 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
         op(OpRef(step = 2, stepText = "the caller's identity changes to \"bob\" before the first send", index = 2, op = "host.source", kind = "host")) { host.source("changes_before_send", 0L, "bob", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o1 by Held(r_o1Opened)
         val r_o2 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o2", Projector.of(t) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}")
+            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}")
             t
         }
         op(OpRef(step = 4, stepText = "the call is refused with the code \"IDENTITY_CHANGED\"", index = 5, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"code\":\"IDENTITY_CHANGED\"}") }
@@ -615,12 +639,13 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
         fixture(OpRef(step = 2, stepText = "the server switches the caller to \"bob\" while it handles a request", index = 2, op = "gate.hold", kind = "fixture"), "{\"nth\":1,\"op\":\"hold\"}")
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o1 by Held(r_o1Opened)
         val r_o3 = CoroutineScope(Dispatchers.Default).async { taken { r_o1.widgetsClient.getWidget(id = "w1") } }
         op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "spawn", kind = "sdk", member = "getWidget", idiom = "spawn")) { out.record("o3", Projector.unit("pending"), "{\"kind\":\"pending\"}") }
         fixture(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 5, op = "gate.await_held", kind = "fixture"), "{\"op\":\"await_held\"}")
@@ -630,7 +655,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = r_o3.await()
             out.took(started)
-            out.record("o4", Projector.of(t) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}")
+            out.record("o4", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}")
             t
         }
         op(OpRef(step = 4, stepText = "the call is refused with the code \"IDENTITY_CHANGED\"", index = 9, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o4", "{\"code\":\"IDENTITY_CHANGED\"}") }
@@ -641,62 +666,63 @@ class SdkCallTest {
     fun a_list_gives_each_page_its_own_call_budget() = SdkCallKit.scenario(
         title = "A list gives each page its own call budget",
         slug = "a_list_gives_each_page_its_own_call_budget",
-        opsExpected = 13,
+        opsExpected = 12,
     ) {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
-        fixture(OpRef(step = 1, stepText = "the numbers server takes 1100 ms to answer each page", index = 1, op = "fixture", kind = "fixture"), "{\"ms\":1100,\"op\":\"page_delay\"}")
-        op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        val r_o3 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 5, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
+        var r_o2 by Held(r_o2Opened)
+        val r_o3 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
-        val r_o4 = op(OpRef(step = 4, stepText = "the caller has read the first page of the list", index = 6, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
+        val r_o4 = op(OpRef(step = 3, stepText = "the caller has read the first page of the list", index = 5, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
             t
         }
-        val r_o5 = op(OpRef(step = 5, stepText = "the caller has read the next page of the list", index = 7, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
+        val r_o5 = op(OpRef(step = 4, stepText = "the caller has read the next page of the list", index = 6, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o5", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true}}", "o2")
+            out.record("o5", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true}}", "o2")
             t
         }
-        val r_o6 = op(OpRef(step = 6, stepText = "the caller has read the next page of the list", index = 8, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
+        val r_o6 = op(OpRef(step = 5, stepText = "the caller has read the next page of the list", index = 7, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o6", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}}", "o2")
+            out.record("o6", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}}", "o2")
             t
         }
-        val r_o7 = op(OpRef(step = 7, stepText = "the caller reads the next page of the list", index = 9, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
+        val r_o7 = op(OpRef(step = 6, stepText = "the caller reads the next page of the list", index = 8, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o7", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"end\"}", "o2")
+            out.record("o7", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"end\"}", "o2")
             t
         }
-        op(OpRef(step = 8, stepText = "the caller received the pages \"1,2|3,4|5\"", index = 10, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o2", "[[1,2],[3,4],[5]]") }
-        fixture(OpRef(step = 9, stepText = "the server saw 3 request(s)", index = 11, op = "fixture", kind = "fixture"), "{\"eq\":3,\"op\":\"count\"}")
-        fixture(OpRef(step = 10, stepText = "every request the server saw stated a call budget above 29000 ms and at most 30000 ms", index = 12, op = "fixture", kind = "fixture"), "{\"above_ms\":29000,\"at_most_ms\":30000,\"op\":\"budget\"}")
+        op(OpRef(step = 7, stepText = "the caller received the pages \"1,2|3,4|5\"", index = 9, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o2", "[[1,2],[3,4],[5]]") }
+        fixture(OpRef(step = 8, stepText = "the server saw 3 request(s)", index = 10, op = "fixture", kind = "fixture"), "{\"eq\":3,\"op\":\"count\"}")
+        fixture(OpRef(step = 9, stepText = "every request the server saw stated a call budget above 29000 ms and at most 30000 ms", index = 11, op = "fixture", kind = "fixture"), "{\"above_ms\":29000,\"at_most_ms\":30000,\"op\":\"budget\"}")
     }
 
     @Test
@@ -708,51 +734,53 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 3, stepText = "the caller has read the first page of the list", index = 5, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
             t
         }
         val r_o5 = op(OpRef(step = 4, stepText = "the caller has read the next page of the list", index = 6, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o5", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true}}", "o2")
+            out.record("o5", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true}}", "o2")
             t
         }
         val r_o6 = op(OpRef(step = 5, stepText = "the caller has read the next page of the list", index = 7, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o6", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}}", "o2")
+            out.record("o6", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}}", "o2")
             t
         }
         val r_o7 = op(OpRef(step = 6, stepText = "the caller reads the next page of the list", index = 8, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o7", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"end\"}", "o2")
+            out.record("o7", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"end\"}", "o2")
             t
         }
         op(OpRef(step = 7, stepText = "the caller received the pages \"1,2|3,4|5\"", index = 9, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o2", "[[1,2],[3,4],[5]]") }
@@ -770,23 +798,25 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller walks the numbers list by items through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller walks the numbers list by items through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller walks the numbers list by items through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller walks the numbers list by items through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller walks the numbers list by items through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 2, stepText = "the caller walks the numbers list by items through the SDK", index = 5, op = "walk", kind = "sdk", member = "items", idiom = "items")) {
@@ -799,7 +829,7 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(null, items, over, t.refusal), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"refusal\":null}", "o2")
+            out.record("o4", Projector.walk(null, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"refusal\":null}", "o2")
             t
         }
         op(OpRef(step = 3, stepText = "the caller received the items \"1,2,3,4,5\"", index = 6, op = "expect.items", kind = "expect")) { Judge.items(out, "o2", "[1,2,3,4,5]") }
@@ -815,23 +845,25 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller walks the numbers list by items and leaves after 3 items", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller walks the numbers list by items and leaves after 3 items", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller walks the numbers list by items and leaves after 3 items", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller walks the numbers list by items and leaves after 3 items", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller walks the numbers list by items and leaves after 3 items", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 2, stepText = "the caller walks the numbers list by items and leaves after 3 items", index = 5, op = "walk", kind = "sdk", member = "items", idiom = "leave")) {
@@ -844,7 +876,7 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null && items.size < 3
-            out.record("o4", Projector.walk(null, items, over, t.refusal), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":false,\"refusal\":null}", "o2")
+            out.record("o4", Projector.walk(null, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":false,\"refusal\":null}", "o2")
             t
         }
         op(OpRef(step = 3, stepText = "the caller received the items \"1,2,3\"", index = 6, op = "expect.items", kind = "expect")) { Judge.items(out, "o2", "[1,2,3]") }
@@ -852,7 +884,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o5", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"end\"}", "o2")
+            out.record("o5", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"end\"}", "o2")
             t
         }
         op(OpRef(step = 4, stepText = "the list gives nothing after the caller left", index = 8, op = "expect.over", kind = "expect")) { Judge.over(out, "o2") }
@@ -868,23 +900,25 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         fixture(OpRef(step = 1, stepText = "the numbers server refuses the cursor of page 3 as expired", index = 1, op = "fixture", kind = "fixture"), "{\"op\":\"expire_cursor\",\"page\":3,\"service\":\"numbers\"}")
         op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller walks the numbers list by pages through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller walks the numbers list by pages through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 3, stepText = "the caller walks the numbers list by pages through the SDK", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the caller walks the numbers list by pages through the SDK", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 3, stepText = "the caller walks the numbers list by pages through the SDK", index = 5, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 3, stepText = "the caller walks the numbers list by pages through the SDK", index = 6, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -900,7 +934,7 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3,4],\"kind\":\"walk\",\"over\":false,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true}],\"refusal\":{\"class\":\"page\",\"code\":\"CURSOR_EXPIRED\",\"connect\":\"invalid_argument\",\"delivered_items\":4,\"delivered_pages\":2,\"formatted\":{\"en\":{\"hint\":\"Please review the highlighted fields and try again.\",\"text\":\"Validation failed\"},\"fr\":{\"hint\":\"Veuillez vérifier les champs indiqués et réessayer.\",\"text\":\"Échec de la validation\"}},\"message\":\"the list cursor expired\",\"page_kind\":\"cursor_expired\",\"platform\":\"VALIDATION_FAILED\",\"retryable\":false}}", "o2")
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>("en", "fr")), "{\"items\":[1,2,3,4],\"kind\":\"walk\",\"over\":false,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true}],\"refusal\":{\"class\":\"page\",\"code\":\"CURSOR_EXPIRED\",\"connect\":\"invalid_argument\",\"delivered_items\":4,\"delivered_pages\":2,\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Please review the highlighted fields and try again.\",\"text\":\"Validation failed\"},\"fr\":{\"hint\":\"Veuillez vérifier les champs indiqués et réessayer.\",\"text\":\"Échec de la validation\"}},\"message\":\"the list cursor expired\",\"page_kind\":\"cursor_expired\",\"platform\":\"VALIDATION_FAILED\",\"retryable\":false}}", "o2")
             t
         }
         op(OpRef(step = 4, stepText = "the caller received the pages \"1,2|3,4\"", index = 7, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o2", "[[1,2],[3,4]]") }
@@ -916,23 +950,25 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server answers pages that cannot be decoded", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"garble\"}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller walks the numbers list by pages through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller walks the numbers list by pages through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller walks the numbers list by pages through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller walks the numbers list by pages through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller walks the numbers list by pages through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 2, stepText = "the caller walks the numbers list by pages through the SDK", index = 5, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -948,7 +984,7 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[],\"kind\":\"walk\",\"over\":false,\"pages\":[],\"refusal\":{\"class\":\"page\",\"code\":\"INTERNAL_SERVER_ERROR\",\"connect\":\"internal\",\"delivered_items\":0,\"delivered_pages\":0,\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"failed to decode response: unexpected end of buffer\",\"page_kind\":\"rpc\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2")
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>("en", "fr")), "{\"items\":[],\"kind\":\"walk\",\"over\":false,\"pages\":[],\"refusal\":{\"class\":\"page\",\"code\":\"INTERNAL_SERVER_ERROR\",\"connect\":\"internal\",\"delivered_items\":0,\"delivered_pages\":0,\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"failed to decode response: unexpected end of buffer\",\"page_kind\":\"rpc\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2")
             t
         }
         op(OpRef(step = 3, stepText = "the caller received the pages \"\"", index = 6, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o2", "[]") }
@@ -964,30 +1000,32 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller reads the first page of the numbers list through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller reads the first page of the numbers list through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller reads the first page of the numbers list through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller reads the first page of the numbers list through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller reads the first page of the numbers list through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 2, stepText = "the caller reads the first page of the numbers list through the SDK", index = 5, op = "list.first_page", kind = "sdk", member = "firstPage", idiom = "first_page")) {
             val started = System.nanoTime()
             val t = taken { r_o2.firstPage() }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
             t
         }
         op(OpRef(step = 3, stepText = "the first page holds the numbers \"1,2\"", index = 6, op = "expect.page", kind = "expect")) { Judge.page(out, "o4", "[1,2]", null) }
@@ -1003,30 +1041,32 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller reads the first page of the numbers list through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller reads the first page of the numbers list through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller reads the first page of the numbers list through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller reads the first page of the numbers list through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller reads the first page of the numbers list through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 2, stepText = "the caller reads the first page of the numbers list through the SDK", index = 5, op = "list.first_page", kind = "sdk", member = "firstPage", idiom = "first_page")) {
             val started = System.nanoTime()
             val t = taken { r_o2.firstPage() }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
             t
         }
         fixture(OpRef(step = 3, stepText = "the server has been quiet for 200 ms", index = 6, op = "gate.settle", kind = "fixture"), "{\"op\":\"settle\",\"quiet_ms\":200}")
@@ -1035,7 +1075,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o5", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"end\"}", "o2")
+            out.record("o5", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"end\"}", "o2")
             t
         }
         op(OpRef(step = 5, stepText = "the list ends after its first page", index = 9, op = "expect.over", kind = "expect")) { Judge.over(out, "o2") }
@@ -1051,30 +1091,32 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list(prefetch = 0u)
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list(prefetch = 0u) }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 3, stepText = "the caller reads the next page of the list", index = 5, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
             t
         }
         fixture(OpRef(step = 4, stepText = "the server has been quiet for 200 ms", index = 6, op = "gate.settle", kind = "fixture"), "{\"op\":\"settle\",\"quiet_ms\":200}")
@@ -1091,23 +1133,25 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead and then asked it to fetch ahead through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead and then asked it to fetch ahead through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead and then asked it to fetch ahead through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list(prefetch = 0u)
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead and then asked it to fetch ahead through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list(prefetch = 0u) }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead and then asked it to fetch ahead through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead and then asked it to fetch ahead through the SDK", index = 5, op = "list.with_prefetch", kind = "sdk", member = "withPrefetch", idiom = "prefetch")) { r_o2 = r_o2.withPrefetch(1u) }
@@ -1115,7 +1159,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
             t
         }
         fixture(OpRef(step = 4, stepText = "the server has been quiet for 200 ms", index = 7, op = "gate.settle", kind = "fixture"), "{\"op\":\"settle\",\"quiet_ms\":200}")
@@ -1132,23 +1176,25 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller reads the first page of the numbers list through the SDK having asked to fetch ahead", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller reads the first page of the numbers list through the SDK having asked to fetch ahead", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller reads the first page of the numbers list through the SDK having asked to fetch ahead", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller reads the first page of the numbers list through the SDK having asked to fetch ahead", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller reads the first page of the numbers list through the SDK having asked to fetch ahead", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         op(OpRef(step = 2, stepText = "the caller reads the first page of the numbers list through the SDK having asked to fetch ahead", index = 5, op = "list.with_prefetch", kind = "sdk", member = "withPrefetch", idiom = "prefetch")) { r_o2 = r_o2.withPrefetch(1u) }
@@ -1156,7 +1202,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { r_o2.firstPage() }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
             t
         }
         fixture(OpRef(step = 3, stepText = "the server has been quiet for 200 ms", index = 7, op = "gate.settle", kind = "fixture"), "{\"op\":\"settle\",\"quiet_ms\":200}")
@@ -1165,7 +1211,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o5", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"end\"}", "o2")
+            out.record("o5", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"end\"}", "o2")
             t
         }
         op(OpRef(step = 5, stepText = "the list ends after its first page", index = 10, op = "expect.over", kind = "expect")) { Judge.over(out, "o2") }
@@ -1181,30 +1227,32 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 3, stepText = "the caller reads the first page of the opened list", index = 5, op = "list.first_page", kind = "sdk", member = "firstPage", idiom = "first_page")) {
             val started = System.nanoTime()
             val t = taken { r_o2.firstPage() }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
             t
         }
         fixture(OpRef(step = 4, stepText = "the server has been quiet for 200 ms", index = 6, op = "gate.settle", kind = "fixture"), "{\"op\":\"settle\",\"quiet_ms\":200}")
@@ -1214,7 +1262,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o5", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"end\"}", "o2")
+            out.record("o5", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"end\"}", "o2")
             t
         }
         op(OpRef(step = 7, stepText = "the list ends after its first page", index = 10, op = "expect.over", kind = "expect")) { Judge.over(out, "o2") }
@@ -1231,23 +1279,25 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         op(OpRef(step = 3, stepText = "the caller has asked the opened list to fetch 1 page(s) ahead", index = 5, op = "list.with_prefetch", kind = "sdk", member = "withPrefetch", idiom = "prefetch")) { r_o2 = r_o2.withPrefetch(1u) }
@@ -1255,7 +1305,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { r_o2.firstPage() }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
             t
         }
         op(OpRef(step = 5, stepText = "the caller asks the opened list to fetch 0 page(s) ahead", index = 7, op = "list.with_prefetch", kind = "sdk", member = "withPrefetch", idiom = "prefetch")) { r_o2 = r_o2.withPrefetch(0u) }
@@ -1266,7 +1316,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o5", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"end\"}", "o2")
+            out.record("o5", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"end\"}", "o2")
             t
         }
         op(OpRef(step = 9, stepText = "the list ends after its first page", index = 12, op = "expect.over", kind = "expect")) { Judge.over(out, "o2") }
@@ -1282,37 +1332,39 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list(prefetch = 0u)
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list(prefetch = 0u) }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 3, stepText = "the caller has read the first page of the list", index = 5, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
             t
         }
         val r_o5 = op(OpRef(step = 4, stepText = "the caller reads the first page of the opened list", index = 6, op = "list.first_page", kind = "sdk", member = "firstPage", idiom = "first_page")) {
             val started = System.nanoTime()
             val t = taken { r_o2.firstPage() }
             out.took(started)
-            out.record("o5", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"READ_STARTED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"This change conflicts with another update. Please refresh and try again.\",\"text\":\"Conflict\"},\"fr\":{\"hint\":\"Ce changement est en conflit avec une autre mise à jour. Veuillez actualiser et réessayer.\",\"text\":\"Conflit\"}},\"message\":\"a read of this list has already begun\",\"platform\":\"CONFLICT\",\"retryable\":false}}", "o2")
+            out.record("o5", Projector.of(t, listOf<String>("en", "fr")) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"READ_STARTED\",\"connect\":\"failed_precondition\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"This change conflicts with another update. Please refresh and try again.\",\"text\":\"Conflict\"},\"fr\":{\"hint\":\"Ce changement est en conflit avec une autre mise à jour. Veuillez actualiser et réessayer.\",\"text\":\"Conflit\"}},\"message\":\"a read of this list has already begun\",\"platform\":\"CONFLICT\",\"retryable\":false}}", "o2")
             t
         }
         op(OpRef(step = 5, stepText = "the call is refused with the code \"READ_STARTED\"", index = 7, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o5", "{\"code\":\"READ_STARTED\"}") }
@@ -1328,37 +1380,39 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 3, stepText = "the caller has read the first page of the opened list", index = 5, op = "list.first_page", kind = "sdk", member = "firstPage", idiom = "first_page")) {
             val started = System.nanoTime()
             val t = taken { r_o2.firstPage() }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
             t
         }
         val r_o5 = op(OpRef(step = 4, stepText = "the caller reads the first page of the opened list", index = 6, op = "list.first_page", kind = "sdk", member = "firstPage", idiom = "first_page")) {
             val started = System.nanoTime()
             val t = taken { r_o2.firstPage() }
             out.took(started)
-            out.record("o5", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"READ_STARTED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"This change conflicts with another update. Please refresh and try again.\",\"text\":\"Conflict\"},\"fr\":{\"hint\":\"Ce changement est en conflit avec une autre mise à jour. Veuillez actualiser et réessayer.\",\"text\":\"Conflit\"}},\"message\":\"a read of this list has already begun\",\"platform\":\"CONFLICT\",\"retryable\":false}}", "o2")
+            out.record("o5", Projector.of(t, listOf<String>("en", "fr")) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"READ_STARTED\",\"connect\":\"failed_precondition\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"This change conflicts with another update. Please refresh and try again.\",\"text\":\"Conflict\"},\"fr\":{\"hint\":\"Ce changement est en conflit avec une autre mise à jour. Veuillez actualiser et réessayer.\",\"text\":\"Conflit\"}},\"message\":\"a read of this list has already begun\",\"platform\":\"CONFLICT\",\"retryable\":false}}", "o2")
             t
         }
         op(OpRef(step = 5, stepText = "the call is refused with the code \"READ_STARTED\"", index = 7, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o5", "{\"code\":\"READ_STARTED\"}") }
@@ -1374,23 +1428,25 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         op(OpRef(step = 3, stepText = "the caller has cancelled the list", index = 5, op = "list.cancel", kind = "sdk", member = "cancel", idiom = "cancel")) { r_o2.cancel() }
@@ -1398,7 +1454,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { r_o2.firstPage() }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>("en", "fr")) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2")
             t
         }
         op(OpRef(step = 5, stepText = "the call is refused with the code \"CANCELED\"", index = 7, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o4", "{\"code\":\"CANCELED\"}") }
@@ -1414,30 +1470,32 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller reads the first page of the numbers list through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host, ApiBonesSdkOptions(defaultPageSize = 2u))
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller reads the first page of the numbers list through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host, ApiBonesSdkOptions(defaultPageSize = 2u)) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 3, stepText = "the caller reads the first page of the numbers list through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the caller reads the first page of the numbers list through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 3, stepText = "the caller reads the first page of the numbers list through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 3, stepText = "the caller reads the first page of the numbers list through the SDK", index = 5, op = "list.first_page", kind = "sdk", member = "firstPage", idiom = "first_page")) {
             val started = System.nanoTime()
             val t = taken { r_o2.firstPage() }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
             t
         }
         op(OpRef(step = 4, stepText = "the first page holds the numbers \"1,2\"", index = 6, op = "expect.page", kind = "expect")) { Judge.page(out, "o4", "[1,2]", null) }
@@ -1453,30 +1511,32 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller reads the first page of the numbers list through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller reads the first page of the numbers list through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller reads the first page of the numbers list through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller reads the first page of the numbers list through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller reads the first page of the numbers list through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 2, stepText = "the caller reads the first page of the numbers list through the SDK", index = 5, op = "list.first_page", kind = "sdk", member = "firstPage", idiom = "first_page")) {
             val started = System.nanoTime()
             val t = taken { r_o2.firstPage() }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":false,\"items\":[],\"revision\":true}}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":false,\"items\":[],\"revision\":true}}", "o2")
             t
         }
         op(OpRef(step = 3, stepText = "the first page holds the numbers \"\"", index = 6, op = "expect.page", kind = "expect")) { Judge.page(out, "o4", "[]", null) }
@@ -1492,30 +1552,32 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 3, stepText = "the caller reads the next page of the list", index = 5, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
             t
         }
         op(OpRef(step = 4, stepText = "the numbers list exposes the span of its walk", index = 6, op = "expect.span", kind = "expect", member = "span")) { Judge.span(out, "o3", "present") }
@@ -1531,30 +1593,32 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
         op(OpRef(step = 2, stepText = "the tracer does not record", index = 2, op = "host.tracer", kind = "host", idiom = "host.span_start")) { host.tracer(false) }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 5, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":null}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":null}")
             t
         }
         val r_o4 = op(OpRef(step = 4, stepText = "the caller reads the next page of the list", index = 6, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
             t
         }
         op(OpRef(step = 5, stepText = "the numbers list exposes no span", index = 7, op = "expect.span", kind = "expect", member = "span")) { Judge.span(out, "o3", "absent") }
@@ -1570,30 +1634,32 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
         fixture(OpRef(step = 2, stepText = "the server switches the caller to \"bob\" while it handles the request for page 2", index = 2, op = "gate.hold", kind = "fixture"), "{\"nth\":2,\"op\":\"hold\"}")
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 5, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 4, stepText = "the caller has read the first page of the list", index = 6, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
             t
         }
         val r_o6 = CoroutineScope(Dispatchers.Default).async { taken { r_o2.next() } }
@@ -1605,7 +1671,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = r_o6.await()
             out.took(started)
-            out.record("o7", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"page\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"delivered_items\":2,\"delivered_pages\":1,\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"page_kind\":\"rpc\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o2")
+            out.record("o7", Projector.of(t, listOf<String>("en", "fr")) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"page\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"delivered_items\":2,\"delivered_pages\":1,\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"page_kind\":\"rpc\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o2")
             t
         }
         op(OpRef(step = 6, stepText = "the caller received the pages \"1,2\"", index = 12, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o2", "[[1,2]]") }
@@ -1623,30 +1689,32 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 3, stepText = "the caller has read the first page of the list", index = 5, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
             t
         }
         fixture(OpRef(step = 4, stepText = "the page after it has been fetched ahead", index = 6, op = "gate.settle", kind = "fixture"), "{\"op\":\"settle\",\"quiet_ms\":200}")
@@ -1655,7 +1723,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o5", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o2")
+            out.record("o5", Projector.of(t, listOf<String>("en", "fr")) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o2")
             t
         }
         op(OpRef(step = 7, stepText = "the caller received the pages \"1,2\"", index = 9, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o2", "[[1,2]]") }
@@ -1675,23 +1743,25 @@ class SdkCallTest {
         fixture(OpRef(step = 1, stepText = "the widgets server has the widget \"w2\" named \"Bolt\"", index = 1, op = "fixture", kind = "fixture"), "{\"id\":\"w2\",\"name\":\"Bolt\",\"op\":\"widget\"}")
         fixture(OpRef(step = 2, stepText = "the widgets server refuses the first 2 requests as unavailable", index = 2, op = "fixture", kind = "fixture"), "{\"first\":2,\"kind\":\"unavailable\",\"op\":\"refuse\",\"service\":\"widgets\"}")
         op(OpRef(step = 3, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 3, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 4, stepText = "the caller gets the widgets \"w1,w2\" through the SDK", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 4, stepText = "the caller gets the widgets \"w1,w2\" through the SDK", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 4, stepText = "the caller gets the widgets \"w1,w2\" through the SDK", index = 5, op = "batch.open", kind = "sdk", member = "batchGetWidgets")) {
-            val handle = r_o1.widgetsClient.batchGetWidgets(listOf("w1", "w2"))
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 4, stepText = "the caller gets the widgets \"w1,w2\" through the SDK", index = 5, op = "batch.open", kind = "sdk", member = "batchGetWidgets")) {
+            val t = taken { r_o1.widgetsClient.batchGetWidgets(listOf("w1", "w2")) }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 4, stepText = "the caller gets the widgets \"w1,w2\" through the SDK", index = 6, op = "batch.read", kind = "sdk", member = "BatchItem.Found(item)", idiom = "batch")) {
             val started = System.nanoTime()
             val t = taken { r_o2.toList().flatten() }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.values(it.map { item -> Projector.value((item as BatchItem.Found).item) }) }, "{\"kind\":\"values\",\"of\":[{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w2\",\"kind\":\"\",\"name\":\"Bolt\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}]}", "o2")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.values(it.map { item -> Projector.value((item as BatchItem.Found).item) }) }, "{\"kind\":\"values\",\"of\":[{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w2\",\"kind\":\"\",\"name\":\"Bolt\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}]}", "o2")
             t
         }
         op(OpRef(step = 5, stepText = "the batch delivered the widgets \"w1=Anvil,w2=Bolt\" in request order", index = 7, op = "expect.batch", kind = "expect", member = "BatchItem.Found(item)")) { Judge.batch(out, "o3", "[{\"id\":\"w1\",\"name\":\"Anvil\"},{\"id\":\"w2\",\"name\":\"Bolt\"}]", true) }
@@ -1711,18 +1781,20 @@ class SdkCallTest {
         fixture(OpRef(step = 1, stepText = "the widgets server has the widget \"w2\" named \"Bolt\"", index = 1, op = "fixture", kind = "fixture"), "{\"id\":\"w2\",\"name\":\"Bolt\",\"op\":\"widget\"}")
         op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
         fixture(OpRef(step = 3, stepText = "the server switches the caller to \"bob\" while it handles a request", index = 3, op = "gate.hold", kind = "fixture"), "{\"nth\":1,\"op\":\"hold\"}")
-        var r_o1 = op(OpRef(step = 4, stepText = "the caller gets the widgets \"w1,w2\" through the SDK", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 4, stepText = "the caller gets the widgets \"w1,w2\" through the SDK", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 4, stepText = "the caller gets the widgets \"w1,w2\" through the SDK", index = 5, op = "batch.open", kind = "sdk", member = "batchGetWidgets")) {
-            val handle = r_o1.widgetsClient.batchGetWidgets(listOf("w1", "w2"))
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 4, stepText = "the caller gets the widgets \"w1,w2\" through the SDK", index = 5, op = "batch.open", kind = "sdk", member = "batchGetWidgets")) {
+            val t = taken { r_o1.widgetsClient.batchGetWidgets(listOf("w1", "w2")) }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o4 = CoroutineScope(Dispatchers.Default).async { taken { r_o2.toList().flatten() } }
         op(OpRef(step = 4, stepText = "the caller gets the widgets \"w1,w2\" through the SDK", index = 6, op = "spawn", kind = "sdk", member = "BatchItem.Found(item)", idiom = "spawn")) { out.record("o4", Projector.unit("pending"), "{\"kind\":\"pending\"}") }
         fixture(OpRef(step = 4, stepText = "the caller gets the widgets \"w1,w2\" through the SDK", index = 7, op = "gate.await_held", kind = "fixture"), "{\"op\":\"await_held\"}")
@@ -1732,7 +1804,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = r_o4.await()
             out.took(started)
-            out.record("o5", Projector.of(t) { Projector.static(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"BATCH_IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the batch\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o2")
+            out.record("o5", Projector.of(t, listOf<String>("en", "fr")) { Projector.static(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"BATCH_IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the batch\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o2")
             t
         }
         op(OpRef(step = 5, stepText = "the call is refused with the code \"BATCH_IDENTITY_CHANGED\"", index = 11, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o5", "{\"code\":\"BATCH_IDENTITY_CHANGED\"}") }
@@ -1749,24 +1821,26 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the events server streams 3 ticks", index = 0, op = "fixture", kind = "fixture"), "{\"count\":3,\"op\":\"ticks\"}")
         fixture(OpRef(step = 1, stepText = "the events server waits 25 ms before each tick", index = 1, op = "fixture", kind = "fixture"), "{\"ms\":25,\"op\":\"tick_delay\"}")
         op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller watches the events through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller watches the events through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 3, stepText = "the caller watches the events through the SDK", index = 4, op = "watch.open", kind = "sdk", member = "watch")) {
-            val handle = r_o1.eventsClient.watch(3u)
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the caller watches the events through the SDK", index = 4, op = "watch.open", kind = "sdk", member = "watch")) {
+            val t = taken { r_o1.eventsClient.watch(3u) }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 3, stepText = "the caller watches the events through the SDK", index = 5, op = "watch.collect", kind = "sdk", idiom = "stream")) {
             val ticks = mutableListOf<Any?>()
             val started = System.nanoTime()
             val t = taken { out.stream("o2") { r_o2.pullIn(out.scope) }.collect { tick -> ticks.add(Projector.tick(tick)) } }
             out.took(started)
-            out.record("o3", Projector.ticks(ticks, t.refusal), "{\"kind\":\"ticks\",\"refusal\":null,\"ticks\":[0,1,2]}", "o2")
+            out.record("o3", Projector.ticks(ticks, t.refusal, listOf<String>()), "{\"kind\":\"ticks\",\"refusal\":null,\"ticks\":[0,1,2]}", "o2")
             t
         }
         op(OpRef(step = 4, stepText = "the caller received the ticks \"0,1,2\"", index = 6, op = "expect.ticks", kind = "expect")) { Judge.ticks(out, "o2", "[0,1,2]") }
@@ -1777,39 +1851,40 @@ class SdkCallTest {
     }
 
     @Test
-    fun a_stream_keeps_delivering_ticks_after_the_call_budget_has_passed() = SdkCallKit.scenario(
-        title = "A stream keeps delivering ticks after the call budget has passed",
-        slug = "a_stream_keeps_delivering_ticks_after_the_call_budget_has_passed",
-        opsExpected = 10,
+    fun a_stream_of_several_ticks_is_opened_with_no_call_budget() = SdkCallKit.scenario(
+        title = "A stream of several ticks is opened with no call budget",
+        slug = "a_stream_of_several_ticks_is_opened_with_no_call_budget",
+        opsExpected = 9,
     ) {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the events server streams 4 ticks", index = 0, op = "fixture", kind = "fixture"), "{\"count\":4,\"op\":\"ticks\"}")
-        fixture(OpRef(step = 1, stepText = "the events server waits 8000 ms before each tick", index = 1, op = "fixture", kind = "fixture"), "{\"ms\":8000,\"op\":\"tick_delay\"}")
-        op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller watches the events through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller watches the events through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 3, stepText = "the caller watches the events through the SDK", index = 4, op = "watch.open", kind = "sdk", member = "watch")) {
-            val handle = r_o1.eventsClient.watch(4u)
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller watches the events through the SDK", index = 3, op = "watch.open", kind = "sdk", member = "watch")) {
+            val t = taken { r_o1.eventsClient.watch(4u) }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        val r_o3 = op(OpRef(step = 3, stepText = "the caller watches the events through the SDK", index = 5, op = "watch.collect", kind = "sdk", idiom = "stream")) {
+        var r_o2 by Held(r_o2Opened)
+        val r_o3 = op(OpRef(step = 2, stepText = "the caller watches the events through the SDK", index = 4, op = "watch.collect", kind = "sdk", idiom = "stream")) {
             val ticks = mutableListOf<Any?>()
             val started = System.nanoTime()
             val t = taken { out.stream("o2") { r_o2.pullIn(out.scope) }.collect { tick -> ticks.add(Projector.tick(tick)) } }
             out.took(started)
-            out.record("o3", Projector.ticks(ticks, t.refusal), "{\"kind\":\"ticks\",\"refusal\":null,\"ticks\":[0,1,2,3]}", "o2")
+            out.record("o3", Projector.ticks(ticks, t.refusal, listOf<String>()), "{\"kind\":\"ticks\",\"refusal\":null,\"ticks\":[0,1,2,3]}", "o2")
             t
         }
-        op(OpRef(step = 4, stepText = "the caller received the ticks \"0,1,2,3\"", index = 6, op = "expect.ticks", kind = "expect")) { Judge.ticks(out, "o2", "[0,1,2,3]") }
-        op(OpRef(step = 5, stepText = "the watch lasted longer than the call budget", index = 7, op = "expect.elapsed", kind = "expect")) { Judge.elapsed(out, "o3", 30000L) }
-        op(OpRef(step = 6, stepText = "the watch was not refused", index = 8, op = "expect.no_error", kind = "expect")) { Judge.noError(out, "o3") }
-        fixture(OpRef(step = 7, stepText = "the server saw 1 request(s)", index = 9, op = "fixture", kind = "fixture"), "{\"eq\":1,\"op\":\"count\"}")
+        op(OpRef(step = 3, stepText = "the caller received the ticks \"0,1,2,3\"", index = 5, op = "expect.ticks", kind = "expect")) { Judge.ticks(out, "o2", "[0,1,2,3]") }
+        op(OpRef(step = 4, stepText = "the watch was not refused", index = 6, op = "expect.no_error", kind = "expect")) { Judge.noError(out, "o3") }
+        fixture(OpRef(step = 5, stepText = "the server saw 1 request(s)", index = 7, op = "fixture", kind = "fixture"), "{\"eq\":1,\"op\":\"count\"}")
+        fixture(OpRef(step = 6, stepText = "the request the server saw stated no call budget", index = 8, op = "fixture", kind = "fixture"), "{\"op\":\"no_budget\"}")
     }
 
     @Test
@@ -1821,24 +1896,26 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the events server streams 5 ticks", index = 0, op = "fixture", kind = "fixture"), "{\"count\":5,\"op\":\"ticks\"}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller watches the events through the SDK and leaves after 2 ticks", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller watches the events through the SDK and leaves after 2 ticks", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller watches the events through the SDK and leaves after 2 ticks", index = 3, op = "watch.open", kind = "sdk", member = "watch")) {
-            val handle = r_o1.eventsClient.watch(5u)
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller watches the events through the SDK and leaves after 2 ticks", index = 3, op = "watch.open", kind = "sdk", member = "watch")) {
+            val t = taken { r_o1.eventsClient.watch(5u) }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller watches the events through the SDK and leaves after 2 ticks", index = 4, op = "watch.collect", kind = "sdk", idiom = "leave")) {
             val ticks = mutableListOf<Any?>()
             val started = System.nanoTime()
             val t = taken { out.stream("o2") { r_o2.pullIn(out.scope) }.take(2).collect { tick -> ticks.add(Projector.tick(tick)) } }
             out.took(started)
-            out.record("o3", Projector.ticks(ticks, t.refusal), "{\"kind\":\"ticks\",\"refusal\":null,\"ticks\":[0,1]}", "o2")
+            out.record("o3", Projector.ticks(ticks, t.refusal, listOf<String>()), "{\"kind\":\"ticks\",\"refusal\":null,\"ticks\":[0,1]}", "o2")
             t
         }
         op(OpRef(step = 3, stepText = "the caller received the ticks \"0,1\"", index = 5, op = "expect.ticks", kind = "expect")) { Judge.ticks(out, "o2", "[0,1]") }
@@ -1846,7 +1923,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { out.received("o2", out.channel("o2") { r_o2.pullIn(out.scope) }.receiveCatching()) }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.static(Projector.tick(it)) }, "{\"kind\":\"end\"}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.static(Projector.tick(it)) }, "{\"kind\":\"end\"}", "o2")
             t
         }
         op(OpRef(step = 4, stepText = "the watch gives nothing after the caller left", index = 7, op = "expect.over", kind = "expect")) { Judge.over(out, "o2") }
@@ -1862,31 +1939,33 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the events server streams 3 ticks", index = 0, op = "fixture", kind = "fixture"), "{\"count\":3,\"op\":\"ticks\"}")
         fixture(OpRef(step = 1, stepText = "the events server refuses the first 1 requests as unauthenticated", index = 1, op = "fixture", kind = "fixture"), "{\"first\":1,\"kind\":\"unauthenticated\",\"op\":\"refuse\",\"service\":\"events\"}")
         op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller watches the events through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller watches the events through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 3, stepText = "the caller watches the events through the SDK", index = 4, op = "watch.open", kind = "sdk", member = "watch")) {
-            val handle = r_o1.eventsClient.watch(3u)
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the caller watches the events through the SDK", index = 4, op = "watch.open", kind = "sdk", member = "watch")) {
+            val t = taken { r_o1.eventsClient.watch(3u) }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 3, stepText = "the caller watches the events through the SDK", index = 5, op = "watch.collect", kind = "sdk", idiom = "stream")) {
             val ticks = mutableListOf<Any?>()
             val started = System.nanoTime()
             val t = taken { out.stream("o2") { r_o2.pullIn(out.scope) }.collect { tick -> ticks.add(Projector.tick(tick)) } }
             out.took(started)
-            out.record("o3", Projector.ticks(ticks, t.refusal), "{\"kind\":\"ticks\",\"refusal\":null,\"ticks\":[0,1,2]}", "o2")
+            out.record("o3", Projector.ticks(ticks, t.refusal, listOf<String>()), "{\"kind\":\"ticks\",\"refusal\":null,\"ticks\":[0,1,2]}", "o2")
             t
         }
         op(OpRef(step = 4, stepText = "the caller received the ticks \"0,1,2\"", index = 6, op = "expect.ticks", kind = "expect")) { Judge.ticks(out, "o2", "[0,1,2]") }
         op(OpRef(step = 5, stepText = "the watch was not refused", index = 7, op = "expect.no_error", kind = "expect")) { Judge.noError(out, "o3") }
         fixture(OpRef(step = 6, stepText = "the server saw 2 request(s)", index = 8, op = "fixture", kind = "fixture"), "{\"eq\":2,\"op\":\"count\"}")
-        op(OpRef(step = 7, stepText = "the credential source was asked to refresh 1 time(s)", index = 9, op = "expect.host", kind = "expect")) { Judge.host(host.told, host.refreshed, null, 1L) }
-        op(OpRef(step = 8, stepText = "the host was told 0 time(s) that a server refused the caller as unauthenticated", index = 10, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 0L, null) }
+        op(OpRef(step = 7, stepText = "the credential source was asked to refresh 1 time(s)", index = 9, op = "expect.host", kind = "expect")) { Judge.host(host.told, host.refreshed, null, 1L, host.asked) }
+        op(OpRef(step = 8, stepText = "the host was told 0 time(s) that a server refused the caller as unauthenticated", index = 10, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 0L, null, host.asked) }
     }
 
     @Test
@@ -1899,31 +1978,33 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the events server streams 3 ticks", index = 0, op = "fixture", kind = "fixture"), "{\"count\":3,\"op\":\"ticks\"}")
         fixture(OpRef(step = 1, stepText = "the events server refuses the first 2 requests as unauthenticated", index = 1, op = "fixture", kind = "fixture"), "{\"first\":2,\"kind\":\"unauthenticated\",\"op\":\"refuse\",\"service\":\"events\"}")
         op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller watches the events through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller watches the events through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 3, stepText = "the caller watches the events through the SDK", index = 4, op = "watch.open", kind = "sdk", member = "watch")) {
-            val handle = r_o1.eventsClient.watch(3u)
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the caller watches the events through the SDK", index = 4, op = "watch.open", kind = "sdk", member = "watch")) {
+            val t = taken { r_o1.eventsClient.watch(3u) }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 3, stepText = "the caller watches the events through the SDK", index = 5, op = "watch.collect", kind = "sdk", idiom = "stream")) {
             val ticks = mutableListOf<Any?>()
             val started = System.nanoTime()
             val t = taken { out.stream("o2") { r_o2.pullIn(out.scope) }.collect { tick -> ticks.add(Projector.tick(tick)) } }
             out.took(started)
-            out.record("o3", Projector.ticks(ticks, t.refusal), "{\"kind\":\"ticks\",\"refusal\":{\"class\":\"call\",\"code\":\"UNAUTHORIZED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller is not signed in\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false},\"ticks\":[]}", "o2")
+            out.record("o3", Projector.ticks(ticks, t.refusal, listOf<String>("en", "fr")), "{\"kind\":\"ticks\",\"refusal\":{\"class\":\"call\",\"code\":\"UNAUTHORIZED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller is not signed in\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false},\"ticks\":[]}", "o2")
             t
         }
         op(OpRef(step = 4, stepText = "the caller received the ticks \"\"", index = 6, op = "expect.ticks", kind = "expect")) { Judge.ticks(out, "o2", "[]") }
         op(OpRef(step = 5, stepText = "the call is refused as unauthenticated", index = 7, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o3", "{\"unauthenticated\":true}") }
         fixture(OpRef(step = 6, stepText = "the server saw 2 request(s)", index = 8, op = "fixture", kind = "fixture"), "{\"eq\":2,\"op\":\"count\"}")
-        op(OpRef(step = 7, stepText = "the credential source was asked to refresh 1 time(s)", index = 9, op = "expect.host", kind = "expect")) { Judge.host(host.told, host.refreshed, null, 1L) }
-        op(OpRef(step = 8, stepText = "the host was told 1 time(s) that a server refused the caller as unauthenticated", index = 10, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 1L, null) }
+        op(OpRef(step = 7, stepText = "the credential source was asked to refresh 1 time(s)", index = 9, op = "expect.host", kind = "expect")) { Judge.host(host.told, host.refreshed, null, 1L, host.asked) }
+        op(OpRef(step = 8, stepText = "the host was told 1 time(s) that a server refused the caller as unauthenticated", index = 10, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 1L, null, host.asked) }
     }
 
     @Test
@@ -1935,23 +2016,25 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the events server streams 3 ticks", index = 0, op = "fixture", kind = "fixture"), "{\"count\":3,\"op\":\"ticks\"}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"alice\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("alice", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller has opened a watch of the events through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller has opened a watch of the events through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller has opened a watch of the events through the SDK", index = 3, op = "watch.open", kind = "sdk", member = "watch")) {
-            val handle = r_o1.eventsClient.watch(3u)
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller has opened a watch of the events through the SDK", index = 3, op = "watch.open", kind = "sdk", member = "watch")) {
+            val t = taken { r_o1.eventsClient.watch(3u) }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 3, stepText = "the caller has read the first tick of the watch", index = 4, op = "watch.next", kind = "sdk", idiom = "stream")) {
             val started = System.nanoTime()
             val t = taken { out.received("o2", out.channel("o2") { r_o2.pullIn(out.scope) }.receiveCatching()) }
             out.took(started)
-            out.record("o3", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.static(Projector.tick(it)) }, "{\"kind\":\"static\",\"value\":0}", "o2")
+            out.record("o3", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.static(Projector.tick(it)) }, "{\"kind\":\"static\",\"value\":0}", "o2")
             t
         }
         op(OpRef(step = 4, stepText = "the caller switches to \"alice\" of organization \"globex\"", index = 5, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("alice", "globex") }
@@ -1959,7 +2042,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { out.received("o2", out.channel("o2") { r_o2.pullIn(out.scope) }.receiveCatching()) }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.static(Projector.tick(it)) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>("en", "fr")) { if (it == null) Projector.unit("end") else Projector.static(Projector.tick(it)) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o2")
             t
         }
         op(OpRef(step = 6, stepText = "the caller received the ticks \"0\"", index = 7, op = "expect.ticks", kind = "expect")) { Judge.ticks(out, "o2", "[0]") }
@@ -1969,7 +2052,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { out.received("o2", out.channel("o2") { r_o2.pullIn(out.scope) }.receiveCatching()) }
             out.took(started)
-            out.record("o5", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.static(Projector.tick(it)) }, "{\"kind\":\"end\"}", "o2")
+            out.record("o5", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.static(Projector.tick(it)) }, "{\"kind\":\"end\"}", "o2")
             t
         }
         op(OpRef(step = 9, stepText = "the watch has ended", index = 11, op = "expect.over", kind = "expect")) { Judge.over(out, "o2") }
@@ -1984,23 +2067,25 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the events server streams 3 ticks", index = 0, op = "fixture", kind = "fixture"), "{\"count\":3,\"op\":\"ticks\"}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"alice\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("alice", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller has opened a watch of the events through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller has opened a watch of the events through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller has opened a watch of the events through the SDK", index = 3, op = "watch.open", kind = "sdk", member = "watch")) {
-            val handle = r_o1.eventsClient.watch(3u)
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller has opened a watch of the events through the SDK", index = 3, op = "watch.open", kind = "sdk", member = "watch")) {
+            val t = taken { r_o1.eventsClient.watch(3u) }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 3, stepText = "the caller has read the first tick of the watch", index = 4, op = "watch.next", kind = "sdk", idiom = "stream")) {
             val started = System.nanoTime()
             val t = taken { out.received("o2", out.channel("o2") { r_o2.pullIn(out.scope) }.receiveCatching()) }
             out.took(started)
-            out.record("o3", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.static(Projector.tick(it)) }, "{\"kind\":\"static\",\"value\":0}", "o2")
+            out.record("o3", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.static(Projector.tick(it)) }, "{\"kind\":\"static\",\"value\":0}", "o2")
             t
         }
         op(OpRef(step = 4, stepText = "the caller's token is refreshed", index = 5, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("alice", "acme", "Bearer refreshed") }
@@ -2008,21 +2093,21 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { out.received("o2", out.channel("o2") { r_o2.pullIn(out.scope) }.receiveCatching()) }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.static(Projector.tick(it)) }, "{\"kind\":\"static\",\"value\":1}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.static(Projector.tick(it)) }, "{\"kind\":\"static\",\"value\":1}", "o2")
             t
         }
         val r_o5 = op(OpRef(step = 6, stepText = "the caller has read the next tick of the watch", index = 7, op = "watch.next", kind = "sdk", idiom = "stream")) {
             val started = System.nanoTime()
             val t = taken { out.received("o2", out.channel("o2") { r_o2.pullIn(out.scope) }.receiveCatching()) }
             out.took(started)
-            out.record("o5", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.static(Projector.tick(it)) }, "{\"kind\":\"static\",\"value\":2}", "o2")
+            out.record("o5", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.static(Projector.tick(it)) }, "{\"kind\":\"static\",\"value\":2}", "o2")
             t
         }
         val r_o6 = op(OpRef(step = 7, stepText = "the caller reads the next tick of the watch", index = 8, op = "watch.next", kind = "sdk", idiom = "stream")) {
             val started = System.nanoTime()
             val t = taken { out.received("o2", out.channel("o2") { r_o2.pullIn(out.scope) }.receiveCatching()) }
             out.took(started)
-            out.record("o6", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.static(Projector.tick(it)) }, "{\"kind\":\"end\"}", "o2")
+            out.record("o6", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.static(Projector.tick(it)) }, "{\"kind\":\"end\"}", "o2")
             t
         }
         op(OpRef(step = 8, stepText = "the caller received the ticks \"0,1,2\"", index = 9, op = "expect.ticks", kind = "expect")) { Judge.ticks(out, "o2", "[0,1,2]") }
@@ -2031,7 +2116,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { out.received("o2", out.channel("o2") { r_o2.pullIn(out.scope) }.receiveCatching()) }
             out.took(started)
-            out.record("o7", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.static(Projector.tick(it)) }, "{\"kind\":\"end\"}", "o2")
+            out.record("o7", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.static(Projector.tick(it)) }, "{\"kind\":\"end\"}", "o2")
             t
         }
         op(OpRef(step = 10, stepText = "the watch has ended", index = 12, op = "expect.over", kind = "expect")) { Judge.over(out, "o2") }
@@ -2047,23 +2132,25 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         fixture(OpRef(step = 1, stepText = "the numbers server has the pages \"1,2|3\"", index = 1, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3]]}")
         op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 5, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 6, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -2079,30 +2166,31 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2")
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2")
             t
         }
         op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 7, op = "expect.no_error", kind = "expect")) { Judge.noError(out, "o4") }
         fixture(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 8, op = "fixture", kind = "fixture"), "{\"op\":\"forget\"}")
         op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 9, op = "host.forget", kind = "host")) { host.forget() }
         fixture(OpRef(step = 4, stepText = "the widgets server refuses the first 2 requests as unauthenticated", index = 10, op = "fixture", kind = "fixture"), "{\"first\":2,\"kind\":\"unauthenticated\",\"op\":\"refuse\",\"service\":\"widgets\"}")
-        var r_o5 = op(OpRef(step = 5, stepText = "the caller gets the widget \"w1\" through the SDK", index = 11, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o5Opened = op(OpRef(step = 5, stepText = "the caller gets the widget \"w1\" through the SDK", index = 11, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o5", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o5 by Held(r_o5Opened)
         val r_o6 = op(OpRef(step = 5, stepText = "the caller gets the widget \"w1\" through the SDK", index = 12, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o5.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o6", Projector.of(t) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"UNAUTHORIZED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller is not signed in\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}")
+            out.record("o6", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"UNAUTHORIZED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller is not signed in\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}")
             t
         }
         op(OpRef(step = 6, stepText = "the call is refused as unauthenticated", index = 13, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o6", "{\"unauthenticated\":true}") }
         fixture(OpRef(step = 7, stepText = "the server saw 2 request(s)", index = 14, op = "fixture", kind = "fixture"), "{\"eq\":2,\"op\":\"count\"}")
-        op(OpRef(step = 8, stepText = "the credential source was asked to refresh 1 time(s)", index = 15, op = "expect.host", kind = "expect")) { Judge.host(host.told, host.refreshed, null, 1L) }
-        op(OpRef(step = 9, stepText = "the host was told 1 time(s) that a server refused the caller as unauthenticated", index = 16, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 1L, null) }
+        op(OpRef(step = 8, stepText = "the credential source was asked to refresh 1 time(s)", index = 15, op = "expect.host", kind = "expect")) { Judge.host(host.told, host.refreshed, null, 1L, host.asked) }
+        op(OpRef(step = 9, stepText = "the host was told 1 time(s) that a server refused the caller as unauthenticated", index = 16, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 1L, null, host.asked) }
         op(OpRef(step = 10, stepText = "the tracer ended every span it started with the status \"error\"", index = 17, op = "expect.tracer", kind = "expect", idiom = "host.span_end")) { Judge.tracer(out, host.spans(), "[]", "error", null) }
         op(OpRef(step = 11, stepText = "the caller's revision cache is empty", index = 18, op = "expect.cache", kind = "expect", member = "list", idiom = "cache")) {
             val cached = mutableListOf<Boolean>()
@@ -2125,23 +2213,25 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         fixture(OpRef(step = 1, stepText = "the numbers server has the pages \"1,2|3\"", index = 1, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3]]}")
         op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 5, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 6, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -2157,29 +2247,30 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2")
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2")
             t
         }
         op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 7, op = "expect.no_error", kind = "expect")) { Judge.noError(out, "o4") }
         fixture(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 8, op = "fixture", kind = "fixture"), "{\"op\":\"forget\"}")
         op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 9, op = "host.forget", kind = "host")) { host.forget() }
         op(OpRef(step = 4, stepText = "the caller's identity changes to \"bob\" before the first send", index = 10, op = "host.source", kind = "host")) { host.source("changes_before_send", 0L, "bob", "acme") }
-        var r_o5 = op(OpRef(step = 5, stepText = "the caller gets the widget \"w1\" through the SDK", index = 11, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o5Opened = op(OpRef(step = 5, stepText = "the caller gets the widget \"w1\" through the SDK", index = 11, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o5", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o5 by Held(r_o5Opened)
         val r_o6 = op(OpRef(step = 5, stepText = "the caller gets the widget \"w1\" through the SDK", index = 12, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o5.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o6", Projector.of(t) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}")
+            out.record("o6", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}")
             t
         }
         op(OpRef(step = 6, stepText = "the call is refused with the code \"IDENTITY_CHANGED\"", index = 13, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o6", "{\"code\":\"IDENTITY_CHANGED\"}") }
         fixture(OpRef(step = 7, stepText = "the server saw 0 request(s)", index = 14, op = "fixture", kind = "fixture"), "{\"eq\":0,\"op\":\"count\"}")
-        op(OpRef(step = 8, stepText = "the host was told 0 time(s) that a server refused the caller as unauthenticated", index = 15, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 0L, null) }
+        op(OpRef(step = 8, stepText = "the host was told 0 time(s) that a server refused the caller as unauthenticated", index = 15, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 0L, null, host.asked) }
         op(OpRef(step = 9, stepText = "the caller's revision cache is empty", index = 16, op = "expect.cache", kind = "expect", member = "list", idiom = "cache")) {
             val cached = mutableListOf<Boolean>()
             host.caller("ada", "acme")
@@ -2201,23 +2292,25 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         fixture(OpRef(step = 1, stepText = "the numbers server has the pages \"1,2|3\"", index = 1, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3]]}")
         op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 5, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 6, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -2233,30 +2326,32 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2")
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2")
             t
         }
         op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 7, op = "expect.no_error", kind = "expect")) { Judge.noError(out, "o4") }
         fixture(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 8, op = "fixture", kind = "fixture"), "{\"op\":\"forget\"}")
         op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 9, op = "host.forget", kind = "host")) { host.forget() }
         op(OpRef(step = 4, stepText = "the caller switches to \"bob\" of organization \"acme\"", index = 10, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("bob", "acme") }
-        var r_o5 = op(OpRef(step = 5, stepText = "the revision cache holds the numbers list", index = 11, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o5Opened = op(OpRef(step = 5, stepText = "the revision cache holds the numbers list", index = 11, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o5", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o6 = op(OpRef(step = 5, stepText = "the revision cache holds the numbers list", index = 12, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o5.numbersClient.list()
-            out.handle(handle)
+        var r_o5 by Held(r_o5Opened)
+        val r_o6Opened = op(OpRef(step = 5, stepText = "the revision cache holds the numbers list", index = 12, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o5.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o6", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o6 by Held(r_o6Opened)
         val r_o7 = op(OpRef(step = 5, stepText = "the revision cache holds the numbers list", index = 13, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o6.span }
             out.took(started)
-            out.record("o7", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}")
+            out.record("o7", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}")
             t
         }
         val r_o8 = op(OpRef(step = 5, stepText = "the revision cache holds the numbers list", index = 14, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -2272,29 +2367,30 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o8", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o6")
+            out.record("o8", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o6")
             t
         }
         op(OpRef(step = 5, stepText = "the revision cache holds the numbers list", index = 15, op = "expect.no_error", kind = "expect")) { Judge.noError(out, "o8") }
         fixture(OpRef(step = 5, stepText = "the revision cache holds the numbers list", index = 16, op = "fixture", kind = "fixture"), "{\"op\":\"forget\"}")
         op(OpRef(step = 5, stepText = "the revision cache holds the numbers list", index = 17, op = "host.forget", kind = "host")) { host.forget() }
         fixture(OpRef(step = 6, stepText = "the widgets server refuses the first 2 requests as unauthenticated", index = 18, op = "fixture", kind = "fixture"), "{\"first\":2,\"kind\":\"unauthenticated\",\"op\":\"refuse\",\"service\":\"widgets\"}")
-        var r_o9 = op(OpRef(step = 7, stepText = "the caller gets the widget \"w1\" through the SDK", index = 19, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o9Opened = op(OpRef(step = 7, stepText = "the caller gets the widget \"w1\" through the SDK", index = 19, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o9", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o9 by Held(r_o9Opened)
         val r_o10 = op(OpRef(step = 7, stepText = "the caller gets the widget \"w1\" through the SDK", index = 20, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o9.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o10", Projector.of(t) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"UNAUTHORIZED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller is not signed in\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}")
+            out.record("o10", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"UNAUTHORIZED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller is not signed in\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}")
             t
         }
         op(OpRef(step = 8, stepText = "the call is refused as unauthenticated", index = 21, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o10", "{\"unauthenticated\":true}") }
-        op(OpRef(step = 9, stepText = "the credential source was asked to refresh 1 time(s)", index = 22, op = "expect.host", kind = "expect")) { Judge.host(host.told, host.refreshed, null, 1L) }
-        op(OpRef(step = 10, stepText = "the host was told 1 time(s) that a server refused the caller as unauthenticated", index = 23, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 1L, null) }
+        op(OpRef(step = 9, stepText = "the credential source was asked to refresh 1 time(s)", index = 22, op = "expect.host", kind = "expect")) { Judge.host(host.told, host.refreshed, null, 1L, host.asked) }
+        op(OpRef(step = 10, stepText = "the host was told 1 time(s) that a server refused the caller as unauthenticated", index = 23, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 1L, null, host.asked) }
         op(OpRef(step = 11, stepText = "the revision cache still holds the numbers list of the other caller", index = 24, op = "expect.cache", kind = "expect", member = "list", idiom = "cache")) {
             val cached = mutableListOf<Boolean>()
             host.caller("ada", "acme")
@@ -2319,23 +2415,25 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 5, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -2351,57 +2449,59 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o2")
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o2")
             t
         }
         op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 6, op = "expect.no_error", kind = "expect")) { Judge.noError(out, "o4") }
         fixture(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 7, op = "fixture", kind = "fixture"), "{\"op\":\"forget\"}")
         op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 8, op = "host.forget", kind = "host")) { host.forget() }
-        var r_o5 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 9, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o5Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 9, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o5", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o6 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 10, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o5.numbersClient.list()
-            out.handle(handle)
+        var r_o5 by Held(r_o5Opened)
+        val r_o6Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 10, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o5.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o6", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o6 by Held(r_o6Opened)
         val r_o7 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 11, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o6.span }
             out.took(started)
-            out.record("o7", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}")
+            out.record("o7", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}")
             t
         }
         val r_o8 = op(OpRef(step = 4, stepText = "the caller has read the first page of the list", index = 12, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o6.next() }
             out.took(started)
-            out.record("o8", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o6")
+            out.record("o8", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o6")
             t
         }
         val r_o9 = op(OpRef(step = 5, stepText = "the caller has read the next page of the list", index = 13, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o6.next() }
             out.took(started)
-            out.record("o9", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":true,\"items\":[3,4],\"revision\":true}}", "o6")
+            out.record("o9", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":true,\"items\":[3,4],\"revision\":true}}", "o6")
             t
         }
         val r_o10 = op(OpRef(step = 6, stepText = "the caller has read the next page of the list", index = 14, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o6.next() }
             out.took(started)
-            out.record("o10", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":false,\"items\":[5],\"revision\":true}}", "o6")
+            out.record("o10", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":false,\"items\":[5],\"revision\":true}}", "o6")
             t
         }
         val r_o11 = op(OpRef(step = 7, stepText = "the caller reads the next page of the list", index = 15, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o6.next() }
             out.took(started)
-            out.record("o11", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"end\"}", "o6")
+            out.record("o11", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"end\"}", "o6")
             t
         }
         op(OpRef(step = 8, stepText = "the caller received the pages \"1,2|3,4|5\"", index = 16, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o6", "[[1,2],[3,4],[5]]") }
@@ -2418,23 +2518,25 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 5, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -2450,7 +2552,7 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o2")
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o2")
             t
         }
         op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 6, op = "expect.no_error", kind = "expect")) { Judge.noError(out, "o4") }
@@ -2458,51 +2560,53 @@ class SdkCallTest {
         op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 8, op = "host.forget", kind = "host")) { host.forget() }
         op(OpRef(step = 3, stepText = "the caller dropped every page and the host collected its garbage", index = 9, op = "release", kind = "sdk", idiom = "drop")) { out.release() }
         op(OpRef(step = 3, stepText = "the caller dropped every page and the host collected its garbage", index = 10, op = "release", kind = "sdk", idiom = "gc")) { out.release(); SdkCallKit.gc() }
-        var r_o5 = op(OpRef(step = 4, stepText = "the caller has opened a list of the numbers through the SDK", index = 11, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o5Opened = op(OpRef(step = 4, stepText = "the caller has opened a list of the numbers through the SDK", index = 11, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o5", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o6 = op(OpRef(step = 4, stepText = "the caller has opened a list of the numbers through the SDK", index = 12, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o5.numbersClient.list()
-            out.handle(handle)
+        var r_o5 by Held(r_o5Opened)
+        val r_o6Opened = op(OpRef(step = 4, stepText = "the caller has opened a list of the numbers through the SDK", index = 12, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o5.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o6", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o6 by Held(r_o6Opened)
         val r_o7 = op(OpRef(step = 4, stepText = "the caller has opened a list of the numbers through the SDK", index = 13, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o6.span }
             out.took(started)
-            out.record("o7", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}")
+            out.record("o7", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}")
             t
         }
         val r_o8 = op(OpRef(step = 5, stepText = "the caller has read the first page of the list", index = 14, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o6.next() }
             out.took(started)
-            out.record("o8", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o6")
+            out.record("o8", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o6")
             t
         }
         val r_o9 = op(OpRef(step = 6, stepText = "the caller has read the next page of the list", index = 15, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o6.next() }
             out.took(started)
-            out.record("o9", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":true,\"items\":[3,4],\"revision\":true}}", "o6")
+            out.record("o9", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":true,\"items\":[3,4],\"revision\":true}}", "o6")
             t
         }
         val r_o10 = op(OpRef(step = 7, stepText = "the caller has read the next page of the list", index = 16, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o6.next() }
             out.took(started)
-            out.record("o10", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":false,\"items\":[5],\"revision\":true}}", "o6")
+            out.record("o10", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":false,\"items\":[5],\"revision\":true}}", "o6")
             t
         }
         val r_o11 = op(OpRef(step = 8, stepText = "the caller reads the next page of the list", index = 17, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o6.next() }
             out.took(started)
-            out.record("o11", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"end\"}", "o6")
+            out.record("o11", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"end\"}", "o6")
             t
         }
         op(OpRef(step = 9, stepText = "the caller received the pages \"1,2|3,4|5\"", index = 18, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o6", "[[1,2],[3,4],[5]]") }
@@ -2514,28 +2618,30 @@ class SdkCallTest {
     fun a_list_whose_items_encode_to_more_than_1_mib_is_never_replayed_from_the_revision_cache() = SdkCallKit.scenario(
         title = "A list whose items encode to more than 1 MiB is never replayed from the revision cache",
         slug = "a_list_whose_items_encode_to_more_than_1_mib_is_never_replayed_from_the_revision_cache",
-        opsExpected = 15,
+        opsExpected = 16,
     ) {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has 2 pages of 200000 numbers each", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages_seq\",\"pages\":2,\"size\":200000}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller has walked the numbers list through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller has walked the numbers list through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller has walked the numbers list through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller has walked the numbers list through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller has walked the numbers list through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 2, stepText = "the caller has walked the numbers list through the SDK", index = 5, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -2551,41 +2657,51 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[{\"seq\":[1,400000]}],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[{\"seq\":[1,200000]}],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[{\"seq\":[200001,400000]}],\"revision\":true}],\"refusal\":null}", "o2")
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[{\"seq\":[1,400000]}],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[{\"seq\":[1,200000]}],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[{\"seq\":[200001,400000]}],\"revision\":true}],\"refusal\":null}", "o2")
             t
         }
         op(OpRef(step = 2, stepText = "the caller has walked the numbers list through the SDK", index = 6, op = "expect.no_error", kind = "expect")) { Judge.noError(out, "o4") }
         fixture(OpRef(step = 2, stepText = "the caller has walked the numbers list through the SDK", index = 7, op = "fixture", kind = "fixture"), "{\"op\":\"forget\"}")
         op(OpRef(step = 2, stepText = "the caller has walked the numbers list through the SDK", index = 8, op = "host.forget", kind = "host")) { host.forget() }
-        var r_o5 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 9, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        val r_o5Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 9, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o5", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o5 by Held(r_o5Opened)
         val r_o6 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 10, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o5.span }
             out.took(started)
-            out.record("o6", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}")
+            out.record("o6", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}")
             t
         }
         val r_o7 = op(OpRef(step = 4, stepText = "the caller has read the first page of the list", index = 11, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o5.next() }
             out.took(started)
-            out.record("o7", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[{\"seq\":[1,200000]}],\"revision\":true}}", "o5")
+            out.record("o7", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[{\"seq\":[1,200000]}],\"revision\":true}}", "o5")
             t
         }
         val r_o8 = op(OpRef(step = 5, stepText = "the caller reads the next page of the list", index = 12, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o5.next() }
             out.took(started)
-            out.record("o8", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":false,\"items\":[{\"seq\":[200001,400000]}],\"revision\":true}}", "o5")
+            out.record("o8", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":false,\"items\":[{\"seq\":[200001,400000]}],\"revision\":true}}", "o5")
             t
         }
         op(OpRef(step = 6, stepText = "no page the caller received came from the revision cache", index = 13, op = "expect.from_cache", kind = "expect")) { Judge.fromCache(out, "o5", false) }
         fixture(OpRef(step = 7, stepText = "the server saw 2 request(s)", index = 14, op = "fixture", kind = "fixture"), "{\"eq\":2,\"op\":\"count\"}")
+        op(OpRef(step = 8, stepText = "the caller's revision cache is empty", index = 15, op = "expect.cache", kind = "expect", member = "list", idiom = "cache")) {
+            val cached = mutableListOf<Boolean>()
+            host.caller("ada", "acme")
+            val r_cache_sdk = ApiBonesSdk(baseUrl, host)
+            query("{\"op\":\"mark\"}")
+            r_cache_sdk.numbersClient.list().pages().collect { page -> cached.add(page.fromCache) }
+            Judge.cached("pages of the cache list", cached, false)
+            query("{\"carried\":false,\"op\":\"revision\"}")
+        }
     }
 
     @Test
@@ -2597,23 +2713,25 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller lists the numbers with the page size 2 through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller lists the numbers with the page size 2 through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller lists the numbers with the page size 2 through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list(pageSize = 2u)
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller lists the numbers with the page size 2 through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list(pageSize = 2u) }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller lists the numbers with the page size 2 through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 2, stepText = "the caller lists the numbers with the page size 2 through the SDK", index = 5, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -2629,7 +2747,7 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o2")
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o2")
             t
         }
         op(OpRef(step = 3, stepText = "the caller received the pages \"1,2|3,4|5\"", index = 6, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o2", "[[1,2],[3,4],[5]]") }
@@ -2645,23 +2763,25 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 5, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -2677,50 +2797,52 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o2")
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o2")
             t
         }
         op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 6, op = "expect.no_error", kind = "expect")) { Judge.noError(out, "o4") }
         fixture(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 7, op = "fixture", kind = "fixture"), "{\"op\":\"forget\"}")
         op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 8, op = "host.forget", kind = "host")) { host.forget() }
-        var r_o5 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers at another address of the server through the SDK", index = 9, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(altBaseUrl, host)
-            out.handle(handle)
+        val r_o5Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers at another address of the server through the SDK", index = 9, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(altBaseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o5", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o6 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers at another address of the server through the SDK", index = 10, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o5.numbersClient.list()
-            out.handle(handle)
+        var r_o5 by Held(r_o5Opened)
+        val r_o6Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers at another address of the server through the SDK", index = 10, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o5.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o6", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o6 by Held(r_o6Opened)
         val r_o7 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers at another address of the server through the SDK", index = 11, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o6.span }
             out.took(started)
-            out.record("o7", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}")
+            out.record("o7", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}")
             t
         }
         val r_o8 = op(OpRef(step = 4, stepText = "the caller has read the first page of the list", index = 12, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o6.next() }
             out.took(started)
-            out.record("o8", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o6")
+            out.record("o8", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o6")
             t
         }
         val r_o9 = op(OpRef(step = 5, stepText = "the caller has read the next page of the list", index = 13, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o6.next() }
             out.took(started)
-            out.record("o9", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true}}", "o6")
+            out.record("o9", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true}}", "o6")
             t
         }
         val r_o10 = op(OpRef(step = 6, stepText = "the caller reads the next page of the list", index = 14, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o6.next() }
             out.took(started)
-            out.record("o10", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}}", "o6")
+            out.record("o10", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}}", "o6")
             t
         }
         op(OpRef(step = 7, stepText = "the caller received the pages \"1,2|3,4|5\"", index = 15, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o6", "[[1,2],[3,4],[5]]") }
@@ -2737,23 +2859,25 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 5, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -2769,36 +2893,38 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o2")
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o2")
             t
         }
         op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 6, op = "expect.no_error", kind = "expect")) { Judge.noError(out, "o4") }
         fixture(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 7, op = "fixture", kind = "fixture"), "{\"op\":\"forget\"}")
         op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 8, op = "host.forget", kind = "host")) { host.forget() }
-        var r_o5 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 9, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o5Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 9, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o5", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o6 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 10, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o5.numbersClient.list()
-            out.handle(handle)
+        var r_o5 by Held(r_o5Opened)
+        val r_o6Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 10, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o5.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o6", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o6 by Held(r_o6Opened)
         val r_o7 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 11, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o6.span }
             out.took(started)
-            out.record("o7", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}")
+            out.record("o7", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}")
             t
         }
         val r_o8 = op(OpRef(step = 4, stepText = "the caller has read the first page of the list", index = 12, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o6.next() }
             out.took(started)
-            out.record("o8", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o6")
+            out.record("o8", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o6")
             t
         }
         op(OpRef(step = 5, stepText = "the caller switches to \"bob\" of organization \"acme\"", index = 13, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("bob", "acme") }
@@ -2806,12 +2932,12 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { r_o6.next() }
             out.took(started)
-            out.record("o9", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o6")
+            out.record("o9", Projector.of(t, listOf<String>("en", "fr")) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o6")
             t
         }
         op(OpRef(step = 7, stepText = "the call is refused with the code \"IDENTITY_CHANGED\"", index = 15, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o9", "{\"code\":\"IDENTITY_CHANGED\"}") }
         op(OpRef(step = 8, stepText = "the caller received the pages \"1,2\"", index = 16, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o6", "[[1,2]]") }
-        op(OpRef(step = 9, stepText = "the host was told 0 time(s) that a server refused the caller as unauthenticated", index = 17, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 0L, null) }
+        op(OpRef(step = 9, stepText = "the host was told 0 time(s) that a server refused the caller as unauthenticated", index = 17, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 0L, null, host.asked) }
         op(OpRef(step = 10, stepText = "the caller's revision cache is empty", index = 18, op = "expect.cache", kind = "expect", member = "list", idiom = "cache")) {
             val cached = mutableListOf<Boolean>()
             host.caller("ada", "acme")
@@ -2836,23 +2962,25 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"bob\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("bob", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 5, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -2868,30 +2996,32 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o2")
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o2")
             t
         }
         op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 6, op = "expect.no_error", kind = "expect")) { Judge.noError(out, "o4") }
         fixture(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 7, op = "fixture", kind = "fixture"), "{\"op\":\"forget\"}")
         op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 8, op = "host.forget", kind = "host")) { host.forget() }
         op(OpRef(step = 3, stepText = "the caller switches to \"ada\" of organization \"acme\"", index = 9, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o5 = op(OpRef(step = 4, stepText = "the revision cache holds the numbers list", index = 10, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o5Opened = op(OpRef(step = 4, stepText = "the revision cache holds the numbers list", index = 10, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o5", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o6 = op(OpRef(step = 4, stepText = "the revision cache holds the numbers list", index = 11, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o5.numbersClient.list()
-            out.handle(handle)
+        var r_o5 by Held(r_o5Opened)
+        val r_o6Opened = op(OpRef(step = 4, stepText = "the revision cache holds the numbers list", index = 11, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o5.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o6", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o6 by Held(r_o6Opened)
         val r_o7 = op(OpRef(step = 4, stepText = "the revision cache holds the numbers list", index = 12, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o6.span }
             out.took(started)
-            out.record("o7", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}")
+            out.record("o7", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}")
             t
         }
         val r_o8 = op(OpRef(step = 4, stepText = "the revision cache holds the numbers list", index = 13, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -2907,36 +3037,38 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o8", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o6")
+            out.record("o8", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2,3,4,5],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[5],\"revision\":true}],\"refusal\":null}", "o6")
             t
         }
         op(OpRef(step = 4, stepText = "the revision cache holds the numbers list", index = 14, op = "expect.no_error", kind = "expect")) { Judge.noError(out, "o8") }
         fixture(OpRef(step = 4, stepText = "the revision cache holds the numbers list", index = 15, op = "fixture", kind = "fixture"), "{\"op\":\"forget\"}")
         op(OpRef(step = 4, stepText = "the revision cache holds the numbers list", index = 16, op = "host.forget", kind = "host")) { host.forget() }
-        var r_o9 = op(OpRef(step = 5, stepText = "the caller has opened a list of the numbers through the SDK", index = 17, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o9Opened = op(OpRef(step = 5, stepText = "the caller has opened a list of the numbers through the SDK", index = 17, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o9", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o10 = op(OpRef(step = 5, stepText = "the caller has opened a list of the numbers through the SDK", index = 18, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o9.numbersClient.list()
-            out.handle(handle)
+        var r_o9 by Held(r_o9Opened)
+        val r_o10Opened = op(OpRef(step = 5, stepText = "the caller has opened a list of the numbers through the SDK", index = 18, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o9.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o10", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o10 by Held(r_o10Opened)
         val r_o11 = op(OpRef(step = 5, stepText = "the caller has opened a list of the numbers through the SDK", index = 19, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o10.span }
             out.took(started)
-            out.record("o11", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp3\"}")
+            out.record("o11", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp3\"}")
             t
         }
         val r_o12 = op(OpRef(step = 6, stepText = "the caller has read the first page of the list", index = 20, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o10.next() }
             out.took(started)
-            out.record("o12", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o10")
+            out.record("o12", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":true,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o10")
             t
         }
         op(OpRef(step = 7, stepText = "the caller switches to \"carol\" of organization \"acme\"", index = 21, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("carol", "acme") }
@@ -2944,12 +3076,12 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { r_o10.next() }
             out.took(started)
-            out.record("o13", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o10")
+            out.record("o13", Projector.of(t, listOf<String>("en", "fr")) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o10")
             t
         }
         op(OpRef(step = 9, stepText = "the call is refused with the code \"IDENTITY_CHANGED\"", index = 23, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o13", "{\"code\":\"IDENTITY_CHANGED\"}") }
         op(OpRef(step = 10, stepText = "the caller received the pages \"1,2\"", index = 24, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o10", "[[1,2]]") }
-        op(OpRef(step = 11, stepText = "the host was told 0 time(s) that a server refused the caller as unauthenticated", index = 25, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 0L, null) }
+        op(OpRef(step = 11, stepText = "the host was told 0 time(s) that a server refused the caller as unauthenticated", index = 25, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 0L, null, host.asked) }
         op(OpRef(step = 12, stepText = "the revision cache no longer holds the numbers list of the caller who was replaying", index = 26, op = "expect.cache", kind = "expect", member = "list", idiom = "cache")) {
             val cached = mutableListOf<Boolean>()
             host.caller("ada", "acme")
@@ -2987,23 +3119,25 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 5, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -3019,43 +3153,45 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2")
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2")
             t
         }
         op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 6, op = "expect.no_error", kind = "expect")) { Judge.noError(out, "o4") }
         fixture(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 7, op = "fixture", kind = "fixture"), "{\"op\":\"forget\"}")
         op(OpRef(step = 2, stepText = "the revision cache holds the numbers list", index = 8, op = "host.forget", kind = "host")) { host.forget() }
         fixture(OpRef(step = 3, stepText = "the numbers server refuses the first 2 requests as unauthenticated", index = 9, op = "fixture", kind = "fixture"), "{\"first\":2,\"kind\":\"unauthenticated\",\"op\":\"refuse\",\"service\":\"numbers\"}")
-        var r_o5 = op(OpRef(step = 4, stepText = "the caller has opened a list of the numbers through the SDK", index = 10, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o5Opened = op(OpRef(step = 4, stepText = "the caller has opened a list of the numbers through the SDK", index = 10, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o5", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o6 = op(OpRef(step = 4, stepText = "the caller has opened a list of the numbers through the SDK", index = 11, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o5.numbersClient.list()
-            out.handle(handle)
+        var r_o5 by Held(r_o5Opened)
+        val r_o6Opened = op(OpRef(step = 4, stepText = "the caller has opened a list of the numbers through the SDK", index = 11, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o5.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o6", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o6 by Held(r_o6Opened)
         val r_o7 = op(OpRef(step = 4, stepText = "the caller has opened a list of the numbers through the SDK", index = 12, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o6.span }
             out.took(started)
-            out.record("o7", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}")
+            out.record("o7", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}")
             t
         }
         val r_o8 = op(OpRef(step = 5, stepText = "the caller reads the next page of the list", index = 13, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o6.next() }
             out.took(started)
-            out.record("o8", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"page\",\"code\":\"UNAUTHORIZED\",\"connect\":\"unauthenticated\",\"delivered_items\":0,\"delivered_pages\":0,\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller is not signed in\",\"page_kind\":\"rpc\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o6")
+            out.record("o8", Projector.of(t, listOf<String>("en", "fr")) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"page\",\"code\":\"UNAUTHORIZED\",\"connect\":\"unauthenticated\",\"delivered_items\":0,\"delivered_pages\":0,\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller is not signed in\",\"page_kind\":\"rpc\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}", "o6")
             t
         }
         op(OpRef(step = 6, stepText = "the call is refused as unauthenticated", index = 14, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o8", "{\"unauthenticated\":true}") }
         fixture(OpRef(step = 7, stepText = "the server saw 2 request(s)", index = 15, op = "fixture", kind = "fixture"), "{\"eq\":2,\"op\":\"count\"}")
-        op(OpRef(step = 8, stepText = "the credential source was asked to refresh 1 time(s)", index = 16, op = "expect.host", kind = "expect")) { Judge.host(host.told, host.refreshed, null, 1L) }
-        op(OpRef(step = 9, stepText = "the host was told 1 time(s) that a server refused the caller as unauthenticated", index = 17, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 1L, null) }
+        op(OpRef(step = 8, stepText = "the credential source was asked to refresh 1 time(s)", index = 16, op = "expect.host", kind = "expect")) { Judge.host(host.told, host.refreshed, null, 1L, host.asked) }
+        op(OpRef(step = 9, stepText = "the host was told 1 time(s) that a server refused the caller as unauthenticated", index = 17, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 1L, null, host.asked) }
         op(OpRef(step = 10, stepText = "the caller's revision cache is empty", index = 18, op = "expect.cache", kind = "expect", member = "list", idiom = "cache")) {
             val cached = mutableListOf<Boolean>()
             host.caller("ada", "acme")
@@ -3076,23 +3212,25 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller's session holds the numbers list", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller's session holds the numbers list", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller's session holds the numbers list", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller's session holds the numbers list", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller's session holds the numbers list", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 2, stepText = "the caller's session holds the numbers list", index = 5, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -3108,24 +3246,25 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2")
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2")
             t
         }
         op(OpRef(step = 2, stepText = "the caller's session holds the numbers list", index = 6, op = "expect.no_error", kind = "expect")) { Judge.noError(out, "o4") }
         fixture(OpRef(step = 2, stepText = "the caller's session holds the numbers list", index = 7, op = "fixture", kind = "fixture"), "{\"op\":\"forget\"}")
         op(OpRef(step = 2, stepText = "the caller's session holds the numbers list", index = 8, op = "host.forget", kind = "host")) { host.forget() }
         op(OpRef(step = 3, stepText = "the caller signs out", index = 9, op = "host.source", kind = "host")) { host.source("sign_out", 0L, "", "") }
-        var r_o5 = op(OpRef(step = 4, stepText = "the caller reads the numbers list through the same session", index = 10, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        val r_o5Opened = op(OpRef(step = 4, stepText = "the caller reads the numbers list through the same session", index = 10, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o5", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o5 by Held(r_o5Opened)
         val r_o6 = op(OpRef(step = 4, stepText = "the caller reads the numbers list through the same session", index = 11, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o5.span }
             out.took(started)
-            out.record("o6", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}")
+            out.record("o6", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}")
             t
         }
         val r_o7 = op(OpRef(step = 4, stepText = "the caller reads the numbers list through the same session", index = 12, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -3141,12 +3280,12 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o7", Projector.walk(pages, items, over, t.refusal), "{\"items\":[],\"kind\":\"walk\",\"over\":false,\"pages\":[],\"refusal\":{\"class\":\"call\",\"code\":\"SERVICE_UNAVAILABLE\",\"connect\":\"unavailable\",\"formatted\":{\"en\":{\"hint\":\"The service is temporarily unavailable. Please try again later.\",\"text\":\"Service unavailable\"},\"fr\":{\"hint\":\"Le service est temporairement indisponible. Veuillez réessayer ultérieurement.\",\"text\":\"Service indisponible\"}},\"message\":\"the host's credential source could not answer\",\"platform\":\"SERVICE_UNAVAILABLE\",\"retryable\":true}}", "o5")
+            out.record("o7", Projector.walk(pages, items, over, t.refusal, listOf<String>("en", "fr")), "{\"items\":[],\"kind\":\"walk\",\"over\":false,\"pages\":[],\"refusal\":{\"class\":\"call\",\"code\":\"SERVICE_UNAVAILABLE\",\"connect\":\"unavailable\",\"formatted\":{\"en\":{\"hint\":\"The service is temporarily unavailable. Please try again later.\",\"text\":\"Service unavailable\"},\"fr\":{\"hint\":\"Le service est temporairement indisponible. Veuillez réessayer ultérieurement.\",\"text\":\"Service indisponible\"}},\"message\":\"the host's credential source could not answer\",\"platform\":\"SERVICE_UNAVAILABLE\",\"retryable\":true}}", "o5")
             t
         }
         op(OpRef(step = 5, stepText = "the caller signs in again", index = 13, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
         op(OpRef(step = 6, stepText = "the call is refused with the platform code \"SERVICE_UNAVAILABLE\"", index = 14, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o7", "{\"platform\":\"SERVICE_UNAVAILABLE\"}") }
-        op(OpRef(step = 7, stepText = "the host was told 0 time(s) that a server refused the caller as unauthenticated", index = 15, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 0L, null) }
+        op(OpRef(step = 7, stepText = "the host was told 0 time(s) that a server refused the caller as unauthenticated", index = 15, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 0L, null, host.asked) }
         op(OpRef(step = 8, stepText = "the caller's revision cache is empty", index = 16, op = "expect.cache", kind = "expect", member = "list", idiom = "cache")) {
             val cached = mutableListOf<Boolean>()
             host.caller("ada", "acme")
@@ -3168,17 +3307,18 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
         op(OpRef(step = 2, stepText = "the caller's credential source cannot answer", index = 2, op = "host.source", kind = "host")) { host.source("cannot_answer", 0L, "", "") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o1 by Held(r_o1Opened)
         val r_o2 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o2", Projector.of(t) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"SERVICE_UNAVAILABLE\",\"connect\":\"unavailable\",\"formatted\":{\"en\":{\"hint\":\"The service is temporarily unavailable. Please try again later.\",\"text\":\"Service unavailable\"},\"fr\":{\"hint\":\"Le service est temporairement indisponible. Veuillez réessayer ultérieurement.\",\"text\":\"Service indisponible\"}},\"message\":\"the host's credential source could not answer\",\"platform\":\"SERVICE_UNAVAILABLE\",\"retryable\":true}}")
+            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"SERVICE_UNAVAILABLE\",\"connect\":\"unavailable\",\"formatted\":{\"en\":{\"hint\":\"The service is temporarily unavailable. Please try again later.\",\"text\":\"Service unavailable\"},\"fr\":{\"hint\":\"Le service est temporairement indisponible. Veuillez réessayer ultérieurement.\",\"text\":\"Service indisponible\"}},\"message\":\"the host's credential source could not answer\",\"platform\":\"SERVICE_UNAVAILABLE\",\"retryable\":true}}")
             t
         }
         op(OpRef(step = 4, stepText = "the call is refused with the platform code \"SERVICE_UNAVAILABLE\"", index = 5, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"platform\":\"SERVICE_UNAVAILABLE\"}") }
@@ -3195,17 +3335,18 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
         op(OpRef(step = 2, stepText = "the caller's credential source rejects", index = 2, op = "host.source", kind = "host")) { host.source("rejects", 0L, "", "") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o1 by Held(r_o1Opened)
         val r_o2 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o2", Projector.of(t) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"SERVICE_UNAVAILABLE\",\"connect\":\"unavailable\",\"formatted\":{\"en\":{\"hint\":\"The service is temporarily unavailable. Please try again later.\",\"text\":\"Service unavailable\"},\"fr\":{\"hint\":\"Le service est temporairement indisponible. Veuillez réessayer ultérieurement.\",\"text\":\"Service indisponible\"}},\"message\":\"the host's credential source could not answer\",\"platform\":\"SERVICE_UNAVAILABLE\",\"retryable\":true}}")
+            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"SERVICE_UNAVAILABLE\",\"connect\":\"unavailable\",\"formatted\":{\"en\":{\"hint\":\"The service is temporarily unavailable. Please try again later.\",\"text\":\"Service unavailable\"},\"fr\":{\"hint\":\"Le service est temporairement indisponible. Veuillez réessayer ultérieurement.\",\"text\":\"Service indisponible\"}},\"message\":\"the host's credential source could not answer\",\"platform\":\"SERVICE_UNAVAILABLE\",\"retryable\":true}}")
             t
         }
         op(OpRef(step = 4, stepText = "the call is refused with the platform code \"SERVICE_UNAVAILABLE\"", index = 5, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"platform\":\"SERVICE_UNAVAILABLE\"}") }
@@ -3222,23 +3363,25 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         fixture(OpRef(step = 1, stepText = "the numbers server has the pages \"1,2|3\"", index = 1, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3]]}")
         op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 5, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 6, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -3254,31 +3397,32 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2")
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2")
             t
         }
         op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 7, op = "expect.no_error", kind = "expect")) { Judge.noError(out, "o4") }
         fixture(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 8, op = "fixture", kind = "fixture"), "{\"op\":\"forget\"}")
         op(OpRef(step = 3, stepText = "the revision cache holds the numbers list", index = 9, op = "host.forget", kind = "host")) { host.forget() }
         fixture(OpRef(step = 4, stepText = "the widgets server refuses the first 1 requests as unauthenticated", index = 10, op = "fixture", kind = "fixture"), "{\"first\":1,\"kind\":\"unauthenticated\",\"op\":\"refuse\",\"service\":\"widgets\"}")
-        var r_o5 = op(OpRef(step = 5, stepText = "the caller gets the widget \"w1\" through the SDK", index = 11, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o5Opened = op(OpRef(step = 5, stepText = "the caller gets the widget \"w1\" through the SDK", index = 11, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o5", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o5 by Held(r_o5Opened)
         val r_o6 = op(OpRef(step = 5, stepText = "the caller gets the widget \"w1\" through the SDK", index = 12, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o5.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o6", Projector.of(t) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            out.record("o6", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
             t
         }
         op(OpRef(step = 6, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 13, op = "expect.value", kind = "expect")) { Judge.value(out, "o6", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
         fixture(OpRef(step = 7, stepText = "the server saw 2 request(s)", index = 14, op = "fixture", kind = "fixture"), "{\"eq\":2,\"op\":\"count\"}")
         fixture(OpRef(step = 8, stepText = "the requests the server saw carried the credentials \"Bearer caller,Bearer refreshed\" in order", index = 15, op = "fixture", kind = "fixture"), "{\"eq\":[\"Bearer bones:ada:acme\",\"Bearer refreshed\"],\"op\":\"credentials\"}")
-        op(OpRef(step = 9, stepText = "the credential source was asked to refresh 1 time(s)", index = 16, op = "expect.host", kind = "expect")) { Judge.host(host.told, host.refreshed, null, 1L) }
-        op(OpRef(step = 10, stepText = "the host was told 0 time(s) that a server refused the caller as unauthenticated", index = 17, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 0L, null) }
+        op(OpRef(step = 9, stepText = "the credential source was asked to refresh 1 time(s)", index = 16, op = "expect.host", kind = "expect")) { Judge.host(host.told, host.refreshed, null, 1L, host.asked) }
+        op(OpRef(step = 10, stepText = "the host was told 0 time(s) that a server refused the caller as unauthenticated", index = 17, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 0L, null, host.asked) }
         op(OpRef(step = 11, stepText = "the revision cache still holds the numbers list", index = 18, op = "expect.cache", kind = "expect", member = "list", idiom = "cache")) {
             val cached = mutableListOf<Boolean>()
             host.caller("ada", "acme")
@@ -3301,23 +3445,24 @@ class SdkCallTest {
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
         op(OpRef(step = 2, stepText = "the caller's credential source answers after 50 ms", index = 2, op = "host.source", kind = "host")) { host.source("answers_after", 50L, "", "") }
         fixture(OpRef(step = 3, stepText = "the widgets server refuses the first 4 requests as unauthenticated", index = 3, op = "fixture", kind = "fixture"), "{\"first\":4,\"kind\":\"unauthenticated\",\"op\":\"refuse\",\"service\":\"widgets\"}")
-        var r_o1 = op(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the SDK in 4 concurrent calls", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the SDK in 4 concurrent calls", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o1 by Held(r_o1Opened)
         val r_o2 = op(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the SDK in 4 concurrent calls", index = 5, op = "call.concurrent", kind = "sdk", member = "getWidget", idiom = "concurrent")) {
             val started = System.nanoTime()
             val t = taken { runBlocking { coroutineScope { List(4) { async { taken { r_o1.widgetsClient.getWidget(id = "w1") } } }.awaitAll() } } }
             out.took(started)
-            out.record("o2", Projector.of(t) { Projector.values(it.map { one -> Projector.of(one) { Projector.value(it) } }) }, "{\"kind\":\"values\",\"of\":[{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}]}")
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.values(it.map { one -> Projector.of(one, listOf<String>()) { Projector.value(it) } }) }, "{\"kind\":\"values\",\"of\":[{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}]}")
             t
         }
         op(OpRef(step = 5, stepText = "every concurrent call answered the widget \"w1\" named \"Anvil\"", index = 6, op = "expect.values", kind = "expect")) { Judge.values(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
         fixture(OpRef(step = 6, stepText = "the server saw 8 request(s)", index = 7, op = "fixture", kind = "fixture"), "{\"eq\":8,\"op\":\"count\"}")
-        op(OpRef(step = 7, stepText = "the credential source was asked to refresh 1 time(s)", index = 8, op = "expect.host", kind = "expect")) { Judge.host(host.told, host.refreshed, null, 1L) }
-        op(OpRef(step = 8, stepText = "the host was told 0 time(s) that a server refused the caller as unauthenticated", index = 9, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 0L, null) }
+        op(OpRef(step = 7, stepText = "the credential source was asked to refresh 1 time(s)", index = 8, op = "expect.host", kind = "expect")) { Judge.host(host.told, host.refreshed, null, 1L, host.asked) }
+        op(OpRef(step = 8, stepText = "the host was told 0 time(s) that a server refused the caller as unauthenticated", index = 9, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 0L, null, host.asked) }
     }
 
     @Test
@@ -3331,23 +3476,24 @@ class SdkCallTest {
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
         fixture(OpRef(step = 2, stepText = "the widgets server refuses the first 1 requests as unauthenticated", index = 2, op = "fixture", kind = "fixture"), "{\"first\":1,\"kind\":\"unauthenticated\",\"op\":\"refuse\",\"service\":\"widgets\"}")
         op(OpRef(step = 3, stepText = "the caller's credential source answers the same credential when asked to refresh", index = 3, op = "host.source", kind = "host")) { host.source("refresh_same", 0L, "", "") }
-        var r_o1 = op(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o1 by Held(r_o1Opened)
         val r_o2 = op(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the SDK", index = 5, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o2", Projector.of(t) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"UNAUTHORIZED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller is not signed in\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}")
+            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"UNAUTHORIZED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller is not signed in\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}")
             t
         }
         op(OpRef(step = 5, stepText = "the call is refused as unauthenticated", index = 6, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"unauthenticated\":true}") }
         fixture(OpRef(step = 6, stepText = "the server saw 1 request(s)", index = 7, op = "fixture", kind = "fixture"), "{\"eq\":1,\"op\":\"count\"}")
-        op(OpRef(step = 7, stepText = "the credential source was asked to refresh 1 time(s)", index = 8, op = "expect.host", kind = "expect")) { Judge.host(host.told, host.refreshed, null, 1L) }
-        op(OpRef(step = 8, stepText = "the host was told 1 time(s) that a server refused the caller as unauthenticated", index = 9, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 1L, null) }
+        op(OpRef(step = 7, stepText = "the credential source was asked to refresh 1 time(s)", index = 8, op = "expect.host", kind = "expect")) { Judge.host(host.told, host.refreshed, null, 1L, host.asked) }
+        op(OpRef(step = 8, stepText = "the host was told 1 time(s) that a server refused the caller as unauthenticated", index = 9, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 1L, null, host.asked) }
     }
 
     @Test
@@ -3361,23 +3507,24 @@ class SdkCallTest {
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
         fixture(OpRef(step = 2, stepText = "the widgets server refuses the first 1 requests as unauthenticated", index = 2, op = "fixture", kind = "fixture"), "{\"first\":1,\"kind\":\"unauthenticated\",\"op\":\"refuse\",\"service\":\"widgets\"}")
         op(OpRef(step = 3, stepText = "the caller's credential source answers \"bob\" of organization \"acme\" when asked to refresh", index = 3, op = "host.source", kind = "host")) { host.source("refresh_to", 0L, "bob", "acme") }
-        var r_o1 = op(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o1 by Held(r_o1Opened)
         val r_o2 = op(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the SDK", index = 5, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o2", Projector.of(t) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}")
+            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"IDENTITY_CHANGED\",\"connect\":\"unauthenticated\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller identity changed during the call\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false}}")
             t
         }
         op(OpRef(step = 5, stepText = "the call is refused with the code \"IDENTITY_CHANGED\"", index = 6, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"code\":\"IDENTITY_CHANGED\"}") }
         fixture(OpRef(step = 6, stepText = "the server saw 1 request(s)", index = 7, op = "fixture", kind = "fixture"), "{\"eq\":1,\"op\":\"count\"}")
-        op(OpRef(step = 7, stepText = "the credential source was asked to refresh 1 time(s)", index = 8, op = "expect.host", kind = "expect")) { Judge.host(host.told, host.refreshed, null, 1L) }
-        op(OpRef(step = 8, stepText = "the host was told 0 time(s) that a server refused the caller as unauthenticated", index = 9, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 0L, null) }
+        op(OpRef(step = 7, stepText = "the credential source was asked to refresh 1 time(s)", index = 8, op = "expect.host", kind = "expect")) { Judge.host(host.told, host.refreshed, null, 1L, host.asked) }
+        op(OpRef(step = 8, stepText = "the host was told 0 time(s) that a server refused the caller as unauthenticated", index = 9, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 0L, null, host.asked) }
     }
 
     @Test
@@ -3390,17 +3537,18 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
         op(OpRef(step = 2, stepText = "the caller's credential source answers after 300 ms", index = 2, op = "host.source", kind = "host")) { host.source("answers_after", 300L, "", "") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o1 by Held(r_o1Opened)
         val r_o2 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o2", Projector.of(t) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
             t
         }
         op(OpRef(step = 4, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 5, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
@@ -3418,23 +3566,25 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
         op(OpRef(step = 2, stepText = "the caller's credential source answers after 5000 ms", index = 2, op = "host.source", kind = "host")) { host.source("answers_after", 5000L, "", "") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 5, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = CoroutineScope(Dispatchers.Default).async { taken { r_o2.firstPage() } }
@@ -3444,7 +3594,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = r_o4.await()
             out.took(started)
-            out.record("o6", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2")
+            out.record("o6", Projector.of(t, listOf<String>("en", "fr")) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2")
             t
         }
         op(OpRef(step = 6, stepText = "the pending read is refused with the code \"CANCELED\"", index = 9, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o6", "{\"code\":\"CANCELED\"}") }
@@ -3461,31 +3611,33 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the events server streams 3 ticks", index = 0, op = "fixture", kind = "fixture"), "{\"count\":3,\"op\":\"ticks\"}")
         fixture(OpRef(step = 1, stepText = "the events server refuses the watch as unauthenticated after its first tick", index = 1, op = "fixture", kind = "fixture"), "{\"op\":\"refuse_stream_after_tick\"}")
         op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller watches the events through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller watches the events through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 3, stepText = "the caller watches the events through the SDK", index = 4, op = "watch.open", kind = "sdk", member = "watch")) {
-            val handle = r_o1.eventsClient.watch(3u)
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the caller watches the events through the SDK", index = 4, op = "watch.open", kind = "sdk", member = "watch")) {
+            val t = taken { r_o1.eventsClient.watch(3u) }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 3, stepText = "the caller watches the events through the SDK", index = 5, op = "watch.collect", kind = "sdk", idiom = "stream")) {
             val ticks = mutableListOf<Any?>()
             val started = System.nanoTime()
             val t = taken { out.stream("o2") { r_o2.pullIn(out.scope) }.collect { tick -> ticks.add(Projector.tick(tick)) } }
             out.took(started)
-            out.record("o3", Projector.ticks(ticks, t.refusal), "{\"kind\":\"ticks\",\"refusal\":{\"class\":\"call\",\"code\":\"UNAUTHORIZED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller is not signed in\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false},\"ticks\":[0]}", "o2")
+            out.record("o3", Projector.ticks(ticks, t.refusal, listOf<String>("en", "fr")), "{\"kind\":\"ticks\",\"refusal\":{\"class\":\"call\",\"code\":\"UNAUTHORIZED\",\"connect\":\"unauthenticated\",\"formatted\":{\"en\":{\"hint\":\"Your session has expired. Please sign in again.\",\"text\":\"Sign in required\"},\"fr\":{\"hint\":\"Votre session a expiré. Veuillez vous reconnecter.\",\"text\":\"Connexion requise\"}},\"message\":\"the caller is not signed in\",\"platform\":\"UNAUTHORIZED\",\"retryable\":false},\"ticks\":[0]}", "o2")
             t
         }
         op(OpRef(step = 4, stepText = "the caller received the ticks \"0\"", index = 6, op = "expect.ticks", kind = "expect")) { Judge.ticks(out, "o2", "[0]") }
         op(OpRef(step = 5, stepText = "the call is refused as unauthenticated", index = 7, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o3", "{\"unauthenticated\":true}") }
         fixture(OpRef(step = 6, stepText = "the server saw 1 request(s)", index = 8, op = "fixture", kind = "fixture"), "{\"eq\":1,\"op\":\"count\"}")
-        op(OpRef(step = 7, stepText = "the credential source was asked to refresh 0 time(s)", index = 9, op = "expect.host", kind = "expect")) { Judge.host(host.told, host.refreshed, null, 0L) }
-        op(OpRef(step = 8, stepText = "the host was told 1 time(s) that a server refused the caller as unauthenticated", index = 10, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 1L, null) }
+        op(OpRef(step = 7, stepText = "the credential source was asked to refresh 0 time(s)", index = 9, op = "expect.host", kind = "expect")) { Judge.host(host.told, host.refreshed, null, 0L, host.asked) }
+        op(OpRef(step = 8, stepText = "the host was told 1 time(s) that a server refused the caller as unauthenticated", index = 10, op = "expect.host", kind = "expect", idiom = "host.unauthenticated")) { Judge.host(host.told, host.refreshed, 1L, null, host.asked) }
     }
 
     @Test
@@ -3497,17 +3649,18 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller gets the widget \"w1\" through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller gets the widget \"w1\" through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o1 by Held(r_o1Opened)
         val r_o2 = op(OpRef(step = 2, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o2", Projector.of(t) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
             t
         }
         op(OpRef(step = 3, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 4, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
@@ -3525,17 +3678,18 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller gets the widget \"w1\" through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller gets the widget \"w1\" through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o1 by Held(r_o1Opened)
         val r_o2 = op(OpRef(step = 2, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o2", Projector.of(t) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
             t
         }
         op(OpRef(step = 3, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 4, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
@@ -3553,12 +3707,13 @@ class SdkCallTest {
         fixture(OpRef(step = 1, stepText = "the widgets server refuses the first 1 requests as unavailable", index = 1, op = "fixture", kind = "fixture"), "{\"first\":1,\"kind\":\"unavailable\",\"op\":\"refuse\",\"service\":\"widgets\"}")
         op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
         fixture(OpRef(step = 3, stepText = "the server refreshes the caller's token to \"Bearer refreshed\" while it handles a request", index = 3, op = "gate.hold", kind = "fixture"), "{\"nth\":1,\"op\":\"hold\"}")
-        var r_o1 = op(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o1 by Held(r_o1Opened)
         val r_o3 = CoroutineScope(Dispatchers.Default).async { taken { r_o1.widgetsClient.getWidget(id = "w1") } }
         op(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the SDK", index = 5, op = "spawn", kind = "sdk", member = "getWidget", idiom = "spawn")) { out.record("o3", Projector.unit("pending"), "{\"kind\":\"pending\"}") }
         fixture(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the SDK", index = 6, op = "gate.await_held", kind = "fixture"), "{\"op\":\"await_held\"}")
@@ -3568,7 +3723,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = r_o3.await()
             out.took(started)
-            out.record("o4", Projector.of(t) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            out.record("o4", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
             t
         }
         op(OpRef(step = 5, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 10, op = "expect.value", kind = "expect")) { Judge.value(out, "o4", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
@@ -3585,17 +3740,18 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         op(OpRef(step = 1, stepText = "the caller is anonymous", index = 1, op = "host.anonymous", kind = "host", idiom = "host.anonymous")) { host.anonymousCaller() }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller gets the widget \"w1\" through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller gets the widget \"w1\" through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o1 by Held(r_o1Opened)
         val r_o2 = op(OpRef(step = 2, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o2", Projector.of(t) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
             t
         }
         op(OpRef(step = 3, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 4, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
@@ -3614,23 +3770,25 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3]]}")
         fixture(OpRef(step = 1, stepText = "the numbers server takes 500 ms to answer each page", index = 1, op = "fixture", kind = "fixture"), "{\"ms\":500,\"op\":\"page_delay\"}")
         op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 5, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         fixture(OpRef(step = 4, stepText = "a read of the next page of the list is pending", index = 6, op = "gate.hold", kind = "fixture"), "{\"nth\":1,\"op\":\"hold\"}")
@@ -3641,7 +3799,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o6", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"HANDLE_BUSY\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"This change conflicts with another update. Please refresh and try again.\",\"text\":\"Conflict\"},\"fr\":{\"hint\":\"Ce changement est en conflit avec une autre mise à jour. Veuillez actualiser et réessayer.\",\"text\":\"Conflit\"}},\"message\":\"a next() call is already pending on this handle\",\"platform\":\"CONFLICT\",\"retryable\":false}}", "o2")
+            out.record("o6", Projector.of(t, listOf<String>("en", "fr")) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"HANDLE_BUSY\",\"connect\":\"failed_precondition\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"This change conflicts with another update. Please refresh and try again.\",\"text\":\"Conflict\"},\"fr\":{\"hint\":\"Ce changement est en conflit avec une autre mise à jour. Veuillez actualiser et réessayer.\",\"text\":\"Conflit\"}},\"message\":\"a next() call is already pending on this handle\",\"platform\":\"CONFLICT\",\"retryable\":false}}", "o2")
             t
         }
         op(OpRef(step = 6, stepText = "the call is refused with the code \"HANDLE_BUSY\"", index = 10, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o6", "{\"code\":\"HANDLE_BUSY\"}") }
@@ -3650,7 +3808,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = r_o4.await()
             out.took(started)
-            out.record("o7", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
+            out.record("o7", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
             t
         }
         op(OpRef(step = 7, stepText = "the pending read completes with the page \"1,2\"", index = 13, op = "expect.page", kind = "expect")) { Judge.page(out, "o7", "[1,2]", null) }
@@ -3666,23 +3824,25 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         fixture(OpRef(step = 1, stepText = "the numbers server takes 500 ms to answer each page", index = 1, op = "fixture", kind = "fixture"), "{\"ms\":500,\"op\":\"page_delay\"}")
         op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers through the SDK", index = 5, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         fixture(OpRef(step = 4, stepText = "a read of the next page of the list is pending", index = 6, op = "gate.hold", kind = "fixture"), "{\"nth\":1,\"op\":\"hold\"}")
@@ -3695,7 +3855,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = r_o4.await()
             out.took(started)
-            out.record("o6", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2")
+            out.record("o6", Projector.of(t, listOf<String>("en", "fr")) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2")
             t
         }
         op(OpRef(step = 6, stepText = "the pending read is refused with the code \"CANCELED\"", index = 12, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o6", "{\"code\":\"CANCELED\"}") }
@@ -3711,30 +3871,32 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 3, stepText = "the caller has read the first page of the list", index = 5, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
             t
         }
         op(OpRef(step = 4, stepText = "the caller has cancelled the list", index = 6, op = "list.cancel", kind = "sdk", member = "cancel", idiom = "cancel")) { r_o2.cancel() }
@@ -3742,7 +3904,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o5", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"end\"}", "o2")
+            out.record("o5", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"end\"}", "o2")
             t
         }
         op(OpRef(step = 6, stepText = "the caller received the pages \"1,2\"", index = 8, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o2", "[[1,2]]") }
@@ -3759,30 +3921,32 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 3, stepText = "the caller has read the first page of the list", index = 5, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
             t
         }
         op(OpRef(step = 4, stepText = "the caller has cancelled the list", index = 6, op = "list.cancel", kind = "sdk", member = "cancel", idiom = "cancel")) { r_o2.cancel() }
@@ -3800,30 +3964,32 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
         fixture(OpRef(step = 1, stepText = "the numbers server has the pages \"1,2|3\"", index = 1, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3]]}")
         op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller opens the Api Bones SDK from the caller's session at the address of the server", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller opens the Api Bones SDK from the caller's session at the address of the server", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o1 by Held(r_o1Opened)
         val r_o2 = op(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the opened SDK", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o2", Projector.of(t) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
             t
         }
-        var r_o3 = op(OpRef(step = 5, stepText = "the caller lists the numbers through the opened SDK", index = 5, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list()
-            out.handle(handle)
+        val r_o3Opened = op(OpRef(step = 5, stepText = "the caller lists the numbers through the opened SDK", index = 5, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
             out.record("o3", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o3 by Held(r_o3Opened)
         val r_o4 = op(OpRef(step = 5, stepText = "the caller lists the numbers through the opened SDK", index = 6, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o3.span }
             out.took(started)
-            out.record("o4", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o4", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o5 = op(OpRef(step = 5, stepText = "the caller lists the numbers through the opened SDK", index = 7, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -3839,7 +4005,7 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o5", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o3")
+            out.record("o5", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o3")
             t
         }
         op(OpRef(step = 6, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 8, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
@@ -3858,7 +4024,7 @@ class SdkCallTest {
         var r_o1 = op(OpRef(step = 1, stepText = "the caller opens the Api Bones SDK from the caller's session without a base address", index = 1, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
             val t = taken { ApiBonesSdk(null, host) }
             out.handle(t.value)
-            out.record("o1", Projector.of(t) { Projector.unit("opened") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"VALIDATION_FAILED\",\"connect\":\"invalid_argument\",\"formatted\":{\"en\":{\"hint\":\"Please review the highlighted fields and try again.\",\"text\":\"Validation failed\"},\"fr\":{\"hint\":\"Veuillez vérifier les champs indiqués et réessayer.\",\"text\":\"Échec de la validation\"}},\"message\":\"no page origin; pass baseUrl\",\"platform\":\"VALIDATION_FAILED\",\"retryable\":false}}")
+            out.record("o1", Projector.of(t, listOf<String>("en", "fr")) { Projector.unit("opened") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"VALIDATION_FAILED\",\"connect\":\"invalid_argument\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Please review the highlighted fields and try again.\",\"text\":\"Validation failed\"},\"fr\":{\"hint\":\"Veuillez vérifier les champs indiqués et réessayer.\",\"text\":\"Échec de la validation\"}},\"message\":\"no page origin; pass baseUrl\",\"platform\":\"VALIDATION_FAILED\",\"retryable\":false}}")
             t.value
         }
         op(OpRef(step = 2, stepText = "the call is refused with the platform code \"VALIDATION_FAILED\"", index = 2, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o1", "{\"platform\":\"VALIDATION_FAILED\"}") }
@@ -3876,7 +4042,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { com.brefwiz.apibones.testservice.clamp(value = 5u, low = 1u, high = 10u) }
             out.took(started)
-            out.record("o1", Projector.of(t) { Projector.static(it) }, "{\"kind\":\"static\",\"value\":5}")
+            out.record("o1", Projector.of(t, listOf<String>()) { Projector.static(it) }, "{\"kind\":\"static\",\"value\":5}")
             t
         }
         op(OpRef(step = 1, stepText = "the static answer is 5", index = 1, op = "expect.static", kind = "expect")) { Judge.static(out, "o1", "5") }
@@ -3894,7 +4060,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { com.brefwiz.apibones.testservice.clamp(value = 50u, low = 1u, high = 10u) }
             out.took(started)
-            out.record("o1", Projector.of(t) { Projector.static(it) }, "{\"kind\":\"static\",\"value\":10}")
+            out.record("o1", Projector.of(t, listOf<String>()) { Projector.static(it) }, "{\"kind\":\"static\",\"value\":10}")
             t
         }
         op(OpRef(step = 1, stepText = "the static answer is 10", index = 1, op = "expect.static", kind = "expect")) { Judge.static(out, "o1", "10") }
@@ -3911,7 +4077,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { com.brefwiz.apibones.testservice.clamp(value = 0u, low = 1u, high = 10u) }
             out.took(started)
-            out.record("o1", Projector.of(t) { Projector.static(it) }, "{\"kind\":\"static\",\"value\":1}")
+            out.record("o1", Projector.of(t, listOf<String>()) { Projector.static(it) }, "{\"kind\":\"static\",\"value\":1}")
             t
         }
         op(OpRef(step = 1, stepText = "the static answer is 1", index = 1, op = "expect.static", kind = "expect")) { Judge.static(out, "o1", "1") }
@@ -3928,7 +4094,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { com.brefwiz.apibones.testservice.echoFields(name = "ada", quantity = 7u, active = true, ratio = 2.5, offset = -42L, note = "kept", limit = -3, serial = 9007199254740993UL) }
             out.took(started)
-            out.record("o1", Projector.of(t) { Projector.value(it) }, "{\"fields\":{\"active\":true,\"limit\":-3,\"name\":\"ada\",\"note\":\"kept\",\"offset\":\"-42\",\"quantity\":7,\"ratio\":2.5,\"serial\":\"9007199254740993\"},\"kind\":\"value\",\"message\":\"contract.sdk.v1.EightFields\"}")
+            out.record("o1", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"active\":true,\"limit\":-3,\"name\":\"ada\",\"note\":\"kept\",\"offset\":\"-42\",\"quantity\":7,\"ratio\":2.5,\"serial\":\"9007199254740993\"},\"kind\":\"value\",\"message\":\"contract.sdk.v1.EightFields\"}")
             t
         }
         op(OpRef(step = 1, stepText = "the echoed fields are the eight the caller sent", index = 1, op = "expect.value", kind = "expect")) { Judge.value(out, "o1", "{\"active\":true,\"limit\":-3,\"name\":\"ada\",\"note\":\"kept\",\"offset\":\"-42\",\"quantity\":7,\"ratio\":2.5,\"serial\":\"9007199254740993\"}") }
@@ -3946,7 +4112,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { com.brefwiz.apibones.testservice.maxPageSize() }
             out.took(started)
-            out.record("o1", Projector.of(t) { Projector.static(it) }, "{\"kind\":\"static\",\"value\":1000}")
+            out.record("o1", Projector.of(t, listOf<String>()) { Projector.static(it) }, "{\"kind\":\"static\",\"value\":1000}")
             t
         }
         op(OpRef(step = 1, stepText = "the static answer is 1000", index = 1, op = "expect.static", kind = "expect")) { Judge.static(out, "o1", "1000") }
@@ -3962,23 +4128,25 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list(prefetch = 0u)
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list(prefetch = 0u) }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 3, stepText = "the caller has walked the opened list by pages to its end", index = 5, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -3994,7 +4162,7 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3,4],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3,4],\"revision\":true}],\"refusal\":null}", "o2")
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2,3,4],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3,4],\"revision\":true}],\"refusal\":null}", "o2")
             t
         }
         op(OpRef(step = 3, stepText = "the caller has walked the opened list by pages to its end", index = 6, op = "expect.no_error", kind = "expect")) { Judge.noError(out, "o4") }
@@ -4002,7 +4170,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { r_o2.firstPage() }
             out.took(started)
-            out.record("o5", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"READ_STARTED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"This change conflicts with another update. Please refresh and try again.\",\"text\":\"Conflict\"},\"fr\":{\"hint\":\"Ce changement est en conflit avec une autre mise à jour. Veuillez actualiser et réessayer.\",\"text\":\"Conflit\"}},\"message\":\"a read of this list has already begun\",\"platform\":\"CONFLICT\",\"retryable\":false}}", "o2")
+            out.record("o5", Projector.of(t, listOf<String>("en", "fr")) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"READ_STARTED\",\"connect\":\"failed_precondition\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"This change conflicts with another update. Please refresh and try again.\",\"text\":\"Conflict\"},\"fr\":{\"hint\":\"Ce changement est en conflit avec une autre mise à jour. Veuillez actualiser et réessayer.\",\"text\":\"Conflit\"}},\"message\":\"a read of this list has already begun\",\"platform\":\"CONFLICT\",\"retryable\":false}}", "o2")
             t
         }
         op(OpRef(step = 5, stepText = "the call is refused with the code \"READ_STARTED\"", index = 8, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o5", "{\"code\":\"READ_STARTED\"}") }
@@ -4020,23 +4188,25 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         fixture(OpRef(step = 1, stepText = "the numbers server refuses the cursor of page 2 as expired", index = 1, op = "fixture", kind = "fixture"), "{\"op\":\"expire_cursor\",\"page\":2,\"service\":\"numbers\"}")
         op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list(prefetch = 0u)
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list(prefetch = 0u) }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 5, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 4, stepText = "the caller's walk of the opened list by pages has been refused", index = 6, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -4052,7 +4222,7 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2],\"kind\":\"walk\",\"over\":false,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}],\"refusal\":{\"class\":\"page\",\"code\":\"CURSOR_EXPIRED\",\"connect\":\"invalid_argument\",\"delivered_items\":2,\"delivered_pages\":1,\"formatted\":{\"en\":{\"hint\":\"Please review the highlighted fields and try again.\",\"text\":\"Validation failed\"},\"fr\":{\"hint\":\"Veuillez vérifier les champs indiqués et réessayer.\",\"text\":\"Échec de la validation\"}},\"message\":\"the list cursor expired\",\"page_kind\":\"cursor_expired\",\"platform\":\"VALIDATION_FAILED\",\"retryable\":false}}", "o2")
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>("en", "fr")), "{\"items\":[1,2],\"kind\":\"walk\",\"over\":false,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}],\"refusal\":{\"class\":\"page\",\"code\":\"CURSOR_EXPIRED\",\"connect\":\"invalid_argument\",\"delivered_items\":2,\"delivered_pages\":1,\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Please review the highlighted fields and try again.\",\"text\":\"Validation failed\"},\"fr\":{\"hint\":\"Veuillez vérifier les champs indiqués et réessayer.\",\"text\":\"Échec de la validation\"}},\"message\":\"the list cursor expired\",\"page_kind\":\"cursor_expired\",\"platform\":\"VALIDATION_FAILED\",\"retryable\":false}}", "o2")
             t
         }
         op(OpRef(step = 4, stepText = "the caller's walk of the opened list by pages has been refused", index = 7, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o4", "{}") }
@@ -4060,7 +4230,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { r_o2.firstPage() }
             out.took(started)
-            out.record("o5", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"READ_STARTED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"This change conflicts with another update. Please refresh and try again.\",\"text\":\"Conflict\"},\"fr\":{\"hint\":\"Ce changement est en conflit avec une autre mise à jour. Veuillez actualiser et réessayer.\",\"text\":\"Conflit\"}},\"message\":\"a read of this list has already begun\",\"platform\":\"CONFLICT\",\"retryable\":false}}", "o2")
+            out.record("o5", Projector.of(t, listOf<String>("en", "fr")) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"READ_STARTED\",\"connect\":\"failed_precondition\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"This change conflicts with another update. Please refresh and try again.\",\"text\":\"Conflict\"},\"fr\":{\"hint\":\"Ce changement est en conflit avec une autre mise à jour. Veuillez actualiser et réessayer.\",\"text\":\"Conflit\"}},\"message\":\"a read of this list has already begun\",\"platform\":\"CONFLICT\",\"retryable\":false}}", "o2")
             t
         }
         op(OpRef(step = 6, stepText = "the call is refused with the code \"READ_STARTED\"", index = 9, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o5", "{\"code\":\"READ_STARTED\"}") }
@@ -4077,30 +4247,32 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list(prefetch = 0u)
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list(prefetch = 0u) }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 3, stepText = "the caller has read the first page of the list", index = 5, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
             t
         }
         op(OpRef(step = 4, stepText = "the caller has cancelled the list", index = 6, op = "list.cancel", kind = "sdk", member = "cancel", idiom = "cancel")) { r_o2.cancel() }
@@ -4108,7 +4280,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { r_o2.firstPage() }
             out.took(started)
-            out.record("o5", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2")
+            out.record("o5", Projector.of(t, listOf<String>("en", "fr")) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2")
             t
         }
         op(OpRef(step = 6, stepText = "the call is refused with the code \"CANCELED\"", index = 8, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o5", "{\"code\":\"CANCELED\"}") }
@@ -4124,30 +4296,32 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list(prefetch = 0u)
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list(prefetch = 0u) }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 3, stepText = "the caller has read the first page of the list", index = 5, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
             t
         }
         fixture(OpRef(step = 4, stepText = "the numbers server takes 10000 ms to answer each page", index = 6, op = "fixture", kind = "fixture"), "{\"ms\":10000,\"op\":\"page_delay\"}")
@@ -4160,7 +4334,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = r_o5.await()
             out.took(started)
-            out.record("o7", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2")
+            out.record("o7", Projector.of(t, listOf<String>("en", "fr")) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2")
             t
         }
         op(OpRef(step = 7, stepText = "the pending read is refused with the code \"CANCELED\"", index = 12, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o7", "{\"code\":\"CANCELED\"}") }
@@ -4178,23 +4352,25 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list(prefetch = 0u)
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list(prefetch = 0u) }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 3, stepText = "the caller has walked the opened list by items and left after 1 item(s)", index = 5, op = "walk", kind = "sdk", member = "items", idiom = "leave")) {
@@ -4207,14 +4383,14 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null && items.size < 1
-            out.record("o4", Projector.walk(null, items, over, t.refusal), "{\"items\":[1],\"kind\":\"walk\",\"over\":false,\"refusal\":null}", "o2")
+            out.record("o4", Projector.walk(null, items, over, t.refusal, listOf<String>()), "{\"items\":[1],\"kind\":\"walk\",\"over\":false,\"refusal\":null}", "o2")
             t
         }
         val r_o5 = op(OpRef(step = 4, stepText = "the caller reads the first page of the opened list", index = 6, op = "list.first_page", kind = "sdk", member = "firstPage", idiom = "first_page")) {
             val started = System.nanoTime()
             val t = taken { r_o2.firstPage() }
             out.took(started)
-            out.record("o5", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2")
+            out.record("o5", Projector.of(t, listOf<String>("en", "fr")) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2")
             t
         }
         op(OpRef(step = 5, stepText = "the call is refused with the code \"CANCELED\"", index = 7, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o5", "{\"code\":\"CANCELED\"}") }
@@ -4231,23 +4407,25 @@ class SdkCallTest {
         val out = Outcomes()
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        var r_o1 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers fetching ahead and then asked it not to fetch ahead through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers fetching ahead and then asked it not to fetch ahead through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers fetching ahead and then asked it not to fetch ahead through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list(prefetch = 1u)
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers fetching ahead and then asked it not to fetch ahead through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list(prefetch = 1u) }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers fetching ahead and then asked it not to fetch ahead through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers fetching ahead and then asked it not to fetch ahead through the SDK", index = 5, op = "list.with_prefetch", kind = "sdk", member = "withPrefetch", idiom = "prefetch")) { r_o2 = r_o2.withPrefetch(0u) }
@@ -4255,7 +4433,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { r_o2.next() }
             out.took(started)
-            out.record("o4", Projector.of(t) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
             t
         }
         op(OpRef(step = 4, stepText = "the caller waits 200 ms", index = 7, op = "wait", kind = "sdk")) { delay(200L) }
@@ -4273,23 +4451,25 @@ class SdkCallTest {
         fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3]]}")
         op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
         op(OpRef(step = 2, stepText = "the caller is inside the trace \"0af7651916cd43dd8448eb211c80319c\" at the span \"b7ad6b7169203331\"", index = 2, op = "host.trace", kind = "host")) { host.trace("0af7651916cd43dd8448eb211c80319c", "b7ad6b7169203331") }
-        var r_o1 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers inside that trace through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
-            val handle = ApiBonesSdk(baseUrl, host)
-            out.handle(handle)
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers inside that trace through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
-        var r_o2 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers inside that trace through the SDK", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
-            val handle = r_o1.numbersClient.list(trace = CallTrace(traceparent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01"))
-            out.handle(handle)
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers inside that trace through the SDK", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list(trace = CallTrace(traceparent = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")) }
+            t.value?.let { out.handle(it) }
             out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
-            handle
+            t
         }
+        var r_o2 by Held(r_o2Opened)
         val r_o3 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers inside that trace through the SDK", index = 5, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
             val started = System.nanoTime()
             val t = taken { r_o2.span }
             out.took(started)
-            out.record("o3", Projector.of(t) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
             t
         }
         val r_o4 = op(OpRef(step = 4, stepText = "the caller walks the opened list by pages outside that trace", index = 6, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
@@ -4305,7 +4485,7 @@ class SdkCallTest {
             }
             out.took(started)
             val over = t.refusal == null
-            out.record("o4", Projector.walk(pages, items, over, t.refusal), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2")
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2")
             t
         }
         op(OpRef(step = 5, stepText = "the caller received the pages \"1,2|3\"", index = 7, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o2", "[[1,2],[3]]") }

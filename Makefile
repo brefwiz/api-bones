@@ -1,6 +1,6 @@
 # Makefile for api-bones
 
-.PHONY: help fmt ci-format ci-lint ci-no-std ci-wasm ci-wasm-test ci-ffi-golden ci-e2e-ffi-lane ci-e2e-kotlin-lane ci-test ci-e2e-rust e2e-lane-rust e2e-lane-kotlin ci-coverage \
+.PHONY: help fmt ci-format ci-lint ci-no-std ci-wasm ci-wasm-test ci-ffi-golden ci-e2e-ffi-lane ci-e2e-kotlin-lane ci-e2e-typescript-lane ci-test ci-e2e-rust e2e-lane-rust e2e-lane-kotlin ci-coverage \
 	ci-sdk-publish-rust-dry-run ci-sdk-publish-typescript-dry-run ci-audit ci-deny build clean \
 	proto-lint proto-breaking ci-release-readiness spec-check \
 	ci-build-check library-darwin-tree-check sdk-e2e-check sdk-e2e-prebuild sc-001-check ci-doc \
@@ -23,7 +23,8 @@ include build/brefwiz-codegen.mk
 # coverage-build and coverage). Both fragments are vendored byte-for-byte and
 # never edited here; ci-workflows revendor-build-fragments.py refreshes them.
 # The two cucumber lanes are harness = false, which nextest cannot enumerate,
-# so they stay out of the archive; the e2e-prebuild job builds them once and the
+# so they stay out of the archive; the e2e-prebuild job builds them once, except
+# the sdk-call contract package, which gate-e2e-0 compiles, and the
 # gate-e2e-<n> jobs run them (mk/e2e-fanout.mk).
 # The lane crate holds the same steps behind a lane harness; its runs are the
 # ci-e2e-ffi-lane and ci-e2e-kotlin-lane targets, which the rust and kotlin lanes chain. Its
@@ -226,7 +227,7 @@ ci-ffi-golden: ## Generate the uniffi bindings, compare them with the tracked go
 # target/sdk-evidence-<lane>.tar.gz whether the run passed or not, so the CI
 # step that uploads it always finds a file.
 LANE_CRATE := api-bones-sdk-lane
-LANE_FEATURES_FILE := tests/sdk-call/features/sdk_call.feature
+LANE_FEATURES := tests/sdk-call/features
 LANE_DISPATCH := tests/sdk-call/kotlin/LaneDispatch.kt
 LANE_WORK := target/sdk-lane
 LANE_EVIDENCE := $(or $(BREFWIZ_SDK_EVIDENCE),target/sdk-evidence)
@@ -251,7 +252,7 @@ ci-e2e-ffi-lane: export CARGO_PROFILE_TEST_DEBUG := 0
 ci-e2e-ffi-lane: ## Run the sdk-call steps through the Rust reference dispatcher over the uniffi exports (SDK_LANE=ffi)
 	mkdir -p $(LANE_EVIDENCE)/ffi
 	@set -u; status=0; \
-	SDK_LANE=ffi BREFWIZ_SDK_EVIDENCE=$(LANE_EVIDENCE)/ffi SDK_LANE_FEATURES="$(CURDIR)/$(LANE_FEATURES_FILE)" \
+	SDK_LANE=ffi BREFWIZ_SDK_EVIDENCE=$(LANE_EVIDENCE)/ffi SDK_LANE_FEATURES="$(CURDIR)/$(LANE_FEATURES)" \
 		$(SDK_LANE_FFI) || status=$$?; \
 	tar -czf target/sdk-evidence-ffi.tar.gz -C $(LANE_EVIDENCE)/ffi . ; \
 	exit $$status
@@ -272,17 +273,79 @@ ci-e2e-kotlin-lane: ## Run the sdk-call steps through the generated Kotlin dispa
 	$(E2E_COMPILE_SKIP) cargo build --locked --keep-going -p $(LANE_CRATE) --features testkit --lib
 	$(UNIFFI_BINDGEN) generate --library $(LANE_LIB) --language kotlin --out-dir $(LANE_WORK)/kotlin/bindings
 	$(SDK_GEN) wrapper kotlin --crate tests/l2 --spec $(LANE_WRAPPER_SPEC) --descriptor $(LANE_DESCRIPTOR) --bindings $(LANE_WORK)/kotlin/bindings --out $(LANE_WORK)/kotlin/wrapper
-	$(SDK_CALL_GEN) lane kotlin $(LANE_DISPATCH_MODE) --crate tests/l2 --descriptor $(LANE_DESCRIPTOR) --methods $(LANE_WORK)/kotlin/wrapper/l2-methods.json --lane-crate tests/sdk-call/lane --out $(LANE_DISPATCH)
+	$(SDK_CALL_GEN) lane kotlin $(LANE_DISPATCH_MODE) --crate tests/l2 --descriptor $(LANE_DESCRIPTOR) --methods $(LANE_WORK)/kotlin/wrapper/l2-methods.json --lane-crate tests/sdk-call/lane --out $(LANE_DISPATCH) || { status=$$?; set -- -C $(LANE_EVIDENCE)/kotlin .; if test -f $(LANE_WORK)/kotlin/LaneDispatch.expected.kt; then set -- "$$@" -C $(CURDIR)/$(LANE_WORK)/kotlin LaneDispatch.expected.kt; fi; tar -czf target/sdk-evidence-kotlin.tar.gz "$$@"; exit $$status; }
 	protoc $(foreach root,$(LANE_PROTO_ROOTS),-I $(root)) --java_out=$(LANE_WORK)/kotlin/proto-java --kotlin_out=$(LANE_WORK)/kotlin/proto-kotlin $$(find $(LANE_PROTO_ROOTS) -name '*.proto')
 	javac -nowarn -cp "$(LANE_CP)" -d $(LANE_WORK)/kotlin/classes $$(find $(LANE_WORK)/kotlin/proto-java -name '*.java')
 	JAVA_OPTS=-Xmx3g kotlinc -nowarn -cp "$(LANE_CP)$(LANE_WORK)/kotlin/classes" -d $(LANE_WORK)/kotlin/classes $(LANE_WORK)/kotlin/wrapper/src/main/kotlin $(LANE_WORK)/kotlin/proto-kotlin $(LANE_DISPATCH)
-	printf 'features: "%s"\n' "$(CURDIR)/$(LANE_FEATURES_FILE)" | protoc $(foreach root,$(LANE_PROTO_ROOTS),-I $(root)) --encode=bones.sdk.testkit.v1.LaneConfig bones/sdk/testkit/v1/lane.proto > $(LANE_WORK)/kotlin/lane.config
+	printf 'features: "%s"\n' "$(CURDIR)/$(LANE_FEATURES)" | protoc $(foreach root,$(LANE_PROTO_ROOTS),-I $(root)) --encode=bones.sdk.testkit.v1.LaneConfig bones/sdk/testkit/v1/lane.proto > $(LANE_WORK)/kotlin/lane.config
 	@set -u; status=0; \
 	version=$$(sed -n 's/^version = "\(.*\)"/\1/p' $(LANE_WORK)/kotlin/wrapper/build.gradle.kts); \
 	SDK_LANE=kotlin BREFWIZ_SDK_EVIDENCE=$(LANE_EVIDENCE)/kotlin LANE_WRAPPER_VERSION="$$version" LANE_DISPATCH_SHA256="$$(sha256sum $(LANE_DISPATCH) | cut -d' ' -f1)" \
 		java -cp "$(LANE_CP)$(LANE_WORK)/kotlin/classes" $(foreach ns,$(LANE_NAMESPACES),-Duniffi.component.$(ns).libraryOverride=$(LANE_LIB)) \
 		com.brefwiz.apibones.testservice.lane.LaneDispatchKt $(LANE_WORK)/kotlin/lane.config || status=$$?; \
 	tar -czf target/sdk-evidence-kotlin.tar.gz -C $(LANE_EVIDENCE)/kotlin . ; \
+	exit $$status
+
+# The TypeScript lane: the generated dispatch (a Node child of the Rust test
+# binary) over the wasm wrapper of the test service, which ts-test builds first.
+# The dispatch is compared with what the generator writes before anything
+# compiles, so a wrapper that moved without it fails here and not in a scenario.
+# It is the transport adapter of the Rust testkit and no Cucumber step, so it
+# lives beside the step lane: it is compiled from a copy under target/ that holds
+# it, its protobuf tree and the step lane's support files in their relative
+# places. tsc output runs under node with the collector exposed; the step lane's
+# package directory supplies node_modules.
+LANE_TS := tests/sdk-call/typescript
+LANE_TS_PROGRAM := tests/sdk-call/lane-typescript
+LANE_TS_DISPATCH := $(LANE_TS_PROGRAM)/LaneDispatch.ts
+LANE_TS_SOURCES := $(LANE_WORK)/typescript/src
+# Written by the wrapper build ts-test runs before the lane, at the paths they are committed under; tarred with the evidence so a run that moved them delivers them.
+LANE_TS_REGENERATED := api-bones-test-service-sdk-ts/l2-methods.json api-bones-test-service-sdk-ts/api-surface.d.ts
+LANE_TS_DIST := $(LANE_WORK)/typescript/dist
+LANE_TS_WRAPPER := $(LANE_WORK)/typescript/wrapper
+LANE_TS_GENERATED := $(LANE_TS_WRAPPER)/dist/generated-l2
+# The lane's `testkit` wasm build keeps a target tree of its own: the one the
+# job's `ts-lanewasm` cache class restored, else a directory inside the cargo
+# target dir.
+LANE_TS_WASM_TARGET := $(or $(RUST_CACHE_TARGET_DIR_TS_LANEWASM),$(abspath $(or $(CARGO_TARGET_DIR),target))/sdk-lane-wasm)
+ci-e2e-typescript-lane: export CARGO_PROFILE_DEV_DEBUG := 0
+ci-e2e-typescript-lane: export CARGO_PROFILE_TEST_DEBUG := 0
+ci-e2e-typescript-lane: ## Run the sdk-call steps through the generated TypeScript dispatch over the TypeScript wrapper (SDK_LANE=typescript)
+	@test -f $(LANE_DESCRIPTOR) || { echo "ci-e2e-typescript-lane: $(LANE_DESCRIPTOR) is missing; ts-test builds it"; exit 1; }
+	@test -f api-bones-test-service-sdk-ts/l2-methods.json || { echo "ci-e2e-typescript-lane: the test service wrapper is not built; ts-test builds it"; exit 1; }
+	rm -f target/sdk-evidence-typescript.tar.gz
+	mkdir -p $(LANE_EVIDENCE)/typescript
+	@$(SDK_CALL_GEN) lane typescript $(LANE_DISPATCH_MODE) --crate tests/l2 --descriptor $(LANE_DESCRIPTOR) --methods api-bones-test-service-sdk-ts/l2-methods.json --lane-crate tests/sdk-call/lane --out $(LANE_TS_DISPATCH) || { status=$$?; set -- -C $(LANE_EVIDENCE)/typescript .; if test -f $(LANE_WORK)/typescript/LaneDispatch.expected.ts; then set -- "$$@" -C $(CURDIR)/$(LANE_WORK)/typescript LaneDispatch.expected.ts; fi; set -- "$$@" -C $(CURDIR) $(LANE_TS_REGENERATED); tar -czf target/sdk-evidence-typescript.tar.gz "$$@"; exit $$status; }
+	cd $(LANE_TS) && npm ci --ignore-scripts --no-audit --no-fund
+	rm -rf $(LANE_WORK)/typescript
+	mkdir -p $(LANE_TS_SOURCES)/lane-typescript/pb $(LANE_TS_SOURCES)/typescript $(LANE_EVIDENCE)/typescript
+	cp $(LANE_TS_DISPATCH) $(LANE_TS_PROGRAM)/tsconfig.json $(LANE_TS_SOURCES)/lane-typescript/
+	cp -R $(LANE_TS)/support $(LANE_TS_SOURCES)/typescript/
+	printf '{"type":"module"}\n' > $(LANE_TS_SOURCES)/package.json
+	ln -s $(CURDIR)/$(LANE_TS)/node_modules $(LANE_TS_SOURCES)/node_modules
+	protoc $(foreach root,$(LANE_PROTO_ROOTS),-I $(root)) --plugin=protoc-gen-es=$(LANE_TS)/node_modules/.bin/protoc-gen-es --es_out=$(LANE_TS_SOURCES)/lane-typescript/pb --es_opt=target=ts,import_extension=js bones/sdk/testkit/v1/lane.proto bones/sdk/v1/boundary.proto bones/v1/errors.proto bones/v1/pagination.proto bones/v1/annotations.proto
+	cd $(LANE_TS_SOURCES)/lane-typescript && $(CURDIR)/$(LANE_TS)/node_modules/.bin/tsc -p tsconfig.json --outDir $(CURDIR)/$(LANE_TS_DIST)
+	mkdir -p $(LANE_TS_DIST)/typescript/support && cp $(LANE_TS)/support/stamp-hook.mjs $(LANE_TS_DIST)/typescript/support/
+	printf '{"type":"module"}\n' > $(LANE_TS_DIST)/package.json
+	ln -s $(CURDIR)/$(LANE_TS)/node_modules $(LANE_TS_DIST)/node_modules
+	# The lane's own wasm: the wrapper's wasm plus the harness export the
+	# dispatch clears the revision cache with. Built apart, stamped into
+	# a copy of the wrapper package that replaces the lane's link to it; the
+	# published package and its wasm never see the `testkit` feature.
+	cargo build --locked --keep-going --target wasm32-unknown-unknown --manifest-path tests/l2/Cargo.toml --features wasm,sdk-all,testkit --target-dir $(LANE_TS_WASM_TARGET)
+	mkdir -p $(LANE_TS_WRAPPER)
+	cp -R api-bones-test-service-sdk-ts/dist api-bones-test-service-sdk-ts/package.json $(LANE_TS_WRAPPER)/
+	wasm-bindgen --target web --weak-refs --out-name api_bones_test_service_l2 --out-dir $(LANE_TS_GENERATED) $(LANE_TS_WASM_TARGET)/wasm32-unknown-unknown/debug/api_bones_test_service_l2.wasm
+	sha=$$(shasum -a 256 $(LANE_TS_GENERATED)/api_bones_test_service_l2_bg.wasm | cut -d' ' -f1); \
+		sed -i.bak "s/const WASM_SHA256 = \"[0-9a-f]*\"/const WASM_SHA256 = \"$$sha\"/" $(LANE_TS_GENERATED)/init.js && rm $(LANE_TS_GENERATED)/init.js.bak
+	grep -q __testkit_clear_revisions $(LANE_TS_GENERATED)/api_bones_test_service_l2.js
+	python3 $(TESTKIT_GUARD) --artifacts
+	rm -rf $(LANE_TS)/node_modules/@brefwiz/api-bones-test-service-sdk
+	cp -R $(LANE_TS_WRAPPER) $(LANE_TS)/node_modules/@brefwiz/api-bones-test-service-sdk
+	@set -u; status=0; \
+	SDK_LANE=typescript BREFWIZ_SDK_EVIDENCE=$(LANE_EVIDENCE)/typescript SDK_LANE_FEATURES="$(CURDIR)/$(LANE_FEATURES)" SDK_LANE_NODE_DISPATCH="$(CURDIR)/$(LANE_TS_DIST)/lane-typescript/LaneDispatch.js" \
+		cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call_direct || status=$$?; \
+	tar -czf target/sdk-evidence-typescript.tar.gz -C $(LANE_EVIDENCE)/typescript . -C $(CURDIR) $(LANE_TS_REGENERATED) ; \
 	exit $$status
 
 ci-test: ci-e2e-rust sdk-call-tracked-guard ## Run tests with nextest (local one-shot; CI runs the coverage archive)
@@ -313,18 +376,22 @@ e2e-lane-rust: export CUCUMBER_OUT_JUNIT := $(CURDIR)/target/cucumber-junit.xml
 # targets as gate-e2e-0 (rust) and gate-e2e-1 (kotlin).
 ci-e2e-rust: ci-sdk-autogenerate ## Run what nextest cannot carry: the Gherkin contracts and doctests (local one-shot; CI fans these out)
 	$(MAKE) e2e-doctest-stream
+	$(MAKE) e2e-sdk-call-rust
 	$(MAKE) e2e-lane-rust
 	$(MAKE) e2e-lane-kotlin
 
-e2e-lane-kotlin: ci-e2e-kotlin-lane ## The Kotlin sdk-call lane (gate-e2e-1 also runs the Kotlin proof)
+e2e-lane-kotlin: ci-e2e-kotlin-lane ci-e2e-ffi-lane ## The Kotlin sdk-call lane (gate-e2e-1 also runs the Kotlin proof)
 
-# sdk-call-record comes first, so the goldens and generated suites exist and are
-# tarred before any gate below can stop the run. This target does not hold them
+# sdk-call-record comes first, so the generated suites exist and are tarred
+# before any gate below can stop the run. This target does not hold them
 # to the committed state: sdk-call-tracked-guard does, as the join of the gate-e2e-<n> jobs
 # and as a prerequisite of ci-test and ci-coverage.
-# The rust lane compiles its own cargo tests (gate-e2e-0 restores warm caches);
-# only the kotlin and typescript lanes run from the prebuilt archive.
-e2e-lane-rust: sdk-call-record ## The Gherkin contracts, then the ffi sdk-call lane (gate-e2e-0)
+# The contract and golden runs are literal `cargo test` lines, which the checkers
+# read; CI compiles them first (e2e-lane-rust-build, mk/e2e-fanout.mk). The other
+# runs start from the unpacked archive in CI: E2E_CARGO_TEST is then the runner of
+# the prebuilt test executables and their --no-run lines compile nothing. The
+# sdk-call contract targets run before this one (e2e-sdk-call-rust).
+e2e-lane-rust: sdk-call-record ## The generated suites, then the Gherkin contracts (gate-e2e-0)
 	# The job has a fixed ceiling and these runs share it. Compile and link a
 	# package's test targets before its runs, so its binaries link in parallel
 	# rather than one per serial run. The prebuild is per package and directly
@@ -334,9 +401,6 @@ e2e-lane-rust: sdk-call-record ## The Gherkin contracts, then the ffi sdk-call l
 	# builds other artifacts than the runs below and they would relink (and it
 	# would give api-bones-library-roots the operating system roots it exists to
 	# exclude).
-	# The contract's literal steps over the Layer 2 clients, against their own
-	# loopback server. First, so no later gate's failure keeps them from running.
-	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call_steps
 	# A cucumber suite is its own harness (harness = false), so nextest cannot
 	# carry it. Both contracts are pure classification/config assertions, so
 	# neither needs a live stack and both run synchronously.
@@ -365,8 +429,6 @@ e2e-lane-rust: sdk-call-record ## The Gherkin contracts, then the ffi sdk-call l
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_anchored_peer
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_root_store
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_pagination
-	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --lib
-	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call_ffi
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_batch
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_batch_identity_guard
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_batch_fleet_transport
@@ -375,35 +437,27 @@ e2e-lane-rust: sdk-call-record ## The Gherkin contracts, then the ffi sdk-call l
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_rate_limit_retry
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_retry_after
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test typed_fields
-	cargo test --locked --no-run --timings -p api-bones-library-roots --tests
-	cargo test --locked --no-fail-fast -p api-bones-library-roots --test connect_root_store
+	$(E2E_COMPILE_SKIP) cargo test --locked --no-run --timings -p api-bones-library-roots --tests
+	$(E2E_CARGO_TEST) -p api-bones-library-roots --test connect_root_store
 	# The webpki-only root source never builds under --all-features, where
 	# tls-native-roots wins, so the suite and coverage runs cannot reach it.
 	# Its unit tests run here, in the one feature combination that compiles it.
-	cargo test --locked --no-run --timings -p api-bones --lib --no-default-features --features tls-webpki-roots
-	cargo test --locked --no-fail-fast -p api-bones --lib --no-default-features --features tls-webpki-roots
-	cargo test --locked --no-run --timings -p api-bones-internal-bdd --tests
-	cargo test --locked --no-fail-fast -p api-bones-internal-bdd --test connect_code
-	cargo test --locked --no-fail-fast -p api-bones-internal-bdd --test error_type_mode
-	cargo test --locked --no-fail-fast -p api-bones-internal-bdd --test connect_client_headers
-	cargo test --locked --no-fail-fast -p api-bones-internal-bdd --test connect_domain_error_code
-	cargo test --locked --no-fail-fast -p api-bones-internal-bdd --test pagination_max_limit
-	cargo test --locked --no-fail-fast -p api-bones-internal-bdd --test connect_if_match_precondition
-	cargo test --locked --no-fail-fast -p api-bones-internal-bdd --test connect_get_reads
-	cargo test --locked --no-fail-fast -p api-bones-internal-bdd --test proto_vocabulary
-	cargo test --locked --no-fail-fast -p api-bones-internal-bdd --test sdk_wrapper_package
-	cargo test --locked --no-fail-fast -p api-bones-internal-bdd --test sdk_wrapper_native
-	cargo test --locked --no-fail-fast -p api-bones-internal-bdd --test automation_manifest
-	cargo test --locked --no-fail-fast -p api-bones-internal-bdd --test sdk_wasm_integrity
-	cargo test --locked --no-fail-fast -p api-bones-internal-bdd --test sdk_ffi_layer
-	cargo test --locked --no-run --timings -p api-bones-sdk-call-contract-rust --tests
-	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call
-	# The ffi exports through a Rust host, and one canary per form of expectation
-	# through the direct and the ffi lane.
-	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test ffi_call
-	# The same steps once more through the ffi lane; the cdylib it loads is built
-	# here, after every gate above, so a lane failure never hides a contract one.
-	$(MAKE) ci-e2e-ffi-lane
+	$(E2E_COMPILE_SKIP) cargo test --locked --no-run --timings -p api-bones --lib --no-default-features --features tls-webpki-roots
+	$(E2E_CARGO_TEST) -p api-bones --lib --no-default-features --features tls-webpki-roots
+	$(E2E_COMPILE_SKIP) cargo test --locked --no-run --timings -p api-bones-internal-bdd --tests
+	$(E2E_CARGO_TEST) -p api-bones-internal-bdd --test connect_code
+	$(E2E_CARGO_TEST) -p api-bones-internal-bdd --test error_type_mode
+	$(E2E_CARGO_TEST) -p api-bones-internal-bdd --test connect_client_headers
+	$(E2E_CARGO_TEST) -p api-bones-internal-bdd --test connect_domain_error_code
+	$(E2E_CARGO_TEST) -p api-bones-internal-bdd --test pagination_max_limit
+	$(E2E_CARGO_TEST) -p api-bones-internal-bdd --test connect_if_match_precondition
+	$(E2E_CARGO_TEST) -p api-bones-internal-bdd --test connect_get_reads
+	$(E2E_CARGO_TEST) -p api-bones-internal-bdd --test proto_vocabulary
+	$(E2E_CARGO_TEST) -p api-bones-internal-bdd --test sdk_wrapper_package
+	$(E2E_CARGO_TEST) -p api-bones-internal-bdd --test sdk_wrapper_native
+	$(E2E_CARGO_TEST) -p api-bones-internal-bdd --test automation_manifest
+	$(E2E_CARGO_TEST) -p api-bones-internal-bdd --test sdk_wasm_integrity
+	$(E2E_CARGO_TEST) -p api-bones-internal-bdd --test sdk_ffi_layer
 
 ci-coverage: ci-e2e-rust sdk-call-tracked-guard ## Enforce the line and function floor (one-shot local run with the same gate knobs CI reads)
 	cargo llvm-cov nextest --locked --no-fail-fast --workspace $(foreach c,$(COVERAGE_EXCLUDE),--exclude $(c)) --all-features --profile $(COVERAGE_NEXTEST_PROFILE) $(_COVERAGE_IGNORE) $(_COVERAGE_LINE_GATE) $(_COVERAGE_FUNCTION_GATE)
@@ -559,14 +613,14 @@ spec-check: ## L1 ADR-0086: SPEC.md exists and wire_surface is valid
 # having both scripts. A list makes adding a package a one-line change and makes
 # an omission visible.
 TS_PACKAGES := api-bones-otel api-bones-axios api-bones-sdk-runtime-ts api-bones-i18n-ts api-bones-connect-ts api-bones-types
-# The contract lane is its own TypeScript package; ts-test runs it where npm
+# The wasm contracts are their own TypeScript package; ts-test runs it where npm
 # credentials already exist. tests/typescript-floor compiles the generated wrapper
 # against the runtime at the generator's floor version: the registry's release, or,
 # while the floor is the runtime lane's next version, the in-tree runtime packed at
 # it. Its install-runtime.mjs picks which and installs.
 # The lanes are excluded from publish/pack, which iterate
 # PUBLISHABLE sets, because it ships nothing.
-TS_TEST_PACKAGES := $(TS_PACKAGES) api-bones-test-service-ts tests/typescript tests/sdk-call/typescript tests/typescript-floor
+TS_TEST_PACKAGES := $(TS_PACKAGES) api-bones-test-service-ts tests/typescript tests/sdk-call/typescript tests/sdk-wasm/typescript tests/typescript-floor
 
 .PHONY: canonical-check
 canonical-check: ## Run the brefwiz canonical structural gates locally
@@ -593,7 +647,10 @@ cds-lint: ## Validate .cds/workflows/ YAML via cdsctl — catches schema breakag
 	fi
 
 .PHONY: ci-ts
-ci-ts: ts-lint ts-build ts-test sdk-api-surface ## CI: the whole TypeScript lane in one target
+# Debuginfo off, as the e2e lanes build: nothing debugs these runs.
+ci-ts: export CARGO_PROFILE_DEV_DEBUG := 0
+ci-ts: export CARGO_PROFILE_TEST_DEBUG := 0
+ci-ts: ts-lint ts-build ts-test ci-e2e-typescript-lane sdk-api-surface ## CI: the whole TypeScript lane in one target
 
 .PHONY: ci-jvm-sdk-smoke
 ci-jvm-sdk-smoke: ## CI: Kotlin smoke cases and list-adapter unit tests of the generated test-service package (needs ci-ts's test service build)
@@ -735,4 +792,4 @@ ci-sdk-autogenerate: ts-types-generate ## Generate canonical TypeScript typed-fi
 	: 'writes on build once connect is built.'
 	cd api-bones-connect-ts && npm install --no-audit --no-fund && npm run build
 	cd api-bones-test-service-ts && npm install --no-audit --no-fund && npm run build
-	cargo run --locked -p api-bones-sdk-gen -- wrapper build-ts --crate tests/l2 --descriptor api-bones-test-service-ts/dist/contract.binpb --out api-bones-test-service-sdk-ts
+	$(SDK_GEN) wrapper build-ts --crate tests/l2 --descriptor api-bones-test-service-ts/dist/contract.binpb --out api-bones-test-service-sdk-ts

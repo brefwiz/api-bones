@@ -22,8 +22,23 @@ public final class NumbersClient: Sendable {
 
 public final class WidgetsClient: Sendable {
     public func getWidget(id: String, trace: CallTrace? = nil) async throws -> Contract_V1_Widget
+    public func rememberWidget(id: String, trace: CallTrace? = nil) async throws -> Contract_V1_Widget
+    public func openView(id: String, trace: CallTrace? = nil) async throws -> WidgetView
+    public func sameWidget(a: WidgetView, b: WidgetView) throws -> Bool
+    public func liveViews() throws -> UInt32
     public func listWidgetParts(widgetId: String, pageSize: UInt32? = nil, prefetch: UInt8? = nil, trace: CallTrace? = nil) -> ListCall<Contract_Sdk_V1_WidgetPart>
     public func batchGetWidgets(ids: [String], trace: CallTrace? = nil) -> AsyncThrowingStream<[BatchItem<Contract_V1_Widget>], Error>
+}
+
+public final class WidgetView: Sendable {
+    public func name() throws -> String
+    public func label() throws -> Label
+    public func kindIs(kind: String) throws -> Bool
+    public func reload(trace: CallTrace? = nil) async throws -> WidgetView
+}
+
+public final class Label: Sendable {
+    public func text() throws -> String
 }
 
 public final class EventsClient: Sendable {

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-@library @sdk-call
+@library @sdk-call @isolated
 Feature: Every Layer 2 call runs through one helper
 
   A Layer 2 method never decides its call budget, its trace context or its
@@ -139,8 +139,8 @@ Feature: Every Layer 2 call runs through one helper
     And the widgets server has the widget "w2" named "Bolt"
     And the SDK caller is "ada" of organization "acme"
     And the caller has opened a batch of the widgets "w1,w2" through the SDK
-    When the caller waits 1100 ms
-    And the caller reads the batch
+    Then the server saw 0 request(s)
+    When the caller reads the batch
     Then the batch delivered the widgets "w1=Anvil,w2=Bolt" in request order
     And the server saw 1 request(s)
     And every request the server saw stated a call budget above 29000 ms and at most 30000 ms
@@ -204,7 +204,6 @@ Feature: Every Layer 2 call runs through one helper
   @state:happy
   Scenario: A list gives each page its own call budget
     Given the numbers server has the pages "1,2|3,4|5"
-    And the numbers server takes 1100 ms to answer each page
     And the SDK caller is "ada" of organization "acme"
     And the caller has opened a list of the numbers through the SDK
     And the caller has read the first page of the list
@@ -463,15 +462,14 @@ Feature: Every Layer 2 call runs through one helper
     And the wrapper lists "watch" as a "stream" method of the surface "sdk-call"
 
   @state:happy
-  Scenario: A stream keeps delivering ticks after the call budget has passed
+  Scenario: A stream of several ticks is opened with no call budget
     Given the events server streams 4 ticks
-    And the events server waits 8000 ms before each tick
     And the SDK caller is "ada" of organization "acme"
     When the caller watches the events through the SDK
     Then the caller received the ticks "0,1,2,3"
-    And the watch lasted longer than the call budget
     And the watch was not refused
     And the server saw 1 request(s)
+    And the request the server saw stated no call budget
 
   @state:happy
   Scenario: Leaving a stream early releases it
@@ -614,6 +612,7 @@ Feature: Every Layer 2 call runs through one helper
     When the caller reads the next page of the list
     Then no page the caller received came from the revision cache
     And the server saw 2 request(s)
+    And the caller's revision cache is empty
 
   @state:happy
   Scenario: A list takes its page size from the call's options

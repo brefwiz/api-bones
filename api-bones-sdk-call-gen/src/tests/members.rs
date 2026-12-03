@@ -25,6 +25,20 @@ pub(crate) const MEMBERS_SCHEMA: &str = "bones.sdk.members.v1";
 /// The surface the members file belongs to.
 pub(crate) const SURFACE: &str = "sdk-call";
 
+/// The surface of the object members file, which carries only `object.*` rows.
+pub(crate) const OBJECT_SURFACE: &str = "sdk-object";
+
+/// The surface of the fleet members file, which carries only `fleet.*` rows.
+pub(crate) const FLEET_SURFACE: &str = "sdk-fleet-identity";
+
+/// The surface of the host-capability members file, which carries only
+/// `host.*` and `browser.*` rows.
+pub(crate) const HOST_SURFACE: &str = "sdk-host-capability";
+
+/// The surface of the catalog members file, which carries only `catalog.*`
+/// rows.
+pub(crate) const CATALOG_SURFACE: &str = "sdk-error-catalogs";
+
 /// The row a refused host fault asks for; no target has it, on purpose.
 const FAULT_ROW: &str = "host.fault";
 
@@ -88,6 +102,26 @@ const KNOWN_ROWS: &[&str] = &[
     "idiom.join",
     "idiom.gc",
     "idiom.wait",
+    "object.type",
+    "object.open_view",
+    "object.sync_method",
+    "object.async_method",
+    "object.sub_object",
+    "object.pass",
+    "object.release",
+    "object.collect",
+    "fleet.bare",
+    "host.remember",
+    "host.bare",
+    "browser.recall",
+    "browser.remember_draft",
+    "browser.draft",
+    "browser.open_session",
+    "browser.who_am_i",
+    "browser.host_io",
+    "catalog.render",
+    "catalog.load",
+    "catalog.not_loaded",
 ];
 
 /// One row of the file as written.
@@ -167,6 +201,15 @@ pub(crate) struct Members {
 }
 
 impl Members {
+    /// Whether `text` is the members file of the sdk-call surface, the one that
+    /// names the native members a suite renders.
+    pub(crate) fn is_native_surface(text: &str) -> bool {
+        text.lines()
+            .map(str::trim)
+            .take_while(|line| !line.starts_with('['))
+            .any(|line| line.replace(' ', "") == format!("surface=\"{SURFACE}\""))
+    }
+
     /// Reads and validates the file at `path`.
     pub(crate) fn load(path: &Path) -> anyhow::Result<Self> {
         let text = std::fs::read_to_string(path)
@@ -189,8 +232,12 @@ impl Members {
             file.schema
         );
         ensure!(
-            file.surface == SURFACE,
-            "surface is `{}`, not `{SURFACE}`",
+            file.surface == SURFACE
+                || file.surface == OBJECT_SURFACE
+                || file.surface == FLEET_SURFACE
+                || file.surface == HOST_SURFACE
+                || file.surface == CATALOG_SURFACE,
+            "surface is `{}`, not `{SURFACE}`, `{OBJECT_SURFACE}`, `{FLEET_SURFACE}`, `{HOST_SURFACE}` or `{CATALOG_SURFACE}`",
             file.surface
         );
         let mut tables: BTreeMap<String, BTreeMap<String, RawRow>> = BTreeMap::new();
@@ -234,6 +281,22 @@ impl Members {
             targets,
             surface: file.surface_member,
         })
+    }
+
+    /// Adds the rows of `other`; a row `other` carries replaces one of the same
+    /// key, and a target only `other` declares is added.
+    pub(crate) fn add(&mut self, other: Self) {
+        for (target, cells) in other.targets {
+            self.targets.entry(target).or_default().extend(cells);
+        }
+        self.surface.extend(other.surface);
+    }
+
+    /// Drops every row whose key starts with `prefix`, whatever the target.
+    pub(crate) fn drop_rows(&mut self, prefix: &str) {
+        for cells in self.targets.values_mut() {
+            cells.retain(|key, _| !key.starts_with(prefix));
+        }
     }
 
     /// The targets the file declares.
@@ -583,12 +646,18 @@ fn expect_rows(rows: &mut Vec<String>, op: &Op) {
                 || check.pages.is_some()
                 || check.items.is_some()
                 || check.wait_ms.is_some()
+                || check.emitter.is_some()
+                || check.connect.is_some()
             {
                 push(rows, "error.detail");
             }
             if check.says.is_some() {
                 push(rows, "error.format");
                 push(rows, "formatted.text");
+            }
+            if check.code.as_deref() == Some("locale_not_loaded") {
+                // The typed refusal of a locale that is not loaded.
+                push(rows, "catalog.not_loaded");
             }
         }
         Op::ExpectSpan { .. } => push(rows, "list_call.span"),
@@ -625,6 +694,47 @@ fn rows_joining(
     spawned: Option<&Op>,
 ) -> anyhow::Result<Vec<String>> {
     let mut rows: Vec<String> = Vec::new();
+    if let Some(facet) = op.object_facet() {
+        // An object op renders with its facet's row alone; a target without it
+        // is `unsupported`, red, never skipped.
+        push(&mut rows, &format!("object.{facet}"));
+    }
+    if let Some(facet) = op.fleet_facet() {
+        // A fleet op renders with its facet's row alone; a target without it
+        // is `unsupported`, red, never skipped.
+        push(&mut rows, &format!("fleet.{facet}"));
+    }
+    if let Some(facet) = op.host_facet() {
+        // A host-capability op renders with its facet's row alone; a target
+        // without it is `unsupported`, red, never skipped.
+        if matches!(op, Op::HostRemember { .. }) {
+            // The export is a member of the widgets client, called as a unary.
+            push(&mut rows, "idiom.unary");
+            push(&mut rows, "client.widgets");
+        }
+        push(&mut rows, &format!("host.{facet}"));
+    }
+    if let Some(facet) = op.browser_facet() {
+        // A browser-host op renders with its facet's row, after the client
+        // the store exports belong to.
+        if matches!(
+            op,
+            Op::BrowserRecall { .. } | Op::BrowserRememberDraft { .. } | Op::BrowserDraft { .. }
+        ) {
+            push(&mut rows, "client.widgets");
+        }
+        push(&mut rows, &format!("browser.{facet}"));
+    }
+    if let Some(facet) = op.catalog_facet() {
+        // A catalog op renders with its facet's row alone; a target without it
+        // is `unsupported`, red, never skipped.
+        push(&mut rows, &format!("catalog.{facet}"));
+        if matches!(op, Op::CatalogRender { .. }) {
+            // A render of a locale makes it renderable first, where the target
+            // has a load step.
+            push(&mut rows, "catalog.load");
+        }
+    }
     call_rows(&mut rows, op);
     session_rows(&mut rows, op, golden);
     expect_rows(&mut rows, op);
@@ -906,6 +1016,13 @@ src = "C1"
             let missing: Vec<&str> = KNOWN_ROWS
                 .iter()
                 .copied()
+                .filter(|key| {
+                    !key.starts_with("object.")
+                        && !key.starts_with("fleet.")
+                        && !key.starts_with("host.")
+                        && !key.starts_with("browser.")
+                        && !key.starts_with("catalog.")
+                })
                 .filter(|key| matches!(members.cell(target, key), Cell::Missing))
                 .collect();
             let closed = ["dart", "typescript"].contains(&target);
@@ -1308,5 +1425,326 @@ src = "C1"
                 "page.from_cache"
             ]
         );
+    }
+
+    const OBJECT_FILE: &str = r#"
+schema = "bones.sdk.members.v1"
+surface = "sdk-object"
+targets = ["kotlin", "swift"]
+
+[[surfaces]]
+id = "sdk-object"
+contract = "tests/sdk-call/features/sdk_object.feature"
+targets = ["kotlin", "swift"]
+
+[kotlin."object.open_view"]
+member = "widgetsClient.openView(id)"
+sig = "s"
+src = "C1"
+
+[kotlin."object.release"]
+member = "close()"
+sig = "s"
+src = "C1"
+
+[swift."object.open_view"]
+member = "widgetsClient.openView(id: id)"
+sig = "s"
+src = "C1"
+"#;
+
+    fn with_objects() -> Members {
+        let mut members = members();
+        members.add(Members::parse(OBJECT_FILE).expect("an object members file"));
+        members
+    }
+
+    fn object_ops() -> (Op, Op, Op) {
+        (
+            Op::ObjectOpen {
+                id: "v".into(),
+                sdk: "o0".into(),
+                client: Client::Widgets,
+                method: "open_view".into(),
+                args: json!({"id": "w1"}),
+                trace: None,
+            },
+            Op::ObjectRelease { of: "v".into() },
+            Op::ObjectCall {
+                id: "r".into(),
+                of: "v".into(),
+                method: "reload".into(),
+                args: json!({}),
+            },
+        )
+    }
+
+    #[test]
+    fn an_object_op_needs_the_row_of_its_facet_and_no_other() {
+        let members = with_objects();
+        let (open, release, reload) = object_ops();
+        assert_eq!(
+            required_rows(&members, &open, None).unwrap(),
+            ["object.open_view"]
+        );
+        assert_eq!(
+            required_rows(&members, &release, None).unwrap(),
+            ["object.release"]
+        );
+        assert_eq!(
+            required_rows(&members, &reload, None).unwrap(),
+            ["object.async_method"]
+        );
+    }
+
+    #[test]
+    fn an_object_op_with_no_row_for_its_target_is_unsupported() {
+        let members = with_objects();
+        let (open, release, reload) = object_ops();
+        let kotlin = members.resolve("kotlin", &open, None, None).unwrap();
+        assert_eq!(kotlin.unsupported, None);
+        assert_eq!(kotlin.rows[0].member, "widgetsClient.openView(id)");
+        // Swift has no release member: the ARC idiom is no row, and the lane
+        // fails rather than skip.
+        let swift = members.resolve("swift", &release, None, None).unwrap();
+        let unsupported = swift.unsupported.expect("swift has no release row");
+        assert_eq!(unsupported.row, "object.release");
+        assert!(unsupported.reason.contains("swift has no row"));
+        let async_method = members.resolve("kotlin", &reload, None, None).unwrap();
+        assert_eq!(
+            async_method.unsupported.expect("no async row").row,
+            "object.async_method"
+        );
+    }
+
+    #[test]
+    fn the_object_file_adds_rows_and_targets_to_the_call_file() {
+        let mut members = members();
+        let before = members.targets().count();
+        let mut other = Members::parse(OBJECT_FILE).unwrap();
+        // A target only the object file declares is added.
+        other.targets.insert("go".into(), BTreeMap::new());
+        members.add(other);
+        assert_eq!(members.targets().count(), before + 2);
+        assert!(matches!(
+            members.cell("kotlin", "object.release"),
+            Cell::Locked { .. }
+        ));
+        assert!(matches!(
+            members.cell("kotlin", "open"),
+            Cell::Locked { .. }
+        ));
+        assert_eq!(members.cell("go", "object.release"), Cell::Missing);
+    }
+
+    #[test]
+    fn a_file_of_another_surface_is_still_refused() {
+        let error = Members::parse(&OBJECT_FILE.replace("\"sdk-object\"\n", "\"sdk-list\"\n"))
+            .expect_err("a foreign surface");
+        assert!(error.to_string().contains("sdk-list"));
+    }
+
+    #[test]
+    fn the_node_transport_file_locks_the_bare_host_row_of_every_target_it_declares() {
+        let fleet = Members::parse(include_str!(
+            "../../../docs/sdkspec-node-transport.members.toml"
+        ))
+        .expect("the node-transport members file");
+        let targets: Vec<&str> = fleet.targets().collect();
+        assert_eq!(targets, ["kotlin", "swift", "typescript"]);
+        for target in targets {
+            assert!(
+                matches!(fleet.cell(target, "fleet.bare"), Cell::Locked { .. }),
+                "{target}"
+            );
+        }
+        let mut members = members();
+        members.add(fleet);
+        let bare = members
+            .resolve("typescript", &Op::FleetBare, None, None)
+            .expect("fleet.bare resolves");
+        assert_eq!(bare.unsupported, None);
+        assert_eq!(
+            bare.rows
+                .iter()
+                .map(|row| (row.key.as_str(), row.member.as_str()))
+                .collect::<Vec<_>>(),
+            [("fleet.bare", "openSdk")]
+        );
+    }
+
+    const HOST_FILE: &str = include_str!("../../../docs/sdkspec-browser-host.members.toml");
+
+    #[test]
+    fn the_browser_host_file_is_of_the_host_capability_surface_and_locks_its_rows() {
+        let host = Members::parse(HOST_FILE).expect("the browser-host members file");
+        let targets: Vec<&str> = host.targets().collect();
+        assert_eq!(targets, ["kotlin", "swift", "typescript"]);
+        for target in &targets {
+            for key in ["host.remember", "host.bare"] {
+                assert!(
+                    matches!(host.cell(target, key), Cell::Locked { .. }),
+                    "{target}.{key}"
+                );
+            }
+        }
+        for key in [
+            "browser.recall",
+            "browser.remember_draft",
+            "browser.draft",
+            "browser.open_session",
+            "browser.who_am_i",
+            "browser.host_io",
+        ] {
+            assert!(
+                matches!(host.cell("typescript", key), Cell::Locked { .. }),
+                "typescript.{key}"
+            );
+            assert_eq!(host.cell("kotlin", key), Cell::Missing, "kotlin.{key}");
+        }
+        assert!(!Members::is_native_surface(HOST_FILE));
+    }
+
+    #[test]
+    fn a_host_op_needs_its_host_row_and_a_browser_op_its_browser_row() {
+        let mut members = members();
+        members.add(Members::parse(HOST_FILE).expect("the browser-host members file"));
+        let remember = Op::HostRemember {
+            id: "o2".into(),
+            sdk: "o1".into(),
+            widget: "w1".into(),
+        };
+        assert_eq!(
+            required_rows(&members, &remember, None).unwrap(),
+            ["idiom.unary", "client.widgets", "host.remember"]
+        );
+        assert_eq!(
+            required_rows(&members, &Op::HostBare, None).unwrap(),
+            ["host.bare"]
+        );
+        let recall = Op::BrowserRecall {
+            id: "o3".into(),
+            sdk: "o1".into(),
+            widget: "w1".into(),
+        };
+        assert_eq!(
+            required_rows(&members, &recall, None).unwrap(),
+            ["client.widgets", "browser.recall"]
+        );
+        let open = |in_memory_store| Op::BrowserOpen {
+            id: "o1".into(),
+            tab: "A".into(),
+            base: api_bones_sdk_testkit::program::BrowserBase::None,
+            in_memory_store,
+        };
+        assert_eq!(
+            required_rows(&members, &open(false), None).unwrap(),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            required_rows(&members, &open(true), None).unwrap(),
+            ["browser.host_io"]
+        );
+        let session = Op::BrowserOpenSession {
+            id: "o4".into(),
+            sdk: "o1".into(),
+        };
+        assert_eq!(
+            required_rows(&members, &session, None).unwrap(),
+            ["browser.open_session"]
+        );
+        let bare = members
+            .resolve("kotlin", &Op::HostBare, None, None)
+            .unwrap();
+        assert_eq!(bare.unsupported, None);
+        assert_eq!(bare.rows[0].member, "FfiHost");
+        let kotlin_recall = members.resolve("kotlin", &recall, None, None).unwrap();
+        assert_eq!(
+            kotlin_recall.unsupported.expect("no browser row").row,
+            "browser.recall"
+        );
+    }
+
+    #[test]
+    fn the_catalog_file_locks_render_and_load_of_every_target_and_not_loaded_of_typescript() {
+        let catalog = Members::parse(include_str!(
+            "../../../docs/sdkspec-sdk-error-catalogs.members.toml"
+        ))
+        .expect("the catalog members file");
+        let targets: Vec<&str> = catalog.targets().collect();
+        assert_eq!(targets, ["kotlin", "swift", "typescript"]);
+        for target in &targets {
+            for key in ["catalog.render", "catalog.load"] {
+                assert!(
+                    matches!(catalog.cell(target, key), Cell::Locked { .. }),
+                    "{target}.{key}"
+                );
+            }
+        }
+        assert!(matches!(
+            catalog.cell("typescript", "catalog.not_loaded"),
+            Cell::Locked { .. }
+        ));
+        assert!(matches!(
+            catalog.cell("kotlin", "catalog.not_loaded"),
+            Cell::Missing
+        ));
+    }
+
+    #[test]
+    fn a_catalog_op_needs_its_facet_row_and_a_refusal_for_a_locale_not_loaded_needs_the_typed_one()
+    {
+        let mut members = members();
+        members.add(
+            Members::parse(include_str!(
+                "../../../docs/sdkspec-sdk-error-catalogs.members.toml"
+            ))
+            .expect("the catalog members file"),
+        );
+        let render = Op::CatalogRender {
+            id: "o2".into(),
+            of: "o1".into(),
+            locale: "fr".into(),
+            time_zone: None,
+        };
+        let load = Op::CatalogLoad {
+            locale: "fr".into(),
+        };
+        let chunks = Op::CatalogChunks { id: "o3".into() };
+        assert_eq!(
+            required_rows(&members, &render, None).unwrap(),
+            ["catalog.render", "catalog.load"]
+        );
+        assert_eq!(
+            required_rows(&members, &load, None).unwrap(),
+            ["catalog.load"]
+        );
+        assert_eq!(
+            required_rows(&members, &chunks, None).unwrap(),
+            Vec::<String>::new()
+        );
+        let refused = Op::ExpectError {
+            of: "o2".into(),
+            check: ErrorExpect {
+                class: Some("format".into()),
+                code: Some("locale_not_loaded".into()),
+                ..ErrorExpect::default()
+            },
+        };
+        let rows = required_rows(&members, &refused, None).unwrap();
+        assert!(rows.contains(&"catalog.not_loaded".to_owned()), "{rows:?}");
+        let render_ts = members.resolve("typescript", &render, None, None).unwrap();
+        assert_eq!(render_ts.unsupported, None);
+        assert_eq!(
+            render_ts
+                .rows
+                .iter()
+                .map(|row| row.member.as_str())
+                .collect::<Vec<_>>(),
+            ["formatError", "loadErrorCatalog"]
+        );
+        let load_kotlin = members.resolve("kotlin", &load, None, None).unwrap();
+        assert_eq!(load_kotlin.unsupported, None);
+        assert_eq!(load_kotlin.rows[0].member, "none");
     }
 }

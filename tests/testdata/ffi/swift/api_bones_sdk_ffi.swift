@@ -1464,7 +1464,7 @@ public func FfiConverterTypeFfiCallCtx_lower(_ value: FfiCallCtx) -> RustBuffer 
 /**
  * A failed call: the `bones.sdk.v1.CallError` bytes, the same value the
  * browser binding rejects with. The host decodes them, and renders text for a
- * person through `format_error`, never from the diagnostic message.
+ * person through the Layer 2 `format_error`, never from the diagnostic message.
  */
 public enum FfiError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
@@ -1674,23 +1674,6 @@ public func apiBonesSdkBuildInfo() -> Data  {
     )
 })
 }
-/**
- * The message of a failed call for a person, as `bones.sdk.v1.FormatResult`
- * bytes: `error` is the `CallError` bytes the call failed with, `locale` a
- * BCP 47 tag or an `Accept-Language` value, `time_zone` an IANA zone for the
- * instants the message names (UTC when absent). The text comes from the
- * error's catalog entry, never from its diagnostic message. A zone or error
- * that cannot be read is answered as a refused rule.
- */
-public func formatError(error: Data, locale: String, timeZone: String?) -> Data  {
-    return try!  FfiConverterData.lift(try! rustCall() {
-    uniffi_api_bones_sdk_ffi_fn_func_format_error(
-        FfiConverterData.lower(error),
-        FfiConverterString.lower(locale),
-        FfiConverterOptionString.lower(timeZone),$0
-    )
-})
-}
 
 private enum InitializationResult {
     case ok
@@ -1708,9 +1691,6 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.contractVersionMismatch
     }
     if (uniffi_api_bones_sdk_ffi_checksum_func_api_bones_sdk_build_info() != 38064) {
-        return InitializationResult.apiChecksumMismatch
-    }
-    if (uniffi_api_bones_sdk_ffi_checksum_func_format_error() != 41578) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_api_bones_sdk_ffi_checksum_method_ffihandle_cancel() != 7454) {

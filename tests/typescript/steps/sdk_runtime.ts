@@ -29,14 +29,14 @@ import {
   JsSpanSink,
   PageError,
   callCtx,
-  formatError,
   isCursorRejected,
   lazyOnce,
   mapCallError,
-  registerErrorCatalog,
+  makeErrorFormatter,
   wasmInput,
   type CallCtx,
   type ErrorCatalog,
+  type FormatErrorBinding,
   type FormattedError,
 } from "@brefwiz/api-bones-sdk-runtime";
 import {
@@ -50,7 +50,6 @@ import {
 } from "../generated/bones/sdk/v1/boundary_pb.js";
 import type { ErrorArgSchema } from "../generated/bones/v1/errors_pb.js";
 
-const FIXTURES = new URL("../../features/fixtures/sdk_runtime/", import.meta.url);
 const CORPUS = new URL("../../features/fixtures/locale_catalogs/", import.meta.url);
 const PLATFORM_CATALOGS = new URL("../../../api-bones-i18n/catalogs/errors/", import.meta.url);
 const FEATURE = new URL("../../features/sdk_runtime.feature", import.meta.url);
@@ -58,8 +57,6 @@ const FEATURE = new URL("../../features/sdk_runtime.feature", import.meta.url);
 async function jsonAt<T>(directory: URL, name: string): Promise<T> {
   return JSON.parse(await readFile(new URL(`${name}.json`, directory), "utf8")) as T;
 }
-
-const recorded = <T>(name: string): Promise<T> => jsonAt<T>(FIXTURES, name);
 
 /** The locales a directory holds a catalog file for; a `.sources.json` sidecar is no catalog. */
 async function localesOf(directory: URL): Promise<string[]> {
@@ -116,6 +113,7 @@ interface RuntimeWorld extends World {
   parsed?: unknown;
   error?: BonesError;
   formatted?: FormattedError;
+  formatError?: ReturnType<typeof makeErrorFormatter>;
   span?: Span;
   sink?: JsSpanSink;
   traceparent?: string | undefined;
@@ -308,16 +306,6 @@ Then("the cursor rejection check answers {string}", function (this: RuntimeWorld
 
 // --- error formatting ---
 
-/** The emitters a recorded catalog holds messages for: the segment of each key before `.errors.`. */
-function emittersOf(messages: ErrorCatalog): string[] {
-  return [...new Set(Object.keys(messages).map((key) => key.split(".errors.")[0] ?? ""))];
-}
-
-Given("the error catalog for locale {string} is registered from recorded file {string}", async function (this: RuntimeWorld, locale: string, name: string) {
-  const messages = await recorded<ErrorCatalog>(name);
-  for (const emitter of emittersOf(messages)) registerErrorCatalog(emitter, locale, messages);
-});
-
 Given(
   "an error {string} from emitter {string} of platform {string} with the typed arguments {string}",
   function (this: RuntimeWorld, code: string, emitter: string, platform: string, args: string) {
@@ -328,32 +316,37 @@ Given(
   },
 );
 
-Given("the platform catalog for locale {string} is registered", async function (locale: string) {
-  const messages = await jsonAt<ErrorCatalog>(PLATFORM_CATALOGS, locale);
-  registerErrorCatalog("bones", locale, messages);
-});
+/** The binding the scenarios format through: it answers the pattern stored under the error's own key and negotiates nothing. */
+function corpusBinding(messages: ErrorCatalog, tag: string): FormatErrorBinding {
+  return {
+    resolve_error: (error) => ({
+      tag,
+      titlePattern: messages[`${error.emitter}.errors.${error.code}.title`] ?? "",
+      args: error.args,
+    }),
+  };
+}
 
-Given("the corpus catalog for locale {string} is registered", async function (locale: string) {
-  const messages = await jsonAt<ErrorCatalog>(CORPUS, locale);
-  registerErrorCatalog("corpus", locale, messages);
+Given("the corpus pattern for locale {string} is answered", async function (this: RuntimeWorld, locale: string) {
+  this.formatError = makeErrorFormatter(corpusBinding(await jsonAt<ErrorCatalog>(CORPUS, locale), locale));
 });
 
 When("the error is formatted for locale {string}", function (this: RuntimeWorld, locale: string) {
   assert.ok(this.error !== undefined, "no error given");
-  const formatted = formatError(this.error, locale);
+  const formatted = this.formatError(this.error, locale);
   this.formatted = formatted;
 });
 
 When("the error is formatted for locale {string} in the time zone {string}", function (this: RuntimeWorld, locale: string, timeZone: string) {
   assert.ok(this.error !== undefined, "no error given");
-  const formatted = formatError(this.error, locale, { timeZone });
+  const formatted = this.formatError(this.error, locale, { timeZone });
   this.formatted = formatted;
 });
 
 When("the error is formatted for locale {string} in the unknown time zone {string}", function (this: RuntimeWorld, locale: string, timeZone: string) {
   assert.ok(this.error !== undefined, "no error given");
   try {
-    const formatted = formatError(this.error, locale, { timeZone });
+    const formatted = this.formatError(this.error, locale, { timeZone });
     this.formatted = formatted;
   } catch (refusal) {
     this.refusal = refusal;
@@ -370,14 +363,6 @@ Then("the formatted text is {string}", function (this: RuntimeWorld, text: strin
   }
   const expected = text.replace(ESCAPE, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)));
   assert.equal(this.formatted?.text, expected);
-});
-
-Then("the formatted text is the platform text of the error in the catalog of locale {string}", async function (this: RuntimeWorld, locale: string) {
-  assert.ok(this.error !== undefined && this.formatted !== undefined, "no error was formatted");
-  const messages = await jsonAt<ErrorCatalog>(PLATFORM_CATALOGS, locale);
-  const expected = messages[`bones.errors.${this.error.platform}.title`];
-  assert.ok(expected !== undefined, `the ${locale} catalog has no text for platform ${this.error.platform}`);
-  assert.equal(this.formatted.text, expected);
 });
 
 Then(

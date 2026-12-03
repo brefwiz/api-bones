@@ -45,11 +45,13 @@ SDK_CALL_PACKAGE_VERSION_kotlin := $(shell sed -n 's/^version = "\(.*\)"/\1/p' t
 # (keys sorted), and it does so after make parsed this file.
 SDK_CALL_PACKAGE_VERSION_typescript = $$(node -p 'require("$(CURDIR)/api-bones-test-service-sdk-ts/package.json").version')
 
-.PHONY: sdk-call sdk-call-guard sdk-call-direct sdk-call-record sdk-call-tracked-guard sdk-call-generate $(addprefix sdk-call-generate-,$(SDK_CALL_LANGS)) $(addprefix sdk-call-,$(SDK_CALL_LANGS)) sdk-mutation-canary-kotlin sdk-mutation-canary-typescript
+.PHONY: sdk-call sdk-call-guard sdk-call-record sdk-call-record-generated sdk-call-tracked-guard sdk-call-generate $(addprefix sdk-call-generate-,$(SDK_CALL_LANGS)) $(addprefix sdk-call-,$(SDK_CALL_LANGS)) sdk-mutation-canary-kotlin sdk-mutation-canary-typescript sdk-call-generate-typescript-browser sdk-call-typescript-browser sdk-call-run-typescript-browser
 
-sdk-call-guard: ## Prove the evidence check and the mutation canary go red before they gate a target
+sdk-call-guard: ## Prove the evidence check, the mutation canary and the packed install go red before they gate a target
 	PYTHONDONTWRITEBYTECODE=1 python3 -I scripts/sdk-evidence-check-selftest.py
 	PYTHONDONTWRITEBYTECODE=1 python3 -I scripts/sdk-mutation-canary-selftest.py
+	node scripts/sdk-install-packed-selftest.mjs
+	node --test scripts/npm-lock-canonical.test.mjs
 
 sdk-call: $(addprefix sdk-call-,$(SDK_CALL_LANGS)) sdk-call-tracked-guard ## Prove every target of the sdk-call surface
 
@@ -62,25 +64,33 @@ sdk-call-generate-kotlin: ## Check, or with SDK_CALL_REGENERATE=1 write, the gen
 sdk-call-generate-typescript: ## Check, or with SDK_CALL_REGENERATE=1 write, the generated typescript suite and its manifest
 	$(SDK_CALL_GEN) tests typescript $(if $(SDK_CALL_REGENERATE),,--check)
 
+# The browser host surface (sdk-browser-host): its features live under
+# tests/sdk-browser, its native member names in the browser-host members file.
+SDK_BROWSER_ROOT := tests/sdk-browser
+SDK_BROWSER_MEMBERS := docs/sdkspec-browser-host.members.toml
+SDK_BROWSER_GEN_ARGS = tests typescript --host browser --root $(SDK_BROWSER_ROOT) --members $(SDK_BROWSER_MEMBERS)
+
+sdk-call-generate-typescript-browser: ## Check, or with SDK_CALL_REGENERATE=1 write, the generated browser bundle sources and their manifest
+	$(SDK_CALL_GEN) $(SDK_BROWSER_GEN_ARGS) $(if $(SDK_CALL_REGENERATE),,--check)
+
 sdk-call-generate: $(addprefix sdk-call-generate-,$(SDK_CALL_LANGS)) sdk-call-tracked-guard ## Check the generated suite of every language against the features
 
-sdk-call-direct: ## Run the sdk-call contract through the direct lane, recording the goldens
-	SDK_CALL_GOLDEN=record cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call
-
-# The direct lane records the goldens, the only run that does; the generator,
-# the ffi lane and every sdk-call-<lang> suite read them. Both trees are
-# rewritten and tarred even when a step fails, so one run yields every artifact
-# there is to commit. The generator's own suite snapshots are recorded and
-# tarred the same way.
+# The generator and every sdk-call-<lang> suite read the goldens and the
+# manifest that e2e-sdk-call-rust records (mk/e2e-fanout.mk). The generated
+# trees are rewritten and tarred even when a step fails, so one run yields every
+# artifact there is to commit. The generator's own suite snapshots are recorded
+# and tarred the same way.
 SDK_GEN_FIXTURES := api-bones-sdk-call-gen/tests/fixtures
 SDK_GEN_SNAPSHOTS := tests-kotlin/expected tests-ts/expected
+# The wrapper goldens of api-bones-sdk-gen (kotlin, swift, typescript), recorded
+# by its wrapper_*_golden tests under SDK_GEN_UPDATE_FIXTURES and tarred
+# relative to SDK_GEN_WRAPPER_FIXTURES.
+SDK_GEN_WRAPPER_FIXTURES := api-bones-sdk-gen/tests/fixtures
+SDK_GEN_WRAPPER_GOLDENS := wrapper-kotlin wrapper-swift/golden wrapper-ts
 
-sdk-call-record: ## Record the goldens, write every generated suite and the generator snapshots and tar them
-	@mkdir -p target && rm -f target/sdk-goldens.tar.gz target/sdk-generated.tar.gz target/sdk-gen-snapshots.tar.gz
+sdk-call-record-generated: ## Write every generated suite, the browser bundle sources included, and tar them
+	@mkdir -p target && rm -f target/sdk-generated.tar.gz target/sdk-browser-generated.tar.gz
 	@set -u; status=0; \
-	$(MAKE) --no-print-directory sdk-call-direct || status=1; \
-	if [ -d $(SDK_CALL_ROOT)/golden ]; then tar -czf target/sdk-goldens.tar.gz -C $(SDK_CALL_ROOT) golden || status=1; fi; \
-	SDK_CALL_MANIFEST=record cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --lib the_committed_manifest_is_what_the_corpus_renders || status=1; \
 	trees=""; \
 	if [ -e $(SDK_CALL_ROOT)/census-manifest.json ]; then trees=census-manifest.json; fi; \
 	for lang in $(SDK_CALL_LANGS); do \
@@ -90,20 +100,32 @@ sdk-call-record: ## Record the goldens, write every generated suite and the gene
 		done; \
 	done; \
 	if [ -n "$$trees" ]; then tar -czf target/sdk-generated.tar.gz -C $(SDK_CALL_ROOT) $$trees || status=1; fi; \
+	$(MAKE) --no-print-directory SDK_CALL_REGENERATE=1 sdk-call-generate-typescript-browser || status=1; \
+	if [ -d $(SDK_BROWSER_ROOT)/typescript ]; then tar -czf target/sdk-browser-generated.tar.gz -C $(SDK_BROWSER_ROOT) typescript/generated typescript/census-manifest.json || status=1; fi; \
+	exit $$status
+
+sdk-call-record: ## Write every generated suite, the generator snapshots and the wrapper goldens and tar them
+	@mkdir -p target && rm -f target/sdk-gen-snapshots.tar.gz target/sdk-gen-wrapper-goldens.tar.gz
+	@set -u; status=0; \
+	$(MAKE) --no-print-directory sdk-call-record-generated || status=1; \
 	SDK_GEN_UPDATE_FIXTURES=1 cargo test --locked --no-fail-fast -p api-bones-sdk-call-gen --test golden tests_kotlin::the_generated_suite_is_the_snapshot && SDK_GEN_UPDATE_FIXTURES=1 cargo test --locked --no-fail-fast -p api-bones-sdk-call-gen --test golden tests_ts::the_generated_suite_is_the_snapshot || status=1; \
 	snapshots=""; \
 	for tree in $(SDK_GEN_SNAPSHOTS); do \
 		if [ -d $(SDK_GEN_FIXTURES)/$$tree ]; then snapshots="$$snapshots $$tree"; fi; \
 	done; \
 	if [ -n "$$snapshots" ]; then tar -czf target/sdk-gen-snapshots.tar.gz -C $(SDK_GEN_FIXTURES) $$snapshots || status=1; fi; \
+	for test in wrapper_kotlin_golden wrapper_swift_golden wrapper_ts_golden; do \
+		SDK_GEN_UPDATE_FIXTURES=1 cargo test --locked --no-fail-fast -p api-bones-sdk-gen --test $$test _golden_one || status=1; \
+	done; \
+	tar -czf target/sdk-gen-wrapper-goldens.tar.gz -C $(SDK_GEN_WRAPPER_FIXTURES) $(SDK_GEN_WRAPPER_GOLDENS) || status=1; \
 	exit $$status
 
 # sdk-call-record rewrites these trees, so a check run after it compares them
 # with themselves. Only the committed state can turn them green: each must be
 # tracked and unchanged.
-sdk-call-tracked-guard: ## Fail unless the goldens, every generated suite and the generator snapshots are committed as they are on disk
+sdk-call-tracked-guard: ## Fail unless the goldens, every generated suite, the generator snapshots, the wrapper goldens and the browser lane lockfile are committed as they are on disk
 	@status=0; \
-	for tree in $(SDK_CALL_ROOT)/golden $(SDK_CALL_ROOT)/census-manifest.json $(foreach lang,$(SDK_CALL_LANGS),$(SDK_CALL_ROOT)/$(lang)/generated $(SDK_CALL_ROOT)/$(lang)/census-manifest.json) $(addprefix $(SDK_GEN_FIXTURES)/,$(SDK_GEN_SNAPSHOTS)); do \
+	for tree in $(SDK_CALL_ROOT)/golden $(SDK_CALL_ROOT)/census-manifest.json $(foreach lang,$(SDK_CALL_LANGS),$(SDK_CALL_ROOT)/$(lang)/generated $(SDK_CALL_ROOT)/$(lang)/census-manifest.json) $(SDK_BROWSER_ROOT)/typescript/generated $(SDK_BROWSER_ROOT)/typescript/census-manifest.json $(SDK_BROWSER_ROOT)/typescript/package-lock.json $(addprefix $(SDK_GEN_FIXTURES)/,$(SDK_GEN_SNAPSHOTS)) $(addprefix $(SDK_GEN_WRAPPER_FIXTURES)/,$(SDK_GEN_WRAPPER_GOLDENS)); do \
 		if [ -z "$$(git ls-files -- $$tree)" ]; then \
 			echo "sdk-call-tracked-guard: untracked: $$tree"; status=1; \
 		elif [ -n "$$(git status --porcelain --untracked-files=all -- $$tree)" ]; then \
@@ -111,7 +133,7 @@ sdk-call-tracked-guard: ## Fail unless the goldens, every generated suite and th
 			git status --short --untracked-files=all -- $$tree | head -20; status=1; \
 		fi; \
 	done; \
-	test $$status = 0 || echo "sdk-call-tracked-guard: unpack target/sdk-goldens.tar.gz and target/sdk-generated.tar.gz with tar -xzf into $(SDK_CALL_ROOT), and target/sdk-gen-snapshots.tar.gz into $(SDK_GEN_FIXTURES), and commit them"; \
+	test $$status = 0 || echo "sdk-call-tracked-guard: unpack target/sdk-goldens.tar.gz and target/sdk-generated.tar.gz with tar -xzf into $(SDK_CALL_ROOT), and target/sdk-gen-snapshots.tar.gz into $(SDK_GEN_FIXTURES), and target/sdk-gen-wrapper-goldens.tar.gz into $(SDK_GEN_WRAPPER_FIXTURES), and target/sdk-browser-generated.tar.gz into $(SDK_BROWSER_ROOT), and ./package-lock.json of target/sdk-call-evidence-typescript-browser.tar.gz into $(SDK_BROWSER_ROOT)/typescript, and commit them; in CI the first five are results of job gate-e2e-0"; \
 	exit $$status
 
 sdk-call-kotlin: export CARGO_PROFILE_DEV_DEBUG := 0
@@ -139,6 +161,79 @@ sdk-call-typescript: sdk-call-guard sdk-call-generate-typescript ## Generate, bu
 	tar -czf target/sdk-call-evidence-typescript.tar.gz -C $(SDK_CALL_EVIDENCE)/typescript . ; \
 	test $$status = 0 && python3 -I scripts/sdk-evidence-check.py --evidence $(SDK_CALL_EVIDENCE)/typescript/sdk-provenance.jsonl --manifest $(SDK_CALL_ROOT)/typescript/census-manifest.json --target $(SDK_CALL_TARGET_typescript) --package $(SDK_CALL_PACKAGE_typescript) || status=1; \
 	exit $$status
+
+# The browser host proof: the generated suite of sdk_browser_host.feature is
+# bundled for the browser and driven in headless Chromium by the Cucumber lane
+# tests/sdk-browser/typescript (Node + Playwright's chromium). The browser is the CI image's, never fetched
+# here. The real fixture runs on the page origin and a second service origin;
+# the runner starts both. Evidence goes to $(SDK_CALL_EVIDENCE)/typescript-browser.
+# The run records the lock package.json resolves to, its mirror URLs moved to
+# the public registry, into the evidence, restores the committed lockfile and
+# installs from that one alone; sdk-call-tracked-guard holds the recorded lock
+# to the committed copy.
+# The lock links the in-tree runtime. The run unpacks over those links the
+# wrapper tarball and a copy of the runtime built from that tree and packed at
+# the wrapper's peer floor; sdk-install-packed.mjs satisfies their
+# dependencies from the installed lockfiles alone.
+SDK_BROWSER_PATH_NAMES := chromium chromium-browser google-chrome-stable
+# Playwright images keep Chromium outside PATH, under PLAYWRIGHT_BROWSERS_PATH.
+SDK_BROWSER_GLOB = $(or $(PLAYWRIGHT_BROWSERS_PATH),/ms-playwright)/chromium-*/chrome-linux*/chrome
+SDK_BROWSER_CHROMIUM ?= $(shell { for n in $(SDK_BROWSER_PATH_NAMES); do command -v $$n; done; ls -d $(SDK_BROWSER_GLOB); } 2>/dev/null | head -n 1)
+
+sdk-call-typescript-browser: export CARGO_PROFILE_DEV_DEBUG := 0
+sdk-call-typescript-browser: export CARGO_PROFILE_TEST_DEBUG := 0
+sdk-call-typescript-browser: sdk-call-guard sdk-call-generate-typescript-browser ## Bundle the generated browser suite and run B01-B09 in headless Chromium against the packaged artifact
+	$(E2E_COMPILE_SKIP) cargo build --locked --keep-going -q -p api-bones-sdk-call-fixture --bin sdk-call-fixture
+	rm -rf $(SDK_CALL_WORK)/typescript-browser $(SDK_CALL_EVIDENCE)/typescript-browser
+	mkdir -p $(SDK_CALL_WORK)/typescript-browser $(SDK_CALL_EVIDENCE)/typescript-browser
+	@set -u; status=0; \
+	$(MAKE) --no-print-directory sdk-call-run-typescript-browser || status=$$?; \
+	tar -czf target/sdk-call-evidence-typescript-browser.tar.gz -C $(SDK_CALL_EVIDENCE)/typescript-browser . ; \
+	exit $$status
+
+sdk-call-run-typescript-browser:
+	@test -n "$(SDK_BROWSER_CHROMIUM)" || { echo "sdk-call-typescript-browser: SDK_BROWSER_CHROMIUM is unset and no Chromium was found: searched PATH for $(SDK_BROWSER_PATH_NAMES), then $(SDK_BROWSER_GLOB)"; exit 1; }
+	@set -eu; \
+	work="$(CURDIR)/$(SDK_CALL_WORK)/typescript-browser"; \
+	lane="$(CURDIR)/$(SDK_BROWSER_ROOT)/typescript"; \
+	real="$(CURDIR)/api-bones-test-service-sdk-ts"; \
+	( cd "$$real" && npm pack --silent --pack-destination "$$work" > "$$work/tarball" ); \
+	tarball="$$work/$$(cat $$work/tarball)"; \
+	rt="$(CURDIR)/api-bones-sdk-runtime-ts"; \
+	if [ ! -d "$$rt/dist" ] || [ ! -d "$$rt/node_modules" ] || [ ! -d "$(CURDIR)/api-bones-otel/node_modules" ]; then \
+		( cd "$(CURDIR)/api-bones-otel" && npm ci --ignore-scripts --no-audit --no-fund && npm run build ); \
+		( cd "$$rt" && npm ci --ignore-scripts --no-audit --no-fund && npm run build ); \
+	fi; \
+	floor=$$(node -p "require('$$real/package.json').peerDependencies['@brefwiz/api-bones-sdk-runtime'].replace(/^[^0-9]*/, '')"); \
+	mkdir -p "$$work/runtime"; \
+	cp -R "$$rt/package.json" "$$rt/LICENSE" "$$rt/dist" "$$work/runtime/"; \
+	( cd "$$work/runtime" && npm pkg set version="$$floor" && npm pack --silent --pack-destination "$$work" > "$$work/runtime-tarball" ); \
+	runtime="$$work/$$(cat "$$work/runtime-tarball")"; \
+	test -f "$$lane/package-lock.json" || { echo "sdk-call-typescript-browser: $(SDK_BROWSER_ROOT)/typescript/package-lock.json is missing; the lane installs only from a committed lockfile (npm ci), and records the lock package.json resolves to as ./package-lock.json of its evidence"; exit 1; }; \
+	test -f "$$lane/generated/entry.ts" -a -f "$$lane/generated/scenarios.ts" -a -f "$$lane/generated/steps.ts" || { echo "sdk-call-typescript-browser: $(SDK_BROWSER_ROOT)/typescript/generated holds no entry.ts, scenarios.ts and steps.ts; sdk-call-generate-typescript-browser writes them"; exit 1; }; \
+	$(MAKE) --no-print-directory sdk-browser-record-lock SDK_BROWSER_LOCK_DIR="$$lane"; \
+	cp "$$lane/package-lock.json" "$(CURDIR)/$(SDK_CALL_EVIDENCE)/typescript-browser/package-lock.json"; \
+	( cd "$$lane" && git checkout -- package-lock.json ); \
+	( cd "$$lane" && npm ci --ignore-scripts --no-audit --no-fund ); \
+	node scripts/sdk-install-packed.mjs "$$lane" "$$rt" -- "$$tarball" "$$runtime"; \
+	cd "$$lane" && npm run unit && \
+	SDK_BROWSER_BUNDLE="$$lane/generated/entry.ts" SDK_BROWSER_PLAN="$$lane/census-manifest.json" SDK_BROWSER_METHODS="$$real/l2-methods.json" \
+	SDK_BROWSER_FIXTURE_BIN=$(SDK_CALL_FIXTURE_BIN) SDK_BROWSER_WORK="$$work/bundle" SDK_BROWSER_EVIDENCE=$(CURDIR)/$(SDK_CALL_EVIDENCE)/typescript-browser \
+	SDK_BROWSER_CHROMIUM=$(SDK_BROWSER_CHROMIUM) \
+		npm test
+
+# Records the lock of SDK_BROWSER_LOCK_DIR. The registry is read once and handed
+# to both the install and the rewrite: a package-manager wrapper may give
+# NPM_CONFIG_REGISTRY to installs only, so asking npm again can name another one.
+SDK_BROWSER_LOCK_DIR ?= $(CURDIR)/$(SDK_BROWSER_ROOT)/typescript
+.PHONY: sdk-browser-record-lock
+sdk-browser-record-lock:
+	@set -eu; \
+	canonical="$(CURDIR)/scripts/npm-lock-canonical.mjs"; \
+	cd "$(SDK_BROWSER_LOCK_DIR)"; \
+	registry="$${NPM_CONFIG_REGISTRY:-$$(npm config get registry)}"; \
+	npm install --package-lock-only --ignore-scripts --no-audit --no-fund --registry="$$registry"; \
+	node "$$canonical" package-lock.json "$$registry"
 
 SDK_CALL_ENV = SDK_CALL_FIXTURE=$(SDK_CALL_FIXTURE_URL) BREFWIZ_SDK_EVIDENCE=$(SDK_CALL_EVIDENCE)/$(1) \
 	SDK_CALL_TARGET=$(SDK_CALL_TARGET_$(1)) SDK_CALL_PACKAGE=$(SDK_CALL_PACKAGE_$(1)) \
@@ -177,7 +272,10 @@ sdk-call-run-kotlin:
 # node:test one test at a time with the collector exposed.
 .PHONY: sdk-call-run-typescript
 # With SDK_CALL_WRAPPER the package is rebuilt from that copy of the generated
-# wrapper sources, reusing the installed dependencies of the real package.
+# wrapper sources, reusing the installed dependencies of the real package. The
+# suite unpacks the wrapper beside the runtime packed from this commit at the
+# wrapper's peer floor; their dependencies come from the runtime's locked
+# install, never from a registry.
 sdk-call-run-typescript:
 	mkdir -p $(SDK_CALL_WORK)/typescript
 	@set -eu; \
@@ -192,10 +290,20 @@ sdk-call-run-typescript:
 	fi; \
 	( cd "$$pkg" && npm pack --silent --pack-destination $(CURDIR)/$(SDK_CALL_WORK)/typescript > $(CURDIR)/$(SDK_CALL_WORK)/typescript/tarball ); \
 	tarball="$(CURDIR)/$(SDK_CALL_WORK)/typescript/$$(cat $(SDK_CALL_WORK)/typescript/tarball)"; \
+	rt="$(CURDIR)/api-bones-sdk-runtime-ts"; work="$(CURDIR)/$(SDK_CALL_WORK)/typescript"; \
+	if [ ! -d "$$rt/dist" ] || [ ! -d "$$rt/node_modules" ] || [ ! -d "$(CURDIR)/api-bones-otel/node_modules" ]; then \
+		( cd "$(CURDIR)/api-bones-otel" && npm ci --ignore-scripts --no-audit --no-fund && npm run build ); \
+		( cd "$$rt" && npm ci --ignore-scripts --no-audit --no-fund && npm run build ); \
+	fi; \
+	floor=$$(node -p "require('$$pkg/package.json').peerDependencies['@brefwiz/api-bones-sdk-runtime'].replace(/^[^0-9]*/, '')"); \
+	rm -rf "$$work/runtime"; mkdir -p "$$work/runtime"; \
+	cp -R "$$rt/package.json" "$$rt/LICENSE" "$$rt/dist" "$$work/runtime/"; \
+	( cd "$$work/runtime" && npm pkg set version="$$floor" && npm pack --silent --pack-destination "$$work" > "$$work/runtime-tarball" ); \
+	runtime="$$work/$$(cat "$$work/runtime-tarball")"; \
 	rm -rf $(SDK_CALL_WORK)/typescript/suite; \
 	cp -R $(SDK_CALL_ROOT)/typescript/generated $(SDK_CALL_WORK)/typescript/suite; \
 	cp $(SDK_CALL_ROOT)/native/segments.test.ts $(SDK_CALL_WORK)/typescript/suite/; \
-	cd $(SDK_CALL_WORK)/typescript/suite && npm install --silent --no-audit --no-fund "$$tarball" && cd $(CURDIR); \
+	node scripts/sdk-install-packed.mjs $(SDK_CALL_WORK)/typescript/suite "$$rt" -- "$$tarball" "$$runtime"; \
 	$(call SDK_CALL_ENV,typescript) SDK_CALL_ARTIFACT_KIND=npm-tarball SDK_CALL_ARTIFACT_SHA256=$$(sha256sum "$$tarball" | cut -d' ' -f1) \
 		SDK_CALL_GENERATED_SHA256=$$(cat $$(find $(SDK_CALL_ROOT)/typescript/generated -type f | LC_ALL=C sort) | sha256sum | cut -d' ' -f1) \
 		node --expose-gc --test --test-force-exit --test-isolation=none --test-concurrency=1 --test-timeout=90000 $(SDK_CALL_WORK)/typescript/suite/*.test.ts

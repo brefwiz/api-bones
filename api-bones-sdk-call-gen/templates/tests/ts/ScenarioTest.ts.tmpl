@@ -1,11 +1,13 @@
 @HEADER@import { test } from "node:test";
 
 import * as sdk from "@PACKAGE@";
+import type * as Package from "@PACKAGE@";
 
 import { SdkCallKit } from "./HostKit.ts";
 import { Judge, Outcomes, Projector, taken } from "./Projector.ts";
 
 // The scenarios of the feature `@FEATURE@`: one flat test each, run by the host kit.
+// A scenario of the error catalogs opens its own module instance of the package (`SdkCallKit.freshSdk`).
 // The suite runs as one process (`node --test --test-isolation=none`).
 SdkCallKit.pin("@PROGRAM_SHA256@", "@GOLDEN_SHA256@");
 

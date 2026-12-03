@@ -8,9 +8,9 @@
 
 use api_bones_sdk_testkit::census::v2::{
     FailureKind, ManifestError, ManifestOp, ManifestScenario, OpKind, OpLine, OpResult, Recorder,
-    render_manifest,
+    idiom_of, render_manifest,
 };
-use api_bones_sdk_testkit::program::{By, Op, OpKind as ProgramKind};
+use api_bones_sdk_testkit::program::{Op, OpKind as ProgramKind};
 use serde_json::Value;
 
 use crate::corpus::{Corpus, Entry};
@@ -26,40 +26,6 @@ pub struct Described {
     pub member: Option<String>,
     /// The idiom the op exercises.
     pub idiom: Option<String>,
-}
-
-/// The idiom `op` exercises, when it exercises one of the idioms a target must
-/// pass.
-fn idiom_of(op: &Op) -> Option<&'static str> {
-    Some(match op {
-        Op::Open { .. } | Op::Call { .. } | Op::Sync { .. } => "await",
-        Op::CallConcurrent { .. } | Op::Join { .. } => "concurrent",
-        Op::ListOpen { .. } | Op::ListNext { .. } => "list",
-        Op::ListFirstPage { .. } => "first_page",
-        Op::ListWithPrefetch { .. } => "prefetch",
-        Op::ListCancel { .. } => "cancel",
-        Op::ListSpan { .. } | Op::ExpectSpan { .. } | Op::ExpectTracer { .. } => "span",
-        Op::Walk {
-            leave_after: Some(_),
-            ..
-        } => "leave",
-        Op::Walk { by: By::Pages, .. } => "pages",
-        Op::Walk { by: By::Items, .. } => "items",
-        Op::BatchOpen { .. } | Op::BatchRead { .. } => "batch",
-        Op::WatchOpen { .. } | Op::WatchNext { .. } | Op::WatchCollect { .. } => "stream",
-        Op::Spawn { .. } => "spawn",
-        Op::Release { gc: true } => "gc",
-        Op::Release { gc: false } => "drop",
-        Op::HostCaller { .. } | Op::HostSource { .. } => "host.credential",
-        Op::HostAnonymous => "host.anonymous",
-        Op::HostTrace { .. } => "host.span_start",
-        Op::HostTracer { .. } => "host.span_end",
-        Op::ExpectHost { .. } => "host.unauthenticated",
-        Op::ExpectError { check, .. } if check.says.is_some() => "error.format",
-        Op::ExpectError { .. } => "error.class",
-        Op::ExpectCache { .. } => "cache",
-        _ => return None,
-    })
 }
 
 /// How the evidence and the manifest describe `op`.
@@ -203,15 +169,15 @@ mod tests {
     use std::path::Path;
 
     use api_bones_sdk_testkit::census::v2::{Run, required_idioms};
-    use api_bones_sdk_testkit::program::Scoped;
+    use api_bones_sdk_testkit::compile::{LITERAL_STEP_FEATURES, compile_feature};
 
     use super::*;
 
     fn corpus() -> Corpus {
-        Corpus::load(Path::new(&format!(
-            "{}/../features",
-            env!("CARGO_MANIFEST_DIR")
-        )))
+        Corpus::load(
+            Path::new(&format!("{}/../features", env!("CARGO_MANIFEST_DIR"))),
+            "rust",
+        )
         .unwrap()
     }
 
@@ -228,30 +194,55 @@ mod tests {
         assert_eq!((gate.kind, gate.idiom), (OpKind::Fixture, None));
     }
 
-    #[test]
-    fn a_walk_is_the_idiom_it_is_most_particular_about() {
-        let walk = |by, leave_after, scoped| {
-            idiom_of(&Op::Walk {
-                id: "w".into(),
-                of: "l".into(),
-                by,
-                leave_after,
-                scoped,
-            })
-        };
-        assert_eq!(walk(By::Pages, None, Scoped::None), Some("pages"));
-        assert_eq!(walk(By::Items, None, Scoped::None), Some("items"));
-        assert_eq!(walk(By::Items, Some(3), Scoped::None), Some("leave"));
+    /// Every target a feature of the contract is scoped to.
+    const TARGETS: [&str; 7] = [
+        "rust",
+        "typescript",
+        "kotlin",
+        "swift",
+        "dart",
+        "python",
+        "go",
+    ];
+
+    /// The idioms of every op the contract carries: the corpus of each target,
+    /// and the literal-step features no corpus compiles, which each lane drives
+    /// through its own steps but whose rows lower to the same ops.
+    fn idioms_of_the_contract() -> Vec<String> {
+        let features = format!("{}/../features", env!("CARGO_MANIFEST_DIR"));
+        let mut seen: Vec<String> = Vec::new();
+        for target in TARGETS {
+            let corpus = Corpus::load(Path::new(&features), target).unwrap();
+            seen.extend(
+                corpus
+                    .entries()
+                    .flat_map(ops_of_entry)
+                    .filter_map(|op| describe(op).idiom),
+            );
+        }
+        for stem in LITERAL_STEP_FEATURES {
+            let text = std::fs::read_to_string(format!("{features}/{stem}.feature")).unwrap();
+            let compiled = compile_feature(stem, &text).unwrap();
+            let idioms: Vec<String> = compiled
+                .program
+                .scenarios
+                .iter()
+                .flat_map(|scenario| &scenario.steps)
+                .flat_map(|step| &step.ops)
+                .filter_map(|op| describe(op).idiom)
+                .collect();
+            assert!(
+                !idioms.is_empty(),
+                "{stem} lowers to no op that exercises an idiom"
+            );
+            seen.extend(idioms);
+        }
+        seen
     }
 
     #[test]
     fn the_contract_exercises_every_idiom_a_target_must_pass() {
-        let corpus = corpus();
-        let seen: Vec<String> = corpus
-            .entries()
-            .flat_map(ops_of_entry)
-            .filter_map(|op| describe(op).idiom)
-            .collect();
+        let seen = idioms_of_the_contract();
         let missing: Vec<&str> = required_idioms()
             .into_iter()
             .filter(|idiom| !seen.iter().any(|seen| seen == idiom))

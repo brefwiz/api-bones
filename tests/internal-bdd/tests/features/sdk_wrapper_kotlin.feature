@@ -8,10 +8,10 @@ Feature: A Layer 2 crate generates the Kotlin package that fronts its native bui
   paging sources, the Gradle and buf files and the API surface. No symbol it
   writes takes a trust root, pin or verifier. Every hook of the host runs in a
   guard that answers a fixed value when it throws, so no host text reaches the
-  core. Generation is refused, and no
+  core. An export of a surface that is not a kotlin target belongs to another
+  package and is left out. Generation is refused, and no
   package is written, when the SPEC declares no kotlin package or more than
-  one, when the package is not a lower-case dotted name, when an export belongs
-  to a surface that is not a kotlin target, when the bindgen output is missing,
+  one, when the package is not a lower-case dotted name, when the bindgen output is missing,
   empty, declares no `FfiHandle` or lacks a function the package calls, and
   when a client's options message declares a field that names an entry
   parameter or a trust, pin, verifier or transport setting.
@@ -94,12 +94,14 @@ Feature: A Layer 2 crate generates the Kotlin package that fronts its native bui
     When the Kotlin wrapper is generated
     Then the generation is refused with "not a lower-case dotted name"
 
-  @state:error
-  Scenario: An export of a surface that is no kotlin target is refused
+  @state:happy
+  Scenario: An export of a surface that is no kotlin target is left out
     Given the test service's Layer 2 crate, its SPEC and its kotlin bindgen output
     And the exports' surface is no kotlin target
     When the Kotlin wrapper is generated
-    Then the generation is refused with "is not a kotlin target of surface `sdk-call`"
+    Then the generation succeeded
+    And the client source never names "echoFields"
+    And the client source never names "NumbersClientFfi"
 
   @state:error
   Scenario: An empty bindgen output is refused

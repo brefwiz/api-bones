@@ -402,11 +402,6 @@ RustBuffer uniffi_api_bones_sdk_ffi_fn_func_api_bones_sdk_build_info(RustCallSta
     
 );
 #endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_FN_FUNC_FORMAT_ERROR
-#define UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_FN_FUNC_FORMAT_ERROR
-RustBuffer uniffi_api_bones_sdk_ffi_fn_func_format_error(RustBuffer error, RustBuffer locale, RustBuffer time_zone, RustCallStatus *_Nonnull out_status
-);
-#endif
 #ifndef UNIFFI_FFIDEF_FFI_API_BONES_SDK_FFI_RUSTBUFFER_ALLOC
 #define UNIFFI_FFIDEF_FFI_API_BONES_SDK_FFI_RUSTBUFFER_ALLOC
 RustBuffer ffi_api_bones_sdk_ffi_rustbuffer_alloc(uint64_t size, RustCallStatus *_Nonnull out_status
@@ -670,12 +665,6 @@ void ffi_api_bones_sdk_ffi_rust_future_complete_void(uint64_t handle, RustCallSt
 #ifndef UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_CHECKSUM_FUNC_API_BONES_SDK_BUILD_INFO
 #define UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_CHECKSUM_FUNC_API_BONES_SDK_BUILD_INFO
 uint16_t uniffi_api_bones_sdk_ffi_checksum_func_api_bones_sdk_build_info(void
-    
-);
-#endif
-#ifndef UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_CHECKSUM_FUNC_FORMAT_ERROR
-#define UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_CHECKSUM_FUNC_FORMAT_ERROR
-uint16_t uniffi_api_bones_sdk_ffi_checksum_func_format_error(void
     
 );
 #endif

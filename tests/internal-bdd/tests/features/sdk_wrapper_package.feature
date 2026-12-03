@@ -7,10 +7,11 @@ Feature: A Layer 2 crate generates the wrapper of the package its manifest names
   package. A service whose crates are published as different packages gets one
   wrapper per package. Generation is refused when the tracked manifest is
   missing or untracked, when no SDK surface lists its package as a TypeScript
-  target, when an export belongs to a surface that does not list it, when a
-  surface that lists it names an endpoint the crate does not serve, when the
-  crate links another crate's wasm exports, and when the output directory
-  tracks an `api-surface.d.ts` or a `src/` file the generator did not write.
+  target, when a surface that lists it names an endpoint the crate does not
+  serve, when the crate links another crate's wasm exports, and when the
+  output directory tracks an `api-surface.d.ts` or a `src/` file the generator
+  did not write. An export of a surface that does not list the package belongs
+  to another package and is left out of the snapshot.
   The `l2-methods.json` it writes resolves the endpoints of a Rust method per
   surface: one name on Types of different surfaces resolves to each surface's
   own endpoints, the same name on two Types of one surface is refused, and a
@@ -68,12 +69,13 @@ Feature: A Layer 2 crate generates the wrapper of the package its manifest names
     When the wrapper is generated for the crate "alpha"
     Then the generation is refused with "the wrapper package is the name in the tracked package.json"
 
-  @state:error
-  Scenario: An export of a surface that does not list the package is refused
+  @state:happy
+  Scenario: An export of a surface that does not list the package is left out
     Given a service with the crate "alpha" published as "@acme/alpha"
     And the SPEC moves the surface "s-alpha" to the package "@acme/elsewhere"
     When the wrapper is generated for the crate "alpha"
-    Then the generation is refused with "package `@acme/alpha` is not a typescript target of surface `s-alpha`, which the exports of `alpha` name"
+    Then every generation succeeded
+    And the snapshot of the crate "alpha" has no method of the surface "s-alpha"
 
   @state:error
   Scenario: A surface that lists the package and names an endpoint the crate does not serve is refused

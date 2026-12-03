@@ -16,6 +16,15 @@
       ]
     },
     {
+      "export": "api_bones__Label__text",
+      "type": "Label",
+      "rust": "text",
+      "typescript": "text",
+      "surface": "sdk-object",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
       "export": "api_bones__NumbersClient__MAX_PAGE_SIZE",
       "type": "NumbersClient",
       "rust": "MAX_PAGE_SIZE",
@@ -54,6 +63,66 @@
       ]
     },
     {
+      "export": "api_bones__SessionClient__open_session",
+      "type": "SessionClient",
+      "rust": "open_session",
+      "typescript": "openSession",
+      "surface": "sdk-browser-host",
+      "kind": "unary",
+      "endpoints": [
+        "contract.v1.SessionService/OpenSession"
+      ]
+    },
+    {
+      "export": "api_bones__SessionClient__who_am_i",
+      "type": "SessionClient",
+      "rust": "who_am_i",
+      "typescript": "whoAmI",
+      "surface": "sdk-browser-host",
+      "kind": "unary",
+      "endpoints": [
+        "contract.v1.SessionService/WhoAmI"
+      ]
+    },
+    {
+      "export": "api_bones__WidgetView__kind_is",
+      "type": "WidgetView",
+      "rust": "kind_is",
+      "typescript": "kindIs",
+      "surface": "sdk-object",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
+      "export": "api_bones__WidgetView__label",
+      "type": "WidgetView",
+      "rust": "label",
+      "typescript": "label",
+      "surface": "sdk-object",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
+      "export": "api_bones__WidgetView__name",
+      "type": "WidgetView",
+      "rust": "name",
+      "typescript": "name",
+      "surface": "sdk-object",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
+      "export": "api_bones__WidgetView__reload",
+      "type": "WidgetView",
+      "rust": "reload",
+      "typescript": "reload",
+      "surface": "sdk-object",
+      "kind": "unary",
+      "endpoints": [
+        "contract.v1.WidgetsService/GetWidget"
+      ]
+    },
+    {
       "export": "api_bones__WidgetsClient__batch_get_widgets",
       "type": "WidgetsClient",
       "rust": "batch_get_widgets",
@@ -63,6 +132,15 @@
       "endpoints": [
         "contract.v1.WidgetsService/BatchGetWidgets"
       ]
+    },
+    {
+      "export": "api_bones__WidgetsClient__draft",
+      "type": "WidgetsClient",
+      "rust": "draft",
+      "typescript": "draft",
+      "surface": "sdk-browser-host",
+      "kind": "sync",
+      "endpoints": []
     },
     {
       "export": "api_bones__WidgetsClient__get_widget",
@@ -85,6 +163,64 @@
       "endpoints": [
         "contract.v1.WidgetsService/ListWidgetParts"
       ]
+    },
+    {
+      "export": "api_bones__WidgetsClient__live_views",
+      "type": "WidgetsClient",
+      "rust": "live_views",
+      "typescript": "liveViews",
+      "surface": "sdk-object",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
+      "export": "api_bones__WidgetsClient__open_view",
+      "type": "WidgetsClient",
+      "rust": "open_view",
+      "typescript": "openView",
+      "surface": "sdk-object",
+      "kind": "unary",
+      "endpoints": [
+        "contract.v1.WidgetsService/GetWidget"
+      ]
+    },
+    {
+      "export": "api_bones__WidgetsClient__recalled_widget_name",
+      "type": "WidgetsClient",
+      "rust": "recalled_widget_name",
+      "typescript": "recalledWidgetName",
+      "surface": "sdk-browser-host",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
+      "export": "api_bones__WidgetsClient__remember_draft",
+      "type": "WidgetsClient",
+      "rust": "remember_draft",
+      "typescript": "rememberDraft",
+      "surface": "sdk-browser-host",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
+      "export": "api_bones__WidgetsClient__remember_widget",
+      "type": "WidgetsClient",
+      "rust": "remember_widget",
+      "typescript": "rememberWidget",
+      "surface": "sdk-host-capability",
+      "kind": "unary",
+      "endpoints": [
+        "contract.v1.WidgetsService/GetWidget"
+      ]
+    },
+    {
+      "export": "api_bones__WidgetsClient__same_widget",
+      "type": "WidgetsClient",
+      "rust": "same_widget",
+      "typescript": "sameWidget",
+      "surface": "sdk-object",
+      "kind": "sync",
+      "endpoints": []
     }
   ]
 }

@@ -8,7 +8,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Model, Shape};
+use crate::model::{Client, Model};
 use crate::names::{NameError, export_name, typescript_name};
 use crate::ty::{HandleKind, Return};
 
@@ -24,6 +24,65 @@ pub struct SpecL2Methods {
     /// Rust method names its `l2_methods` entry lists under `rust`. A method
     /// is looked up only among the endpoints of its own surface.
     pub endpoints: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    /// The ids of the surfaces whose targets do not list the package the
+    /// document is built for. Their exports belong to other packages and are
+    /// left out of the document and of the wrapper.
+    pub unlisted: BTreeSet<String>,
+}
+
+impl SpecL2Methods {
+    /// Whether the package is a target of `surface`, so that its exports are
+    /// part of the package.
+    #[must_use]
+    pub fn lists(&self, surface: &str) -> bool {
+        !self.unlisted.contains(surface)
+    }
+
+    /// The spec of a package that carries exactly the `carried` surfaces: every
+    /// other surface an export of `model` is on is unlisted.
+    #[must_use]
+    pub fn carrying<'a>(model: &Model, carried: impl IntoIterator<Item = &'a str>) -> Self {
+        let carried: BTreeSet<&str> = carried.into_iter().collect();
+        let unlisted = model
+            .clients
+            .iter()
+            .flat_map(|client| client.exports.iter())
+            .map(|export| export.surface.as_str())
+            .filter(|surface| !carried.contains(surface))
+            .map(str::to_owned)
+            .collect();
+        Self {
+            unlisted,
+            ..Self::default()
+        }
+    }
+
+    /// `model` reduced to what the package carries: each export of an unlisted
+    /// surface is dropped, and so is a client left with no export when it had
+    /// some. A client that never had an export is kept.
+    #[must_use]
+    pub fn scope(&self, model: &Model) -> Model {
+        let clients = model
+            .clients
+            .iter()
+            .filter_map(|client| {
+                let exports: Vec<_> = client
+                    .exports
+                    .iter()
+                    .filter(|export| self.lists(&export.surface))
+                    .cloned()
+                    .collect();
+                (!exports.is_empty() || client.exports.is_empty()).then(|| Client {
+                    exports,
+                    ..client.clone()
+                })
+            })
+            .collect();
+        Model {
+            clients,
+            ..model.clone()
+        }
+    }
 }
 
 /// What shape of call an export is.
@@ -220,9 +279,11 @@ impl From<NameError> for L2Error {
 
 /// Builds the document for one Layer 2 crate.
 ///
-/// Sync methods (the constructor, build info and any `#[export(sync)]` taking
-/// `&self`) are left out of `methods`. A static function or constant export is
-/// listed with kind `sync` and no endpoints.
+/// An export of a surface the package is not a target of
+/// ([`SpecL2Methods::unlisted`]) is left out. Every `#[export(sync)]` (a
+/// method taking `&self`, a static function or a constant) is listed with
+/// kind `sync` and no endpoints; the constructor and build info are no export
+/// and are not listed.
 ///
 /// # Errors
 ///
@@ -246,7 +307,7 @@ pub fn l2_methods(
                     surface: export.surface.clone(),
                 });
             }
-            if export.sync && export.shape == Shape::Method {
+            if !spec.lists(&export.surface) {
                 continue;
             }
             let endpoints: Vec<String> = if export.sync {
@@ -316,11 +377,21 @@ pub fn l2_methods(
 mod tests {
     use super::*;
 
+    /// The start of a client `Kept` of surface `s` with an export of `s` and one
+    /// of `t`; the text that follows adds exports and closes the `impl`.
+    const KEPT_HEAD: &str = r#"
+            #[client(surface = "s")]
+            impl Kept {
+                #[export] async fn fetch(&self) -> Result<generated::p::v1::R, Error> { body() }
+                #[export(surface = "t")] async fn other(&self) -> Result<generated::p::v1::R, Error> { body() }
+"#;
+
     /// Each entry is (surface, endpoint, Rust names the endpoint lists).
     fn spec(entries: &[(&str, &str, &[&str])]) -> SpecL2Methods {
         let mut spec = SpecL2Methods {
             surfaces: ["s".to_owned(), "t".to_owned()].into_iter().collect(),
             endpoints: BTreeMap::new(),
+            unlisted: BTreeSet::new(),
         };
         for (surface, endpoint, rust) in entries {
             spec.endpoints
@@ -361,7 +432,7 @@ mod tests {
     "#;
 
     #[test]
-    fn a_static_function_and_a_constant_are_sync_methods_with_no_endpoint() {
+    fn a_sync_method_a_static_function_and_a_constant_are_listed_with_no_endpoint() {
         let source = r#"
             #[client(surface = "s", proto = generated::p::v1)]
             impl Tools {
@@ -370,7 +441,7 @@ mod tests {
                 #[export(sync)] fn label(&self) -> String { body() }
             }
         "#;
-        let document = build(source, &spec(&[])).expect("statics need no endpoint");
+        let document = build(source, &spec(&[])).expect("sync exports need no endpoint");
         let listed: Vec<_> = document
             .methods
             .iter()
@@ -388,6 +459,7 @@ mod tests {
             [
                 ("api_bones_test__Tools__LIMIT", "limit", L2Kind::Sync, 0),
                 ("api_bones_test__Tools__clamp", "clamp", L2Kind::Sync, 0),
+                ("api_bones_test__Tools__label", "label", L2Kind::Sync, 0),
             ]
         );
     }
@@ -407,12 +479,15 @@ mod tests {
             exports,
             [
                 "api_bones_test__ZClient__alpha_beta",
+                "api_bones_test__ZClient__label",
                 "api_bones_test__ZClient__zeta"
             ]
         );
         assert_eq!(document.methods[0].typescript, "alphaBeta");
         assert_eq!(document.methods[0].endpoints, ["p.S/A"]);
-        assert_eq!(document.methods[1].endpoints, ["p.S/A", "p.S/Z"]);
+        assert_eq!(document.methods[1].kind, L2Kind::Sync);
+        assert_eq!(document.methods[1].endpoints.len(), 0);
+        assert_eq!(document.methods[2].endpoints, ["p.S/A", "p.S/Z"]);
     }
 
     #[test]
@@ -597,6 +672,96 @@ mod tests {
                 method: "zeta".to_owned()
             }
         );
+    }
+
+    #[test]
+    fn an_export_of_a_surface_the_package_is_not_a_target_of_is_left_out() {
+        let source = r#"
+            #[client(surface = "s")]
+            impl C {
+                #[export] async fn fetch(&self) -> Result<generated::p::v1::R, Error> { body() }
+                #[export(surface = "t")] async fn only_here(&self) -> Result<generated::p::v1::R, Error> { body() }
+                #[export(sync, surface = "t")] fn label() -> String { body() }
+            }
+        "#;
+        let mut spec = spec(&[("s", "p.S/A", &["fetch"])]);
+        spec.unlisted.insert("t".to_owned());
+        let document = build(source, &spec).expect("unlisted exports need no endpoint");
+        let rust: Vec<&str> = document.methods.iter().map(|m| m.rust.as_str()).collect();
+        assert_eq!(rust, ["fetch"]);
+        assert_eq!(document.methods[0].surface, "s");
+    }
+
+    #[test]
+    fn an_unlisted_surface_must_still_be_a_surface_of_the_spec() {
+        let source = r#"
+            #[client(surface = "missing")]
+            impl C { #[export(sync)] fn label(&self) -> String { body() } }
+        "#;
+        let mut spec = spec(&[]);
+        spec.unlisted.insert("t".to_owned());
+        assert!(matches!(
+            build(source, &spec),
+            Err(L2Error::UnknownSurface { .. })
+        ));
+    }
+
+    #[test]
+    fn scope_drops_unlisted_exports_and_a_client_left_with_none() {
+        let source = &format!(
+            "{KEPT_HEAD}{}",
+            r#"
+            }
+            #[client(surface = "t")]
+            impl Gone {
+                #[export(sync)] fn label(&self) -> String { body() }
+            }
+            #[client(surface = "t")]
+            impl Bare {}
+        "#
+        );
+        let model = Model::from_source(source).expect("a model");
+        let mut spec = spec(&[]);
+        assert_eq!(spec.scope(&model), model, "nothing is unlisted");
+        spec.unlisted.insert("t".to_owned());
+        let scoped = spec.scope(&model);
+        let view: Vec<(&str, Vec<&str>)> = scoped
+            .clients
+            .iter()
+            .map(|c| {
+                (
+                    c.ty.as_str(),
+                    c.exports.iter().map(|e| e.method.as_str()).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(view, [("Kept", vec!["fetch"]), ("Bare", vec![])]);
+        assert!(spec.lists("s") && !spec.lists("t"));
+    }
+
+    #[test]
+    fn a_package_carrying_some_surfaces_leaves_the_others_unlisted() {
+        let source = &format!(
+            "{KEPT_HEAD}{}",
+            r#"
+                #[export(sync, surface = "u")] fn label(&self) -> String { body() }
+            }
+        "#
+        );
+        let model = Model::from_source(source).expect("a model");
+        let only_s = SpecL2Methods::carrying(&model, ["s"]);
+        assert_eq!(
+            only_s.unlisted,
+            BTreeSet::from(["t".to_owned(), "u".to_owned()])
+        );
+        assert!(only_s.lists("s") && !only_s.lists("t") && !only_s.lists("u"));
+        let scoped = only_s.scope(&model);
+        assert_eq!(scoped.clients[0].exports.len(), 1);
+        let all = SpecL2Methods::carrying(&model, ["s", "t", "u"]);
+        assert!(all.unlisted.is_empty());
+        assert_eq!(all.scope(&model), model);
+        let none = SpecL2Methods::carrying(&model, []);
+        assert_eq!(none.scope(&model).clients.len(), 0);
     }
 
     #[test]

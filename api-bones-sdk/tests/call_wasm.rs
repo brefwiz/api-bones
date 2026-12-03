@@ -22,7 +22,7 @@ use std::time::Duration;
 use api_bones::connect::Idempotency;
 use api_bones_batch::{Credential, CredentialAsk, CredentialSource, Identity};
 use api_bones_rt::{Instant, sleep};
-use api_bones_sdk::call::{AbortFlag, CALL_BUDGET, CallEnv};
+use api_bones_sdk::call::{AbortFlag, CALL_BUDGET, CallEnv, Store, StoreScope};
 use api_bones_sdk::{CANCELED, Error};
 use api_bones_transport::HttpTransport;
 use buffa_types::google::protobuf::{Empty, Int64Value, StringValue};
@@ -428,4 +428,171 @@ async fn a_call_canceled_while_its_credential_is_awaited_aborts_the_host_signal(
     assert_eq!(result.expect_err("canceled").code, CANCELED);
     let seen: web_sys::AbortSignal = member(&host, "signal").dyn_into().expect("a signal");
     assert!(seen.aborted());
+}
+
+/// A Web Storage object over a `Map`, as the JS expression of a host member.
+const MAP_STORE: &str = "(() => { const entries = new Map(); return { entries, \
+    getItem(key) { return this.entries.get(key) ?? null; }, \
+    setItem(key, value) { this.entries.set(key, value); }, \
+    removeItem(key) { this.entries.delete(key); } }; })()";
+
+/// The `scope` store of the env `host` describes, bound to a server and a
+/// surface.
+fn store(host: &JsValue, scope: StoreScope) -> Result<Store, Error> {
+    let (_, env) = CallEnv::from_host(host.clone())
+        .at("http://localhost:8080/public")
+        .expect("a base address");
+    env.with_surface("sdk-call").store(scope)
+}
+
+fn assert_no_storage<T>(result: Result<T, Error>) {
+    assert_eq!(
+        result.err().expect("refused").code,
+        "HOST_CAPABILITY_UNAVAILABLE"
+    );
+}
+
+#[wasm_bindgen_test]
+fn each_store_of_a_host_holds_its_own_partitioned_keys() {
+    let host = host(&format!("durableStore: {MAP_STORE}, tabStore: {MAP_STORE}"));
+    let durable = store(&host, StoreScope::Durable).expect("durable");
+    let tab = store(&host, StoreScope::Tab).expect("tab");
+    assert_eq!(durable.get("k").expect("read"), None);
+    durable.put("k", "kept").expect("written");
+    assert_eq!(durable.get("k").expect("read").as_deref(), Some("kept"));
+    assert_eq!(tab.get("k").expect("read"), None);
+    let entries: js_sys::Map = member(&member(&host, "durableStore"), "entries")
+        .dyn_into()
+        .expect("a map");
+    let key = JsValue::from_str("brefwiz.api-bones/v1/http://localhost:8080/sdk-call/k");
+    assert_eq!(entries.get(&key).as_string().as_deref(), Some("kept"));
+    durable.remove("k").expect("removed");
+    assert_eq!(entries.size(), 0);
+}
+
+#[wasm_bindgen_test]
+fn a_host_that_supplies_no_store_refuses_it() {
+    for members in [
+        "anonymous: true",
+        "durableStore: null, tabStore: undefined",
+        "durableStore: 'text', tabStore: 1",
+        "get durableStore() { throw new Error('SecurityError'); }, \
+         get tabStore() { throw new Error('SecurityError'); }",
+    ] {
+        let host = host(members);
+        for scope in [StoreScope::Durable, StoreScope::Tab] {
+            assert_no_storage(store(&host, scope));
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_store_whose_access_fails_refuses_every_operation() {
+    for members in [
+        "durableStore: {}",
+        "durableStore: { getItem() { throw new Error('SecurityError'); }, \
+         setItem() { throw new Error('QuotaExceededError'); }, \
+         removeItem() { throw new Error('SecurityError'); } }",
+    ] {
+        let durable = store(&host(members), StoreScope::Durable).expect("a store");
+        assert_no_storage(durable.get("k"));
+        assert_no_storage(durable.put("k", "v"));
+        assert_no_storage(durable.remove("k"));
+    }
+    let numbers = store(
+        &host("durableStore: { getItem: () => 1 }"),
+        StoreScope::Durable,
+    );
+    assert_no_storage(numbers.expect("a store").get("k"));
+}
+
+/// The members of a host with a store, a channel and resume events that keeps
+/// what the core did with them.
+fn signalling_host() -> JsValue {
+    host(&format!(
+        "durableStore: {MAP_STORE}, opened: [], told: 0, unsubscribed: 0, \
+         channel(name) {{ this.opened.push(name); \
+         return this.line = {{ closed: 0, onmessage: null, postMessage() {{}}, \
+         close() {{ this.closed += 1; }} }}; }}, \
+         onResume(listener) {{ this.resume = listener; \
+         return () => {{ this.unsubscribed += 1; }}; }}, \
+         unauthenticated() {{ this.told += 1; }}"
+    ))
+}
+
+fn count(of: &JsValue, name: &str) -> u32 {
+    format!("{}", member(of, name).as_f64().expect("a number"))
+        .parse()
+        .expect("a count")
+}
+
+fn invoke(of: &JsValue, name: &str, argument: &JsValue) {
+    let function: Function = member(of, name).dyn_into().expect("a function");
+    function.call1(of, argument).expect("called");
+}
+
+/// Gives the page a CSRF token for the origin of the signalling envs.
+fn seed_csrf_token() {
+    js_sys::eval(
+        "((globalThis[Symbol.for('brefwiz.api-bones.page-shared')] ??= {}).csrfTokens ??= {})\
+         ['http://localhost:8080'] = 'old'",
+    )
+    .expect("seeded");
+}
+
+/// The CSRF token the page holds for that origin.
+fn csrf_token() -> JsValue {
+    js_sys::eval(
+        "globalThis[Symbol.for('brefwiz.api-bones.page-shared')].csrfTokens\
+         ['http://localhost:8080']",
+    )
+    .expect("read")
+}
+
+#[wasm_bindgen_test]
+fn the_envs_of_one_host_learn_of_an_end_once_and_close_what_they_opened() {
+    let host = signalling_host();
+    let (_, first) = CallEnv::from_host(host.clone())
+        .at("http://localhost:8080/api")
+        .expect("a base address");
+    let (_, second) = CallEnv::from_host(host.clone())
+        .at("http://localhost:8080/api")
+        .expect("a base address");
+    let opened: Array = member(&host, "opened").dyn_into().expect("an array");
+    assert_eq!(opened.length(), 1);
+    assert_eq!(
+        opened.get(0).as_string().as_deref(),
+        Some("brefwiz.api-bones/v1/http://localhost:8080")
+    );
+
+    seed_csrf_token();
+    // `HostSignal { session_ended { epoch: 3 } }`.
+    let signal: JsValue = js_sys::Uint8Array::from(&[0x0a, 0x02, 0x08, 0x03][..]).into();
+    let line = member(&host, "line");
+    invoke(&line, "onmessage", &signal);
+    invoke(&line, "onmessage", &signal);
+    invoke(&line, "onmessage", &JsValue::from_str("noise"));
+    assert_eq!(count(&host, "told"), 1);
+    assert!(csrf_token().is_undefined());
+
+    // A newer stored epoch ends the session again on resume. The host is not
+    // told a second time: no call with credentials has succeeded since.
+    seed_csrf_token();
+    let entries: js_sys::Map = member(&member(&host, "durableStore"), "entries")
+        .dyn_into()
+        .expect("a map");
+    entries.set(
+        &JsValue::from_str("brefwiz.api-bones/v1/http://localhost:8080/session-epoch"),
+        &JsValue::from_str("4"),
+    );
+    invoke(&host, "resume", &JsValue::UNDEFINED);
+    invoke(&host, "resume", &JsValue::UNDEFINED);
+    assert!(csrf_token().is_undefined());
+    assert_eq!(count(&host, "told"), 1);
+
+    drop(first);
+    assert_eq!(count(&line, "closed"), 0);
+    drop(second);
+    assert_eq!(count(&line, "closed"), 1);
+    assert_eq!(count(&host, "unsubscribed"), 1);
 }

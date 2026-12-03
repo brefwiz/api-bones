@@ -76,6 +76,37 @@ pub enum HandleOp {
     /// Reads the first page of a list alone and ends its walk; answered with
     /// [`LaneValue::Item`] holding the page, or an error.
     FirstPage,
+    /// Releases an object at once; answered with [`LaneValue::Unit`]. Releasing
+    /// it again is a no-op.
+    Release,
+}
+
+/// What a caller asks of a lane's error catalogs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CatalogOp {
+    /// Formats the refusal `call_error` (the protobuf bytes of its `CallError`)
+    /// in `locale`, and in `time_zone` when one is named; answered with
+    /// [`LaneValue::Ok`] holding the protobuf bytes of a `FormatResult`.
+    /// `load_first` loads `locale` before the formatting.
+    Render {
+        /// The protobuf bytes of the refusal's `CallError`.
+        call_error: Vec<u8>,
+        /// The locale, as the viewer states it.
+        locale: String,
+        /// The IANA zone arguments are rendered in; UTC when absent.
+        time_zone: Option<String>,
+        /// Whether the locale is loaded before the formatting.
+        load_first: bool,
+    },
+    /// Makes `locale` renderable; answered with [`LaneValue::Unit`].
+    Load {
+        /// The locale, as the viewer states it.
+        locale: String,
+    },
+    /// Reads the catalog chunk imports recorded so far; answered with
+    /// [`LaneValue::Ok`] holding the protobuf bytes of the lane's
+    /// `ChunkImports`.
+    Chunks,
 }
 
 /// Another language's binding of the Layer 2 clients.
@@ -119,11 +150,50 @@ pub trait Lane: Send + Sync {
         ctx: CallCtx,
     ) -> LaneValue;
 
-    /// Runs `op` on the handle `handle` a call opened.
+    /// [`Lane::call`] for an export that takes objects: `objects` are the ids
+    /// of the objects an earlier call returned, in parameter order. A call that
+    /// returns an object is answered with [`LaneValue::Handle`] holding the
+    /// object's id. A lane that carries no objects refuses them as
+    /// [`LaneValue::Unsupported`].
+    async fn call_objects(
+        &self,
+        client: u64,
+        export: &'static str,
+        args: Vec<u8>,
+        objects: Vec<u64>,
+        ctx: CallCtx,
+    ) -> LaneValue {
+        if objects.is_empty() {
+            self.call(client, export, args, ctx).await
+        } else {
+            LaneValue::Unsupported("object.take".to_owned())
+        }
+    }
+
+    /// Runs `op` on the handle or object `handle` a call opened.
     async fn handle(&self, handle: u64, op: HandleOp) -> LaneValue;
 
     /// Collects what the lane released, so a test can observe it.
     async fn gc(&self) -> LaneValue;
+
+    /// Collects after dropping every object the lane holds without releasing
+    /// it, so the collection frees them. A lane that carries no objects
+    /// answers [`LaneValue::Unsupported`].
+    async fn gc_objects(&self) -> LaneValue {
+        LaneValue::Unsupported("object.collect".to_owned())
+    }
+
+    /// Clears the state the lane keeps between calls, such as the revisions its
+    /// calls cached, so a scenario starts from none. It is no call under test:
+    /// a lane that cannot clear what it keeps stops the step.
+    async fn reset(&self);
+
+    /// Runs `op` on the error catalogs of the lane's runtime. `None` is a
+    /// binding that formats in the Rust core it links: the caller formats
+    /// there.
+    async fn catalog(&self, _op: CatalogOp) -> Option<LaneValue> {
+        None
+    }
 }
 
 static LANE: RwLock<Option<Arc<dyn Lane>>> = RwLock::new(None);
@@ -148,6 +218,44 @@ async fn gc_on(lane: Option<Arc<dyn Lane>>) -> LaneValue {
     match lane {
         Some(lane) => lane.gc().await,
         None => LaneValue::Unit,
+    }
+}
+
+/// Collects what the installed lane released after it dropped every object it
+/// holds without releasing it; [`LaneValue::Unit`] with no lane.
+pub async fn gc_objects() -> LaneValue {
+    gc_objects_on(current()).await
+}
+
+async fn gc_objects_on(lane: Option<Arc<dyn Lane>>) -> LaneValue {
+    match lane {
+        Some(lane) => lane.gc_objects().await,
+        None => LaneValue::Unit,
+    }
+}
+
+/// Clears the state the installed lane keeps between calls, so a scenario
+/// starts from none; a process with no lane has nothing to clear.
+pub async fn reset() {
+    reset_on(current()).await;
+}
+
+async fn reset_on(lane: Option<Arc<dyn Lane>>) {
+    if let Some(lane) = lane {
+        lane.reset().await;
+    }
+}
+
+/// The answer of the installed lane to `op`; `None` when no lane is installed
+/// or the lane formats in the Rust core it links.
+pub async fn catalog(op: CatalogOp) -> Option<LaneValue> {
+    catalog_on(current(), op).await
+}
+
+async fn catalog_on(lane: Option<Arc<dyn Lane>>, op: CatalogOp) -> Option<LaneValue> {
+    match lane {
+        Some(lane) => lane.catalog(op).await,
+        None => None,
     }
 }
 
@@ -431,6 +539,91 @@ impl Remote {
         }
     }
 
+    async fn call_objects_with(
+        &self,
+        ctx: CallCtx,
+        export: &'static str,
+        args: Vec<u8>,
+        objects: Vec<u64>,
+    ) -> LaneValue {
+        match self.id().await {
+            Ok(id) => self.lane.call_objects(id, export, args, objects, ctx).await,
+            Err(error) => LaneValue::Error(error),
+        }
+    }
+
+    /// An object of this lane that a call returned as `id`, as the client
+    /// `client` of that object's type.
+    #[must_use]
+    pub fn object(&self, client: &'static str, id: u64) -> Self {
+        Self {
+            id: Arc::new(OnceCell::from(id)),
+            client,
+            ..self.clone()
+        }
+    }
+
+    /// The id the lane keeps this object under.
+    ///
+    /// # Panics
+    /// When this is a client that was never opened.
+    #[must_use]
+    pub fn object_id(&self) -> u64 {
+        *self.id.get().unwrap_or_else(|| {
+            panic!(
+                "lane {} holds no object of {}",
+                self.lane.name(),
+                self.client
+            )
+        })
+    }
+
+    /// The object `value` names, from the answer to a call that returns one,
+    /// as a client of its type.
+    ///
+    /// # Errors
+    /// The error the lane answered.
+    pub fn kept<C>(&self, client: &'static str, value: LaneValue) -> Result<Client<C>, Error> {
+        match value {
+            LaneValue::Handle(id) => Ok(Client::Lane(self.object(client, id))),
+            LaneValue::Error(error) => Err(error),
+            other => refuse(self.lane.name(), "an object", &other),
+        }
+    }
+
+    /// Releases this object at once; releasing it again is a no-op.
+    pub fn release(&self) {
+        let id = self.object_id();
+        match wait(self.lane.handle(id, HandleOp::Release)) {
+            LaneValue::Unit => {}
+            other => refuse(self.lane.name(), "release", &other),
+        }
+    }
+
+    /// [`Remote::call`] for an export that takes the objects `objects`, in
+    /// parameter order.
+    pub async fn call_objects(
+        &self,
+        export: &'static str,
+        args: Vec<u8>,
+        objects: Vec<u64>,
+    ) -> LaneValue {
+        let ctx = CallCtx::current();
+        self.call_objects_with(ctx, export, args, objects).await
+    }
+
+    /// [`Remote::call_objects`] for a caller that cannot await.
+    #[must_use]
+    pub fn call_objects_blocking(
+        &self,
+        export: &'static str,
+        args: Vec<u8>,
+        objects: Vec<u64>,
+    ) -> LaneValue {
+        let ctx = CallCtx::current();
+        wait(self.call_objects_with(ctx, export, args, objects))
+    }
+
     /// Runs `export` under the [`CallCtx`] current when this is called. The
     /// client opens first when this is its first call.
     pub async fn call(&self, export: &'static str, args: Vec<u8>) -> LaneValue {
@@ -558,6 +751,44 @@ impl<C> Client<C> {
             Self::Lane(remote) => Ok(Self::Lane(remote.with_options(options))),
         }
     }
+
+    /// The object of type `client` that a call on `parent` returned as `id`.
+    #[must_use]
+    pub fn opened(parent: &Remote, client: &'static str, id: u64) -> Self {
+        Self::Lane(parent.object(client, id))
+    }
+
+    /// The real object, when no lane is installed.
+    ///
+    /// # Panics
+    /// When the object is the lane's: it was made while a lane was installed.
+    #[must_use]
+    pub fn real(&self) -> &C {
+        match self {
+            Self::Direct(object) => object,
+            Self::Lane(_) => panic!("an object of the lane is no real object"),
+        }
+    }
+
+    /// The id the lane keeps this object under.
+    ///
+    /// # Panics
+    /// When the object is real: it was made while no lane was installed.
+    #[must_use]
+    pub fn object_id(&self) -> u64 {
+        match self {
+            Self::Direct(_) => panic!("a real object is held by no lane"),
+            Self::Lane(remote) => remote.object_id(),
+        }
+    }
+
+    /// Releases the object at once; a real object has nothing to release, and
+    /// releasing a lane's again is a no-op.
+    pub fn release(&self) {
+        if let Self::Lane(remote) = self {
+            remote.release();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -620,6 +851,21 @@ mod tests {
             locked(&self.calls).pop_front().unwrap_or(LaneValue::Unit)
         }
 
+        async fn call_objects(
+            &self,
+            client: u64,
+            export: &'static str,
+            args: Vec<u8>,
+            objects: Vec<u64>,
+            ctx: CallCtx,
+        ) -> LaneValue {
+            locked(&self.log).push(format!(
+                "call_objects {client} {export} {args:?} {objects:?}"
+            ));
+            locked(&self.ctxs).push(ctx);
+            locked(&self.calls).pop_front().unwrap_or(LaneValue::Unit)
+        }
+
         async fn handle(&self, handle: u64, op: HandleOp) -> LaneValue {
             locked(&self.log).push(format!("handle {handle} {op:?}"));
             locked(&self.handles).pop_front().unwrap_or(LaneValue::Unit)
@@ -628,6 +874,23 @@ mod tests {
         async fn gc(&self) -> LaneValue {
             locked(&self.log).push("gc".to_owned());
             LaneValue::Ok(vec![9])
+        }
+
+        async fn gc_objects(&self) -> LaneValue {
+            locked(&self.log).push("gc_objects".to_owned());
+            LaneValue::Ok(vec![8])
+        }
+
+        async fn reset(&self) {
+            locked(&self.log).push("reset".to_owned());
+        }
+
+        async fn catalog(&self, op: CatalogOp) -> Option<LaneValue> {
+            locked(&self.log).push(format!("catalog {op:?}"));
+            Some(match op {
+                CatalogOp::Load { .. } => LaneValue::Unit,
+                CatalogOp::Render { .. } | CatalogOp::Chunks => LaneValue::Ok(vec![6]),
+            })
         }
     }
 
@@ -1173,14 +1436,230 @@ mod tests {
     async fn the_installed_lane_is_current_and_collects() {
         assert!(current().is_none());
         assert_eq!(gc().await, LaneValue::Unit);
+        reset().await;
         let mock = Mock::scripted(vec![], vec![]);
         install(Arc::<Mock>::clone(&mock));
         assert_eq!(current().expect("installed").name(), "mock");
         assert_eq!(gc().await, LaneValue::Ok(vec![9]));
         assert_eq!(mock.log(), ["gc"]);
+        reset().await;
+        assert_eq!(mock.log(), ["gc", "reset"]);
         let opened = Client::<u8>::open("WidgetsClient", "http://x", env(), not_built)
             .expect("the lane's client");
         assert!(matches!(opened, Client::Lane(_)));
+    }
+
+    /// A lane that implements only what the trait requires.
+    struct Bare;
+
+    #[async_trait]
+    impl Lane for Bare {
+        fn name(&self) -> &'static str {
+            "bare"
+        }
+
+        async fn open(
+            &self,
+            _: &'static str,
+            _: &str,
+            _: CallEnv,
+            _: Vec<u8>,
+        ) -> Result<u64, Error> {
+            Ok(1)
+        }
+
+        async fn open_sdk(
+            &self,
+            _: &'static str,
+            _: Option<&str>,
+            _: CallEnv,
+        ) -> Result<Vec<(String, u64)>, Error> {
+            Ok(Vec::new())
+        }
+
+        async fn call(&self, client: u64, _: &'static str, _: Vec<u8>, _: CallCtx) -> LaneValue {
+            LaneValue::Handle(client)
+        }
+
+        async fn handle(&self, _: u64, _: HandleOp) -> LaneValue {
+            LaneValue::Unit
+        }
+
+        async fn gc(&self) -> LaneValue {
+            LaneValue::Unit
+        }
+
+        async fn reset(&self) {}
+    }
+
+    #[tokio::test]
+    async fn a_lane_that_carries_no_objects_refuses_them_and_runs_the_rest() {
+        let bare = Bare;
+        let none = bare
+            .call_objects(3, "api__get", vec![], vec![], CallCtx::default())
+            .await;
+        assert_eq!(none, LaneValue::Handle(3), "no objects is a plain call");
+        let some = bare
+            .call_objects(3, "api__get", vec![], vec![4], CallCtx::default())
+            .await;
+        assert_eq!(some, LaneValue::Unsupported("object.take".to_owned()));
+        assert_eq!(
+            bare.gc_objects().await,
+            LaneValue::Unsupported("object.collect".to_owned())
+        );
+    }
+
+    #[tokio::test]
+    async fn collecting_objects_asks_the_lane_and_a_process_without_one_has_none() {
+        assert_eq!(gc_objects_on(None).await, LaneValue::Unit);
+        let mock = Mock::scripted(vec![], vec![]);
+        assert_eq!(
+            gc_objects_on(Some(lane_of(&mock))).await,
+            LaneValue::Ok(vec![8])
+        );
+        assert_eq!(mock.log(), ["gc_objects"]);
+    }
+
+    fn render() -> CatalogOp {
+        CatalogOp::Render {
+            call_error: vec![1],
+            locale: "fr".to_owned(),
+            time_zone: Some("UTC".to_owned()),
+            load_first: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_lane_that_formats_in_the_core_it_links_answers_no_catalog_op() {
+        let bare = Bare;
+        assert_eq!(bare.catalog(render()).await, None);
+        assert_eq!(
+            bare.catalog(CatalogOp::Load {
+                locale: "fr".to_owned()
+            })
+            .await,
+            None
+        );
+        assert_eq!(bare.catalog(CatalogOp::Chunks).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_catalog_op_goes_to_the_lane_and_a_process_without_one_has_no_answer() {
+        assert_eq!(catalog_on(None, render()).await, None);
+        let mock = Mock::scripted(vec![], vec![]);
+        let load = CatalogOp::Load {
+            locale: "de".to_owned(),
+        };
+        assert_eq!(
+            catalog_on(Some(lane_of(&mock)), load).await,
+            Some(LaneValue::Unit)
+        );
+        assert_eq!(
+            catalog_on(Some(lane_of(&mock)), render()).await,
+            Some(LaneValue::Ok(vec![6]))
+        );
+        assert_eq!(
+            catalog_on(Some(lane_of(&mock)), CatalogOp::Chunks).await,
+            Some(LaneValue::Ok(vec![6]))
+        );
+        assert_eq!(
+            mock.log(),
+            [
+                "catalog Load { locale: \"de\" }",
+                "catalog Render { call_error: [1], locale: \"fr\", time_zone: Some(\"UTC\"), load_first: true }",
+                "catalog Chunks",
+            ]
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_object_is_the_id_a_call_returned_and_its_calls_carry_the_objects_it_takes() {
+        let mock = Mock::scripted(
+            vec![
+                LaneValue::Handle(31),
+                LaneValue::Ok(vec![1]),
+                LaneValue::Ok(vec![2]),
+            ],
+            vec![],
+        );
+        let widgets = remote(&mock);
+        let returned = widgets.call("api__open_view", vec![5]).await;
+        let view: Client<u8> = widgets.kept("WidgetView", returned).expect("an object");
+        assert_eq!(view.object_id(), 31);
+        let Client::Lane(held) = &view else {
+            panic!("the lane's object");
+        };
+        assert_eq!(
+            held.call_objects("api__name", vec![], vec![31, 32]).await,
+            LaneValue::Ok(vec![1])
+        );
+        assert_eq!(
+            held.call_objects_blocking("api__same", vec![], vec![31]),
+            LaneValue::Ok(vec![2])
+        );
+        assert_eq!(
+            mock.log(),
+            [
+                "open WidgetsClient http://x []",
+                "call 7 api__open_view [5]",
+                "call_objects 31 api__name [] [31, 32]",
+                "call_objects 31 api__same [] [31]",
+            ]
+        );
+        let sibling = Client::<u8>::opened(&widgets, "Label", 40);
+        assert_eq!(sibling.object_id(), 40);
+    }
+
+    #[test]
+    fn a_call_that_returns_an_object_is_refused_or_answered_with_its_error() {
+        let widgets = remote(&Mock::scripted(vec![], vec![]));
+        let refused = widgets.kept::<u8>("WidgetView", LaneValue::Error(Error::internal("no")));
+        assert_eq!(refused.err(), Some(Error::internal("no")));
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = widgets.kept::<u8>("WidgetView", LaneValue::Unit);
+        }));
+        assert!(panicked.is_err(), "a unit is no object");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn releasing_an_object_sends_the_release_and_a_real_object_has_nothing_to_release() {
+        let mock = Mock::scripted(vec![], vec![]);
+        let object = Client::<u8>::opened(&remote(&mock), "WidgetView", 31);
+        object.release();
+        object.release();
+        assert_eq!(mock.log(), ["handle 31 Release", "handle 31 Release"]);
+        let real = Client::Direct(3_u8);
+        real.release();
+        assert_eq!(*real.real(), 3);
+        assert_eq!(mock.log().len(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_lane_that_answers_a_release_with_anything_but_unit_stops_the_step() {
+        let mock = Mock::scripted(vec![], vec![LaneValue::Ok(vec![])]);
+        let object = Client::<u8>::opened(&remote(&mock), "WidgetView", 31);
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| object.release()));
+        assert!(panicked.is_err());
+    }
+
+    #[test]
+    fn an_object_of_the_other_kind_is_a_misuse_that_panics() {
+        let real = Client::Direct(3_u8);
+        let misused =
+            |run: &dyn Fn()| std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).is_err();
+        assert!(misused(&|| {
+            let _ = real.object_id();
+        }));
+        let lane = Client::<u8>::Lane(remote(&Mock::scripted(vec![], vec![])));
+        assert!(misused(&|| {
+            let _ = lane.real();
+        }));
+        assert!(
+            misused(&|| {
+                let _ = lane.object_id();
+            }),
+            "a client never opened holds no object"
+        );
     }
 
     #[test]

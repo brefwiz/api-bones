@@ -197,16 +197,18 @@ struct Parts {
 
 /// The parameters of an async shell: the arguments, the trace fields and the
 /// signal.
-fn async_params() -> TokenStream {
+fn async_params(object: bool, objects: &[Ident]) -> TokenStream {
     let private = private();
     let signal = quote!(#private::web_sys::AbortSignal);
     let bytes = quote!(#private::js_sys::Uint8Array);
+    let (receiver, objects) = object_params(object, objects);
     quote! {
-        &self,
+        #receiver
         __args: #bytes,
         __traceparent: ::core::option::Option<::std::string::String>,
         __tracestate: ::core::option::Option<::std::string::String>,
-        __signal: ::core::option::Option<#signal>,
+        __signal: ::core::option::Option<#signal>
+        #objects,
     }
 }
 
@@ -330,7 +332,7 @@ pub(crate) fn call_of(
 /// The messages an export's arguments and its result cross as.
 pub(crate) fn messages_of(export: &Export) -> Vec<&Wire> {
     let result = match &export.ret {
-        Return::Unit => None,
+        Return::Unit | Return::Object { .. } => None,
         Return::Value(wire) => Some(wire),
         Return::Result { ok, .. } => Some(ok),
         Return::Handle { item, .. } => Some(item),
@@ -360,7 +362,40 @@ pub(crate) fn sync_outcome_of(export: &Export, call: &TokenStream) -> syn::Resul
             })
         }
         Return::Handle { .. } => Err(named("a sync export never returns a handle")),
+        Return::Object { name, error } => {
+            let kept = object_put(name);
+            let call = if error.is_some() {
+                quote!(#call.map_err(::core::convert::Into::<::api_bones_sdk::Error>::into)?)
+            } else {
+                call.clone()
+            };
+            Ok(quote! {
+                let __out = #call;
+                ::core::result::Result::Ok(#kept)
+            })
+        }
     }
+}
+
+/// The handle bytes of `__out`, an object of the type `name`, kept in the
+/// module's table.
+pub(crate) fn object_put(name: &str) -> TokenStream {
+    let private = private();
+    let ty = format_ident!("{}", name);
+    quote!(#private::object_put::<#ty>(::std::sync::Arc::new(__out))?)
+}
+
+/// The parameter list of the shell of an export of an object class: the
+/// handle of the object first, then the shell's own parameters.
+fn object_params(object: bool, objects: &[Ident]) -> (TokenStream, TokenStream) {
+    let private = private();
+    let bytes = quote!(#private::js_sys::Uint8Array);
+    let receiver = if object {
+        quote!(__handle: #bytes,)
+    } else {
+        quote!(&self,)
+    };
+    (receiver, quote!(#(, #objects: #bytes)*))
 }
 
 /// What the expansion of one export needs to know.
@@ -374,45 +409,12 @@ struct Shell<'a> {
     function: &'a Member,
 }
 
-/// The wasm items of one client: its class, its constructor, boundary version
-/// and build info, and the methods and handle classes of its exports.
-///
-/// They sit in one anonymous block that imports the `wasm_bindgen` the SDK
-/// re-exports, so the plain `wasm_bindgen::` paths the wasm-bindgen expansions
-/// emit resolve in a consumer without a direct dependency. A block, unlike a
-/// module, leaves `self::` and `super::` meaning what they mean at the call
-/// site, and one block per client keeps two clients of a module apart.
-pub(crate) fn expand(
-    service: &str,
-    client: &Client,
-    home: &Home<'_>,
-    functions: &[Member],
-) -> syn::Result<TokenStream> {
-    let new_js = export_name(service, &client.ty, "new").map_err(|error| named(&error))?;
-    let class = new_js.trim_end_matches("__new").to_owned();
-    let class_ident = format_ident!("ApiBonesJs{}", client.ty);
-    let mut all = BTreeSet::new();
-    all.extend(gate_features(&client.surface, "")[..2].iter().cloned());
-    let mut methods = Vec::new();
-    for (export, function) in client.exports.iter().zip(functions) {
-        all.extend(gate_features(&export.surface, &export.method));
-        let shell = Shell {
-            service,
-            client,
-            home,
-            class_ident: &class_ident,
-            class: &class,
-            export,
-            function,
-        };
-        methods.push(shell.expand()?);
-    }
-    let class_gate = gate(&all);
-    let struct_attr = struct_attr(&class);
-    let impl_attr = impl_attr(&class);
+/// What the constructor of a client does with its options message: the
+/// statement or argument that carries it, and the guard that proves the
+/// message type.
+fn options_of(client: &Client) -> syn::Result<(TokenStream, TokenStream, TokenStream)> {
     let private = private();
-    let method = method_attr();
-    let (options, options_arg, options_guard) = match &client.options {
+    Ok(match &client.options {
         None => (
             quote!(#private::no_options(&__options)?;),
             TokenStream::new(),
@@ -423,8 +425,50 @@ pub(crate) fn expand(
             quote!(, #private::decode_options(&__options)?),
             guard(&TokenStream::new(), message)?,
         ),
-    };
-    let class_items = match home {
+    })
+}
+
+/// The class of one client: its struct and, per home, its constructor and
+/// static exports.
+fn class_items_of(
+    home: &Home<'_>,
+    client: &Client,
+    class: &str,
+    new_js: &str,
+) -> syn::Result<TokenStream> {
+    let class_ident = format_ident!("ApiBonesJs{}", client.ty);
+    let struct_attr = struct_attr(class);
+    let impl_attr = impl_attr(class);
+    let private = private();
+    let method = method_attr();
+    let (options, options_arg, options_guard) = options_of(client)?;
+    Ok(match home {
+        // An object has no constructor: its class carries statics that take
+        // the handle of the object first, and the one that frees a handle.
+        Home::Impl(self_ty) if client.object => {
+            let rejected = rejection(&quote!(&__error));
+            let ty = format_ident!("{}", client.ty);
+            quote! {
+                #[derive(::core::default::Default)]
+                #struct_attr
+                pub struct #class_ident {}
+
+                #impl_attr
+                impl #class_ident {
+                    #[#method(js_name = "__api_bones_sdk_free")]
+                    pub fn free_js(
+                        handle: #private::js_sys::Uint8Array,
+                    ) -> ::core::result::Result<(), #private::wasm_bindgen::JsValue> {
+                        const _: fn() = || {
+                            fn object<T: ::api_bones_sdk::ObjectType>() {}
+                            object::<#self_ty>();
+                            object::<#ty>();
+                        };
+                        #private::object_free(&handle.to_vec()).map_err(|__error| #rejected)
+                    }
+                }
+            }
+        }
         Home::Impl(self_ty) => {
             let rejected = rejection(&quote!(&__error));
             let build_info = uint8(&quote! {
@@ -481,7 +525,45 @@ pub(crate) fn expand(
             #struct_attr
             pub struct #class_ident {}
         },
-    };
+    })
+}
+
+/// The wasm items of one client: its class, its constructor, boundary version
+/// and build info, and the methods and handle classes of its exports.
+///
+/// They sit in one anonymous block that imports the `wasm_bindgen` the SDK
+/// re-exports, so the plain `wasm_bindgen::` paths the wasm-bindgen expansions
+/// emit resolve in a consumer without a direct dependency. A block, unlike a
+/// module, leaves `self::` and `super::` meaning what they mean at the call
+/// site, and one block per client keeps two clients of a module apart.
+pub(crate) fn expand(
+    service: &str,
+    client: &Client,
+    home: &Home<'_>,
+    functions: &[Member],
+) -> syn::Result<TokenStream> {
+    let new_js = export_name(service, &client.ty, "new").map_err(|error| named(&error))?;
+    let class = new_js.trim_end_matches("__new").to_owned();
+    let class_ident = format_ident!("ApiBonesJs{}", client.ty);
+    let mut all = BTreeSet::new();
+    all.extend(gate_features(&client.surface, "")[..2].iter().cloned());
+    let mut methods = Vec::new();
+    for (export, function) in client.exports.iter().zip(functions) {
+        all.extend(gate_features(&export.surface, &export.method));
+        let shell = Shell {
+            service,
+            client,
+            home,
+            class_ident: &class_ident,
+            class: &class,
+            export,
+            function,
+        };
+        methods.push(shell.expand()?);
+    }
+    let class_gate = gate(&all);
+    let class_items = class_items_of(home, client, &class, &new_js)?;
+    let private = private();
     Ok(quote! {
         #class_gate
         const _: () = {
@@ -513,8 +595,12 @@ impl Shell<'_> {
                 Shape::Constant => format_ident!("{}_const_js", method.to_string().to_lowercase()),
                 Shape::Method | Shape::Function => format_ident!("{}_js", method),
             },
-            reads: quote! {
-                #decode
+            reads: {
+                let lookups = self.lookups();
+                quote! {
+                    #lookups
+                    #decode
+                }
             },
             call: self.call(&call_args),
         };
@@ -578,13 +664,108 @@ impl Shell<'_> {
         }
     }
 
-    /// The names of the method's typed parameters.
+    /// The names of the method's typed parameters that are fields of the
+    /// arguments message: an object parameter is a handle, not a field.
     fn parameters(&self) -> Vec<&syn::Ident> {
-        self.function.params.iter().collect()
+        self.function
+            .params
+            .iter()
+            .zip(self.export.input.params())
+            .filter(|(_, param)| !param.object)
+            .map(|(name, _)| name)
+            .collect()
     }
 
-    /// The arguments of the call: `&field` for a reference parameter, the
-    /// field otherwise; a message taken whole is `__req` or `&__req`.
+    /// The shell parameters that carry the handles of the object parameters,
+    /// in signature order.
+    fn object_idents(&self) -> Vec<Ident> {
+        self.function
+            .params
+            .iter()
+            .zip(self.export.input.params())
+            .filter(|(_, param)| param.object)
+            .map(|(name, _)| format_ident!("__obj_{}", name))
+            .collect()
+    }
+
+    /// The receiver and the object parameters, each with the expression that
+    /// looks it up in the table of objects, in signature order.
+    fn resolutions(&self) -> Vec<(Ident, TokenStream)> {
+        let private = private();
+        let mut out = Vec::new();
+        if self.client.object && self.export.shape == Shape::Method {
+            let ty = format_ident!("{}", self.client.ty);
+            out.push((
+                format_ident!("__object"),
+                quote!(#private::object_get::<#ty>(&__handle.to_vec())?),
+            ));
+        }
+        for ((name, ty), _) in self
+            .function
+            .inputs
+            .iter()
+            .zip(self.export.input.params())
+            .filter(|(_, param)| param.object)
+        {
+            let shell = format_ident!("__obj_{}", name);
+            let Type::Reference(reference) = ty else {
+                continue;
+            };
+            let elem = &reference.elem;
+            out.push((
+                name.clone(),
+                quote!(#private::object_get::<#elem>(&#shell.to_vec())?),
+            ));
+        }
+        out
+    }
+
+    /// The statements that look the receiver and the object parameters up in
+    /// the table of objects, before the arguments are read.
+    fn lookups(&self) -> TokenStream {
+        let mut out = TokenStream::new();
+        for (name, lookup) in self.resolutions() {
+            out.extend(quote!(let #name = #lookup;));
+            if name == "__object" {
+                out.extend(quote!(let __client = &*__object;));
+            }
+        }
+        out
+    }
+
+    /// The lookups of an async export, run when the shell is called and not
+    /// when its promise first runs: a handle freed after the call must not
+    /// release the object the call already holds. The closure yields the
+    /// objects and the async block binds them; a failed lookup rejects the
+    /// promise as it did when the lookup ran inside it.
+    fn resolved(&self) -> (TokenStream, TokenStream) {
+        let resolutions = self.resolutions();
+        if resolutions.is_empty() {
+            return (TokenStream::new(), TokenStream::new());
+        }
+        let names: Vec<&Ident> = resolutions.iter().map(|(name, _)| name).collect();
+        let lookups = resolutions.iter().map(|(_, lookup)| lookup);
+        let client = if names.iter().any(|name| *name == "__object") {
+            quote!(let __client = &*__object;)
+        } else {
+            TokenStream::new()
+        };
+        let hoisted = quote! {
+            let __resolved = (|| -> ::core::result::Result<_, ::api_bones_sdk::Error> {
+                ::core::result::Result::Ok((#(#lookups,)*))
+            })();
+        };
+        let bound = quote! {
+            let (#(#names,)*) = __resolved?;
+            #client
+        };
+        (hoisted, bound)
+    }
+
+    /// The arguments of the call: `&name` for a reference parameter, the name
+    /// otherwise; a field is bound by the decode and an object by its lookup,
+    /// so every parameter is an argument. A message taken whole is `__req` or
+    /// `&__req`.
     fn call_args(&self) -> Vec<TokenStream> {
         if let Input::Message(param) = &self.export.input {
             return vec![if param.by_ref {
@@ -593,8 +774,9 @@ impl Shell<'_> {
                 quote!(__req)
             }];
         }
-        self.parameters()
-            .into_iter()
+        self.function
+            .params
+            .iter()
             .zip(self.export.input.params())
             .map(|(name, param)| {
                 if param.by_ref {
@@ -626,14 +808,21 @@ impl Shell<'_> {
         let delivered = uint8(&quote!(__bytes));
         let rejected = rejection(&quote!(&__error));
         let (receiver, instance) = match self.export.shape {
+            Shape::Method if self.client.object => (
+                quote!(__handle: #private::js_sys::Uint8Array,),
+                TokenStream::new(),
+            ),
             Shape::Method => (quote!(&self,), quote!(let __client = &self.inner;)),
             Shape::Function | Shape::Constant => (TokenStream::new(), TokenStream::new()),
         };
+        let objects = self.object_idents();
+        let bytes = quote!(#private::js_sys::Uint8Array);
         Ok(quote! {
             #[#wasm_bindgen(js_name = #js)]
             pub fn #shell(
                 #receiver
-                __args: #private::js_sys::Uint8Array,
+                __args: #bytes
+                #(, #objects: #bytes)*
             ) -> ::core::result::Result<#private::js_sys::Uint8Array, #js_value> {
                 #instance
                 (|| -> ::core::result::Result<::std::vec::Vec<u8>, ::api_bones_sdk::Error> {
@@ -649,20 +838,25 @@ impl Shell<'_> {
     /// The shell of an async export that resolves to one value.
     fn async_shell(&self, parts: &Parts) -> syn::Result<TokenStream> {
         let Parts {
-            js,
-            shell,
-            reads,
-            call,
+            js, shell, call, ..
         } = parts;
         let wasm_bindgen = method_attr();
         let private = private();
         let promise = quote!(#private::js_sys::Promise);
-        let params = async_params();
-        let scoped = scoped(reads, &self.async_outcome(call)?);
+        let params = async_params(self.client.object, &self.object_idents());
+        let (resolved, bound) = self.resolved();
+        let decode = self.decode()?;
+        let scoped = scoped(&quote!(#bound #decode), &self.async_outcome(call)?);
+        let instance = if self.client.object {
+            TokenStream::new()
+        } else {
+            quote!(let __client = self.inner.clone();)
+        };
         Ok(quote! {
             #[#wasm_bindgen(js_name = #js)]
             pub fn #shell(#params) -> #promise {
-                let __client = self.inner.clone();
+                #instance
+                #resolved
                 #private::promise(__signal, #scoped)
             }
         })
@@ -683,7 +877,12 @@ impl Shell<'_> {
         } = parts;
         let wasm_bindgen = method_attr();
         let private = private();
-        let params = async_params();
+        if self.client.object {
+            return Err(named(
+                "an object exports no handle: it answers a message, a scalar or an object",
+            ));
+        }
+        let params = async_params(false, &[]);
         let item = self.handle_item(wire)?;
         let handle_items = self.handle_class(kind, &item, wire, js);
         let handle_ident = self.handle_ident();
@@ -726,22 +925,21 @@ impl Shell<'_> {
 
     /// The body of the async block of a promise export.
     fn async_outcome(&self, call: &TokenStream) -> syn::Result<TokenStream> {
-        match &self.export.ret {
-            Return::Result { ok, .. } => {
-                let encoded = encode(ok, &quote!(&__out));
-                let delivered = js_bytes(&quote!(__bytes));
-                Ok(quote! {
-                    let __out = #call
-                        .await
-                        .map_err(::core::convert::Into::<::api_bones_sdk::Error>::into)?;
-                    let __bytes: ::std::vec::Vec<u8> = #encoded;
-                    ::core::result::Result::Ok(#delivered)
-                })
-            }
+        let bytes = match &self.export.ret {
+            Return::Result { ok, .. } => encode(ok, &quote!(&__out)),
+            Return::Object { name, .. } => object_put(name),
             Return::Handle { .. } | Return::Unit | Return::Value(_) => {
-                Err(named("an async export returns Result<T, E> or a handle"))
+                return Err(named("an async export returns Result<T, E> or a handle"));
             }
-        }
+        };
+        let delivered = js_bytes(&quote!(__bytes));
+        Ok(quote! {
+            let __out = #call
+                .await
+                .map_err(::core::convert::Into::<::api_bones_sdk::Error>::into)?;
+            let __bytes: ::std::vec::Vec<u8> = #bytes;
+            ::core::result::Result::Ok(#delivered)
+        })
     }
 
     fn handle_ident(&self) -> syn::Ident {
@@ -844,7 +1042,7 @@ fn list_shell(parts: &Parts, handle: &syn::Ident) -> TokenStream {
     } = parts;
     let wasm_bindgen = method_attr();
     let private = private();
-    let params = async_params();
+    let params = async_params(false, &[]);
     quote! {
         #[#wasm_bindgen(js_name = #js)]
         pub fn #shell(#params) -> #handle {
@@ -1210,6 +1408,7 @@ mod tests {
         let client = Client {
             ty: "C".to_owned(),
             module: false,
+            object: false,
             surface: "s".to_owned(),
             proto: None,
             exports: Vec::new(),
@@ -1632,7 +1831,7 @@ mod tests {
             text.contains("js_name=\"api_bones__NumbersClient__label\""),
             "{text}"
         );
-        assert!(text.contains("pubfnlabel_js(&self,__args:::api_bones_sdk::__private::js_sys::Uint8Array,)->::core::result::Result<::api_bones_sdk::__private::js_sys::Uint8Array,::api_bones_sdk::__private::wasm_bindgen::JsValue>"), "{text}");
+        assert!(text.contains("pubfnlabel_js(&self,__args:::api_bones_sdk::__private::js_sys::Uint8Array)->::core::result::Result<::api_bones_sdk::__private::js_sys::Uint8Array,::api_bones_sdk::__private::wasm_bindgen::JsValue>"), "{text}");
         assert!(text.contains(".map(|__bytes|::api_bones_sdk::__private::js_sys::Uint8Array::from(__bytes.as_slice())).map_err(|__error|::api_bones_sdk::__private::wasm_bindgen::JsValue::from(::api_bones_sdk::__private::js_sys::Uint8Array::from(::api_bones_sdk::__private::encode_call_error(&__error).as_slice())))"), "{text}");
         assert!(text.contains("let__out=__client.label(&kind);::core::result::Result::Ok(::api_bones_sdk::__private::encode_wrapped(&__out))"), "{text}");
         assert!(
@@ -1726,6 +1925,7 @@ mod tests {
         let client = Client {
             ty: "C".to_owned(),
             module: false,
+            object: false,
             surface: "s".to_owned(),
             proto: None,
             exports: vec![export],
@@ -1765,5 +1965,36 @@ mod tests {
         assert!(error.contains("a message or a scalar"), "{error}");
         let error = refused(&with(true, handle(Wire::Empty)));
         assert!(error.contains("never returns a handle"), "{error}");
+    }
+
+    #[test]
+    fn an_object_parameter_is_an_argument_of_the_call_and_never_a_field() {
+        let source = crate::common::PIN_CLIENT_FIRST;
+        let text = flat(&built_from(source, "api-bones").expect("expanded"));
+        assert!(text.contains("__client.same_widget(&a,&b)"), "{text}");
+        assert!(
+            text.contains(
+                "leta=::api_bones_sdk::__private::object_get::<WidgetView>(&__obj_a.to_vec())?;"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("__client.pin(&view,tag).await"), "{text}");
+        assert!(text.contains("PinArgs{tag,..}="), "{text}");
+    }
+
+    #[test]
+    fn an_async_export_resolves_its_objects_before_the_promise_starts() {
+        let source = crate::common::PIN_CLIENT_FIRST;
+        let text = flat(&built_from(source, "api-bones").expect("expanded"));
+        let resolved = text
+            .find("let__resolved=(||->::core::result::Result<_,::api_bones_sdk::Error>{::core::result::Result::Ok((::api_bones_sdk::__private::object_get::<WidgetView>(&__obj_view.to_vec())?,))})();")
+            .unwrap_or_else(|| panic!("{text}"));
+        let promise = text[resolved..]
+            .find("::api_bones_sdk::__private::promise(__signal,")
+            .unwrap_or_else(|| panic!("{text}"));
+        let bound = text[resolved..]
+            .find("let(view,)=__resolved?;")
+            .unwrap_or_else(|| panic!("{text}"));
+        assert!(promise < bound, "{text}");
     }
 }

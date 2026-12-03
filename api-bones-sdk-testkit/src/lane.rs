@@ -12,7 +12,7 @@ use std::sync::Arc;
 use api_bones_sdk::__private::decode_call_error;
 use api_bones_sdk::Error;
 use api_bones_sdk::call::CallEnv;
-use api_bones_sdk::lane::{CallCtx, HandleOp, Lane, LaneValue};
+use api_bones_sdk::lane::{CallCtx, CatalogOp, HandleOp, Lane, LaneValue};
 use async_trait::async_trait;
 use buffa::Message as _;
 use tokio::runtime::Handle;
@@ -21,7 +21,7 @@ use crate::census::{self, Subject, Ticket};
 use crate::host::LaneHost;
 use crate::pump::{Core, Shape};
 use crate::step;
-use crate::wire::{CallError, pb};
+use crate::wire::{CallError, boundary, pb};
 
 /// The seam's error of the failure a lane reported.
 fn seam_error(failure: &CallError) -> Error {
@@ -52,10 +52,16 @@ impl ForeignLane {
 
     /// The report of `op`, once the foreign side said hello.
     async fn report(&self, op: pb::command::Op) -> pb::report::Outcome {
-        if let Err(lost) = self.core.ready().await {
-            panic!("lane {} cannot run: {lost}", self.core.name());
-        }
+        self.core
+            .ready()
+            .await
+            .unwrap_or_else(|lost| panic!("lane {} cannot run: {lost}", self.core.name()));
         census::sent();
+        self.exchange(op).await
+    }
+
+    /// The report of `op`, with the command left out of the census.
+    async fn exchange(&self, op: pb::command::Op) -> pb::report::Outcome {
         match self.core.send(op).await {
             Ok(report) => report.outcome.unwrap_or_else(|| {
                 panic!(
@@ -131,7 +137,11 @@ impl ForeignLane {
             Outcome::Crash(crash) => {
                 panic!("lane {lane} crashed: {}\n{}", crash.message, crash.stack)
             }
-            other @ (Outcome::Hello(_) | Outcome::Pull(_) | Outcome::OpenedSdk(_)) => {
+            other @ (Outcome::Hello(_)
+            | Outcome::Pull(_)
+            | Outcome::OpenedSdk(_)
+            | Outcome::FormatRefused(_)
+            | Outcome::ChunkImports(_)) => {
                 panic!("lane {lane} answered a command with {other:?}")
             }
         };
@@ -140,6 +150,64 @@ impl ForeignLane {
         }
         value
     }
+
+    /// The seam's value of the report of a catalog command: a refusal of the
+    /// formatter is the `FormatResult` of its rule, the imports are their own
+    /// encoding, and any other report is read as a call's. `tickets` are
+    /// reported once the foreign side answered natively.
+    fn catalog_value(
+        &self,
+        outcome: pb::report::Outcome,
+        tickets: Vec<Ticket<'static>>,
+    ) -> LaneValue {
+        use pb::report::Outcome;
+        let value = match outcome {
+            Outcome::FormatRefused(refused) => LaneValue::Ok(refused_result(refused.rule)),
+            Outcome::ChunkImports(imports) => LaneValue::Ok(imports.encode_to_vec()),
+            other => return self.value(other, None, tickets),
+        };
+        for ticket in tickets {
+            ticket.report();
+        }
+        value
+    }
+}
+
+/// The command of a catalog operation.
+fn catalog_command(op: CatalogOp) -> pb::Catalog {
+    use pb::catalog::Op;
+    let op = match op {
+        CatalogOp::Render {
+            call_error,
+            locale,
+            time_zone,
+            load_first,
+        } => Op::Render(Box::new(pb::CatalogRender {
+            call_error,
+            locale,
+            time_zone,
+            load_first,
+            ..pb::CatalogRender::default()
+        })),
+        CatalogOp::Load { locale } => Op::Load(Box::new(pb::CatalogLoad {
+            locale,
+            ..pb::CatalogLoad::default()
+        })),
+        CatalogOp::Chunks => Op::Chunks(Box::default()),
+    };
+    pb::Catalog {
+        op: Some(op),
+        ..pb::Catalog::default()
+    }
+}
+
+/// The `FormatResult` bytes of a formatter that refused with `rule`.
+fn refused_result(rule: String) -> Vec<u8> {
+    boundary::FormatResult {
+        outcome: Some(boundary::format_result::Outcome::RefusedRule(rule)),
+        ..boundary::FormatResult::default()
+    }
+    .encode_to_vec()
 }
 
 /// What a call to `export` of `shape` exercises: the export and its shape's
@@ -166,6 +234,7 @@ fn handle_idiom(op: HandleOp, shape: Option<Shape>) -> &'static str {
         HandleOp::Drop => "drop",
         HandleOp::Prefetch(_) => "prefetch",
         HandleOp::FirstPage => "first_page",
+        HandleOp::Release => "object.release",
     }
 }
 
@@ -226,6 +295,18 @@ impl Lane for ForeignLane {
         args: Vec<u8>,
         ctx: CallCtx,
     ) -> LaneValue {
+        self.call_objects(client, export, args, Vec::new(), ctx)
+            .await
+    }
+
+    async fn call_objects(
+        &self,
+        client: u64,
+        export: &'static str,
+        args: Vec<u8>,
+        objects: Vec<u64>,
+        ctx: CallCtx,
+    ) -> LaneValue {
         let shape = self.core.contract().shape(export);
         let tickets = self.record(call_subjects(export, shape));
         let outcome = self
@@ -234,6 +315,7 @@ impl Lane for ForeignLane {
                 export: export.to_owned(),
                 args,
                 ctx: Some(wire_ctx(&ctx)).into(),
+                objects,
                 ..pb::Call::default()
             })))
             .await;
@@ -243,12 +325,13 @@ impl Lane for ForeignLane {
     async fn handle(&self, handle: u64, op: HandleOp) -> LaneValue {
         use pb::handle_op::Kind;
         let (kind, arg) = match op {
-            HandleOp::Next => (Kind::NEXT, 0),
-            HandleOp::Cancel => (Kind::CANCEL, 0),
-            HandleOp::Span => (Kind::SPAN, 0),
-            HandleOp::Drop => (Kind::DROP, 0),
-            HandleOp::Prefetch(pages) => (Kind::PREFETCH, u32::from(pages)),
-            HandleOp::FirstPage => (Kind::FIRST_PAGE, 0),
+            HandleOp::Next => (Kind::KIND_NEXT, 0),
+            HandleOp::Cancel => (Kind::KIND_CANCEL, 0),
+            HandleOp::Span => (Kind::KIND_SPAN, 0),
+            HandleOp::Drop => (Kind::KIND_DROP, 0),
+            HandleOp::Prefetch(pages) => (Kind::KIND_PREFETCH, u32::from(pages)),
+            HandleOp::FirstPage => (Kind::KIND_FIRST_PAGE, 0),
+            HandleOp::Release => (Kind::KIND_RELEASE, 0),
         };
         let idiom = handle_idiom(op, self.core.handle_shape(handle));
         let tickets = self.record([Subject::Idiom(idiom)]);
@@ -261,7 +344,7 @@ impl Lane for ForeignLane {
             })))
             .await;
         let value = self.value(outcome, None, tickets);
-        if matches!(op, HandleOp::Drop) {
+        if matches!(op, HandleOp::Drop | HandleOp::Release) {
             self.core.forget_handle(handle);
         }
         value
@@ -272,21 +355,86 @@ impl Lane for ForeignLane {
         let outcome = self.report(pb::command::Op::Gc(Box::default())).await;
         self.value(outcome, None, tickets)
     }
+
+    async fn gc_objects(&self) -> LaneValue {
+        let tickets = self.record([Subject::Idiom("object.collect")]);
+        let outcome = self
+            .report(pb::command::Op::Gc(Box::new(pb::Gc {
+                objects: true,
+                ..pb::Gc::default()
+            })))
+            .await;
+        self.value(outcome, None, tickets)
+    }
+
+    /// Clears the revision cache of this process, which the in-process
+    /// dispatchers share, then tells the foreign side to clear its own, so a
+    /// scenario starts from none. The command is not a call under test: it is
+    /// never counted.
+    async fn reset(&self) {
+        api_bones_sdk_ffi::__testkit::clear();
+        self.core
+            .ready()
+            .await
+            .unwrap_or_else(|lost| panic!("lane {} cannot run: {lost}", self.core.name()));
+        match self.exchange(pb::command::Op::Reset(Box::default())).await {
+            pb::report::Outcome::Unit(_) => {}
+            other => panic!(
+                "lane {} did not answer a reset with a unit: {other:?}",
+                self.core.name()
+            ),
+        }
+    }
+
+    /// `Some` only when the foreign side said in its hello that it formats and
+    /// loads catalogs itself; otherwise the caller formats in the Rust core it
+    /// links. A render and a load are counted under their idiom, the chunk
+    /// imports as a command alone.
+    async fn catalog(&self, op: CatalogOp) -> Option<LaneValue> {
+        let hello = self
+            .core
+            .ready()
+            .await
+            .unwrap_or_else(|lost| panic!("lane {} cannot run: {lost}", self.core.name()));
+        if !hello.catalogs {
+            return None;
+        }
+        let tickets = match &op {
+            CatalogOp::Render { .. } => self.record([Subject::Idiom("catalog.render")]),
+            CatalogOp::Load { .. } => self.record([Subject::Idiom("catalog.load")]),
+            CatalogOp::Chunks => Vec::new(),
+        };
+        let outcome = self
+            .report(pb::command::Op::Catalog(Box::new(catalog_command(op))))
+            .await;
+        Some(self.catalog_value(outcome, tickets))
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
-
     use api_bones_sdk::__private::encode_call_error;
+
+    use std::sync::Mutex;
 
     use super::*;
     use crate::census::IDIOMS;
-    use crate::pump::fixtures::{answer, command, contract, good_hello, pull};
+    use crate::pump::fixtures::{
+        answer, catalog_advertising_hello, command, contract, good_hello, pull,
+    };
 
     /// A foreign side that answers every command with what `answers` says.
     fn foreign(
         core: &Arc<Core>,
+        answers: impl Fn(&pb::Command) -> pb::report::Outcome + Send + Sync + 'static,
+    ) -> Arc<Mutex<Vec<pb::Command>>> {
+        foreign_saying(core, good_hello(), answers)
+    }
+
+    /// [`foreign`] whose first report is `hello`.
+    fn foreign_saying(
+        core: &Arc<Core>,
+        hello: Vec<u8>,
         answers: impl Fn(&pb::Command) -> pb::report::Outcome + Send + Sync + 'static,
     ) -> Arc<Mutex<Vec<pb::Command>>> {
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -294,7 +442,7 @@ mod tests {
         let core = Arc::clone(core);
         let answers = Arc::new(answers);
         tokio::spawn(async move {
-            let mut report = good_hello();
+            let mut report = hello;
             while let Some(bytes) = core.next(&report).await {
                 report = pull();
                 let sent = command(&bytes);
@@ -385,6 +533,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_reset_reaches_the_foreign_side_and_is_never_counted() {
+        let core = Core::new(contract());
+        let seen = foreign(&core, |_| unit());
+        let lane = lane_over(&core);
+        let before = census::global().count();
+        step::set("Given a clean slate");
+        lane.reset().await;
+        let after = census::global().count();
+        assert_eq!(after.commands, before.commands);
+        assert_eq!(after.reported, before.reported);
+        let seen = seen.lock().expect("lock");
+        assert_eq!(seen.len(), 1);
+        assert!(matches!(seen[0].op, Some(pb::command::Op::Reset(_))));
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "did not answer a reset with a unit")]
+    async fn a_reset_the_foreign_side_does_not_answer_with_a_unit_stops_the_step() {
+        let core = Core::new(contract());
+        let _seen = foreign(&core, |_| pb::report::Outcome::Ok(Vec::new()));
+        lane_over(&core).reset().await;
+    }
+
+    #[tokio::test]
     async fn an_export_the_contract_does_not_declare_is_unsupported_and_never_counted() {
         let core = Core::new(contract());
         let _seen = foreign(&core, |sent| {
@@ -434,16 +606,18 @@ mod tests {
         let seen = foreign(&core, |sent| match &sent.op {
             Some(pb::command::Op::Call(_)) => pb::report::Outcome::Kept(41),
             Some(pb::command::Op::Handle(op)) => match op.kind.as_known() {
-                Some(pb::handle_op::Kind::NEXT | pb::handle_op::Kind::FIRST_PAGE) => {
+                Some(pb::handle_op::Kind::KIND_NEXT | pb::handle_op::Kind::KIND_FIRST_PAGE) => {
                     pb::report::Outcome::Item(Box::new(pb::Item {
                         value: Some(vec![5]),
                         ..pb::Item::default()
                     }))
                 }
-                Some(pb::handle_op::Kind::SPAN) => pb::report::Outcome::Span(Box::new(pb::Span {
-                    id: Some("s1".to_owned()),
-                    ..pb::Span::default()
-                })),
+                Some(pb::handle_op::Kind::KIND_SPAN) => {
+                    pb::report::Outcome::Span(Box::new(pb::Span {
+                        id: Some("s1".to_owned()),
+                        ..pb::Span::default()
+                    }))
+                }
                 _ => pb::report::Outcome::Unit(Box::default()),
             },
             _ => unit(),
@@ -487,12 +661,12 @@ mod tests {
         assert_eq!(
             ops,
             [
-                (41, Some(pb::handle_op::Kind::NEXT), 0),
-                (41, Some(pb::handle_op::Kind::SPAN), 0),
-                (41, Some(pb::handle_op::Kind::PREFETCH), 3),
-                (41, Some(pb::handle_op::Kind::FIRST_PAGE), 0),
-                (41, Some(pb::handle_op::Kind::CANCEL), 0),
-                (41, Some(pb::handle_op::Kind::DROP), 0),
+                (41, Some(pb::handle_op::Kind::KIND_NEXT), 0),
+                (41, Some(pb::handle_op::Kind::KIND_SPAN), 0),
+                (41, Some(pb::handle_op::Kind::KIND_PREFETCH), 3),
+                (41, Some(pb::handle_op::Kind::KIND_FIRST_PAGE), 0),
+                (41, Some(pb::handle_op::Kind::KIND_CANCEL), 0),
+                (41, Some(pb::handle_op::Kind::KIND_DROP), 0),
             ]
         );
     }
@@ -530,6 +704,69 @@ mod tests {
         let lane = lane_over(&core);
         assert_eq!(lane.handle(3, HandleOp::Next).await, LaneValue::Item(None));
         assert_eq!(lane.gc().await, LaneValue::Unit);
+    }
+
+    #[tokio::test]
+    async fn a_call_that_takes_objects_names_them_and_an_object_returned_is_a_kept_id() {
+        let core = Core::new(contract());
+        let seen = foreign(&core, |_| pb::report::Outcome::Kept(52));
+        let lane = lane_over(&core);
+        let value = lane
+            .call_objects(7, "a__get", vec![9], vec![51, 52], ctx())
+            .await;
+        assert_eq!(value, LaneValue::Handle(52));
+        let seen = seen.lock().expect("lock");
+        let Some(pb::command::Op::Call(call)) = &seen[0].op else {
+            panic!("not a call");
+        };
+        assert_eq!(call.objects, [51, 52]);
+        assert_eq!(call.args, [9]);
+    }
+
+    #[tokio::test]
+    async fn a_plain_call_names_no_objects() {
+        let core = Core::new(contract());
+        let seen = foreign(&core, |_| pb::report::Outcome::Ok(Vec::new()));
+        lane_over(&core)
+            .call(7, "a__get", Vec::new(), CallCtx::default())
+            .await;
+        let seen = seen.lock().expect("lock");
+        let Some(pb::command::Op::Call(call)) = &seen[0].op else {
+            panic!("not a call");
+        };
+        assert_eq!(call.objects.len(), 0);
+    }
+
+    #[tokio::test]
+    async fn releasing_an_object_is_one_counted_release_and_collecting_objects_sets_the_flag() {
+        let core = Core::new(contract());
+        let seen = foreign(&core, |_| unit());
+        let lane = lane_over(&core);
+        let before = census::global().count();
+        step::set("When the object is released and collected");
+        assert_eq!(lane.handle(52, HandleOp::Release).await, LaneValue::Unit);
+        assert_eq!(lane.gc_objects().await, LaneValue::Unit);
+        assert_eq!(lane.gc().await, LaneValue::Unit);
+        let after = census::global().count();
+        assert_eq!(after.commands - before.commands, 3);
+        assert_eq!(after.reported - before.reported, 3);
+        let seen = seen.lock().expect("lock");
+        let Some(pb::command::Op::Handle(release)) = &seen[0].op else {
+            panic!("not a handle op");
+        };
+        assert_eq!(
+            (release.handle, release.kind.as_known()),
+            (52, Some(pb::handle_op::Kind::KIND_RELEASE))
+        );
+        let Some(pb::command::Op::Gc(objects)) = &seen[1].op else {
+            panic!("not a gc");
+        };
+        assert!(objects.objects);
+        let Some(pb::command::Op::Gc(plain)) = &seen[2].op else {
+            panic!("not a gc");
+        };
+        assert!(!plain.objects);
+        assert_eq!(handle_idiom(HandleOp::Release, None), "object.release");
     }
 
     #[tokio::test]
@@ -777,5 +1014,202 @@ mod tests {
         let _ = lane_over(&core)
             .open_sdk("ApiBonesSdk", None, CallEnv::anonymous())
             .await;
+    }
+
+    /// The hello of a foreign side that formats and loads catalogs itself.
+    fn catalog_hello() -> Vec<u8> {
+        buffa::Message::encode_to_vec(&pb::Report {
+            outcome: Some(pb::report::Outcome::Hello(Box::new(
+                catalog_advertising_hello(),
+            ))),
+            ..pb::Report::default()
+        })
+    }
+
+    /// The catalog operation a command carries.
+    fn catalog_op(sent: &pb::Command) -> Option<&pb::catalog::Op> {
+        let Some(pb::command::Op::Catalog(catalog)) = &sent.op else {
+            panic!("not a catalog command");
+        };
+        catalog.op.as_ref()
+    }
+
+    /// The catalog operation of the first command a foreign side was sent.
+    fn first_catalog_op(seen: &Mutex<Vec<pb::Command>>) -> pb::catalog::Op {
+        let seen = seen.lock().expect("lock");
+        catalog_op(&seen[0]).cloned().expect("a catalog operation")
+    }
+
+    fn render_op() -> CatalogOp {
+        CatalogOp::Render {
+            call_error: vec![4, 2],
+            locale: "fr".to_owned(),
+            time_zone: Some("Europe/Paris".to_owned()),
+            load_first: true,
+        }
+    }
+
+    fn refusal_rule(value: &LaneValue) -> String {
+        let LaneValue::Ok(bytes) = value else {
+            panic!("not an ok: {value:?}");
+        };
+        let result = boundary::FormatResult::decode_from_slice(bytes).expect("a format result");
+        match result.outcome {
+            Some(boundary::format_result::Outcome::RefusedRule(rule)) => rule,
+            other => panic!("not a refusal: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_render_and_a_load_are_counted_as_their_idioms_and_the_imports_are_not() {
+        let core = Core::new(contract());
+        let _seen = foreign_saying(&core, catalog_hello(), |sent| match catalog_op(sent) {
+            Some(pb::catalog::Op::Chunks(_)) => pb::report::Outcome::ChunkImports(Box::default()),
+            _ => unit(),
+        });
+        let lane = lane_over(&core);
+        let before = census::global().count();
+        step::set("When the viewer renders a refusal");
+        let _ = lane.catalog(render_op()).await;
+        let after_render = census::global().count();
+        assert_eq!(after_render.commands - before.commands, 1);
+        assert_eq!(after_render.reported - before.reported, 1);
+        let load = CatalogOp::Load {
+            locale: "fr".to_owned(),
+        };
+        let _ = lane.catalog(load).await;
+        let after_load = census::global().count();
+        assert_eq!(after_load.commands - after_render.commands, 1);
+        assert_eq!(after_load.reported - after_render.reported, 1);
+        let _ = lane.catalog(CatalogOp::Chunks).await;
+        assert_eq!(census::global().count(), after_load);
+    }
+
+    #[tokio::test]
+    async fn a_dispatcher_that_says_no_catalogs_formats_in_the_core_and_is_sent_nothing() {
+        let core = Core::new(contract());
+        let seen = foreign(&core, |_| unit());
+        let lane = lane_over(&core);
+        assert_eq!(lane.catalog(render_op()).await, None);
+        assert_eq!(lane.catalog(CatalogOp::Chunks).await, None);
+        assert!(seen.lock().expect("lock").is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_render_carries_its_error_locale_zone_and_load_rule_and_returns_the_formatted_bytes()
+    {
+        let core = Core::new(contract());
+        let seen = foreign_saying(&core, catalog_hello(), |_| {
+            pb::report::Outcome::Ok(vec![7, 7])
+        });
+        let value = lane_over(&core).catalog(render_op()).await;
+        assert_eq!(value, Some(LaneValue::Ok(vec![7, 7])));
+        let pb::catalog::Op::Render(render) = first_catalog_op(&seen) else {
+            panic!("not a render");
+        };
+        assert_eq!(render.call_error, vec![4, 2]);
+        assert_eq!(render.locale, "fr");
+        assert_eq!(render.time_zone.as_deref(), Some("Europe/Paris"));
+        assert!(render.load_first);
+    }
+
+    #[tokio::test]
+    async fn a_render_without_a_zone_names_none() {
+        let core = Core::new(contract());
+        let seen = foreign_saying(&core, catalog_hello(), |_| {
+            pb::report::Outcome::Ok(Vec::new())
+        });
+        let render = CatalogOp::Render {
+            call_error: Vec::new(),
+            locale: "de".to_owned(),
+            time_zone: None,
+            load_first: false,
+        };
+        let _ = lane_over(&core).catalog(render).await;
+        let pb::catalog::Op::Render(render) = first_catalog_op(&seen) else {
+            panic!("not a render");
+        };
+        assert_eq!(
+            (render.time_zone.as_ref(), render.load_first),
+            (None, false)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refusal_of_the_formatter_is_the_format_result_of_its_rule() {
+        let core = Core::new(contract());
+        let _seen = foreign_saying(&core, catalog_hello(), |_| {
+            pb::report::Outcome::FormatRefused(Box::new(pb::FormatRefused {
+                rule: "unknown_time_zone".to_owned(),
+                message: "no such zone".to_owned(),
+                ..pb::FormatRefused::default()
+            }))
+        });
+        let value = lane_over(&core)
+            .catalog(render_op())
+            .await
+            .expect("answered");
+        assert_eq!(refusal_rule(&value), "unknown_time_zone");
+    }
+
+    #[tokio::test]
+    async fn a_load_is_a_unit_and_the_chunk_imports_come_back_encoded() {
+        let core = Core::new(contract());
+        let seen = foreign_saying(&core, catalog_hello(), |sent| match catalog_op(sent) {
+            Some(pb::catalog::Op::Chunks(_)) => {
+                pb::report::Outcome::ChunkImports(Box::new(pb::ChunkImports {
+                    imported: [("bones/fr".to_owned(), 1)].into_iter().collect(),
+                    ..pb::ChunkImports::default()
+                }))
+            }
+            _ => unit(),
+        });
+        let lane = lane_over(&core);
+        let load = CatalogOp::Load {
+            locale: "fr".to_owned(),
+        };
+        assert_eq!(lane.catalog(load).await, Some(LaneValue::Unit));
+        let Some(LaneValue::Ok(bytes)) = lane.catalog(CatalogOp::Chunks).await else {
+            panic!("not the encoded imports");
+        };
+        let imports = pb::ChunkImports::decode_from_slice(&bytes).expect("imports");
+        assert_eq!(imports.imported.get("bones/fr"), Some(&1));
+        assert_eq!(imports.imported.len(), 1);
+        let pb::catalog::Op::Load(load) = first_catalog_op(&seen) else {
+            panic!("not a load");
+        };
+        assert_eq!(load.locale, "fr");
+    }
+
+    #[tokio::test]
+    async fn a_catalog_command_the_dispatcher_lacks_or_fails_is_the_seams_unsupported_or_error() {
+        let core = Core::new(contract());
+        let _seen = foreign_saying(&core, catalog_hello(), |sent| match catalog_op(sent) {
+            Some(pb::catalog::Op::Load(_)) => failed(&Error::internal("no chunk")),
+            _ => pb::report::Outcome::Unsupported(Box::new(pb::Unsupported {
+                idiom: "catalog.render".to_owned(),
+                ..pb::Unsupported::default()
+            })),
+        });
+        let lane = lane_over(&core);
+        assert_eq!(
+            lane.catalog(render_op()).await,
+            Some(LaneValue::Unsupported("catalog.render".to_owned()))
+        );
+        let load = CatalogOp::Load {
+            locale: "fr".to_owned(),
+        };
+        let Some(LaneValue::Error(error)) = lane.catalog(load).await else {
+            panic!("not an error");
+        };
+        assert_eq!(error, Error::internal("no chunk"));
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "answered a command with")]
+    async fn a_chunk_report_that_answers_a_call_fails_the_step() {
+        let core = Core::new(contract());
+        let _seen = foreign(&core, |_| pb::report::Outcome::ChunkImports(Box::default()));
+        let _ = lane_over(&core).gc().await;
     }
 }

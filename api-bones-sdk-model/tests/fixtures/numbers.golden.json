@@ -28,6 +28,15 @@
       ]
     },
     {
+      "export": "api_bones_test__WidgetsClient__build_label",
+      "type": "WidgetsClient",
+      "rust": "build_label",
+      "typescript": "buildLabel",
+      "surface": "connect-batch",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
       "export": "api_bones_test__WidgetsClient__get_widget",
       "type": "WidgetsClient",
       "rust": "get_widget",

@@ -1,0 +1,5 @@
+{
+  "api-bones-test-service.errors.WIDGET_LOCKED.title": "הווידג'ט ננעל על ידי {holder}",
+  "api-bones-test-service.errors.WIDGET_LOCKED.description": "בקשו מ-{holder} לשחרר אותו.",
+  "api-bones-test-service.errors.WIDGET_EMBARGOED.title": "הווידג'ט חסום עד {until, date, medium}"
+}

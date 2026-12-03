@@ -4,7 +4,8 @@
 
 use std::future::Future;
 
-use api_bones_sdk_testkit::{Contract, RunConfig, RunFuture, Runner, Shape, register_runner};
+use api_bones_sdk_call_contract_rust::{contract_features, surfaces_in_scope};
+use api_bones_sdk_testkit::{Contract, RunConfig, RunFuture, Runner, register_runner};
 
 /// The stack the steps run on: a deep step future (a retried call inside a
 /// joined batch inside a scenario) overflows the default of a spawned thread.
@@ -13,42 +14,33 @@ const STACK: usize = 16 * 1024 * 1024;
 /// The exports of the test service's Layer 2, as the emitter wrote them.
 const METHODS: &str = include_str!("../../../../api-bones-test-service-sdk-ts/l2-methods.json");
 
-/// The contract `methods` (the content of `l2-methods.json`) declares.
+/// The target whose scope selects the features this lane runs: the lane stands
+/// for the foreign (Kotlin) dispatchers.
+const TARGET: &str = "kotlin";
+
+/// The contract `methods` (the content of `l2-methods.json`) declares, held to
+/// the exports of `surfaces`: the surfaces whose contract the lane executes.
 ///
 /// # Errors
 /// What is wrong with the document: it does not parse, has no methods, or
-/// declares an export without a name or of a kind the lane cannot carry.
-pub fn contract_of(methods: &str) -> Result<Contract, String> {
-    let document: serde_json::Value = serde_json::from_str(methods)
-        .map_err(|error| format!("l2-methods.json does not parse: {error}"))?;
-    let methods = document["methods"]
-        .as_array()
-        .ok_or_else(|| "l2-methods.json has no `methods` list".to_owned())?;
-    let exports = methods
-        .iter()
-        .map(|method| {
-            let export = method["export"]
-                .as_str()
-                .ok_or_else(|| format!("a method of l2-methods.json has no export: {method}"))?;
-            let shape = match method["kind"].as_str() {
-                Some("unary" | "sync") => Shape::Await,
-                Some("list") => Shape::List,
-                Some("batch") => Shape::Batch,
-                Some("stream") => Shape::Stream,
-                other => return Err(format!("export {export} is of kind {other:?}")),
-            };
-            Ok((export.to_owned(), shape))
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    Ok(Contract::new(exports))
+/// declares an export without a name or a surface, or of a kind the lane
+/// cannot carry.
+pub fn contract_of<S: Into<String>>(
+    methods: &str,
+    surfaces: impl IntoIterator<Item = S>,
+) -> Result<Contract, String> {
+    Contract::from_methods(methods)?.executing(surfaces)
 }
 
-/// The contract of the test service's Layer 2.
+/// The contract of the test service's Layer 2 for the lane: the exports of the
+/// surfaces of the features in the scope of `TARGET`.
 ///
 /// # Errors
-/// See [`contract_of`].
+/// See [`contract_of`]; and the features of the contract that cannot be read
+/// or that no surface owns.
 pub fn contract() -> Result<Contract, String> {
-    contract_of(METHODS)
+    let directory = std::path::PathBuf::from(contract_features());
+    contract_of(METHODS, surfaces_in_scope(&directory, TARGET)?)
 }
 
 /// A run of `steps` on a thread of its own, with the stack the steps need and
@@ -90,7 +82,9 @@ where
 /// See [`contract_of`].
 pub fn runner() -> Result<Runner, String> {
     Ok(Runner::new(contract()?, |RunConfig { features, tags }| {
-        on_big_stack(move || api_bones_sdk_call_contract_rust::run(features, tags))
+        on_big_stack(move || {
+            api_bones_sdk_call_contract_rust::run(TARGET.to_owned(), features, tags)
+        })
     }))
 }
 
@@ -106,12 +100,14 @@ pub fn register() -> bool {
 
 #[cfg(test)]
 mod tests {
+    use api_bones_sdk_testkit::Shape;
+
     use super::*;
 
     #[test]
     fn the_embedded_contract_declares_every_export_with_its_shape() {
         let contract = contract().expect("a contract");
-        assert_eq!(contract.exports().len(), 8);
+        assert!(contract.exports().len() >= crate::ffi_dispatch::EXPORTS.len());
         assert_eq!(
             contract.shape("api_bones__WidgetsClient__get_widget"),
             Some(Shape::Await)
@@ -135,25 +131,65 @@ mod tests {
     }
 
     #[test]
-    fn the_dispatcher_carries_exactly_the_contract_exports() {
+    fn the_dispatcher_carries_every_export_the_lane_must_carry_and_only_declared_ones() {
         let contract = contract().expect("a contract");
-        let mut declared = contract.exports();
-        declared.sort_unstable();
-        let mut carried = crate::ffi_dispatch::EXPORTS.to_vec();
-        carried.sort_unstable();
-        assert_eq!(declared, carried);
+        let carried = crate::ffi_dispatch::EXPORTS;
+        let missing: Vec<_> = contract
+            .required()
+            .into_iter()
+            .filter(|export| !carried.contains(export))
+            .collect();
+        assert!(missing.is_empty(), "{missing:?}");
+        let declared = contract.exports();
+        let undeclared: Vec<_> = carried
+            .iter()
+            .filter(|export| !declared.contains(export))
+            .collect();
+        assert!(undeclared.is_empty(), "{undeclared:?}");
+    }
+
+    #[test]
+    fn a_contract_is_held_to_the_exports_of_the_surfaces_the_lane_executes() {
+        let methods = r#"{"methods":[
+            {"export":"a__one","surface":"sdk-call","kind":"unary"},
+            {"export":"a__two","surface":"sdk-browser-host","kind":"unary"}]}"#;
+        let held = contract_of(methods, ["sdk-call"]).expect("a contract");
+        assert_eq!(held.required(), ["a__one"]);
+        assert_eq!(held.exports(), ["a__one", "a__two"]);
+        let both = contract_of(methods, ["sdk-call", "sdk-browser-host"]).expect("a contract");
+        assert_eq!(both.required(), ["a__one", "a__two"]);
+    }
+
+    #[test]
+    fn a_lane_that_executes_no_surface_has_no_contract() {
+        let methods = r#"{"methods":[{"export":"a__one","surface":"sdk-call","kind":"unary"}]}"#;
+        let none: [&str; 0] = [];
+        let why = contract_of(methods, none).expect_err("no surface");
+        assert!(why.contains("executes no surface"), "{why}");
+    }
+
+    #[test]
+    fn the_lane_executes_the_surfaces_of_its_target() {
+        let directory = std::path::PathBuf::from(contract_features());
+        let surfaces = surfaces_in_scope(&directory, TARGET).expect("surfaces");
+        assert!(surfaces.contains("sdk-call"), "{surfaces:?}");
     }
 
     #[test]
     fn a_document_that_is_not_a_contract_names_what_is_wrong() {
-        let parse = contract_of("{").expect_err("not json");
+        let none_executed: [&str; 0] = [];
+        let parse = contract_of("{", none_executed).expect_err("not json");
         assert!(parse.contains("does not parse"), "{parse}");
-        let none = contract_of("{}").expect_err("no methods");
+        let none = contract_of("{}", none_executed).expect_err("no methods");
         assert!(none.contains("no `methods`"), "{none}");
-        let nameless = contract_of(r#"{"methods":[{"kind":"list"}]}"#).expect_err("no export");
+        let nameless =
+            contract_of(r#"{"methods":[{"kind":"list"}]}"#, none_executed).expect_err("no export");
         assert!(nameless.contains("has no export"), "{nameless}");
-        let kind = contract_of(r#"{"methods":[{"export":"a__b","kind":"push"}]}"#)
-            .expect_err("unknown kind");
+        let kind = contract_of(
+            r#"{"methods":[{"export":"a__b","surface":"s","kind":"push"}]}"#,
+            none_executed,
+        )
+        .expect_err("unknown kind");
         assert!(kind.contains("a__b"), "{kind}");
     }
 

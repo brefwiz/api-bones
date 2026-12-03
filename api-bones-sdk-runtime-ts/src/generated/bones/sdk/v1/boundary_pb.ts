@@ -29,7 +29,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file bones/sdk/v1/boundary.proto.
  */
 export const file_bones_sdk_v1_boundary: GenFile = /*@__PURE__*/
-  fileDesc("Chtib25lcy9zZGsvdjEvYm91bmRhcnkucHJvdG8SDGJvbmVzLnNkay52MSKuAgoJQ2FsbEVycm9yEgwKBGNvZGUYASABKAkSDwoHZW1pdHRlchgCIAEoCRIQCghwbGF0Zm9ybRgDIAEoCRIUCgxjb25uZWN0X2NvZGUYBCABKAkSDwoHbWVzc2FnZRgFIAEoCRIvCgRhcmdzGAYgAygLMiEuYm9uZXMuc2RrLnYxLkNhbGxFcnJvci5BcmdzRW50cnkSJwoEcGFnZRgHIAEoCzIZLmJvbmVzLnNkay52MS5QYWdlRmFpbHVyZRIuCgtyZXRyeV9hZnRlchgIIAEoCzIZLmdvb2dsZS5wcm90b2J1Zi5EdXJhdGlvbho/CglBcmdzRW50cnkSCwoDa2V5GAEgASgJEiEKBXZhbHVlGAIgASgLMhIuYm9uZXMudjEuRXJyb3JBcmc6AjgBIusBCgtQYWdlRmFpbHVyZRIsCgRraW5kGAEgASgOMh4uYm9uZXMuc2RrLnYxLlBhZ2VGYWlsdXJlLktpbmQSFwoPZGVsaXZlcmVkX3BhZ2VzGAIgASgNEhcKD2RlbGl2ZXJlZF9pdGVtcxgDIAEoBCJ8CgRLaW5kEhQKEEtJTkRfVU5TUEVDSUZJRUQQABIXChNLSU5EX0NVUlNPUl9JTlZBTElEEAESFwoTS0lORF9DVVJTT1JfRVhQSVJFRBACEh4KGktJTkRfQ1VSU09SX1FVRVJZX01JU01BVENIEAMSDAoIS0lORF9SUEMQBCJtCgRQYWdlEg0KBWl0ZW1zGAEgAygMEhAKCHJldmlzaW9uGAIgASgJEhIKCmZyb21fY2FjaGUYAyABKAgSEAoIaGFzX25leHQYBCABKAgSHgoFdG90YWwYBSABKAsyDy5ib25lcy52MS5Ub3RhbCI4CgpCYXRjaENodW5rEioKB3Jlc3VsdHMYASADKAsyGS5ib25lcy5zZGsudjEuQmF0Y2hSZXN1bHQiUgoLQmF0Y2hSZXN1bHQSDgoEaXRlbRgBIAEoDEgAEigKBWVycm9yGAIgASgLMhcuYm9uZXMuc2RrLnYxLkNhbGxFcnJvckgAQgkKB291dGNvbWUikgEKCkNyZWRlbnRpYWwSDwoHc3ViamVjdBgBIAEoCRILCgNvcmcYAiABKAkSNgoHaGVhZGVycxgDIAMoCzIlLmJvbmVzLnNkay52MS5DcmVkZW50aWFsLkhlYWRlcnNFbnRyeRouCgxIZWFkZXJzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASJdChBDcmVkZW50aWFsQW5zd2VyEi4KCmNyZWRlbnRpYWwYASABKAsyGC5ib25lcy5zZGsudjEuQ3JlZGVudGlhbEgAQggKBmFuc3dlckoECAIQA1IJdW5jaGFuZ2VkIo0DCglTcGFuU3RhcnQSDAoEbmFtZRgBIAEoCRIuCgpzdGFydF90aW1lGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIqCgRraW5kGAMgASgOMhwuYm9uZXMuc2RrLnYxLlNwYW5TdGFydC5LaW5kEhMKBnBhcmVudBgEIAEoCUgAiAEBEhcKCnRyYWNlc3RhdGUYBSABKAlIAYgBARI7CgphdHRyaWJ1dGVzGAYgAygLMicuYm9uZXMuc2RrLnYxLlNwYW5TdGFydC5BdHRyaWJ1dGVzRW50cnkaTwoPQXR0cmlidXRlc0VudHJ5EgsKA2tleRgBIAEoCRIrCgV2YWx1ZRgCIAEoCzIcLmJvbmVzLnNkay52MS5BdHRyaWJ1dGVWYWx1ZToCOAEiQAoES2luZBIUChBLSU5EX1VOU1BFQ0lGSUVEEAASDwoLS0lORF9DTElFTlQQARIRCg1LSU5EX0lOVEVSTkFMEAJCCQoHX3BhcmVudEINCgtfdHJhY2VzdGF0ZSI1CgtTcGFuU3RhcnRlZBITCgt0cmFjZXBhcmVudBgBIAEoCRIRCglyZWNvcmRpbmcYAiABKAgi+QIKB1NwYW5FbmQSEwoLdHJhY2VwYXJlbnQYASABKAkSLAoIZW5kX3RpbWUYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKBnN0YXR1cxgDIAEoDjIcLmJvbmVzLnNkay52MS5TcGFuRW5kLlN0YXR1cxISCgVlcnJvchgEIAEoCUgAiAEBEjkKCmF0dHJpYnV0ZXMYBSADKAsyJS5ib25lcy5zZGsudjEuU3BhbkVuZC5BdHRyaWJ1dGVzRW50cnkaTwoPQXR0cmlidXRlc0VudHJ5EgsKA2tleRgBIAEoCRIrCgV2YWx1ZRgCIAEoCzIcLmJvbmVzLnNkay52MS5BdHRyaWJ1dGVWYWx1ZToCOAEiUwoGU3RhdHVzEhYKElNUQVRVU19VTlNQRUNJRklFRBAAEg0KCVNUQVRVU19PSxABEhAKDFNUQVRVU19FUlJPUhACEhAKDFNUQVRVU19VTlNFVBADQggKBl9lcnJvciJeCg5BdHRyaWJ1dGVWYWx1ZRIQCgZzdHJpbmcYASABKAlIABIPCgVpbnQ2NBgCIAEoA0gAEhAKBmRvdWJsZRgDIAEoAUgAEg4KBGJvb2wYBCABKAhIAEIHCgV2YWx1ZSI8CglCdWlsZEluZm8SDAoEbmFtZRgBIAEoCRIPCgd2ZXJzaW9uGAIgASgJEhAKCGJvdW5kYXJ5GAMgASgNYgZwcm90bzM", [file_bones_v1_errors, file_bones_v1_pagination, file_google_protobuf_duration, file_google_protobuf_timestamp]);
+  fileDesc("Chtib25lcy9zZGsvdjEvYm91bmRhcnkucHJvdG8SDGJvbmVzLnNkay52MSKuAgoJQ2FsbEVycm9yEgwKBGNvZGUYASABKAkSDwoHZW1pdHRlchgCIAEoCRIQCghwbGF0Zm9ybRgDIAEoCRIUCgxjb25uZWN0X2NvZGUYBCABKAkSDwoHbWVzc2FnZRgFIAEoCRIvCgRhcmdzGAYgAygLMiEuYm9uZXMuc2RrLnYxLkNhbGxFcnJvci5BcmdzRW50cnkSJwoEcGFnZRgHIAEoCzIZLmJvbmVzLnNkay52MS5QYWdlRmFpbHVyZRIuCgtyZXRyeV9hZnRlchgIIAEoCzIZLmdvb2dsZS5wcm90b2J1Zi5EdXJhdGlvbho/CglBcmdzRW50cnkSCwoDa2V5GAEgASgJEiEKBXZhbHVlGAIgASgLMhIuYm9uZXMudjEuRXJyb3JBcmc6AjgBIusBCgtQYWdlRmFpbHVyZRIsCgRraW5kGAEgASgOMh4uYm9uZXMuc2RrLnYxLlBhZ2VGYWlsdXJlLktpbmQSFwoPZGVsaXZlcmVkX3BhZ2VzGAIgASgNEhcKD2RlbGl2ZXJlZF9pdGVtcxgDIAEoBCJ8CgRLaW5kEhQKEEtJTkRfVU5TUEVDSUZJRUQQABIXChNLSU5EX0NVUlNPUl9JTlZBTElEEAESFwoTS0lORF9DVVJTT1JfRVhQSVJFRBACEh4KGktJTkRfQ1VSU09SX1FVRVJZX01JU01BVENIEAMSDAoIS0lORF9SUEMQBCJtCgRQYWdlEg0KBWl0ZW1zGAEgAygMEhAKCHJldmlzaW9uGAIgASgJEhIKCmZyb21fY2FjaGUYAyABKAgSEAoIaGFzX25leHQYBCABKAgSHgoFdG90YWwYBSABKAsyDy5ib25lcy52MS5Ub3RhbCI4CgpCYXRjaENodW5rEioKB3Jlc3VsdHMYASADKAsyGS5ib25lcy5zZGsudjEuQmF0Y2hSZXN1bHQiUgoLQmF0Y2hSZXN1bHQSDgoEaXRlbRgBIAEoDEgAEigKBWVycm9yGAIgASgLMhcuYm9uZXMuc2RrLnYxLkNhbGxFcnJvckgAQgkKB291dGNvbWUikgEKCkNyZWRlbnRpYWwSDwoHc3ViamVjdBgBIAEoCRILCgNvcmcYAiABKAkSNgoHaGVhZGVycxgDIAMoCzIlLmJvbmVzLnNkay52MS5DcmVkZW50aWFsLkhlYWRlcnNFbnRyeRouCgxIZWFkZXJzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASJdChBDcmVkZW50aWFsQW5zd2VyEi4KCmNyZWRlbnRpYWwYASABKAsyGC5ib25lcy5zZGsudjEuQ3JlZGVudGlhbEgAQggKBmFuc3dlckoECAIQA1IJdW5jaGFuZ2VkIo0DCglTcGFuU3RhcnQSDAoEbmFtZRgBIAEoCRIuCgpzdGFydF90aW1lGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIqCgRraW5kGAMgASgOMhwuYm9uZXMuc2RrLnYxLlNwYW5TdGFydC5LaW5kEhMKBnBhcmVudBgEIAEoCUgAiAEBEhcKCnRyYWNlc3RhdGUYBSABKAlIAYgBARI7CgphdHRyaWJ1dGVzGAYgAygLMicuYm9uZXMuc2RrLnYxLlNwYW5TdGFydC5BdHRyaWJ1dGVzRW50cnkaTwoPQXR0cmlidXRlc0VudHJ5EgsKA2tleRgBIAEoCRIrCgV2YWx1ZRgCIAEoCzIcLmJvbmVzLnNkay52MS5BdHRyaWJ1dGVWYWx1ZToCOAEiQAoES2luZBIUChBLSU5EX1VOU1BFQ0lGSUVEEAASDwoLS0lORF9DTElFTlQQARIRCg1LSU5EX0lOVEVSTkFMEAJCCQoHX3BhcmVudEINCgtfdHJhY2VzdGF0ZSI1CgtTcGFuU3RhcnRlZBITCgt0cmFjZXBhcmVudBgBIAEoCRIRCglyZWNvcmRpbmcYAiABKAgi+QIKB1NwYW5FbmQSEwoLdHJhY2VwYXJlbnQYASABKAkSLAoIZW5kX3RpbWUYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKBnN0YXR1cxgDIAEoDjIcLmJvbmVzLnNkay52MS5TcGFuRW5kLlN0YXR1cxISCgVlcnJvchgEIAEoCUgAiAEBEjkKCmF0dHJpYnV0ZXMYBSADKAsyJS5ib25lcy5zZGsudjEuU3BhbkVuZC5BdHRyaWJ1dGVzRW50cnkaTwoPQXR0cmlidXRlc0VudHJ5EgsKA2tleRgBIAEoCRIrCgV2YWx1ZRgCIAEoCzIcLmJvbmVzLnNkay52MS5BdHRyaWJ1dGVWYWx1ZToCOAEiUwoGU3RhdHVzEhYKElNUQVRVU19VTlNQRUNJRklFRBAAEg0KCVNUQVRVU19PSxABEhAKDFNUQVRVU19FUlJPUhACEhAKDFNUQVRVU19VTlNFVBADQggKBl9lcnJvciJeCg5BdHRyaWJ1dGVWYWx1ZRIQCgZzdHJpbmcYASABKAlIABIPCgVpbnQ2NBgCIAEoA0gAEhAKBmRvdWJsZRgDIAEoAUgAEg4KBGJvb2wYBCABKAhIAEIHCgV2YWx1ZSI8CglCdWlsZEluZm8SDAoEbmFtZRgBIAEoCRIPCgd2ZXJzaW9uGAIgASgJEhAKCGJvdW5kYXJ5GAMgASgNIqMBCgxGb3JtYXRSZXN1bHQSOQoJZm9ybWF0dGVkGAEgASgLMiQuYm9uZXMuc2RrLnYxLkZvcm1hdFJlc3VsdC5Gb3JtYXR0ZWRIABIWCgxyZWZ1c2VkX3J1bGUYAiABKAlIABo1CglGb3JtYXR0ZWQSDAoEdGV4dBgBIAEoCRIRCgRoaW50GAIgASgJSACIAQFCBwoFX2hpbnRCCQoHb3V0Y29tZSJ1CgpIb3N0U2lnbmFsEj4KDXNlc3Npb25fZW5kZWQYASABKAsyJS5ib25lcy5zZGsudjEuSG9zdFNpZ25hbC5TZXNzaW9uRW5kZWRIABodCgxTZXNzaW9uRW5kZWQSDQoFZXBvY2gYASABKARCCAoGc2lnbmFsYgZwcm90bzM", [file_bones_v1_errors, file_bones_v1_pagination, file_google_protobuf_duration, file_google_protobuf_timestamp]);
 
 /**
  * A failed call. It is the only value an export rejects with, and the only
@@ -575,4 +575,104 @@ export type BuildInfo = Message<"bones.sdk.v1.BuildInfo"> & {
  */
 export const BuildInfoSchema: GenMessage<BuildInfo> = /*@__PURE__*/
   messageDesc(file_bones_sdk_v1_boundary, 11);
+
+/**
+ * An error's message in a host's locale: the text, or the rule that refused to
+ * produce one.
+ *
+ * @generated from message bones.sdk.v1.FormatResult
+ */
+export type FormatResult = Message<"bones.sdk.v1.FormatResult"> & {
+  /**
+   * @generated from oneof bones.sdk.v1.FormatResult.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: bones.sdk.v1.FormatResult.Formatted formatted = 1;
+     */
+    value: FormatResult_Formatted;
+    case: "formatted";
+  } | {
+    /**
+     * @generated from field: string refused_rule = 2;
+     */
+    value: string;
+    case: "refusedRule";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message bones.sdk.v1.FormatResult.
+ * Use `create(FormatResultSchema)` to create a new message.
+ */
+export const FormatResultSchema: GenMessage<FormatResult> = /*@__PURE__*/
+  messageDesc(file_bones_sdk_v1_boundary, 12);
+
+/**
+ * @generated from message bones.sdk.v1.FormatResult.Formatted
+ */
+export type FormatResult_Formatted = Message<"bones.sdk.v1.FormatResult.Formatted"> & {
+  /**
+   * @generated from field: string text = 1;
+   */
+  text: string;
+
+  /**
+   * @generated from field: optional string hint = 2;
+   */
+  hint?: string | undefined;
+};
+
+/**
+ * Describes the message bones.sdk.v1.FormatResult.Formatted.
+ * Use `create(FormatResult_FormattedSchema)` to create a new message.
+ */
+export const FormatResult_FormattedSchema: GenMessage<FormatResult_Formatted> = /*@__PURE__*/
+  messageDesc(file_bones_sdk_v1_boundary, 12, 0);
+
+/**
+ * What one SDK instance broadcasts to the other instances of its service
+ * origin, on the channel `brefwiz.api-bones/v1/<service origin>`.
+ *
+ * @generated from message bones.sdk.v1.HostSignal
+ */
+export type HostSignal = Message<"bones.sdk.v1.HostSignal"> & {
+  /**
+   * @generated from oneof bones.sdk.v1.HostSignal.signal
+   */
+  signal: {
+    /**
+     * @generated from field: bones.sdk.v1.HostSignal.SessionEnded session_ended = 1;
+     */
+    value: HostSignal_SessionEnded;
+    case: "sessionEnded";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message bones.sdk.v1.HostSignal.
+ * Use `create(HostSignalSchema)` to create a new message.
+ */
+export const HostSignalSchema: GenMessage<HostSignal> = /*@__PURE__*/
+  messageDesc(file_bones_sdk_v1_boundary, 13);
+
+/**
+ * @generated from message bones.sdk.v1.HostSignal.SessionEnded
+ */
+export type HostSignal_SessionEnded = Message<"bones.sdk.v1.HostSignal.SessionEnded"> & {
+  /**
+   * The origin's end-of-session counter. An instance applies an epoch only
+   * when it is greater than the last one it applied.
+   *
+   * @generated from field: uint64 epoch = 1;
+   */
+  epoch: bigint;
+};
+
+/**
+ * Describes the message bones.sdk.v1.HostSignal.SessionEnded.
+ * Use `create(HostSignal_SessionEndedSchema)` to create a new message.
+ */
+export const HostSignal_SessionEndedSchema: GenMessage<HostSignal_SessionEnded> = /*@__PURE__*/
+  messageDesc(file_bones_sdk_v1_boundary, 13, 0);
 

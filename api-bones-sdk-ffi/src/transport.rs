@@ -5,6 +5,7 @@
 use api_bones::connect::client_tls_config;
 use api_bones_sdk::Error;
 use api_bones_transport::HttpTransport;
+use api_bones_transport::identity::refuse_without_identity;
 use http::Uri;
 
 /// Whether the host of a cleartext URL is a loopback literal.
@@ -25,13 +26,18 @@ pub fn require_base_url(base_url: Option<String>) -> Result<String, Error> {
 /// Checks `base_url` before anything else runs, so a refused URL never reaches
 /// a credential read.
 ///
-/// `https` is served to any host. `http` is served to a loopback host only:
-/// a bearer must not leave the device in the clear. A URL carrying userinfo is
-/// refused.
+/// A host of the fleet is tested first, before every other rule: it is refused
+/// over `http` (`INSECURE_IN_FLEET`) and over `https` too
+/// (`WORKLOAD_IDENTITY_UNAVAILABLE`), because this host carries no workload
+/// identity. `https` is served to any other host. `http` is served to a
+/// loopback host only: a bearer must not leave the device in the clear. A URL
+/// carrying userinfo is refused.
 ///
 /// # Errors
-/// `invalid_argument` when `base_url` is not a URI, names another scheme,
-/// carries userinfo, or is `http` to a host that is not loopback.
+/// `INSECURE_IN_FLEET` or `WORKLOAD_IDENTITY_UNAVAILABLE` for a host of the
+/// fleet; otherwise `invalid_argument` when `base_url` is not a URI, names
+/// another scheme, carries userinfo, or is `http` to a host that is not
+/// loopback.
 pub fn check_base_url(base_url: &str) -> Result<Uri, Error> {
     let uri: Uri = base_url
         .parse()
@@ -39,6 +45,8 @@ pub fn check_base_url(base_url: &str) -> Result<Uri, Error> {
     let authority = uri
         .authority()
         .ok_or_else(|| Error::invalid_argument("base_url names no host"))?;
+    refuse_without_identity(uri.scheme_str().unwrap_or_default(), authority.host())
+        .map_err(Error::from)?;
     if authority.as_str().contains('@') {
         return Err(Error::invalid_argument("base_url must not carry userinfo"));
     }
@@ -97,6 +105,37 @@ mod tests {
         ] {
             assert!(refused(url).contains("loopback"), "{url}");
         }
+    }
+
+    #[test]
+    fn a_host_of_the_fleet_is_refused_before_the_loopback_rule() {
+        for url in [
+            "http://billing.prod.svc",
+            "http://billing.prod.svc.cluster.local:8080/base",
+            "http://billing",
+        ] {
+            let error = check_base_url(url).expect_err(url);
+            assert_eq!(error.code, "INSECURE_IN_FLEET", "{url}");
+            assert_eq!(error.emitter, "bones", "{url}");
+            assert_eq!(error.platform, "PRECONDITION_FAILED", "{url}");
+        }
+        for url in [
+            "https://billing.prod.svc",
+            "https://billing.prod.svc.cluster.local:8443",
+            "https://billing",
+        ] {
+            let error = check_base_url(url).expect_err(url);
+            assert_eq!(error.code, "WORKLOAD_IDENTITY_UNAVAILABLE", "{url}");
+            assert_eq!(error.emitter, "bones", "{url}");
+            assert_eq!(error.platform, "SERVICE_UNAVAILABLE", "{url}");
+        }
+    }
+
+    #[test]
+    fn the_loopback_name_and_a_public_host_are_not_of_the_fleet() {
+        assert!(check_base_url("http://localhost:8080").is_ok());
+        assert!(check_base_url("https://billing.example.com").is_ok());
+        assert!(check_base_url("https://billing.prod.svc.evil.com").is_ok());
     }
 
     #[test]

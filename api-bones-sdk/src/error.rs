@@ -50,6 +50,14 @@ pub(crate) fn is_sdk_refusal(error: &ConnectError) -> bool {
 pub const EMITTER: &str = "bones";
 /// A handle's `next()` was called while another `next()` was still pending.
 pub const HANDLE_BUSY: &str = "HANDLE_BUSY";
+/// A method of an object, or an export given an object, met a handle that was
+/// released or never issued.
+pub const HANDLE_RELEASED: &str = "HANDLE_RELEASED";
+/// An object handle of another wasm module instance was given to this one.
+pub const HANDLE_FOREIGN: &str = "HANDLE_FOREIGN";
+/// An export asked for a host capability the host does not supply, or whose
+/// access failed.
+pub const HOST_CAPABILITY_UNAVAILABLE: &str = "HOST_CAPABILITY_UNAVAILABLE";
 /// A list was asked for its first page alone after a read of it had begun.
 pub const READ_STARTED: &str = "READ_STARTED";
 /// The caller's identity changed between the start of a call and its answer.
@@ -279,6 +287,44 @@ impl Error {
             "CONFLICT",
             "a next() call is already pending on this handle",
         )
+    }
+
+    /// An object handle was used after it was released, or was never issued.
+    #[must_use]
+    pub fn handle_released() -> Self {
+        Self::local(
+            ConnectCode::FailedPrecondition,
+            HANDLE_RELEASED,
+            "GONE",
+            "this object handle was released or never issued",
+        )
+    }
+
+    /// An object handle of another module instance was given to this one.
+    #[must_use]
+    pub fn handle_foreign() -> Self {
+        Self::local(
+            ConnectCode::FailedPrecondition,
+            HANDLE_FOREIGN,
+            "CONFLICT",
+            "this object handle belongs to another module instance",
+        )
+    }
+
+    /// An export needs the host capability `capability` (such as `storage`) and
+    /// the host supplies none, or its access failed. Raised before anything is
+    /// sent, so nothing is retried.
+    #[must_use]
+    pub fn host_capability_unavailable(capability: &str) -> Self {
+        let mut error = Self::local_mapped(
+            ConnectCode::FailedPrecondition,
+            HOST_CAPABILITY_UNAVAILABLE,
+            format!("the host supplies no {capability}"),
+        );
+        error
+            .args
+            .insert("capability".to_owned(), Arg::from(capability));
+        error
     }
 
     /// A list was asked for its first page alone after a read of it had begun.
@@ -684,6 +730,24 @@ mod tests {
                 "CONFLICT",
             ),
             (
+                Error::handle_released(),
+                "failed_precondition",
+                HANDLE_RELEASED,
+                "GONE",
+            ),
+            (
+                Error::handle_foreign(),
+                "failed_precondition",
+                HANDLE_FOREIGN,
+                "CONFLICT",
+            ),
+            (
+                Error::host_capability_unavailable("storage"),
+                "failed_precondition",
+                HOST_CAPABILITY_UNAVAILABLE,
+                "PRECONDITION_FAILED",
+            ),
+            (
                 Error::call_budget_elapsed(),
                 "deadline_exceeded",
                 CALL_BUDGET_ELAPSED,
@@ -728,6 +792,16 @@ mod tests {
             assert!(error.page().is_none());
             assert!(error.retry_after().is_none());
         }
+    }
+
+    #[test]
+    fn a_missing_host_capability_names_the_capability() {
+        let error = Error::host_capability_unavailable("storage");
+        assert_eq!(
+            error.args.get("capability"),
+            Some(&Arg::String("storage".to_owned()))
+        );
+        assert!(error.message.contains("storage"));
     }
 
     #[test]

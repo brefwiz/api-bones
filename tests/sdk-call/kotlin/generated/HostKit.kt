@@ -51,8 +51,9 @@
  *                                            changes_before_send (subject, org)
  *     trace(trace, span): CallTrace          the caller's trace context, sampled
  *     tracer(records)                        false: the tracer gives no span
- *     forget()                               clears told, refreshed, reads and spans
+ *     forget()                               clears told, refreshed, reads, asked and spans
  *     told, refreshed: Long                  unauthenticated() and refresh credential() counts
+ *     asked: List<String>                    each credential() ask: refresh, bearer, ms asked and answered
  *     spans(): List<SpanRecord>              name, status (ok, error, unset, null while open),
  *                                            parent, traceparent
  *
@@ -374,6 +375,8 @@ class NativeHost : FfiHost {
     private var reads = 0L
     private var refreshCount = 0L
     private var toldCount = 0L
+    private val asks = ArrayList<String>()
+    private var firstAsk: Long? = null
     private var records = true
     private val recorded = ArrayList<SpanRecord>()
 
@@ -382,6 +385,12 @@ class NativeHost : FfiHost {
 
     /** How often the core asked the source to refresh. */
     val refreshed: Long get() = synchronized(lock) { refreshCount }
+
+    /**
+     * What the credential source was asked and answered since `forget()`, in order, one text per ask as
+     * `refresh=<bool> bearer=<json> asked=<ms>ms answered=<ms>ms`, the times counted from the first ask.
+     */
+    val asked: List<String> get() = synchronized(lock) { asks.toList() }
 
     /** Switches the caller and signs it in. */
     fun caller(subject: String, org: String, bearer: String? = null) = synchronized(lock) {
@@ -433,6 +442,8 @@ class NativeHost : FfiHost {
         toldCount = 0
         reads = 0
         refreshCount = 0
+        asks.clear()
+        firstAsk = null
         recorded.clear()
     }
 
@@ -440,6 +451,24 @@ class NativeHost : FfiHost {
     fun spans(): List<SpanRecord> = synchronized(lock) { recorded.toList() }
 
     override fun credential(refresh: Boolean): ByteArray {
+        val asked = synchronized(lock) { elapsed() }
+        try {
+            return respond(refresh)
+        } finally {
+            synchronized(lock) {
+                asks.add("refresh=$refresh bearer=${Json.quote(bearer ?: "")} asked=${asked}ms answered=${elapsed()}ms")
+            }
+        }
+    }
+
+    /** Milliseconds since the first ask after the last `forget()`; the caller holds the lock. */
+    private fun elapsed(): Long {
+        val now = System.nanoTime()
+        val first = firstAsk ?: now.also { firstAsk = it }
+        return (now - first) / 1_000_000
+    }
+
+    private fun respond(refresh: Boolean): ByteArray {
         val delay = synchronized(lock) { delayMs }
         if (delay > 0) Thread.sleep(delay)
         return synchronized(lock) {

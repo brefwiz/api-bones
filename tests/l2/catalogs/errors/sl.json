@@ -1,0 +1,5 @@
+{
+  "api-bones-test-service.errors.WIDGET_LOCKED.title": "Pripomoček je zaklenil {holder}",
+  "api-bones-test-service.errors.WIDGET_LOCKED.description": "Prosite {holder}, naj ga sprosti.",
+  "api-bones-test-service.errors.WIDGET_EMBARGOED.title": "Pripomoček je blokiran do {until, date, medium}"
+}

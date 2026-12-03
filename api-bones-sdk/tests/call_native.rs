@@ -467,6 +467,28 @@ async fn a_stream_is_bounded_only_until_its_response_head() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_stream_still_delivers_after_the_budget_has_passed_between_items() {
+    let gap = CALL_BUDGET + Duration::from_secs(1);
+    let handle = steady()
+        .call(SERVICE, "Watch")
+        .stream(Idempotency::NoSideEffects, move |_| {
+            std::future::ready(Ok::<_, ConnectError>(stream::unfold(
+                0_u32,
+                move |tick| async move {
+                    tokio::time::sleep(gap).await;
+                    (tick < 3).then(|| (Ok::<_, ConnectError>(tick), tick + 1))
+                },
+            )))
+        })
+        .await
+        .expect("the head arrives");
+    for tick in 0..3 {
+        assert_eq!(handle.next().await.expect("an item"), Some(tick));
+    }
+    assert_eq!(handle.next().await.expect("the end"), None);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_stream_open_states_no_deadline_to_the_server() {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let log = Arc::clone(&seen);
@@ -604,6 +626,32 @@ async fn a_batch_budget_starts_at_its_first_read() {
     tokio::time::sleep(CALL_BUDGET + Duration::from_secs(5)).await;
     let chunk = handle.next().await.expect("a chunk").expect("not ended");
     assert_eq!(chunk.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_batch_deadline_is_anchored_at_its_first_read() {
+    let deadlines = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&deadlines);
+    let handle = steady().call(SERVICE, "BatchGetWidgets").batch(
+        Idempotency::NoSideEffects,
+        move |attempt| {
+            log.lock()
+                .expect("deadlines")
+                .push(attempt.deadline().expect("a batch states its budget"));
+            std::future::ready(Ok::<_, ConnectError>(vec![Ok(1_u32)]))
+        },
+    );
+    tokio::time::advance(CALL_BUDGET + Duration::from_secs(5)).await;
+    assert!(
+        deadlines.lock().expect("deadlines").is_empty(),
+        "an unread batch sends nothing"
+    );
+    let read_at = api_bones_rt::Instant::now();
+    handle.next().await.expect("a chunk").expect("not ended");
+    assert_eq!(
+        *deadlines.lock().expect("deadlines"),
+        vec![api_bones_transport::Deadline(read_at + CALL_BUDGET)]
+    );
 }
 
 #[derive(Clone)]
@@ -785,6 +833,22 @@ async fn a_list_owns_one_budget_per_page_not_one_for_the_walk() {
     let deadlines = deadlines.lock().expect("deadlines");
     assert_eq!(deadlines.len(), 2);
     assert_ne!(deadlines[0], deadlines[1], "each page has its own deadline");
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_page_gets_a_fresh_deadline_anchored_at_its_own_read() {
+    let deadlines = Arc::default();
+    let list = walk(&steady(), Duration::ZERO, Arc::clone(&deadlines));
+    let mut expected = Vec::new();
+    for page in 0..2 {
+        tokio::time::advance(CALL_BUDGET + Duration::from_secs(1)).await;
+        expected.push(api_bones_transport::Deadline(
+            api_bones_rt::Instant::now() + CALL_BUDGET,
+        ));
+        list.next().await.expect("a page in time").expect("a page");
+        assert_eq!(deadlines.lock().expect("deadlines").len(), page + 1);
+    }
+    assert_eq!(*deadlines.lock().expect("deadlines"), expected);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1270,7 +1334,7 @@ async fn a_refusal_of_one_env_leaves_another_envs_cached_walk_replaying() {
 
 #[test]
 fn a_base_url_that_is_not_a_uri_is_invalid_argument() {
-    let error = steady().at("not a uri").err().expect("refused");
+    let error = steady().at("not a uri").expect_err("refused");
     assert_eq!(error.platform, "VALIDATION_FAILED");
 }
 

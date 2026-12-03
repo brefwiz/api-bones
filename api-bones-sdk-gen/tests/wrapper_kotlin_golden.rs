@@ -16,7 +16,7 @@ mod native_wrapper;
 #[path = "common/options.rs"]
 mod options;
 
-use generated::read;
+use generated::{assert_golden, read};
 use native_wrapper::{Language, descriptor_with_option, scratch};
 
 const GOLDEN_CLIENT: &str = include_str!("fixtures/wrapper-kotlin/ApiBonesClient.kt");
@@ -46,26 +46,51 @@ const KOTLIN: Language = Language {
 #[test]
 fn the_client_written_is_the_golden_one() {
     let out = KOTLIN.generate("client");
-    assert_eq!(
-        read(&out, &format!("{ROOT}/ApiBonesClient.kt")),
-        GOLDEN_CLIENT
+    assert_golden(
+        &read(&out, &format!("{ROOT}/ApiBonesClient.kt")),
+        "wrapper-kotlin/ApiBonesClient.kt",
+        GOLDEN_CLIENT,
     );
 }
 
 #[test]
 fn the_errors_and_pages_written_are_the_golden_ones() {
     let out = KOTLIN.generate("support");
-    assert_eq!(read(&out, &format!("{ROOT}/Errors.kt")), GOLDEN_ERRORS);
-    assert_eq!(read(&out, &format!("{ROOT}/Pages.kt")), GOLDEN_PAGES);
+    assert_golden(
+        &read(&out, &format!("{ROOT}/Errors.kt")),
+        "wrapper-kotlin/Errors.kt",
+        GOLDEN_ERRORS,
+    );
+    assert_golden(
+        &read(&out, &format!("{ROOT}/Pages.kt")),
+        "wrapper-kotlin/Pages.kt",
+        GOLDEN_PAGES,
+    );
 }
 
 #[test]
 fn the_build_files_and_documents_written_are_the_golden_ones() {
     let out = KOTLIN.generate("build");
-    assert_eq!(read(&out, "build.gradle.kts"), GOLDEN_GRADLE);
-    assert_eq!(read(&out, "buf.gen.yaml"), GOLDEN_BUF);
-    assert_eq!(read(&out, "api-surface.kt.txt"), GOLDEN_SURFACE);
-    assert_eq!(read(&out, "l2-methods.json"), GOLDEN_METHODS);
+    for (file, fixture, golden) in [
+        (
+            "build.gradle.kts",
+            "wrapper-kotlin/build.gradle.kts",
+            GOLDEN_GRADLE,
+        ),
+        ("buf.gen.yaml", "wrapper-kotlin/buf.gen.yaml", GOLDEN_BUF),
+        (
+            "api-surface.kt.txt",
+            "wrapper-kotlin/api-surface.kt.txt",
+            GOLDEN_SURFACE,
+        ),
+        (
+            "l2-methods.json",
+            "wrapper-kotlin/l2-methods.golden.json",
+            GOLDEN_METHODS,
+        ),
+    ] {
+        assert_golden(&read(&out, file), fixture, golden);
+    }
 }
 
 #[test]
@@ -255,7 +280,7 @@ fn bindings_that_lack_a_function_the_package_calls_are_refused() {
 fn bindings_that_lack_the_format_function_are_refused() {
     let altered = KOTLIN.altered_bindings(
         "lacks-format",
-        "uniffi/api_bones_sdk_ffi/api_bones_sdk_ffi.kt",
+        "uniffi/api_bones_test_service_l2/api_bones_test_service_l2.kt",
         "fun `formatError`(",
         "fun `formatErrors`(",
     );
@@ -477,20 +502,22 @@ fn a_package_that_is_not_a_lower_case_dotted_name_is_refused() {
 }
 
 #[test]
-fn an_export_of_a_surface_that_is_no_kotlin_target_is_refused() {
-    let spec = SPEC.replace(
-        "---\nFixture",
-        "  other:\n    targets:\n      kotlin:\n        delivery: package\n        packages: [com.brefwiz.apibones.testservice]\n---\nFixture",
-    )
-    .replace(
-        "    targets:\n      kotlin:\n        delivery: package\n        packages: [com.brefwiz.apibones.testservice]\n  other:",
-        "    targets:\n      typescript:\n        delivery: package\n        packages: [\"@brefwiz/x\"]\n  other:",
-    );
+fn an_export_of_a_surface_the_spec_does_not_list_is_refused() {
+    let spec = SPEC.replacen("\n  sdk-call:\n", "\n  other:\n", 1);
+    assert_ne!(spec, SPEC, "the sdk-call surface is renamed");
     KOTLIN.refuses(
         "surface",
         &spec,
         &KOTLIN.bindings(),
-        &["is not a kotlin target of surface `sdk-call`"],
+        &["names surface `sdk-call`, which `sdk_surfaces` does not list"],
+    );
+}
+
+#[test]
+fn an_export_of_a_surface_that_does_not_list_the_package_is_left_out() {
+    KOTLIN.assert_unlisted_surface_left_out(
+        &format!("{ROOT}/ApiBonesClient.kt"),
+        "api-surface.kt.txt",
     );
 }
 

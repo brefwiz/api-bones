@@ -13,8 +13,9 @@ use api_bones::connect::{ConnectCode, Idempotency};
 use api_bones_i18n::register_catalog;
 use api_bones_sdk::__private::{decode_call_error, encode_call_error};
 use api_bones_sdk::{Arg, Attributes, CallCtx, Error, Handle, SpanKind, Tracer};
+use api_bones_sdk_ffi::format::format_error_bytes as format_error;
 use api_bones_sdk_ffi::{
-    FfiCallCtx, FfiError, FfiHandle, FfiHost, call_env, check_base_url, format_error, transport,
+    FfiCallCtx, FfiError, FfiHandle, FfiHost, call_env, check_base_url, transport,
 };
 use bytes::Bytes;
 use connectrpc::client::{ClientTransport, full_body};

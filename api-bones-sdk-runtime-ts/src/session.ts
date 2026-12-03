@@ -25,6 +25,46 @@ export interface CredentialAsk {
 /** How a client authenticates: explicitly anonymous, or a credential answered whenever the core asks for it. */
 export type CredentialSource = "anonymous" | ((ask: CredentialAsk) => Promise<Credential>);
 
+/** A synchronous key/value store the host owns; the core decides every key and value. */
+export interface KeyValueStore {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+/** A broadcast channel of raw message bytes; the core decides the name and the messages. */
+export interface SdkChannel {
+  postMessage(message: Uint8Array): void;
+  onmessage: ((message: Uint8Array) => void) | null;
+  close(): void;
+}
+
+/**
+ * The host I/O the core reaches through the call environment. An omitted member
+ * takes the default of the entry the runtime was loaded through (the browser
+ * entry supplies one in a Window or Worker); `null` removes the capability.
+ */
+export interface SdkHostIo {
+  /** Default in a Window: `localStorage`. */
+  readonly durableStore?: KeyValueStore | null;
+  /** Default in a Window: `sessionStorage`. */
+  readonly tabStore?: KeyValueStore | null;
+  /** Default in a Window or Worker: `BroadcastChannel`. */
+  readonly channel?: ((name: string) => SdkChannel) | null;
+  /** Default in a Window: `visibilitychange` to visible, `resume` and `pageshow`. Returns the unsubscribe. */
+  readonly onResume?: ((listener: () => void) => () => void) | null;
+}
+
+/** The raw I/O an entry of the runtime supplies where the session names none. */
+export type SdkHostIoDefaults = SdkHostIo;
+
+let hostIoDefaults: SdkHostIoDefaults = {};
+
+/** Installs the defaults of this entry. Only an entry that runs in a browser calls it. */
+export function installHostIoDefaults(defaults: SdkHostIoDefaults): void {
+  hostIoDefaults = defaults;
+}
+
 /** The caller's session: what every client of an SDK opened from it authenticates with. */
 export interface SdkSession {
   /**
@@ -33,6 +73,8 @@ export interface SdkSession {
   readonly credential: CredentialSource;
   /** Called when a server refused the credential as unauthenticated and a renewed one did not cure it. */
   readonly onUnauthenticated?: () => void;
+  /** The host I/O of the core: stores, channel and resume signal. Omitted members take the entry's defaults. */
+  readonly hostIo?: SdkHostIo;
 }
 
 /** The object the Rust core calls back into: the credential, the unauthenticated notice and the span sink. */
@@ -43,6 +85,22 @@ export interface SdkHost {
   readonly unauthenticated: () => void;
   readonly start: (bytes: Uint8Array) => Uint8Array;
   readonly end: (bytes: Uint8Array) => void;
+  /** Raw I/O for the core; absent when the host has none. */
+  readonly durableStore: KeyValueStore | null;
+  readonly tabStore: KeyValueStore | null;
+  readonly channel: ((name: string) => SdkChannel) | null;
+  readonly onResume: ((listener: () => void) => () => void) | null;
+}
+
+/** The raw I/O of `session`: a member it names, else the default of the entry, else none. */
+function ioOf(session: SdkSession): Pick<SdkHost, "durableStore" | "tabStore" | "channel" | "onResume"> {
+  const own = session.hostIo ?? {};
+  return {
+    durableStore: own.durableStore === undefined ? (hostIoDefaults.durableStore ?? null) : own.durableStore,
+    tabStore: own.tabStore === undefined ? (hostIoDefaults.tabStore ?? null) : own.tabStore,
+    channel: own.channel === undefined ? (hostIoDefaults.channel ?? null) : own.channel,
+    onResume: own.onResume === undefined ? (hostIoDefaults.onResume ?? null) : own.onResume,
+  };
 }
 
 function message(credential: Credential): CredentialMessage {
@@ -64,6 +122,7 @@ export function hostOf(session: SdkSession, sink: JsSpanSink): SdkHost {
     unauthenticated: (): void => session.onUnauthenticated?.(),
     start: (bytes: Uint8Array): Uint8Array => sink.start(bytes),
     end: (bytes: Uint8Array): void => sink.end(bytes),
+    ...ioOf(session),
   };
   if (typeof source !== "function") return { anonymous: true, ...common };
   return {

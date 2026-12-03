@@ -297,6 +297,7 @@ dependencies = [
  "prost-reflect",
  "protox",
  "serde_json",
+ "sha2 0.11.0",
  "unicode-normalization",
 ]
 
@@ -416,6 +417,7 @@ version = "0.9.9"
 dependencies = [
  "api-bones",
  "api-bones-batch",
+ "api-bones-i18n",
  "api-bones-page",
  "api-bones-protos",
  "api-bones-rt",
@@ -450,6 +452,7 @@ dependencies = [
  "api-bones-sdk",
  "api-bones-sdk-call-fixture",
  "api-bones-sdk-ffi",
+ "api-bones-sdk-interp",
  "api-bones-sdk-testkit",
  "api-bones-test-service-l2",
  "brefwiz-cucumber-steps",
@@ -485,7 +488,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk-call-gen"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "anyhow",
  "api-bones-descriptor-support",
@@ -538,6 +541,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "api-bones-sdk-interp"
+version = "0.0.0"
+dependencies = [
+ "api-bones-batch",
+ "api-bones-page",
+ "api-bones-sdk",
+ "api-bones-sdk-call-fixture",
+ "api-bones-sdk-ffi",
+ "api-bones-sdk-testkit",
+ "api-bones-test-service-l2",
+ "async-trait",
+ "buffa 0.9.2",
+ "buffa-types",
+ "bytes",
+ "connectrpc",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "api-bones-sdk-lane"
 version = "0.0.0"
 dependencies = [
@@ -546,7 +572,6 @@ dependencies = [
  "api-bones-sdk-ffi",
  "api-bones-sdk-testkit",
  "api-bones-test-service-l2",
- "serde_json",
  "tokio",
  "uniffi",
 ]
@@ -578,28 +603,22 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk-testkit"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "api-bones-batch",
- "api-bones-page",
  "api-bones-protos",
  "api-bones-sdk",
- "api-bones-sdk-call-fixture",
  "api-bones-sdk-ffi",
- "api-bones-test-service-l2",
  "async-trait",
  "buffa 0.9.2",
  "buffa-types",
- "bytes",
  "connectrpc",
  "connectrpc-build",
- "http-body-util",
- "hyper",
- "hyper-util",
  "protox",
  "regex",
  "serde",
  "serde_json",
+ "serde_yaml",
  "sha2 0.10.9",
  "tokio",
  "uniffi",
@@ -643,6 +662,7 @@ name = "api-bones-test-service-l2"
 version = "0.8.9"
 dependencies = [
  "api-bones",
+ "api-bones-i18n",
  "api-bones-page",
  "api-bones-protos",
  "api-bones-rt",

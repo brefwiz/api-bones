@@ -128,11 +128,10 @@ enum Lane {
 
 impl Lane {
     fn of(uri: &Uri) -> Self {
-        let first = uri.path().trim_start_matches('/').split('/').next();
-        if first == Some("public") {
-            Self::Public
-        } else {
+        if crate::takes_session_path(uri) {
             Self::Session
+        } else {
+            Self::Public
         }
     }
 
@@ -443,6 +442,12 @@ fn remember_csrf(origin: &str, token: &str) {
         &JsValue::from_str(origin),
         &JsValue::from_str(token),
     );
+}
+
+/// Forgets the page's CSRF token of the origin `base` names, for example when
+/// the session behind it ended.
+pub fn forget_session_csrf(base: &Uri) {
+    forget_csrf(&origin_of(base));
 }
 
 fn forget_csrf(origin: &str) {

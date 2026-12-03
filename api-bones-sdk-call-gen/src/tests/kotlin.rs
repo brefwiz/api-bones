@@ -14,14 +14,14 @@
 use std::fmt::Write as _;
 
 use anyhow::{anyhow, bail};
-use api_bones_sdk_testkit::program::{Base, Op, SyncFn};
+use api_bones_sdk_testkit::program::{Base, FLEET_HTTP, FLEET_HTTPS, Op, SyncFn};
 use serde_json::Value;
 
 use api_bones_sdk_model::Model;
 
 use super::emit::{
-    At, Frame, Globals, Invocation, Paging, Probe, Rendered, SourceCall, Stop, Syntax, Walking,
-    surface_row, var,
+    At, Frame, Globals, Invocation, LocaleSyntax, Paging, Probe, Rendered, SourceCall, Stop,
+    Syntax, Walking, member_locales, surface_row, var,
 };
 use super::suite::{Feature, Planned, Scenario, Suite, camel, fill, pascal};
 
@@ -54,7 +54,25 @@ impl Kotlin {
 }
 
 /// The projection of a refusal an op records, whatever the members file locks.
-const REFUSED: &str = "    fun refused(e: Throwable): Map<String, Any?> = SdkCallKit.obj(\"kind\" to \"refused\", \"refusal\" to refusal(e))";
+/// `locales` are the locales the refusal is formatted in.
+const REFUSED: &str = "    fun refused(e: Throwable, locales: List<String>): Map<String, Any?> = SdkCallKit.obj(\"kind\" to \"refused\", \"refusal\" to refusal(e, locales))";
+
+/// The locale lists of the generated Kotlin.
+const LOCALES: LocaleSyntax = LocaleSyntax {
+    quote: kotlin_string,
+    list: |items| format!("listOf<String>({items})"),
+    lookup: |table, index| format!("listOf({table}).getOrElse({index}) {{ listOf<String>() }}"),
+};
+
+/// The call that maps the members of `p`: with their position when the
+/// locales differ from member to member.
+fn member_map(p: &Planned) -> &'static str {
+    if member_locales(p).is_some() {
+        "mapIndexed { nth, "
+    } else {
+        "map { "
+    }
+}
 
 /// The Kotlin that projects a detailed refusal of the SDK error `base`, read
 /// with the members `detail`, `format`, `text` and `hint`.
@@ -69,7 +87,7 @@ fn detailed_projection(
         String::new(),
         "    private val PAGE_KINDS = setOf(\"cursor_invalid\", \"cursor_expired\", \"cursor_query_mismatch\")".to_owned(),
         String::new(),
-        format!("    private fun detailed(class_: String, e: {base}): Map<String, Any?> {{"),
+        format!("    private fun detailed(class_: String, e: {base}, locales: List<String>): Map<String, Any?> {{"),
         format!("        val detail = e.{detail}"),
         "        val out = linkedMapOf<String, Any?>(".to_owned(),
         "            \"class\" to class_,".to_owned(),
@@ -88,7 +106,8 @@ fn detailed_projection(
         "        if (detail.hasRetryAfter()) {".to_owned(),
         "            out[\"wait_ms\"] = detail.retryAfter.seconds.coerceAtLeast(0) * 1000 + detail.retryAfter.nanos.coerceAtLeast(0) / 1_000_000".to_owned(),
         "        }".to_owned(),
-        "        out[\"formatted\"] = LOCALES.associateWith { locale ->".to_owned(),
+        "        if (detail.emitter.isNotEmpty()) out[\"emitter\"] = detail.emitter".to_owned(),
+        "        out[\"formatted\"] = locales.associateWith { locale ->".to_owned(),
         format!("            val formatted = {format}(e, locale)"),
         format!("            val shown = linkedMapOf<String, Any?>(\"text\" to formatted.{text})"),
         format!("            formatted.{hint}?.let {{ shown[\"hint\"] = it }}"),
@@ -118,7 +137,7 @@ fn refusal(globals: &Globals) -> String {
             "qualified error.call".to_owned()
         };
         return [
-            "    fun refusal(e: Throwable): Map<String, Any?> =".to_owned(),
+            "    fun refusal(e: Throwable, locales: List<String>): Map<String, Any?> =".to_owned(),
             format!(
                 "        throw AssertionError(\"no projection of a refusal: the members file locks no {why}\")"
             ),
@@ -134,25 +153,18 @@ fn refusal(globals: &Globals) -> String {
         globals.get("formatted.text").unwrap_or_default(),
         globals.get("formatted.hint").unwrap_or_default(),
     );
-    let locales = globals
-        .locales
-        .iter()
-        .map(|locale| kotlin_string(locale))
-        .collect::<Vec<_>>()
-        .join(", ");
     let mut branches = String::new();
     for (member, class) in &classes {
         let result = if *class == "undecodable" {
             "undecodable()".to_owned()
         } else {
-            format!("detailed(\"{class}\", e)")
+            format!("detailed(\"{class}\", e, locales)")
         };
         let _ = writeln!(branches, "        is {member} -> {result}");
     }
     let mut lines = vec![
-        format!("    private val LOCALES = listOf<String>({locales})"),
-        String::new(),
-        "    fun refusal(e: Throwable): Map<String, Any?> = when (e) {".to_owned(),
+        "    fun refusal(e: Throwable, locales: List<String>): Map<String, Any?> = when (e) {"
+            .to_owned(),
         branches.trim_end_matches('\n').to_owned(),
         "        else -> throw AssertionError(\"not a refusal of the SDK: $e\")".to_owned(),
         "    }".to_owned(),
@@ -318,8 +330,9 @@ fn reading(
         format!("    val t = {taken}"),
         "    out.took(started)".into(),
         format!(
-            "    out.record({}, Projector.of(t) {{ {shape} }}, {}{of})",
+            "    out.record({}, Projector.of(t, {}) {{ {shape} }}, {}{of})",
             kotlin_string(p.op.id().unwrap_or_default()),
+            LOCALES.of(p),
             Kotlin::golden_text(p),
         ),
         "    t".into(),
@@ -354,6 +367,34 @@ fn call_expr(
         p.row(&format!("call.{}", run.method))?,
         arguments.join(", ")
     ))
+}
+
+/// The SDK error type the catalog formatter takes, as the catalog members file
+/// states it.
+const CATALOG_ERROR: &str = "ApiBonesError";
+
+/// The call that renders the refusal held by the op `of`.
+fn catalog_render_call(
+    p: &Planned,
+    of: &str,
+    locale: &str,
+    time_zone: Option<&str>,
+) -> anyhow::Result<String> {
+    Ok(format!(
+        "{}({}.refusal as {CATALOG_ERROR}, {}, {})",
+        p.row("catalog.render")?,
+        var(of),
+        kotlin_string(locale),
+        time_zone.map_or_else(|| "null".to_owned(), kotlin_string),
+    ))
+}
+
+/// The projection of `v`, the formatted error `catalog.render` gave: the
+/// `bones.sdk.v1.FormattedError` message with its text and hint.
+fn formatted_shape(v: &str) -> String {
+    format!(
+        "SdkCallKit.obj(\"kind\" to \"value\", \"message\" to \"bones.sdk.v1.FormattedError\", \"fields\" to SdkCallKit.obj(\"text\" to {v}.text, \"hint\" to {v}.hint))"
+    )
 }
 
 /// The unary idiom around `call`, the suspend call it runs.
@@ -414,13 +455,19 @@ fn walk(at: At<'_>, walking: Walking<'_>) -> anyhow::Result<Vec<String>> {
         (
             "page",
             item,
-            "Projector.walk(pages, items, over, t.refusal)",
+            format!(
+                "Projector.walk(pages, items, over, t.refusal, {})",
+                LOCALES.of(p)
+            ),
         )
     } else {
         (
             "item",
             format!("items.add(Projector.item(item, {field}))"),
-            "Projector.walk(null, items, over, t.refusal)",
+            format!(
+                "Projector.walk(null, items, over, t.refusal, {})",
+                LOCALES.of(p)
+            ),
         )
     };
     let over = leave_after.map_or_else(
@@ -431,6 +478,11 @@ fn walk(at: At<'_>, walking: Walking<'_>) -> anyhow::Result<Vec<String>> {
     if let Some(map) = recorded.as_object_mut().filter(|_| !by_pages) {
         map.remove("pages");
     }
+    let expected = if p.recorded {
+        Kotlin::json_string(&recorded)
+    } else {
+        "null".to_owned()
+    };
     let body = format!("{param} ->\n            {item}");
     let collected = match leave_after {
         Some(n) => format!(
@@ -451,8 +503,7 @@ fn walk(at: At<'_>, walking: Walking<'_>) -> anyhow::Result<Vec<String>> {
         "    out.took(started)".into(),
         format!("    val over = {over}"),
         format!(
-            "    out.record({id}, {shown}, {}, {})",
-            Kotlin::json_string(&recorded),
+            "    out.record({id}, {shown}, {expected}, {})",
             kotlin_string(of)
         ),
         "    t".into(),
@@ -508,6 +559,10 @@ impl Syntax for Kotlin {
     const TARGET: &'static str = "kotlin";
     const LANGUAGE: &'static str = "Kotlin";
     const HOST: &'static str = "host";
+
+    fn l2_model(&self) -> &Model {
+        &self.model
+    }
 
     fn support_files(&self, globals: &Globals) -> anyhow::Result<Vec<(&'static str, String)>> {
         let header = header(&self.license);
@@ -626,6 +681,10 @@ impl Syntax for Kotlin {
                     .map_or_else(String::new, |bearer| format!(", {}", kotlin_string(bearer)))
             ),
             Op::HostAnonymous => "host.anonymousCaller()".into(),
+            // The lane's host is the bare `FfiHost` the members file names:
+            // nothing to arrange, so the statement only records that the op ran.
+            // The host with no store is the same bare `FfiHost`.
+            Op::FleetBare | Op::HostBare => "Unit".into(),
             Op::HostSource { mode } => {
                 let source = SourceCall::of(mode);
                 let (subject, org) = source.identity.unwrap_or_default();
@@ -650,6 +709,11 @@ impl Syntax for Kotlin {
         })
     }
 
+    /// Binds `name` to the handle `expr` opens. A refused open is recorded as
+    /// the outcome; a constructor that refuses is recorded as an opened handle
+    /// and its refusal is thrown by the first use of the handle, inside the
+    /// `taken` of the call that uses it. The handle is a `var`, so the ops that
+    /// rebind it (`list.with_prefetch`) assign to it.
     fn opening(p: &Planned, reference: &str, name: &str, expr: &str) -> Vec<String> {
         if p.golden_kind() == "refused" {
             return vec![
@@ -657,8 +721,9 @@ impl Syntax for Kotlin {
                 format!("    val t = taken {{ {expr} }}"),
                 "    out.handle(t.value)".into(),
                 format!(
-                    "    out.record({}, Projector.of(t) {{ Projector.unit(\"opened\") }}, {})",
+                    "    out.record({}, Projector.of(t, {}) {{ Projector.unit(\"opened\") }}, {})",
                     kotlin_string(p.op.id().unwrap_or_default()),
+                    LOCALES.of(p),
                     Kotlin::golden_text(p),
                 ),
                 "    t.value".into(),
@@ -666,21 +731,18 @@ impl Syntax for Kotlin {
             ];
         }
         vec![
-            format!("var {name} = op({reference}) {{"),
-            format!("    val handle = {expr}"),
-            "    out.handle(handle)".into(),
+            format!("val {name}Opened = op({reference}) {{"),
+            format!("    val t = taken {{ {expr} }}"),
+            "    t.value?.let { out.handle(it) }".into(),
             format!(
                 "    out.record({}, Projector.unit({}), {})",
                 kotlin_string(p.op.id().unwrap_or_default()),
-                kotlin_string(if p.golden_kind() == "unit" {
-                    "opened"
-                } else {
-                    p.golden_kind()
-                }),
+                kotlin_string(p.golden_kind()),
                 Kotlin::golden_text(p),
             ),
-            "    handle".into(),
+            "    t".into(),
             "}".into(),
+            format!("var {name} by Held({name}Opened)"),
         ]
     }
 
@@ -699,9 +761,11 @@ impl Syntax for Kotlin {
         default_page_size: Option<u32>,
     ) -> anyhow::Result<String> {
         let base = match base {
-            Base::Server => "baseUrl",
-            Base::Alt => "altBaseUrl",
-            Base::None => "null",
+            Base::Server => "baseUrl".to_owned(),
+            Base::Alt => "altBaseUrl".to_owned(),
+            Base::FleetHttp => kotlin_string(FLEET_HTTP),
+            Base::FleetHttps => kotlin_string(FLEET_HTTPS),
+            Base::None => "null".to_owned(),
         };
         let options = match default_page_size {
             Some(n) => format!(
@@ -778,6 +842,72 @@ impl Syntax for Kotlin {
         }))
     }
 
+    fn remember(&self, at: At<'_>, sdk: &str, widget: &str) -> anyhow::Result<Rendered> {
+        let At { p, reference, name } = at;
+        let golden = p.golden_kind();
+        let call = format!(
+            "{}.{}.{}({})",
+            var(sdk),
+            p.client_member(&api_bones_sdk_testkit::program::Client::Widgets)?,
+            p.row("host.remember")?,
+            kotlin_string(widget)
+        );
+        Ok(Rendered::Lines(reading(
+            p,
+            reference,
+            name,
+            &format!("taken {{ {} }}", unary(p, &call)?),
+            &shape(p, golden, "it")?,
+            None,
+        )))
+    }
+
+    fn catalog_render(
+        &self,
+        at: At<'_>,
+        of: &str,
+        locale: &str,
+        time_zone: Option<&str>,
+    ) -> anyhow::Result<Rendered> {
+        let At { p, reference, name } = at;
+        let call = catalog_render_call(p, of, locale, time_zone)?;
+        Ok(Rendered::Lines(reading(
+            p,
+            reference,
+            name,
+            &format!("taken {{ {call} }}"),
+            &formatted_shape("it"),
+            None,
+        )))
+    }
+
+    fn catalog_load(&self, at: At<'_>, _locale: &str) -> anyhow::Result<Rendered> {
+        let At { p, reference, name } = at;
+        // The native core embeds every locale: the load row is `none`, so
+        // nothing runs and the outcome is the unit the golden records.
+        p.row("catalog.load")?;
+        Ok(Rendered::Lines(reading(
+            p,
+            reference,
+            name,
+            "taken { }",
+            &shape(p, p.golden_kind(), "it")?,
+            None,
+        )))
+    }
+
+    fn load_expr(p: &Planned, _locale: &str) -> Result<String, Stop> {
+        p.row("catalog.load")?;
+        Ok("taken { }".to_owned())
+    }
+
+    fn catalog_chunks(&self, _at: At<'_>, _id: &str) -> anyhow::Result<Rendered> {
+        Ok(Rendered::Unsupported(
+            "sdk-error-catalogs-loading has a TypeScript target only: the native core embeds every locale and imports no chunk"
+                .into(),
+        ))
+    }
+
     fn call_concurrent(&self, at: At<'_>, run: Invocation<'_>, n: u32) -> anyhow::Result<Rendered> {
         let At { p, reference, name } = at;
         Ok(Rendered::Lines({
@@ -793,7 +923,11 @@ impl Syntax for Kotlin {
                 reference,
                 name,
                 &taken,
-                &format!("Projector.values(it.map {{ one -> Projector.of(one) {{ {each} }} }})"),
+                &format!(
+                    "Projector.values(it.{}one -> Projector.of(one, {}) {{ {each} }} }})",
+                    member_map(p),
+                    LOCALES.at(p, "nth")
+                ),
                 None,
             )
         }))
@@ -877,8 +1011,9 @@ impl Syntax for Kotlin {
                     ));
                 };
                 format!(
-                    "when (item) {{ is {ok_type} -> Projector.value(item.{ok_prop}); is {err_type} -> Projector.refused({}(item.{err_prop})) }}",
-                    call.member
+                    "when (item) {{ is {ok_type} -> Projector.value(item.{ok_prop}); is {err_type} -> Projector.refused({}(item.{err_prop}), {}) }}",
+                    call.member,
+                    LOCALES.at(p, "nth")
                 )
             }
             None if p.golden_has_refusal() => {
@@ -888,7 +1023,10 @@ impl Syntax for Kotlin {
             }
             None => format!("Projector.value((item as {ok_type}).{ok_prop})"),
         };
-        Ok(format!("Projector.values({v}.map {{ item -> {one} }})"))
+        Ok(format!(
+            "Projector.values({v}.{}item -> {one} }})",
+            member_map(p)
+        ))
     }
 
     fn golden_shape(p: &Planned, v: &str) -> Result<String, Stop> {
@@ -982,7 +1120,8 @@ impl Syntax for Kotlin {
                 format!("    val t = taken {{ {collected} }}"),
                 "    out.took(started)".into(),
                 format!(
-                    "    out.record({id}, Projector.ticks(ticks, t.refusal), {}, {})",
+                    "    out.record({id}, Projector.ticks(ticks, t.refusal, {}), {}, {})",
+                    LOCALES.of(p),
                     Kotlin::golden_text(p),
                     kotlin_string(of)
                 ),
@@ -1083,22 +1222,105 @@ mod opening_tests {
             open(serde_json::json!({"kind": "refused", "refusal": {"code": "VALIDATION_FAILED"}}));
         let text = Kotlin::opening(&p, "ref", "r_o1", "ApiBonesSdk(null, host)").join("\n");
         assert!(text.contains("val t = taken { ApiBonesSdk(null, host) }"));
-        assert!(text.contains("Projector.of(t) { Projector.unit(\"opened\") }"));
+        assert!(text.contains("Projector.of(t, listOf<String>()) { Projector.unit(\"opened\") }"));
         assert!(text.contains("    t.value"));
         assert!(!text.contains("Projector.unit(\"refused\")"));
     }
 
     #[test]
-    fn an_opened_open_stays_a_plain_handle() {
+    fn an_unrecorded_refused_open_formats_in_no_locale_and_asserts_nothing() {
+        let mut p = open(serde_json::json!({
+            "kind": "refused",
+            "refusal": {"code": "WIDGET_LOCKED", "formatted": {"en": {}, "fr": {}}}
+        }));
+        p.recorded = false;
+        let text = Kotlin::opening(&p, "ref", "r_o1", "ApiBonesSdk(null, host)").join("\n");
+        assert!(
+            text.contains(
+                "Projector.of(t, listOf<String>()) { Projector.unit(\"opened\") }, null)"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("\"fr\""), "{text}");
+        p.recorded = true;
+        let text = Kotlin::opening(&p, "ref", "r_o1", "ApiBonesSdk(null, host)").join("\n");
+        assert!(text.contains("listOf<String>(\"en\", \"fr\")"), "{text}");
+    }
+
+    #[test]
+    fn an_opened_open_is_taken_and_stays_a_handle() {
         let text = Kotlin::opening(
-            &open(serde_json::json!({"kind": "unit"})),
+            &open(serde_json::json!({"kind": "opened"})),
             "ref",
             "r_o1",
             "X()",
         )
         .join("\n");
-        assert!(text.contains("val handle = X()"));
-        assert!(!text.contains("taken {"));
+        assert!(text.contains("val t = taken { X() }"), "{text}");
+        assert!(text.contains("Projector.unit(\"opened\")"));
+        assert!(!text.contains("Projector.of(t"), "{text}");
+    }
+
+    #[test]
+    fn a_refusing_constructor_shows_at_the_first_call_not_at_the_open() {
+        let text = Kotlin::opening(
+            &open(serde_json::json!({"kind": "opened"})),
+            "ref",
+            "r_o1",
+            "ApiBonesSdk(baseUrl, host)",
+        )
+        .join("\n");
+        let opened = text
+            .find("val r_o1Opened = op(ref) {")
+            .expect("the open is an op");
+        let record = text.find("out.record(").expect("the open is recorded");
+        let first_use = text
+            .find("var r_o1 by Held(r_o1Opened)")
+            .expect("a lazy handle");
+        assert!(opened < record && record < first_use, "{text}");
+        assert!(text.contains("    t\n}"), "{text}");
+    }
+
+    #[test]
+    fn a_handle_the_program_reassigns_is_declared_a_var() {
+        let opened = Kotlin::opening(
+            &open(serde_json::json!({"kind": "opened"})),
+            "ref",
+            "r_o1",
+            "ApiBonesSdk(baseUrl, host)",
+        );
+        let rebind = planned(
+            Op::ListWithPrefetch {
+                of: "o1".into(),
+                pages: 1,
+            },
+            None,
+            &[("list_call.with_prefetch", "withPrefetch")],
+            None,
+        );
+        let rebind = super::super::emit::testing::text(
+            Kotlin::new(Model::default(), "MIT".to_owned()).list_with_prefetch(
+                super::super::emit::testing::at(&rebind),
+                "o1",
+                1,
+            ),
+        );
+        let program = format!("{}\n{rebind}", opened.join("\n"));
+        let assigned: Vec<&str> = program
+            .lines()
+            .flat_map(|line| line.split('{').chain(std::iter::once(line)))
+            .filter_map(|part| part.trim().split_once(" = "))
+            .map(|(name, _)| name.trim())
+            .filter(|name| name.starts_with("r_o"))
+            .collect();
+        assert!(assigned.contains(&"r_o1"), "{program}");
+        for name in assigned {
+            assert!(
+                program.contains(&format!("var {name} ")),
+                "{name} is assigned but not a var: {program}"
+            );
+            assert!(!program.contains(&format!("val {name} ")), "{program}");
+        }
     }
 
     #[test]
@@ -1140,7 +1362,7 @@ mod read_tests {
 
     use super::super::emit::testing::{
         at, batch_read, contains_all, first_page, got, join, next, only_reads_are_read, op,
-        planned, spawn_of, stopped, text, why,
+        planned, spawn_of, stopped, text, why, widget_then_refusals,
     };
 
     const ROWS: [(&str, &str); 17] = [
@@ -1266,11 +1488,33 @@ mod read_tests {
     }
 
     #[test]
+    fn the_failed_items_of_a_batch_are_formatted_in_the_locales_each_recorded() {
+        let golden = widget_then_refusals(&[&["en"], &["en", "fr"]]);
+        let p = numbers(batch_read(), Some(golden));
+        let shape = got(Kotlin::read_shape(&p, &batch_read(), "it"));
+        assert!(
+            shape.starts_with("Projector.values(it.mapIndexed { nth, item -> "),
+            "{shape}"
+        );
+        assert!(
+            shape.contains("Projector.refused(ApiBonesError.Call(item.call), listOf(listOf<String>(), listOf<String>(\"en\"), listOf<String>(\"en\", \"fr\")).getOrElse(nth) { listOf<String>() })"),
+            "{shape}"
+        );
+        let same = widget_then_refusals(&[&["en"], &["en"]]);
+        let p = numbers(batch_read(), Some(same));
+        let shape = got(Kotlin::read_shape(&p, &batch_read(), "it"));
+        assert!(
+            shape.starts_with("Projector.values(it.map { item -> "),
+            "{shape}"
+        );
+    }
+
+    #[test]
     fn a_batch_is_projected_item_by_item() {
         let p = numbers(batch_read(), Some(widgets()));
         assert_eq!(
             got(Kotlin::read_shape(&p, &batch_read(), "it")),
-            "Projector.values(it.map { item -> when (item) { is BatchItem.Found -> Projector.value(item.item); is BatchItem.Failed -> Projector.refused(ApiBonesError.Call(item.call)) } })"
+            "Projector.values(it.map { item -> when (item) { is BatchItem.Found -> Projector.value(item.item); is BatchItem.Failed -> Projector.refused(ApiBonesError.Call(item.call), listOf<String>()) } })"
         );
     }
 
@@ -1324,7 +1568,9 @@ mod read_tests {
         let lines = text(kotlin().list_next(at(&p), "o2"));
         assert!(lines.starts_with("val r_o9 = op(ref) {"));
         assert!(lines.contains("val t = taken { r_o2.next() }"));
-        assert!(lines.contains("Projector.of(t) { if (it == null) Projector.unit(\"end\")"));
+        assert!(lines.contains(
+            "Projector.of(t, listOf<String>()) { if (it == null) Projector.unit(\"end\")"
+        ));
         assert!(lines.contains(", \"o2\")"));
         let p = numbers(first_page(), None);
         assert!(text(kotlin().list_first_page(at(&p), "o2")).contains("r_o2.firstPage()"));
@@ -1434,7 +1680,7 @@ mod read_tests {
             "out.stream(\"o2\") { r_o2.pullIn(out.scope) }.collect { tick -> ticks.add(Projector.tick(tick)) }"
         ));
         assert!(!all.contains("take("));
-        assert!(all.contains("Projector.ticks(ticks, t.refusal)"));
+        assert!(all.contains("Projector.ticks(ticks, t.refusal, listOf<String>())"));
         let bare = planned(Op::Wait { ms: 1 }, None, &[], None);
         assert!(kotlin().watch_collect(at(&bare), "o2", None).is_err());
         let no_leave = planned(
@@ -1448,5 +1694,207 @@ mod read_tests {
                 .watch_collect(at(&no_leave), "o2", Some(1))
                 .is_err()
         );
+    }
+}
+
+#[cfg(test)]
+mod host_capability_tests {
+    use super::*;
+
+    use serde_json::json;
+
+    use super::super::emit::testing::{at, planned, text};
+
+    fn remember(rows: &[(&str, &str)]) -> Planned {
+        planned(
+            Op::HostRemember {
+                id: "o2".into(),
+                sdk: "o1".into(),
+                widget: "w1".into(),
+            },
+            Some(json!({"kind": "refused"})),
+            rows,
+            None,
+        )
+    }
+
+    #[test]
+    fn the_host_with_no_store_arranges_nothing() {
+        assert_eq!(Kotlin::host_call(&Op::HostBare).as_deref(), Some("Unit"));
+    }
+
+    #[test]
+    fn a_remembered_widget_is_the_unary_call_of_the_widgets_client_with_the_widget_id() {
+        let p = remember(&[
+            ("idiom.unary", "runBlocking { <suspend call> }"),
+            ("client.widgets", "widgetsClient"),
+            ("host.remember", "rememberWidget"),
+        ]);
+        let rendered =
+            text(Kotlin::new(Model::default(), "MIT".to_owned()).remember(at(&p), "o1", "w1"));
+        assert!(
+            rendered.contains("r_o1.widgetsClient.rememberWidget(\"w1\")"),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn a_remember_without_its_rows_is_an_error() {
+        let p = remember(&[("client.widgets", "widgetsClient")]);
+        assert!(
+            Kotlin::new(Model::default(), "MIT".to_owned())
+                .remember(at(&p), "o1", "w1")
+                .is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+mod catalog_tests {
+    use super::*;
+
+    use serde_json::json;
+
+    use super::super::emit::testing::{at, got, planned, text, why};
+
+    fn render(rows: &[(&str, &str)], time_zone: Option<&str>) -> anyhow::Result<Rendered> {
+        let p = planned(
+            Op::CatalogRender {
+                id: "o2".into(),
+                of: "o1".into(),
+                locale: "fr".into(),
+                time_zone: time_zone.map(str::to_owned),
+            },
+            Some(json!({"kind": "value", "message": "bones.sdk.v1.FormattedError"})),
+            rows,
+            None,
+        );
+        Kotlin::new(Model::default(), "MIT".to_owned()).catalog_render(
+            at(&p),
+            "o1",
+            "fr",
+            time_zone,
+        )
+    }
+
+    #[test]
+    fn a_refusal_is_rendered_by_the_formatter_in_the_locale_and_time_zone() {
+        let rows = [("catalog.render", "formatError")];
+        let shown = text(render(&rows, Some("Asia/Tokyo")));
+        assert!(
+            shown.contains(
+                "taken { formatError(r_o1.refusal as ApiBonesError, \"fr\", \"Asia/Tokyo\") }"
+            ),
+            "{shown}"
+        );
+        assert!(
+            shown.contains("\"text\" to it.text, \"hint\" to it.hint"),
+            "{shown}"
+        );
+        let shown = text(render(&rows, None));
+        assert!(shown.contains("\"fr\", null) }"), "{shown}");
+    }
+
+    #[test]
+    fn the_chunk_read_has_no_kotlin_member_and_says_the_surface_is_typescript_only() {
+        let p = planned(Op::CatalogChunks { id: "o3".into() }, None, &[], None);
+        let line =
+            why(Kotlin::new(Model::default(), "MIT".to_owned()).catalog_chunks(at(&p), "o3"));
+        assert!(line.contains("TypeScript target only"), "{line}");
+    }
+
+    #[test]
+    fn a_spawned_load_runs_nothing_and_needs_its_row() {
+        let load = |rows: &[(&str, &str)]| {
+            let p = planned(
+                Op::CatalogLoad {
+                    locale: "de".into(),
+                },
+                None,
+                rows,
+                None,
+            );
+            got(Kotlin::load_expr(&p, "de"))
+        };
+        assert_eq!(load(&[("catalog.load", "none")]), "taken { }");
+        let p = planned(
+            Op::CatalogLoad {
+                locale: "de".into(),
+            },
+            None,
+            &[],
+            None,
+        );
+        assert!(Kotlin::load_expr(&p, "de").is_err());
+    }
+
+    #[test]
+    fn a_render_without_its_row_is_an_error() {
+        assert!(render(&[], None).is_err());
+    }
+
+    #[test]
+    fn a_load_runs_nothing_and_records_the_unit_the_golden_names() {
+        let load = |rows: &[(&str, &str)]| {
+            let p = planned(
+                Op::CatalogLoad {
+                    locale: "fr".into(),
+                },
+                Some(json!({"kind": "unit"})),
+                rows,
+                None,
+            );
+            Kotlin::new(Model::default(), "MIT".to_owned()).catalog_load(at(&p), "fr")
+        };
+        let shown = text(load(&[("catalog.load", "none")]));
+        assert!(shown.contains("val t = taken { }"), "{shown}");
+        assert!(shown.contains("Projector.unit(\"unit\")"), "{shown}");
+        assert!(load(&[]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod concurrent_tests {
+    use super::*;
+
+    use serde_json::json;
+
+    use super::super::emit::testing::{at, clients, concurrent_planned, get_widget, text};
+
+    const ROWS: [(&str, &str); 4] = [
+        ("idiom.unary", "runBlocking { <suspend call> }"),
+        (
+            "idiom.concurrent",
+            "coroutineScope { List(n) { async { } }.awaitAll() }",
+        ),
+        ("client.widgets", "widgetsClient"),
+        ("call.get_widget", "getWidget"),
+    ];
+
+    fn concurrent(members: &[&[&str]]) -> String {
+        let p = concurrent_planned(&ROWS, members);
+        let kotlin = Kotlin::new(clients(), "MIT".to_owned());
+        text(kotlin.call_concurrent(at(&p), get_widget(&json!({"id": "w1"})), 2))
+    }
+
+    #[test]
+    fn members_recorded_in_different_locales_project_each_in_its_own() {
+        let shown = concurrent(&[&["en"], &["en", "fr"]]);
+        assert!(shown.contains("mapIndexed { nth, one ->"), "{shown}");
+        assert!(
+            shown.contains(
+                "listOf(listOf<String>(\"en\"), listOf<String>(\"en\", \"fr\")).getOrElse(nth) { listOf<String>() }"
+            ),
+            "{shown}"
+        );
+        assert!(shown.contains("Projector.value(it)"), "{shown}");
+    }
+
+    #[test]
+    fn members_recorded_in_the_same_locales_project_with_the_locales_of_the_op() {
+        let shown = concurrent(&[&["en", "fr"], &["en", "fr"]]);
+        assert!(shown.contains("map { one ->"), "{shown}");
+        assert!(!shown.contains("nth"), "{shown}");
+        assert!(shown.contains("listOf<String>(\"en\", \"fr\")"), "{shown}");
     }
 }

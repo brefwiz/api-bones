@@ -1,18 +1,19 @@
 # SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 #
 # The generators of the sdk-call test surface: the native test suite of each
-# language (`tests <lang>`) and the dispatch file of the Kotlin test lane
-# (`lane kotlin`). They render programs the closed `api-bones-sdk-testkit`
-# compiles, so they live apart from the published `api-bones-sdk-gen`, which
-# must not depend on it. Never published.
+# language (`tests <lang>`) and the dispatch file of the Kotlin and TypeScript
+# test lanes (`lane kotlin`, `lane typescript`). They render programs the
+# proprietary `api-bones-sdk-testkit` compiles, so they live apart from the
+# MIT `api-bones-sdk-gen`, which must not depend on it. Published to the
+# private brefwiz registry only.
 [package]
 name = "api-bones-sdk-call-gen"
-version = "0.0.0"
+version = "0.1.0"
 edition = "2024"
-publish = false
+publish = ["brefwiz"]
 authors = ["Gregoire Salingue"]
 license = "LicenseRef-Brefwiz-Proprietary"
-description = "Generators of the sdk-call native test suites and of the Kotlin test lane dispatch."
+description = "Generators of the sdk-call native test suites and of the Kotlin and TypeScript test lane dispatches."
 
 [lints]
 workspace = true
@@ -23,12 +24,12 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
-api-bones-sdk-gen = { path = "../api-bones-sdk-gen" }
+api-bones-sdk-gen = { version = "8.0.3", path = "../api-bones-sdk-gen", registry = "brefwiz" }
 api-bones-sdk-model = { version = "0.4.0", path = "../api-bones-sdk-model", registry = "brefwiz" }
 # The step table, compiler, goldens and census of the sdk-call surface: the
 # emitters of `tests <lang>` render the programs it compiles. Without its
-# `runtime` feature it links no SDK, transport or uniffi.
-api-bones-sdk-testkit = { path = "../api-bones-sdk-testkit" }
+# `lane` feature it links no SDK, transport or uniffi.
+api-bones-sdk-testkit = { version = "0.1.0", path = "../api-bones-sdk-testkit", registry = "brefwiz" }
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

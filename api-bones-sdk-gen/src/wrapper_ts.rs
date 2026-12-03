@@ -16,14 +16,14 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, anyhow, ensure};
 use api_bones_sdk_model::{
-    Client, Export, HandleKind, L2Methods, Model, Return, Shape, SpecL2Methods, Wire, Wrapper,
-    export_name, l2_methods, typescript_name,
+    Client, Export, HandleKind, Input, L2Methods, Model, Return, Shape, SpecL2Methods, Wire,
+    Wrapper, export_name, l2_methods, typescript_name,
 };
 use prost_reflect::{FieldDescriptor, Kind, MessageDescriptor};
 
 use crate::wrapper_common::{
-    Contract, bound_fields, header, lower_first, merge_option, option_fields, pascal,
-    service_pascal,
+    Contract, bound_fields, header, lower_first, merge_option, object_params, object_type,
+    option_fields, pascal, service_pascal,
 };
 use crate::wrapper_files::File;
 
@@ -57,8 +57,8 @@ pub(crate) struct Package {
     /// manifest keeps it as a dev dependency), the floor release otherwise (the
     /// manifest's peer range).
     pub(crate) runtime: String,
-    /// The registry the in-tree runtime package publishes to; a published
-    /// wrapper publishes to the same one.
+    /// The registry a published wrapper publishes to: its runtime's, else its
+    /// tracked manifest's.
     pub(crate) registry: Option<String>,
     /// The `sdk_surfaces` the exports name, and each endpoint's Rust methods.
     pub(crate) spec: SpecL2Methods,
@@ -68,23 +68,24 @@ pub(crate) struct Package {
     /// The SHA-256 of the optimised wasm module, which `init.ts` states: the
     /// build stamps it, so a wrapper written without a module carries none.
     pub(crate) wasm_sha256: String,
-    /// The error catalogs the package registers when it loads.
+    /// The error catalogs the package ships as lazy chunks.
     pub(crate) catalogs: Catalogs,
 }
 
-/// The `(locale, json)` error catalogs a package registers with the runtime,
-/// so `formatError` renders text without any setup by the app.
+/// The `(locale, json)` error catalogs a package ships as lazy chunks, one per
+/// non-English platform locale of each emitter.
 #[derive(Default)]
 pub(crate) struct Catalogs {
     /// The platform's own `bones` catalogs.
     pub(crate) platform: Vec<(String, String)>,
-    /// The Layer 2 crate's own catalogs, one file per locale in its `catalogs`
-    /// directory; each key names its emitter.
+    /// The Layer 2 crate's own catalogs, one file per locale in its
+    /// `catalogs/errors` directory; each key names its emitter.
     pub(crate) service: Vec<(String, String)>,
 }
 
 impl Catalogs {
-    /// The platform catalogs and those in `<krate>/catalogs`, when it has them.
+    /// The platform catalogs and those in `<krate>/catalogs/errors`, when it
+    /// has them.
     ///
     /// # Errors
     ///
@@ -95,7 +96,7 @@ impl Catalogs {
             .map(|(locale, json)| ((*locale).to_owned(), (*json).to_owned()))
             .collect();
         let mut service = Vec::new();
-        let dir = krate.join("catalogs");
+        let dir = krate.join("catalogs").join("errors");
         if dir.is_dir() {
             for entry in std::fs::read_dir(&dir)
                 .with_context(|| format!("cannot read the catalogs in {}", dir.display()))?
@@ -118,7 +119,9 @@ impl Catalogs {
     }
 }
 
-/// Every file of the package, in path order.
+/// Every file of the package, in path order. An export of a surface that does
+/// not list the package, and a client left with no other export, are not part
+/// of it.
 ///
 /// # Errors
 ///
@@ -130,6 +133,8 @@ pub(crate) fn generate(
     package: &Package,
     contract: &Contract,
 ) -> anyhow::Result<Vec<File>> {
+    let scoped = package.spec.scope(model);
+    let model = &scoped;
     let document = l2_methods(
         model,
         &package.spec,
@@ -139,12 +144,16 @@ pub(crate) fn generate(
     )?;
     let glue = package.crate_name.replace('-', "_");
     let rendered = client_ts(model, package, &document, contract, &glue)?;
+    let chunks = chunks_of(&package.catalogs)?;
     let mut files = vec![
         (
             "package.json".to_owned(),
             manifest(package, &glue, &package.runtime),
         ),
-        ("tsconfig.json".to_owned(), tsconfig()),
+        (
+            "tsconfig.json".to_owned(),
+            tsconfig(model.clients.iter().any(|client| client.object)),
+        ),
         ("l2-methods.json".to_owned(), document.to_json()),
         (format!("{SOURCE_DIR}/types.ts"), types_ts(&package.license)),
         (
@@ -152,7 +161,11 @@ pub(crate) fn generate(
             errors_ts(model, &package.license),
         ),
         (format!("{SOURCE_DIR}/init.ts"), init_ts(package, &glue)),
-        (format!("{SOURCE_DIR}/catalogs.ts"), catalogs_ts(package)?),
+        (format!("{SOURCE_DIR}/catalogs.ts"), catalogs_ts(package)),
+        (
+            format!("{SOURCE_DIR}/{CATALOG_DIR}/loaders.generated.ts"),
+            loaders_ts(package, &chunks)?,
+        ),
         (format!("{SOURCE_DIR}/pages.ts"), pages_ts(&package.license)),
         (format!("{SOURCE_DIR}/client.ts"), rendered.client.clone()),
         (
@@ -164,6 +177,15 @@ pub(crate) fn generate(
             surface_dts(&rendered, &package.license),
         ),
     ];
+    for chunk in &chunks {
+        files.push((
+            format!(
+                "{SOURCE_DIR}/{CATALOG_DIR}/{}/{}.generated.ts",
+                chunk.emitter, chunk.locale
+            ),
+            chunk_ts(package, chunk)?,
+        ));
+    }
     files.sort();
     Ok(files)
 }
@@ -173,7 +195,7 @@ pub(crate) const RUNTIME_PACKAGE: &str = "@brefwiz/api-bones-sdk-runtime";
 
 /// The lowest runtime release the emitted code runs against. Raised when the
 /// emitted code uses a runtime export a lower release lacks.
-pub(crate) const RUNTIME_FLOOR: &str = "0.5.0";
+pub(crate) const RUNTIME_FLOOR: &str = "0.7.0";
 
 /// The runtime dependency of the package written to `out`: a `file:` link to
 /// the runtime package next to the SPEC when `spec_dir` holds it, the floor
@@ -303,8 +325,9 @@ fn published_files(exports: &serde_json::Value) -> Vec<String> {
 /// and the wrapper share one runtime instance. Built inside the api-bones tree
 /// (`runtime` is a `file:` link) the link is a dev dependency and the peer range
 /// is the floor release. Private exactly when the Layer 2 crate does not
-/// publish; a published package publishes to the registry its runtime does,
-/// with the access its license allows (see `access`).
+/// publish; a published package publishes to the registry its runtime's, else
+/// its tracked manifest's, names, with the access its license allows (see
+/// `access`).
 fn manifest(package: &Package, glue: &str, runtime: &str) -> String {
     let in_tree = runtime.starts_with("file:").then_some(runtime);
     let mut dev = serde_json::Map::new();
@@ -351,9 +374,15 @@ fn manifest(package: &Package, glue: &str, runtime: &str) -> String {
     text
 }
 
-fn tsconfig() -> String {
+fn tsconfig(objects: bool) -> String {
+    // `Symbol.dispose` of an object class is typed by the disposable library.
+    let lib = if objects {
+        "    \"lib\": [\"ES2022\", \"DOM\", \"ESNext.Disposable\"],\n"
+    } else {
+        ""
+    };
     format!(
-        "{{\n  \"compilerOptions\": {{\n    \"target\": \"ES2022\",\n    \"module\": \"ES2022\",\n    \"moduleResolution\": \"bundler\",\n    \"strict\": true,\n    \"declaration\": true,\n    \"skipLibCheck\": true,\n    \"rootDir\": \"{SOURCE_DIR}\",\n    \"outDir\": \"dist/generated-l2\",\n    \"types\": [\"node\"]\n  }},\n  \"include\": [\"{SOURCE_DIR}/**/*.ts\"]\n}}\n"
+        "{{\n  \"compilerOptions\": {{\n    \"target\": \"ES2022\",\n{lib}    \"module\": \"ES2022\",\n    \"moduleResolution\": \"bundler\",\n    \"strict\": true,\n    \"declaration\": true,\n    \"skipLibCheck\": true,\n    \"rootDir\": \"{SOURCE_DIR}\",\n    \"outDir\": \"dist/generated-l2\",\n    \"types\": [\"node\"]\n  }},\n  \"include\": [\"{SOURCE_DIR}/**/*.ts\"]\n}}\n"
     )
 }
 
@@ -385,6 +414,21 @@ const GLOBALS: [&str; 13] = [
     "Number", "String", "Boolean", "Date", "Error", "Map", "Set", "Object", "Array", "Symbol",
     "Promise", "Function", "BigInt",
 ];
+
+/// The name the package's entry exports the protobuf-es schema of the message
+/// `full_name` under: the message's own name, or its package-qualified name
+/// when the own name is one of the TypeScript globals. Two messages of
+/// different packages that share an own name are not told apart here; the
+/// package generator imports the second under its qualified name.
+#[must_use]
+pub fn schema_name(full_name: &str) -> String {
+    let (package, own) = full_name.rsplit_once('.').unwrap_or(("", full_name));
+    if GLOBALS.contains(&own) {
+        format!("{}_{own}Schema", package.replace('.', "_"))
+    } else {
+        format!("{own}Schema")
+    }
+}
 
 /// What one TypeScript module imports from protobuf-es output.
 #[derive(Default)]
@@ -679,6 +723,32 @@ fn args_of(
         .collect())
 }
 
+/// The parameters of `export` as the wrapper takes them, by the name they
+/// have in TypeScript, in parameter order, each with whether it is an optional
+/// field that travels in the trailing options. An export that takes its args
+/// message whole is spelled by the message's fields, as `args_of` binds them.
+///
+/// # Errors
+///
+/// An args message the descriptor set lacks, one whose field names are not
+/// exactly the parameter names, a zero-parameter export whose args are not
+/// `google.protobuf.Empty`, or a parameter named as a reserved name.
+pub fn bound_params(contract: &Contract, export: &Export) -> anyhow::Result<Vec<(String, bool)>> {
+    let (_, fields) = bound_fields(contract, export, &RESERVED)?;
+    Ok(fields
+        .iter()
+        .map(|field| {
+            (
+                field.json_name().to_owned(),
+                field
+                    .field_descriptor_proto()
+                    .proto3_optional
+                    .unwrap_or(false),
+            )
+        })
+        .collect())
+}
+
 /// The full proto name of the message `export`'s arguments cross as.
 fn args_name(export: &Export) -> &str {
     export.args.full_name()
@@ -814,7 +884,8 @@ struct Method {
 
 /// The TypeScript method for `export`, indented as a class member. `receiver`
 /// is what the wasm export is read off: `this.#wasm` for a method, the glue
-/// class for a static export.
+/// class for a static export or an object's method. `lead` is what that call
+/// passes before the request: the handle of the object whose method it is.
 ///
 /// # Errors
 ///
@@ -824,21 +895,55 @@ fn method_ts(
     imports: &mut Imports,
     export: &Export,
     receiver: &str,
+    lead: &str,
     wasm_name: &str,
 ) -> anyhow::Result<Method> {
     let name = typescript_name(&export.method);
     let args = args_of(contract, imports, export)?;
+    let objects = object_params(export);
+    for object in &objects {
+        let own = object.json_name();
+        ensure!(
+            !RESERVED.contains(&own.as_str()),
+            "`{}`: parameter `{own}` takes a name the generated body owns ({})",
+            export.method,
+            RESERVED.join(", ")
+        );
+    }
+    ensure!(
+        objects.is_empty() || !matches!(export.ret, Return::Handle { .. }),
+        "`{}` takes an object and returns a handle: only a message, a scalar or an object answers a call that takes an object",
+        export.method
+    );
+    let trail: String = objects
+        .iter()
+        .map(|object| format!(", handleOf({})", object.json_name()))
+        .collect();
     let (opts_ty, declaration) = options_type(export, &args);
     let schema = format!(
         "{}Schema",
         imports.message(&contract.message(args_name(export))?)
     );
     let request = request_ts(export, &schema, &args);
-    let mut params: Vec<String> = args
-        .iter()
-        .filter(|arg| !in_options(export, arg))
-        .map(|arg| format!("{}: {}", arg.name, arg.ty))
-        .collect();
+    let data = |arg: &Arg| format!("{}: {}", arg.name, arg.ty);
+    let mut params: Vec<String> = match &export.input {
+        Input::Fields(all) => all
+            .iter()
+            .filter_map(|param| {
+                if param.object {
+                    return Some(format!("{}: {}", param.json_name(), object_type(param)));
+                }
+                args.iter()
+                    .find(|arg| arg.name == param.json_name() && !in_options(export, arg))
+                    .map(data)
+            })
+            .collect(),
+        Input::Message(_) => args
+            .iter()
+            .filter(|arg| !in_options(export, arg))
+            .map(data)
+            .collect(),
+    };
     if !export.sync || declaration.is_some() {
         params.push(format!("opts?: {opts_ty}"));
     }
@@ -846,7 +951,8 @@ fn method_ts(
     let at = format!("`{}`", export.method);
     let call = format!("{receiver}.{wasm_name}");
     let ctx = "const ctx = callCtx(opts?.signal);\n    ";
-    let tail = "request, ctx.traceparent, ctx.tracestate, ctx.signal";
+    let tail = format!("{lead}request, ctx.traceparent, ctx.tracestate, ctx.signal{trail}");
+    let sync_args = format!("{lead}request{trail}");
     let guard = "    } catch (rejection) {\n      throw mapError(rejection);\n    }\n  }\n";
     let (ret, text) = match &export.ret {
         Return::Handle { kind, item } => {
@@ -872,6 +978,18 @@ fn method_ts(
                 ),
             }
         }
+        Return::Object { name: object, .. } if export.sync => (
+            object.clone(),
+            format!(
+                "  {name}({params}): {object} {{\n    const request = {request};\n    try {{\n      const bytes = {call}({sync_args});\n      return new {object}(bytes);\n{guard}"
+            ),
+        ),
+        Return::Object { name: object, .. } => (
+            format!("Promise<{object}>"),
+            format!(
+                "  async {name}({params}): Promise<{object}> {{\n    {ctx}const request = {request};\n    try {{\n      const bytes = await {call}({tail});\n      return new {object}(bytes);\n{guard}"
+            ),
+        ),
         Return::Result { ok, .. } if !export.sync => {
             let (ty, body) = match decoded(contract, imports, ok, "bytes")? {
                 Some((ty, expr)) => (
@@ -891,9 +1009,9 @@ fn method_ts(
             let (ty, body) = match decoded(contract, imports, wire, "bytes")? {
                 Some((ty, expr)) => (
                     ty,
-                    format!("const bytes = {call}(request);\n      return {expr};"),
+                    format!("const bytes = {call}({sync_args});\n      return {expr};"),
                 ),
-                None => ("void".to_owned(), format!("{call}(request);")),
+                None => ("void".to_owned(), format!("{call}({sync_args});")),
             };
             (
                 ty.clone(),
@@ -905,7 +1023,7 @@ fn method_ts(
         Return::Unit => (
             "void".to_owned(),
             format!(
-                "  {name}({params}): void {{\n    const request = {request};\n    try {{\n      {call}(request);\n{guard}"
+                "  {name}({params}): void {{\n    const request = {request};\n    try {{\n      {call}({sync_args});\n{guard}"
             ),
         ),
     };
@@ -942,7 +1060,7 @@ const STATIC_DOC: &str =
 
 /// The identifiers `client.ts` and the entry of the package already use, which
 /// a static export cannot take.
-const TAKEN: [&str; 24] = [
+const TAKEN: [&str; 26] = [
     "init",
     "sdkBuildInfo",
     "loaded",
@@ -967,6 +1085,8 @@ const TAKEN: [&str; 24] = [
     "CallOptions",
     "ListOptions",
     "SdkSession",
+    "handleOf",
+    "OBJECT_HANDLES",
 ];
 
 /// What `client.ts` is made of, and the other generated files refer to.
@@ -1013,6 +1133,39 @@ fn wasm_class(package: &Package, client: &Client) -> anyhow::Result<String> {
     Ok(constructor.trim_end_matches("__new").to_owned())
 }
 
+/// The handle table every object class shares: the handle bytes the core
+/// answered, by object. The class holds nothing else and checks nothing; the
+/// core refuses a released, foreign or never-issued handle. The table is
+/// shared by every module instance of the package in the realm, so an object
+/// of one instance reaches another instance's core with the handle it was
+/// issued, and that core refuses it as foreign; a table of its own per
+/// instance would send an empty handle, which the core reads as released.
+const OBJECT_HANDLES_TS: &str = r#"
+const OBJECT_HANDLES = ((globalThis as unknown as Record<symbol, WeakMap<object, Uint8Array>>)[Symbol.for("@brefwiz/api-bones-sdk/object-handles")] ??= new WeakMap<object, Uint8Array>());
+
+function handleOf(object: object): Uint8Array {
+  return OBJECT_HANDLES.get(object) ?? new Uint8Array(0);
+}
+"#;
+
+/// The class of an object type `ty` whose glue class is `class`: its
+/// finalizer, `free`, `[Symbol.dispose]` and its `members`, and the same in
+/// the surface.
+///
+/// The class has no public constructor: the export that returns it builds it
+/// from the handle the core answered. The finalizer frees the handle of an
+/// object nobody released, and holds the handle, never the object.
+fn object_class(ty: &str, class: &str, members: &str, surface_members: &str) -> (String, String) {
+    let free = format!("loaded().{class}.__api_bones_sdk_free");
+    let text = format!(
+        "\nconst {ty}Finalizer = new FinalizationRegistry<Uint8Array>((handle) => {{\n  try {{\n    {free}(handle);\n  }} catch {{\n    // A finalizer has no caller to tell.\n  }}\n}});\n\nexport class {ty} {{\n  /** Built by the export that returns it; not for callers. */\n  constructor(handle: Uint8Array) {{\n    OBJECT_HANDLES.set(this, handle);\n    {ty}Finalizer.register(this, handle, this);\n  }}\n\n  /** Releases the object; releasing twice is harmless and a later call on it throws `HANDLE_RELEASED`. */\n  free(): void {{\n    {ty}Finalizer.unregister(this);\n    try {{\n      {free}(handleOf(this));\n    }} catch (rejection) {{\n      throw mapError(rejection);\n    }}\n  }}\n\n  [Symbol.dispose](): void {{\n    this.free();\n  }}\n{members}}}\n"
+    );
+    let signature = format!(
+        "\nexport declare class {ty} {{\n  private constructor();\n  free(): void;\n  [Symbol.dispose](): void;\n{surface_members}}}\n"
+    );
+    (text, signature)
+}
+
 /// `client.ts`, with what the other generated files need of it.
 ///
 /// # Errors
@@ -1042,8 +1195,16 @@ fn client_ts(
     let mut free = String::new();
     let mut surface_free = String::new();
     let mut functions: Vec<String> = Vec::new();
+    let mut objects: Vec<String> = Vec::new();
     let mut taken: BTreeSet<String> = TAKEN.iter().map(|name| (*name).to_owned()).collect();
     taken.insert(entry.clone());
+    taken.extend(
+        model
+            .clients
+            .iter()
+            .filter(|client| client.object)
+            .map(|client| format!("{}Finalizer", client.ty)),
+    );
     taken.extend(
         model
             .clients
@@ -1054,6 +1215,11 @@ fn client_ts(
     for client in &model.clients {
         let ty = &client.ty;
         let class = wasm_class(package, client)?;
+        let lead = if client.object {
+            "handleOf(this), "
+        } else {
+            ""
+        };
         let mut members = String::new();
         let mut surface_members = String::new();
         for export in &client.exports {
@@ -1062,12 +1228,17 @@ fn client_ts(
                 return Err(anyhow!("`{wasm_name}` is not in l2-methods"));
             }
             let is_static = export.shape != Shape::Method;
-            let receiver = if is_static {
+            ensure!(
+                !(client.object && is_static),
+                "`{}` is a static export of the object `{ty}`: an object has methods only",
+                export.method
+            );
+            let receiver = if is_static || client.object {
                 format!("loaded().{class}")
             } else {
                 "this.#wasm".to_owned()
             };
-            let method = method_ts(contract, &mut imports, export, &receiver, &wasm_name)?;
+            let method = method_ts(contract, &mut imports, export, &receiver, lead, &wasm_name)?;
             if let Some((name, text)) = &method.options {
                 declarations.push_str(text);
                 declarations.push('\n');
@@ -1092,6 +1263,13 @@ fn client_ts(
             }
         }
         if client.module {
+            continue;
+        }
+        if client.object {
+            let (text, signature) = object_class(ty, &class, &members, &surface_members);
+            classes.push_str(&text);
+            surface_classes.push_str(&signature);
+            objects.push(ty.clone());
             continue;
         }
         let _ = write!(
@@ -1124,7 +1302,7 @@ fn client_ts(
         };
         let _ = writeln!(
             construct,
-            "      {}: new {ty}(wasm.{class}.{class}__new(baseUrl, hostOf(session, sink), {options}, WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),",
+            "      {}: new {ty}(wasm.{class}.{class}__new(baseUrl, host, {options}, WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),",
             lower_first(ty)
         );
     }
@@ -1139,13 +1317,13 @@ fn client_ts(
         "/** Every client of the service, opened from one session. */\nexport interface {sdk} {{\n{fields}}}\n"
     );
     let entry_fn = format!(
-        "\n/** Opens every client of the service as `session` says, each with its own host; the base address is the page's own origin when omitted. */\nexport async function {entry}(session: SdkSession, opts?: {options_ty}): Promise<{sdk}> {{\n  const baseUrl = opts?.baseUrl ?? pageOrigin();\n  const wasm = await init();\n  try {{\n    return {{\n{construct}    }};\n  }} catch (rejection) {{\n    throw mapError(rejection);\n  }}\n}}\n"
+        "\n/** Opens every client of the service as `session` says, all over one host; the base address is the page's own origin when omitted. */\nexport async function {entry}(session: SdkSession, opts?: {options_ty}): Promise<{sdk}> {{\n  const baseUrl = opts?.baseUrl ?? pageOrigin();\n  const wasm = await init();\n  try {{\n    const host = hostOf(session, sink);\n    return {{\n{construct}    }};\n  }} catch (rejection) {{\n    throw mapError(rejection);\n  }}\n}}\n"
     );
     let mut client = header(&package.license);
     client.push_str(
         "import { create, fromBinary, toBinary } from \"@bufbuild/protobuf\";\nimport {\n  callCtx,\n  decodeBatchChunk,\n  decodePage,\n  hostOf,\n  iterableOf,\n  JsSpanSink,\n  mapCallError,\n  pageOrigin,\n  RUNTIME_BOUNDARY,\n  type BatchItem,\n  type ListCall,\n  type SdkSession,\n} from \"@brefwiz/api-bones-sdk-runtime\";\n",
     );
-    let init_names = if functions.is_empty() {
+    let init_names = if functions.is_empty() && objects.is_empty() {
         "init, WRAPPER_BOUNDARY"
     } else {
         "init, loaded, WRAPPER_BOUNDARY"
@@ -1162,6 +1340,9 @@ fn client_ts(
     client.push_str(&options_decl);
     client.push('\n');
     client.push_str(&sdk_decl);
+    if !objects.is_empty() {
+        client.push_str(OBJECT_HANDLES_TS);
+    }
     client.push_str(&classes);
     client.push_str(&free);
     client.push_str(&entry_fn);
@@ -1225,6 +1406,9 @@ fn index_ts(model: &Model, rendered: &Rendered, license: &str) -> String {
     out.push_str(&rendered.imports.reexports());
     out.push_str(
         "export * from \"./errors.js\";\nexport { init, SdkNotInitializedError, sdkBuildInfo } from \"./init.js\";\n",
+    );
+    out.push_str(
+        "export { FormatErrorOptionError, formatError, loadErrorCatalog } from \"./catalogs.js\";\nexport type { FormatErrorOptions, FormattedError } from \"./catalogs.js\";\n",
     );
     out
 }
@@ -1396,54 +1580,196 @@ fn pages_ts(license: &str) -> String {
     format!("{}{PAGES_TS}", header(license))
 }
 
-/// The module that registers the error catalogs with the runtime as it
-/// loads: the platform's `bones` catalogs and the service's own, for every
-/// platform locale, so `formatError` answers without setup. Only keys of the
-/// form `<emitter>.errors.*` are written, the ones the runtime keeps; a service
-/// catalog never speaks for `bones`.
-fn catalogs_ts(package: &Package) -> anyhow::Result<String> {
-    let mut slots: BTreeMap<(String, String), BTreeMap<String, String>> = BTreeMap::new();
-    let sources = [
-        (&package.catalogs.platform, true),
-        (&package.catalogs.service, false),
-    ];
-    for (catalogs, platform) in sources {
-        for (locale, json) in catalogs {
-            if !api_bones_i18n::PLATFORM_LOCALES.contains(&locale.as_str()) {
+/// The directory of the lazy error-catalog chunks under [`SOURCE_DIR`].
+const CATALOG_DIR: &str = "error-catalogs";
+
+/// The emitter of the platform's own catalogs.
+const BONES: &str = "bones";
+
+/// One lazy chunk: the catalog file of one emitter in one non-English platform
+/// locale, as committed.
+struct Chunk {
+    emitter: String,
+    locale: String,
+    json: String,
+}
+
+/// The emitters whose keys a catalog file holds: the text before `.errors.`
+/// of each key.
+fn emitters_of(locale: &str, json: &str) -> anyhow::Result<BTreeSet<String>> {
+    let entries: BTreeMap<String, serde_json::Value> = serde_json::from_str(json)
+        .with_context(|| format!("the `{locale}` error catalog is not a JSON object"))?;
+    Ok(entries
+        .keys()
+        .filter_map(|key| key.split_once(".errors."))
+        .map(|(emitter, _)| emitter)
+        .filter(|emitter| !emitter.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// The chunks of every emitter: `bones` first, then the service emitters in
+/// name order, each locale by locale.
+///
+/// # Errors
+///
+/// A catalog that is not a JSON object, an emitter name that cannot be a
+/// directory name, or an emitter that has no file for a non-English platform
+/// locale.
+fn chunks_of(catalogs: &Catalogs) -> anyhow::Result<Vec<Chunk>> {
+    let mut found: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    for (locale, json) in &catalogs.platform {
+        if !api_bones_i18n::PLATFORM_LOCALES.contains(&locale.as_str()) {
+            continue;
+        }
+        emitters_of(locale, json)?;
+        found
+            .entry(BONES.to_owned())
+            .or_default()
+            .insert(locale.clone(), json.clone());
+    }
+    for (locale, json) in &catalogs.service {
+        if !api_bones_i18n::PLATFORM_LOCALES.contains(&locale.as_str()) {
+            continue;
+        }
+        for emitter in emitters_of(locale, json)? {
+            if emitter == BONES {
                 continue;
             }
-            let entries: BTreeMap<String, serde_json::Value> = serde_json::from_str(json)
-                .with_context(|| format!("the `{locale}` error catalog is not a JSON object"))?;
-            for (key, value) in entries {
-                let Some(text) = value.as_str() else { continue };
-                let Some((emitter, _)) = key.split_once(".errors.") else {
-                    continue;
-                };
-                if emitter.is_empty() || (emitter == "bones") != platform {
-                    continue;
-                }
-                slots
-                    .entry((emitter.to_owned(), locale.clone()))
-                    .or_default()
-                    .insert(key, text.to_owned());
-            }
+            ensure!(
+                emitter
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')),
+                "the emitter `{emitter}` of the `{locale}` error catalog cannot name a directory"
+            );
+            found
+                .entry(emitter)
+                .or_default()
+                .insert(locale.clone(), json.clone());
         }
     }
+    let mut chunks = Vec::new();
+    let order = std::iter::once(BONES.to_owned())
+        .chain(found.keys().filter(|emitter| *emitter != BONES).cloned());
+    for emitter in order {
+        let Some(files) = found.get(&emitter) else {
+            continue;
+        };
+        for locale in api_bones_i18n::PLATFORM_LOCALES
+            .iter()
+            .filter(|locale| **locale != api_bones_i18n::DEFAULT_LOCALE)
+        {
+            let json = files.get(*locale).with_context(|| {
+                format!("the `{emitter}` error catalogs have no `{locale}` file")
+            })?;
+            chunks.push(Chunk {
+                emitter: emitter.clone(),
+                locale: (*locale).to_owned(),
+                json: json.clone(),
+            });
+        }
+    }
+    Ok(chunks)
+}
+
+/// One chunk: the catalog JSON as committed, as the one default export, so it
+/// is pure data.
+fn chunk_ts(package: &Package, chunk: &Chunk) -> anyhow::Result<String> {
     let mut out = header(&package.license);
-    out.push_str("import { registerErrorCatalog } from \"@brefwiz/api-bones-sdk-runtime\";\n");
-    for ((emitter, locale), entries) in &slots {
-        let _ = writeln!(
-            out,
-            "\nregisterErrorCatalog({}, {}, {{",
-            json_string(emitter)?,
-            json_string(locale)?
-        );
-        for (key, text) in entries {
-            let _ = writeln!(out, "  {}: {},", json_string(key)?, json_string(text)?);
-        }
-        out.push_str("});\n");
-    }
+    let _ = writeln!(out, "export default {};", json_string(&chunk.json)?);
     Ok(out)
+}
+
+/// The loader table: for each non-English platform locale, one dynamic
+/// `import()` per chunk, in the order of `chunkEmitters`.
+fn loaders_ts(package: &Package, chunks: &[Chunk]) -> anyhow::Result<String> {
+    let mut emitters: Vec<&str> = Vec::new();
+    let mut by_locale: BTreeMap<&str, Vec<&Chunk>> = BTreeMap::new();
+    for chunk in chunks {
+        if !emitters.contains(&chunk.emitter.as_str()) {
+            emitters.push(&chunk.emitter);
+        }
+        by_locale.entry(&chunk.locale).or_default().push(chunk);
+    }
+    let names: Vec<String> = emitters
+        .iter()
+        .map(|emitter| json_string(emitter))
+        .collect::<anyhow::Result<_>>()?;
+    let mut out = header(&package.license);
+    let _ = write!(
+        out,
+        "\n/** The emitter of each chunk, in the order of every locale's loaders. */\nexport const chunkEmitters: readonly string[] = [{}];\n\n/** The lazy catalog chunks of each non-English platform locale. */\nexport const loaders: Record<string, Array<() => Promise<{{ default: string }}>>> = {{",
+        names.join(", ")
+    );
+    for (locale, row) in &by_locale {
+        let _ = write!(out, "\n  {}: [", json_string(locale)?);
+        for chunk in row {
+            let _ = write!(
+                out,
+                "\n    () => import(\"./{}/{}.generated.js\"),",
+                chunk.emitter, chunk.locale
+            );
+        }
+        out.push_str("\n  ],");
+    }
+    out.push_str(if by_locale.is_empty() {
+        "};\n"
+    } else {
+        "\n};\n"
+    });
+    Ok(out)
+}
+
+/// `formatError` and `loadErrorCatalog`, bound to the package's wasm module.
+/// Rust negotiates the locale, walks the key chain and checks the arguments;
+/// this module formats the patterns it answers and imports the lazy chunks. It
+/// holds no locale rule, key chain or catalog text.
+const CATALOGS_TS: &str = r#"import { FormatErrorOptionError, makeErrorFormatter } from "@brefwiz/api-bones-sdk-runtime";
+import type { BonesError, FormatErrorOptions, FormattedError } from "@brefwiz/api-bones-sdk-runtime";
+import { init, loaded } from "./init.js";
+import { chunkEmitters, loaders } from "./error-catalogs/loaders.generated.js";
+
+export { FormatErrorOptionError };
+export type { FormatErrorOptions, FormattedError };
+
+const render = makeErrorFormatter({
+  resolve_error: (error, locale) => loaded().resolve_error(error, locale),
+});
+
+/** The text of `error` for a person, in `locale` (default time zone `UTC`). Throws `FormatErrorOptionError` for an unknown time zone, or rule `locale_not_loaded` for a platform locale whose catalog chunks are not loaded: `await loadErrorCatalog(locale)` first. */
+export function formatError(error: BonesError, locale: string, options?: FormatErrorOptions): FormattedError {
+  return render(error, locale, options);
+}
+
+const imports = new Map<string, Promise<void>>();
+
+async function importChunks(tag: string): Promise<void> {
+  const wasm = loaded();
+  const chunks = await Promise.all((loaders[tag] ?? []).map((load) => load()));
+  chunks.forEach((chunk, at) => {
+    const emitter = chunkEmitters[at];
+    if (emitter === "bones") wasm.__api_bones_load_bones_catalog(tag, chunk.default);
+    else wasm.register_catalog(emitter, tag, chunk.default);
+  });
+}
+
+/** Makes `locale` renderable: imports the catalog chunks of the platform locale it negotiates to and hands them to the wasm module. English needs no chunk. Concurrent calls for one locale share one import; a rejected import rejects the call and the next call retries. */
+export async function loadErrorCatalog(locale: string): Promise<void> {
+  const wasm = await init();
+  const tag = wasm.negotiate_locale(locale);
+  if (tag === "en") return;
+  let pending = imports.get(tag);
+  if (pending === undefined) {
+    pending = importChunks(tag);
+    imports.set(tag, pending);
+    pending.catch(() => imports.delete(tag));
+  }
+  return pending;
+}
+"#;
+
+fn catalogs_ts(package: &Package) -> String {
+    format!("{}{CATALOGS_TS}", header(&package.license))
 }
 
 /// `text` as a string literal of the emitted TypeScript.
@@ -1464,7 +1790,6 @@ fn json_string(text: &str) -> anyhow::Result<String> {
 /// The behavior is proven in `tests/internal-bdd/tests/features/sdk_wasm_integrity.feature`.
 const INIT_TS: &str = r#"import { lazyOnce, wasmInput } from "@brefwiz/api-bones-sdk-runtime";
 import initGlue, * as glue from "./@GLUE@.js";
-import "./catalogs.js";
 
 export type Glue = typeof glue;
 
@@ -1866,7 +2191,7 @@ mod tests {
 
     #[test]
     fn the_compiler_reads_the_protobuf_es_output_next_to_the_generated_sources() {
-        assert!(tsconfig().contains("\"include\": [\"src/generated/**/*.ts\"]"));
+        assert!(tsconfig(false).contains("\"include\": [\"src/generated/**/*.ts\"]"));
     }
 
     const PROTO: &str = r#"syntax = "proto3";
@@ -2078,6 +2403,146 @@ impl Widgets {
         assert!(client.contains("return fromBinary(Int64ValueSchema, bytes).value;"));
     }
 
+    fn objects_source() -> String {
+        testkit::objects_source(
+            "    #[export(sync)]\n    pub fn live_views(&self) -> u32 { body() }\n",
+            "    #[export(sync)]\n    pub fn kind_is(&self, kind: String) -> bool { body() }\n    #[export]\n    pub async fn reload(&self) -> Result<WidgetView, Error> { body() }\n",
+        )
+    }
+
+    fn objects(file: &str) -> String {
+        let proto = format!(
+            "{PROTO}\nmessage OpenViewArgs {{ string id = 1; }}\nmessage KindIsArgs {{ string kind = 1; }}\n"
+        );
+        generated(&objects_source(), &proto)
+            .expect("generated")
+            .remove(file)
+            .expect(file)
+    }
+
+    #[test]
+    fn an_export_returning_an_object_wraps_the_handle_the_core_answered() {
+        let client = objects("src/generated/client.ts");
+        assert!(
+            client.contains(
+                "  async openView(id: string, opts?: CallOptions): Promise<WidgetView> {"
+            )
+        );
+        assert!(client.contains(
+            "const bytes = await this.#wasm.svc__Widgets__open_view(request, ctx.traceparent, ctx.tracestate, ctx.signal);\n      return new WidgetView(bytes);"
+        ));
+        assert!(client.contains("  label(): Label {"));
+        assert!(client.contains(
+            "const bytes = loaded().svc__WidgetView.svc__WidgetView__label(handleOf(this), request);\n      return new Label(bytes);"
+        ));
+        assert!(client.contains("import { init, loaded, WRAPPER_BOUNDARY } from \"./init.js\";"));
+    }
+
+    #[test]
+    fn an_object_method_passes_its_own_handle_first_and_an_object_argument_after_the_request() {
+        let client = objects("src/generated/client.ts");
+        assert!(client.contains("  sameWidget(a: WidgetView, b: WidgetView): boolean {"));
+        assert!(
+            client.contains(
+                "this.#wasm.svc__Widgets__same_widget(request, handleOf(a), handleOf(b))"
+            )
+        );
+        assert!(client.contains("toBinary(EmptySchema, create(EmptySchema))"));
+        assert!(client.contains("  kindIs(kind: string): boolean {"));
+        assert!(client.contains(
+            "loaded().svc__WidgetView.svc__WidgetView__kind_is(handleOf(this), request)"
+        ));
+        assert!(client.contains(
+            "await loaded().svc__WidgetView.svc__WidgetView__reload(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.signal)"
+        ));
+        assert!(client.contains("  async reload(opts?: CallOptions): Promise<WidgetView> {"));
+    }
+
+    #[test]
+    fn an_object_class_releases_its_handle_once_and_on_collection() {
+        let client = objects("src/generated/client.ts");
+        assert!(client.contains("export class WidgetView {"));
+        assert!(client.contains("export class Label {"));
+        assert!(client.contains(
+            "const WidgetViewFinalizer = new FinalizationRegistry<Uint8Array>((handle) => {\n  try {\n    loaded().svc__WidgetView.__api_bones_sdk_free(handle);"
+        ));
+        assert!(client.contains("    WidgetViewFinalizer.register(this, handle, this);"));
+        assert!(client.contains(
+            "  free(): void {\n    WidgetViewFinalizer.unregister(this);\n    try {\n      loaded().svc__WidgetView.__api_bones_sdk_free(handleOf(this));\n    } catch (rejection) {\n      throw mapError(rejection);"
+        ));
+        assert!(client.contains("  [Symbol.dispose](): void {\n    this.free();"));
+        assert!(client.contains(
+            "const OBJECT_HANDLES = ((globalThis as unknown as Record<symbol, WeakMap<object, Uint8Array>>)[Symbol.for(\"@brefwiz/api-bones-sdk/object-handles\")] ??= new WeakMap<object, Uint8Array>());"
+        ));
+        assert!(!client.contains("svc__WidgetView__new"));
+        assert!(!client.contains("new WidgetView(wasm"));
+    }
+
+    #[test]
+    fn an_object_is_no_field_of_the_entry_and_a_package_without_one_has_no_handle_table() {
+        let client = objects("src/generated/client.ts");
+        assert!(client.contains("export interface SvcSdk {\n  readonly widgets: Widgets;\n}"));
+        assert!(!client.contains("readonly widgetView"));
+        let plain = self::client();
+        assert!(!plain.contains("OBJECT_HANDLES"));
+        assert!(!plain.contains("handleOf"));
+        assert!(!plain.contains("FinalizationRegistry"));
+    }
+
+    #[test]
+    fn the_surface_and_the_index_declare_the_object_class_with_free_and_dispose() {
+        let surface = objects("api-surface.d.ts");
+        assert!(surface.contains(
+            "export declare class WidgetView {\n  private constructor();\n  free(): void;\n  [Symbol.dispose](): void;\n  name(): string;\n  label(): Label;"
+        ));
+        assert!(surface.contains("  sameWidget(a: WidgetView, b: WidgetView): boolean;"));
+        assert!(surface.contains("  reload(opts?: CallOptions): Promise<WidgetView>;"));
+        let index = objects("src/generated/index.ts");
+        assert!(
+            index.contains("export { Widgets, WidgetView, Label, svcSdk } from \"./client.js\";")
+        );
+    }
+
+    #[test]
+    fn the_disposable_library_is_asked_for_only_by_a_package_with_an_object() {
+        let with = objects("tsconfig.json");
+        assert!(with.contains("\"lib\": [\"ES2022\", \"DOM\", \"ESNext.Disposable\"]"));
+        let without = generated(WIDGETS, PROTO)
+            .expect("generated")
+            .remove("tsconfig.json")
+            .expect("tsconfig.json");
+        assert!(!without.contains("\"lib\""));
+    }
+
+    #[test]
+    fn an_object_parameter_cannot_take_a_name_the_generated_body_owns() {
+        let source = objects_source().replace(
+            "a: &WidgetView, b: &WidgetView",
+            "a: &WidgetView, request: &WidgetView",
+        );
+        let proto = format!(
+            "{PROTO}\nmessage OpenViewArgs {{ string id = 1; }}\nmessage KindIsArgs {{ string kind = 1; }}\n"
+        );
+        let message = refused(&source, &proto);
+        assert!(
+            message.contains("parameter `request` takes a name the generated body owns"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_static_export_of_an_object_is_refused() {
+        let source = objects_source().replace(
+            "    #[export(sync)]\n    pub fn text(&self) -> String { body() }",
+            "    #[export(sync)]\n    pub fn text() -> String { body() }",
+        );
+        let proto = format!(
+            "{PROTO}\nmessage OpenViewArgs {{ string id = 1; }}\nmessage KindIsArgs {{ string kind = 1; }}\n"
+        );
+        let message = refused(&source, &proto);
+        assert!(message.contains("an object has methods only"), "{message}");
+    }
+
     const STATICS: &str = r#"
 #[client(surface = "s", proto = generated::t::v1)]
 impl Widgets {
@@ -2202,9 +2667,9 @@ mod other { #[export(sync)] pub fn size() -> u32 { body() } }
             "export async function svcSdk(session: SdkSession, opts?: SvcSdkOptions): Promise<SvcSdk> {"
         ));
         assert!(client.contains("const baseUrl = opts?.baseUrl ?? pageOrigin();"));
-        assert!(!client.contains("const host ="));
+        assert!(client.contains("const host = hostOf(session, sink);\n    return {"));
         assert!(client.contains(
-            "widgets: new Widgets(wasm.svc__Widgets.svc__Widgets__new(baseUrl, hostOf(session, sink), new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),"
+            "widgets: new Widgets(wasm.svc__Widgets.svc__Widgets__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),"
         ));
         assert!(client.contains("export interface SvcSdk {\n  readonly widgets: Widgets;\n}"));
         assert!(client.contains("  readonly baseUrl?: string;\n}"));
@@ -2360,47 +2825,156 @@ impl Items {
             "export const WRAPPER_BOUNDARY = {WRAPPER_BOUNDARY};"
         )));
         assert!(init.contains("BREFWIZ_SDK_EVIDENCE"));
-        assert!(init.contains("import \"./catalogs.js\";"));
+        assert!(!init.contains("catalogs"), "init loads no catalog");
         assert!(init.contains("await initGlue({ module_or_path: input });"));
         for placeholder in ["@GLUE@", "@CRATE@", "@VERSION@", "@SHA256@", "@BOUNDARY@"] {
             assert!(!init.contains(placeholder), "{placeholder}");
         }
     }
 
+    /// Every platform locale of `emitter`, each file naming `emitter`'s keys.
+    fn full_set(emitter: &str) -> Vec<(String, String)> {
+        api_bones_i18n::PLATFORM_LOCALES
+            .iter()
+            .map(|locale| {
+                (
+                    (*locale).to_owned(),
+                    format!("{{\"{emitter}.errors.A.title\":\"{locale} \u{e9}\"}}"),
+                )
+            })
+            .collect()
+    }
+
     #[test]
-    fn the_catalogs_are_registered_with_the_runtime_when_the_module_loads() {
+    fn a_package_ships_one_lazy_chunk_per_emitter_and_non_english_locale() {
         let mut package = package_for(false);
-        package.catalogs.platform = vec![
-            (
-                "en".to_owned(),
-                r#"{"bones.errors.A.title":"a","bones.validation.X":"v","note":"n","bones.errors.N.title":1}"#.to_owned(),
-            ),
-            ("xx".to_owned(), r#"{"bones.errors.A.title":"x"}"#.to_owned()),
-        ];
-        package.catalogs.service = vec![(
-            "fr".to_owned(),
-            r#"{"svc.errors.B.title":"b \u00e9","bones.errors.A.title":"hijack",".errors.Z.title":"z"}"#.to_owned(),
-        )];
+        package.catalogs.platform = full_set("bones");
+        package.catalogs.service = full_set("svc");
+        let files: BTreeMap<String, String> = chunks_of(&package.catalogs)
+            .expect("chunks")
+            .iter()
+            .map(|chunk| {
+                (
+                    format!("{}/{}", chunk.emitter, chunk.locale),
+                    chunk_ts(&package, chunk).expect("chunk"),
+                )
+            })
+            .collect();
         assert_eq!(
-            catalogs_ts(&package).expect("catalogs"),
-            "// SPDX-License-Identifier: MIT\n// Generated by api-bones-sdk-gen; do not edit.\nimport { registerErrorCatalog } from \"@brefwiz/api-bones-sdk-runtime\";\n\nregisterErrorCatalog(\"bones\", \"en\", {\n  \"bones.errors.A.title\": \"a\",\n});\n\nregisterErrorCatalog(\"svc\", \"fr\", {\n  \"svc.errors.B.title\": \"b \u{e9}\",\n});\n"
+            files.len(),
+            2 * (api_bones_i18n::PLATFORM_LOCALES.len() - 1)
         );
-        package.catalogs.service = vec![("fr".to_owned(), "[]".to_owned())];
-        let refused = format!("{:#}", catalogs_ts(&package).expect_err("refused"));
         assert!(
-            refused.contains("the `fr` error catalog is not a JSON object"),
+            !files.keys().any(|key| key.ends_with("/en")),
+            "English has no chunk"
+        );
+        assert_eq!(
+            files["svc/fr"],
+            "// SPDX-License-Identifier: MIT\n// Generated by api-bones-sdk-gen; do not edit.\nexport default \"{\\\"svc.errors.A.title\\\":\\\"fr \u{e9}\\\"}\";\n"
+        );
+        assert!(files["bones/de"].contains("bones.errors.A.title"));
+    }
+
+    #[test]
+    fn the_loader_table_imports_each_chunk_lazily_in_emitter_order() {
+        let mut package = package_for(false);
+        package.catalogs.platform = full_set("bones");
+        package.catalogs.service = full_set("svc");
+        let chunks = chunks_of(&package.catalogs).expect("chunks");
+        let table = loaders_ts(&package, &chunks).expect("table");
+        assert!(
+            table.contains("export const chunkEmitters: readonly string[] = [\"bones\", \"svc\"];")
+        );
+        assert!(table.contains(
+            "  \"fr\": [\n    () => import(\"./bones/fr.generated.js\"),\n    () => import(\"./svc/fr.generated.js\"),\n  ],"
+        ), "{table}");
+        assert!(!table.contains("\"en\""), "{table}");
+        assert_eq!(table.matches("() => import(").count(), chunks.len());
+        let bare = loaders_ts(&package_for(false), &[]).expect("empty table");
+        assert!(
+            bare.contains("= [];") && bare.ends_with("= {};\n"),
+            "{bare}"
+        );
+    }
+
+    #[test]
+    fn a_locale_without_a_file_for_an_emitter_is_refused() {
+        let mut catalogs = Catalogs {
+            platform: full_set("bones"),
+            service: full_set("svc"),
+        };
+        catalogs.service.retain(|(locale, _)| locale != "de");
+        let refused = format!("{:#}", chunks_of(&catalogs).err().expect("refused"));
+        assert!(
+            refused.contains("the `svc` error catalogs have no `de` file"),
             "{refused}"
         );
     }
 
     #[test]
-    fn the_catalogs_of_a_crate_are_the_platform_ones_and_those_in_its_catalogs_directory() {
+    fn a_catalog_that_is_not_a_json_object_or_names_a_bad_emitter_is_refused() {
+        let catalogs = Catalogs {
+            service: vec![("fr".to_owned(), "[]".to_owned())],
+            ..Catalogs::default()
+        };
+        let refused = format!("{:#}", chunks_of(&catalogs).err().expect("refused"));
+        assert!(
+            refused.contains("the `fr` error catalog is not a JSON object"),
+            "{refused}"
+        );
+        let catalogs = Catalogs {
+            service: vec![("fr".to_owned(), r#"{"a/b.errors.C.title":"x"}"#.to_owned())],
+            ..Catalogs::default()
+        };
+        let refused = format!("{:#}", chunks_of(&catalogs).err().expect("refused"));
+        assert!(refused.contains("cannot name a directory"), "{refused}");
+    }
+
+    #[test]
+    fn a_service_catalog_never_speaks_for_bones_and_other_locales_are_skipped() {
+        let catalogs = Catalogs {
+            platform: vec![(
+                "xx".to_owned(),
+                r#"{"bones.errors.A.title":"x"}"#.to_owned(),
+            )],
+            service: vec![(
+                "fr".to_owned(),
+                r#"{"bones.errors.A.title":"hijack",".errors.Z.title":"z"}"#.to_owned(),
+            )],
+        };
+        assert!(chunks_of(&catalogs).expect("chunks").is_empty());
+    }
+
+    #[test]
+    fn the_generated_module_binds_both_members_to_the_wasm_exports() {
+        let package = package_for(false);
+        let module = catalogs_ts(&package);
+        assert!(module.starts_with(
+            "// SPDX-License-Identifier: MIT\n// Generated by api-bones-sdk-gen; do not edit.\n"
+        ));
+        assert!(module.contains("makeErrorFormatter({"));
+        assert!(module.contains("loaded().resolve_error(error, locale)"));
+        assert!(module.contains("wasm.negotiate_locale(locale)"));
+        assert!(module.contains("wasm.__api_bones_load_bones_catalog(tag, chunk.default)"));
+        assert!(module.contains("wasm.register_catalog(emitter, tag, chunk.default)"));
+        assert!(module.contains("pending.catch(() => imports.delete(tag));"));
+        assert!(!module.contains("registerErrorCatalog"));
+        assert!(!module.contains("bones.errors."));
+        let files = generated(WIDGETS, PROTO).expect("generated");
+        assert!(files["src/generated/index.ts"].contains(
+            "export { FormatErrorOptionError, formatError, loadErrorCatalog } from \"./catalogs.js\";"
+        ));
+        assert!(files.contains_key("src/generated/error-catalogs/loaders.generated.ts"));
+    }
+
+    #[test]
+    fn the_catalogs_of_a_crate_are_the_platform_ones_and_those_in_its_catalogs_errors_directory() {
         let none = scratch("no-catalogs");
         let bare = Catalogs::of(&none).expect("catalogs");
         assert!(bare.platform.iter().any(|(locale, _)| locale == "en"));
         assert!(bare.service.is_empty());
         let home = scratch("catalogs");
-        let dir = home.join("catalogs");
+        let dir = home.join("catalogs").join("errors");
         std::fs::create_dir_all(&dir).expect("a directory");
         std::fs::write(dir.join("fr.json"), "{}").expect("a catalog");
         std::fs::write(dir.join("en.json"), "{}").expect("a catalog");
@@ -2657,13 +3231,13 @@ impl C {
         let files = generated(OPTIONED, PROTO).expect("generated");
         let client = &files["src/generated/client.ts"];
         assert!(client.contains(
-            "a: new A(wasm.svc__A.svc__A__new(baseUrl, hostOf(session, sink), toBinary(WidgetsOptionsSchema, create(WidgetsOptionsSchema, { tenant: opts?.tenant, retries: opts?.retries })), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),"
+            "a: new A(wasm.svc__A.svc__A__new(baseUrl, host, toBinary(WidgetsOptionsSchema, create(WidgetsOptionsSchema, { tenant: opts?.tenant, retries: opts?.retries })), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),"
         ));
         assert!(client.contains(
-            "b: new B(wasm.svc__B.svc__B__new(baseUrl, hostOf(session, sink), toBinary(OtherOptionsSchema, create(OtherOptionsSchema, { tenant: opts?.tenant })), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),"
+            "b: new B(wasm.svc__B.svc__B__new(baseUrl, host, toBinary(OtherOptionsSchema, create(OtherOptionsSchema, { tenant: opts?.tenant })), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),"
         ));
         assert!(client.contains(
-            "c: new C(wasm.svc__C.svc__C__new(baseUrl, hostOf(session, sink), new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),"
+            "c: new C(wasm.svc__C.svc__C__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),"
         ));
     }
 
@@ -2707,6 +3281,27 @@ impl C {
             message.contains("`t.v1.OtherOptions` is missing"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn a_client_left_with_no_export_of_a_listed_surface_is_not_emitted() {
+        let browser = "\n#[client(surface = \"t\", proto = generated::t::v1)]\nimpl Browser {\n    #[export]\n    pub async fn ping(&self) -> Result<(), Error> { body() }\n}\n";
+        let model = model_of(&format!("{WIDGETS}{browser}"));
+        let mut package = package_for(false);
+        package.spec = spec_of(&model);
+        package.spec.unlisted.insert("t".to_owned());
+        package.wasm_sha256 = "ab".repeat(32);
+        let files: BTreeMap<String, String> = generate(&model, &package, &testkit::compile(PROTO))
+            .expect("generated")
+            .into_iter()
+            .collect();
+        let client = &files["src/generated/client.ts"];
+        assert!(client.contains("export class Widgets {"), "{client}");
+        assert!(!client.contains("Browser"), "{client}");
+        assert!(!client.contains("browser"), "{client}");
+        assert!(!files["l2-methods.json"].contains("Browser"));
+        assert!(!files["api-surface.d.ts"].contains("Browser"));
+        assert!(!files["src/generated/index.ts"].contains("Browser"));
     }
 
     #[test]
@@ -2769,5 +3364,15 @@ impl C {
         let errors = errors_ts(&model, "MIT");
         assert!(errors.contains("export { BonesError, PageError, isCursorRejected } from"));
         assert!(errors.contains("export type WidgetErrorCode = \"GONE\" | \"BUSY\";"));
+    }
+
+    #[test]
+    fn a_schema_is_named_for_its_message_and_qualified_when_a_global_has_that_name() {
+        assert_eq!(schema_name("contract.sdk.v1.Widget"), "WidgetSchema");
+        assert_eq!(
+            schema_name("contract.sdk.v1.Number"),
+            "contract_sdk_v1_NumberSchema"
+        );
+        assert_eq!(schema_name("Bare"), "BareSchema");
     }
 }

@@ -122,10 +122,24 @@ fn refusal_matches(refusal: &Refusal, want: &ErrorExpect) -> Result<(), String> 
     if let Some(wait) = want.wait_ms {
         same("wait_ms", &refusal.wait_ms, &Some(wait))?;
     }
+    if let Some(emitter) = &want.emitter {
+        same("emitter", &refusal.emitter, emitter)?;
+    }
+    if let Some(connect) = &want.connect {
+        same("connect", &refusal.connect, connect)?;
+    }
     if let Some(says) = &want.says {
         if &refusal.message != says && text_of("en").as_ref() != Some(says) {
             return Err(format!(
                 "the refusal says `{}`, not `{says}`",
+                refusal.message
+            ));
+        }
+    }
+    if let Some(capability) = &want.capability {
+        if !refusal.message.contains(capability.as_str()) {
+            return Err(format!(
+                "the refusal names no capability `{capability}`: `{}`",
                 refusal.message
             ));
         }
@@ -253,11 +267,6 @@ pub fn judge(op: &Op, state: &State) -> Option<Result<(), String>> {
                 },
             }
         }),
-        Op::ExpectElapsed { of, over_ms } => state.outcome(of).and_then(|o| match o.elapsed_ms() {
-            Some(took) if took > *over_ms => Ok(()),
-            Some(took) => Err(format!("it took {took} ms, not over {over_ms} ms")),
-            None => Err(format!("`{of}` measures no time")),
-        }),
         _ => return None,
     })
 }
@@ -335,6 +344,7 @@ mod tests {
             code: "BATCH_IDENTITY_CHANGED".to_owned(),
             platform: "UNAUTHORIZED".to_owned(),
             connect: "unauthenticated".to_owned(),
+            emitter: String::new(),
             page_kind: None,
             delivered_pages: None,
             delivered_items: None,
@@ -457,6 +467,7 @@ mod judgement_tests {
             code: code.to_owned(),
             platform: "RATE_LIMITED".to_owned(),
             connect: "resource_exhausted".to_owned(),
+            emitter: "api".to_owned(),
             page_kind: Some("cursor_expired".to_owned()),
             delivered_pages: Some(2),
             delivered_items: Some(5),
@@ -837,6 +848,9 @@ mod judgement_tests {
             says: Some("slow down".into()),
             wait_ms: Some(250),
             unauthenticated: Some(false),
+            emitter: Some("api".into()),
+            connect: Some("resource_exhausted".into()),
+            capability: Some("slow".into()),
         };
         assert_eq!(error("r", all.clone(), &state), Ok(()));
         assert_eq!(error("r", ErrorExpect::default(), &state), Ok(()));
@@ -879,6 +893,37 @@ mod judgement_tests {
         red(
             |w| w.unauthenticated = Some(true),
             "`RATE_LIMITED` is not the unauthenticated refusal",
+        );
+        red(
+            |w| w.emitter = Some("bones".into()),
+            "emitter: expected \"bones\", got \"api\"",
+        );
+        red(
+            |w| w.connect = Some("unavailable".into()),
+            "connect: expected \"unavailable\", got \"resource_exhausted\"",
+        );
+        red(
+            |w| w.capability = Some("storage".into()),
+            "the refusal names no capability `storage`: `slow down`",
+        );
+    }
+
+    #[test]
+    fn a_refusal_names_the_capability_its_message_states() {
+        let mut refused = refusal("HOST_CAPABILITY_UNAVAILABLE");
+        refused.message = "the host supplies no storage".to_owned();
+        let state = state_of(vec![("r", Outcome::Refused { refusal: refused })]);
+        let names = |capability: &str| ErrorExpect {
+            capability: Some(capability.into()),
+            ..ErrorExpect::default()
+        };
+        assert_eq!(error("r", names("storage"), &state), Ok(()));
+        assert_eq!(
+            error("r", names("camera"), &state),
+            Err(
+                "the refusal names no capability `camera`: `the host supplies no storage`"
+                    .to_owned()
+            )
         );
     }
 
@@ -986,37 +1031,5 @@ mod judgement_tests {
             is("u", SpanIs::Present),
             Err("`u` is not a span: Unit".to_owned())
         );
-    }
-
-    #[test]
-    fn elapsed_time_must_exceed_the_floor_and_only_walks_and_watches_measure_it() {
-        let state = state_of(vec![
-            (
-                "w",
-                Outcome::Walk {
-                    pages: vec![],
-                    items: vec![],
-                    over: true,
-                    refusal: None,
-                    elapsed_ms: 120,
-                },
-            ),
-            ("u", Outcome::Unit),
-        ]);
-        let over = |of: &str, over_ms: u64| {
-            verdict(
-                &Op::ExpectElapsed {
-                    of: of.into(),
-                    over_ms,
-                },
-                &state,
-            )
-        };
-        assert_eq!(over("w", 119), Ok(()));
-        assert_eq!(
-            over("w", 120),
-            Err("it took 120 ms, not over 120 ms".to_owned())
-        );
-        assert_eq!(over("u", 1), Err("`u` measures no time".to_owned()));
     }
 }

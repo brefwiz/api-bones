@@ -161,6 +161,43 @@ async fn end_with_a_gate_still_held_is_red() {
     call.abort();
 }
 
+/// Two fixtures run as two peers of the fleet: each counts the requests it
+/// served itself, asked of its own control plane.
+#[tokio::test]
+async fn two_fixtures_count_the_requests_each_served() {
+    let (http, right) = serve().await;
+    let (_, wrong) = serve().await;
+    let token = begin(&http, &right).await;
+    let wrong_token = begin(&http, &wrong).await;
+    let (_, scripted) = send(
+        &http,
+        Method::POST,
+        &format!("{right}/op"),
+        Some(json!({"token": token, "op": {"op": "widget", "id": "w1", "name": "Anvil", "kind": "tool"}})),
+    )
+    .await;
+    assert_eq!(scripted, json!({"ok": true}));
+    let (status, _) = send(
+        &http,
+        Method::POST,
+        &format!("{right}/{token}/contract.v1.WidgetsService/GetWidget"),
+        Some(json!({"id": "w1"})),
+    )
+    .await;
+    assert_eq!(status, 200);
+
+    for (base, token, served) in [(&right, &token, 1), (&wrong, &wrong_token, 0)] {
+        let (_, counted) = send(
+            &http,
+            Method::POST,
+            &format!("{base}/op"),
+            Some(json!({"token": token, "op": {"op": "count", "eq": served, "method": "WidgetsService/GetWidget"}})),
+        )
+        .await;
+        assert_eq!(counted, json!({"ok": true}), "{base} served {served}");
+    }
+}
+
 #[tokio::test]
 async fn a_held_request_the_script_refuses_is_held_before_it_hears_the_refusal() {
     let (http, base) = serve().await;
@@ -184,4 +221,112 @@ async fn a_held_request_the_script_refuses_is_held_before_it_hears_the_refusal()
     let (status, refused) = call.await.unwrap();
     assert_eq!(status, 503);
     assert_eq!(refused["code"], "unavailable");
+}
+
+async fn send_with(http: &Http, url: &str, cookie: Option<&str>) -> (u16, http::HeaderMap, Value) {
+    let mut builder = Request::builder()
+        .method(Method::POST)
+        .uri(url)
+        .header("content-type", "application/json");
+    if let Some(cookie) = cookie {
+        builder = builder.header("cookie", cookie);
+    }
+    let request = builder.body(Full::new(Bytes::from("{}"))).unwrap();
+    let response = http.request(request).await.unwrap();
+    let status = response.status().as_u16();
+    let headers = response.headers().clone();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        headers,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn tokenless_open_session_sets_the_cookie_and_the_csrf_header() {
+    let (http, base) = serve().await;
+    let _token = begin(&http, &base).await;
+    let (status, headers, body) = send_with(
+        &http,
+        &format!("{base}/contract.v1.SessionService/OpenSession"),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(body["session"], "s1");
+    let cookie = headers.get("set-cookie").unwrap().to_str().unwrap();
+    assert!(cookie.starts_with("bw_session=s1;"), "{cookie}");
+    assert_eq!(headers.get("x-csrf-token").unwrap(), "csrf-s1");
+}
+
+#[tokio::test]
+async fn tokenless_who_am_i_returns_the_session_of_the_cookie() {
+    let (http, base) = serve().await;
+    let _token = begin(&http, &base).await;
+    let (status, headers, body) = send_with(
+        &http,
+        &format!("{base}/contract.v1.SessionService/WhoAmI"),
+        Some("other=1; bw_session=s1"),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(body["session"], "s1");
+    assert_eq!(headers.get("x-csrf-token").unwrap(), "csrf-s1");
+}
+
+#[tokio::test]
+async fn public_who_am_i_without_a_cookie_is_empty() {
+    let (http, base) = serve().await;
+    let _token = begin(&http, &base).await;
+    let (status, headers, body) = send_with(
+        &http,
+        &format!("{base}/public/contract.v1.SessionService/WhoAmI"),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert!(body["session"].as_str().is_none_or(str::is_empty), "{body}");
+    assert!(headers.get("x-csrf-token").is_none());
+}
+
+#[tokio::test]
+async fn a_revoked_session_is_unauthenticated() {
+    let (http, base) = serve().await;
+    let token = begin(&http, &base).await;
+    let (_, _, opened) = send_with(
+        &http,
+        &format!("{base}/contract.v1.SessionService/OpenSession"),
+        None,
+    )
+    .await;
+    let session = opened["session"].as_str().unwrap();
+    let (status, ran) = send(
+        &http,
+        Method::POST,
+        &format!("{base}/op"),
+        Some(json!({"token": token, "op": {"op": "revoke_session", "session": session}})),
+    )
+    .await;
+    assert_eq!((status, ran), (200, json!({"ok": true})));
+    let (status, _, _) = send_with(
+        &http,
+        &format!("{base}/contract.v1.SessionService/WhoAmI"),
+        Some(&format!("bw_session={session}")),
+    )
+    .await;
+    assert_eq!(status, 401);
+}
+
+#[tokio::test]
+async fn tokenless_call_with_no_open_scenario_is_not_found() {
+    let (http, base) = serve().await;
+    let (status, _, body) = send_with(
+        &http,
+        &format!("{base}/contract.v1.SessionService/WhoAmI"),
+        None,
+    )
+    .await;
+    assert_eq!(status, 404);
+    assert_eq!(body["ok"], false);
 }

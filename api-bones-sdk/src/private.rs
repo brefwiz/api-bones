@@ -18,6 +18,13 @@ use crate::BOUNDARY;
 use crate::error::Error;
 use crate::handle::{Handle, ListCall};
 
+pub use crate::object::{
+    HANDLE_LEN, Table as ObjectTable, free as object_free, get as object_get, put as object_put,
+};
+pub use api_bones_i18n::{
+    ErrorIdentity, NotLoaded, Resolved, load_bones_catalog, negotiate_locale, register_catalog,
+    resolve,
+};
 pub use buffa::MessageName;
 pub use serde_json;
 

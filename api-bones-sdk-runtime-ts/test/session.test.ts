@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { fromBinary } from "@bufbuild/protobuf";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BonesError, JsSpanSink, RUNTIME_BOUNDARY, hostOf, pageOrigin, type Credential, type CredentialAsk, type SdkSession } from "../src/index.js";
+import { BonesError, JsSpanSink, RUNTIME_BOUNDARY, hostOf, installHostIoDefaults, pageOrigin, type Credential, type CredentialAsk, type KeyValueStore, type SdkSession } from "../src/index.js";
 import { CredentialAnswerSchema } from "../src/generated/bones/sdk/v1/boundary_pb.js";
 
 const alice: Credential = { subject: "alice", org: "acme", headers: { authorization: "Bearer a" } };
@@ -157,5 +157,32 @@ describe("pageOrigin", () => {
       connectCode: "invalid_argument",
       message: "no page origin; pass baseUrl",
     });
+  });
+});
+
+describe("hostOf host I/O", () => {
+  const memory = (): KeyValueStore => {
+    const items = new Map<string, string>();
+    return {
+      getItem: (key) => items.get(key) ?? null,
+      setItem: (key, value) => void items.set(key, value),
+      removeItem: (key) => void items.delete(key),
+    };
+  };
+  afterEach(() => installHostIoDefaults({}));
+
+  it("has no store, channel or resume signal when the entry supplies no default", () => {
+    const host = hostOf({ credential: "anonymous" }, new JsSpanSink());
+    expect([host.durableStore, host.tabStore, host.channel, host.onResume]).toEqual([null, null, null, null]);
+  });
+
+  it("takes the default of the entry for an omitted member, the caller's for a named one and none for null", () => {
+    const fallback = memory();
+    const own = memory();
+    installHostIoDefaults({ durableStore: fallback, tabStore: fallback });
+    const host = hostOf({ credential: "anonymous", hostIo: { durableStore: own, tabStore: null } }, new JsSpanSink());
+    expect(host.durableStore).toBe(own);
+    expect(host.tabStore).toBeNull();
+    expect(hostOf({ credential: "anonymous" }, new JsSpanSink()).durableStore).toBe(fallback);
   });
 });

@@ -111,12 +111,21 @@ jobs:
         with:
           checkout: "false"
           make-target: ci-release-readiness
+      # One target-dir snapshot for the three compiling steps below. A cache
+      # item is named by the job, not the class, so a second restore/save pair
+      # in this job overwrites the first one's item and its branch pointer; the
+      # composites' own pairs are therefore off and this one brackets them.
+      - id: rust-cache-restore
+        uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/rust-cache-restore@main
+        with:
+          job-class: cargo-package
       # Shares this worker with the packaging proof above: both compile the
       # workspace, so a separate job would reserve a second one to rebuild it.
       - id: lib-crate-publish-gate
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/lib-crate-publish-gate@main
         with:
           checkout: "false"
+          target-cache: "off"
       # And with clippy: cargo-package and clippy held the same DAG position
       # (same worker class, same `if`, no needs, no dependents) -- a bare
       # concurrency split that bought nothing a phase would not.
@@ -124,15 +133,10 @@ jobs:
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/clippy@main
         with:
           checkout: "false"
+          target-cache: "off"
       # The runtime seam's wasm32 suite, run in Node. It shares this worker
       # with the lint step, whose ci-wasm prerequisite compiles the same
       # wasm32 crates, so a separate job would reserve a worker to rebuild them.
-      # make-target embeds no target-dir cache, so this step restores and
-      # saves its own snapshot beside sccache.
-      - id: rust-cache-restore
-        uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/rust-cache-restore@main
-        with:
-          job-class: cargo-package-wasm-test
       - id: wasm-test
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/make-target@main
         with:
@@ -156,8 +160,9 @@ jobs:
         if: ${{ always() }}
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/rust-cache-save@main
         with:
-          job-class: cargo-package-wasm-test
+          job-class: cargo-package
       - id: sccache-stats
+        if: ${{ always() }}
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/sccache-stats@main
   # The instrumented build, archived once for the coverage job.
   # DAG contract: requirement = the instrumented test binaries, compiled off the
@@ -201,19 +206,21 @@ jobs:
         with:
           artifact-name: rustdoc-json
       - id: sccache-stats
+        if: ${{ always() }}
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/sccache-stats@main
       - id: upload-coverage-archive
         uses: actions/uploadArtifact
         with:
           path: "target/coverage-nextest-archive.tar.zst"
 
-  # Every binary and library the kotlin and typescript lanes run, compiled once.
+  # Every binary, library and test executable the e2e lanes run, compiled once.
   # DAG contract: requirement = the archive of everything those lanes run (the
   # fixture, the lane and generator binaries, the test service's Layer 2
-  # library, the TypeScript packages ci-sdk-autogenerate wrote, BUILD and
-  # SHA256SUMS) and the stream doctests, which only compile at run time, pass;
+  # library, the test executables the rust lane starts from the archive, the
+  # TypeScript packages ci-sdk-autogenerate wrote, BUILD and SHA256SUMS) and the
+  # stream doctests, which only compile at run time, pass;
   # outputs = the archive (dist/e2e-test-bins.tar.zst), the one producer of
-  # gate-e2e-1 and gate-e2e-2 (gate-e2e-0 compiles its own cargo tests); needs
+  # gate-e2e-0..2 + gate-e2e-browser; needs
   # = rc-tree-proof, checks. No services: it compiles and runs no scenario.
   # It builds on the default architecture, an x86_64 worker: the Kotlin package
   # carries the linux-x86-64 library. Reservation: 24576, the ram-build profile
@@ -280,6 +287,7 @@ jobs:
         with:
           job-class: e2e-prebuild
       - id: sccache-stats
+        if: ${{ always() }}
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/sccache-stats@main
 
   ts:
@@ -314,6 +322,11 @@ jobs:
       CI_CACHE_S3_URL: ${{ vars.brefwiz-vars.CI_CACHE_S3_URL }}
       CI_CACHE_KEY_ID: ${{ vars.brefwiz-pr-readonly.CI_CACHE_KEY_ID }}
       CI_CACHE_KEY_SECRET: ${{ vars.brefwiz-pr-readonly.CI_CACHE_KEY_SECRET }}
+      # Two snapshots, each under the restore cap by itself: the job's own
+      # tree (`host`) and the TypeScript lane's `testkit` wasm tree, restored
+      # beside it and exported as RUST_CACHE_TARGET_DIR_TS_LANEWASM.
+      RC_TREE: host
+      RC_EXTRA_CLASSES: "ts-lanewasm"
     steps:
       # History is read here: the runtime floor lane asks the package-lane
       # planner, which reads each lane's commits since its last tag.
@@ -347,9 +360,11 @@ jobs:
             echo "::error::ts: the postgres service this job declares is not reachable at postgres:5432." >&2
             exit 1
           fi
-      # The Rust builds of the two steps below run outside any composite that
+      # The Rust builds of the `run:` steps below run outside any composite that
       # embeds a target-dir cache, so this job restores and saves its own
-      # snapshot beside sccache.
+      # snapshot beside sccache. The restore exports the item's target dir only
+      # through its env file: each `run:` step that compiles sources it, or
+      # cargo writes to the image's target dir and the snapshot stays empty.
       - id: rust-cache-restore
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/rust-cache-restore@main
         with:
@@ -358,9 +373,29 @@ jobs:
         run: |
           #!/usr/bin/env bash
           set -euo pipefail
+          source /tmp/rust-cache.env 2>/dev/null || true
+          # The env file assigns an extra class's target dir without exporting it.
+          export RUST_CACHE_TARGET_DIR_TS_LANEWASM
           python3 /opt/ci-workflows/ci-scripts/ts-command.py \
             --kind build --timeout-seconds 1800 --log-file /tmp/ci-ts.log \
             -- make ci-ts
+      # The TypeScript lane's evidence (`lane typescript --check` runs first, so a
+      # dispatch that drifted from its generator uploads the expected file with
+      # it): the lane writes the tarball whether it passed or not.
+      - id: upload-sdk-evidence-typescript
+        if: ${{ always() }}
+        uses: actions/uploadArtifact
+        with:
+          path: "target/sdk-evidence-typescript.tar.gz"
+          if-no-files-found: warn
+      # The runtime's public declaration surface as this run emitted it: the
+      # copy a moved api-bones-sdk-runtime-ts/api-surface.d.ts is committed from.
+      - id: upload-sdk-runtime-api-surface
+        if: ${{ always() }}
+        uses: actions/uploadArtifact
+        with:
+          path: "api-bones-sdk-runtime-ts/api-surface.generated.d.ts"
+          if-no-files-found: warn
       # The Kotlin host of the generated-list smoke cases. In this job because
       # it runs against the test service ci-ts has just built; the compiler and
       # jars are the image's, so nothing resolves from Maven here.
@@ -368,6 +403,7 @@ jobs:
         run: |
           #!/usr/bin/env bash
           set -euo pipefail
+          source /tmp/rust-cache.env 2>/dev/null || true
           make ci-jvm-sdk-smoke
       # The Swift host of the generated-list smoke cases, in this job for the
       # same reason. The toolchain, protoc-gen-swift and the swift-protobuf
@@ -376,6 +412,7 @@ jobs:
         run: |
           #!/usr/bin/env bash
           set -euo pipefail
+          source /tmp/rust-cache.env 2>/dev/null || true
           make ci-swift-sdk-smoke
       # Emitted here rather than in the analysing job because the producer asks
       # the type checker which classes satisfy a port, so it needs the resolved
@@ -387,6 +424,7 @@ jobs:
         with:
           artifact-name: typerel-typescript
       - id: sccache-stats
+        if: ${{ always() }}
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/sccache-stats@main
       - id: rust-cache-save
         if: ${{ always() }}
@@ -458,6 +496,7 @@ jobs:
         run: |
           #!/usr/bin/env bash
           set -euo pipefail
+          source /tmp/rust-cache.env 2>/dev/null || true
           tools/wasm-size-probe/build-report.sh
           cat target/wasm-size/summary.md >> "${GITHUB_STEP_SUMMARY:-/dev/stdout}"
       - id: rust-cache-save
@@ -466,6 +505,7 @@ jobs:
         with:
           job-class: wasm-size-probe
       - id: sccache-stats
+        if: ${{ always() }}
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/sccache-stats@main
       - id: upload-wasm-size-report
         uses: actions/uploadArtifact
@@ -515,6 +555,7 @@ jobs:
           checkout: "false"
           make-target: ci-coverage-run ci-coverage-report
       - id: sccache-stats
+        if: ${{ always() }}
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/sccache-stats@main
 
   # Its own job because it is its own worker class: it compiles nothing and
@@ -548,14 +589,14 @@ jobs:
           typerel-artifact: typerel-typescript
 
   # Test partition 0 of the e2e lanes (rust): make ci-e2e-lane-0, defined in
-  # mk/e2e-fanout.mk, runs the lane the index names, so the three jobs are one
-  # spec.
-  # DAG contract: requirement = the lane the index names passes inside its
-  # deadline (the rust lane compiles and runs its own cargo tests against warm
-  # caches; the kotlin and typescript lanes run from the unpacked archive and
-  # compile nothing); outputs = e2e-lane-0.tar.gz (status, timings and, for the
-  # rust lane, the recorded goldens and generated suites), the one artifact
-  # gate-e2e-join reads from this partition, plus the lane's evidence; needs =
+  # mk/e2e-fanout.mk, unpacks the archive, compiles and runs the sdk-call
+  # contract package (e2e-sdk-call-rust) and then runs the lane the index names.
+  # DAG contract: requirement = the sdk-call contract targets pass and the rust
+  # lane passes from the unpacked archive, compiling nothing more; neither has a
+  # deadline of its own and both run under this job's limit;
+  # outputs = e2e-lane-0.tar.gz (status, timings and the recorded goldens and
+  # generated suites), the one artifact gate-e2e-join reads from this partition,
+  # plus the lane's evidence and the cucumber reports of the verdict; needs =
   # e2e-prebuild, the archive producer. It executes against Postgres, so it runs
   # with its service on the ram-build profile, on the amd64 worker the archive
   # was built on (no arm64 opt-in).
@@ -617,30 +658,29 @@ jobs:
         with:
           name: "e2e-test-bins.tar.zst"
           path: "dist/"
-      # make-target embeds no target-dir cache, so this job restores and saves
-      # its own snapshot beside sccache. Every partition carries the same
-      # specs, so the kotlin and typescript lanes restore a cache they do not
-      # use.
+      # make-target embeds no target-dir cache, so every lane restores and saves
+      # a snapshot beside sccache, under its own job class.
       - id: rust-cache-restore
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/rust-cache-restore@main
         with:
-          job-class: gate-e2e
+          job-class: gate-e2e-0
       # A report the restored target directory carries is not this run's.
       - id: e2e-lane-junit-clear
         run: |
           #!/usr/bin/env bash
           set -euo pipefail
-          rm -f target/cucumber-junit-*.xml
-      # The rust lane compiles and runs its cargo tests; the other lanes verify
-      # the archive, link its files where the test executables expect them and
-      # run under their deadline. The tarball is complete whether the lane
-      # passed or not, except where the rust lane fails before its seal.
+          rm -f target/cucumber-junit-*.xml target/sdk-goldens.tar.gz target/sdk-generated.tar.gz target/sdk-browser-generated.tar.gz
+      # The target verifies the archive, generates the packages, compiles and
+      # runs the sdk-call contract, links the archive's files where the test
+      # executables expect them and runs the rust lane from them. The lane's
+      # tarball is complete whether the lane passed or not.
       - id: e2e-lane
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/make-target@main
         with:
           checkout: "false"
           make-target: ci-e2e-lane-0
-      # The cucumber reports for the verdict (the rust lane writes them).
+      # The cucumber reports for the verdict (the sdk-call contract targets and
+      # the rust lane write them, under separate stems).
       # stage_junit.py redacts them and names each
       # verdict-junit__gate-e2e-0__e2e-rust__scenario__<n>.xml.
       - id: verdict-junit-stage
@@ -675,6 +715,11 @@ jobs:
             echo "== $f"
             cat "$f" 2>/dev/null || echo "unavailable"
           done | tee target/e2e-lane-out/e2e-lane-memory-0.log
+          # A run that stops before the lane tars anything still hands what it
+          # recorded to the job's results.
+          for f in sdk-goldens sdk-generated sdk-browser-generated; do
+            if [ -f "target/$f.tar.gz" ]; then cp "target/$f.tar.gz" target/e2e-lane-out/; fi
+          done
       # What the lane wrote: the status, every evidence tarball of the lane and
       # the memory log, each under a name only this partition produces.
       - id: upload-e2e-lane-out
@@ -690,21 +735,20 @@ jobs:
           path: "target/e2e-lane-0.tar.gz"
           if-no-files-found: warn
       - id: sccache-stats
+        if: ${{ always() }}
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/sccache-stats@main
       - id: rust-cache-save
         if: ${{ always() }}
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/rust-cache-save@main
         with:
-          job-class: gate-e2e
+          job-class: gate-e2e-0
 
   # Test partition 1 of the e2e lanes (kotlin): make ci-e2e-lane-1, defined in
-  # mk/e2e-fanout.mk, runs the lane the index names, so the three jobs are one
-  # spec.
+  # mk/e2e-fanout.mk, runs the lane the index names.
   # DAG contract: requirement = the lane the index names passes inside its
-  # deadline (the rust lane compiles and runs its own cargo tests against warm
-  # caches; the kotlin and typescript lanes run from the unpacked archive and
-  # compile nothing); outputs = e2e-lane-1.tar.gz (status, timings and, for the
-  # rust lane, the recorded goldens and generated suites), the one artifact
+  # deadline (the lane runs from the unpacked archive and compiles nothing; it
+  # restores and saves the target-dir cache of its own job class);
+  # outputs = e2e-lane-1.tar.gz (status and timings), the one artifact
   # gate-e2e-join reads from this partition, plus the lane's evidence; needs =
   # e2e-prebuild, the archive producer. It executes against Postgres, so it runs
   # with its service on the ram-build profile, on the amd64 worker the archive
@@ -767,24 +811,22 @@ jobs:
         with:
           name: "e2e-test-bins.tar.zst"
           path: "dist/"
-      # make-target embeds no target-dir cache, so this job restores and saves
-      # its own snapshot beside sccache. Every partition carries the same
-      # specs, so the kotlin and typescript lanes restore a cache they do not
-      # use.
+      # make-target embeds no target-dir cache, so every lane restores and saves
+      # a snapshot beside sccache, under its own job class.
       - id: rust-cache-restore
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/rust-cache-restore@main
         with:
-          job-class: gate-e2e
+          job-class: gate-e2e-1
       # A report the restored target directory carries is not this run's.
       - id: e2e-lane-junit-clear
         run: |
           #!/usr/bin/env bash
           set -euo pipefail
-          rm -f target/cucumber-junit-*.xml
-      # The rust lane compiles and runs its cargo tests; the other lanes verify
-      # the archive, link its files where the test executables expect them and
-      # run under their deadline. The tarball is complete whether the lane
-      # passed or not, except where the rust lane fails before its seal.
+          rm -f target/cucumber-junit-*.xml target/sdk-goldens.tar.gz target/sdk-generated.tar.gz target/sdk-browser-generated.tar.gz
+      # Every lane verifies the archive, links its files where the test
+      # executables expect them and runs; the rust lane starts the test
+      # executables of the archive and the others run under their deadline. The
+      # tarball is complete whether the lane passed or not.
       - id: e2e-lane
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/make-target@main
         with:
@@ -825,6 +867,11 @@ jobs:
             echo "== $f"
             cat "$f" 2>/dev/null || echo "unavailable"
           done | tee target/e2e-lane-out/e2e-lane-memory-1.log
+          # A run that stops before the lane tars anything still hands what it
+          # recorded to the job's results.
+          for f in sdk-goldens sdk-generated sdk-browser-generated; do
+            if [ -f "target/$f.tar.gz" ]; then cp "target/$f.tar.gz" target/e2e-lane-out/; fi
+          done
       # What the lane wrote: the status, every evidence tarball of the lane and
       # the memory log, each under a name only this partition produces.
       - id: upload-e2e-lane-out
@@ -840,21 +887,20 @@ jobs:
           path: "target/e2e-lane-1.tar.gz"
           if-no-files-found: warn
       - id: sccache-stats
+        if: ${{ always() }}
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/sccache-stats@main
       - id: rust-cache-save
         if: ${{ always() }}
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/rust-cache-save@main
         with:
-          job-class: gate-e2e
+          job-class: gate-e2e-1
 
   # Test partition 2 of the e2e lanes (typescript): make ci-e2e-lane-2, defined in
-  # mk/e2e-fanout.mk, runs the lane the index names, so the three jobs are one
-  # spec.
+  # mk/e2e-fanout.mk, runs the lane the index names.
   # DAG contract: requirement = the lane the index names passes inside its
-  # deadline (the rust lane compiles and runs its own cargo tests against warm
-  # caches; the kotlin and typescript lanes run from the unpacked archive and
-  # compile nothing); outputs = e2e-lane-2.tar.gz (status, timings and, for the
-  # rust lane, the recorded goldens and generated suites), the one artifact
+  # deadline (the lane runs from the unpacked archive and compiles nothing; it
+  # restores and saves the target-dir cache of its own job class);
+  # outputs = e2e-lane-2.tar.gz (status and timings), the one artifact
   # gate-e2e-join reads from this partition, plus the lane's evidence; needs =
   # e2e-prebuild, the archive producer. It executes against Postgres, so it runs
   # with its service on the ram-build profile, on the amd64 worker the archive
@@ -917,24 +963,22 @@ jobs:
         with:
           name: "e2e-test-bins.tar.zst"
           path: "dist/"
-      # make-target embeds no target-dir cache, so this job restores and saves
-      # its own snapshot beside sccache. Every partition carries the same
-      # specs, so the kotlin and typescript lanes restore a cache they do not
-      # use.
+      # make-target embeds no target-dir cache, so every lane restores and saves
+      # a snapshot beside sccache, under its own job class.
       - id: rust-cache-restore
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/rust-cache-restore@main
         with:
-          job-class: gate-e2e
+          job-class: gate-e2e-2
       # A report the restored target directory carries is not this run's.
       - id: e2e-lane-junit-clear
         run: |
           #!/usr/bin/env bash
           set -euo pipefail
-          rm -f target/cucumber-junit-*.xml
-      # The rust lane compiles and runs its cargo tests; the other lanes verify
-      # the archive, link its files where the test executables expect them and
-      # run under their deadline. The tarball is complete whether the lane
-      # passed or not, except where the rust lane fails before its seal.
+          rm -f target/cucumber-junit-*.xml target/sdk-goldens.tar.gz target/sdk-generated.tar.gz target/sdk-browser-generated.tar.gz
+      # Every lane verifies the archive, links its files where the test
+      # executables expect them and runs; the rust lane starts the test
+      # executables of the archive and the others run under their deadline. The
+      # tarball is complete whether the lane passed or not.
       - id: e2e-lane
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/make-target@main
         with:
@@ -975,6 +1019,11 @@ jobs:
             echo "== $f"
             cat "$f" 2>/dev/null || echo "unavailable"
           done | tee target/e2e-lane-out/e2e-lane-memory-2.log
+          # A run that stops before the lane tars anything still hands what it
+          # recorded to the job's results.
+          for f in sdk-goldens sdk-generated sdk-browser-generated; do
+            if [ -f "target/$f.tar.gz" ]; then cp "target/$f.tar.gz" target/e2e-lane-out/; fi
+          done
       # What the lane wrote: the status, every evidence tarball of the lane and
       # the memory log, each under a name only this partition produces.
       - id: upload-e2e-lane-out
@@ -990,25 +1039,170 @@ jobs:
           path: "target/e2e-lane-2.tar.gz"
           if-no-files-found: warn
       - id: sccache-stats
+        if: ${{ always() }}
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/sccache-stats@main
       - id: rust-cache-save
         if: ${{ always() }}
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/rust-cache-save@main
         with:
-          job-class: gate-e2e
+          job-class: gate-e2e-2
+
+  # The TypeScript browser host lane (B01-B09 in headless Chromium): make
+  # ci-e2e-lane-3, defined in mk/e2e-fanout.mk. It is not a partition of the
+  # gate-e2e-0..2 spec.
+  # DAG contract: requirement = the browser lane passes (it runs from the
+  # unpacked archive and compiles nothing); outputs = e2e-lane-3.tar.gz, read by
+  # gate-e2e-join, plus the lane's evidence; needs = e2e-prebuild, the archive
+  # producer. It is a separate job because only the playwright-runner model
+  # carries Chromium, and that model lacks the Rust/JDK toolchain. It holds no
+  # rust cache bracket. It runs the archive's amd64 executables, so it takes
+  # the e2e profile, which never lands on the arm64 node.
+  gate-e2e-browser:
+    needs: [e2e-prebuild]
+    if: ${{ (!startsWith(cds.event.ref, 'refs/heads/next-release/')) && (git.ref_name != 'rc' && !startsWith(git.ref, 'refs/heads/release-plz-') && !startsWith(git.ref, 'refs/heads/next-release/') && !startsWith(git.ref, 'refs/heads/auto-tag-release/') || !contains(jobs.rc-tree-proof.outputs.proven_jobs, ',gate-e2e-browser,')) }}
+    runs-on:
+      model: BREFWIZ/brefwiz/brefwiz/infra/brefwiz-playwright-runner@main
+      flavor: e2e
+      memory: "8192"
+    vars: [brefwiz-pr-readonly, brefwiz-vars]
+    env:
+      # The registry of the lane's installs, for every npm call of the job: the
+      # browser lane rewrites the lock it records from exactly this one.
+      NPM_CONFIG_REGISTRY: ${{ vars.brefwiz-vars.NPM_CONFIG_REGISTRY }}
+      # corepack reads its own variable only.
+      COREPACK_NPM_REGISTRY: ${{ vars.brefwiz-vars.NPM_CONFIG_REGISTRY }}
+      CARGO_REGISTRIES_BREFWIZ_TOKEN: ${{ vars.brefwiz-pr-readonly.CARGO_REGISTRIES_BREFWIZ_TOKEN }}
+      REGISTRY_USER: ${{ vars.brefwiz-pr-readonly.REGISTRY_USER }}
+      REGISTRY_TOKEN: ${{ vars.brefwiz-pr-readonly.REGISTRY_TOKEN }}
+      PACKAGE_READER_TOKEN: ${{ vars.brefwiz-pr-readonly.PACKAGE_READER_TOKEN }}
+      RUSTC_WRAPPER: sccache
+      SCCACHE_REDIS: ${{ vars.brefwiz-vars.SCCACHE_REDIS }}
+      CARGO_INCREMENTAL: "0"
+      CI_CACHE_S3_URL: ${{ vars.brefwiz-vars.CI_CACHE_S3_URL }}
+      CI_CACHE_KEY_ID: ${{ vars.brefwiz-pr-readonly.CI_CACHE_KEY_ID }}
+      CI_CACHE_KEY_SECRET: ${{ vars.brefwiz-pr-readonly.CI_CACHE_KEY_SECRET }}
+    steps:
+      # What the browser image holds of the tools and the browser this lane uses.
+      - id: image-tool-probe
+        run: |
+          #!/usr/bin/env bash
+          set -uo pipefail
+          for tool in tar zstd sha256sum make node python3; do
+            echo "== $tool: $(command -v "$tool" || echo missing)"
+            "$tool" --version 2>&1 | head -n 1
+          done
+          browsers="${PLAYWRIGHT_BROWSERS_PATH:-/ms-playwright}"
+          echo "== PLAYWRIGHT_BROWSERS_PATH=${PLAYWRIGHT_BROWSERS_PATH:-unset}, listing $browsers"
+          ls -la "$browsers" || true
+          for chrome in "$browsers"/chromium-*/chrome-linux*/chrome; do
+            echo "== chromium revision: $chrome"
+            "$chrome" --version 2>&1 | head -n 1
+          done
+      - id: checkout
+        uses: actions/checkout
+      - id: npm-auth
+        uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/npm-auth@main
+        with:
+          checkout: "false"
+          npm-token: ${{ vars.brefwiz-pr-readonly.PACKAGE_READER_TOKEN }}
+          registry-url: ${{ vars.brefwiz-vars.NPM_CONFIG_REGISTRY }}
+      # The sdk_wasm_integrity proof builds the test-service wrapper, whose
+      # api-bones-connect-ts takes its client identity from
+      # @brefwiz/spiffe-client on the Gitea registry. npm-auth appends to
+      # ~/.npmrc and the last @brefwiz:registry line wins, so this must come
+      # after the step above.
+      - id: configure-brefwiz-registry
+        uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/npm-auth@main
+        with:
+          checkout: "false"
+          npm-token: ${{ vars.brefwiz-pr-readonly.PACKAGE_READER_TOKEN }}
+          registry-url: "https://git.brefwiz.com/api/packages/brefwiz/npm/"
+      - id: download-e2e-test-bins
+        uses: actions/downloadArtifact
+        with:
+          name: "e2e-test-bins.tar.zst"
+          path: "dist/"
+      # A report the worker already holds is not this run's.
+      - id: e2e-lane-junit-clear
+        run: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          rm -f target/cucumber-junit-*.xml
+      # Every lane verifies the archive, links its files where the test
+      # executables expect them and runs; the rust lane starts the test
+      # executables of the archive and the others run under their deadline. The
+      # tarball is complete whether the lane passed or not.
+      - id: e2e-lane
+        uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/make-target@main
+        with:
+          checkout: "false"
+          make-target: ci-e2e-lane-3
+      # The cucumber reports for the verdict (the rust lane writes them).
+      # stage_junit.py redacts them and names each
+      # verdict-junit__gate-e2e-browser__e2e-rust__scenario__<n>.xml.
+      - id: verdict-junit-stage
+        if: ${{ always() }}
+        run: |
+          #!/usr/bin/env bash
+          set -uo pipefail
+          STAGE_JUNIT=/opt/ci-workflows/ci-scripts/verdict/stage_junit.py
+          if ! ls target/cucumber-junit-*.xml >/dev/null 2>&1; then
+            echo "gate-e2e-browser: this lane writes no cucumber report"
+          elif [ -r "$STAGE_JUNIT" ]; then
+            python3 "$STAGE_JUNIT" --glob 'target/cucumber-junit-*.xml' \
+              --job gate-e2e-browser --action e2e-rust --kind scenario
+          else
+            echo "::warning::verdict: this image predates $STAGE_JUNIT; this job's JUnit is not staged for the verdict manifest" >&2
+          fi
+      - id: verdict-junit-upload
+        if: ${{ always() }}
+        uses: actions/uploadArtifact
+        with:
+          path: /tmp/verdict-junit-stage/verdict-junit__*.xml
+          if-no-files-found: ignore
+      # The job cgroup's peak memory and OOM counters, in the job log and an
+      # artifact.
+      - id: e2e-lane-memory
+        if: ${{ always() }}
+        run: |
+          #!/usr/bin/env bash
+          set -uo pipefail
+          mkdir -p target/e2e-lane-out
+          for f in /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.events; do
+            echo "== $f"
+            cat "$f" 2>/dev/null || echo "unavailable"
+          done | tee target/e2e-lane-out/e2e-lane-memory-3.log
+      # What the lane wrote: the status, every evidence tarball of the lane and
+      # the memory log, each under a name only this job produces.
+      - id: upload-e2e-lane-out
+        if: ${{ always() }}
+        uses: actions/uploadArtifact
+        with:
+          path: "target/e2e-lane-out/*"
+          if-no-files-found: error
+      - id: upload-e2e-lane
+        if: ${{ always() }}
+        uses: actions/uploadArtifact
+        with:
+          path: "target/e2e-lane-3.tar.gz"
+          if-no-files-found: warn
+      - id: sccache-stats
+        if: ${{ always() }}
+        uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/sccache-stats@main
 
   # The one place the partitions meet.
-  # DAG contract: requirement = every partition's lane passed on this commit,
-  # and lane 0's recorded goldens, generated suites and generator snapshots are
-  # exactly the committed ones (sdk-call-tracked-guard); outputs = none, a gate
-  # judged by the verdict only; needs = gate-e2e-0, gate-e2e-1, gate-e2e-2. It
-  # downloads each partition's e2e-lane-<n>.tar.gz, which only that partition
+  # DAG contract: requirement = every lane job passed on this commit,
+  # and lane 0's recorded goldens, generated suites and generator snapshots and
+  # the browser lane's recorded lockfile are exactly the committed ones
+  # (sdk-call-tracked-guard); outputs = none, a gate
+  # judged by the verdict only; needs = gate-e2e-0..2 + gate-e2e-browser. It
+  # downloads each lane job's e2e-lane-<n>.tar.gz, which only that job
   # uploads, and names every lane that is missing or red. It compiles and runs
   # nothing else: the default profile (the checks profile refuses a make-target
   # step) with the rust cache off.
   # Reservation: 16384, the default profile pin.
   gate-e2e-join:
-    needs: [gate-e2e-0, gate-e2e-1, gate-e2e-2]
+    needs: [gate-e2e-0, gate-e2e-1, gate-e2e-2, gate-e2e-browser]
     if: ${{ (always()) && (!startsWith(cds.event.ref, 'refs/heads/next-release/')) && (git.ref_name != 'rc' && !startsWith(git.ref, 'refs/heads/release-plz-') && !startsWith(git.ref, 'refs/heads/next-release/') && !startsWith(git.ref, 'refs/heads/auto-tag-release/') || !contains(jobs.rc-tree-proof.outputs.proven_jobs, ',gate-e2e-join,')) }}
     runs-on:
       model: BREFWIZ/brefwiz/brefwiz/infra/brefwiz-ci@main
@@ -1035,6 +1229,12 @@ jobs:
         with:
           name: "e2e-lane-2.tar.gz"
           path: "dist/join/"
+      - id: download-e2e-lane-3
+        if: ${{ always() }}
+        uses: actions/downloadArtifact
+        with:
+          name: "e2e-lane-3.tar.gz"
+          path: "dist/join/"
       # The steps of the lanes ran against the trees their own run wrote, so
       # the job stays red until those are committed exactly as written.
       - id: e2e-join
@@ -1051,7 +1251,7 @@ jobs:
   # failed predecessor does not stop it. Nothing needs it: it gates no job
   # and no promotion.
   verdict:
-    needs: [rc-tree-proof, checks, cargo-package, coverage-build, e2e-prebuild, gate-e2e-0, gate-e2e-1, gate-e2e-2, gate-e2e-join, ts, coverage, duplication-typed, wasm-size-probe]
+    needs: [rc-tree-proof, checks, cargo-package, coverage-build, e2e-prebuild, gate-e2e-0, gate-e2e-1, gate-e2e-2, gate-e2e-browser, gate-e2e-join, ts, coverage, duplication-typed, wasm-size-probe]
     if: ${{ (always()) && (git.ref_name != 'rc' && !startsWith(git.ref, 'refs/heads/release-plz-') && !startsWith(git.ref, 'refs/heads/next-release/') && !startsWith(git.ref, 'refs/heads/auto-tag-release/') || !contains(jobs.rc-tree-proof.outputs.proven_jobs, ',verdict,')) }}
     runs-on:
       model: BREFWIZ/brefwiz/brefwiz/infra/brefwiz-ci@main
@@ -1074,7 +1274,8 @@ jobs:
             gate-e2e-0|e2e-prebuild|${{ needs.gate-e2e-0.result }}
             gate-e2e-1|e2e-prebuild|${{ needs.gate-e2e-1.result }}
             gate-e2e-2|e2e-prebuild|${{ needs.gate-e2e-2.result }}
-            gate-e2e-join|gate-e2e-0,gate-e2e-1,gate-e2e-2|${{ needs.gate-e2e-join.result }}
+            gate-e2e-browser|e2e-prebuild|${{ needs.gate-e2e-browser.result }}
+            gate-e2e-join|gate-e2e-0,gate-e2e-1,gate-e2e-2,gate-e2e-browser|${{ needs.gate-e2e-join.result }}
             ts|checks|${{ needs.ts.result }}
             coverage|coverage-build|${{ needs.coverage.result }}
             duplication-typed|coverage-build,ts|${{ needs.duplication-typed.result }}

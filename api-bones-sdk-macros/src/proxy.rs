@@ -25,6 +25,12 @@
 //! - The call's context is read by the lane's `Remote` as the call starts, so
 //!   the caller's trace fields cross with it; the generated code never names
 //!   `CallCtx`.
+//! - An object type `T` gets `TProxy(pub api_bones_sdk::lane::Client<T>)` and
+//!   its exports. An object crosses the lane as the id the lane keeps it under:
+//!   an export that returns one turns the id into its proxy
+//!   (`api_bones_sdk::lane::Client::opened`), and an object parameter goes in
+//!   the call's object list, in parameter order, never in the arguments
+//!   message. With no lane installed the proxy wraps the real object.
 //! - A `Result` whose error is a named type of the client cannot cross a lane,
 //!   which returns the SDK's error alone; the proxy is then a gated
 //!   `compile_error!`.
@@ -66,6 +72,10 @@ pub(crate) fn expand(
         Return::Result {
             error: api_bones_sdk_model::ErrorRef::Named(name),
             ..
+        }
+        | Return::Object {
+            error: Some(api_bones_sdk_model::ErrorRef::Named(name)),
+            ..
         } => Some((export.method.as_str(), name.as_str())),
         _ => None,
     });
@@ -80,6 +90,25 @@ pub(crate) fn expand(
         });
     }
     let proxy = format_ident!("{}Proxy", client.ty);
+    let mut methods = Vec::new();
+    for (export, member) in client.exports.iter().zip(members) {
+        let shell = Shell {
+            service,
+            client,
+            self_ty,
+            export,
+            member,
+        };
+        methods.push(shell.expand()?);
+    }
+    if client.object {
+        return Ok(quote! {
+            #gate
+            impl #proxy {
+                #(#methods)*
+            }
+        });
+    }
     let name = &client.ty;
     let private = private();
     let options = client.options.as_ref().map(|message| {
@@ -105,17 +134,6 @@ pub(crate) fn expand(
         })
     });
     let options = options.transpose()?;
-    let mut methods = Vec::new();
-    for (export, member) in client.exports.iter().zip(members) {
-        let shell = Shell {
-            service,
-            client,
-            self_ty,
-            export,
-            member,
-        };
-        methods.push(shell.expand()?);
-    }
     Ok(quote! {
         #gate
         #[derive(::core::clone::Clone)]
@@ -149,6 +167,49 @@ pub(crate) fn expand(
     })
 }
 
+/// The proxy of the object type `ty`: its type and nothing else; its exports
+/// are the ones of the type's own `#[client(object)]` impl.
+pub(crate) fn object(ty: &Ident) -> TokenStream {
+    let gate = gate();
+    let proxy = format_ident!("{ty}Proxy");
+    quote! {
+        #gate
+        /// The test lane's twin of the object: the real one, or the id the lane
+        /// keeps it under.
+        pub struct #proxy(pub ::api_bones_sdk::lane::Client<#ty>);
+    }
+}
+
+/// `tokens` with every identifier `object` replaced by its proxy's.
+fn proxied(tokens: TokenStream, object: &Ident) -> TokenStream {
+    use proc_macro2::{Group, TokenTree};
+    tokens
+        .into_iter()
+        .map(|tree| match tree {
+            TokenTree::Ident(ident) if ident == *object => {
+                TokenTree::Ident(format_ident!("{object}Proxy"))
+            }
+            TokenTree::Group(group) => {
+                let mut mapped = Group::new(group.delimiter(), proxied(group.stream(), object));
+                mapped.set_span(group.span());
+                TokenTree::Group(mapped)
+            }
+            other => other,
+        })
+        .collect()
+}
+
+/// The object type a parameter of type `&T` names.
+fn referent(ty: &Type) -> Option<&Ident> {
+    let Type::Reference(reference) = ty else {
+        return None;
+    };
+    let Type::Path(path) = &*reference.elem else {
+        return None;
+    };
+    path.path.get_ident()
+}
+
 /// What the expansion of one export needs to know.
 struct Shell<'a> {
     service: &'a str,
@@ -163,11 +224,7 @@ impl Shell<'_> {
         let name = self.name();
         let asyncness = self.member.asyncness.then(|| quote!(async));
         let receiver = (self.export.shape == Shape::Method).then(|| quote!(&self,));
-        let inputs = self
-            .member
-            .inputs
-            .iter()
-            .map(|(name, ty)| quote!(#name: #ty));
+        let inputs = self.inputs();
         let output = self.output()?;
         let direct = self.direct();
         let lane = self.lane()?;
@@ -196,6 +253,41 @@ impl Shell<'_> {
                 #body
             }
         })
+    }
+
+    /// The object type of parameter `index`, if that parameter is an object.
+    fn object_param(&self, index: usize) -> Option<&Ident> {
+        let param = self.export.input.params().get(index)?;
+        let (_, ty) = self.member.inputs.get(index)?;
+        param.object.then(|| referent(ty)).flatten()
+    }
+
+    /// The parameters of the proxy's function: an object is its proxy.
+    fn inputs(&self) -> Vec<TokenStream> {
+        self.member
+            .inputs
+            .iter()
+            .enumerate()
+            .map(|(index, (name, ty))| {
+                if let Some(object) = self.object_param(index) {
+                    let ty = proxied(quote!(#ty), object);
+                    quote!(#name: #ty)
+                } else {
+                    quote!(#name: #ty)
+                }
+            })
+            .collect()
+    }
+
+    /// The names of the parameters that are objects, in parameter order.
+    fn objects(&self) -> Vec<&Ident> {
+        self.member
+            .inputs
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| self.object_param(*index).is_some())
+            .map(|(_, (name, _))| name)
+            .collect()
     }
 
     /// The name of the proxy's function: the export's, a constant's in lower
@@ -229,6 +321,10 @@ impl Shell<'_> {
                     .ok_or_else(|| named("a handle names the type it yields"))?;
                 Ok(quote!(-> ::api_bones_sdk::lane::#handle<#item>))
             }
+            Return::Object { name, .. } => {
+                let proxied = proxied(quote!(#ty), &format_ident!("{name}"));
+                Ok(quote!(-> #proxied))
+            }
             _ => Ok(quote!(-> #ty)),
         }
     }
@@ -237,7 +333,18 @@ impl Shell<'_> {
     fn direct(&self) -> TokenStream {
         let method = &self.member.ident;
         let self_ty = self.self_ty;
-        let args = self.member.inputs.iter().map(|(name, _)| name);
+        let args = self
+            .member
+            .inputs
+            .iter()
+            .enumerate()
+            .map(|(index, (name, _))| {
+                if self.object_param(index).is_some() {
+                    quote!(#name.0.real())
+                } else {
+                    quote!(#name)
+                }
+            });
         let call = match self.export.shape {
             Shape::Method => quote!(__client.#method(#(#args),*)),
             Shape::Function => quote!(<#self_ty>::#method(#(#args),*)),
@@ -248,10 +355,30 @@ impl Shell<'_> {
         } else {
             call
         };
-        if matches!(self.export.ret, Return::Handle { .. }) {
-            quote!(::api_bones_sdk::lane::Handle::Direct(#call))
-        } else {
-            call
+        match &self.export.ret {
+            Return::Handle { .. } => quote!(::api_bones_sdk::lane::Handle::Direct(#call)),
+            Return::Object { name, error } => {
+                let proxy = format_ident!("{name}Proxy");
+                if error.is_some() {
+                    quote!(#call.map(|__object| #proxy(::api_bones_sdk::lane::Client::Direct(__object))))
+                } else {
+                    quote!(#proxy(::api_bones_sdk::lane::Client::Direct(#call)))
+                }
+            }
+            _ => call,
+        }
+    }
+
+    /// The call across the lane, as the answer it gets: the client opens first
+    /// when this is its first call. The objects the export takes are named in
+    /// the call.
+    fn raw(&self, export: &str) -> TokenStream {
+        let objects = !self.objects().is_empty();
+        match (self.member.asyncness, objects) {
+            (true, false) => quote!(__remote.call(#export, __args).await),
+            (true, true) => quote!(__remote.call_objects(#export, __args, __objects).await),
+            (false, false) => quote!(__remote.call_blocking(#export, __args)),
+            (false, true) => quote!(__remote.call_objects_blocking(#export, __args, __objects)),
         }
     }
 
@@ -263,14 +390,19 @@ impl Shell<'_> {
             .map_err(|error| named(&error))?;
         let args = self.args()?;
         let decode = self.decode()?;
+        let objects = self.objects();
+        let raw = self.raw(&export);
         let call = match &self.export.ret {
+            Return::Handle { .. } if !objects.is_empty() => {
+                return Err(named("an export that takes an object returns no handle"));
+            }
             Return::Handle { kind, .. } if kind.is_async() => {
                 quote!(__remote.open(#export, __args, #decode).await)
             }
             Return::Handle { .. } => {
                 quote!(__remote.open_blocking(#export, __args, #decode))
             }
-            Return::Result { .. } if self.member.asyncness => quote! {
+            Return::Result { .. } if self.member.asyncness && objects.is_empty() => quote! {
                 __remote
                     .call_value(#export, __args)
                     .await
@@ -278,20 +410,39 @@ impl Shell<'_> {
             },
             Return::Result { .. } => quote! {
                 __remote
-                    .bytes(__remote.call_blocking(#export, __args))
+                    .bytes(#raw)
                     .and_then(|__bytes| #decode(&__bytes))
             },
             Return::Unit | Return::Value(_) => quote! {
                 __remote
-                    .bytes(__remote.call_blocking(#export, __args))
+                    .bytes(#raw)
                     .and_then(|__bytes| #decode(&__bytes))
                     .unwrap_or_else(|__error| {
                         ::core::panic!("lane call {} failed: {__error}", #export)
                     })
             },
+            Return::Object { name, error } => {
+                let proxy = format_ident!("{name}Proxy");
+                let kept = quote!(__remote.kept(#name, #raw).map(#proxy));
+                if error.is_some() {
+                    kept
+                } else {
+                    quote! {
+                        #kept.unwrap_or_else(|__error| {
+                            ::core::panic!("lane call {} failed: {__error}", #export)
+                        })
+                    }
+                }
+            }
         };
+        let objects = (!objects.is_empty()).then(|| {
+            quote! {
+                let __objects = ::std::vec![#(#objects.0.object_id()),*];
+            }
+        });
         Ok(quote! {
             let __args = #args;
+            #objects
             #call
         })
     }
@@ -321,13 +472,15 @@ impl Shell<'_> {
                 quote!(#private::encode_message(&#name))
             });
         }
-        let fields = names.zip(params).map(|(name, param): (&Ident, &Param)| {
-            if param.by_ref {
-                quote!(#name: ::std::borrow::ToOwned::to_owned(#name))
-            } else {
-                quote!(#name)
-            }
-        });
+        let fields = names.zip(params).filter(|(_, param)| !param.object).map(
+            |(name, param): (&Ident, &Param)| {
+                if param.by_ref {
+                    quote!(#name: ::std::borrow::ToOwned::to_owned(#name))
+                } else {
+                    quote!(#name)
+                }
+            },
+        );
         Ok(quote! {
             #private::encode_message(&#message {
                 #(#fields,)*
@@ -355,6 +508,7 @@ impl Shell<'_> {
                     HandleKind::Stream => each,
                 })
             }
+            Return::Object { .. } => Ok(TokenStream::new()),
         }
     }
 }
@@ -744,5 +898,214 @@ mod tests {
         assert!(!member.asyncness);
         let constant = Member::of_const(&syn::parse_quote!(MAX), &syn::parse_quote!(u32));
         assert!(constant.inputs.is_empty() && !constant.asyncness);
+    }
+
+    const OBJECT_CLIENT: &str = concat!(
+        crate::common::widgets_client!(
+            r#"
+            #[export(sync)]
+            pub fn first_label(&self) -> Label { body() }
+            #[export(sync)]
+            pub fn live_views(&self) -> u32 { body() }"#
+        ),
+        r#"
+        #[client(object)]
+        pub struct WidgetView;
+        #[client(object)]
+        pub struct Label;
+    "#
+    );
+
+    #[test]
+    fn an_export_that_returns_an_object_answers_with_the_objects_proxy() {
+        let text = flat(&built_from(OBJECT_CLIENT, |_| {}).expect("expanded"));
+        assert!(text.contains("pubstructWidgetsClientProxy("), "{text}");
+        let open = function(&text, "open_view");
+        assert!(
+            open.starts_with(
+                "pubasyncfnopen_view(&self,id:String)->Result<WidgetViewProxy,Error>{"
+            ),
+            "{open}"
+        );
+        assert!(
+            open.contains("::api_bones_sdk::lane::Client::Direct(__client)=>{__client.open_view(id).await.map(|__object|WidgetViewProxy(::api_bones_sdk::lane::Client::Direct(__object)))}"),
+            "{open}"
+        );
+        assert!(
+            open.contains("__remote.kept(\"WidgetView\",__remote.call(\"api_bones__WidgetsClient__open_view\",__args).await).map(WidgetViewProxy)}"),
+            "{open}"
+        );
+        assert!(!open.contains("__objects"), "{open}");
+        assert!(!text.contains("compile_error"), "{text}");
+    }
+
+    #[test]
+    fn a_sync_export_that_returns_an_object_blocks_for_it_and_wraps_the_real_one() {
+        let text = flat(&built_from(OBJECT_CLIENT, |_| {}).expect("expanded"));
+        let first = function(&text, "first_label");
+        assert!(
+            first.starts_with("pubfnfirst_label(&self,)->LabelProxy{"),
+            "{first}"
+        );
+        assert!(
+            first.contains(
+                "=>{LabelProxy(::api_bones_sdk::lane::Client::Direct(__client.first_label()))}"
+            ),
+            "{first}"
+        );
+        assert!(
+            first.contains("__remote.kept(\"Label\",__remote.call_blocking(\"api_bones__WidgetsClient__first_label\",__args)).map(LabelProxy).unwrap_or_else(|__error|{::core::panic!("),
+            "{first}"
+        );
+    }
+
+    #[test]
+    fn an_object_parameter_is_the_proxy_the_real_object_or_an_id_in_the_call() {
+        let text = flat(&built_from(OBJECT_CLIENT, |_| {}).expect("expanded"));
+        let same = function(&text, "same_widget");
+        assert!(
+            same.starts_with(
+                "pubfnsame_widget(&self,a:&WidgetViewProxy,b:&WidgetViewProxy)->bool{"
+            ),
+            "{same}"
+        );
+        assert!(
+            same.contains("=>{__client.same_widget(a.0.real(),b.0.real())}"),
+            "{same}"
+        );
+        assert!(
+            same.contains("let__args=::std::vec::Vec::new();let__objects=::std::vec![a.0.object_id(),b.0.object_id()];"),
+            "{same}"
+        );
+        assert!(
+            same.contains("__remote.bytes(__remote.call_objects_blocking(\"api_bones__WidgetsClient__same_widget\",__args,__objects))"),
+            "{same}"
+        );
+    }
+
+    #[test]
+    fn an_object_parameter_is_no_field_of_the_arguments_message() {
+        let source = concat!(
+            crate::common::widgets_client!(
+                r#"
+                #[export]
+                pub async fn pin(&self, view: &WidgetView, tag: String) -> Result<(), Error> { body() }"#
+            ),
+            r#"
+            #[client(object)]
+            pub struct WidgetView;
+            "#
+        );
+        let text = flat(&built_from(source, |_| {}).expect("expanded"));
+        let pin = function(&text, "pin");
+        assert!(
+            pin.contains("PinArgs{tag,..::core::default::Default::default()}"),
+            "{pin}"
+        );
+        assert!(
+            pin.contains("__remote.bytes(__remote.call_objects(\"api_bones__WidgetsClient__pin\",__args,__objects).await).and_then(|__bytes|::api_bones_sdk::__private::decode_empty(&__bytes))"),
+            "{pin}"
+        );
+        assert!(pin.contains("::std::vec![view.0.object_id()]"), "{pin}");
+    }
+
+    #[test]
+    fn an_export_that_takes_an_object_cannot_return_a_handle() {
+        let source = concat!(
+            crate::common::widgets_client!(
+                r#"
+                #[export]
+                pub fn parts(&self, view: &WidgetView) -> ListCall<generated::contract::sdk::v1::Number> { body() }"#
+            ),
+            r#"
+            #[client(object)]
+            pub struct WidgetView;
+            "#
+        );
+        let error = built_from(source, |_| {}).expect_err("refused");
+        assert!(error.to_string().contains("takes an object"), "{error}");
+    }
+
+    #[test]
+    fn an_object_type_has_a_public_proxy_over_the_lane_client() {
+        let text = flat(&object(&format_ident!("WidgetView")));
+        assert!(
+            text.contains(
+                "pubstructWidgetViewProxy(pub::api_bones_sdk::lane::Client<WidgetView>);"
+            ),
+            "{text}"
+        );
+        assert!(text.starts_with("#[cfg(all(feature=\"testkit\""), "{text}");
+        assert!(!text.contains("derive"), "{text}");
+    }
+
+    #[test]
+    fn the_impl_of_an_object_gets_the_exports_and_no_constructor_or_new_type() {
+        let source = r#"
+            #[client(object, surface = "s")]
+            impl WidgetView {
+                #[export(sync)]
+                pub fn name(&self) -> String { body() }
+                #[export(sync)]
+                pub fn label(&self) -> Label { body() }
+                #[export]
+                pub async fn reload(&self) -> Result<WidgetView, Error> { body() }
+            }
+            #[client(object)]
+            pub struct Label;
+            #[client(object)]
+            pub struct WidgetView;
+        "#;
+        let text = flat(&built_from(source, |_| {}).expect("expanded"));
+        assert!(text.contains("implWidgetViewProxy{"), "{text}");
+        assert!(!text.contains("pubstruct"), "{text}");
+        assert!(!text.contains("pubfnnew("), "{text}");
+        assert!(text.contains("pubfnname(&self,)->String{"), "{text}");
+        assert!(text.contains("pubfnlabel(&self,)->LabelProxy{"), "{text}");
+        let reload = function(&text, "reload");
+        assert!(
+            reload.contains("pubasyncfnreload(&self,)->Result<WidgetViewProxy,Error>{"),
+            "{reload}"
+        );
+        assert!(
+            reload.contains("::api_bones_sdk::lane::Client::Lane(__remote)=>{let__args=::std::vec::Vec::new();__remote.kept(\"WidgetView\""),
+            "{reload}"
+        );
+    }
+
+    #[test]
+    fn an_object_whose_export_returns_a_named_error_is_a_gated_compile_error() {
+        let text = flat(
+            &built_from(OBJECT_CLIENT, |client| {
+                client.exports[0].ret = Return::Object {
+                    name: "WidgetView".to_owned(),
+                    error: Some(ErrorRef::Named("CError".to_owned())),
+                };
+            })
+            .expect("expanded"),
+        );
+        assert!(
+            text.contains("`WidgetsClient::open_view`returns`Result<_,CError>`"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_parameter_that_is_no_reference_to_a_plain_object_name_names_none() {
+        let owned: Type = syn::parse_quote!(WidgetView);
+        let pathed: Type = syn::parse_quote!(&a::WidgetView);
+        let tupled: Type = syn::parse_quote!(&(u32, u32));
+        let plain: Type = syn::parse_quote!(&WidgetView);
+        assert!(referent(&owned).is_none());
+        assert!(referent(&pathed).is_none());
+        assert!(referent(&tupled).is_none());
+        assert_eq!(referent(&plain).expect("named").to_string(), "WidgetView");
+    }
+
+    #[test]
+    fn the_proxy_of_an_object_replaces_it_inside_groups_only_where_it_is_named() {
+        let object = format_ident!("WidgetView");
+        let mapped = proxied(quote!(Result<(WidgetView, Other), Error>), &object);
+        assert_eq!(flat(&mapped), "Result<(WidgetViewProxy,Other),Error>");
     }
 }
