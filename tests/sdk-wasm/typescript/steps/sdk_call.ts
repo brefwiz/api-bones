@@ -67,6 +67,8 @@ export class SdkCallWorld extends World {
   reloaded: View | undefined;
   /** The SDK of the second instance of the package's wasm module. */
   second: Sdk | undefined;
+  /** The second module instance of the package. */
+  secondModule: typeof import("@brefwiz/api-bones-test-service-sdk") | undefined;
   list: NumbersList | undefined;
   walk: AsyncIterator<NumbersPage> | undefined;
   /** Aborts the per-call signal the list was opened with. */

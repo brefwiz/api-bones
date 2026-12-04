@@ -41,6 +41,22 @@ jobs:
     steps:
       - id: checkout
         uses: actions/checkout
+      - id: npm-auth
+        uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/npm-auth@main
+        with:
+          checkout: "false"
+          npm-token: ${{ vars.brefwiz-pr-readonly.PACKAGE_READER_TOKEN }}
+          registry-url: ${{ vars.brefwiz-vars.NPM_CONFIG_REGISTRY }}
+      # api-bones-connect-ts in the generated wrapper takes its client identity
+      # from @brefwiz/spiffe-client on the Gitea registry. npm-auth appends to
+      # ~/.npmrc and the last @brefwiz:registry line wins, so this must come
+      # after the step above.
+      - id: configure-brefwiz-registry
+        uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/npm-auth@main
+        with:
+          checkout: "false"
+          npm-token: ${{ vars.brefwiz-pr-readonly.PACKAGE_READER_TOKEN }}
+          registry-url: "https://git.brefwiz.com/api/packages/brefwiz/npm/"
       # make-target embeds no target-dir cache, so this job restores and saves
       # its own snapshot beside sccache.
       - id: rust-cache-restore

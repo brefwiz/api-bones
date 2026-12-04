@@ -1,8 +1,8 @@
 {
   "schema": "bones.sdk.golden.v1",
   "recorded_by": "direct",
-  "program_sha256": "024165109dc4706b5adcccb8448514991e0bc98c2975695a142b7f1d632a14dd",
-  "fixture_sha256": "36f6541dcc39991917f242c8b77bdd91d1a1e07a8fd8d5d5e20f54bd8b663c33",
+  "program_sha256": "eff437c7d7d9c400121dc2fd88b83365ebe49418b2cfe0a10e35f9737e898103",
+  "fixture_sha256": "60718821ce107616093a13ca2bc2d78a9c3de5089fb7a55d7aef967698d1ec70",
   "feature": "sdk_call",
   "line": 248,
   "title": "A cursor the server refuses as expired ends the walk with a PageError",

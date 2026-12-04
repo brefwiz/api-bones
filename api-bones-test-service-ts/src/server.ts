@@ -348,9 +348,15 @@ class SdkCallServer {
         const getWidget = method<DescMethodUnary>(widgets, "GetWidget");
         router.rpc(getWidget, async (request, context) => {
           const asked = request as unknown as { id: string };
+          const narrate = this.#narrator();
+          const call = { method: "WidgetsService/GetWidget" };
+          const abandoned = (): void => narrate("call-aborted", call);
+          context.signal.addEventListener("abort", abandoned, { once: true });
           await this.#admit(context.requestHeader);
           await this.#switchIfScripted();
           if (this.widgetDelayMs > 0) await delay(this.widgetDelayMs, undefined, { signal: context.signal });
+          context.signal.removeEventListener("abort", abandoned);
+          narrate("call", call);
           const refusal = this.refusedWidgets.get(asked.id);
           if (refusal !== undefined) throw widgetRefusal(refusal);
           const name = this.widgets.get(asked.id);

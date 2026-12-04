@@ -660,13 +660,17 @@ pub fn compile_feature(feature: &str, text: &str) -> Result<Compiled, CompileErr
     })
 }
 
-/// Whether `op` is a call into the SDK rather than a wait, a release or a
-/// spawn of another op.
+/// Whether `op` is a call into the SDK rather than a wait, a release, or the
+/// spawn, abandonment or join of another op.
 fn is_sdk_call(op: &Op) -> bool {
     op.kind() == OpKind::Sdk
         && !matches!(
             op,
-            Op::Wait { .. } | Op::Release { .. } | Op::Spawn { .. } | Op::Join { .. }
+            Op::Wait { .. }
+                | Op::Release { .. }
+                | Op::Spawn { .. }
+                | Op::CallAbort { .. }
+                | Op::Join { .. }
         )
 }
 
@@ -1050,7 +1054,7 @@ mod tests {
     #[test]
     fn the_sdk_call_feature_compiles_and_validates() {
         let compiled = compile_feature("sdk_call", SDK_CALL).expect("every step has a row");
-        assert_eq!(compiled.program.scenarios.len(), 90);
+        assert_eq!(compiled.program.scenarios.len(), 92);
         let problems = validate_feature(&compiled);
         assert!(problems.is_empty(), "{problems:#?}");
     }
@@ -1687,6 +1691,7 @@ mod tests {
         assert!(!is_sdk_call(&Op::HostForget));
         assert!(!is_sdk_call(&Op::Wait { ms: 1 }));
         assert!(!is_sdk_call(&Op::Release { gc: false }));
+        assert!(!is_sdk_call(&Op::CallAbort { of: "p".into() }));
         assert!(is_sdk_call(&Op::ListCancel { of: "l".into() }));
         assert!(is_forget(&Op::Fixture {
             json: serde_json::json!({"op": "forget"})

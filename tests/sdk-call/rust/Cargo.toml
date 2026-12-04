@@ -50,7 +50,7 @@ gherkin = "0.16"
 # The literal step target's steps.
 cucumber = "0.23"
 # The platform BDD runner of the literal step target.
-brefwiz-cucumber-steps = { version = "0.4.26", registry = "brefwiz" }
+brefwiz-cucumber-steps = { version = "0.20.8", registry = "brefwiz" }
 
 [[test]]
 name = "sdk_call_direct"

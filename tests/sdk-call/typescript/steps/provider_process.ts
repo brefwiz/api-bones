@@ -33,6 +33,7 @@ export interface CallerChange {
 export interface ServerNote {
   event: string;
   cursor?: string;
+  method?: string;
 }
 
 export class Provider {

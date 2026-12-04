@@ -165,12 +165,47 @@ pub(crate) struct State {
     gates: HashMap<String, Gate>,
     in_flight: usize,
     last_activity: Instant,
-    /// The cursors of the page reads whose caller dropped them while a gate
-    /// held them, so that none was answered.
-    abandoned: Vec<String>,
+    /// The requests whose caller dropped them while a gate held them, so that
+    /// none was answered.
+    abandoned: Vec<Abandoned>,
     /// What went wrong that no observation names; the end of the scenario is
     /// red while any is left.
     faults: Vec<String>,
+}
+
+/// A request its caller dropped before the server answered it.
+#[derive(Debug)]
+struct Abandoned {
+    method: String,
+    /// The cursor of a list request; `None` for any other request.
+    cursor: Option<String>,
+}
+
+/// Which abandoned request an observation asks for.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Dropped<'a> {
+    /// The read of the page at this cursor.
+    Cursor(&'a str),
+    /// A request of this method.
+    Method(&'a str),
+}
+
+impl Dropped<'_> {
+    fn matches(self, request: &Abandoned) -> bool {
+        match self {
+            Self::Cursor(cursor) => request.cursor.as_deref() == Some(cursor),
+            Self::Method(method) => request.method == method,
+        }
+    }
+}
+
+impl std::fmt::Display for Dropped<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Cursor(cursor) => write!(f, "cursor {cursor:?}"),
+            Self::Method(method) => write!(f, "a call to {method:?}"),
+        }
+    }
 }
 
 /// The seen record and the owed refusal one request meets on arrival.
@@ -233,12 +268,17 @@ impl Drop for InFlight {
 struct Parked<'a> {
     scenario: &'a Scenario,
     gate: &'a str,
+    method: &'a str,
     cursor: Option<&'a str>,
     done: bool,
 }
 
 impl Drop for Parked<'_> {
     fn drop(&mut self) {
+        eprintln!(
+            "sdk-call-fixture: scenario {}: park of {} at gate {:?} dropped, done={}",
+            self.scenario.slug, self.method, self.gate, self.done
+        );
         if self.done {
             return;
         }
@@ -248,7 +288,10 @@ impl Drop for Parked<'_> {
                 gate.parked = false;
                 gate.abandoned = true;
             }
-            state.abandoned.extend(self.cursor.map(str::to_owned));
+            state.abandoned.push(Abandoned {
+                method: self.method.to_owned(),
+                cursor: self.cursor.map(str::to_owned),
+            });
         }
         self.scenario.changed.notify_waiters();
     }
@@ -370,7 +413,11 @@ impl Scenario {
     }
 
     /// Parks the request at `gate` until it is released; bounded.
-    pub async fn park(&self, gate: &str, cursor: Option<&str>) {
+    pub async fn park(&self, gate: &str, method: &str, cursor: Option<&str>) {
+        eprintln!(
+            "sdk-call-fixture: scenario {}: {method} parked at gate {gate:?}",
+            self.slug
+        );
         self.with(|state| {
             if let Some(gate) = state.gates.get_mut(gate) {
                 gate.parked = true;
@@ -379,6 +426,7 @@ impl Scenario {
         let mut parked = Parked {
             scenario: self,
             gate,
+            method,
             cursor,
             done: false,
         };
@@ -485,17 +533,17 @@ impl Scenario {
         Ok(())
     }
 
-    /// Waits until the caller has dropped the parked read of the page at
-    /// `cursor`.
-    pub(crate) async fn await_aborted(&self, cursor: &str) -> Result<(), String> {
+    /// Waits until the caller has dropped the parked request `wanted` names;
+    /// bounded.
+    pub(crate) async fn await_aborted(&self, wanted: Dropped<'_>) -> Result<(), String> {
         let seen = self
-            .wait_until(|state| state.abandoned.iter().any(|c| c == cursor))
+            .wait_until(|state| state.abandoned.iter().any(|r| wanted.matches(r)))
             .await;
         if seen {
             Ok(())
         } else {
             Err(format!(
-                "the server never saw cursor {cursor:?} aborted within {} s",
+                "the server never saw {wanted} aborted within {} s",
                 BOUND.as_secs()
             ))
         }
@@ -716,6 +764,50 @@ mod tests {
         let error = scenario.revoke_session("ghost").unwrap_err();
         assert!(error.contains("ghost"), "{error}");
         assert!(!scenario.session_revoked("ghost"));
+    }
+
+    #[tokio::test]
+    async fn a_parked_request_its_caller_drops_is_seen_aborted() {
+        let scenario = Scenario::new("s".into(), "00".into());
+        scenario.hold("g", 1, None).unwrap();
+        let parked = tokio::spawn({
+            let scenario = Arc::clone(&scenario);
+            async move {
+                scenario.park("g", "WidgetsService/GetWidget", None).await;
+            }
+        });
+        scenario.await_held("g").await.unwrap();
+        parked.abort();
+        scenario
+            .await_aborted(Dropped::Method("WidgetsService/GetWidget"))
+            .await
+            .unwrap();
+        let why = scenario.await_held("g").await.unwrap_err();
+        assert!(why.contains("abandoned"), "{why}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_request_nobody_dropped_is_not_seen_aborted() {
+        let scenario = Scenario::new("s".into(), "00".into());
+        for (wanted, named) in [
+            (Dropped::Method("WidgetsService/GetWidget"), "a call to"),
+            (Dropped::Cursor("c1"), "cursor"),
+        ] {
+            let why = scenario.await_aborted(wanted).await.unwrap_err();
+            assert!(why.contains(named) && why.contains("never saw"), "{why}");
+        }
+    }
+
+    #[test]
+    fn a_dropped_request_is_named_by_its_method_or_its_cursor() {
+        let page = Abandoned {
+            method: "NumbersService/ListNoSideEffects".into(),
+            cursor: Some("c1".into()),
+        };
+        assert!(Dropped::Cursor("c1").matches(&page));
+        assert!(Dropped::Method("NumbersService/ListNoSideEffects").matches(&page));
+        assert!(!Dropped::Cursor("c2").matches(&page));
+        assert!(!Dropped::Method("WidgetsService/GetWidget").matches(&page));
     }
 
     #[test]

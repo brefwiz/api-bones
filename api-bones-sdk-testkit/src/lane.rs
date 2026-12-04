@@ -16,10 +16,11 @@ use api_bones_sdk::lane::{CallCtx, CatalogOp, HandleOp, Lane, LaneValue};
 use async_trait::async_trait;
 use buffa::Message as _;
 use tokio::runtime::Handle;
+use tokio::sync::oneshot;
 
 use crate::census::{self, Subject, Ticket};
 use crate::host::LaneHost;
-use crate::pump::{Core, Shape};
+use crate::pump::{Core, Lost, Shape};
 use crate::step;
 use crate::wire::{CallError, boundary, pb};
 
@@ -52,17 +53,56 @@ impl ForeignLane {
 
     /// The report of `op`, once the foreign side said hello.
     async fn report(&self, op: pb::command::Op) -> pb::report::Outcome {
+        self.counted().await;
+        self.exchange(op).await
+    }
+
+    /// Waits for the foreign side's hello and counts the command about to be
+    /// sent in the census.
+    async fn counted(&self) {
         self.core
             .ready()
             .await
             .unwrap_or_else(|lost| panic!("lane {} cannot run: {lost}", self.core.name()));
         census::sent();
-        self.exchange(op).await
+    }
+
+    /// The report of a call. Dropping this future while the call is in flight,
+    /// which is how a Rust caller abandons it, abandons it in the foreign
+    /// lane too: `tickets` come back with the report, or are reported once the
+    /// lane answered the abandonment.
+    async fn abandonable(
+        &self,
+        op: pb::command::Op,
+        tickets: Vec<Ticket<'static>>,
+    ) -> (pb::report::Outcome, Vec<Ticket<'static>>) {
+        let step = step::current();
+        self.counted().await;
+        let (command, report) = match self.core.submit(op) {
+            Ok(submitted) => submitted,
+            Err(lost) => panic!("lane {} lost a command: {lost}", self.core.name()),
+        };
+        let mut in_flight = InFlight {
+            core: Arc::clone(&self.core),
+            runtime: self.runtime.clone(),
+            command,
+            step,
+            tickets: Some(tickets),
+        };
+        let report: Result<pb::Report, Lost> = in_flight.report(report).await;
+        let tickets = in_flight.disarm();
+        (self.outcome(report), tickets)
     }
 
     /// The report of `op`, with the command left out of the census.
     async fn exchange(&self, op: pb::command::Op) -> pb::report::Outcome {
-        match self.core.send(op).await {
+        self.outcome(self.core.send(op).await)
+    }
+
+    /// The result a report holds; a lost command or an empty report stops the
+    /// step.
+    fn outcome(&self, report: Result<pb::Report, Lost>) -> pb::report::Outcome {
+        match report {
             Ok(report) => report.outcome.unwrap_or_else(|| {
                 panic!(
                     "lane {} sent a report that holds no result",
@@ -170,6 +210,59 @@ impl ForeignLane {
             ticket.report();
         }
         value
+    }
+}
+
+/// A call whose report is awaited. Dropped before [`InFlight::disarm`], it
+/// tells the foreign side to abandon the call.
+struct InFlight {
+    core: Arc<Core>,
+    runtime: Handle,
+    command: u64,
+    step: String,
+    /// The tickets of the call; `None` once disarmed.
+    tickets: Option<Vec<Ticket<'static>>>,
+}
+
+impl InFlight {
+    async fn report(&mut self, report: oneshot::Receiver<pb::Report>) -> Result<pb::Report, Lost> {
+        self.core.await_report(self.command, report).await
+    }
+
+    /// The call ended: its tickets, and nothing left to abandon.
+    fn disarm(&mut self) -> Vec<Ticket<'static>> {
+        self.tickets.take().unwrap_or_default()
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        let Some(tickets) = self.tickets.take() else {
+            return;
+        };
+        let command = self.command;
+        self.core.withdraw(command);
+        let abort = census::record(&self.step, self.core.name(), Subject::Idiom("abort"));
+        census::sent();
+        let core = Arc::clone(&self.core);
+        self.runtime.spawn(async move {
+            let op = pb::command::Op::Abandon(Box::new(pb::Abandon {
+                command,
+                ..pb::Abandon::default()
+            }));
+            match core.send(op).await.map(|report| report.outcome) {
+                Ok(Some(pb::report::Outcome::Unit(_))) => {
+                    abort.report();
+                    for ticket in tickets {
+                        ticket.report();
+                    }
+                }
+                other => eprintln!(
+                    "lane {} did not abandon command {command}: {other:?}",
+                    core.name()
+                ),
+            }
+        });
     }
 }
 
@@ -309,16 +402,15 @@ impl Lane for ForeignLane {
     ) -> LaneValue {
         let shape = self.core.contract().shape(export);
         let tickets = self.record(call_subjects(export, shape));
-        let outcome = self
-            .report(pb::command::Op::Call(Box::new(pb::Call {
-                client,
-                export: export.to_owned(),
-                args,
-                ctx: Some(wire_ctx(&ctx)).into(),
-                objects,
-                ..pb::Call::default()
-            })))
-            .await;
+        let op = pb::command::Op::Call(Box::new(pb::Call {
+            client,
+            export: export.to_owned(),
+            args,
+            ctx: Some(wire_ctx(&ctx)).into(),
+            objects,
+            ..pb::Call::default()
+        }));
+        let (outcome, tickets) = self.abandonable(op, tickets).await;
         self.value(outcome, shape, tickets)
     }
 
@@ -494,6 +586,114 @@ mod tests {
             tracestate: Some("k=v".to_owned()),
             prefetch: Some(2),
         }
+    }
+
+    /// A foreign side that hands every command to the test and answers none.
+    fn held(core: &Arc<Core>) -> tokio::sync::mpsc::UnboundedReceiver<pb::Command> {
+        let (seen, commands) = tokio::sync::mpsc::unbounded_channel();
+        let core = Arc::clone(core);
+        tokio::spawn(async move {
+            let mut report = good_hello();
+            while let Some(bytes) = core.next(&report).await {
+                report = pull();
+                if seen.send(command(&bytes)).is_err() {
+                    break;
+                }
+            }
+        });
+        commands
+    }
+
+    /// A call dropped while the foreign side holds it.
+    struct Dropped {
+        core: Arc<Core>,
+        before: crate::census::Summary,
+        sent: pb::Command,
+        abandon: pb::Command,
+        commands: tokio::sync::mpsc::UnboundedReceiver<pb::Command>,
+    }
+
+    async fn dropped_in_flight() -> Dropped {
+        let core = Core::new(contract());
+        let mut commands = held(&core);
+        let lane = lane_over(&core);
+        let before = census::global().count();
+        let call = tokio::spawn(async move { lane.call(1, "a__get", Vec::new(), ctx()).await });
+        let sent = commands.recv().await.expect("the call");
+        call.abort();
+        let abandon = commands.recv().await.expect("the abandonment");
+        Dropped {
+            core,
+            before,
+            sent,
+            abandon,
+            commands,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_call_dropped_in_flight_is_abandoned_in_the_lane() {
+        let Dropped {
+            core,
+            before,
+            sent,
+            abandon,
+            commands: _commands,
+        } = dropped_in_flight().await;
+        let Some(pb::command::Op::Abandon(abandoned)) = &abandon.op else {
+            panic!("not an abandonment: {abandon:?}");
+        };
+        assert_eq!(abandoned.command, sent.id);
+        // The late report of the abandoned call settles nothing.
+        core.next(&answer(sent.id, unit())).await;
+        assert_eq!(census::global().count().reported, before.reported);
+        core.next(&answer(abandon.id, unit())).await;
+        // The call's export and idiom, and the abandonment.
+        while census::global().count().reported < before.reported + 3 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(census::global().count().commands, before.commands + 3);
+    }
+
+    #[tokio::test]
+    async fn an_abandonment_not_answered_with_unit_leaves_its_tickets_unreported() {
+        for outcome in [Some(pb::report::Outcome::Ok(vec![1])), None] {
+            let Dropped {
+                core,
+                before,
+                abandon,
+                commands: _commands,
+                ..
+            } = dropped_in_flight().await;
+            let report = match outcome {
+                Some(outcome) => answer(abandon.id, outcome),
+                None => buffa::Message::encode_to_vec(&pb::Report {
+                    id: abandon.id,
+                    ..pb::Report::default()
+                }),
+            };
+            core.next(&report).await;
+            // The abandoning task lets go of the core once it handled the
+            // answer; the test and the foreign side keep it.
+            while Arc::strong_count(&core) > 2 {
+                tokio::task::yield_now().await;
+            }
+            let after = census::global().count();
+            assert_eq!(after.commands, before.commands + 3);
+            assert_eq!(after.reported, before.reported);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_call_that_got_its_report_is_not_abandoned() {
+        let core = Core::new(contract());
+        let seen = foreign(&core, |_| unit());
+        let lane = lane_over(&core);
+        lane.call(1, "a__get", Vec::new(), ctx()).await;
+        lane.gc().await;
+        let seen = seen.lock().expect("lock");
+        assert_eq!(seen.len(), 2);
+        assert!(matches!(seen[1].op, Some(pb::command::Op::Gc(_))));
     }
 
     #[tokio::test]

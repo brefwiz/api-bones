@@ -1054,6 +1054,34 @@ impl Syntax for Kotlin {
         ])
     }
 
+    fn abort_statement(reference: &str, of: &str) -> String {
+        format!("op({reference}) {{ {}.cancel() }}", var(of))
+    }
+
+    fn abandoned_lines(at: At<'_>, _pending: &str) -> Vec<String> {
+        let At { p, reference, name } = at;
+        let of = match &p.op {
+            Op::Join { of, .. } => var(of),
+            _ => String::new(),
+        };
+        vec![
+            format!("val {name} = op({reference}) {{"),
+            "    val started = System.nanoTime()".into(),
+            format!(
+                "    val shown = Projector.abandoned({of}, {})",
+                LOCALES.of(p)
+            ),
+            "    out.took(started)".into(),
+            format!(
+                "    out.record({}, shown, {})",
+                kotlin_string(p.op.id().unwrap_or_default()),
+                Self::golden_text(p)
+            ),
+            "    shown".into(),
+            "}".into(),
+        ]
+    }
+
     fn walk_lines(at: At<'_>, walking: Walking<'_>) -> anyhow::Result<Vec<String>> {
         walk(at, walking)
     }
@@ -1361,8 +1389,8 @@ mod read_tests {
     use serde_json::json;
 
     use super::super::emit::testing::{
-        at, batch_read, contains_all, first_page, got, join, next, only_reads_are_read, op,
-        planned, spawn_of, stopped, text, why, widget_then_refusals,
+        assert_call_abandonment, at, batch_read, contains_all, first_page, got, join, next,
+        only_reads_are_read, op, planned, spawn_of, stopped, text, why, widget_then_refusals,
     };
 
     const ROWS: [(&str, &str); 17] = [
@@ -1602,6 +1630,16 @@ mod read_tests {
         assert!(why(kotlin().spawn(at(&p), &run)).contains("only a call or a read"));
         let bare = planned(Op::Wait { ms: 1 }, None, &[], None);
         assert!(kotlin().spawn(at(&bare), &next()).is_err());
+    }
+
+    #[test]
+    fn an_abandoned_call_is_aborted_and_joined_as_abandoned() {
+        assert_call_abandonment(
+            &kotlin(),
+            &rows(),
+            "r_o4.cancel()",
+            &["Projector.abandoned(r_o4, ", "out.record("],
+        );
     }
 
     #[test]

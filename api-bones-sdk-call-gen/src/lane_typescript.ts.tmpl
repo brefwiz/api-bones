@@ -1,12 +1,11 @@
 @HEADER@import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { MessageChannel, Worker, isMainThread, parentPort, receiveMessageOnPort, workerData } from "node:worker_threads";
-import type { MessagePort } from "node:worker_threads";
+import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import type { DescMessage, MessageShape } from "@bufbuild/protobuf";
@@ -30,7 +29,7 @@ import { mapCallError } from "@brefwiz/api-bones-sdk-runtime";
 import type { BatchItem, ListCall, Page, SdkSession } from "@brefwiz/api-bones-sdk-runtime";
 import type * as Pkg from "@WRAPPER@";
 
-import { importFreshInstance } from "../typescript/support/fresh-instance.js";
+import { freshInstance } from "@brefwiz/fresh-instance";
 
 import {
   BatchChunkSchema,
@@ -82,6 +81,7 @@ const IDIOMS: readonly string[] = [
   "batch",
   "stream",
   "cancel",
+  "abort",
   "span",
   "drop",
   "gc",
@@ -115,9 +115,6 @@ type Ask = HostCall["ask"];
 
 /** The module instance of the wrapper the lane drives: a fresh one per run and per reset, so no instance carries the catalogs or revisions of an earlier scenario. */
 let W: typeof Pkg;
-
-/** The receiving end of the port the instance's resolve hook posts each catalog chunk URL to. */
-let chunkPort: MessagePort | undefined;
 
 /** The catalog chunk URLs the current instance imported. */
 let chunkUrls: string[] = [];
@@ -667,13 +664,9 @@ function wrapperVersion(): string {
 
 /** Replaces the wrapper instance with a fresh one whose wasm holds an empty revision cache and no catalog chunk, and starts a new record of its chunk imports. */
 async function renewInstance(): Promise<void> {
-  chunkPort?.close();
-  const { port1, port2 } = new MessageChannel();
-  port1.unref();
-  chunkPort = port1;
-  chunkUrls = [];
-  const stamp = `lane=${randomUUID()}`;
-  W = await importFreshInstance<typeof Pkg>(stamp, port2);
+  const imported: string[] = [];
+  chunkUrls = imported;
+  W = await freshInstance<typeof Pkg>("@WRAPPER@", { onImport: (url) => imported.push(url) });
   // `init` hands back the wasm module of this instance. The one call outside the declared surface: the export exists only in the module built for the lane.
   const glue = (await W.init()) as unknown as { __testkit_clear_revisions: () => void };
   glue.__testkit_clear_revisions();
@@ -682,11 +675,6 @@ async function renewInstance(): Promise<void> {
 /** The catalog chunks the current instance imported, counted by `<emitter>/<locale>`. */
 async function importedChunks(): Promise<Record<string, number>> {
   await nextTurn();
-  if (chunkPort !== undefined) {
-    for (let posted = receiveMessageOnPort(chunkPort); posted !== undefined; posted = receiveMessageOnPort(chunkPort)) {
-      chunkUrls.push(posted.message as string);
-    }
-  }
   const counts: Record<string, number> = {};
   for (const url of chunkUrls) {
     const named = /\/error-catalogs\/([^/]+)\/([^/]+?)\.generated\./.exec(url);
@@ -703,6 +691,8 @@ class Lane {
   readonly #handles = new Map<bigint, Entry>();
   /** The ids of `#clients` that are objects a call returned. */
   readonly #objects = new Set<bigint>();
+  /** The calls in flight, by command id: what an abandonment aborts. */
+  readonly #inflight = new Map<bigint, AbortController>();
   readonly #collect: () => void;
   #ids = 0n;
 
@@ -806,7 +796,7 @@ class Lane {
     }
   }
 
-  async #arms(c: Call): Promise<Outcome> {
+  async #arms(c: Call, signal: AbortSignal): Promise<Outcome> {
     switch (c.export) {
 @CALL@      default:
         return unsupported(`export ${c.export}`);
@@ -814,11 +804,11 @@ class Lane {
   }
 
   /** A call runs inside the trace its context names; one without a trace runs under the root context. */
-  async call(c: Call): Promise<Outcome> {
+  async call(c: Call, signal: AbortSignal): Promise<Outcome> {
     const ctx = c.ctx;
     const parent = ctx === undefined || ctx.traceparent === "" ? ROOT_CONTEXT : propagation.extract(ROOT_CONTEXT, { traceparent: ctx.traceparent, tracestate: ctx.tracestate });
     const host = this.#clients.get(c.client)?.host ?? 0n;
-    return hostScope.run(host, () => context.with(parent, () => this.#arms(c)));
+    return hostScope.run(host, () => context.with(parent, () => this.#arms(c, signal)));
   }
 
 @RELEASE@
@@ -898,8 +888,19 @@ class Lane {
       switch (command.op.case) {
         case "open":
           return await this.open(command.op.value);
-        case "call":
-          return await this.call(command.op.value);
+        case "call": {
+          const controller = new AbortController();
+          this.#inflight.set(command.id, controller);
+          try {
+            return await this.call(command.op.value, controller.signal);
+          } finally {
+            this.#inflight.delete(command.id);
+          }
+        }
+        // A call that already ended has no controller left to abort.
+        case "abandon":
+          this.#inflight.get(command.op.value.command)?.abort();
+          return unit();
         case "handle":
           return await this.op(command.op.value);
         case "gc":

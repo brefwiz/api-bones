@@ -77,7 +77,7 @@ async fn enter(
         relayed: header(ctx, RELAYED_HEADER),
     });
     if let Some(gate) = &admitted.hold {
-        scenario.park(gate, request.cursor).await;
+        scenario.park(gate, request.method, request.cursor).await;
     }
     if let Some((kind, retry_after_s)) = admitted.refusal {
         return Err(refusal(kind, retry_after_s));

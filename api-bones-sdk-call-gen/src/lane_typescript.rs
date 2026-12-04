@@ -19,8 +19,8 @@
 //! (the statement of a collection that drops the objects the lane holds).
 //!
 //! The wrapper is a module instance the program replaces on its hello and on
-//! every reset (`let W`, imported through the step lane's
-//! `support/fresh-instance.ts`), so the
+//! every reset (`let W`, imported through `freshInstance` of
+//! `@brefwiz/fresh-instance`), so the
 //! arms spell a value of the wrapper as `W.<name>` and a type of it as
 //! `Pkg.<name>`, the type-only import of the same package.
 //!
@@ -238,8 +238,10 @@ enum Slot {
 /// The arm of `call` that runs `export`: it decodes the args message, passes
 /// the parameters positionally and the optional ones, and the page size of a
 /// list, in the options object after them, as `wrapper typescript` declares
-/// them, and reports what the wrapper returns. The trace the call continues
-/// is the one `call` has already entered.
+/// them, and reports what the wrapper returns. An export the arm awaits also
+/// takes the `signal` of the command in that object, so an abandonment reaches
+/// the wrapper; a handle is cancelled by its own op. The trace the call
+/// continues is the one `call` has already entered.
 ///
 /// # Errors
 ///
@@ -307,6 +309,11 @@ fn call_arm(
     }
     if list && options.is_empty() {
         options.push("...this.lo(c)".to_owned());
+    }
+    let awaited =
+        !export.sync && matches!(export.ret, Return::Result { .. } | Return::Object { .. });
+    if awaited {
+        options.push("signal".to_owned());
     }
     if !options.is_empty() {
         values.push(format!("{{ {} }}", options.join(", ")));
@@ -408,8 +415,33 @@ mod tests {
         );
         assert_eq!(
             arm(&export),
-            "      case \"svc__Things__get_one\": {\n        const a = fromBinary(W.GetOneArgsSchema, c.args);\n        return ok(toBinary(W.OneSchema, await this.cl<Pkg.Things>(c).getOne(a.theId, { ...(a.limit === undefined ? {} : { limit: a.limit }) })));\n      }\n"
+            "      case \"svc__Things__get_one\": {\n        const a = fromBinary(W.GetOneArgsSchema, c.args);\n        return ok(toBinary(W.OneSchema, await this.cl<Pkg.Things>(c).getOne(a.theId, { ...(a.limit === undefined ? {} : { limit: a.limit }), signal })));\n      }\n"
         );
+    }
+
+    #[test]
+    fn only_an_export_the_arm_awaits_takes_the_signal_of_the_command() {
+        let result = || Return::Result {
+            ok: message("One"),
+            error: ErrorRef::Sdk,
+        };
+        let awaited = export_of("fetch", &[], Wire::Empty, result());
+        assert!(arm(&awaited).contains("await this.cl<Pkg.Things>(c).fetch({ signal })"));
+        let sync = Export {
+            sync: true,
+            ..export_of("peek", &[], Wire::Empty, result())
+        };
+        assert!(arm(&sync).contains("this.cl<Pkg.Things>(c).peek())"));
+        let handle = export_of(
+            "watch",
+            &[],
+            Wire::Empty,
+            Return::Handle {
+                kind: HandleKind::Stream,
+                item: message("Item"),
+            },
+        );
+        assert!(arm(&handle).contains("this.cl<Pkg.Things>(c).watch(), "));
     }
 
     #[test]
@@ -536,7 +568,7 @@ mod tests {
         );
         assert_eq!(
             object_arm(&client_of("WidgetsClient", vec![]), &open),
-            "      case \"svc__WidgetsClient__open_view\": {\n        const a = fromBinary(W.OpenViewArgsSchema, c.args);\n        return this.object(c, await this.cl<Pkg.WidgetsClient>(c).openView(a.id));\n      }\n"
+            "      case \"svc__WidgetsClient__open_view\": {\n        const a = fromBinary(W.OpenViewArgsSchema, c.args);\n        return this.object(c, await this.cl<Pkg.WidgetsClient>(c).openView(a.id, { signal }));\n      }\n"
         );
         let label = Export {
             sync: true,
@@ -561,7 +593,7 @@ mod tests {
         );
         assert_eq!(
             object_arm(&object_client("WidgetView"), &reload),
-            "      case \"svc__WidgetView__reload\": {\n        return this.object(c, await this.cl<Pkg.WidgetView>(c).reload());\n      }\n"
+            "      case \"svc__WidgetView__reload\": {\n        return this.object(c, await this.cl<Pkg.WidgetView>(c).reload({ signal }));\n      }\n"
         );
         let name = Export {
             sync: true,

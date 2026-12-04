@@ -21,7 +21,7 @@ use api_bones_sdk_model::Model;
 
 use super::emit::{
     At, Frame, Globals, Invocation, LocaleSyntax, Paging, Probe, Rendered, SourceCall, Stop,
-    Syntax, Walking, member_locales, recorded_locales, var,
+    Syntax, Walking, invocation, member_locales, recorded_locales, var,
 };
 use super::suite::{Feature, Planned, Scenario, Suite, camel, fill};
 
@@ -38,7 +38,9 @@ fn header(license: &str) -> String {
     )
 }
 
-/// What makes the generated files ES modules, whatever the directory above them says.
+/// What makes the generated files ES modules, whatever the directory above them
+/// says. The package around them declares what they import: nothing installs from
+/// this one.
 const PACKAGE_JSON: &str = "{\n  \"private\": true,\n  \"type\": \"module\"\n}\n";
 
 const HOST_KIT: &str = include_str!("../../templates/tests/ts/HostKit.ts.tmpl");
@@ -531,6 +533,7 @@ fn call_args(
     p: &Planned,
     run: Invocation<'_>,
     options: &[(&str, Option<u64>)],
+    signal: Option<&str>,
 ) -> anyhow::Result<String> {
     let mut parts = Vec::new();
     let mut entries = Vec::new();
@@ -546,6 +549,9 @@ fn call_args(
         if let Some(n) = value {
             entries.push((p.row(key)?.to_owned(), n.to_string()));
         }
+    }
+    if let Some(signal) = signal {
+        entries.push(("signal".to_owned(), signal.to_owned()));
     }
     if !entries.is_empty() {
         parts.push(object(&entries));
@@ -568,9 +574,14 @@ fn call_expr(
     ))
 }
 
+/// The controller that abandons the call spawned as `of`.
+fn abort_controller(of: &str) -> String {
+    format!("{}_abort", var(of))
+}
+
 /// The call `run` makes with its required and optional request fields.
 fn unary_call(model: &Model, p: &Planned, run: Invocation<'_>) -> anyhow::Result<String> {
-    let argument = call_args(model, p, run, &[])?;
+    let argument = call_args(model, p, run, &[], None)?;
     let method_row = format!("call.{}", run.method);
     call_expr(p, run.sdk, &run.client, &method_row, &argument)
 }
@@ -973,6 +984,7 @@ impl Syntax for TypeScript {
                     ("arg.page_size", paging.size.map(u64::from)),
                     ("arg.prefetch", paging.prefetch.map(u64::from)),
                 ],
+                None,
             )?;
             let call = call_expr(
                 p,
@@ -1237,7 +1249,10 @@ impl Syntax for TypeScript {
     }
 
     fn call_taken(&self, p: &Planned, run: Invocation<'_>) -> Result<String, Stop> {
-        let call = unary_call(&self.model, p, run)?;
+        let signal = format!("{}.signal", abort_controller(p.op.id().unwrap_or_default()));
+        let argument = call_args(&self.model, p, run, &[], Some(&signal))?;
+        let method_row = format!("call.{}", run.method);
+        let call = call_expr(p, run.sdk, &run.client, &method_row, &argument)?;
         let Some(call) = in_trace(p, &call, run.trace) else {
             return Err(Stop::Unsupported(no_trace()));
         };
@@ -1247,14 +1262,48 @@ impl Syntax for TypeScript {
     fn spawned(at: At<'_>, taken: &str) -> Result<Vec<String>, Stop> {
         let At { p, reference, name } = at;
         needs(p, "idiom.spawn")?;
-        let id = js_string(p.op.id().unwrap_or_default());
-        Ok(vec![
+        let spawn = p.op.id().unwrap_or_default();
+        let id = js_string(spawn);
+        let mut lines = Vec::new();
+        if matches!(&p.op, Op::Spawn { run, .. } if invocation(run).is_some()) {
+            lines.push(format!(
+                "const {} = new AbortController();",
+                abort_controller(spawn)
+            ));
+        }
+        lines.extend([
             format!("const {name} = {taken};"),
             format!(
                 "await sc.op({reference}, () => out.record({id}, Projector.unit(\"pending\"), {}));",
                 Self::golden_text(p)
             ),
-        ])
+        ]);
+        Ok(lines)
+    }
+
+    fn abort_statement(reference: &str, of: &str) -> String {
+        format!(
+            "await sc.op({reference}, () => {}.abort());",
+            abort_controller(of)
+        )
+    }
+
+    fn abandoned_lines(at: At<'_>, pending: &str) -> Vec<String> {
+        let At { p, reference, name } = at;
+        vec![
+            format!("const {name} = await sc.op({reference}, async () => {{"),
+            "  const started = performance.now();".into(),
+            format!("  const t = await {pending};"),
+            "  out.took(started);".into(),
+            format!(
+                "  out.record({}, await Projector.abandoned(sdk, t, {}), {});",
+                js_string(p.op.id().unwrap_or_default()),
+                LOCALES.of(p),
+                Self::golden_text(p),
+            ),
+            "  return t;".into(),
+            "});".into(),
+        ]
     }
 
     fn walk_lines(at: At<'_>, walking: Walking<'_>) -> anyhow::Result<Vec<String>> {
@@ -1342,7 +1391,7 @@ impl Syntax for TypeScript {
     fn cache(&self, at: At<'_>, runner: &str, probe: Probe<'_>) -> anyhow::Result<Rendered> {
         let At { p, reference, .. } = at;
         needs(p, "idiom.walk_pages")?;
-        let argument = call_args(&self.model, p, probe.run, &[])?;
+        let argument = call_args(&self.model, p, probe.run, &[], None)?;
         let list = call_expr(
             p,
             probe.run.sdk,
@@ -1505,8 +1554,8 @@ mod read_tests {
     use super::*;
 
     use super::super::emit::testing::{
-        at, batch_read, contains_all, first_page, got, join, next, only_reads_are_read, op,
-        planned, spawn_of, stopped, text, why, widget_then_refusals,
+        assert_call_abandonment, at, batch_read, contains_all, first_page, got, join, next,
+        only_reads_are_read, op, planned, spawn_of, stopped, text, why, widget_then_refusals,
     };
 
     const ROWS: [(&str, &str); 10] = [
@@ -1722,6 +1771,16 @@ mod read_tests {
             .collect();
         let bare = super::super::emit::testing::numbers(&without, next(), None);
         assert!(ts().spawn(at(&bare), &next()).is_err());
+    }
+
+    #[test]
+    fn an_abandoned_call_is_aborted_and_joined_as_abandoned() {
+        assert_call_abandonment(
+            &ts(),
+            &rows(),
+            "r_o4_abort.abort()",
+            &["const t = await r_o4;", "Projector.abandoned(sdk, t, ["],
+        );
     }
 
     #[test]

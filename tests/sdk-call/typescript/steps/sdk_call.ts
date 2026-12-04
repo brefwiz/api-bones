@@ -28,7 +28,7 @@ import { apiBonesSdk, clamp, echoFields, init, maxPageSize } from "@brefwiz/api-
 import { Provider } from "./provider_process.ts";
 import type { CallerChange } from "./provider_process.ts";
 import { AmbientContextManager, beginScenario, describe, endScenario, installTracer, joinNumbers, numbersIn, pause, recording, settle } from "./lane_support.ts";
-import type { CatalogsHeld, Sdk, Settled } from "./lane_support.ts";
+import type { CatalogPackage, CatalogsHeld, Sdk, Settled } from "./lane_support.ts";
 import type { Label, View } from "./object_support.ts";
 import { partPagesOf, readFirstPage, refusalOf, shared, startServer, stopServer } from "./shared_steps.ts";
 import type { Refusal } from "./shared_steps.ts";
@@ -102,7 +102,11 @@ export class SdkCallWorld extends World {
   trace: Context | undefined;
 
   /** What the scenario holds of the error-catalog contracts. */
-  readonly catalogs: CatalogsHeld = { instance: undefined, autoLoad: true, rendering: undefined, loaded: undefined };
+  readonly catalogs: CatalogsHeld = { autoLoad: true, rendering: undefined, loaded: undefined };
+  /** The scenario's own instance of the package, once a catalog step needs one. */
+  catalogModule: CatalogPackage | undefined;
+  /** The URL of each module that instance imported below its entry. */
+  readonly catalogImports: string[] = [];
 
   /** The SDK the scenario opened from the caller's session, once it needs one. */
   opened: Sdk | undefined;
@@ -129,6 +133,9 @@ export class SdkCallWorld extends World {
   /** Aborts the per-call signal the list was opened with. */
   abort: AbortController | undefined;
   pending: Promise<Settled<IteratorResult<NumbersPage>>> | undefined;
+  /** Abandons the call the caller left pending. */
+  callAbort: AbortController | undefined;
+  pendingCall: Promise<Settled<unknown>> | undefined;
   pagesRead: number[][] = [];
   pagesCached: boolean[] = [];
   partPages: string[][] = [];
@@ -818,6 +825,42 @@ Given("a read of the next page of the list has reached the server as request {in
   this.pending = settle(this.walk.next());
   await until(`the server has request ${requests}`, async () => (await this.provider.seen()).length >= requests);
   this.walkSpan ??= this.list?.span;
+});
+
+/** Starts a widget call the caller does not wait for, which the server does not answer within the scenario, and returns once the server has it. */
+Given("a call of the widget {string} has reached the server as request {int}", async function (this: SdkCallWorld, id: string, requests: number) {
+  await this.provider.configure({ widgetDelayMs: 10_000 });
+  const sdk = this.opened ?? (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize }));
+  this.opened = sdk;
+  this.callAbort = new AbortController();
+  this.pendingCall = settle(sdk.widgetsClient.getWidget(id, { signal: this.callAbort.signal }));
+  await until(`the server has request ${requests}`, async () => (await this.provider.seen()).length >= requests);
+});
+
+When("the caller abandons the pending call", function (this: SdkCallWorld) {
+  assert.ok(this.callAbort, "a Given left a call pending");
+  this.callAbort.abort();
+});
+
+Then("the pending call ends abandoned", async function (this: SdkCallWorld) {
+  assert.ok(this.pendingCall, "a Given left a call pending");
+  const outcome = await this.pendingCall;
+  assert.ok(!outcome.ok, "the pending call was not abandoned");
+  assert.equal((outcome.error as Refusal).code, "CANCELED");
+});
+
+Then("the server saw the call to {string} aborted before it answered", async function (this: SdkCallWorld, method: string) {
+  const noted = (event: string): boolean => this.provider.notes.some((note) => note.event === event && note.method === method);
+  await until(`the server saw the call to ${method} aborted`, () => noted("call-aborted"));
+  assert.equal(noted("call"), false, "the server answered the aborted call");
+});
+
+/** A dropped list is cancelled and its handles are let go. */
+When("the caller drops the list", function (this: SdkCallWorld) {
+  assert.ok(this.list, "a Given opened the list");
+  this.list.cancel();
+  this.list = undefined;
+  this.walk = undefined;
 });
 
 Given("the caller has cancelled the list", async function (this: SdkCallWorld) {

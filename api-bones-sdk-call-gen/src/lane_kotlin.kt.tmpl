@@ -11,6 +11,7 @@ import kotlin.system.exitProcess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
@@ -37,6 +38,7 @@ private val IDIOMS = listOf(
     "batch",
     "stream",
     "cancel",
+    "abort",
     "span",
     "drop",
     "gc",
@@ -347,10 +349,21 @@ fun main(args: Array<String>): Unit = runBlocking {
     val h = LaneHarness(File(args[0]).readBytes())
     val lane = Lane(h, scope)
     var report = hello()
+    // The calls in flight, by command id: what an abandonment cancels.
+    val calls = ConcurrentHashMap<Long, Job>()
     while (true) {
         val cmd = Wire.Command.parseFrom(h.next(report.build().toByteArray()) ?: break)
         report = pull()
         if (cmd.opCase == Wire.Command.OpCase.FINISH) exitProcess(cmd.finish.exitCode)
-        scope.launch { h.next(lane.dispatch(cmd).setId(cmd.id).build().toByteArray()) }
+        if (cmd.opCase == Wire.Command.OpCase.ABANDON) {
+            calls.remove(cmd.abandon.command)?.cancel()
+            scope.launch { h.next(unit().setId(cmd.id).build().toByteArray()) }
+            continue
+        }
+        val job = scope.launch { h.next(lane.dispatch(cmd).setId(cmd.id).build().toByteArray()) }
+        if (cmd.opCase == Wire.Command.OpCase.CALL) {
+            calls[cmd.id] = job
+            job.invokeOnCompletion { calls.remove(cmd.id) }
+        }
     }
 }

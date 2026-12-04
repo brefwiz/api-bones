@@ -21,6 +21,7 @@ use std::convert::Infallible;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use api_bones_contract_rust::{
     EventsServiceExt, NumbersServiceExt, SessionServiceExt, WidgetsServiceExt,
@@ -142,7 +143,17 @@ async fn accept(listener: TcpListener, front: Arc<Front>) -> io::Result<()> {
         };
         let front = Arc::clone(&front);
         tokio::spawn(async move {
+            // One line per connection: an HTTP/1 request its caller drops ends
+            // only when the connection closes, an HTTP/2 one with its stream.
+            let peer = stream.peer_addr().ok();
+            let logged = AtomicBool::new(false);
             let service = service_fn(move |request: Request<Incoming>| {
+                if !logged.swap(true, Ordering::Relaxed) {
+                    eprintln!(
+                        "sdk-call-fixture: connection from {peer:?} speaks {:?}",
+                        request.version()
+                    );
+                }
                 let front = Arc::clone(&front);
                 async move { Ok::<_, Infallible>(front.handle(request).await) }
             });

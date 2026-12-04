@@ -538,7 +538,7 @@ fn plan_scenario(
                 spawned.insert(id.as_str(), run);
             }
             let joined = match op {
-                Op::Join { of, .. } => spawned.get(of.as_str()).copied(),
+                Op::Join { of, .. } | Op::CallAbort { of } => spawned.get(of.as_str()).copied(),
                 _ => None,
             };
             let resolution =

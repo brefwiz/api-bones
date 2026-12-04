@@ -445,6 +445,11 @@ fn observation_rows() -> Vec<Row> {
         ),
         row!(
             Fixture,
+            "the server saw the call to {string} aborted before it answered",
+            |c, _| Ok(vec![fx("aborted", json!({"method": c.s(0)}))])
+        ),
+        row!(
+            Fixture,
             "every request the server saw carried a valid traceparent",
             |_, _| { Ok(vec![bare("traceparent_valid")]) }
         ),
@@ -833,6 +838,9 @@ fn call_rows() -> Vec<Row> {
         row!(Sdk, "the caller waits {int} ms", |c, _| Ok(vec![
             Op::Wait { ms: c.n(0)? }
         ])),
+        row!(Sdk, "the caller drops the list", |_, _| Ok(vec![
+            Op::Release { gc: false }
+        ])),
         row!(
             Sdk,
             "the caller dropped every page and the host collected its garbage",
@@ -1202,6 +1210,17 @@ fn pending_read_rows() -> Vec<Row> {
                 }])
             }
         ),
+        row!(
+            Sdk,
+            "a call of the widget {string} has reached the server as request {int}",
+            |c, r| Ok(held_widget_call(r, &c.s(0), c.n(1)?))
+        ),
+        row!(Sdk, "the caller abandons the pending call", |_, r| {
+            abort_pending(r)
+        }),
+        row!(Sdk, "the pending call ends abandoned", |_, r| join_pending(
+            r
+        )),
         row!(Sdk, "the caller has cancelled the list", cancel_list),
         row!(Sdk, "the caller cancels the list", cancel_list),
         row!(Sdk, "the page after it has been fetched ahead", |_, _| Ok(
@@ -1253,6 +1272,45 @@ fn held_next_read(r: &mut Regs, nth: u32, gated: bool) -> Ops {
         },
         Op::GateAwaitHeld,
     ])
+}
+
+/// Starts a call of the widget `id` and waits until the gate holds it as
+/// request `nth`; joining it releases nothing, so only its caller ends it.
+fn held_widget_call(r: &mut Regs, id: &str, nth: u32) -> Vec<Op> {
+    let mut ops = Vec::new();
+    let sdk = r.sdk(&mut ops);
+    let (pending, call) = (r.fresh(), r.fresh());
+    r.pending = Some(Pending {
+        id: pending.clone(),
+        gated: false,
+    });
+    ops.extend([
+        Op::GateHold { nth },
+        Op::Spawn {
+            id: pending,
+            run: Box::new(Op::Call {
+                id: call,
+                sdk,
+                client: Client::Widgets,
+                method: "get_widget".to_owned(),
+                args: json!({"id": id}),
+                trace: r.trace.clone(),
+            }),
+        },
+        Op::GateAwaitHeld,
+    ]);
+    ops
+}
+
+/// Abandons the pending op, which stays pending until it is joined.
+fn abort_pending(r: &Regs) -> Ops {
+    let pending = r
+        .pending
+        .as_ref()
+        .ok_or_else(|| CompileError::Build("no call is pending".into()))?;
+    Ok(vec![Op::CallAbort {
+        of: pending.id.clone(),
+    }])
 }
 
 /// Reads the list once more and expects that read to find it over.
@@ -1336,7 +1394,8 @@ fn cancel_list(_: &Captures, r: &mut Regs) -> Ops {
     }])
 }
 
-/// Lets the held read go and takes its outcome.
+/// Takes the outcome of the pending op, releasing the gate first when the op
+/// is gated.
 fn join_pending(r: &mut Regs) -> Ops {
     let pending = r
         .pending
@@ -2756,6 +2815,34 @@ mod tests {
             join_pending(&mut regs).unwrap().as_slice(),
             [Op::Join { .. }]
         ));
+    }
+
+    #[test]
+    fn a_held_widget_call_is_abandoned_and_then_joined_without_a_release() {
+        let mut regs = Regs::default();
+        assert!(build_error(abort_pending(&regs)).contains("no call is pending"));
+        let ops = held_widget_call(&mut regs, "w1", 1);
+        assert!(matches!(
+            ops.as_slice(),
+            [
+                Op::Open { .. },
+                Op::GateHold { nth: 1 },
+                Op::Spawn { run, .. },
+                Op::GateAwaitHeld,
+            ] if matches!(&**run, Op::Call { method, args, .. }
+                if method == "get_widget" && args["id"] == "w1")
+        ));
+        let pending = regs.pending.clone().expect("pending");
+        assert!(!pending.gated);
+        assert!(matches!(
+            abort_pending(&regs).unwrap().as_slice(),
+            [Op::CallAbort { of }] if *of == pending.id
+        ));
+        assert!(matches!(
+            join_pending(&mut regs).unwrap().as_slice(),
+            [Op::Join { of, .. }] if *of == pending.id
+        ));
+        assert!(regs.pending.is_none());
     }
 
     #[test]

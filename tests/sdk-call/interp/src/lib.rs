@@ -179,6 +179,36 @@ impl<B: Backend, F: Fixture> Interp<B, F> {
         self.fixture.op(&op).await
     }
 
+    /// Cancels the task of the spawned op `of`.
+    fn abort(&self, of: &str) -> Result<(), String> {
+        let (_, task) = self
+            .spawned
+            .get(of)
+            .ok_or_else(|| format!("`{of}` was never spawned"))?;
+        eprintln!(
+            "sdk-call-interp: aborting spawned op `{of}`, finished={}",
+            task.is_finished()
+        );
+        task.abort();
+        Ok(())
+    }
+
+    /// Waits for the spawned op `of` to end and records its outcome under `id`.
+    async fn join(&mut self, id: &str, of: &str) -> Result<(OpId, Outcome), String> {
+        let (inner, task) = self
+            .spawned
+            .remove(of)
+            .ok_or_else(|| format!("`{of}` was never spawned"))?;
+        // Cancelling the task drops the call's future, which is how a caller
+        // abandons a call in flight.
+        let out = match task.await {
+            Ok(out) => out,
+            Err(e) if e.is_cancelled() => Outcome::Abandoned,
+            Err(e) => return Err(format!("the spawned op crashed: {e}")),
+        };
+        Ok(self.record(&inner, Some(&id.to_owned()), out))
+    }
+
     async fn op(&mut self, op: &Op) -> Result<Option<(OpId, Outcome)>, String> {
         match op {
             Op::Fixture { json } => self.send(json.clone()).await.map(|_| None),
@@ -205,16 +235,8 @@ impl<B: Backend, F: Fixture> Interp<B, F> {
                 self.spawned.insert(id.clone(), (inner, task));
                 Ok(Some((id.clone(), Outcome::Pending)))
             }
-            Op::Join { id, of } => {
-                let (inner, task) = self
-                    .spawned
-                    .remove(of)
-                    .ok_or_else(|| format!("`{of}` was never spawned"))?;
-                let out = task
-                    .await
-                    .map_err(|e| format!("the spawned op crashed: {e}"))?;
-                Ok(Some(self.record(&inner, Some(id), out)))
-            }
+            Op::CallAbort { of } => self.abort(of).map(|()| None),
+            Op::Join { id, of } => self.join(id, of).await.map(Some),
             Op::HostCaller {
                 subject,
                 org,
@@ -1118,6 +1140,32 @@ mod scripted_tests {
             })
             .await;
         assert_eq!(again, Err("`p` was never spawned".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn an_aborted_spawned_op_is_joined_as_abandoned() {
+        let mut rig = rig(unit);
+        let abort = |of: &str| Op::CallAbort { of: of.to_owned() };
+        assert_eq!(
+            rig.interp.op(&abort("p")).await,
+            Err("`p` was never spawned".to_owned())
+        );
+        rig.interp
+            .op(&Op::Spawn {
+                id: "p".to_owned(),
+                run: Box::new(call("c")),
+            })
+            .await
+            .expect("spawns");
+        assert_eq!(rig.interp.op(&abort("p")).await, Ok(None));
+        let joined = rig
+            .interp
+            .op(&Op::Join {
+                id: "j".to_owned(),
+                of: "p".to_owned(),
+            })
+            .await;
+        assert_eq!(joined, Ok(Some(("j".to_owned(), Outcome::Abandoned))));
     }
 
     #[tokio::test]

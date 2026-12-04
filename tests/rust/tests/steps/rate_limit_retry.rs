@@ -180,7 +180,7 @@ async fn serve(
         .local_addr()
         .expect("the throttle server has an address");
     let router = register(Throttle {
-        refusals: world.refusals,
+        refusals: world.refused_attempts,
         retry_after: world.retry_after.clone(),
         in_trailers: world.retry_after_in_trailers,
         arrivals: world.arrivals.clone(),
@@ -311,26 +311,26 @@ fn given_deadline(world: &mut RateLimitWorld, millis: u64) {
 
 #[given(expr = "the server refuses it {int} times with Retry-After {string}")]
 fn given_refuses_with(world: &mut RateLimitWorld, refusals: usize, retry_after: String) {
-    world.refusals = refusals;
+    world.refused_attempts = refusals;
     world.retry_after = Some(retry_after);
 }
 
 #[given(expr = "the server refuses it {int} times with a Retry-After date {int} seconds ahead")]
 fn given_refuses_with_date(world: &mut RateLimitWorld, refusals: usize, ahead: u64) {
-    world.refusals = refusals;
+    world.refused_attempts = refusals;
     world.retry_after = Some(http_date(SystemTime::now() + Duration::from_secs(ahead)));
 }
 
 #[given(expr = "the server refuses it {int} times with Retry-After {string} in the trailers")]
 fn given_refuses_in_trailers(world: &mut RateLimitWorld, refusals: usize, retry_after: String) {
-    world.refusals = refusals;
+    world.refused_attempts = refusals;
     world.retry_after = Some(retry_after);
     world.retry_after_in_trailers = true;
 }
 
 #[given(expr = "the server refuses it {int} times without Retry-After")]
 fn given_refuses_without(world: &mut RateLimitWorld, refusals: usize) {
-    world.refusals = refusals;
+    world.refused_attempts = refusals;
     world.retry_after = None;
 }
 

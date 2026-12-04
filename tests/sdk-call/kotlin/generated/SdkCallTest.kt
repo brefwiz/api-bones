@@ -12,7 +12,7 @@ class SdkCallTest {
     companion object {
         @JvmStatic
         @BeforeClass
-        fun pin() = SdkCallKit.pin("a935498c626678ab97614c730f7da33cb1c2b527b15169242b395b6f6e27e1d7", "44996dc37a1ecf911de93d80580b516afaeba0af419414d9c46ff17ac38c058c")
+        fun pin() = SdkCallKit.pin("5cc920731d5e9318a67215eb708519982670e75c29097af88460871da3af331e", "b47f2f432d5d66c0bff7dff9443827d64cd147890cf92de30ec00feebf502d11")
     }
 
     @Test
@@ -4341,6 +4341,93 @@ class SdkCallTest {
         op(OpRef(step = 8, stepText = "the caller received the pages \"1,2\"", index = 13, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o2", "[[1,2]]") }
         fixture(OpRef(step = 9, stepText = "the server saw the request for cursor \"c1\" aborted before it answered", index = 14, op = "fixture", kind = "fixture"), "{\"cursor\":\"c1\",\"op\":\"aborted\"}")
         fixture(OpRef(step = 10, stepText = "the server saw 2 request(s)", index = 15, op = "fixture", kind = "fixture"), "{\"eq\":2,\"op\":\"count\"}")
+    }
+
+    @Test
+    fun a_list_dropped_while_a_page_is_pending_abandons_that_request_at_the_server() = SdkCallKit.scenario(
+        title = "A list dropped while a page is pending abandons that request at the server",
+        slug = "a_list_dropped_while_a_page_is_pending_abandons_that_request_at_the_server",
+        opsExpected = 15,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list(prefetch = 0u) }
+            t.value?.let { out.handle(it) }
+            out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o2 by Held(r_o2Opened)
+        val r_o3 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
+            val started = System.nanoTime()
+            val t = taken { r_o2.span }
+            out.took(started)
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            t
+        }
+        val r_o4 = op(OpRef(step = 3, stepText = "the caller has read the first page of the list", index = 5, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
+            val started = System.nanoTime()
+            val t = taken { r_o2.next() }
+            out.took(started)
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
+            t
+        }
+        fixture(OpRef(step = 4, stepText = "the numbers server takes 10000 ms to answer each page", index = 6, op = "fixture", kind = "fixture"), "{\"ms\":10000,\"op\":\"page_delay\"}")
+        fixture(OpRef(step = 5, stepText = "a read of the next page of the list has reached the server as request 2", index = 7, op = "gate.hold", kind = "fixture"), "{\"nth\":2,\"op\":\"hold\"}")
+        val r_o5 = CoroutineScope(Dispatchers.Default).async { taken { r_o2.next() } }
+        op(OpRef(step = 5, stepText = "a read of the next page of the list has reached the server as request 2", index = 8, op = "spawn", kind = "sdk", member = "next", idiom = "spawn")) { out.record("o5", Projector.unit("pending"), "{\"kind\":\"pending\"}") }
+        fixture(OpRef(step = 5, stepText = "a read of the next page of the list has reached the server as request 2", index = 9, op = "gate.await_held", kind = "fixture"), "{\"op\":\"await_held\"}")
+        op(OpRef(step = 6, stepText = "the caller drops the list", index = 10, op = "release", kind = "sdk", idiom = "drop")) { out.release() }
+        val r_o7 = op(OpRef(step = 7, stepText = "the pending read is refused with the code \"CANCELED\"", index = 11, op = "join", kind = "sdk", member = "next")) {
+            val started = System.nanoTime()
+            val t = r_o5.await()
+            out.took(started)
+            out.record("o7", Projector.of(t, listOf<String>("en", "fr")) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2")
+            t
+        }
+        op(OpRef(step = 7, stepText = "the pending read is refused with the code \"CANCELED\"", index = 12, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o7", "{\"code\":\"CANCELED\"}") }
+        fixture(OpRef(step = 8, stepText = "the server saw the request for cursor \"c1\" aborted before it answered", index = 13, op = "fixture", kind = "fixture"), "{\"cursor\":\"c1\",\"op\":\"aborted\"}")
+        fixture(OpRef(step = 9, stepText = "the server saw 2 request(s)", index = 14, op = "fixture", kind = "fixture"), "{\"eq\":2,\"op\":\"count\"}")
+    }
+
+    @Test
+    fun a_call_abandoned_while_the_server_holds_it_is_aborted_at_the_server() = SdkCallKit.scenario(
+        title = "A call abandoned while the server holds it is aborted at the server",
+        slug = "a_call_abandoned_while_the_server_holds_it_is_aborted_at_the_server",
+        opsExpected = 10,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        val r_o1Opened = op(OpRef(step = 2, stepText = "a call of the widget \"w1\" has reached the server as request 1", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        fixture(OpRef(step = 2, stepText = "a call of the widget \"w1\" has reached the server as request 1", index = 3, op = "gate.hold", kind = "fixture"), "{\"nth\":1,\"op\":\"hold\"}")
+        val r_o2 = CoroutineScope(Dispatchers.Default).async { taken { r_o1.widgetsClient.getWidget(id = "w1") } }
+        op(OpRef(step = 2, stepText = "a call of the widget \"w1\" has reached the server as request 1", index = 4, op = "spawn", kind = "sdk", member = "getWidget", idiom = "spawn")) { out.record("o2", Projector.unit("pending"), "{\"kind\":\"pending\"}") }
+        fixture(OpRef(step = 2, stepText = "a call of the widget \"w1\" has reached the server as request 1", index = 5, op = "gate.await_held", kind = "fixture"), "{\"op\":\"await_held\"}")
+        op(OpRef(step = 3, stepText = "the caller abandons the pending call", index = 6, op = "call.abort", kind = "sdk")) { r_o2.cancel() }
+        val r_o4 = op(OpRef(step = 4, stepText = "the pending call ends abandoned", index = 7, op = "join", kind = "sdk", member = "getWidget")) {
+            val started = System.nanoTime()
+            val shown = Projector.abandoned(r_o2, listOf<String>())
+            out.took(started)
+            out.record("o4", shown, "{\"kind\":\"abandoned\"}")
+            shown
+        }
+        fixture(OpRef(step = 5, stepText = "the server saw the call to \"WidgetsService/GetWidget\" aborted before it answered", index = 8, op = "fixture", kind = "fixture"), "{\"method\":\"WidgetsService/GetWidget\",\"op\":\"aborted\"}")
+        fixture(OpRef(step = 6, stepText = "the server saw 1 request(s)", index = 9, op = "fixture", kind = "fixture"), "{\"eq\":1,\"op\":\"count\"}")
     }
 
     @Test

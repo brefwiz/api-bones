@@ -11,7 +11,7 @@ import { Judge, Outcomes, Projector, taken } from "./Projector.ts";
 // The scenarios of the feature `sdk_call`: one flat test each, run by the host kit.
 // A scenario of the error catalogs opens its own module instance of the package (`SdkCallKit.freshSdk`).
 // The suite runs as one process (`node --test --test-isolation=none`).
-SdkCallKit.pin("825b9bac147905638e3bb8ac429f1ec259de3e1804a2dc8954ede6cf9ec8860e", "44996dc37a1ecf911de93d80580b516afaeba0af419414d9c46ff17ac38c058c");
+SdkCallKit.pin("2072809efb62cfcd24c8732292c46d9f8c8ed50882b149ff48b3714b2d8c5d11", "b47f2f432d5d66c0bff7dff9443827d64cd147890cf92de30ec00feebf502d11");
 
 test("The parts of a widget are listed page by page through the SDK", async () => {
   await SdkCallKit.scenario("The parts of a widget are listed page by page through the SDK", "the_parts_of_a_widget_are_listed_page_by_page_through_the_sdk", 10, null, async (sc) => {
@@ -577,7 +577,8 @@ test("An identity change after the response refuses the delivery", async () => {
       out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}");
       return handle;
     });
-    const r_o3 = taken(() => r_o1.widgetsClient.getWidget("w1"));
+    const r_o3_abort = new AbortController();
+    const r_o3 = taken(() => r_o1.widgetsClient.getWidget("w1", { signal: r_o3_abort.signal }));
     await sc.op({ step: 3, stepText: "the caller gets the widget \"w1\" through the SDK", index: 4, op: "spawn", kind: "sdk", member: "getWidget", idiom: "spawn" }, () => out.record("o3", Projector.unit("pending"), "{\"kind\":\"pending\"}"));
     await sc.fixture({ step: 3, stepText: "the caller gets the widget \"w1\" through the SDK", index: 5, op: "gate.await_held", kind: "fixture" }, "{\"op\":\"await_held\"}");
     await sc.op({ step: 3, stepText: "the caller gets the widget \"w1\" through the SDK", index: 6, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("bob", "acme"));
@@ -3438,7 +3439,8 @@ test("A retried call carries the credential read just before each send", async (
       out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}");
       return handle;
     });
-    const r_o3 = taken(() => r_o1.widgetsClient.getWidget("w1"));
+    const r_o3_abort = new AbortController();
+    const r_o3 = taken(() => r_o1.widgetsClient.getWidget("w1", { signal: r_o3_abort.signal }));
     await sc.op({ step: 4, stepText: "the caller gets the widget \"w1\" through the SDK", index: 5, op: "spawn", kind: "sdk", member: "getWidget", idiom: "spawn" }, () => out.record("o3", Projector.unit("pending"), "{\"kind\":\"pending\"}"));
     await sc.fixture({ step: 4, stepText: "the caller gets the widget \"w1\" through the SDK", index: 6, op: "gate.await_held", kind: "fixture" }, "{\"op\":\"await_held\"}");
     await sc.op({ step: 4, stepText: "the caller gets the widget \"w1\" through the SDK", index: 7, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme", "Bearer refreshed"));
@@ -4001,6 +4003,85 @@ test("A list cancelled while a page is pending abandons that request at the serv
     await sc.op({ step: 8, stepText: "the caller received the pages \"1,2\"", index: 13, op: "expect.pages", kind: "expect" }, () => Judge.pages(out, "o2", "[[1,2]]"));
     await sc.fixture({ step: 9, stepText: "the server saw the request for cursor \"c1\" aborted before it answered", index: 14, op: "fixture", kind: "fixture" }, "{\"cursor\":\"c1\",\"op\":\"aborted\"}");
     await sc.fixture({ step: 10, stepText: "the server saw 2 request(s)", index: 15, op: "fixture", kind: "fixture" }, "{\"eq\":2,\"op\":\"count\"}");
+  });
+});
+
+test("A list dropped while a page is pending abandons that request at the server", async () => {
+  await SdkCallKit.scenario("A list dropped while a page is pending abandons that request at the server", "a_list_dropped_while_a_page_is_pending_abandons_that_request_at_the_server", 15, null, async (sc) => {
+    const out = new Outcomes();
+    await sc.fixture({ step: 0, stepText: "the numbers server has the pages \"1,2|3,4|5\"", index: 0, op: "fixture", kind: "fixture" }, "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}");
+    await sc.op({ step: 1, stepText: "the SDK caller is \"ada\" of organization \"acme\"", index: 1, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme"));
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has opened a list of the numbers without fetching ahead through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+      const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
+      out.handle(handle);
+      out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    let r_o2 = await sc.op({ step: 2, stepText: "the caller has opened a list of the numbers without fetching ahead through the SDK", index: 3, op: "list.open", kind: "sdk", member: "list", idiom: "list" }, async () => {
+      const handle = r_o1.numbersClient.list({ prefetch: 0 });
+      out.handle(handle);
+      out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    const r_o3 = await sc.op({ step: 2, stepText: "the caller has opened a list of the numbers without fetching ahead through the SDK", index: 4, op: "list.span", kind: "sdk", member: "span?.spanContext()", idiom: "span" }, async () => {
+      const started = performance.now();
+      const t = await taken(() => r_o2.span?.spanContext());
+      out.took(started);
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      return t;
+    });
+    const r_o4 = await sc.op({ step: 3, stepText: "the caller has read the first page of the list", index: 5, op: "list.next", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "list" }, async () => {
+      const started = performance.now();
+      const t = await taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
+      out.took(started);
+      out.record("o4", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), []), "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2");
+      return t;
+    });
+    await sc.fixture({ step: 4, stepText: "the numbers server takes 10000 ms to answer each page", index: 6, op: "fixture", kind: "fixture" }, "{\"ms\":10000,\"op\":\"page_delay\"}");
+    await sc.fixture({ step: 5, stepText: "a read of the next page of the list has reached the server as request 2", index: 7, op: "gate.hold", kind: "fixture" }, "{\"nth\":2,\"op\":\"hold\"}");
+    const r_o5 = taken(async () => { const step = await out.walk(r_o2, () => r_o2.pages()[Symbol.asyncIterator]()).next(); return step.done === true ? null : step.value; });
+    await sc.op({ step: 5, stepText: "a read of the next page of the list has reached the server as request 2", index: 8, op: "spawn", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()", idiom: "spawn" }, () => out.record("o5", Projector.unit("pending"), "{\"kind\":\"pending\"}"));
+    await sc.fixture({ step: 5, stepText: "a read of the next page of the list has reached the server as request 2", index: 9, op: "gate.await_held", kind: "fixture" }, "{\"op\":\"await_held\"}");
+    await sc.op({ step: 6, stepText: "the caller drops the list", index: 10, op: "release", kind: "sdk", idiom: "drop" }, () => out.release());
+    const r_o7 = await sc.op({ step: 7, stepText: "the pending read is refused with the code \"CANCELED\"", index: 11, op: "join", kind: "sdk", member: "pages()[Symbol.asyncIterator]().next()" }, async () => {
+      const started = performance.now();
+      const t = await r_o5;
+      out.took(started);
+      out.record("o7", await Projector.of(sdk, t, (v) => v === null ? Projector.unit("end") : Projector.page(v.items, v.hasNext, v.fromCache, (v.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"CANCELED\",\"connect\":\"canceled\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"the call was canceled\",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}", "o2");
+      return t;
+    });
+    await sc.op({ step: 7, stepText: "the pending read is refused with the code \"CANCELED\"", index: 12, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o7", "{\"code\":\"CANCELED\"}"));
+    await sc.fixture({ step: 8, stepText: "the server saw the request for cursor \"c1\" aborted before it answered", index: 13, op: "fixture", kind: "fixture" }, "{\"cursor\":\"c1\",\"op\":\"aborted\"}");
+    await sc.fixture({ step: 9, stepText: "the server saw 2 request(s)", index: 14, op: "fixture", kind: "fixture" }, "{\"eq\":2,\"op\":\"count\"}");
+  });
+});
+
+test("A call abandoned while the server holds it is aborted at the server", async () => {
+  await SdkCallKit.scenario("A call abandoned while the server holds it is aborted at the server", "a_call_abandoned_while_the_server_holds_it_is_aborted_at_the_server", 10, null, async (sc) => {
+    const out = new Outcomes();
+    await sc.fixture({ step: 0, stepText: "the widgets server has the widget \"w1\" named \"Anvil\"", index: 0, op: "fixture", kind: "fixture" }, "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}");
+    await sc.op({ step: 1, stepText: "the SDK caller is \"ada\" of organization \"acme\"", index: 1, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme"));
+    let r_o1 = await sc.op({ step: 2, stepText: "a call of the widget \"w1\" has reached the server as request 1", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+      const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
+      out.handle(handle);
+      out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    await sc.fixture({ step: 2, stepText: "a call of the widget \"w1\" has reached the server as request 1", index: 3, op: "gate.hold", kind: "fixture" }, "{\"nth\":1,\"op\":\"hold\"}");
+    const r_o2_abort = new AbortController();
+    const r_o2 = taken(() => r_o1.widgetsClient.getWidget("w1", { signal: r_o2_abort.signal }));
+    await sc.op({ step: 2, stepText: "a call of the widget \"w1\" has reached the server as request 1", index: 4, op: "spawn", kind: "sdk", member: "getWidget", idiom: "spawn" }, () => out.record("o2", Projector.unit("pending"), "{\"kind\":\"pending\"}"));
+    await sc.fixture({ step: 2, stepText: "a call of the widget \"w1\" has reached the server as request 1", index: 5, op: "gate.await_held", kind: "fixture" }, "{\"op\":\"await_held\"}");
+    await sc.op({ step: 3, stepText: "the caller abandons the pending call", index: 6, op: "call.abort", kind: "sdk" }, () => r_o2_abort.abort());
+    const r_o4 = await sc.op({ step: 4, stepText: "the pending call ends abandoned", index: 7, op: "join", kind: "sdk", member: "getWidget" }, async () => {
+      const started = performance.now();
+      const t = await r_o2;
+      out.took(started);
+      out.record("o4", await Projector.abandoned(sdk, t, []), "{\"kind\":\"abandoned\"}");
+      return t;
+    });
+    await sc.fixture({ step: 5, stepText: "the server saw the call to \"WidgetsService/GetWidget\" aborted before it answered", index: 8, op: "fixture", kind: "fixture" }, "{\"method\":\"WidgetsService/GetWidget\",\"op\":\"aborted\"}");
+    await sc.fixture({ step: 6, stepText: "the server saw 1 request(s)", index: 9, op: "fixture", kind: "fixture" }, "{\"eq\":1,\"op\":\"count\"}");
   });
 });
 

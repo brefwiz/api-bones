@@ -74,6 +74,11 @@ def killed_by(evidence_text: str) -> list[str]:
     return sorted(set(red) & failing)
 
 
+def evidence_file(evidence: pathlib.Path, lang: str) -> pathlib.Path:
+    """Where the suite of `lang` writes its evidence under the evidence root of a run."""
+    return evidence / lang / "sdk-provenance.jsonl"
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--lang", required=True, choices=sorted(MUTATIONS))
@@ -97,7 +102,7 @@ def main() -> None:
             evidence.mkdir(parents=True)
             env = {**os.environ, "SDK_CALL_WRAPPER": str(copy), "BREFWIZ_SDK_EVIDENCE": str(evidence)}
             subprocess.run(args.command, env=env, check=False)
-            file = evidence / "sdk-provenance.jsonl"
+            file = evidence_file(evidence, args.lang)
             entry["red_scenarios"] = killed_by(file.read_text(encoding="utf-8")) if file.is_file() else []
             entry["killed"] = bool(entry["red_scenarios"])
         report.append(entry)
