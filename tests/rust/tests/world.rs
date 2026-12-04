@@ -15,7 +15,11 @@ use http_body_util::Empty;
 #[derive(Debug, Default, World)]
 pub struct RetryWorld {
     pub failure: Option<ConnectError>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(RetryWorld, refusals);
 
 impl RetryWorld {
     /// The failure under test, or a panic naming the missing Given.
@@ -51,7 +55,11 @@ pub struct PreconditionWorld {
     seen: Option<Arc<Mutex<Vec<http::HeaderMap>>>>,
     document: Option<String>,
     refusal: Option<String>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(PreconditionWorld, refusals);
 
 impl PreconditionWorld {
     pub fn declare_policy_document(&mut self, version: u32, idempotency: &str) {
@@ -141,7 +149,11 @@ pub struct ErrorInfoWorld {
     pub read: Option<ReadError>,
     /// How building an `ErrorInfo` ended: `accepted`, or the bound that refused it.
     pub built: Option<String>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(ErrorInfoWorld, refusals);
 
 /// What the error-localization contract renders, and how each step ended.
 #[derive(Debug, Default, World)]
@@ -166,7 +178,11 @@ pub struct LocalizationWorld {
     pub content_result: Option<Option<String>>,
     /// The platform locale one tag selected, or `None` for none.
     pub matched: Option<Option<&'static str>>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(LocalizationWorld, refusals);
 
 /// What `localize` is given.
 #[derive(Debug)]
@@ -193,7 +209,11 @@ pub struct CsrfReplayWorld {
     pub status: u16,
     pub refusal: Option<String>,
     pub sent: Option<String>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(CsrfReplayWorld, refusals);
 
 /// A test certificate authority.
 pub struct Authority {
@@ -318,7 +338,11 @@ pub struct PinnedPeerWorld {
     pub outcome: Option<Result<u16, connectrpc::ConnectError>>,
     /// How building a caller ended, once one has been built.
     pub built: Option<Result<(), api_bones_connect::PinnedPeerError>>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(PinnedPeerWorld, refusals);
 
 /// The error enum an emitter declares, the catalog strings it ships and the
 /// outcome of the `error-catalog` check over them.
@@ -331,7 +355,11 @@ pub struct ErrorCatalogWorld {
     pub outcome: Option<Result<(), Vec<api_bones_i18n::Issue>>>,
     /// The locales of the platform catalogs the check ran over.
     pub checked_locales: Vec<String>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(ErrorCatalogWorld, refusals);
 
 /// The record under test, as the descriptor set it compiles to.
 #[derive(Default, cucumber::World)]
@@ -340,7 +368,11 @@ pub struct FieldLabelsWorld {
     pub pool: Option<prost_reflect::DescriptorPool>,
     /// Why the contract was refused at compile, when it was.
     pub refusal: Option<String>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(FieldLabelsWorld, refusals);
 
 impl std::fmt::Debug for FieldLabelsWorld {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -355,7 +387,11 @@ pub struct KeyedWriteWorld {
     pub pool: Option<prost_reflect::DescriptorPool>,
     pub batch_outcome: Option<Result<(), api_bones_automation::BatchOfError>>,
     pub key_outcome: Option<Result<(), api_bones_automation::IdempotencyKeyError>>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(KeyedWriteWorld, refusals);
 
 impl std::fmt::Debug for KeyedWriteWorld {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -393,7 +429,11 @@ pub struct DelegationTemplatesWorld {
     pub pool: Option<prost_reflect::DescriptorPool>,
     pub outcome:
         Option<Result<(), api_bones_protos::delegation_templates::DelegationTemplateError>>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(DelegationTemplatesWorld, refusals);
 
 /// The stream control under test: the control a scenario declares, the frame
 /// it was written into, and what the codec read back from that frame.
@@ -408,7 +448,11 @@ pub struct StreamControlWorld {
     pub json_frame: bool,
     pub read_back:
         Option<Result<Option<api_bones_stream::StreamControl>, api_bones_stream::MalformedControl>>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(StreamControlWorld, refusals);
 
 impl std::fmt::Debug for StreamControlWorld {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -428,7 +472,11 @@ pub struct StreamKeepaliveWorld {
     pub received: Vec<String>,
     pub failure: Option<String>,
     pub options: Option<connectrpc::client::CallOptions>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(StreamKeepaliveWorld, refusals);
 
 impl std::fmt::Debug for StreamKeepaliveWorld {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -447,7 +495,11 @@ pub struct StreamRotationWorld {
     pub log: Vec<api_bones_stream::RotationAction<String>>,
     /// The consumer driving the shipped `rotating_stream` through a scripted open function.
     pub consumer: Consumer,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(StreamRotationWorld, refusals);
 
 pub type WatchItem = Result<api_bones_contract_rust::WatchEvent, String>;
 
@@ -484,6 +536,7 @@ impl Default for StreamRotationWorld {
         let buffered: Arc<Mutex<Vec<api_bones_stream::RotationFrame<String>>>> = Arc::default();
         let taken = buffered.clone();
         Self {
+            refusals: Default::default(),
             machine: api_bones_stream::RotationMachine::with_buffered_old(move || {
                 std::mem::take(&mut *taken.lock().expect("buffer"))
             }),
@@ -508,7 +561,11 @@ pub struct OverridableDefaultsWorld {
     /// The short name of the message under test.
     pub instance: String,
     pub pool: Option<prost_reflect::DescriptorPool>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(OverridableDefaultsWorld, refusals);
 
 impl std::fmt::Debug for OverridableDefaultsWorld {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -572,7 +629,11 @@ pub struct UnbatchedPagingWorld {
     /// Set once the identity source of the client stops answering.
     pub source_down: Arc<std::sync::atomic::AtomicBool>,
     pub walk_failure: Option<api_bones_page::PageError>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(UnbatchedPagingWorld, refusals);
 
 impl std::fmt::Debug for UnbatchedPagingWorld {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -586,6 +647,7 @@ impl std::fmt::Debug for UnbatchedPagingWorld {
 impl UnbatchedPagingWorld {
     fn new() -> Self {
         Self {
+            refusals: Default::default(),
             pages: Vec::new(),
             requests: Arc::default(),
             server: None,
@@ -641,7 +703,11 @@ pub struct PagingWorld {
     pub error: Option<api_bones_page::PageError>,
     /// Whether the stream was exhausted right after its last yielded value.
     pub ended: bool,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(PagingWorld, refusals);
 
 impl std::fmt::Debug for PagingWorld {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -655,6 +721,7 @@ impl std::fmt::Debug for PagingWorld {
 impl PagingWorld {
     fn new() -> Self {
         Self {
+            refusals: Default::default(),
             batch: BatchWorld::new(),
             cache: api_bones_page::RevisionCache::default(),
             identity: Arc::new(Mutex::new("alice:org-a".into())),
@@ -970,7 +1037,11 @@ pub struct BatchWorld {
     pub construction_refusal: Option<ConnectError>,
     pub whole_batch_error: Option<ConnectError>,
     pub provider_work: [usize; 2],
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(BatchWorld, refusals);
 
 impl std::fmt::Debug for BatchWorld {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -984,6 +1055,7 @@ impl std::fmt::Debug for BatchWorld {
 impl BatchWorld {
     pub(crate) fn new() -> Self {
         Self {
+            refusals: Default::default(),
             data: Arc::default(),
             credential: Arc::default(),
             issuers: Arc::default(),
@@ -1040,7 +1112,11 @@ pub struct FleetConnectBoundWorld {
     /// How many events were recorded when the scenario's calls began; the
     /// scenario asserts only on events recorded after it.
     pub events_from: usize,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(FleetConnectBoundWorld, refusals);
 
 impl std::fmt::Debug for FleetConnectBoundWorld {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1187,7 +1263,11 @@ pub struct FailureReachWorld {
     pub port: u16,
     pub peer: Option<tokio::task::JoinHandle<()>>,
     pub reach: Option<api_bones::Reach>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(FailureReachWorld, refusals);
 
 impl std::fmt::Debug for FailureReachWorld {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1201,7 +1281,11 @@ impl std::fmt::Debug for FailureReachWorld {
 pub struct RootStoreWorld {
     pub file: Option<std::path::PathBuf>,
     pub trusted: Option<usize>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(RootStoreWorld, refusals);
 
 impl std::fmt::Debug for RootStoreWorld {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1214,7 +1298,7 @@ impl std::fmt::Debug for RootStoreWorld {
 pub struct RateLimitWorld {
     pub idempotency: String,
     pub deadline_ms: Option<u64>,
-    pub refusals: usize,
+    pub refused_attempts: usize,
     pub retry_after: Option<String>,
     /// Whether the server names the Retry-After in the trailers, not the headers.
     pub retry_after_in_trailers: bool,
@@ -1222,7 +1306,11 @@ pub struct RateLimitWorld {
     pub server: Option<tokio::task::JoinHandle<()>>,
     pub outcome: Option<Result<(), ConnectError>>,
     pub elapsed: std::time::Duration,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(RateLimitWorld, refusals);
 
 impl Drop for RateLimitWorld {
     fn drop(&mut self) {
@@ -1241,7 +1329,11 @@ pub struct RetryAfterWorld {
     /// What the client read: `Some(None)` is a read that found no wait.
     pub read: Option<Option<std::time::Duration>>,
     pub server: Option<tokio::task::JoinHandle<()>>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(RetryAfterWorld, refusals);
 
 impl Drop for RetryAfterWorld {
     fn drop(&mut self) {
@@ -1357,7 +1449,11 @@ pub struct AnchoredPeerWorld {
     pub transport: Option<api_bones_transport::HttpTransport>,
     pub built: Option<Result<(), ConnectError>>,
     pub outcomes: Vec<Result<u16, ConnectError>>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(AnchoredPeerWorld, refusals);
 
 impl std::fmt::Debug for AnchoredPeerWorld {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1371,7 +1467,11 @@ impl std::fmt::Debug for AnchoredPeerWorld {
 pub struct DocsPublicWorld {
     pub source: String,
     pub documented: Option<bool>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(DocsPublicWorld, refusals);
 
 /// The contract a scenario declares and the shared message its field is
 /// typed with, once read back.
@@ -1379,7 +1479,11 @@ pub struct DocsPublicWorld {
 pub struct SharedValueTypesWorld {
     pub source: String,
     pub shape: Option<prost_reflect::MessageDescriptor>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(SharedValueTypesWorld, refusals);
 
 /// The state asked about and the answer the catalog gave.
 #[derive(Debug, Default, cucumber::World)]
@@ -1388,4 +1492,8 @@ pub struct StateCatalogWorld {
     /// `Some(None)` is an answer of no phrase.
     pub phrase: Option<Option<&'static str>>,
     pub check: Option<Result<(), Vec<api_bones_i18n::states::StateIssue>>>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(StateCatalogWorld, refusals);

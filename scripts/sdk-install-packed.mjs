@@ -2,10 +2,13 @@
 // node scripts/sdk-install-packed.mjs <consumer-dir> <locked-dir>... -- <tarball>...
 //
 // Unpacks each packed artifact into <consumer-dir>/node_modules and satisfies
-// its dependencies and required peers from installs of committed lockfiles
-// only: what the consumer's own lock holds stays, the rest is linked from the
-// first <locked-dir> whose lock holds it. No package manager runs, so nothing
-// is ever resolved from a registry; a name no lock holds fails the install, and
+// its dependencies and required peers, and the dependencies of the consumer's
+// own package.json, from installs of committed lockfiles only: what the
+// consumer's own lock holds stays, the rest comes from the first <locked-dir>
+// whose lock holds it. The consumer's own dependencies are copied, so that what
+// they import resolves from the consumer, and their dependencies and required
+// peers are satisfied the same way; every other package is linked. No package
+// manager runs, so nothing is ever resolved from a registry; a name no lock holds fails the install, and
 // so does an installed version outside a declared range or a range that is not
 // a semver range (aliases, URLs, paths, tags). Ranges are evaluated by the
 // semver package bundled with the npm of the running node's installation; the
@@ -62,11 +65,20 @@ const manifests = args.slice(split + 1).map((tarball) => {
 const satisfied = new Set(manifests.map((manifest) => manifest.name));
 const unlocked = [];
 const unmet = [];
-for (const manifest of manifests) {
+const own = path.join(consumer, "package.json");
+const consumed = fs.existsSync(own)
+  ? [{ name: "the consumer", dependencies: JSON.parse(fs.readFileSync(own, "utf8")).dependencies }]
+  : [];
+const direct = new Set(Object.keys(consumed[0]?.dependencies ?? {}));
+// Copying a package appends its manifest, which this loop then visits.
+const pending = [...manifests, ...consumed];
+for (const manifest of pending) {
   const peers = Object.entries(manifest.peerDependencies ?? {}).filter(
     ([name]) => !manifest.peerDependenciesMeta?.[name]?.optional,
   );
   for (const [name, range] of [...Object.entries(manifest.dependencies ?? {}), ...peers]) {
+    // A copy carries the packages nested in it.
+    if (manifest.nested && fs.existsSync(path.join(manifest.nested, name))) continue;
     if (!satisfied.has(name) && !holds(consumer, name)) {
       const root = locked.find((dir) => holds(dir, name));
       if (root === undefined) {
@@ -76,7 +88,15 @@ for (const manifest of manifests) {
       const link = path.join(modules, name);
       fs.rmSync(link, { recursive: true, force: true });
       fs.mkdirSync(path.dirname(link), { recursive: true });
-      fs.symlinkSync(path.join(root, "node_modules", name), link);
+      const installed = path.join(root, "node_modules", name);
+      if (direct.has(name)) {
+        // Node resolves a linked package's imports from the link's target.
+        fs.cpSync(fs.realpathSync(installed), link, { recursive: true });
+        const copy = JSON.parse(fs.readFileSync(path.join(link, "package.json"), "utf8"));
+        pending.push({ ...copy, nested: path.join(link, "node_modules") });
+      } else {
+        fs.symlinkSync(installed, link);
+      }
       satisfied.add(name);
     }
     const { version } = JSON.parse(fs.readFileSync(path.join(modules, name, "package.json"), "utf8"));

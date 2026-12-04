@@ -20,6 +20,7 @@ use api_bones_sdk_testkit::census::IDIOMS;
 use api_bones_sdk_testkit::pb::{self, command::Op, report::Outcome};
 use api_bones_sdk_testkit::wire::{decode_command, decode_failure, encode_report};
 use api_bones_test_service_l2 as l2;
+use tokio::task::AbortHandle;
 
 /// Every export this dispatcher calls; the harness refuses a run whose
 /// contract (`l2-methods.json`) names another set, so a stale dispatcher is
@@ -227,6 +228,7 @@ impl Dispatcher {
             Some(Op::Gc(gc)) => self.gc(&gc),
             Some(Op::Reset(_)) => unit(),
             Some(Op::Catalog(_)) => unsupported("catalog"),
+            Some(Op::Abandon(_)) => crash("an abandonment is answered by the pump"),
             Some(Op::Finish(_)) => crash("a finish is answered by ending the run"),
             None => crash("the command carries no operation"),
         };
@@ -583,7 +585,8 @@ fn pull() -> Vec<u8> {
 }
 
 /// Pumps `core`: says hello, then answers every command, one task per
-/// command so a pending read never holds back the cancel that ends it. The
+/// command so a pending read never holds back the cancel that ends it. An
+/// abandonment aborts the task of the call it names. The
 /// exit code is the one the run's `finish` carries; a pump that was closed
 /// without one is 1, and a command that does not decode is 2.
 pub async fn pump(core: Arc<Core>, dispatcher: Arc<Dispatcher>) -> i32 {
@@ -605,6 +608,7 @@ where
     F: Future<Output = Option<Vec<u8>>> + Send + 'static,
 {
     let mut report = hello();
+    let mut calls: HashMap<u64, AbortHandle> = HashMap::new();
     while let Some(bytes) = turn(report).await {
         report = pull();
         let command = match decode_command(&bytes) {
@@ -617,11 +621,28 @@ where
         if let Some(Op::Finish(finish)) = &command.op {
             return finish.exit_code;
         }
+        calls.retain(|_, call| !call.is_finished());
         let (turn, dispatcher) = (turn.clone(), Arc::clone(&dispatcher));
-        tokio::spawn(async move {
+        if let Some(Op::Abandon(abandon)) = &command.op {
+            if let Some(call) = calls.remove(&abandon.command) {
+                call.abort();
+            }
+            let answered = pb::Report {
+                id: command.id,
+                outcome: Some(unit()),
+                ..pb::Report::default()
+            };
+            tokio::spawn(async move { turn(encode_report(&answered)).await });
+            continue;
+        }
+        let call = matches!(command.op, Some(Op::Call(_))).then_some(command.id);
+        let task = tokio::spawn(async move {
             let answered = dispatcher.dispatch(command).await;
             turn(encode_report(&answered)).await;
         });
+        if let Some(id) = call {
+            calls.insert(id, task.abort_handle());
+        }
     }
     1
 }
@@ -1284,6 +1305,23 @@ mod tests {
         );
         let plain = call_ctx(Some(&pb::CallCtx::default()));
         assert_eq!(plain, FfiCallCtx::default());
+    }
+
+    #[tokio::test]
+    async fn abandoning_a_command_that_already_ended_answers_a_unit() {
+        let core = core();
+        let pumped = tokio::spawn(pump(Arc::clone(&core), Dispatcher::over(&core)));
+        core.ready().await.expect("the lane said hello");
+        let report = core
+            .send(Op::Abandon(Box::new(pb::Abandon {
+                command: 99,
+                ..pb::Abandon::default()
+            })))
+            .await
+            .expect("answered");
+        assert!(matches!(report.outcome, Some(Outcome::Unit(_))));
+        core.finish(0);
+        assert_eq!(pumped.await.expect("pumped"), 0);
     }
 
     #[test]

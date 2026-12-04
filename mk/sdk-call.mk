@@ -275,7 +275,10 @@ sdk-call-run-kotlin:
 # wrapper sources, reusing the installed dependencies of the real package. The
 # suite unpacks the wrapper beside the runtime packed from this commit at the
 # wrapper's peer floor; their dependencies come from the runtime's locked
-# install, never from a registry.
+# install and those of the generated suite from the lane's, never from a
+# registry. The suite runs outside the lane's directory, so its copied
+# manifest declares what it imports beyond the packed artifacts' dependencies,
+# at the version the lane pins.
 sdk-call-run-typescript:
 	mkdir -p $(SDK_CALL_WORK)/typescript
 	@set -eu; \
@@ -303,17 +306,26 @@ sdk-call-run-typescript:
 	rm -rf $(SDK_CALL_WORK)/typescript/suite; \
 	cp -R $(SDK_CALL_ROOT)/typescript/generated $(SDK_CALL_WORK)/typescript/suite; \
 	cp $(SDK_CALL_ROOT)/native/segments.test.ts $(SDK_CALL_WORK)/typescript/suite/; \
-	node scripts/sdk-install-packed.mjs $(SDK_CALL_WORK)/typescript/suite "$$rt" -- "$$tarball" "$$runtime"; \
+	suite_lock="$(CURDIR)/$(SDK_CALL_ROOT)/typescript"; \
+	if [ ! -d "$$suite_lock/node_modules" ]; then \
+		( cd "$$suite_lock" && npm ci --ignore-scripts --no-audit --no-fund ); \
+	fi; \
+	fresh=$$(node -p "require('$$suite_lock/package.json').devDependencies['@brefwiz/fresh-instance']"); \
+	( cd $(SDK_CALL_WORK)/typescript/suite && npm pkg set "dependencies.@brefwiz/fresh-instance=$$fresh" ); \
+	node scripts/sdk-install-packed.mjs $(SDK_CALL_WORK)/typescript/suite "$$rt" "$$suite_lock" -- "$$tarball" "$$runtime"; \
 	$(call SDK_CALL_ENV,typescript) SDK_CALL_ARTIFACT_KIND=npm-tarball SDK_CALL_ARTIFACT_SHA256=$$(sha256sum "$$tarball" | cut -d' ' -f1) \
 		SDK_CALL_GENERATED_SHA256=$$(cat $$(find $(SDK_CALL_ROOT)/typescript/generated -type f | LC_ALL=C sort) | sha256sum | cut -d' ' -f1) \
 		node --expose-gc --test --test-force-exit --test-isolation=none --test-concurrency=1 --test-timeout=90000 $(SDK_CALL_WORK)/typescript/suite/*.test.ts
 
 # Nightly: every mutation of the generated wrapper must turn a scenario red by
 # assertion. It rebuilds the package for each one, so it never runs on a push.
+sdk-mutation-canary-kotlin: export CARGO_PROFILE_DEV_DEBUG := 0
+sdk-mutation-canary-kotlin: export CARGO_PROFILE_TEST_DEBUG := 0
 sdk-mutation-canary-kotlin: sdk-call-guard ## Rebuild the Kotlin package from each mutated wrapper; every mutation must turn a scenario red
 	cargo build --locked --keep-going -q -p api-bones-sdk-call-fixture --bin sdk-call-fixture
-	cargo run --locked -q -p api-bones-sdk-ffi --features bindgen-cli --bin uniffi-bindgen -- generate --library "$(abspath $(or $(CARGO_TARGET_DIR),target))/debug/libapi_bones_test_service_l2.$(FFI_LIB_EXT)" --language kotlin --out-dir $(SDK_CALL_WORK)/mutation/bindings
-	cargo run --locked -q -p api-bones-sdk-gen -- wrapper kotlin --crate tests/l2 --spec $(LANE_WRAPPER_SPEC) --descriptor $(LANE_DESCRIPTOR) --bindings $(SDK_CALL_WORK)/mutation/bindings --out $(SDK_CALL_WORK)/mutation/wrapper
+	cargo build --locked --keep-going -q -p api-bones-test-service-l2 --features uniffi,sdk-all
+	$(UNIFFI_BINDGEN) generate --library "$(TEST_SERVICE_L2_LIB)" --language kotlin --out-dir $(SDK_CALL_WORK)/mutation/bindings
+	$(SDK_GEN) wrapper kotlin --crate tests/l2 --spec $(LANE_WRAPPER_SPEC) --descriptor $(LANE_DESCRIPTOR) --bindings $(SDK_CALL_WORK)/mutation/bindings --out $(SDK_CALL_WORK)/mutation/wrapper
 	@set -u; status=0; \
 	$(SDK_CALL_FIXTURE_UP); \
 	python3 -I scripts/sdk-mutation-canary.py --lang kotlin --wrapper $(SDK_CALL_WORK)/mutation/wrapper/src/main/kotlin --work $(SDK_CALL_WORK)/mutation/work --report target/mutation-report-kotlin.json \

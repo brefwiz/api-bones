@@ -5,7 +5,11 @@ pub struct FieldsWorld {
     pub definition: FieldDefinition,
     pub violations: Option<Vec<FieldViolation>>,
     pub change: Option<DefinitionChange>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(FieldsWorld, refusals);
 
 impl std::fmt::Debug for FieldsWorld {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

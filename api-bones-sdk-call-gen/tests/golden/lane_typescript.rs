@@ -84,6 +84,19 @@ fn a_list_is_walked_through_the_page_size_of_the_lane_and_batches_and_streams_ar
 }
 
 #[test]
+fn an_abandonment_aborts_the_signal_the_awaited_call_passes_to_the_wrapper() {
+    let lane = lane();
+    let arm = lane.arm("api_bones__WidgetsClient__get_widget");
+    assert!(arm.contains(".getWidget(a.id, { signal })"), "{arm}");
+    let committed = lane.text();
+    assert!(committed.contains("this.#inflight.set(command.id, controller);"));
+    assert!(committed.contains("this.#inflight.delete(command.id);"));
+    assert!(committed.contains(
+        "case \"abandon\":\n          this.#inflight.get(command.op.value.command)?.abort();\n          return unit();"
+    ));
+}
+
+#[test]
 fn every_call_names_a_member_of_the_wrapper() {
     for (_, arm) in arms(&lane().text()) {
         let Some(at) = arm.find(">(c).") else {
@@ -111,6 +124,7 @@ fn the_idioms_the_harness_counts_are_carried() {
         "batch",
         "stream",
         "cancel",
+        "abort",
         "span",
         "drop",
         "gc",
@@ -172,16 +186,14 @@ fn the_wrapper_is_a_fresh_instance_on_hello_and_on_every_reset() {
     assert!(committed.contains("import type * as Pkg from \""));
     assert!(!committed.contains("import * as W from"));
     assert!(committed.contains("\nlet W: typeof Pkg;\n"));
-    assert!(committed.contains(
-        "import { importFreshInstance } from \"../typescript/support/fresh-instance.js\";"
-    ));
-    assert!(committed.contains("W = await importFreshInstance<typeof Pkg>(stamp, port2);"));
+    assert!(committed.contains("import { freshInstance } from \"@brefwiz/fresh-instance\";"));
+    assert!(committed.contains("W = await freshInstance<typeof Pkg>(\""));
     assert_eq!(
         committed.matches("await renewInstance();").count(),
         2,
         "once for hello, once for reset"
     );
-    assert!(committed.contains("  chunkUrls = [];\n"));
+    assert!(committed.contains("  chunkUrls = imported;\n"));
     assert!(committed.contains("    catalogs: true,\n"));
 }
 
@@ -205,7 +217,7 @@ fn a_catalog_command_renders_loads_and_counts_the_chunks_of_the_fresh_instance()
     assert!(committed.contains(
         "      case \"chunks\":\n        return { case: \"chunkImports\", value: create(ChunkImportsSchema, { imported: await importedChunks() }) };"
     ));
-    assert!(committed.contains("receiveMessageOnPort(chunkPort)"));
+    assert!(committed.contains("{ onImport: (url) => imported.push(url) }"));
     assert!(committed.contains("/\\/error-catalogs\\/([^/]+)\\/([^/]+?)\\.generated\\./"));
 }
 

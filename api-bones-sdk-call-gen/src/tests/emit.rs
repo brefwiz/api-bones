@@ -327,6 +327,10 @@ pub(super) trait Syntax {
     fn call_taken(&self, p: &Planned, run: Invocation<'_>) -> Result<String, Stop>;
     /// The statements that start `taken` without waiting.
     fn spawned(at: At<'_>, taken: &str) -> Result<Vec<String>, Stop>;
+    /// The statement that abandons the spawned call `of`.
+    fn abort_statement(reference: &str, of: &str) -> String;
+    /// The statements that record how the abandoned call `pending` ended.
+    fn abandoned_lines(at: At<'_>, pending: &str) -> Vec<String>;
     /// The statements of a walk of a list to its end, or out of it early.
     fn walk_lines(at: At<'_>, walking: Walking<'_>) -> anyhow::Result<Vec<String>>;
 
@@ -366,6 +370,9 @@ pub(super) trait Syntax {
     fn join_lines(at: At<'_>, of: &str, run: Option<&Op>) -> Result<Vec<String>, Stop> {
         let At { p, reference, name } = at;
         let pending = Self::pending(p, of)?;
+        if p.golden_kind() == "abandoned" {
+            return Ok(Self::abandoned_lines(at, &pending));
+        }
         if let Some((run, list)) = run.and_then(|run| Some((run, read_of(run)?))) {
             let shaped = Self::read_shape(p, run, Self::VALUE)?;
             return Ok(Self::reading(
@@ -393,6 +400,13 @@ pub(super) trait Syntax {
     /// Starts `run`, a call, a catalog load or a read of a list or a batch, without waiting.
     fn spawn(&self, at: At<'_>, run: &Op) -> anyhow::Result<Rendered> {
         rendered(self.spawn_lines(at, run))
+    }
+    /// Abandons the spawned call `of`; no other spawned op can be abandoned.
+    fn call_abort(&self, at: At<'_>, of: &str) -> anyhow::Result<Rendered> {
+        Ok(match at.p.spawned.as_ref().and_then(invocation) {
+            Some(_) => Rendered::Lines(vec![Self::abort_statement(at.reference, of)]),
+            None => Rendered::Unsupported("only a spawned call can be abandoned".into()),
+        })
     }
     /// Takes the outcome of the spawned `run`; `None` when the program has no
     /// spawn of `of`.
@@ -989,6 +1003,7 @@ fn calls<S: Syntax>(syntax: &S, at: At<'_>) -> anyhow::Result<Option<Rendered>> 
         Op::CatalogLoad { locale } => syntax.catalog_load(at, locale)?,
         Op::CatalogChunks { id } => syntax.catalog_chunks(at, id)?,
         Op::Spawn { run, .. } => syntax.spawn(at, run)?,
+        Op::CallAbort { of } => syntax.call_abort(at, of)?,
         Op::Join { of, .. } => syntax.join(at, of, at.p.spawned.as_ref())?,
         _ => return Ok(None),
     }))
@@ -1408,6 +1423,10 @@ pub(super) mod testing {
         op(json!({"op": "batch.read", "id": "o3", "of": "o2"}))
     }
 
+    pub(in super::super) fn call_abort() -> Op {
+        op(json!({"op": "call.abort", "of": "o4"}))
+    }
+
     pub(in super::super) fn join() -> Op {
         Op::Join {
             id: "o6".into(),
@@ -1478,6 +1497,28 @@ pub(super) mod testing {
         assert!(stopped(S::read_shape(&p, &wait, S::VALUE)).contains(ONLY));
         let idle = numbers(rows, wait, None);
         assert!(why(rendered(S::read_lines(at(&idle)))).contains(ONLY));
+    }
+
+    /// `syntax` abandons a spawned call with the line holding `abort`, abandons
+    /// nothing else, and joins the abandoned call with lines holding every one
+    /// of `joined`. `rows` are the rows of `syntax`.
+    pub(in super::super) fn assert_call_abandonment<S: Syntax>(
+        syntax: &S,
+        rows: &[(&str, &str)],
+        abort: &str,
+        joined: &[&str],
+    ) {
+        let (_, call) = spawn_of(json!({
+            "op": "call", "id": "o5", "sdk": "o1", "client": "widgets",
+            "method": "get_widget", "args": {"id": "w1"}
+        }));
+        let mut p = numbers(rows, call_abort(), None);
+        p.spawned = Some(call.clone());
+        contains_all(&text(syntax.call_abort(at(&p), "o4")), &[abort]);
+        p.spawned = Some(next());
+        assert!(why(syntax.call_abort(at(&p), "o4")).contains("only a spawned call"));
+        let p = numbers(rows, join(), Some(json!({"kind": "abandoned"})));
+        contains_all(&text(syntax.join(at(&p), "o4", Some(&call))), joined);
     }
 
     #[test]

@@ -5,8 +5,10 @@ import com.google.protobuf.Descriptors.FieldDescriptor
 import com.google.protobuf.MessageOrBuilder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ChannelResult
 import kotlinx.coroutines.flow.Flow
@@ -107,6 +109,17 @@ object Projector {
     /** A refusal is formatted in `locales` and no other. */
     fun <T> of(taken: Taken<T>, locales: List<String>, shape: (T) -> Map<String, Any?>): Map<String, Any?> =
         taken.fold(shape) { refused(it, locales) }
+
+    /** How a call its caller abandoned ended: the cancellation of the cancelled `call` is the abandonment, and a call that ended first is the outcome it had. */
+    suspend fun <T> abandoned(call: Deferred<Taken<T>>, locales: List<String>): Map<String, Any?> {
+        val ended = try {
+            call.await()
+        } catch (thrown: CancellationException) {
+            if (!call.isCancelled || thrown is TimeoutCancellationException) throw thrown
+            return unit("abandoned")
+        }
+        return of(ended, locales) { value(it) }
+    }
 
     /** One page as the lane records it: what a walk collects and a page outcome holds. */
     fun pageOf(items: Iterable<*>, hasNext: Boolean, fromCache: Boolean, revision: Boolean, field: String): Map<String, Any?> =
@@ -238,6 +251,7 @@ class Outcomes {
     fun handles(): List<Any> = held.toList()
 
     fun release() {
+        held.filterIsInstance<ListCall<*>>().forEach { it.close() }
         channels.values.forEach { it.cancel() }
         channels.clear()
         failed.clear()

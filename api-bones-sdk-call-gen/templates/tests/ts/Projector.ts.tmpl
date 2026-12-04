@@ -195,6 +195,18 @@ export class Projector {
     return outcome.refusal !== undefined ? Projector.refused(sdk, outcome.refusal, locales) : await shape(outcome.value as T);
   }
 
+  /**
+   * How a call its caller abandoned ended: the CANCELED refusal of the SDK's call class is the abandonment, and
+   * anything else is the outcome it is.
+   */
+  static async abandoned(sdk: unknown, outcome: Taken<unknown>, locales: readonly string[]): Promise<Obj> {
+    if (outcome.refusal === undefined) {
+      return SdkCallKit.obj({ kind: "value", message: (outcome.value as Obj | undefined)?.["$typeName"] ?? null });
+    }
+    const refusal = (await Projector.refusal(sdk, outcome.refusal, locales)) as Obj;
+    return refusal["class"] === "call" && refusal["code"] === "CANCELED" ? Projector.unit("abandoned") : SdkCallKit.obj({ kind: "refused", refusal });
+  }
+
   /** One page as the lane records it: what a walk collects and a page outcome holds. */
   static pageOf(items: Iterable<unknown>, hasNext: boolean, fromCache: boolean, revision: boolean, schema: DescMessage, field: string): Obj {
     return SdkCallKit.obj({
@@ -305,6 +317,10 @@ export class Outcomes {
   }
 
   release(): void {
+    for (const handle of this.#held) {
+      const list = handle as { pages?: unknown; cancel?: () => void };
+      if (typeof list.pages === "function") list.cancel?.();
+    }
     this.#held = [];
     this.#delivered.clear();
     this.#walks = new Map();

@@ -41,6 +41,15 @@ pub const MANIFEST_SCHEMA: &str = "bones.sdk.manifest.v1";
 /// The kind of every suite that writes this evidence.
 pub const LANE_KIND: &str = "generated-native";
 
+/// The idiom of [`IDIOMS`] only the wire of a foreign dispatcher carries: a
+/// native suite abandons its own calls, so no manifest lists it.
+const WIRE_ONLY: &str = "abort";
+
+/// [`IDIOMS`] as a manifest knows them: without [`WIRE_ONLY`].
+fn shared_idioms() -> impl Iterator<Item = &'static str> {
+    IDIOMS.into_iter().filter(|idiom| *idiom != WIRE_ONLY)
+}
+
 /// The idioms every target must have passed besides [`IDIOMS`]: walking by
 /// pages and by items, leaving early, classifying and formatting an error,
 /// running calls concurrently, spawning one and reading the cache.
@@ -76,11 +85,9 @@ pub const SCOPED_IDIOMS: [&str; 7] = [
 /// [`SCOPED_IDIOMS`].
 #[must_use]
 pub fn required_idioms() -> Vec<&'static str> {
-    IDIOMS
-        .iter()
-        .chain(EXTRA_IDIOMS.iter())
-        .chain(SCOPED_IDIOMS.iter())
-        .copied()
+    shared_idioms()
+        .chain(EXTRA_IDIOMS)
+        .chain(SCOPED_IDIOMS)
         .collect()
 }
 
@@ -94,10 +101,8 @@ pub fn manifest_idioms(scenarios: &[ManifestScenario]) -> Vec<&'static str> {
             .flat_map(|scenario| &scenario.ops)
             .any(|op| op.idiom.as_deref() == Some(idiom))
     };
-    IDIOMS
-        .iter()
-        .chain(EXTRA_IDIOMS.iter())
-        .copied()
+    shared_idioms()
+        .chain(EXTRA_IDIOMS)
         .chain(SCOPED_IDIOMS.iter().copied().filter(|idiom| carried(idiom)))
         .collect()
 }

@@ -746,6 +746,10 @@ fn rows_joining(
             }
         }
         Op::Join { .. } => {
+            if golden.is_some_and(|golden| golden["kind"] == "abandoned") {
+                // An abandoned call is told from a refused one by its class.
+                push(&mut rows, "error.call");
+            }
             if let Some(run) = spawned {
                 for key in required_rows(members, run, golden)? {
                     push(&mut rows, &key);
@@ -1089,6 +1093,11 @@ src = "C1"
         assert_eq!(
             required_rows(&members, &join, None).unwrap(),
             ["idiom.join"]
+        );
+        let abandoned = json!({"kind": "abandoned"});
+        assert_eq!(
+            required_rows(&members, &join, Some(&abandoned)).unwrap(),
+            ["idiom.join", "error.call"]
         );
         let page = json!({"kind": "page", "page": {"items": [1]}});
         let rows = rows_joining(&members, &join, Some(&page), Some(&read)).unwrap();

@@ -7,22 +7,17 @@
  *
  * Rendering and loading run on a module instance of the package that is
  * fresh for the scenario, so the locales it holds are the ones the scenario
- * loaded. A Node resolve hook (`module.register`) stamps that instance's
- * files and records every `error-catalogs/<emitter>/<locale>` chunk the
- * instance resolves; the loading contract judges the imports from that
- * record. No runtime member exists for observation.
+ * loaded. `freshInstance` reports every module the instance imports below its
+ * entry; the loading contract judges the `error-catalogs/<emitter>/<locale>`
+ * chunks among them. No runtime member exists for observation.
  */
 
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { MessageChannel, receiveMessageOnPort } from "node:worker_threads";
-import type { MessagePort } from "node:worker_threads";
-import { setImmediate as yieldToHook } from "node:timers/promises";
 
-import { After, Before, Given, Then, When } from "@cucumber/cucumber";
+import { Before, Given, Then, When } from "@cucumber/cucumber";
 
-import { importFreshInstance } from "../support/fresh-instance.ts";
+import { freshInstance } from "@brefwiz/fresh-instance";
 import { settle } from "./sdk_call.ts";
 import type { SdkCallWorld } from "./sdk_call.ts";
 import type { CatalogPackage, CatalogsHeld, Rendered } from "./lane_support.ts";
@@ -32,37 +27,24 @@ Before({ tags: "@sdk-call" }, function (this: SdkCallWorld, { pickle }) {
   this.catalogs.autoLoad = !pickle.uri.endsWith("sdk_error_catalogs_loading.feature");
 });
 
-After({ tags: "@sdk-call" }, function (this: SdkCallWorld) {
-  this.catalogs.instance?.port.close();
-  this.catalogs.instance = undefined;
-});
-
 // --- a fresh module instance of the package, and the record of its chunk imports ---
 
-// The fresh instance comes from ../support/fresh-instance.ts; its hook posts each catalog chunk it resolves.
-
-async function instanceOf(state: CatalogsHeld): Promise<NonNullable<CatalogsHeld["instance"]>> {
-  if (state.instance === undefined) {
-    const mark = `catalogs=${randomUUID()}`;
-    const { port1, port2 } = new MessageChannel();
-    port1.unref();
-    const module = await importFreshInstance<CatalogPackage>(mark, port2);
+async function instanceOf(this: SdkCallWorld): Promise<CatalogPackage> {
+  if (this.catalogModule === undefined) {
+    this.catalogModule = await freshInstance<CatalogPackage>("@brefwiz/api-bones-test-service-sdk", {
+      onImport: (url) => this.catalogImports.push(url),
+    });
     // A fresh instance holds its own wasm module; formatError is synchronous and needs it loaded.
-    await module.init();
-    state.instance = { module, port: port1, chunks: [] };
+    await this.catalogModule.init();
   }
-  return state.instance;
+  return this.catalogModule;
 }
 
 /** The `<emitter>/<locale>` of each chunk the instance imported, counted. */
-async function importedChunks(state: CatalogsHeld): Promise<Record<string, number>> {
-  const instance = await instanceOf(state);
-  await yieldToHook();
-  for (let message = receiveMessageOnPort(instance.port); message !== undefined; message = receiveMessageOnPort(instance.port)) {
-    instance.chunks.push(message.message as string);
-  }
+async function importedChunks(world: SdkCallWorld): Promise<Record<string, number>> {
+  await instanceOf.call(world);
   const counts: Record<string, number> = {};
-  for (const url of instance.chunks) {
+  for (const url of world.catalogImports) {
     const named = /\/error-catalogs\/([^/]+)\/([^/]+?)\.generated\./.exec(url);
     if (named === null) continue;
     const key = `${named[1]}/${named[2]}`;
@@ -131,7 +113,7 @@ Then(
 async function render(world: SdkCallWorld, refusal: unknown, locale: string, timeZone?: string): Promise<CatalogsHeld["rendering"]> {
   assert.ok(refusal, "the call was refused");
   const state = world.catalogs;
-  const { module } = await instanceOf(state);
+  const module = await instanceOf.call(world);
   if (state.autoLoad) await module.loadErrorCatalog(locale);
   const answered = await settle(
     Promise.resolve().then(() =>
@@ -193,14 +175,14 @@ Then("rendering the refusal in {string} is refused with the rule {string}", asyn
 // --- loading ---
 
 When("the caller loads the error catalog {string}", async function (this: SdkCallWorld, locale: string) {
-  const { module } = await instanceOf(this.catalogs);
+  const module = await instanceOf.call(this);
   const answered = await settle(module.loadErrorCatalog(locale));
   this.catalogs.loaded = answered.ok ? { ok: true } : answered;
   assert.ok(answered.ok, `the load was refused: ${String(answered.ok ? "" : answered.error)}`);
 });
 
 When("the caller loads the error catalog {string} twice at once", async function (this: SdkCallWorld, locale: string) {
-  const { module } = await instanceOf(this.catalogs);
+  const module = await instanceOf.call(this);
   const answers = await Promise.all([settle(module.loadErrorCatalog(locale)), settle(module.loadErrorCatalog(locale))]);
   for (const answered of answers) assert.ok(answered.ok, `a load was refused: ${String(answered.ok ? "" : answered.error)}`);
   this.catalogs.loaded = { ok: true };
@@ -209,16 +191,16 @@ When("the caller loads the error catalog {string} twice at once", async function
 // --- the chunks imported ---
 
 Then("no catalog chunk was imported", async function (this: SdkCallWorld) {
-  assert.deepEqual(await importedChunks(this.catalogs), {});
+  assert.deepEqual(await importedChunks(this), {});
 });
 
 Then(
   "the catalog chunks imported are the {string} and {string} chunks of {string} and nothing else",
   async function (this: SdkCallWorld, bones: string, service: string, locale: string) {
-    assert.deepEqual(await importedChunks(this.catalogs), { [`${bones}/${locale}`]: 1, [`${service}/${locale}`]: 1 });
+    assert.deepEqual(await importedChunks(this), { [`${bones}/${locale}`]: 1, [`${service}/${locale}`]: 1 });
   },
 );
 
 Then("each catalog chunk of {string} was imported once", async function (this: SdkCallWorld, locale: string) {
-  assert.deepEqual(await importedChunks(this.catalogs), { [`bones/${locale}`]: 1, [`api-bones-test-service/${locale}`]: 1 });
+  assert.deepEqual(await importedChunks(this), { [`bones/${locale}`]: 1, [`api-bones-test-service/${locale}`]: 1 });
 });

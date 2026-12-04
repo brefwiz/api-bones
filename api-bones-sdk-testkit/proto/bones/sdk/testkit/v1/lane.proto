@@ -24,7 +24,16 @@ message Command {
     // An error-catalog operation; sent only to a child whose `Hello.catalogs`
     // is true.
     Catalog catalog = 8;
+    // Abandons a command still in flight; answered with a `Report.unit`.
+    Abandon abandon = 9;
   }
+}
+
+// Abandons the in-flight command `command` the way a caller of the foreign
+// language abandons a call. The report the abandoned command may still send
+// is discarded. A command that already ended is left as it is.
+message Abandon {
+  uint64 command = 1;
 }
 
 // Constructs a client; answered with a `Report.kept`. `host` names the host

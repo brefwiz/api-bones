@@ -23,7 +23,11 @@ use api_bones_page as _;
 struct LibraryWorld {
     file: Option<PathBuf>,
     read: Option<Result<RootCertStore, RootStoreError>>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(LibraryWorld, refusals);
 
 fn ca_pem(name: &str) -> String {
     let mut subject = DistinguishedName::new();

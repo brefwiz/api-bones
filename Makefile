@@ -318,14 +318,12 @@ ci-e2e-typescript-lane: ## Run the sdk-call steps through the generated TypeScri
 	@$(SDK_CALL_GEN) lane typescript $(LANE_DISPATCH_MODE) --crate tests/l2 --descriptor $(LANE_DESCRIPTOR) --methods api-bones-test-service-sdk-ts/l2-methods.json --lane-crate tests/sdk-call/lane --out $(LANE_TS_DISPATCH) || { status=$$?; set -- -C $(LANE_EVIDENCE)/typescript .; if test -f $(LANE_WORK)/typescript/LaneDispatch.expected.ts; then set -- "$$@" -C $(CURDIR)/$(LANE_WORK)/typescript LaneDispatch.expected.ts; fi; set -- "$$@" -C $(CURDIR) $(LANE_TS_REGENERATED); tar -czf target/sdk-evidence-typescript.tar.gz "$$@"; exit $$status; }
 	cd $(LANE_TS) && npm ci --ignore-scripts --no-audit --no-fund
 	rm -rf $(LANE_WORK)/typescript
-	mkdir -p $(LANE_TS_SOURCES)/lane-typescript/pb $(LANE_TS_SOURCES)/typescript $(LANE_EVIDENCE)/typescript
+	mkdir -p $(LANE_TS_SOURCES)/lane-typescript/pb $(LANE_EVIDENCE)/typescript
 	cp $(LANE_TS_DISPATCH) $(LANE_TS_PROGRAM)/tsconfig.json $(LANE_TS_SOURCES)/lane-typescript/
-	cp -R $(LANE_TS)/support $(LANE_TS_SOURCES)/typescript/
 	printf '{"type":"module"}\n' > $(LANE_TS_SOURCES)/package.json
 	ln -s $(CURDIR)/$(LANE_TS)/node_modules $(LANE_TS_SOURCES)/node_modules
 	protoc $(foreach root,$(LANE_PROTO_ROOTS),-I $(root)) --plugin=protoc-gen-es=$(LANE_TS)/node_modules/.bin/protoc-gen-es --es_out=$(LANE_TS_SOURCES)/lane-typescript/pb --es_opt=target=ts,import_extension=js bones/sdk/testkit/v1/lane.proto bones/sdk/v1/boundary.proto bones/v1/errors.proto bones/v1/pagination.proto bones/v1/annotations.proto
 	cd $(LANE_TS_SOURCES)/lane-typescript && $(CURDIR)/$(LANE_TS)/node_modules/.bin/tsc -p tsconfig.json --outDir $(CURDIR)/$(LANE_TS_DIST)
-	mkdir -p $(LANE_TS_DIST)/typescript/support && cp $(LANE_TS)/support/stamp-hook.mjs $(LANE_TS_DIST)/typescript/support/
 	printf '{"type":"module"}\n' > $(LANE_TS_DIST)/package.json
 	ln -s $(CURDIR)/$(LANE_TS)/node_modules $(LANE_TS_DIST)/node_modules
 	# The lane's own wasm: the wrapper's wasm plus the harness export the

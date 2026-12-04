@@ -41,3 +41,4 @@ tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "net", "
 [dev-dependencies]
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 hyper = { version = "1", features = ["client", "http1"] }
+tokio = { version = "1", features = ["test-util"] }

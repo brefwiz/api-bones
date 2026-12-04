@@ -19,7 +19,7 @@ use connectrpc::ErrorCode;
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::scenario::{Refusal, Scenario, Seen, Service, WidgetRefusal, cookie_of};
+use crate::scenario::{Dropped, Refusal, Scenario, Seen, Service, WidgetRefusal, cookie_of};
 
 /// The gate a gate op names when it names none.
 const DEFAULT_GATE: &str = "gate";
@@ -113,9 +113,15 @@ pub enum Op {
     },
     /// Waits until the server has been quiet for `quiet_ms`.
     Settle { quiet_ms: u64 },
-    /// The caller dropped the parked read of the page at `cursor` before the
-    /// server answered it.
-    Aborted { cursor: String },
+    /// The caller dropped a parked request before the server answered it: the
+    /// read of the page at `cursor`, or a request of `method`. Exactly one of
+    /// the two is named.
+    Aborted {
+        #[serde(default)]
+        cursor: Option<String>,
+        #[serde(default)]
+        method: Option<String>,
+    },
 
     /// Starts the window the `revision` observation reads.
     Mark,
@@ -271,6 +277,15 @@ fn gate(name: Option<String>) -> String {
     name.unwrap_or_else(|| DEFAULT_GATE.to_owned())
 }
 
+/// The abandoned request an `aborted` observation names.
+fn dropped<'a>(cursor: Option<&'a str>, method: Option<&'a str>) -> Result<Dropped<'a>, String> {
+    match (cursor, method) {
+        (Some(cursor), None) => Ok(Dropped::Cursor(cursor)),
+        (None, Some(method)) => Ok(Dropped::Method(method)),
+        _ => Err("`aborted` names a `cursor` or a `method`, one of the two".to_owned()),
+    }
+}
+
 impl Op {
     /// Runs the op against the scenario.
     ///
@@ -286,7 +301,12 @@ impl Op {
             } => scenario.hold(&gate(name), nth, method).map(|()| None),
             Self::AwaitHeld { gate: name } => scenario.await_held(&gate(name)).await.map(|()| None),
             Self::Release { gate: name } => scenario.release(&gate(name)).map(|()| None),
-            Self::Aborted { cursor } => scenario.await_aborted(&cursor).await.map(|()| None),
+            Self::Aborted { cursor, method } => {
+                match dropped(cursor.as_deref(), method.as_deref()) {
+                    Ok(wanted) => scenario.await_aborted(wanted).await.map(|()| None),
+                    Err(why) => Err(why),
+                }
+            }
             Self::Settle { quiet_ms } => scenario
                 .settle(Duration::from_millis(quiet_ms))
                 .await
@@ -592,6 +612,22 @@ fn script(scenario: &Scenario, f: impl FnOnce(&mut crate::scenario::State)) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_aborted_observation_names_one_of_cursor_and_method() {
+        assert!(matches!(
+            dropped(Some("c1"), None),
+            Ok(Dropped::Cursor("c1"))
+        ));
+        assert!(matches!(
+            dropped(None, Some("S/M")),
+            Ok(Dropped::Method("S/M"))
+        ));
+        for (cursor, method) in [(None, None), (Some("c1"), Some("S/M"))] {
+            let why = dropped(cursor, method).unwrap_err();
+            assert!(why.contains("one of the two"), "{why}");
+        }
+    }
 
     #[test]
     fn sequential_pages_are_consecutive_numbers_from_one() {

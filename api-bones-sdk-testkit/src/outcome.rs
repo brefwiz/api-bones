@@ -65,6 +65,8 @@ pub enum Outcome {
     Opened,
     /// A spawned op that has not been joined.
     Pending,
+    /// A spawned op its caller abandoned before it ended.
+    Abandoned,
     /// A message: `contract.v1.Widget` and its fields by proto name.
     Value {
         /// The message name.
@@ -166,6 +168,14 @@ mod tests {
         assert!(json.get("elapsed_ms").is_none());
         assert_eq!(walk.elapsed_ms(), Some(31_000));
         assert_eq!(Outcome::Unit.elapsed_ms(), None);
+    }
+
+    #[test]
+    fn an_abandoned_op_records_only_its_kind() {
+        let json = serde_json::to_value(Outcome::Abandoned).unwrap();
+        assert_eq!(json, serde_json::json!({"kind": "abandoned"}));
+        assert_eq!(Outcome::Abandoned.refusal(), None);
+        assert_eq!(Outcome::Abandoned.elapsed_ms(), None);
     }
 
     #[test]

@@ -38,6 +38,13 @@ class MutationTest(unittest.TestCase):
     def test_a_stale_pattern_applies_to_nothing(self) -> None:
         self.assertIsNone(canary.apply("class A", ("x", "A.kt", "class B", "class C")))
 
+    def test_the_evidence_of_a_run_lies_under_its_language(self) -> None:
+        for lang in canary.MUTATIONS:
+            self.assertEqual(
+                canary.evidence_file(pathlib.Path("evidence"), lang),
+                pathlib.Path("evidence") / lang / "sdk-provenance.jsonl",
+            )
+
     def test_only_a_scenario_red_by_assertion_kills(self) -> None:
         red = [
             {"line": "op", "slug": "a", "result": "fail", "failure_kind": "assertion"},

@@ -7,7 +7,6 @@
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { MessagePort } from "node:worker_threads";
 
 import { ROOT_CONTEXT, context, propagation, trace } from "@opentelemetry/api";
 import type { Context, ContextManager } from "@opentelemetry/api";
@@ -150,8 +149,6 @@ export type Rendered = { text: string; hint?: string };
 
 /** What one scenario holds of the error-catalog contracts. */
 export interface CatalogsHeld {
-  /** The scenario's own instance of the package, and the chunk URLs it resolved. */
-  instance: { module: CatalogPackage; port: MessagePort; chunks: string[] } | undefined;
   /** Whether "renders in" loads the locale first: the rendering contract does, the loading contract judges loading itself. */
   autoLoad: boolean;
   /** The refusal of the last rendering step, when it was refused. */

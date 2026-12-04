@@ -673,6 +673,13 @@ pub enum Op {
         /// The op.
         run: Box<Op>,
     },
+    /// Abandons a spawned op while it is in flight, as a caller that drops or
+    /// cancels its call does; the join that follows takes how it ended.
+    #[serde(rename = "call.abort")]
+    CallAbort {
+        /// The pending outcome.
+        of: OpId,
+    },
     /// Waits for a spawned op and takes its outcome.
     #[serde(rename = "join")]
     Join {
@@ -1112,6 +1119,7 @@ impl Op {
             | Op::BrowserOpenSession { .. }
             | Op::BrowserWhoAmI { .. }
             | Op::Spawn { .. }
+            | Op::CallAbort { .. }
             | Op::Join { .. }
             | Op::Release { .. }
             | Op::Wait { .. } => OpKind::Sdk,
@@ -1421,6 +1429,12 @@ mod tests {
     fn kinds_follow_the_vocabulary() {
         assert_eq!(widget_call().kind(), OpKind::Sdk);
         assert_eq!(Op::GateAwaitHeld.kind(), OpKind::Gate);
+        let abort = Op::CallAbort { of: "p".to_owned() };
+        assert_eq!(abort.kind(), OpKind::Sdk);
+        assert_eq!(abort.id(), None);
+        let json = serde_json::json!({"op": "call.abort", "of": "p"});
+        assert_eq!(serde_json::to_value(&abort).unwrap(), json);
+        assert_eq!(serde_json::from_value::<Op>(json).unwrap(), abort);
         assert_eq!(Op::HostAnonymous.kind(), OpKind::Host);
         assert_eq!(Op::Fixture { json: Value::Null }.kind(), OpKind::Fixture);
         assert_eq!(Op::ExpectNoError { of: "o1".into() }.kind(), OpKind::Expect);

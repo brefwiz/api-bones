@@ -1044,7 +1044,14 @@ impl Backend for FfiBackend {
                 of, leave_after, ..
             } => self.watch_collect(of, *leave_after).await,
             Op::Release { .. } => {
-                locked(&self.held).clear();
+                // A pending read holds its list, so dropping the entry alone
+                // would not end it.
+                let dropped = std::mem::take(&mut *locked(&self.held));
+                for held in dropped.into_values() {
+                    if let Held::List(list, _) = held {
+                        list.cancel();
+                    }
+                }
                 Outcome::Unit
             }
             Op::CatalogRender {

@@ -123,6 +123,10 @@ struct Shared {
     /// answered, and of those answered.
     pages_aborted: Mutex<Vec<String>>,
     pages_answered: Mutex<Vec<String>>,
+    /// The methods of the widget calls dropped before they were answered, and
+    /// of those answered.
+    calls_aborted: Mutex<Vec<String>>,
+    calls_answered: Mutex<Vec<String>>,
     /// How many ticks the events server sends.
     ticks: AtomicU32,
     /// How long the events server waits before each tick, in milliseconds.
@@ -347,9 +351,16 @@ impl WidgetsService for Service {
         self.0.admit(&ctx)?;
         self.0.switch_if_scripted();
         let delay = self.0.widget_delay_ms.load(Ordering::SeqCst);
+        let mut watch = AbortWatch {
+            aborted: &self.0.calls_aborted,
+            answered_log: &self.0.calls_answered,
+            key: GET_WIDGET,
+            answered: false,
+        };
         if delay > 0 {
             tokio::time::sleep(Duration::from_millis(delay)).await;
         }
+        watch.answered = true;
         if let Some((code, info)) = lock(&self.0.refused_widgets).get(&asked.id).cloned() {
             return Err(with_error_info(
                 ConnectError::new(code, "the widget is refused"),
@@ -418,22 +429,27 @@ impl WidgetsService for Service {
     );
 }
 
-/// Records a page read the server was dropped from while it waited to answer:
-/// the server drops the request's future when the caller abandons the request.
+/// The method name `GetWidget` is observed by.
+const GET_WIDGET: &str = "WidgetsService/GetWidget";
+
+/// Records whether the server was dropped from a request while it waited to
+/// answer: the server drops the request's future when the caller abandons the
+/// request.
 struct AbortWatch<'a> {
-    shared: &'a Shared,
-    cursor: &'a str,
+    aborted: &'a Mutex<Vec<String>>,
+    answered_log: &'a Mutex<Vec<String>>,
+    key: &'a str,
     answered: bool,
 }
 
 impl Drop for AbortWatch<'_> {
     fn drop(&mut self) {
         let list = if self.answered {
-            &self.shared.pages_answered
+            self.answered_log
         } else {
-            &self.shared.pages_aborted
+            self.aborted
         };
-        lock(list).push(self.cursor.to_owned());
+        lock(list).push(self.key.to_owned());
     }
 }
 
@@ -449,8 +465,9 @@ impl NumbersServer {
         self.0.switch_if_scripted_on_page(index);
         let delay = self.0.page_delay_ms.load(Ordering::SeqCst);
         let mut watch = AbortWatch {
-            shared: &self.0,
-            cursor,
+            aborted: &self.0.pages_aborted,
+            answered_log: &self.0.pages_answered,
+            key: cursor,
             answered: false,
         };
         if delay > 0 {
@@ -604,6 +621,8 @@ pub struct SdkCallWorld {
     pending: Option<tokio::task::JoinHandle<Result<Option<Page<Number>>, Error>>>,
     /// What the pending read returned once it finished.
     pending_read: Option<Result<Option<Page<Number>>, Error>>,
+    /// The widget call that is still waiting for its answer.
+    pending_call: Option<tokio::task::JoinHandle<Result<L2Widget, Error>>>,
     /// What the first page of a numbers list opened after the scenario's
     /// calls returned.
     probe: Option<Result<Option<Page<Number>>, Error>>,
@@ -637,7 +656,11 @@ pub struct SdkCallWorld {
     /// The base address the caller's clients are built at instead of the
     /// lane's server, when a scenario names one.
     fleet_base: Option<String>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
 }
+
+brefwiz_cucumber_steps::refusal_ledger!(SdkCallWorld, refusals);
 
 impl Drop for SdkCallWorld {
     fn drop(&mut self) {
@@ -1491,6 +1514,56 @@ async fn given_read_reached_server(world: &mut SdkCallWorld, requests: usize) {
     await_requests(world, requests).await;
 }
 
+/// Starts a widget call the caller does not wait for, which the server does
+/// not answer within the scenario, and returns once the server has it.
+#[given(expr = "a call of the widget {string} has reached the server as request {int}")]
+async fn given_call_reached_server(world: &mut SdkCallWorld, id: String, requests: usize) {
+    world.shared.widget_delay_ms.store(10_000, Ordering::SeqCst);
+    let client = api_bones_test_service_l2::WidgetsClient::new(&base_url(world), call_env(world))
+        .expect("the lane's server address is a URI");
+    world.pending_call = Some(tokio::spawn(async move { client.get_widget(id).await }));
+    await_requests(world, requests).await;
+}
+
+#[when("the caller abandons the pending call")]
+fn when_abandons_call(world: &mut SdkCallWorld) {
+    world
+        .pending_call
+        .as_ref()
+        .expect("a Given left a call pending")
+        .abort();
+}
+
+#[then("the pending call ends abandoned")]
+async fn then_call_abandoned(world: &mut SdkCallWorld) {
+    let ended = world
+        .pending_call
+        .as_mut()
+        .expect("a Given left a call pending")
+        .await;
+    assert!(
+        ended
+            .as_ref()
+            .is_err_and(tokio::task::JoinError::is_cancelled),
+        "the pending call was not abandoned: {ended:?}"
+    );
+}
+
+#[then(expr = "the server saw the call to {string} aborted before it answered")]
+async fn then_call_aborted(world: &mut SdkCallWorld, method: String) {
+    for _ in 0..400 {
+        if lock(&world.shared.calls_aborted).contains(&method) {
+            assert!(
+                !lock(&world.shared.calls_answered).contains(&method),
+                "the server answered the aborted call"
+            );
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("the server never saw the call to {method} aborted");
+}
+
 /// Returns once the server has had `requests` requests.
 async fn await_requests(world: &SdkCallWorld, requests: usize) {
     for _ in 0..500 {
@@ -1534,6 +1607,15 @@ fn given_list_cancelled(world: &mut SdkCallWorld) {
 #[when("the caller cancels the list")]
 async fn when_list_cancelled(world: &mut SdkCallWorld) {
     cancel_list(world);
+    settle_pending_read(world).await;
+}
+
+/// A dropped list is cancelled: the pending read holds the handle until it
+/// ends.
+#[when("the caller drops the list")]
+async fn when_list_dropped(world: &mut SdkCallWorld) {
+    cancel_list(world);
+    world.list = None;
     settle_pending_read(world).await;
 }
 

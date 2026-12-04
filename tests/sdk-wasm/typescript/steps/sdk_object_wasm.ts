@@ -11,9 +11,9 @@ import assert from "node:assert/strict";
 
 import { After, Given, Then, When } from "@cucumber/cucumber";
 import { apiBonesSdk } from "@brefwiz/api-bones-test-service-sdk";
+import { freshInstance } from "@brefwiz/fresh-instance";
 
 import { refusalOf, releaseHeld, serveWidgetOfKind } from "../../../sdk-call/typescript/steps/object_support.ts";
-import { importFreshInstance } from "../../../sdk-call/typescript/support/fresh-instance.ts";
 import type { SdkCallWorld } from "./sdk_call.ts";
 
 After({ tags: "@sdk-call" }, function (this: SdkCallWorld) {
@@ -33,18 +33,9 @@ Given("the caller has opened the view of the widget {string} through the SDK", a
   this.views = [...this.views, await sdk.widgetsClient.openView(id)];
 });
 
-const SECOND_MARK = "instance=second";
-
-let secondModule: Promise<typeof import("@brefwiz/api-bones-test-service-sdk")> | undefined;
-
-function secondInstanceOfPackage(): NonNullable<typeof secondModule> {
-  secondModule ??= importFreshInstance<typeof import("@brefwiz/api-bones-test-service-sdk")>(SECOND_MARK);
-  return secondModule;
-}
-
 Given("the caller has opened the SDK again as a second module instance", async function (this: SdkCallWorld) {
-  const { apiBonesSdk } = await secondInstanceOfPackage();
-  this.second = await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize });
+  this.secondModule = await freshInstance<typeof import("@brefwiz/api-bones-test-service-sdk")>("@brefwiz/api-bones-test-service-sdk");
+  this.second = await this.secondModule.apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize });
 });
 
 When("the second module's client asks whether the view and itself show the same widget", async function (this: SdkCallWorld) {

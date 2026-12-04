@@ -3,11 +3,15 @@
 //
 // Runs sdk-install-packed.mjs over generated tarballs and locked installs: it
 // must pass when every declared range is met and exit 1 on a name no lock
-// holds or an installed version outside its range. A wrapper script named npm
-// first on PATH must not change the outcome.
+// holds, the consumer's own dependencies included, or an installed version
+// outside its range. A dependency of the consumer must resolve the packed
+// wrapper, not the one its lockfile install holds, and its own dependencies. A
+// dependency nested in it needs no lock entry and resolves from the copy. A
+// wrapper script named npm first on PATH must not change the outcome.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,6 +55,36 @@ const green = {
   wrapper: {},
 };
 
+const importer = {
+  name: "importer",
+  version: "1.0.0",
+  dependencies: { "importer-dependency": "^1.0.0" },
+  peerDependencies: { "@fixture/wrapper": "^1.0.0" },
+};
+
+// Node loads a module under its real path, so resolution starts there.
+const resolvesFromConsumer = (consumerDir) => {
+  const modules = path.join(consumerDir, "node_modules");
+  const from = createRequire(fs.realpathSync(path.join(modules, importer.name, "package.json")));
+  for (const name of ["@fixture/wrapper", "importer-dependency"]) {
+    assert.equal(
+      fs.realpathSync(from.resolve(`${name}/package.json`)),
+      fs.realpathSync(path.join(modules, name, "package.json")),
+      `the consumer's dependency resolves ${name} outside the consumer`,
+    );
+  }
+};
+
+const resolvesNestedCopy = (consumerDir) => {
+  const copy = path.join(consumerDir, "node_modules", importer.name);
+  const from = createRequire(fs.realpathSync(path.join(copy, "package.json")));
+  assert.equal(
+    fs.realpathSync(from.resolve("nested-only/package.json")),
+    fs.realpathSync(path.join(copy, "node_modules", "nested-only", "package.json")),
+    "the consumer's dependency resolves nested-only outside its nested copy",
+  );
+};
+
 const cases = [
   { title: "every declared range met", status: 0, stderr: /^$/ },
   { title: "a wrapper script as the npm on PATH", shim: true, status: 0, stderr: /^$/ },
@@ -58,6 +92,30 @@ const cases = [
     title: "a name no lock holds",
     wrapper: { dependencies: { ...wrapper.dependencies, unlocked: "^1.0.0" } },
     stderr: /no installed committed lockfile holds: unlocked \(required by @fixture\/wrapper\)/,
+  },
+  {
+    title: "a consumer dependency no lock holds",
+    own: { dependencies: { "consumer-only": "1.0.0" } },
+    stderr: /no installed committed lockfile holds: consumer-only \(required by the consumer\)/,
+  },
+  {
+    title: "a consumer dependency that imports the packed wrapper",
+    own: { dependencies: { importer: "1.0.0" } },
+    locked: { ...green.locked, importer: "1.0.0", "importer-dependency": "1.0.0", "@fixture/wrapper": "1.0.0" },
+    lockedManifests: [importer],
+    status: 0,
+    stderr: /^$/,
+    check: resolvesFromConsumer,
+  },
+  {
+    title: "a consumer dependency carrying a nested dependency no lock holds",
+    own: { dependencies: { importer: "1.0.0" } },
+    locked: { ...green.locked, importer: "1.0.0" },
+    lockedManifests: [{ name: "importer", version: "1.0.0", dependencies: { "nested-only": "^1.0.0" } }],
+    nested: { name: "nested-only", version: "1.0.0" },
+    status: 0,
+    stderr: /^$/,
+    check: resolvesNestedCopy,
   },
   {
     title: "a consumer-held version outside a dependency range",
@@ -92,6 +150,13 @@ try {
     const root = path.join(temp, String(index));
     install(path.join(root, "consumer"), consumer);
     install(path.join(root, "locked"), locked);
+    for (const body of entry.lockedManifests ?? []) {
+      manifest(path.join(root, "locked", "node_modules", body.name), body);
+    }
+    if (entry.nested) {
+      manifest(path.join(root, "locked", "node_modules", importer.name, "node_modules", entry.nested.name), entry.nested);
+    }
+    if (entry.own) manifest(path.join(root, "consumer"), entry.own);
     const tarballs = [
       pack(path.join(root, "wrapper"), { ...wrapper, ...entry.wrapper }),
       pack(path.join(root, "runtime"), { name: "@fixture/runtime", version: runtime }),
@@ -110,6 +175,7 @@ try {
     );
     assert.equal(run.status, status, `${title}: exit ${run.status}\n${run.stderr}`);
     assert.match(run.stderr, stderr, title);
+    entry.check?.(path.join(root, "consumer"));
   }
 } finally {
   fs.rmSync(temp, { recursive: true, force: true });

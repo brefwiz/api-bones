@@ -973,6 +973,29 @@ Feature: Every Layer 2 call runs through one helper
     And the server saw 2 request(s)
 
   @state:error
+  Scenario: A list dropped while a page is pending abandons that request at the server
+    Given the numbers server has the pages "1,2|3,4|5"
+    And the SDK caller is "ada" of organization "acme"
+    And the caller has opened a list of the numbers without fetching ahead through the SDK
+    And the caller has read the first page of the list
+    And the numbers server takes 10000 ms to answer each page
+    And a read of the next page of the list has reached the server as request 2
+    When the caller drops the list
+    Then the pending read is refused with the code "CANCELED"
+    And the server saw the request for cursor "c1" aborted before it answered
+    And the server saw 2 request(s)
+
+  @state:error
+  Scenario: A call abandoned while the server holds it is aborted at the server
+    Given the widgets server has the widget "w1" named "Anvil"
+    And the SDK caller is "ada" of organization "acme"
+    And a call of the widget "w1" has reached the server as request 1
+    When the caller abandons the pending call
+    Then the pending call ends abandoned
+    And the server saw the call to "WidgetsService/GetWidget" aborted before it answered
+    And the server saw 1 request(s)
+
+  @state:error
   Scenario: The first page of a list left early by its items is refused as CANCELED
     Given the numbers server has the pages "1,2|3,4|5"
     And the SDK caller is "ada" of organization "acme"

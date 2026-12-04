@@ -416,6 +416,19 @@ impl Core {
     /// [`Lost`] when the run ended, or the foreign side did not answer within
     /// the timeout.
     pub async fn send(&self, op: pb::command::Op) -> Result<pb::Report, Lost> {
+        let (id, report) = self.submit(op)?;
+        self.await_report(id, report).await
+    }
+
+    /// Sends `op` to the foreign side: the id of the command, and the receiver
+    /// [`Core::await_report`] reads its report from.
+    ///
+    /// # Errors
+    /// [`Lost`] when no command can be sent.
+    pub fn submit(
+        &self,
+        op: pb::command::Op,
+    ) -> Result<(u64, oneshot::Receiver<pb::Report>), Lost> {
         let id = self.ids.fetch_add(1, Ordering::SeqCst);
         let (settle, report) = oneshot::channel();
         locked(&self.pending).insert(id, settle);
@@ -423,13 +436,26 @@ impl Core {
             .as_ref()
             .is_some_and(|sender| sender.send(wire::encode_command(id, op)).is_ok());
         if !sent {
-            locked(&self.pending).remove(&id);
+            self.withdraw(id);
             return Err(Lost::Ended(
                 self.ended()
                     .unwrap_or("the run is over: no command can be sent")
                     .to_owned(),
             ));
         }
+        Ok((id, report))
+    }
+
+    /// The report of command `id`.
+    ///
+    /// # Errors
+    /// [`Lost`] when the run ended, or the foreign side did not answer within
+    /// the timeout.
+    pub async fn await_report(
+        &self,
+        id: u64,
+        report: oneshot::Receiver<pb::Report>,
+    ) -> Result<pb::Report, Lost> {
         match tokio::time::timeout(self.timeout, report).await {
             Ok(Ok(report)) => Ok(report),
             Ok(Err(_)) => Err(Lost::Ended(
@@ -438,7 +464,7 @@ impl Core {
                     .to_owned(),
             )),
             Err(_) => {
-                locked(&self.pending).remove(&id);
+                self.withdraw(id);
                 Err(Lost::Silent(format!(
                     "the foreign lane {} sent no report for command {id} within {:?}",
                     self.name(),
@@ -446,6 +472,11 @@ impl Core {
                 )))
             }
         }
+    }
+
+    /// Stops waiting for command `id`: a report it still sends is ignored.
+    pub fn withdraw(&self, id: u64) {
+        locked(&self.pending).remove(&id);
     }
 
     /// The foreign side's turn: `report` is its `hello`, a `pull` or the
@@ -1023,6 +1054,26 @@ mod tests {
         core.finish(0);
         let lost = waiting.await.expect("joins").expect_err("lost");
         assert!(lost.to_string().contains("dropped"), "{lost}");
+    }
+
+    #[tokio::test]
+    async fn a_withdrawn_command_ignores_its_late_report() {
+        let core = Core::new(contract());
+        let (id, report) = core.submit(gc()).expect("sent");
+        core.withdraw(id);
+        let late = answer(id, pb::report::Outcome::Unit(Box::default()));
+        assert!(core.next(&late).await.is_none());
+        assert!(matches!(
+            core.await_report(id, report).await,
+            Err(Lost::Ended(_))
+        ));
+    }
+
+    #[test]
+    fn no_command_is_submitted_once_the_run_finished() {
+        let core = Core::new(contract());
+        core.finish(0);
+        assert!(matches!(core.submit(gc()), Err(Lost::Ended(_))));
     }
 
     #[tokio::test]
