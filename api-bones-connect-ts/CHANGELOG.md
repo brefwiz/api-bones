@@ -10,6 +10,7 @@
 
 ### Changed
 
+- The platform error catalogs' loader table is fetched on the first non-English `loadErrorCatalog` instead of with the barrel, so only the English catalog is in a page's eager graph. `loadErrorCatalog` was already asynchronous; `localize` is unchanged.
 - `listCall` sends `bones-list-cache: 1` only when a revision cache is configured; without one the header is never sent, and a per-call `cache: "bypass"` never sends it.
 - **BREAKING** Require `@brefwiz/spiffe-client` `^0.46.0` and take the peer path rule from the caller: `clientTlsIdentityFor`, `workloadClientTlsIdentity`, `workloadPeerFor` and `workloadPeer` gain a required `pathRule: PeerPathRule` parameter, and an in-fleet `configureNodeConnectTransport` needs `pathRule` (a `pinnedPeer` carries its own). The caller injects the peer path rule; api-bones never defaults it. The identity `clientTlsIdentityFor` returns carries the SPIFFE client's server verification (`checkServerIdentity`, `rejectUnauthorized`, `allowPartialTrustChain`), so on both HTTP versions an in-fleet handshake refuses a server whose path the rule refuses or whose SPIFFE ID is outside the caller's trust domain.
 - Refuse generated List and declared finite-list stream methods without a paging policy entry, naming the method in `PagingPolicyError`.
@@ -17,6 +18,7 @@
 
 ### Added
 
+- Add the `@brefwiz/api-bones-connect/retry` entry: the retry interceptor, `RetryThrottle`, `serverPushbackMs`, `rpcIdentity` and the delivery-evidence helpers, importing nothing from the rest of the package, so a page that needs only the retry schedule no longer bundles the barrel. The root export keeps all of them.
 - Every `createPlatformClient` client sends the page's active locale as `Accept-Language`, public reads included. Publish it with `setLocaleSource(() => tag)`, which returns the function that withdraws it; with no published locale the header is left to the browser, and a value set on a call is kept. `localeInterceptor()` does the same for a client built another way. Cached list pages are held per published locale.
 - **BREAKING** `listCall`, `pagedClient` lists, `mapListCall` and `BatchGroup.call` are typed `PagedList<T>` of `@brefwiz/api-bones-sdk-runtime`, which this package re-exports in place of `ListCall<T>`. Code that names `ListCall<T>` for these lists names `PagedList<T>`. `ListCall<T>` now extends `PagedList<T>` with `cancel()` and is the list a generated wrapper returns.
 - Add `mapListCall(call, f)`: a lazy `PagedList<T>` to `PagedList<U>` adapter so SDK wrappers return domain types from `pagedClient` lists. Page metadata, cache flags and `span` pass through; nothing is buffered.

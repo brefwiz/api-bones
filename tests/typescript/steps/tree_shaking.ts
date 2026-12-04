@@ -25,12 +25,17 @@ import {
   localize,
   validateDefinition,
 } from "@brefwiz/api-bones-connect";
+import { serverPushbackMs } from "@brefwiz/api-bones-connect/retry";
 import { configureConnectTransport } from "@brefwiz/api-bones-connect/web";
 
 import { policy } from "./csrf_fixtures.ts";
 
-const dist = dirname(fileURLToPath(import.meta.resolve("@brefwiz/api-bones-connect")));
-const ENTRY_FILE: Readonly<Record<string, string>> = { root: "index.js", web: "web.js" };
+const ENTRY_SPECIFIER: Readonly<Record<string, string>> = {
+  root: "@brefwiz/api-bones-connect",
+  retry: "@brefwiz/api-bones-connect/retry",
+  web: "@brefwiz/api-bones-connect/web",
+};
+const dist = dirname(fileURLToPath(import.meta.resolve(ENTRY_SPECIFIER.root!)));
 const FIELD_VALIDATION_MODULES = ["currency-codes", "validator", "@fhir-toolkit/ucum", "dist/fields.js"];
 const CATALOGS = resolve(dirname(fileURLToPath(import.meta.url)), "../../../api-bones-i18n/catalogs/errors");
 // One title per locale that no other locale shares.
@@ -45,9 +50,10 @@ interface TreeShakingWorld extends World {
 Given(
   "a page that imports only {string} from the {string} entry",
   function (this: TreeShakingWorld, exported: string, entry: string) {
-    const file = ENTRY_FILE[entry];
-    assert.ok(file, `the contract names an entry this step cannot resolve: ${entry}`);
-    this.page = `import { ${exported} } from ${JSON.stringify(resolve(dist, file))}; globalThis.page = ${exported};`;
+    const specifier = ENTRY_SPECIFIER[entry];
+    assert.ok(specifier, `the contract names an entry this step cannot resolve: ${entry}`);
+    const file = fileURLToPath(import.meta.resolve(specifier));
+    this.page = `import { ${exported} } from ${JSON.stringify(file)}; globalThis.page = ${exported};`;
   },
 );
 
@@ -126,6 +132,16 @@ Then("the bundle carries no other UI locale's error strings", function (this: Tr
     );
     assert.ok(!code.includes(titleIn(locale)), `the ${locale} strings leaked into the bundle`);
   }
+});
+
+Then("the bundle carries no catalog loader table", function (this: TreeShakingWorld) {
+  const modules = this.bundle?.modules ?? [];
+  assert.deepEqual(modules.filter((id) => id.includes("error-catalogs/loaders.generated")), [], "the catalog loader table leaked into the bundle");
+});
+
+Then("the retry helper still reads the server pushback", function () {
+  const failure = new ConnectError("slow down", Code.ResourceExhausted, new Headers({ "retry-after": "2" }));
+  assert.equal(serverPushbackMs(failure), 2000);
 });
 
 Then("the error renderer still renders English text", function () {

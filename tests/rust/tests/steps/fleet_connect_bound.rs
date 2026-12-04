@@ -407,6 +407,24 @@ fn then_names_running_phase(world: &mut FleetConnectBoundWorld) {
     );
 }
 
+#[then("the failure names when the establishment was first run and the driver's load")]
+fn then_names_scheduling(world: &mut FleetConnectBoundWorld) {
+    let message = failure_message(world);
+    assert!(
+        message.contains("first polled after ") && message.contains(" tasks alive, queue depth "),
+        "scheduling report not named: {message}"
+    );
+}
+
+#[then("the bound-exceeded event carries the scheduling report the failure carries")]
+fn then_bound_event_scheduling(world: &mut FleetConnectBoundWorld) {
+    let found = events_named("connection_establishment_bound_exceeded", world);
+    assert_eq!(found.len(), 1, "expected one bound event: {found:?}");
+    let scheduling = found[0]["scheduling"].as_str().expect("scheduling");
+    let failure = failure_message(world);
+    assert!(failure.contains(scheduling), "{failure} vs {:?}", found[0]);
+}
+
 #[then("the bound-exceeded event is a warning naming the peer, the bound and the phases")]
 fn then_bound_event(world: &mut FleetConnectBoundWorld) {
     let found = events_named("connection_establishment_bound_exceeded", world);

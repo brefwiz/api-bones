@@ -23,15 +23,25 @@ Feature: The Connect package ships only what a page imports
     And the browser transport still builds a callable transport
 
   # Only English ships in the base module; each other platform locale is a
-  # chunk loaded on demand. The entry bundle measured 50570 bytes; the ceiling
-  # is that plus 10%, rounded up.
+  # chunk loaded on demand, and the loader table that names them is not part of
+  # the entry bundle, so the bundle stays under the size ceiling.
   Scenario: Importing the error renderer carries English and no other platform catalog
     Given a page that imports only "localize" from the "root" entry
     When the page is bundled for the browser
     Then the bundle carries the English platform error strings
     And the bundle carries no other UI locale's error strings
+    And the bundle carries no catalog loader table
     And the bundle is smaller than 55627 bytes
     And the error renderer still renders English text
+
+  # The retry entry is a leaf: reading the server pushback pulls in neither the
+  # field-validation data nor the catalogs, so the bundle stays under its size ceiling.
+  Scenario: Importing the server pushback reader from the retry entry leaves the field-validation data out
+    Given a page that imports only "serverPushbackMs" from the "retry" entry
+    When the page is bundled for the browser
+    Then the bundle carries none of the field-validation data
+    And the bundle is smaller than 314 bytes
+    And the retry helper still reads the server pushback
 
   # Leaving the data out of small imports must not remove it from the API that
   # needs it.

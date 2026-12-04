@@ -15,6 +15,10 @@
       "import": "./dist/index.js",
       "types": "./dist/index.d.ts"
     },
+    "./retry": {
+      "import": "./dist/retry.js",
+      "types": "./dist/retry.d.ts"
+    },
     "./web": {
       "import": "./dist/web.js",
       "types": "./dist/web.d.ts"

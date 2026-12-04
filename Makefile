@@ -292,9 +292,9 @@ ci-e2e-kotlin-lane: ## Run the sdk-call steps through the generated Kotlin dispa
 # compiles, so a wrapper that moved without it fails here and not in a scenario.
 # It is the transport adapter of the Rust testkit and no Cucumber step, so it
 # lives beside the step lane: it is compiled from a copy under target/ that holds
-# it, its protobuf tree and the step lane's support files in their relative
-# places. tsc output runs under node with the collector exposed; the step lane's
-# package directory supplies node_modules.
+# it and its protobuf tree in their relative places. tsc output runs under node
+# with the collector exposed; the step lane's package directory supplies
+# node_modules.
 LANE_TS := tests/sdk-call/typescript
 LANE_TS_PROGRAM := tests/sdk-call/lane-typescript
 LANE_TS_DISPATCH := $(LANE_TS_PROGRAM)/LaneDispatch.ts

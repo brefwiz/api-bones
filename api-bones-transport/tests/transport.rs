@@ -73,9 +73,51 @@ struct State {
     headers: Mutex<Vec<http::HeaderMap>>,
     /// Whether each TLS handshake the server completed was a full one.
     full_handshakes: Mutex<Vec<bool>>,
+    /// Each TLS handshake the server completed: when it began (since the server
+    /// started) and how long it took.
+    handshake_timings: Mutex<Vec<(Duration, Duration)>>,
+    /// When the server started.
+    started: std::time::Instant,
 }
 
 impl State {
+    /// Runs the server side of a TLS handshake and records when it began and
+    /// how long it took.
+    async fn handshake(
+        &self,
+        acceptor: &tokio_rustls::TlsAcceptor,
+        tcp: tokio::net::TcpStream,
+    ) -> tokio_rustls::server::TlsStream<tokio::net::TcpStream> {
+        let begun = self.started.elapsed();
+        let t = std::time::Instant::now();
+        let tls = acceptor
+            .accept(tcp)
+            .await
+            .unwrap_or_else(|e| panic!("tls handshake after {:?}: {e:?}", t.elapsed()));
+        self.handshake_timings
+            .lock()
+            .expect("handshake timings")
+            .push((begun, t.elapsed()));
+        tls
+    }
+
+    /// One line per handshake giving its index, start offset from server start
+    /// and duration; `no TLS handshakes` when there were none.
+    fn handshake_report(&self) -> String {
+        let timings = self.handshake_timings.lock().expect("handshake timings");
+        if timings.is_empty() {
+            return "no TLS handshakes".to_owned();
+        }
+        timings
+            .iter()
+            .enumerate()
+            .map(|(i, (begun, took))| {
+                format!("handshake {i} began {begun:?} after the server started and took {took:?}")
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     fn record<B>(&self, request: &Request<B>) -> usize {
         let header = |name: &str| {
             request
@@ -107,6 +149,8 @@ async fn bind_with_state(ip: &str, policy: Policy) -> (TcpListener, SocketAddr, 
         attempts: Mutex::default(),
         headers: Mutex::default(),
         full_handshakes: Mutex::default(),
+        handshake_timings: Mutex::default(),
+        started: std::time::Instant::now(),
     });
     (listener, addr, state)
 }
@@ -146,11 +190,7 @@ impl Server {
             match tls.clone() {
                 None => drop(tokio::spawn(serve(tcp, index, state))),
                 Some(acceptor) => drop(tokio::spawn(async move {
-                    let t = std::time::Instant::now();
-                    let tls = acceptor
-                        .accept(tcp)
-                        .await
-                        .unwrap_or_else(|e| panic!("tls handshake after {:?}: {e:?}", t.elapsed()));
+                    let tls = state.handshake(&acceptor, tcp).await;
                     assert_eq!(tls.get_ref().1.alpn_protocol(), Some(&b"h2"[..]));
                     serve(tls, index, state).await;
                 })),
@@ -314,9 +354,14 @@ async fn burst_with(
     .unwrap_or_else(|_| panic!("a burst of {calls} calls hung instead of completing"))
 }
 
-fn all_ok(results: &[Result<u16, ConnectError>]) {
+fn all_ok(server: &Server, results: &[Result<u16, ConnectError>]) {
     for (i, result) in results.iter().enumerate() {
-        assert_eq!(result.as_ref().ok(), Some(&200), "call r{i}: {result:?}");
+        assert_eq!(
+            result.as_ref().ok(),
+            Some(&200),
+            "call r{i}: {result:?}\n{}",
+            server.state.handshake_report()
+        );
     }
 }
 
@@ -324,7 +369,7 @@ fn all_ok(results: &[Result<u16, ConnectError>]) {
 async fn a_cold_burst_of_300_calls_shares_one_connection() {
     let server = Server::start(Policy::Answer).await;
     let results = burst(&HttpTransport::h2c(), &server.uri("http"), 300).await;
-    all_ok(&results);
+    all_ok(&server, &results);
     assert_eq!(server.connections(), 1);
 }
 
@@ -333,7 +378,7 @@ async fn a_cold_tls_burst_shares_one_connection_negotiated_as_h2() {
     let (acceptor, client) = tls_pair();
     let server = Server::start_with(Policy::Answer, Some(acceptor)).await;
     let results = burst(&HttpTransport::fleet(client), &server.uri("https"), 100).await;
-    all_ok(&results);
+    all_ok(&server, &results);
     assert_eq!(server.connections(), 1);
 }
 
@@ -341,7 +386,7 @@ async fn a_cold_tls_burst_shares_one_connection_negotiated_as_h2() {
 async fn five_hundred_calls_over_a_200_stream_limit_all_succeed() {
     let server = Server::start(Policy::Answer).await;
     let results = burst(&HttpTransport::h2c(), &server.uri("http"), 500).await;
-    all_ok(&results);
+    all_ok(&server, &results);
     assert_eq!(server.connections(), 1);
 }
 
@@ -349,7 +394,7 @@ async fn five_hundred_calls_over_a_200_stream_limit_all_succeed() {
 async fn a_goaway_mid_burst_leaves_every_call_handled_exactly_once() {
     let server = Server::start(Policy::GoAwayAfter(100)).await;
     let results = burst(&HttpTransport::h2c(), &server.uri("http"), 300).await;
-    all_ok(&results);
+    all_ok(&server, &results);
     for i in 0..300 {
         assert_eq!(
             server.attempts(&format!("r{i}")).len(),
@@ -373,7 +418,7 @@ async fn a_goaway_mid_burst_of_empty_bodies_leaves_every_call_handled_exactly_on
         full_body(Bytes::new())
     })
     .await;
-    all_ok(&results);
+    all_ok(&server, &results);
     for i in 0..300 {
         assert_eq!(
             server.attempts(&format!("r{i}")).len(),
@@ -396,7 +441,7 @@ async fn a_goaway_below_the_open_and_pending_open_streams_replays_each_exactly_o
     const CALLS: usize = 300;
     let server = Server::start(Policy::AbruptNoError).await;
     let results = burst(&HttpTransport::h2c(), &server.uri("http"), CALLS).await;
-    all_ok(&results);
+    all_ok(&server, &results);
     for i in 0..CALLS {
         assert_eq!(
             server.attempts(&format!("r{i}")).len(),
@@ -960,7 +1005,7 @@ async fn an_anchored_transport_serves_a_peer_its_anchor_vouches_for_and_shares_o
         20,
     )
     .await;
-    all_ok(&results);
+    all_ok(&server, &results);
     assert_eq!(server.connections(), 1);
 }
 
@@ -1346,11 +1391,7 @@ async fn start_listening(
         }
         let (acceptor, serials) = (acceptor.clone(), Arc::clone(&serials));
         drop(tokio::spawn(async move {
-            let t = std::time::Instant::now();
-            let tls = acceptor
-                .accept(tcp)
-                .await
-                .unwrap_or_else(|e| panic!("tls handshake after {:?}: {e:?}", t.elapsed()));
+            let tls = state.handshake(&acceptor, tcp).await;
             let shown = tls
                 .get_ref()
                 .1
