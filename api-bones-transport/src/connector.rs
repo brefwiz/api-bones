@@ -85,6 +85,9 @@ struct Phases {
     current: AtomicU8,
     /// Microseconds each phase took; zero while it has not finished.
     finished_us: [AtomicU64; 3],
+    /// Microseconds from the start of the establishment to the first poll of
+    /// its work; zero until it is first polled.
+    polled_us: AtomicU64,
 }
 
 impl Phases {
@@ -93,7 +96,34 @@ impl Phases {
             started: Instant::now(),
             current: AtomicU8::new(0),
             finished_us: Default::default(),
+            polled_us: AtomicU64::new(0),
         }
+    }
+
+    /// Notes that the establishment's work is being polled; only the first
+    /// call counts.
+    fn first_polled(&self) {
+        let micros = u64::try_from(self.started.elapsed().as_micros()).unwrap_or(u64::MAX);
+        let _ =
+            self.polled_us
+                .compare_exchange(0, micros.max(1), Ordering::SeqCst, Ordering::SeqCst);
+    }
+
+    /// `first polled after 0.020ms, driver runtime 3 tasks alive, queue depth 0`:
+    /// how long the establishment waited to be scheduled and how loaded the
+    /// driver runtime is, to tell a starved handshake from a slow one.
+    fn scheduling(&self, driver: &tokio::runtime::RuntimeMetrics) -> String {
+        let polled = self.polled_us.load(Ordering::SeqCst);
+        let polled = if polled == 0 {
+            "never polled".to_owned()
+        } else {
+            format!("first polled after {}", millis(polled))
+        };
+        format!(
+            "{polled}, driver runtime {} tasks alive, queue depth {}",
+            driver.num_alive_tasks(),
+            driver.global_queue_depth()
+        )
     }
 
     /// Runs `work` as `phase` and records how long it took.
@@ -198,15 +228,17 @@ impl Connector {
             }
             Err(elapsed) => {
                 let report = phases.report();
+                let scheduling = phases.scheduling(&crate::driver::handle().metrics());
                 tracing::warn!(
                     target: "api_bones_transport",
                     event = "connection_establishment_bound_exceeded",
                     peer = %crate::peer::name(uri),
                     bound_ms = u64::try_from(self.establishment.as_millis()).unwrap_or(u64::MAX),
                     phases = %report,
+                    scheduling = %scheduling,
                 );
                 Err(ConnectError::unavailable(format!(
-                    "connection establishment did not complete within {:?} ({report})",
+                    "connection establishment did not complete within {:?} ({report}; {scheduling})",
                     self.establishment
                 ))
                 .with_source(elapsed))
@@ -215,6 +247,7 @@ impl Connector {
     }
 
     async fn establish(&self, uri: &Uri, phases: &Phases) -> Result<Io, ConnectError> {
+        phases.first_polled();
         let Some(host) = uri.host() else {
             return Err(ConnectError::invalid_argument("request URI has no host"));
         };
@@ -675,6 +708,25 @@ mod tests {
         let report = phases.report();
         assert!(
             report.starts_with("dns ") && report.contains(", tcp running for "),
+            "{report}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_scheduling_report_gives_the_first_poll_and_the_driver_load() {
+        let phases = Phases::new();
+        let metrics = crate::driver::handle().metrics();
+        assert!(
+            phases
+                .scheduling(&metrics)
+                .starts_with("never polled, driver runtime ")
+        );
+        phases.first_polled();
+        phases.first_polled();
+        let report = phases.scheduling(&metrics);
+        assert!(
+            report.starts_with("first polled after ")
+                && report.contains(" tasks alive, queue depth "),
             "{report}"
         );
     }

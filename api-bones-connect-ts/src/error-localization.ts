@@ -12,7 +12,6 @@ import { parse, TYPE, type MessageFormatElement } from "@formatjs/icu-messagefor
 import { IntlMessageFormat, type Formats } from "intl-messageformat";
 
 import BONES_EN from "./error-catalogs/en.generated.js";
-import { LOADERS } from "./error-catalogs/loaders.generated.js";
 import {
   decodeValidationFailureKept,
   ErrorArgError,
@@ -428,6 +427,9 @@ function once(key: string | ErrorCatalogLoader, run: () => Promise<void>): Promi
 
 const loadBones = (locale: string): Promise<void> =>
   once(`bones:${locale}`, async () => {
+    // The loader table is itself fetched on first use, so a page that never
+    // renders a non-English locale carries neither the table nor any catalog.
+    const { LOADERS } = await import("./error-catalogs/loaders.generated.js");
     loading().bones.set(locale, (await LOADERS[locale]()).default);
   });
 

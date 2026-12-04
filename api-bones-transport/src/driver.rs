@@ -37,8 +37,20 @@ fn warm_resolver() {
     drop(("localhost", 0_u16).to_socket_addrs());
 }
 
+/// Pays the crypto provider's one-time setup (random generator seeding, library
+/// self-checks) by generating one key-exchange key on the provider's first
+/// group when the driver starts, so a first TLS handshake, which sits inside
+/// the establishment bound, does not pay it. Returns the group warmed, `None`
+/// when the provider offers none.
+fn warm_crypto() -> Option<connectrpc::rustls::NamedGroup> {
+    let provider = connectrpc::rustls::crypto::aws_lc_rs::default_provider();
+    let group = provider.kx_groups.first()?;
+    group.start().ok().map(|_| group.name())
+}
+
 fn start() -> Runtime {
     warm_resolver();
+    warm_crypto();
     let workers = std::thread::available_parallelism()
         .map_or(1, NonZeroUsize::get)
         .min(MAX_WORKERS);
@@ -53,6 +65,11 @@ fn start() -> Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_crypto_warm_up_runs_one_key_exchange() {
+        assert!(warm_crypto().is_some());
+    }
 
     #[test]
     fn the_driver_is_one_runtime_for_the_process() {

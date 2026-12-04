@@ -31,6 +31,12 @@ Feature: Fleet connection bound
     And the failure names the tls phase as still running
     And the failure is reported as a failure to connect
 
+  Scenario: The failure says how long the establishment waited to be scheduled and how loaded the driver was
+    Given a fleet peer that accepts connections and never answers
+    When the workload calls it over a fleet client
+    Then the failure names when the establishment was first run and the driver's load
+    And the failure is reported as a failure to connect
+
   Scenario: A peer that refuses the connection fails fast
     Given a fleet peer that refuses connections
     When the workload calls it over a fleet client
@@ -49,6 +55,7 @@ Feature: Fleet connection bound
     When the workload calls it over a fleet client
     Then the failure is reported as a failure to connect
     And the bound-exceeded event is a warning naming the peer, the bound and the phases
+    And the bound-exceeded event carries the scheduling report the failure carries
     And no event carries the credentials or the path
 
   Scenario: Establishing a connection is logged at debug level without the peer's credentials
