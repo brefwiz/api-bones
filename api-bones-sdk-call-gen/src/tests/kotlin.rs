@@ -937,7 +937,7 @@ impl Syntax for Kotlin {
         let At { p, reference, name } = at;
         let golden = p.golden_kind();
         Ok(Rendered::Lines({
-            let owner = p.row("sync.owner")?;
+            let owner = p.row(function.rows().0)?;
             let (member, bound) = p.sync_export(function, args)?;
             let arguments = bound
                 .iter()

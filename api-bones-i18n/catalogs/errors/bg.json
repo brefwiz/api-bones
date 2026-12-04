@@ -45,5 +45,7 @@
   "bones.validation.range.title": "Стойността е извън допустимия диапазон.",
   "bones.validation.length.title": "Дължината не е позволена.",
   "bones.validation.format.title": "Форматът не е валиден.",
-  "bones.validation.email.title": "Въведете валиден имейл адрес."
+  "bones.validation.email.title": "Въведете валиден имейл адрес.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "Липсва клиентска самоличност",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Извикващият няма клиентска самоличност, която да представи, затова не може да се свърже с друг сървър."
 }

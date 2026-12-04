@@ -8,7 +8,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Client, Model};
+use crate::model::{Client, Model, Param};
 use crate::names::{NameError, export_name, typescript_name};
 use crate::ty::{HandleKind, Return};
 
@@ -59,12 +59,23 @@ impl SpecL2Methods {
 
     /// `model` reduced to what the package carries: each export of an unlisted
     /// surface is dropped, and so is a client left with no export when it had
-    /// some. A client that never had an export is kept.
+    /// some. A client that never had an export is kept. A credential object
+    /// that no carried export returns, accepts or belongs to is no object of
+    /// the result, and its client is dropped.
+    ///
+    /// A host interface no carried export takes is none of the result.
     #[must_use]
     pub fn scope(&self, model: &Model) -> Model {
+        let reached = self.reached_objects(model);
+        let (credential_objects, unreached): (Vec<_>, Vec<_>) = model
+            .credential_objects
+            .iter()
+            .cloned()
+            .partition(|name| reached.contains(name.as_str()));
         let clients = model
             .clients
             .iter()
+            .filter(|client| !(client.object && unreached.contains(&client.ty)))
             .filter_map(|client| {
                 let exports: Vec<_> = client
                     .exports
@@ -77,11 +88,57 @@ impl SpecL2Methods {
                     ..client.clone()
                 })
             })
+            .collect::<Vec<_>>();
+        let taken: BTreeSet<String> = clients
+            .iter()
+            .flat_map(|client| &client.exports)
+            .flat_map(|export| export.input.params())
+            .filter_map(Param::host_name)
+            .collect();
+        let hosts = model
+            .hosts
+            .iter()
+            .filter(|host| taken.contains(&host.name))
+            .cloned()
+            .collect();
+        let objects = model
+            .objects
+            .iter()
+            .filter(|name| !unreached.contains(name))
+            .cloned()
             .collect();
         Model {
             clients,
+            objects,
+            credential_objects,
+            hosts,
             ..model.clone()
         }
+    }
+
+    /// The names of the object types a carried export returns, accepts or
+    /// belongs to.
+    fn reached_objects<'a>(&self, model: &'a Model) -> BTreeSet<&'a str> {
+        let mut reached = BTreeSet::new();
+        for client in &model.clients {
+            for export in client.exports.iter().filter(|e| self.lists(&e.surface)) {
+                if client.object {
+                    reached.insert(client.ty.as_str());
+                }
+                if let Return::Object { name, .. } = &export.ret {
+                    reached.insert(name.as_str());
+                }
+                reached.extend(
+                    export
+                        .input
+                        .params()
+                        .iter()
+                        .filter(|param| param.object)
+                        .map(|param| param.ty.trim_start_matches('&').trim()),
+                );
+            }
+        }
+        reached
     }
 }
 
@@ -740,6 +797,55 @@ mod tests {
     }
 
     #[test]
+    fn scope_keeps_a_credential_object_only_when_a_carried_export_reaches_it() {
+        let source = r#"
+            #[client(object, credential)]
+            pub struct Returned;
+            #[client(object, credential)]
+            pub struct Accepted;
+            #[client(object, credential)]
+            pub struct Owning;
+            #[client(object, credential)]
+            pub struct Unreached;
+            #[client(object, credential)]
+            pub struct Unused;
+            #[client(object, surface = "s")]
+            impl Owning {
+                #[export(sync)] fn label(&self) -> String { body() }
+            }
+            #[client(object, surface = "t")]
+            impl Unreached {
+                #[export(sync)] fn label(&self) -> String { body() }
+            }
+            #[client(object, surface = "s")]
+            impl Unused {}
+            #[client(surface = "s")]
+            impl Kept {
+                #[export(sync)] fn open(&self) -> Returned { body() }
+                #[export(sync)] fn take(&self, held: &Accepted) -> String { body() }
+                #[export(sync, surface = "t")] fn other(&self) -> Unreached { body() }
+                #[export(sync, surface = "t")] fn give(&self, held: &Unreached) -> String { body() }
+            }
+        "#;
+        let model = Model::from_source(source).expect("a model");
+        let mut spec = spec(&[]);
+        spec.unlisted.insert("t".to_owned());
+        let scoped = spec.scope(&model);
+        assert_eq!(
+            scoped.credential_objects,
+            ["Returned", "Accepted", "Owning"]
+        );
+        assert_eq!(scoped.objects, ["Returned", "Accepted", "Owning"]);
+        let clients: Vec<&str> = scoped.clients.iter().map(|c| c.ty.as_str()).collect();
+        assert_eq!(clients, ["Owning", "Kept"]);
+        spec.unlisted.clear();
+        assert_eq!(
+            spec.scope(&model).credential_objects,
+            ["Returned", "Accepted", "Owning", "Unreached"]
+        );
+    }
+
+    #[test]
     fn a_package_carrying_some_surfaces_leaves_the_others_unlisted() {
         let source = &format!(
             "{KEPT_HEAD}{}",
@@ -850,5 +956,30 @@ mod tests {
             }
         );
         assert!(error.to_string().contains("on surface `s`"));
+    }
+
+    #[test]
+    fn scope_drops_a_host_interface_no_carried_export_takes() {
+        let model = Model::from_source(
+            r#"
+            #[client(host, proto = pb)]
+            pub trait Claims { #[export(sync)] fn claim(&self, id: &str) -> bool; }
+            #[client(surface = "kept", proto = pb)]
+            impl C {
+                #[export(sync)]
+                pub fn label(&self) -> bool { body() }
+                #[export(sync, surface = "hosted")]
+                pub fn take(&self, claims: &dyn Claims) -> bool { body() }
+            }
+            "#,
+        )
+        .expect("model");
+        let mut spec = spec(&[]);
+        assert_eq!(spec.scope(&model).hosts, model.hosts);
+        spec.unlisted.insert("hosted".to_owned());
+        assert_eq!(
+            spec.scope(&model).hosts,
+            Vec::<crate::model::HostInterface>::new()
+        );
     }
 }

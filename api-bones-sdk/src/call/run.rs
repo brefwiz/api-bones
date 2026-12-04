@@ -200,6 +200,8 @@ impl Plan<'_> {
         self.env.record(walk);
         let trace = trace_headers(span);
         let stated = (!self.stream).then_some(Deadline(self.deadline));
+        // A client identity that is unusable sends nothing, bound or not.
+        let presentation = self.env.admitted()?;
         // The sends take turns, but each one is made after an await.
         let send = Mutex::new(send);
         // A seeded renewal is the one this call may ask for, already spent.
@@ -214,6 +216,7 @@ impl Plan<'_> {
                 || {
                     let first = first.take();
                     let (guard, send, trace, carried) = (&guard, &send, &trace, carried);
+                    let (jar, presentation) = (&self.env.jar, &presentation);
                     async move {
                         let credential = match first {
                             Some(credential) => credential,
@@ -223,7 +226,13 @@ impl Plan<'_> {
                             Some(credential.clone());
                         let pending = {
                             let mut send = send.lock().unwrap_or_else(PoisonError::into_inner);
-                            (*send)(Attempt::new(credential, trace, stated))
+                            (*send)(Attempt::new(
+                                credential,
+                                trace,
+                                stated,
+                                jar.clone(),
+                                presentation.clone(),
+                            ))
                         };
                         pending.await
                     }

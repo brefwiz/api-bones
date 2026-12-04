@@ -159,6 +159,14 @@ export class SdkCallWorld extends World {
   hostBare = false;
   /** What the last static function or constant the caller used answered. */
   staticAnswer: number | undefined;
+  /** The session the server answered to the last `WhoAmI` of a client built for it. */
+  answeredSession: string | undefined;
+  /** What the claims export answered. */
+  claimed: boolean | undefined;
+  /** The session each caller holding a cookie jar opened. */
+  readonly jarOpened = new Map<string, string>();
+  /** The numbers of the first page a caller holding a cookie jar last read. */
+  jarPage: number[] | undefined;
   /** What the whole-message export answered to the eight fields it was sent. */
   echoed: ReturnType<typeof echoFields> | undefined;
   /** What a fresh process answered to a static call made before the SDK's init. */

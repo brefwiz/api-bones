@@ -13,10 +13,12 @@
 //! `Bearer bones:<subject>:<org>[:<tag>]`, see [`ops::parse_credential`].
 
 pub mod front;
+pub mod mutual;
 pub mod ops;
 pub mod paging;
 pub mod scenario;
 pub mod services;
+mod unprocessed;
 
 // What both the fixture and the Rust step lane serve the widgets contract with
 // lives beside the lane's steps.

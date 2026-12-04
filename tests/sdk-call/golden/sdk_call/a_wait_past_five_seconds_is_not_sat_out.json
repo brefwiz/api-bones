@@ -2,7 +2,7 @@
   "schema": "bones.sdk.golden.v1",
   "recorded_by": "direct",
   "program_sha256": "eff437c7d7d9c400121dc2fd88b83365ebe49418b2cfe0a10e35f9737e898103",
-  "fixture_sha256": "60718821ce107616093a13ca2bc2d78a9c3de5089fb7a55d7aef967698d1ec70",
+  "fixture_sha256": "af083a527863cc86c84b9b460fe580867207946ebffe30f86bcd61d9572f7626",
   "feature": "sdk_call",
   "line": 168,
   "title": "A wait past five seconds is not sat out",

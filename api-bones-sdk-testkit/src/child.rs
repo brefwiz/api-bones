@@ -941,6 +941,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_guard_command_and_its_answer_cross_the_socket() {
+        let mut rig = Rig::waiting();
+        let mut peer = rig.peer().await;
+        peer.send(&good_hello()).await;
+        let core = Arc::clone(&rig.core);
+        let guard = pb::Guard {
+            requirement: vec![9],
+            verifier: 4,
+            method: "GET".to_owned(),
+            path: "/things".to_owned(),
+            authorization: Some("Bearer t".to_owned()),
+            ..pb::Guard::default()
+        };
+        let sent =
+            tokio::spawn(async move { core.send(pb::command::Op::Guard(Box::new(guard))).await });
+        let Some(pb::child_frame::Frame::Command(command)) = peer.read().await.frame else {
+            panic!("no command");
+        };
+        let Some(pb::command::Op::Guard(received)) = &command.op else {
+            panic!("not a guard command: {command:?}");
+        };
+        assert_eq!((received.verifier, received.path.as_str()), (4, "/things"));
+        assert_eq!(received.authorization.as_deref(), Some("Bearer t"));
+        peer.send(&reported(
+            command.id,
+            pb::report::Outcome::Guarded(Box::new(pb::Guarded {
+                status: 200,
+                body: "passed".to_owned(),
+                factory: "requireAuth".to_owned(),
+                passed: true,
+                ..pb::Guarded::default()
+            })),
+        ))
+        .await;
+        let report = sent.await.expect("joins").expect("answered");
+        let Some(pb::report::Outcome::Guarded(guarded)) = report.outcome else {
+            panic!("not a guarded report");
+        };
+        assert_eq!(
+            (guarded.status, guarded.factory.as_str(), guarded.passed),
+            (200, "requireAuth", true)
+        );
+        assert_eq!(rig.finish(&mut peer, 0).await, Ok(0));
+    }
+
+    #[tokio::test]
     async fn a_host_call_with_a_repeated_id_or_no_ask_is_red() {
         let anonymous = || pb::host_call::Ask::Anonymous(Box::default());
         let mut rig = Rig::waiting();

@@ -40,6 +40,9 @@ message CallError {
   PageFailure page = 7;
   // The wait a resource_exhausted refusal named in its retry-after.
   google.protobuf.Duration retry_after = 8;
+  // The field violations a refusal carried, in detail order; empty when it
+  // named none.
+  repeated bones.v1.ValidationFailure violations = 9;
 }
 
 // What a list had delivered when it failed, and why it stopped.
@@ -192,4 +195,18 @@ message HostSignal {
   oneof signal {
     SessionEnded session_ended = 1;
   }
+}
+
+// The browser session a host that is not a browser holds for the core, as the
+// bytes the core reads and writes through the host's `cookieJar`. Every value
+// but a name and the origin is a credential.
+message CookieJarState {
+  message Cookie {
+    string name = 1;
+    string value = 2;
+  }
+  // The page origin of the session; empty until a client binds the jar.
+  string origin = 1;
+  repeated Cookie cookies = 2;
+  optional string csrf_token = 3;
 }

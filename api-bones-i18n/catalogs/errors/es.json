@@ -45,5 +45,7 @@
   "bones.validation.range.title": "El valor está fuera de rango.",
   "bones.validation.length.title": "La longitud no está permitida.",
   "bones.validation.format.title": "El formato no es válido.",
-  "bones.validation.email.title": "Introduce una dirección de correo electrónico válida."
+  "bones.validation.email.title": "Introduce una dirección de correo electrónico válida.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "Falta la identidad de cliente",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Quien llama no tiene ninguna identidad de cliente que presentar, por lo que no puede conectarse a otro servidor."
 }

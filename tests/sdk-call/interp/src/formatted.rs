@@ -2,15 +2,45 @@
 //! A refusal formatted through the core's formatter, as every backend reports
 //! it.
 
+use api_bones_sdk::{Arg, Error};
 use api_bones_sdk_ffi::format::format_error_bytes as format_error;
 use buffa::Message as _;
 use serde_json::{Map, Value, json};
 
 use api_bones_sdk_testkit::catalog;
-use api_bones_sdk_testkit::outcome::{Outcome, Refusal};
+use api_bones_sdk_testkit::outcome::{Outcome, Refusal, Violation};
 use api_bones_sdk_testkit::program::Op;
 use api_bones_sdk_testkit::wire::boundary as bpb;
 use api_bones_test_service_l2::ERROR_CATALOGS;
+
+/// The violations `error` carries, as a refusal reports them.
+pub(super) fn violations_of(error: &Error) -> Vec<Violation> {
+    error
+        .violations()
+        .iter()
+        .map(|failure| Violation {
+            field: failure.field.clone(),
+            rule: failure.rule.clone(),
+            message: failure.message.clone(),
+            args: Value::Object(
+                failure
+                    .args
+                    .iter()
+                    .map(|(name, arg)| (name.clone(), argument(Arg::from(arg.clone()))))
+                    .collect(),
+            ),
+        })
+        .collect()
+}
+
+fn argument(arg: Arg) -> Value {
+    match arg {
+        Arg::String(text) => Value::String(text),
+        Arg::Int64(n) => json!(n),
+        Arg::Double(x) => json!(x),
+        Arg::Timestamp { seconds, nanos } => json!({"seconds": seconds, "nanos": nanos}),
+    }
+}
 
 /// `call_error`, the `CallError` bytes of a refusal, formatted in `locale`
 /// and in `time_zone` when one is named: `{text, hint}`, or the rule that
@@ -59,6 +89,7 @@ pub(super) fn rendering(formatted: &Value) -> Outcome {
                 page_kind: None,
                 delivered_pages: None,
                 delivered_items: None,
+                violations: Vec::new(),
                 retryable: false,
                 wait_ms: None,
                 message: format!("the formatter refused: {rule}"),

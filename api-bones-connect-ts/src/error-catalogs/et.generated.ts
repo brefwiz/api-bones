@@ -47,6 +47,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.validation.range.title": "Väärtus on vahemikust väljas.",
   "bones.validation.length.title": "Pikkus ei ole lubatud.",
   "bones.validation.format.title": "Vorming ei ole kehtiv.",
-  "bones.validation.email.title": "Sisestage kehtiv e-posti aadress."
+  "bones.validation.email.title": "Sisestage kehtiv e-posti aadress.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "Kliendi identiteet puudub",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Sellel kutsujal pole esitatavat kliendi identiteeti, seega ei saa ta teise serveriga ühendust luua."
 };
 export default catalog;

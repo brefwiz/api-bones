@@ -56,5 +56,20 @@ sdk_surfaces:
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-test-service-sdk"]
+  sdk-object-credential:
+    targets:
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-test-service-sdk"]
+  sdk-host-interface:
+    targets:
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-test-service-sdk"]
+  sdk-client-module:
+    targets:
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-test-service-sdk"]
 ---
 Fixture SPEC of the Swift wrapper golden test.

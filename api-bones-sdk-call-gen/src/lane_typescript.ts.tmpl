@@ -67,7 +67,7 @@ import {
   UnsupportedSchema,
 } from "./pb/bones/sdk/testkit/v1/lane_pb.js";
 import type { Call, Catalog, ChildFrame, Command, Gc, HandleOp, HostAnswer, HostCall, Open, Report } from "./pb/bones/sdk/testkit/v1/lane_pb.js";
-
+@GUARD_IMPORTS@
 /** Every export the dispatch below calls, with the surface that names it; the harness refuses a run that leaves out an export of a surface it executes or carries one `l2-methods.json` does not list. */
 const EXPORTS: readonly (readonly [string, string])[] = [
 @EXPORTS@];
@@ -685,7 +685,7 @@ async function importedChunks(): Promise<Record<string, number>> {
   return counts;
 }
 
-class Lane {
+@GUARD_HOST@class Lane {
   readonly #bridge: Bridge;
   readonly #clients = new Map<bigint, { client: unknown; host: bigint }>();
   readonly #handles = new Map<bigint, Entry>();
@@ -882,7 +882,7 @@ class Lane {
     }
   }
 
-  /** The report of one command: a typed error of the service, or a crash for anything else. */
+@GUARD_METHOD@  /** The report of one command: a typed error of the service, or a crash for anything else. */
   async dispatch(command: Command): Promise<Outcome> {
     try {
       switch (command.op.case) {
@@ -909,7 +909,7 @@ class Lane {
           return await this.reset();
         case "catalog":
           return await this.catalog(command.op.value);
-        default:
+@GUARD_CASE@        default:
           return unsupported(`command ${String(command.op.case)}`);
       }
     } catch (error) {
@@ -953,7 +953,7 @@ async function main(): Promise<void> {
     exports: EXPORTS.map(([name]) => name),
     idioms: [...IDIOMS],
     catalogs: true,
-  });
+@GUARD_HELLO@  });
   bridge.report(0n, { case: "hello", value: hello });
 }
 

@@ -1,51 +1,50 @@
 // SPDX-License-Identifier: MIT
 // The lane host of `make sdk-call-typescript-browser`: Node drives headless
-// Chromium over the bundle of the generated TypeScript suite and holds the
-// scenarios it ran to the set the generator declared (census-manifest.json).
+// Chromium through the generated Cucumber steps and holds what ran to what the
+// generator declared (census-manifest.json and generated/pages.ts).
 //
 // What the lane owns, and nothing else (every policy is the SDK's):
-//   - the page origin http://localhost:<p1>, which serves the bundle and the
-//     wasm module the package loads beside it, and forwards every other path to
-//     the sdk-call fixture (the BFF shape);
+//   - the page origin http://localhost:<p1>, which serves a blank document and
+//     the wasm module the package loads, and forwards every other path to the
+//     sdk-call fixture (the BFF shape);
 //   - the second service origin http://localhost:<p2>, a second fixture that
-//     allows the page origin by CORS with credentials;
-//   - one browser context per scenario, a page per tab, and the commands a
-//     scenario sends back through `window.__lane`;
+//     allows the page origin by CORS with credentials; the document names it;
+//   - the world of a scenario: its browser context, a page per tab, the
+//     fixture's control plane, the answers of the SDK and what the origins
+//     served;
 //   - the census and evidence under $SDK_BROWSER_EVIDENCE.
 //
-// The generated bundle exposes `window.__sdkBrowser = { scenarios, run(id, lane), tab(name, op, args) }`:
-// `run` executes a whole scenario in tab A, calling `lane.<command>` for what
-// only the host can do (`origins`, `openTab`, `reload`, `onTab`, `freeze`,
-// `activate`, `served`, `seen`; every one answers a Promise); `tab` runs one
-// generated op in the page it is called on, which `lane.onTab(name, op, args)`
-// reaches for any named tab. `seen(which)` answers `{ path, headers }` per request
-// that reached the fixture of "page" or "second" in this scenario.
+// The SDK runs in the pages through the exports of generated/pages.ts, which
+// generated/steps.ts runs with @brefwiz/page-bridge.
 //
-// The generated steps call `BrowserWorld.runScenario(slug)` for the bundle scenario they
-// stand for; the hooks below own everything else.
-//
-// Environment: SDK_BROWSER_BUNDLE (the entry the generator wrote),
-// SDK_BROWSER_PLAN (census-manifest.json), SDK_BROWSER_METHODS (l2-methods.json,
-// whose exports of the sdk-browser-host surface the census requires the run to
-// reach), SDK_BROWSER_FIXTURE_BIN (the fixture binary), SDK_BROWSER_EVIDENCE (output directory), SDK_BROWSER_WORK (scratch
+// Environment: SDK_BROWSER_PLAN (census-manifest.json), SDK_BROWSER_METHODS
+// (l2-methods.json, whose exports of the sdk-browser-host surface the census
+// requires the run to reach), SDK_BROWSER_FIXTURE_BIN (the fixture binary),
+// SDK_BROWSER_EVIDENCE (output directory), SDK_BROWSER_WORK (scratch
 // directory), SDK_BROWSER_CHROMIUM (the browser the CI image bakes; never
 // downloaded here).
+import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { createReadStream, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createReadStream, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { After, AfterAll, Before, BeforeAll, setDefaultTimeout, setWorldConstructor, Status } from "@cucumber/cucumber";
-import { chromium } from "playwright";
-import type { Browser, BrowserContext, CDPSession, Page } from "playwright";
+import { pageBridge } from "@brefwiz/page-bridge";
+import type { Browser, BrowserContext, CDPSession, Page } from "playwright-core";
 
 import { requiredEndpoints, unreached } from "./census.ts";
 
-// A whole bundle scenario runs inside one step, and each wait in the page has its own 5 s deadline. The
-// step ceiling sits well above them so that the page's assertion, which names what never happened, is what fails.
+// Each wait in a step has its own 5 s deadline. The step ceiling sits well above
+// it so that the step's assertion, which names what never happened, is what fails.
 setDefaultTimeout(30_000);
+
+const WAIT_MS = 5000;
+const SETTLE_MS = 250;
+
+const pages = pageBridge(import.meta.url, "../generated/pages.ts");
 
 const laneRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const env = (name: string): string => {
@@ -54,8 +53,12 @@ const env = (name: string): string => {
   return value;
 };
 
+interface Request {
+  path: string;
+  headers: Record<string, unknown>;
+}
 interface Seen {
-  requests: { path: string; headers: Record<string, unknown> }[];
+  requests: Request[];
   reset(): void;
 }
 interface Origin {
@@ -73,6 +76,8 @@ interface Result {
 interface Host {
   evidence: string;
   declaredIds: string[];
+  /** The slug of the scenario each declared title names. */
+  slugs: Map<string, string>;
   /** The endpoints of the exports of the sdk-browser-host surface; each must be requested by some scenario. */
   required: string[];
   /** The paths every scenario requested of the page origin or the second origin. */
@@ -81,9 +86,7 @@ interface Host {
   page: Origin;
   second: Origin;
   pageOriginUrl: string;
-  secondOriginUrl: string;
   browser: Browser;
-  executed: string[];
   results: Result[];
 }
 
@@ -158,22 +161,7 @@ function origin(
   return new Promise((done) => server.listen(0, "127.0.0.1", () => done({ name, server, seen, port: (server.address() as { port: number }).port })));
 }
 
-/**
- * Bundles the generated suite into the one module the page loads, with the esbuild binary of the lane's own install.
- * The package locates its wasm module relative to `import.meta.url`, which only a module output keeps.
- */
-const bundle = (entry: string, outfile: string): Promise<void> =>
-  new Promise((done, fail) => {
-    const child = spawn(
-      join(laneRoot, "node_modules", ".bin", "esbuild"),
-      [entry, "--bundle", "--format=esm", "--platform=browser", "--conditions=browser,import", `--outfile=${outfile}`, "--log-level=warning"],
-      { env: { ...process.env, NODE_PATH: join(laneRoot, "node_modules") }, stdio: "inherit" },
-    );
-    child.on("error", fail);
-    child.on("exit", (code) => (code === 0 ? done() : fail(new Error(`sdk-call-typescript-browser: esbuild exited ${code}`))));
-  });
-
-/** The wasm modules of the installed package, each served beside the bundle that loads it. */
+/** The wasm modules of the installed package, each served beside the document that loads it. */
 function wasmAssets(): Record<string, { file: string; type: string }> {
   const dist = join(laneRoot, "node_modules", "@brefwiz", "api-bones-test-service-sdk", "dist", "generated-l2");
   const modules = readdirSync(dist).filter((name) => name.endsWith(".wasm"));
@@ -187,153 +175,224 @@ BeforeAll({ timeout: 120_000 }, async function () {
   mkdirSync(evidence, { recursive: true });
   mkdirSync(work, { recursive: true });
 
-  const declared = JSON.parse(readFileSync(env("SDK_BROWSER_PLAN"), "utf8")) as { scenarios?: { slug: string }[] };
+  const declared = JSON.parse(readFileSync(env("SDK_BROWSER_PLAN"), "utf8")) as { scenarios?: { slug: string; title: string }[] };
   const declaredIds = (declared.scenarios ?? []).map((s) => s.slug).sort();
+  const slugs = new Map((declared.scenarios ?? []).map((s) => [s.title, s.slug]));
 
   // Before anything starts: a document that names no sdk-browser-host endpoint leaves the census nothing to require.
   const required = requiredEndpoints(readFileSync(env("SDK_BROWSER_METHODS"), "utf8"), "sdk-browser-host");
 
   const fixtures = [await fixture("page origin"), await fixture("second origin")];
 
-  // The page is a blank document; the bundle is the one script it loads.
-  const bundlePath = join(work, "bundle.js");
-  await bundle(resolve(env("SDK_BROWSER_BUNDLE")), bundlePath);
+  // The page is a blank document that names the second origin.
   const pageHtml = join(work, "index.html");
-  writeFileSync(pageHtml, '<!doctype html><meta charset="utf-8"><title>sdk-browser</title><script type="module" src="/__bundle.js"></script>');
-
   const page = await origin("page", fixtures[0]!.address, {
-    statics: { "/": { file: pageHtml, type: "text/html" }, "/__bundle.js": { file: bundlePath, type: "text/javascript" }, ...wasmAssets() },
+    statics: { "/": { file: pageHtml, type: "text/html" }, ...wasmAssets() },
   });
   const pageOriginUrl = `http://localhost:${page.port}`;
   const second = await origin("second", fixtures[1]!.address, { allow: pageOriginUrl });
-  const secondOriginUrl = `http://localhost:${second.port}`;
+  writeFileSync(
+    pageHtml,
+    `<!doctype html><meta charset="utf-8"><meta name="sdk-browser-second-origin" content="http://localhost:${second.port}"><title>sdk-browser</title>`,
+  );
 
-  const launch: Parameters<typeof chromium.launch>[0] = { headless: true, args: ["--no-sandbox"] };
-  if (process.env.SDK_BROWSER_CHROMIUM) launch.executablePath = process.env.SDK_BROWSER_CHROMIUM;
-  const browser = await chromium.launch(launch).catch((error: Error) => {
-    for (const f of fixtures) f.child.kill();
-    throw new Error(`sdk-call-typescript-browser: no Chromium: ${error.message}`);
-  });
+  const browser = await pages
+    .launch({ executablePath: process.env.SDK_BROWSER_CHROMIUM || undefined, args: ["--no-sandbox"] })
+    .catch((error: Error) => {
+      for (const f of fixtures) f.child.kill();
+      throw new Error(`sdk-call-typescript-browser: no Chromium: ${error.message}`);
+    });
 
-  const probe = await browser.newContext();
-  const first = await probe.newPage();
-  await first.goto(`${pageOriginUrl}/`);
-  const executed = await first.evaluate(() => (window as any).__sdkBrowser?.scenarios ?? []);
-  await probe.close();
-
-  host = { evidence, declaredIds, required, requested: new Set(), fixtures, page, second, pageOriginUrl, secondOriginUrl, browser, executed, results: [] };
+  host = { evidence, declaredIds, slugs, required, requested: new Set(), fixtures, page, second, pageOriginUrl, browser, results: [] };
 });
 
-/** One scenario's world: its own browser context, its tabs, and the commands the bundle sends back. */
+/** What the SDK answered to an op: its value, or the refusal. */
+type Answer = { ok: unknown } | { refused: Record<string, unknown> };
+
+/** One scenario's world: its own browser context, its tabs, and what the generated steps establish. */
 export class BrowserWorld {
   id = "";
   started = Date.now();
   context!: BrowserContext;
+  /** The session the latest opened session answered with. */
+  session: unknown = null;
+  /** How many requests the page origin had served before the latest question of who the caller is. */
+  mark = 0;
+  private token: string | null = null;
   private tabs = new Map<string, Page>();
   private cdp = new Map<string, CDPSession>();
-  private reloading: Promise<unknown> | null = null;
+  private holding = new Set<string>();
+  private answers: { answer: Answer; judged: boolean }[] = [];
 
-  async begin(): Promise<void> {
+  async begin(title: string): Promise<void> {
     const h = held();
-    this.context = await h.browser.newContext();
+    const slug = h.slugs.get(title);
+    if (slug === undefined) throw new Error(`the generator declared no scenario titled ${JSON.stringify(title)}`);
+    this.id = slug;
+    this.started = Date.now();
     h.page.seen.reset();
     h.second.seen.reset();
-    this.started = Date.now();
-    // Installed before the first page so every tab of the context has the binding from its first document.
-    await this.context.exposeBinding("__lane", async (_source, command: string, ...args: unknown[]) => {
-      const run = (this.lane as Record<string, (...a: unknown[]) => unknown>)[command];
-      if (typeof run !== "function") throw new Error(`no lane command ${command}`);
-      return run(...args);
-    });
+    this.context = await h.browser.newContext();
+    await this.openTab("A");
   }
 
-  private async open(name: string): Promise<Page> {
+  async openTab(name: string): Promise<void> {
     const tab = await this.context.newPage();
     await tab.goto(`${held().pageOriginUrl}/`);
     this.tabs.set(name, tab);
-    return tab;
   }
 
-  private tab(name: string): Page {
+  tab(name: string): Page {
     const found = this.tabs.get(name);
     if (found === undefined) throw new Error(`no tab ${name}`);
     return found;
   }
 
-  private async session(name: string): Promise<CDPSession> {
+  /** Reloads a tab, which resets its world: it holds no SDK afterwards. */
+  async reload(name: string): Promise<void> {
+    await this.tab(name).reload();
+    for (const key of this.holding) if (key.startsWith(`${name}/`)) this.holding.delete(key);
+  }
+
+  /** Whether the tab holds an SDK of the base address. */
+  holds(tab: string, base: string): boolean {
+    return this.holding.has(`${tab}/${base}`);
+  }
+
+  hold(tab: string, base: string): void {
+    this.holding.add(`${tab}/${base}`);
+  }
+
+  private async devtools(name: string): Promise<CDPSession> {
     const session = this.cdp.get(name) ?? (await this.context.newCDPSession(this.tab(name)));
     this.cdp.set(name, session);
     return session;
   }
 
-  /** The refusals tab A recorded for the scenario: a later op fails on what an earlier refusal never produced. */
-  async refusals(): Promise<string> {
-    const run = await this.tabs.get("A")?.evaluate(() => sessionStorage.getItem("sdk-browser-lane/run"));
-    if (!run) return "";
-    const values = Object.entries((JSON.parse(run) as { values: Record<string, { refused?: unknown }> }).values);
-    return values.flatMap(([id, outcome]) => (outcome.refused === undefined ? [] : [`\n${id} was refused: ${JSON.stringify(outcome.refused)}`])).join("");
+  async freeze(name: string): Promise<void> {
+    await (await this.devtools(name)).send("Page.setWebLifecycleState", { state: "frozen" });
   }
 
-  readonly lane = {
-    origins: () => ({ page: held().pageOriginUrl, second: held().secondOriginUrl }),
-    openTab: async (name: string) => void (await this.open(name)),
-    reload: async (name: string) => {
-      const done = this.tab(name).reload();
-      if (name === "A") this.reloading = done;
-      await done;
-    },
-    onTab: (name: string, op: string, args: unknown) => this.tab(name).evaluate(([n, o, a]) => (window as any).__sdkBrowser.tab(n, o, a), [name, op, args]),
-    freeze: async (name: string) => {
-      await (await this.session(name)).send("Page.setWebLifecycleState", { state: "frozen" });
-    },
-    activate: async (name: string) => {
-      await (await this.session(name)).send("Page.setWebLifecycleState", { state: "active" });
-      await this.tab(name).bringToFront();
-    },
-    served: (which: string) => (which === "second" ? held().second : held().page).seen.requests.length,
-    seen: (which: string) => (which === "second" ? held().second : held().page).seen.requests,
-  };
+  async activate(name: string): Promise<void> {
+    await (await this.devtools(name)).send("Page.setWebLifecycleState", { state: "active" });
+    await this.tab(name).bringToFront();
+  }
 
-  /** Runs the bundle scenario `slug` in tab A; the entry resumes from its session store after a reload of A. */
-  async runScenario(id: string): Promise<void> {
-    this.id = id;
-    const a = await this.open("A");
-    for (let attempt = 1; ; attempt++) {
-      try {
-        await a.evaluate(
-          (scenario) => (window as any).__sdkBrowser.run(scenario, new Proxy({}, { get: (_t, command) => (...args: unknown[]) => (window as any).__lane(command, ...args) })),
-          id,
-        );
-        return;
-      } catch (error) {
-        // Reloading tab A destroys the page that runs the scenario.
-        const message = String((error as Error)?.message ?? error);
-        if (attempt >= 5 || this.reloading === null || !/navigat|destroyed/i.test(message)) throw error;
-        await this.reloading.catch(() => {});
-        this.reloading = null;
-        await a.waitForLoadState("load");
-      }
-    }
+  /** The control plane of the page origin's fixture, reached past the origin so that no request of it counts as one of the SDK. */
+  private async control(path: string, body: object): Promise<Record<string, unknown>> {
+    const response = await fetch(new URL(path, held().fixtures[0]!.address), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    return (await response.json()) as Record<string, unknown>;
+  }
+
+  async beginScenario(program: string): Promise<void> {
+    const begun = await this.control("/scenario", { slug: this.id, program_sha256: program });
+    assert.equal(typeof begun.token, "string", String(begun.text ?? "the fixture opened no scenario"));
+    this.token = begun.token as string;
+  }
+
+  async fixture(op: object): Promise<void> {
+    const answer = await this.control("/op", { token: this.token, op });
+    assert.equal(answer.ok, true, String(answer.text ?? "the fixture refused an op"));
+  }
+
+  /** Closes the scenario: every refusal was judged and the fixture is satisfied. */
+  async endScenario(): Promise<void> {
+    const unjudged = this.answers.filter((each) => "refused" in each.answer && !each.judged);
+    assert.deepEqual(unjudged.map((each) => each.answer), [], "refusals that were never judged");
+    const ended = await this.control("/scenario/end", { token: this.token });
+    assert.equal(ended.ok, true, String(ended.text ?? "the fixture closed the scenario red"));
+  }
+
+  answer(answer: unknown): void {
+    this.answers.push({ answer: answer as Answer, judged: false });
+  }
+
+  /** The answer `back` answers before the latest one. */
+  private past(back: number): { answer: Answer; judged: boolean } {
+    const found = this.answers.at(-1 - back);
+    assert.ok(found !== undefined, `no answer ${back} before the latest`);
+    return found;
+  }
+
+  /** The value of an answer that is no refusal. */
+  ok(back: number): unknown {
+    const { answer } = this.past(back);
+    assert.ok("ok" in answer, `the call was refused: ${JSON.stringify(answer)}`);
+    return answer.ok;
+  }
+
+  /** The refusal of an answer, which this judges. */
+  refused(back: number): Record<string, unknown> {
+    const found = this.past(back);
+    assert.ok("refused" in found.answer, `the call was not refused: ${JSON.stringify(found.answer)}`);
+    found.judged = true;
+    return found.answer.refused;
+  }
+
+  keepSession(): void {
+    const { answer } = this.past(0);
+    if ("ok" in answer) this.session = answer.ok;
+  }
+
+  /** What an origin served for the SDK since the scenario began. */
+  requests(which: string): Request[] {
+    return (which === "second" ? held().second : held().page).seen.requests;
+  }
+
+  /** The latest request of the page origin. */
+  latest(): Request {
+    const latest = this.requests("page").at(-1);
+    assert.ok(latest !== undefined, "the page origin served no request");
+    return latest;
+  }
+
+  /** What `read` answers once its signals settled: reached `times`, and after no more came. */
+  async settled(times: number, read: () => Promise<unknown>): Promise<unknown> {
+    const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+    const deadline = Date.now() + WAIT_MS;
+    while (Number(await read()) < times && Date.now() < deadline) await sleep(50);
+    await sleep(SETTLE_MS);
+    return read();
+  }
+
+  /** The refusals the scenario met: a later step fails on what an earlier refusal never produced. */
+  refusals(): string {
+    return this.answers.flatMap((each) => ("refused" in each.answer ? [`\nrefused: ${JSON.stringify(each.answer.refused)}`] : [])).join("");
+  }
+
+  async close(): Promise<void> {
+    await this.context.close();
   }
 }
 setWorldConstructor(BrowserWorld);
 
-Before(async function (this: BrowserWorld) {
-  await this.begin();
+Before(async function (this: BrowserWorld, { pickle }) {
+  await this.begin(pickle.name);
   // What a page throws or logs as an error is the first evidence of a failed scenario.
   this.context.on("console", (message) => message.type() === "error" && console.error(`[${this.id}] console: ${message.text()}`));
   this.context.on("weberror", (error) => console.error(`[${this.id}] page error: ${error.error()}`));
 });
 
 After(async function (this: BrowserWorld, { result }) {
-  const passed = result?.status === Status.PASSED;
-  const refusals = passed ? "" : await this.refusals().catch((error: Error) => `\nthe refusals of tab A are unreadable: ${error.message}`);
-  if (refusals !== "") console.error(`[${this.id}]${refusals}`);
-  const failure = passed ? null : `${result?.message ?? String(result?.status)}${refusals}`;
+  let failure = result?.status === Status.PASSED ? null : (result?.message ?? String(result?.status));
+  if (failure === null) failure = await this.endScenario().then(() => null, (error: Error) => error.message);
+  if (failure !== null) {
+    failure += this.refusals();
+    console.error(`[${this.id}] ${failure}`);
+  }
   for (const origin of [held().page, held().second]) for (const request of origin.seen.requests) held().requested.add(request.path);
-  await this.context.close();
-  held().results.push({ id: this.id, passed, failure, millis: Date.now() - this.started });
+  await this.close();
+  held().results.push({ id: this.id, passed: failure === null, failure, millis: Date.now() - this.started });
+  if (failure !== null && result?.status === Status.PASSED) throw new Error(failure);
 });
+
+/** The exports of the page module that no step ran, by the bridge's own record of what ran. */
+function unrun(): string[] {
+  const module = resolve(laneRoot, "generated", "pages.ts");
+  const ran = (globalThis as unknown as Record<symbol, Set<string> | undefined>)[Symbol.for("@brefwiz/page-bridge.census")];
+  const declared = [...readFileSync(module, "utf8").matchAll(/^export async function (\w+)\(/gm)].map((hit) => hit[1]!);
+  return declared.filter((key) => !ran?.has(`${realpathSync(module)}#${key}`));
+}
 
 AfterAll(async function () {
   const h = held();
@@ -351,7 +410,8 @@ AfterAll(async function () {
   const ran = h.results.map((r) => r.id).sort();
   const problems: string[] = [];
   if (JSON.stringify(ran) !== JSON.stringify(h.declaredIds)) problems.push(`the lane ran ${JSON.stringify(ran)}; the generator declared ${JSON.stringify(h.declaredIds)}`);
-  if (JSON.stringify([...h.executed].sort()) !== JSON.stringify(h.declaredIds)) problems.push(`the bundle holds ${JSON.stringify(h.executed)}; the generator declared ${JSON.stringify(h.declaredIds)}`);
+  const idle = unrun();
+  if (idle.length > 0) problems.push(`no step ran the page exports ${JSON.stringify(idle)}`);
   const missing = unreached(h.required, h.requested);
   if (missing.length > 0) problems.push(`no scenario reached the endpoints of the sdk-browser-host exports: ${JSON.stringify(missing)}`);
   if (problems.length > 0) throw new Error(`sdk-call-typescript-browser:\n${problems.join("\n")}`);

@@ -12,6 +12,7 @@ mod common;
 #[path = "common/generated.rs"]
 mod generated;
 
+use api_bones_descriptor_support::shipped_descriptor;
 use common::{descriptor, repo};
 use generated::{assert_golden, read, wrapper};
 
@@ -133,7 +134,26 @@ fn a_tracked_snapshot_missing_a_field_is_refused_and_left_untouched() {
 
 #[test]
 fn the_snapshot_and_manifest_written_are_the_tracked_ones() {
-    let out = generate("tracked");
+    let out = std::env::temp_dir().join(format!(
+        "api-bones-sdk-gen-wrapper-{}-tracked",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&out);
+    track_manifest(&out, PACKAGE);
+    let output = wrapper(
+        "typescript",
+        &repo().join("SPEC.md"),
+        shipped_descriptor(),
+        &out,
+    )
+    .args(["--wasm-sha256", STAMP])
+    .output()
+    .expect("the generator runs");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     assert_eq!(read(&out, "l2-methods.json"), TRACKED_METHODS);
     assert_eq!(read(&out, "api-surface.d.ts"), TRACKED_SURFACE);
     let (written, written_runtime) = without_runtime(&read(&out, "package.json"));
@@ -141,7 +161,7 @@ fn the_snapshot_and_manifest_written_are_the_tracked_ones() {
     assert_eq!(written, tracked);
     assert_eq!(
         written["peerDependencies"]["@brefwiz/api-bones-sdk-runtime"],
-        ">=0.7.0"
+        ">=0.9.0"
     );
     assert!(written.get("private").is_none());
     let link = tracked_runtime
@@ -240,7 +260,7 @@ fn a_published_wrapper_without_the_runtime_publishes_to_its_tracked_registry() {
     );
     assert_eq!(
         manifest["peerDependencies"]["@brefwiz/api-bones-sdk-runtime"],
-        ">=0.7.0"
+        ">=0.9.0"
     );
     assert!(
         manifest["devDependencies"]

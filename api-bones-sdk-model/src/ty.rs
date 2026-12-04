@@ -283,6 +283,35 @@ impl Env {
         self.objects.is_some()
     }
 
+    /// The trait a parameter type borrows as a host interface: the path of
+    /// `T` in `&dyn T`, one trait with no generics, `mut` or further bounds.
+    /// Whether `T` is a `#[client(host)]` trait is the model's check; a
+    /// deferred one leaves it to the compiler.
+    #[must_use]
+    pub fn host_ref(ty: &Type) -> Option<&syn::Path> {
+        let Type::Reference(reference) = ty else {
+            return None;
+        };
+        let Type::TraitObject(object) = &*reference.elem else {
+            return None;
+        };
+        if reference.mutability.is_some()
+            || reference.lifetime.is_some()
+            || object.bounds.len() != 1
+        {
+            return None;
+        }
+        let Some(syn::TypeParamBound::Trait(bound)) = object.bounds.first() else {
+            return None;
+        };
+        bound
+            .path
+            .segments
+            .iter()
+            .all(|segment| segment.arguments.is_none())
+            .then_some(&bound.path)
+    }
+
     /// Whether `name` is declared a `#[client(object)]` type: always `false`
     /// in a deferred env, which cannot know.
     #[must_use]

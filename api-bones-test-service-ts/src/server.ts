@@ -8,7 +8,7 @@
  * Callers reach the services only over the wire, through the generated
  * wrapper. They script and read the server through a control endpoint on a
  * second address (`POST /reset`, `POST /configure`, `GET /seen`,
- * `POST /seen/clear`, `POST /alias`, `POST /ack/<id>`).
+ * `GET /unprocessed`, `POST /seen/clear`, `POST /alias`, `POST /ack/<id>`).
  *
  * A CORS preflight (`OPTIONS` naming an `Origin`) is answered on the services'
  * address for loopback origins only; any other origin is refused with no CORS
@@ -41,24 +41,46 @@
  */
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import * as http2 from "node:http2";
 import type { AddressInfo } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { create, type DescMessage, type DescMethodServerStreaming, type DescMethodUnary, type DescService, type MessageShape } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { connectNodeAdapter } from "@connectrpc/connect-node";
-import { encodeErrorInfo, type ErrorArg } from "@brefwiz/api-bones-connect";
+import { encodeErrorInfo, encodeValidationFailure, VALIDATION_FAILURE_TYPE, type ErrorArg } from "@brefwiz/api-bones-connect";
 import { contractRegistry } from "./contract.js";
 import { refuse } from "./control-guard.js";
 import { Listener, type Handle } from "./listener.js";
 import { preflight, responseHeaders } from "./cors.js";
 import { expiring, failing, throttled } from "./throttle.js";
-import type { Patch, Seen, WidgetRefusal } from "./types.js";
+import type { Patch, Seen, WidgetRefusal, WidgetViolation } from "./types.js";
 
 /** The emitter of the service refusals `refusedWidgets` raises. */
 const WIDGET_EMITTER = "api-bones-test-service";
 
+/** A detail of the violation type whose one byte is a truncated message. */
+const UNREADABLE_VIOLATION = Uint8Array.of(0x0a);
+
+function violationDetail(violation: WidgetViolation): { type: string; value: Uint8Array } {
+  if ("unreadable" in violation) return { type: VALIDATION_FAILURE_TYPE, value: UNREADABLE_VIOLATION };
+  const args = new Map<string, ErrorArg>();
+  if (violation.bound !== undefined) args.set(violation.rule, { kind: "int64", value: BigInt(violation.bound) });
+  return { type: VALIDATION_FAILURE_TYPE, value: encodeValidationFailure({ field: violation.field, message: "", rule: violation.rule, args }) };
+}
+
+/** The refusal of an invalid request: the platform code with no emitter, then one detail per violation, in order. */
+function invalidRefusal(refusal: WidgetRefusal): ConnectError {
+  if (refusal.violations === undefined || refusal.holder !== undefined || refusal.until !== undefined) throw new Error("VALIDATION_FAILED names violations and no holder or instant");
+  const error = new ConnectError("the widget is refused", Code.InvalidArgument);
+  error.details.push({ type: "bones.v1.ErrorInfo", value: encodeErrorInfo({ code: refusal.code, emitter: "" }) });
+  error.details.push(...refusal.violations.map(violationDetail));
+  return error;
+}
+
 /** The refusal a `GetWidget` of a refused widget answers: the Connect code names the platform code, the info names the service code and the one argument its message takes. */
 function widgetRefusal(refusal: WidgetRefusal): ConnectError {
+  if (refusal.code === "VALIDATION_FAILED") return invalidRefusal(refusal);
+  if (refusal.violations !== undefined) throw new Error(`\`${refusal.code}\` names no violation`);
   const args = new Map<string, ErrorArg>();
   let code: Code;
   switch (refusal.code) {
@@ -103,6 +125,7 @@ interface Services {
   widgets: DescService;
   numbers: DescService;
   events: DescService;
+  session: DescService;
 }
 
 let services: Services | undefined;
@@ -113,6 +136,7 @@ function contract(): Services {
     widgets: registry.getService("contract.v1.WidgetsService")!,
     numbers: registry.getService("contract.v1.NumbersService")!,
     events: registry.getService("contract.v1.EventsService")!,
+    session: registry.getService("contract.v1.SessionService")!,
   };
   return services;
 }
@@ -161,6 +185,10 @@ class SdkCallServer {
   exhaustedRetryAfterSeconds = 0;
   /** The requests the server still answers as an internal failure. */
   readonly failing = { count: 0 };
+  /** The requests the server still refuses for want of a new CSRF token. */
+  readonly staleCsrf = { count: 0 };
+  /** The HTTP/2 streams the server still refuses without processing them, and those it did. */
+  readonly unprocessed = { owed: 0, refused: 0 };
   /** The subject the server switches the caller to while it handles a request. */
   switchTo: string | undefined;
   /** The subject the server switches the caller to while it handles the request for the zero-based page. */
@@ -211,6 +239,10 @@ class SdkCallServer {
     this.exhausted.count = 0;
     this.exhaustedRetryAfterSeconds = 0;
     this.failing.count = 0;
+    this.staleCsrf.count = 0;
+    this.#sessions = 0;
+    this.unprocessed.owed = 0;
+    this.unprocessed.refused = 0;
     this.switchTo = undefined;
     this.switchOnPage = undefined;
     this.refreshTo = undefined;
@@ -267,6 +299,8 @@ class SdkCallServer {
       failing(patch.failing); // refuses a count no script could spend
       this.failing.count = patch.failing;
     }
+    if (patch.staleCsrf !== undefined) this.staleCsrf.count = patch.staleCsrf;
+    if (patch.refuseUnprocessed !== undefined) this.unprocessed.owed = patch.refuseUnprocessed;
     if (patch.switchTo !== undefined) this.switchTo = patch.switchTo ?? undefined;
     if (patch.switchOnPage !== undefined) this.switchOnPage = patch.switchOnPage ?? undefined;
     if (patch.refreshTo !== undefined) this.refreshTo = patch.refreshTo ?? undefined;
@@ -276,6 +310,9 @@ class SdkCallServer {
     }
     if (patch.garble !== undefined) this.garble = patch.garble;
   }
+
+  /** The sessions opened so far; each takes the next number as its id. */
+  #sessions = 0;
 
   async #admit(requestHeader: Headers, pageSize = 0): Promise<void> {
     const carried = requestHeader.get(SCENARIO_TOKEN_HEADER);
@@ -292,6 +329,9 @@ class SdkCallServer {
       listCache: requestHeader.get("bones-list-cache") ?? "",
       ifNoneMatch: requestHeader.get("if-none-match") ?? "",
       pageSize,
+      cookie: requestHeader.get("cookie") ?? "",
+      origin: requestHeader.get("origin") ?? "",
+      csrf: requestHeader.get("x-csrf-token") ?? "",
     });
     if (this.refreshTo !== undefined) {
       const authorization = this.refreshTo;
@@ -302,6 +342,7 @@ class SdkCallServer {
     if (spend(this.unavailable)) throw new ConnectError("the server is down", Code.Unavailable);
     if (spend(this.exhausted)) throw throttled(this.exhaustedRetryAfterSeconds);
     if (spend(this.failing)) throw failing(this.failing.count);
+    if (spend(this.staleCsrf)) throw new ConnectError("the CSRF token is stale", Code.PermissionDenied, { "x-csrf-token": "csrf-rotated" });
   }
 
   async #switchIfScripted(): Promise<void> {
@@ -342,9 +383,23 @@ class SdkCallServer {
 
   async start(): Promise<void> {
     if (this.#server !== undefined) return;
-    const { widgets, numbers, events } = contract();
+    const { widgets, numbers, events, session } = contract();
     const handler = connectNodeAdapter({
       routes: (router) => {
+        const openSession = method<DescMethodUnary>(session, "OpenSession");
+        router.rpc(openSession, async (_request, context) => {
+          await this.#admit(context.requestHeader);
+          const opened = `s${++this.#sessions}`;
+          context.responseHeader.set("set-cookie", `bw_session=${opened}; HttpOnly; SameSite=Lax; Path=/`);
+          context.responseHeader.set("x-csrf-token", `csrf-${opened}`);
+          return create(openSession.output, { session: opened } as never);
+        });
+        const whoAmI = method<DescMethodUnary>(session, "WhoAmI");
+        router.rpc(whoAmI, async (_request, context) => {
+          await this.#admit(context.requestHeader);
+          const named = /(?:^|;\s*)bw_session=([^;]*)/.exec(context.requestHeader.get("cookie") ?? "")?.[1] ?? "";
+          return create(whoAmI.output, { session: named } as never);
+        });
         const getWidget = method<DescMethodUnary>(widgets, "GetWidget");
         router.rpc(getWidget, async (request, context) => {
           const asked = request as unknown as { id: string };
@@ -421,6 +476,12 @@ class SdkCallServer {
         note("preflight", { origin: request.headers.origin, status: answer.status });
         response.writeHead(answer.status, answer.headers);
         response.end();
+        return;
+      }
+      if (this.unprocessed.owed > 0 && "stream" in request) {
+        this.unprocessed.owed -= 1;
+        this.unprocessed.refused += 1;
+        request.stream.close(http2.constants.NGHTTP2_REFUSED_STREAM);
         return;
       }
       for (const [name, value] of Object.entries(responseHeaders(request.headers.origin))) response.setHeader(name, value);
@@ -531,6 +592,8 @@ function controlServer(server: SdkCallServer): Server {
           reply(200, {});
         } else if (route === "GET /seen") {
           reply(200, server.seen);
+        } else if (route === "GET /unprocessed") {
+          reply(200, { refused: server.unprocessed.refused });
         } else if (route === "POST /seen/clear") {
           server.seen.length = 0;
           reply(200, {});

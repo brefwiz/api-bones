@@ -45,5 +45,7 @@
   "bones.validation.range.title": "Az érték a megengedett tartományon kívül esik.",
   "bones.validation.length.title": "A hossz nem megengedett.",
   "bones.validation.format.title": "A formátum érvénytelen.",
-  "bones.validation.email.title": "Adjon meg egy érvényes e-mail-címet."
+  "bones.validation.email.title": "Adjon meg egy érvényes e-mail-címet.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "Hiányzik az ügyfélazonosság",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Ennek a hívónak nincs bemutatható ügyfélazonossága, ezért nem tud másik kiszolgálóhoz csatlakozni."
 }

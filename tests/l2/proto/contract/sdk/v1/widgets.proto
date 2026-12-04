@@ -42,6 +42,17 @@ message OpenViewArgs {
   string id = 1;
 }
 
+// The parameters of `WidgetClaims::claim`.
+message ClaimArgs {
+  string widget_id = 1;
+  int64 at_unix = 2;
+}
+
+// The parameters of `WidgetsClient::claim_widget`.
+message ClaimWidgetArgs {
+  string widget_id = 1;
+}
+
 // The parameters of `WidgetView::kind_is`.
 message KindIsArgs {
   string kind = 1;
@@ -60,4 +71,10 @@ message RecalledWidgetNameArgs {
 // The parameters of `WidgetsClient::remember_draft`.
 message RememberDraftArgs {
   string text = 1;
+}
+
+// The parameters of `SessionClient::hold_credential`.
+message HoldCredentialArgs {
+  string subject = 1;
+  string org = 2;
 }

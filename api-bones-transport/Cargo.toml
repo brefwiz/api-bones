@@ -44,6 +44,8 @@ bytes = "1"
 tracing = "0.1"
 # Reads the URI SAN of a presented leaf; pure Rust, so it builds on wasm32.
 x509-parser = { version = "0.16", default-features = false }
+# Wipes a client identity's private key when it is dropped.
+zeroize = "1.9"
 # Fingerprints an anchor set so equal sets compare and log alike.
 sha2 = { version = "0.11", default-features = false }
 

@@ -134,10 +134,15 @@ e2e-sdk-call-rust: ## Compile the sdk-call contract package, record the goldens 
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test ffi_call
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call_ffi
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call
+	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_client_identity
+	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_cookie_jar
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_error_catalogs
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_fleet_identity
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_host_capability
+	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_host_interface
+	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_error_violations
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_object
+	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_object_credential
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --lib
 
 # The shell helpers of the prebuild. stage_bin and stage_lib build one target

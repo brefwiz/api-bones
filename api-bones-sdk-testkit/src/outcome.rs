@@ -8,6 +8,19 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// One field violation of a refusal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Violation {
+    /// The JSON Pointer to the failing field.
+    pub field: String,
+    /// The rule that failed; empty when it names none.
+    pub rule: String,
+    /// The message.
+    pub message: String,
+    /// The arguments of the rule's message, keyed by placeholder name.
+    pub args: Value,
+}
+
 /// A refusal, as the SDK reports it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Refusal {
@@ -31,6 +44,9 @@ pub struct Refusal {
     /// Items delivered before the refusal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivered_items: Option<u64>,
+    /// The field violations, in detail order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub violations: Vec<Violation>,
     /// Whether a retry may succeed.
     pub retryable: bool,
     /// The wait the refusal names.
@@ -189,6 +205,7 @@ mod tests {
             page_kind: None,
             delivered_pages: None,
             delivered_items: None,
+            violations: Vec::new(),
             retryable: false,
             wait_ms: None,
             message: "x".into(),

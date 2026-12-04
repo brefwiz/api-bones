@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 /**
  * The TypeScript answer to `tests/sdk-wasm/features/sdk_object_wasm.feature`:
- * a handle belongs to the wasm module that issued it, and a second instance of
- * the package's wasm module refuses the first one's handle. What the contract
- * shares with `tests/sdk-call/features/sdk_object.feature` and needs no SDK call
- * of its own is in `object_support.ts`.
+ * a handle belongs to the wasm module that issued it, a second instance of the
+ * package's wasm module refuses the first one's handle, and a credential object
+ * authenticates a session through the Node host. What the contract shares with
+ * the object contracts of `tests/sdk-call/features/` and registers no step is in
+ * `object_support.ts` and `credential_support.ts`.
  */
 
 import assert from "node:assert/strict";
@@ -13,11 +14,13 @@ import { After, Given, Then, When } from "@cucumber/cucumber";
 import { apiBonesSdk } from "@brefwiz/api-bones-test-service-sdk";
 import { freshInstance } from "@brefwiz/fresh-instance";
 
+import { assertCarried, heldCredential, holdCredential, releaseCredential } from "../../../sdk-call/typescript/steps/credential_support.ts";
 import { refusalOf, releaseHeld, serveWidgetOfKind } from "../../../sdk-call/typescript/steps/object_support.ts";
 import type { SdkCallWorld } from "./sdk_call.ts";
 
 After({ tags: "@sdk-call" }, function (this: SdkCallWorld) {
   releaseHeld(this);
+  releaseCredential(this);
 });
 
 Given(
@@ -57,3 +60,23 @@ Then(
 Then("the view still answers its name {string} through the first module", function (this: SdkCallWorld, name: string) {
   assert.equal(this.views[0]!.name(), name);
 });
+
+Given("the caller holds the credential object of {string} in {string}", async function (this: SdkCallWorld, subject: string, org: string) {
+  await holdCredential(this, apiBonesSdk, subject, org);
+});
+
+When("a session over the credential object asks who the caller is through the SDK", async function (this: SdkCallWorld) {
+  const sdk = await apiBonesSdk({ credential: heldCredential(this), onUnauthenticated: () => {} }, { baseUrl: this.provider.url });
+  this.answeredSession = await sdk.sessionClient.whoAmI();
+});
+
+Then("the session over the credential object is answered", function (this: SdkCallWorld) {
+  assert.ok(this.answeredSession !== undefined, "the session over the credential object answered nothing");
+});
+
+Then(
+  "the server saw the requests of the credential object carry {string} of {string} at the renewals {string}",
+  async function (this: SdkCallWorld, subject: string, org: string, renewals: string) {
+    await assertCarried(this, subject, org, renewals);
+  },
+);

@@ -20,17 +20,23 @@ import { init, loaded, WRAPPER_BOUNDARY } from "./init.js";
 import { listCall } from "./pages.js";
 import type { CallOptions, ListOptions } from "./types.js";
 import { WatchArgsSchema, type WatchArgs } from "./proto/contract/sdk/v1/events_pb.js";
-import { ClampArgsSchema, EightFieldsSchema, ListNumbersArgsSchema, NumberSchema as contract_sdk_v1_NumberSchema, NumbersOptionsSchema, type ClampArgs, type EightFields, type ListNumbersArgs, type Number as contract_sdk_v1_Number, type NumbersOptions } from "./proto/contract/sdk/v1/numbers_pb.js";
-import { BatchGetWidgetsArgsSchema, GetWidgetArgsSchema, KindIsArgsSchema, ListWidgetPartsArgsSchema, OpenViewArgsSchema, RecalledWidgetNameArgsSchema, RememberDraftArgsSchema, RememberWidgetArgsSchema, WidgetPartSchema, type BatchGetWidgetsArgs, type GetWidgetArgs, type KindIsArgs, type ListWidgetPartsArgs, type OpenViewArgs, type RecalledWidgetNameArgs, type RememberDraftArgs, type RememberWidgetArgs, type WidgetPart } from "./proto/contract/sdk/v1/widgets_pb.js";
+import { ClampArgsSchema, DoubledArgsSchema, EightFieldsSchema, ListNumbersArgsSchema, NumberSchema as contract_sdk_v1_NumberSchema, NumbersOptionsSchema, type ClampArgs, type DoubledArgs, type EightFields, type ListNumbersArgs, type Number as contract_sdk_v1_Number, type NumbersOptions } from "./proto/contract/sdk/v1/numbers_pb.js";
+import { BatchGetWidgetsArgsSchema, ClaimWidgetArgsSchema, GetWidgetArgsSchema, HoldCredentialArgsSchema, KindIsArgsSchema, ListWidgetPartsArgsSchema, OpenViewArgsSchema, RecalledWidgetNameArgsSchema, RememberDraftArgsSchema, RememberWidgetArgsSchema, WidgetPartSchema, type BatchGetWidgetsArgs, type ClaimWidgetArgs, type GetWidgetArgs, type HoldCredentialArgs, type KindIsArgs, type ListWidgetPartsArgs, type OpenViewArgs, type RecalledWidgetNameArgs, type RememberDraftArgs, type RememberWidgetArgs, type WidgetPart } from "./proto/contract/sdk/v1/widgets_pb.js";
 import { TickSchema, type Tick } from "./proto/contract/v1/events_pb.js";
 import { WidgetSchema, type Widget } from "./proto/contract/v1/widgets_pb.js";
 import { EmptySchema, type Empty } from "@bufbuild/protobuf/wkt";
 import { BoolValueSchema, StringValueSchema, UInt32ValueSchema, type BoolValue, type StringValue, type UInt32Value } from "@bufbuild/protobuf/wkt";
+import { credentialAnswer } from "@brefwiz/api-bones-sdk-runtime";
 
 const sink = new JsSpanSink();
 
 function mapError(rejection: unknown): unknown {
   return mapCallError(rejection);
+}
+
+/** Implemented by the caller. It is asked synchronously, and only the boolean `true` is a yes. */
+export interface WidgetClaims {
+  claim(widgetId: string, atUnix: bigint): boolean;
 }
 
 /** What the entry takes besides the session: the server's address and the options of its clients. */
@@ -129,6 +135,16 @@ export class WidgetsClient {
     try {
       const bytes = this.#wasm.api_bones__WidgetsClient__draft(request);
       return fromBinary(StringValueSchema, bytes).value;
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
+
+  claimWidget(claims: WidgetClaims, widgetId: string): boolean {
+    const request = toBinary(ClaimWidgetArgsSchema, create(ClaimWidgetArgsSchema, { widgetId }));
+    try {
+      const bytes = this.#wasm.api_bones__WidgetsClient__claim_widget(request, claims);
+      return fromBinary(BoolValueSchema, bytes).value;
     } catch (rejection) {
       throw mapError(rejection);
     }
@@ -318,12 +334,68 @@ export class EventsClient {
   }
 }
 
+const HeldCredentialFinalizer = new FinalizationRegistry<Uint8Array>((handle) => {
+  try {
+    loaded().api_bones__HeldCredential.__api_bones_sdk_free(handle);
+  } catch {
+    // A finalizer has no caller to tell.
+  }
+});
+
+export class HeldCredential {
+  /** Built by the export that returns it; not for callers. */
+  constructor(handle: Uint8Array) {
+    OBJECT_HANDLES.set(this, handle);
+    HeldCredentialFinalizer.register(this, handle, this);
+  }
+
+  /** Releases the object; releasing twice is harmless and a later call on it throws `HANDLE_RELEASED`. */
+  free(): void {
+    HeldCredentialFinalizer.unregister(this);
+    try {
+      loaded().api_bones__HeldCredential.__api_bones_sdk_free(handleOf(this));
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
+
+  [Symbol.dispose](): void {
+    this.free();
+  }
+
+  subject(): string {
+    const request = toBinary(EmptySchema, create(EmptySchema));
+    try {
+      const bytes = loaded().api_bones__HeldCredential.api_bones__HeldCredential__subject(handleOf(this), request);
+      return fromBinary(StringValueSchema, bytes).value;
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
+
+  [credentialAnswer](refresh: boolean, signal: AbortSignal): Promise<Uint8Array> {
+    return (loaded().api_bones__HeldCredential__api_bones_sdk_credential.answer(handleOf(this), refresh, signal) as Promise<Uint8Array>).catch((rejection: unknown) => {
+      throw mapError(rejection);
+    });
+  }
+}
+
 export class SessionClient {
   readonly #wasm: glue.api_bones__SessionClient;
 
   /** Built by `apiBonesSdk`; not for callers. */
   constructor(wasm: glue.api_bones__SessionClient) {
     this.#wasm = wasm;
+  }
+
+  holdCredential(subject: string, org: string): HeldCredential {
+    const request = toBinary(HoldCredentialArgsSchema, create(HoldCredentialArgsSchema, { subject, org }));
+    try {
+      const bytes = this.#wasm.api_bones__SessionClient__hold_credential(request);
+      return new HeldCredential(bytes);
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
   }
 
   async openSession(opts?: CallOptions): Promise<string> {
@@ -377,6 +449,17 @@ export function echoFields(name: string, quantity: number, active: boolean, rati
   try {
     const bytes = loaded().api_bones__NumbersClient.api_bones__NumbersClient__echo_fields(request);
     return fromBinary(EightFieldsSchema, bytes);
+  } catch (rejection) {
+    throw mapError(rejection);
+  }
+}
+
+/** Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
+export function doubled(value: number): number {
+  const request = toBinary(DoubledArgsSchema, create(DoubledArgsSchema, { value }));
+  try {
+    const bytes = loaded().api_bones__digits.api_bones__digits__doubled(request);
+    return fromBinary(UInt32ValueSchema, bytes).value;
   } catch (rejection) {
     throw mapError(rejection);
   }

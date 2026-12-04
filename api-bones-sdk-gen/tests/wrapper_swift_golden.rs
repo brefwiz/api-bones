@@ -647,3 +647,33 @@ fn every_symbol_the_package_calls_is_declared_by_the_bindgen_output() {
         assert!(real.contains(method), "the list call's {method}");
     }
 }
+
+#[test]
+fn a_package_listed_on_a_surface_that_takes_a_host_interface_is_refused() {
+    let spec = SPEC.replace(
+        "  sdk-host-interface:\n    targets:\n",
+        "  sdk-host-interface:\n    targets:\n      swift:\n        delivery: package\n        packages: [ApiBonesTestService]\n",
+    );
+    assert_ne!(spec, SPEC);
+    SWIFT.refuses(
+        "host-interface",
+        &spec,
+        &SWIFT.bindings(),
+        &["host interface WidgetClaims on claim_widget"],
+    );
+}
+
+#[test]
+fn a_package_listed_on_a_surface_that_reaches_a_credential_object_is_refused() {
+    let spec = SPEC.replace(
+        "  sdk-object-credential:\n    targets:\n",
+        "  sdk-object-credential:\n    targets:\n      swift:\n        delivery: package\n        packages: [ApiBonesTestService]\n",
+    );
+    assert_ne!(spec, SPEC);
+    SWIFT.refuses(
+        "credential-object",
+        &spec,
+        &SWIFT.bindings(),
+        &["`HeldCredential`", "credential object"],
+    );
+}

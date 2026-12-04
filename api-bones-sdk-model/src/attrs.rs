@@ -25,6 +25,10 @@ pub struct ClientArgs {
     /// The impl is of a `#[client(object)]` type: its class has no constructor
     /// and wraps an object a client export made. Written as a bare `object`.
     pub object: bool,
+    /// The trait is a `#[client(host)]` interface its host implements. Written
+    /// as a bare `host`; it has no surface, so [`ClientArgs::surface`] is
+    /// empty.
+    pub host: bool,
 }
 
 /// The arguments of `#[export]`, `#[export(sync)]`, `#[export(surface = "...")]`
@@ -112,35 +116,73 @@ fn require(slot: Option<String>, attr: &str, arg: &str) -> syn::Result<String> {
     })
 }
 
-/// Whether `#[client(object)]` is the attribute: the marker of a stateful
-/// object type, with no other argument.
+/// What the marker of a stateful object type says.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ObjectMarker {
+    /// The type is a stateful object.
+    pub object: bool,
+    /// The object answers credential asks: its type is a `CredentialSource`,
+    /// and a host may hand it to a session as the credential.
+    pub credential: bool,
+}
+
+/// Reads `#[client(object)]` or `#[client(object, credential)]`, the marker of
+/// a stateful object type.
 ///
 /// # Errors
 ///
-/// A [`syn::Error`] for any argument other than a lone `object`.
-pub fn is_object_marker(attr: &Attribute) -> syn::Result<bool> {
+/// A [`syn::Error`] for a missing `object`, a repeated argument or any other
+/// argument.
+pub fn is_object_marker(attr: &Attribute) -> syn::Result<ObjectMarker> {
     let args = tokens(attr)?;
+    let refusal = "`#[client]` on a type is `#[client(object)]` or `#[client(object, credential)]`";
     if args.is_empty() {
-        return Err(syn::Error::new_spanned(
-            attr,
-            "`#[client]` on a type is `#[client(object)]`",
-        ));
+        return Err(syn::Error::new_spanned(attr, refusal));
     }
-    let mut object = false;
+    let mut marker = ObjectMarker::default();
     syn::meta::parser(|meta| {
-        if meta.path.is_ident("object") && !object {
-            object = true;
-            Ok(())
+        let slot = if meta.path.is_ident("object") {
+            &mut marker.object
+        } else if meta.path.is_ident("credential") {
+            &mut marker.credential
         } else {
-            Err(meta.error("a `#[client(object)]` type takes no other argument"))
+            return Err(
+                meta.error("a `#[client(object)]` type takes no other argument than `credential`")
+            );
+        };
+        if *slot {
+            return Err(meta.error("this argument is given twice"));
         }
+        *slot = true;
+        Ok(())
     })
     .parse2(args)?;
-    Ok(object)
+    if !marker.object {
+        return Err(syn::Error::new_spanned(attr, refusal));
+    }
+    Ok(marker)
+}
+
+/// Reads `#[client(host, proto = <module path>)]`, the marker of a trait the
+/// host implements.
+///
+/// # Errors
+///
+/// A [`syn::Error`] for any other form of `#[client]` on a trait.
+pub fn is_host_marker(attr: &Attribute) -> syn::Result<ClientArgs> {
+    let args = ClientArgs::parse(tokens(attr)?)?;
+    if !args.host {
+        return Err(syn::Error::new_spanned(
+            attr,
+            "`#[client]` on a trait is `#[client(host)]` or `#[client(host, proto = <module path>)]`",
+        ));
+    }
+    Ok(args)
 }
 
 impl ClientArgs {
-    /// Reads `surface = "..."` and `proto = <module path>`.
+    /// Reads `surface = "..."`, `proto = <module path>` and one of `object` or
+    /// `host`.
     ///
     /// # Errors
     ///
@@ -149,8 +191,15 @@ impl ClientArgs {
         let mut surface = None;
         let mut proto = None;
         let mut object = false;
+        let mut host = false;
         syn::meta::parser(|meta| {
-            if meta.path.is_ident("object") {
+            if meta.path.is_ident("host") {
+                if host {
+                    return Err(meta.error("this argument is given twice"));
+                }
+                host = true;
+                Ok(())
+            } else if meta.path.is_ident("object") {
                 if object {
                     return Err(meta.error("this argument is given twice"));
                 }
@@ -162,15 +211,27 @@ impl ClientArgs {
                 path_arg(&meta, &mut proto)
             } else {
                 Err(meta.error(
-                    "unknown argument, expected `surface = \"...\"`, `proto = <module path>` or `object`",
+                    "unknown argument, expected `surface = \"...\"`, `proto = <module path>`, `object` or `host`",
                 ))
             }
         })
         .parse2(args)?;
+        let surface = match (host, surface) {
+            (false, surface) => require(surface, "client", "surface")?,
+            (true, None) if !object => String::new(),
+            (true, _) => {
+                return Err(syn::Error::new(
+                    proc_macro2::Span::call_site(),
+                    "`#[client(host)]` takes only `proto = <module path>`: a host interface has no \
+                     surface and is no object",
+                ));
+            }
+        };
         Ok(Self {
-            surface: require(surface, "client", "surface")?,
+            surface,
             proto,
             object,
+            host,
         })
     }
 }
@@ -351,9 +412,44 @@ mod tests {
     }
 
     #[test]
-    fn the_object_marker_takes_no_other_argument() {
-        assert!(is_object_marker(&attr("#[client(object)]")).expect("marker"));
+    fn a_host_marker_takes_only_proto_besides_host() {
+        let marker = is_host_marker(&attr("#[client(host, proto = pb)]")).expect("marker");
+        assert!(marker.host && marker.surface.is_empty() && !marker.object);
+        assert_eq!(marker.proto.as_deref(), Some("pb"));
         for text in [
+            "#[client(host, object)]",
+            "#[client(host, surface = \"s\")]",
+        ] {
+            let refused = is_host_marker(&attr(text)).expect_err(text).to_string();
+            assert!(refused.contains("takes only `proto"), "{refused}");
+        }
+        for text in [
+            "#[client(host, credential)]",
+            "#[client(host, host)]",
+            "#[client(surface = \"s\")]",
+        ] {
+            assert!(is_host_marker(&attr(text)).is_err(), "{text}");
+        }
+        assert!(is_object_marker(&attr("#[client(object, host)]")).is_err());
+    }
+
+    #[test]
+    fn the_object_marker_takes_only_credential_besides_object() {
+        let plain = is_object_marker(&attr("#[client(object)]")).expect("marker");
+        assert!(plain.object && !plain.credential);
+        let source = is_object_marker(&attr("#[client(object, credential)]")).expect("marker");
+        assert!(source.object && source.credential);
+        let twice = is_object_marker(&attr("#[client(object, credential, credential)]"))
+            .expect_err("twice");
+        assert!(twice.to_string().contains("given twice"), "{twice}");
+        let on_impl = ClientArgs::parse(stream("object, credential, surface = \"s\""))
+            .expect_err("an impl does not take `credential`");
+        assert!(
+            on_impl.to_string().contains("unknown argument"),
+            "{on_impl}"
+        );
+        for text in [
+            "#[client(credential)]",
             "#[client]",
             "#[client(object, surface = \"s\")]",
             "#[client(from_host)]",

@@ -3,7 +3,7 @@
 //! `bones.sdk.v1.CallError` bytes the core failed with, so what the decoded
 //! error drops (the page detail, the wait) is read from the wire.
 
-use api_bones_sdk::__private::encode_call_error;
+use api_bones_sdk::__private::{decode_call_error, encode_call_error};
 use api_bones_sdk::Error;
 use buffa::Message as _;
 use serde_json::{Map, Value};
@@ -27,6 +27,7 @@ pub(super) fn refusal(bytes: &[u8]) -> Refusal {
             page_kind: None,
             delivered_pages: None,
             delivered_items: None,
+            violations: Vec::new(),
             retryable: false,
             wait_ms: None,
             message: "the error does not decode".to_owned(),
@@ -43,6 +44,9 @@ pub(super) fn refusal(bytes: &[u8]) -> Refusal {
         page_kind: page.map(|page| page_kind(page).to_owned()),
         delivered_pages: page.map(|page| u64::from(page.delivered_pages)),
         delivered_items: page.map(|page| page.delivered_items),
+        violations: decode_call_error(bytes)
+            .map(|error| crate::formatted::violations_of(&error))
+            .unwrap_or_default(),
         retryable: matches!(
             wire.connect_code.as_str(),
             "unavailable" | "resource_exhausted"

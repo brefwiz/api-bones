@@ -47,6 +47,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.validation.range.title": "La valeur est hors limites.",
   "bones.validation.length.title": "La longueur n'est pas autorisée.",
   "bones.validation.format.title": "Le format n'est pas valide.",
-  "bones.validation.email.title": "Saisissez une adresse e-mail valide."
+  "bones.validation.email.title": "Saisissez une adresse e-mail valide.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "Identité cliente manquante",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Cet appelant n’a aucune identité cliente à présenter, il ne peut donc pas se connecter à un autre serveur."
 };
 export default catalog;

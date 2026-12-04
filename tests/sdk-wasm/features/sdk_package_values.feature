@@ -27,3 +27,13 @@ Feature: The generated SDK package exports what a caller needs to build the valu
     When the caller lists the parts of the widget "w1" through the SDK
     Then every part the caller received carries the member "UNSPECIFIED" of the exported enum "WidgetPartKind"
     And the package exports the enum "WidgetPartKind" with the member "FRAME" valued 1
+
+  @state:happy
+  Scenario: The package exports each proto package as a value namespace
+    Given the widgets server has the widget "w1" named "Anvil"
+    And the widget "w1" has the parts "bolt"
+    And the SDK caller is "ada" of organization "acme"
+    When the caller lists the parts of the widget "w1" through the SDK
+    Then the package exports the namespace "contractSdkV1" holding the enum "WidgetPartKind" with the member "FRAME" valued 1
+    And the namespace "contractSdkV1" holds the schema "GetWidgetArgsSchema" describing "contract.sdk.v1.GetWidgetArgs"
+    And the namespace "contractV1" holds the schema "GetWidgetRequestSchema" describing "contract.v1.GetWidgetRequest"

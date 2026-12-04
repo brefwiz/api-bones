@@ -45,5 +45,7 @@
   "bones.validation.range.title": "Valoarea este în afara intervalului.",
   "bones.validation.length.title": "Lungimea nu este permisă.",
   "bones.validation.format.title": "Formatul nu este valid.",
-  "bones.validation.email.title": "Introduceți o adresă de e-mail validă."
+  "bones.validation.email.title": "Introduceți o adresă de e-mail validă.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "Lipsește identitatea de client",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Acest apelant nu are o identitate de client de prezentat, așa că nu se poate conecta la alt server."
 }

@@ -12,7 +12,7 @@ use std::sync::Arc;
 use api_bones_sdk::__private::decode_call_error;
 use api_bones_sdk::Error;
 use api_bones_sdk::call::CallEnv;
-use api_bones_sdk::lane::{CallCtx, CatalogOp, HandleOp, Lane, LaneValue};
+use api_bones_sdk::lane::{CallCtx, CatalogOp, GuardRequest, HandleOp, Lane, LaneValue};
 use async_trait::async_trait;
 use buffa::Message as _;
 use tokio::runtime::Handle;
@@ -174,6 +174,19 @@ impl ForeignLane {
             Outcome::Unit(_) => LaneValue::Unit,
             Outcome::Span(span) => LaneValue::Span(span.id),
             Outcome::Unsupported(lacks) => return LaneValue::Unsupported(lacks.idiom),
+            Outcome::Guarded(guarded) => {
+                for ticket in self.record([Subject::Guard(guarded.factory.clone())]) {
+                    ticket.report();
+                }
+                LaneValue::Guarded {
+                    status: u16::try_from(guarded.status).unwrap_or_else(|_| {
+                        panic!("lane {lane} answered status {}", guarded.status)
+                    }),
+                    body: guarded.body,
+                    factory: guarded.factory,
+                    passed: guarded.passed,
+                }
+            }
             Outcome::Crash(crash) => {
                 panic!("lane {lane} crashed: {}\n{}", crash.message, crash.stack)
             }
@@ -501,6 +514,24 @@ impl Lane for ForeignLane {
             .await;
         Some(self.catalog_value(outcome, tickets))
     }
+
+    /// The command is counted under the idiom `guard`, so one the foreign side
+    /// answers `unsupported` stays unreported; an answer also counts the
+    /// factory it ran.
+    async fn guard(&self, request: GuardRequest) -> LaneValue {
+        let tickets = self.record([Subject::Idiom("guard")]);
+        let outcome = self
+            .report(pb::command::Op::Guard(Box::new(pb::Guard {
+                requirement: request.requirement,
+                verifier: request.verifier,
+                method: request.method,
+                path: request.path,
+                authorization: request.authorization,
+                ..pb::Guard::default()
+            })))
+            .await;
+        self.value(outcome, None, tickets)
+    }
 }
 
 #[cfg(test)]
@@ -697,6 +728,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_guarded_request_crosses_whole_and_its_answer_comes_back() {
+        let core = Core::new(contract());
+        let seen = foreign(&core, |_| {
+            pb::report::Outcome::Guarded(Box::new(pb::Guarded {
+                status: 403,
+                body: "no".to_owned(),
+                factory: "requireGrant".to_owned(),
+                passed: false,
+                ..pb::Guarded::default()
+            }))
+        });
+        let value = lane_over(&core)
+            .guard(GuardRequest {
+                requirement: vec![9],
+                verifier: 4,
+                method: "GET".to_owned(),
+                path: "/things?x=1".to_owned(),
+                authorization: Some("Bearer t".to_owned()),
+            })
+            .await;
+        assert_eq!(
+            value,
+            LaneValue::Guarded {
+                status: 403,
+                body: "no".to_owned(),
+                factory: "requireGrant".to_owned(),
+                passed: false,
+            }
+        );
+        let seen = seen.lock().expect("seen");
+        let Some(pb::command::Op::Guard(sent)) = &seen[0].op else {
+            panic!("a guard command: {:?}", seen[0]);
+        };
+        assert_eq!(sent.requirement, [9]);
+        assert_eq!(sent.verifier, 4);
+        assert_eq!(sent.method, "GET");
+        assert_eq!(sent.path, "/things?x=1");
+        assert_eq!(sent.authorization.as_deref(), Some("Bearer t"));
+    }
+
+    #[tokio::test]
     async fn a_call_carries_its_export_args_and_context_and_a_result_comes_back_as_ok() {
         let core = Core::new(contract());
         let seen = foreign(&core, |_| pb::report::Outcome::Ok(vec![1, 2]));
@@ -797,6 +869,31 @@ mod tests {
         assert_eq!(value, LaneValue::Unsupported("list".to_owned()));
         let after = census::global().count();
         assert_eq!(after.commands - before.commands, 2);
+        assert_eq!(after.reported, before.reported);
+    }
+
+    #[tokio::test]
+    async fn an_unsupported_guard_command_stays_unanswered() {
+        let core = Core::new(contract());
+        let _seen = foreign(&core, |_| {
+            pb::report::Outcome::Unsupported(Box::new(pb::Unsupported {
+                idiom: "guard".to_owned(),
+                ..pb::Unsupported::default()
+            }))
+        });
+        let before = census::global().count();
+        let value = lane_over(&core)
+            .guard(GuardRequest {
+                requirement: Vec::new(),
+                verifier: 1,
+                method: "GET".to_owned(),
+                path: "/".to_owned(),
+                authorization: None,
+            })
+            .await;
+        assert_eq!(value, LaneValue::Unsupported("guard".to_owned()));
+        let after = census::global().count();
+        assert_eq!(after.commands - before.commands, 1);
         assert_eq!(after.reported, before.reported);
     }
 

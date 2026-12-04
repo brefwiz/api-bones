@@ -344,6 +344,7 @@ Feature: Proto vocabulary shipped to contract authors
       | bones.v1.output_only          | 5102379 |
       | bones.v1.error_args           | 5102380 |
       | bones.v1.invitation_reference_namespaces | 5102381 |
+      | bones.v1.guard_factory        | 5102383 |
 
   Scenario Outline: The call shape enum values are fixed
     Given a contract using the shipped vocabulary

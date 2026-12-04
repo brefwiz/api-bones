@@ -29,6 +29,8 @@ mod handle;
 #[cfg(all(feature = "testkit", not(target_arch = "wasm32")))]
 pub mod lane;
 mod object;
+#[cfg(feature = "testkit")]
+pub mod relay;
 mod span;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod test_pages;
@@ -45,9 +47,9 @@ pub use ctx::CallCtx;
 pub use error::{
     Arg, CALL_BUDGET_ELAPSED, CANCELED, EMITTER, Error, HANDLE_BUSY, HANDLE_FOREIGN,
     HANDLE_RELEASED, HOST_CAPABILITY_UNAVAILABLE, IDENTITY_CHANGED, INSECURE_ANCHORED_PEER,
-    INSECURE_IN_FLEET, PEER_ANCHOR_REFUSED, PEER_DESTINATION_REFUSED, PEER_IDENTITY_REFUSED,
-    PageDetail, PageKind, READ_STARTED, SDK_BOUNDARY_MISMATCH, UNUSABLE_ANCHOR,
-    UNUSABLE_PEER_IDENTITY, WORKLOAD_IDENTITY_UNAVAILABLE, platform_of_connect,
+    INSECURE_IN_FLEET, NO_CLIENT_IDENTITY, PEER_ANCHOR_REFUSED, PEER_DESTINATION_REFUSED,
+    PEER_IDENTITY_REFUSED, PageDetail, PageKind, READ_STARTED, SDK_BOUNDARY_MISMATCH,
+    UNUSABLE_ANCHOR, UNUSABLE_PEER_IDENTITY, WORKLOAD_IDENTITY_UNAVAILABLE, platform_of_connect,
 };
 pub use handle::{Batch, Handle, ListCall, Stream};
 pub use object::ObjectType;

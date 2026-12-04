@@ -45,5 +45,7 @@
   "bones.validation.range.title": "Verdien er utenfor området.",
   "bones.validation.length.title": "Lengden er ikke tillatt.",
   "bones.validation.format.title": "Formatet er ugyldig.",
-  "bones.validation.email.title": "Skriv inn en gyldig e-postadresse."
+  "bones.validation.email.title": "Skriv inn en gyldig e-postadresse.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "Klientidentitet mangler",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Denne kalleren har ingen klientidentitet å legge frem og kan derfor ikke koble til en annen server."
 }

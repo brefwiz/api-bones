@@ -81,6 +81,10 @@ pub(crate) struct TestsArgs {
     /// `unsupported`
     #[arg(long, default_value = "docs/sdkspec-sdk-error-catalogs.members.toml")]
     pub catalog_members: PathBuf,
+    /// The members file of the client-module surface: its `module.*` rows join
+    /// the rows of `--members`; a module op with no row there is `unsupported`
+    #[arg(long, default_value = "docs/sdkspec-sdk-client-module.members.toml")]
+    pub module_members: PathBuf,
     /// The runtime the suite targets
     #[arg(long, value_enum, default_value = "native")]
     pub host: Host,
@@ -252,6 +256,9 @@ pub(crate) fn execute(emitter: &dyn Emitter, args: &TestsArgs) -> anyhow::Result
     }
     if args.catalog_members.exists() {
         members.add(Members::load(&args.catalog_members)?);
+    }
+    if args.module_members.exists() {
+        members.add(Members::load(&args.module_members)?);
     }
     if let Some(host) = host_members(&args.host_members, args.host)? {
         members.add(host);
@@ -478,6 +485,7 @@ mod tests {
             object_members: tmp.0.join("absent-object-members.toml"),
             fleet_members: tmp.0.join("absent-fleet-members.toml"),
             catalog_members: tmp.0.join("absent-catalog-members.toml"),
+            module_members: tmp.0.join("absent-module-members.toml"),
             host: Host::Native,
             host_members: tmp.0.join("absent-host-members.toml"),
             krate: PathBuf::from("k"),
@@ -522,6 +530,7 @@ mod tests {
             object_members: PathBuf::from("o"),
             fleet_members: PathBuf::from("f"),
             catalog_members: PathBuf::from("c"),
+            module_members: PathBuf::from("m"),
             host: Host::Native,
             host_members: PathBuf::from("h"),
             krate: PathBuf::from("k"),

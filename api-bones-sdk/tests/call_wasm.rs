@@ -17,11 +17,16 @@
 
 #![cfg(all(feature = "wasm", target_arch = "wasm32"))]
 
+#[cfg(feature = "testkit")]
+#[path = "call_wasm/relay.rs"]
+mod relay;
+
 use std::time::Duration;
 
 use api_bones::connect::Idempotency;
 use api_bones_batch::{Credential, CredentialAsk, CredentialSource, Identity};
 use api_bones_rt::{Instant, sleep};
+use api_bones_sdk::__private::HostInterface;
 use api_bones_sdk::call::{AbortFlag, CALL_BUDGET, CallEnv, Store, StoreScope};
 use api_bones_sdk::{CANCELED, Error};
 use api_bones_transport::HttpTransport;
@@ -30,7 +35,7 @@ use connectrpc::client::{CallOptions, ClientConfig, call_unary};
 use connectrpc::{ConnectError, HasMessageView, Spec, StreamType};
 use futures_util::future::join;
 use http::Uri;
-use js_sys::{Array, Function, Reflect};
+use js_sys::{Array, Function, Object, Reflect};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_test::wasm_bindgen_test;
 
@@ -43,6 +48,9 @@ type Text = <StringValue as HasMessageView>::View<'static>;
 #[path = "../../api-bones-transport/tests/support/test_server.rs"]
 mod test_server;
 use test_server::server;
+#[path = "../../api-bones-transport/tests/support/tls_fixtures.rs"]
+mod tls_fixtures;
+use tls_fixtures::{CA_A, CA_B, client_pair};
 
 /// The host the suite runs in: an exchange in the slot, unless one is already
 /// there, that opens one plaintext HTTP/2 session per request to the test
@@ -595,4 +603,221 @@ fn the_envs_of_one_host_learn_of_an_end_once_and_close_what_they_opened() {
     drop(second);
     assert_eq!(count(&line, "closed"), 1);
     assert_eq!(count(&host, "unsubscribed"), 1);
+}
+
+/// What binding the env of a host stating the `clientIdentity` `stated` to an
+/// https server is refused with; `None` when it binds.
+fn identity_refusal(stated: &str) -> Option<Error> {
+    CallEnv::from_host(host(&format!("anonymous: true, clientIdentity: {stated}")))
+        .at("https://widgets.example")
+        .err()
+}
+
+#[wasm_bindgen_test]
+fn a_host_stating_no_client_identity_binds_without_one() {
+    assert!(identity_refusal("undefined").is_none());
+    assert!(identity_refusal("null").is_none());
+}
+
+#[wasm_bindgen_test]
+fn a_client_identity_without_its_members_as_text_binds_no_server() {
+    for stated in [
+        "'pem'",
+        "{}",
+        "{ chainPem: 'c', keyPem: 'k' }",
+        "{ chainPem: 'c', keyPem: 1, trustPem: 't' }",
+        "{ chainPem: 'c', keyPem: 'k', trustPem: 't', peerSpiffeId: 7 }",
+        "{ get chainPem() { throw new Error('no') }, keyPem: 'k', trustPem: 't' }",
+    ] {
+        let refused = identity_refusal(stated).expect(stated);
+        assert!(
+            refused.message.contains("clientIdentity must hold"),
+            "{stated}: {refused:?}"
+        );
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_client_identity_of_unusable_pem_is_refused_without_repeating_it() {
+    let refused = identity_refusal(
+        "{ chainPem: 'secret-chain', keyPem: 'secret-key', trustPem: 'secret-trust', peerSpiffeId: null }",
+    )
+    .expect("refused");
+    assert!(
+        !refused.message.contains("clientIdentity must hold"),
+        "{refused:?}"
+    );
+    assert!(!format!("{refused:?}").contains("secret-"), "{refused:?}");
+}
+
+/// The env of a host that calls as the anonymous identity and presents a client
+/// certificate to a server `CA_A` vouches for.
+fn presenting_env() -> CallEnv {
+    let [chain, key] = client_pair();
+    let identity = Object::new();
+    for (name, pem) in [
+        ("chainPem", chain.as_str()),
+        ("keyPem", key.as_str()),
+        ("trustPem", CA_A),
+    ] {
+        Reflect::set(&identity, &name.into(), &pem.into()).expect("a member is set");
+    }
+    let stated = host("anonymous: true");
+    Reflect::set(&stated, &"clientIdentity".into(), &identity).expect("a member is set");
+    CallEnv::from_host(stated)
+}
+
+/// An exchange in front of the one in the slot: it keeps the TLS material of
+/// every request to `name` and fails it, and carries every other request on.
+const CAPTURE: &str = r#"
+const slot = Symbol.for("brefwiz.api-bones.node-exchange");
+const carried = globalThis[slot];
+const seen = [];
+globalThis[slot] = (request) => {
+  if (request.connect.tcp?.host !== name) return carried(request);
+  seen.push(request.connect.tcp.tls);
+  return Promise.reject(new Error("captured"));
+};
+return seen;
+"#;
+
+/// One call of `env` to `base`, which the exchange fails.
+async fn send_to(env: &CallEnv, base: &str) {
+    let (config, env) = env.at(base).expect("bound");
+    env.call(SERVICE, "Delay")
+        .unary(Idempotency::NonIdempotent, |attempt| {
+            let config = config.clone();
+            async move {
+                let transport = attempt.transport(HttpTransport::fetch());
+                let options = attempt.options()?;
+                let spec = Spec::client(DELAY, StreamType::Unary);
+                let response = call_unary::<_, Int64Value, Text>(
+                    &transport,
+                    &config,
+                    spec,
+                    millis(0),
+                    options,
+                )
+                .await?;
+                Ok(response.into_owned().value)
+            }
+        })
+        .await
+        .expect_err("the exchange fails the call");
+}
+
+#[wasm_bindgen_test]
+async fn a_trusting_env_hands_the_node_exchange_the_new_anchor_and_the_same_certificate() {
+    const NAME: &str = "trusting.peer.test";
+    let held = presenting_env();
+    let trusting = held.trusting(CA_B, &[]).expect("trusted");
+    // Installs the suite's host, which the capture stands in front of.
+    config();
+    let seen: Array = Function::new_with_args("name", CAPTURE)
+        .call1(&JsValue::NULL, &NAME.into())
+        .expect("the capture installs")
+        .unchecked_into();
+    let base = format!("https://{NAME}");
+    send_to(&held, &base).await;
+    let before = seen.length();
+    send_to(&trusting, &base).await;
+    assert!(before > 0 && seen.length() > before);
+    let material = |index: u32, name: &str| {
+        member(&seen.get(index), name)
+            .as_string()
+            .expect("PEM text")
+    };
+    let squashed = |pem: &str| pem.split_whitespace().collect::<String>();
+    assert_eq!(squashed(&material(0, "ca")), squashed(CA_A));
+    assert_eq!(squashed(&material(before, "ca")), squashed(CA_B));
+    assert_eq!(material(before, "cert"), material(0, "cert"));
+}
+
+#[wasm_bindgen_test]
+fn a_host_that_is_a_browser_refuses_trusting() {
+    let env = presenting_env();
+    let global: JsValue = js_sys::global().into();
+    let key = JsValue::from_str("window");
+    Reflect::set(&global, &key, &Object::new()).expect("a browser global");
+    let refused = env.trusting(CA_B, &[]);
+    Reflect::delete_property(global.unchecked_ref::<Object>(), &key).expect("restored");
+    let refused = refused.expect_err("refused");
+    assert_eq!(
+        refused.connect_code.as_wire(),
+        "invalid_argument",
+        "{refused:?}"
+    );
+}
+
+/// What the interface `source`, a JavaScript expression, answers `claim`.
+fn claimed(source: &str) -> bool {
+    let claims = Function::new_no_args(&format!("return {source};"))
+        .call0(&JsValue::NULL)
+        .expect("host");
+    HostInterface::new(claims).ask_bool("claim", &[JsValue::from_str("w1")])
+}
+
+#[wasm_bindgen_test]
+fn a_host_interface_answers_what_its_method_returns() {
+    assert!(claimed("{ claim: (id) => id === 'w1' }"));
+    assert!(!claimed("{ claim: () => false }"));
+    assert!(claimed(
+        "new (class { constructor() { this.held = 'w1'; } claim(id) { return id === this.held; } })()"
+    ));
+}
+
+#[wasm_bindgen_test]
+fn a_host_interface_receives_its_arguments_exactly_and_in_order() {
+    let claims = Function::new_no_args(
+        "return { claim: (id, at, fresh, tag, ...rest) => id === 'w1' \
+         && at === 1900000000000000123n && fresh === true \
+         && tag instanceof Uint8Array && tag.join() === '7,9' && rest.length === 0 };",
+    )
+    .call0(&JsValue::NULL)
+    .expect("host");
+    assert!(HostInterface::new(claims).ask_bool(
+        "claim",
+        &[
+            JsValue::from_str("w1"),
+            JsValue::from(1_900_000_000_000_000_123_i64),
+            JsValue::from_bool(true),
+            js_sys::Uint8Array::from([7_u8, 9].as_slice()).into(),
+        ],
+    ));
+}
+
+#[wasm_bindgen_test]
+fn a_host_interface_is_no_for_every_answer_that_is_not_the_boolean_true() {
+    for answer in [
+        "'true'",
+        "1",
+        "{}",
+        "new Boolean(true)",
+        "Promise.resolve(true)",
+        "{ then: (resolve) => resolve(true) }",
+        "undefined",
+        "null",
+    ] {
+        assert!(
+            !claimed(&format!("{{ claim: () => ({answer}) }}")),
+            "{answer}"
+        );
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_host_interface_is_no_when_its_method_cannot_be_asked() {
+    for source in [
+        "null",
+        "undefined",
+        "true",
+        "'claim'",
+        "Object.assign(() => {}, { claim: () => true })",
+        "{}",
+        "{ claim: true }",
+        "{ get claim() { throw new Error('unreadable') } }",
+        "{ claim: () => { throw new Error('refused') } }",
+    ] {
+        assert!(!claimed(source), "{source}");
+    }
 }

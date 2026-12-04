@@ -214,6 +214,7 @@ dependencies = [
  "api-bones-i18n",
  "api-bones-page",
  "api-bones-protos",
+ "api-bones-rt",
  "api-bones-stream",
  "api-bones-transport",
  "brefwiz-cucumber-steps",
@@ -433,8 +434,11 @@ dependencies = [
  "http-body-util",
  "js-sys",
  "protox",
+ "rcgen",
  "serde_json",
  "tokio",
+ "tracing",
+ "tracing-subscriber",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
@@ -455,6 +459,7 @@ dependencies = [
  "api-bones-sdk-interp",
  "api-bones-sdk-testkit",
  "api-bones-test-service-l2",
+ "api-bones-transport",
  "brefwiz-cucumber-steps",
  "connectrpc",
  "cucumber",
@@ -496,6 +501,7 @@ dependencies = [
  "api-bones-sdk-model",
  "api-bones-sdk-testkit",
  "clap",
+ "prost-reflect",
  "serde",
  "serde_json",
  "toml 1.2.0+spec-1.1.0",
@@ -621,6 +627,7 @@ dependencies = [
  "serde_yaml",
  "sha2 0.10.9",
  "tokio",
+ "tracing",
  "uniffi",
 ]
 
@@ -662,6 +669,7 @@ name = "api-bones-test-service-l2"
 version = "0.11.1"
 dependencies = [
  "api-bones",
+ "api-bones-batch",
  "api-bones-i18n",
  "api-bones-page",
  "api-bones-protos",
@@ -726,6 +734,7 @@ dependencies = [
  "wasm-bindgen-test",
  "web-sys",
  "x509-parser",
+ "zeroize",
 ]
 
 [[package]]

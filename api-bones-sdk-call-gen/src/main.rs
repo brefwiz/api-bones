@@ -2,6 +2,7 @@
 //! The generators of the sdk-call test surface.
 
 mod lane_common;
+mod lane_guard;
 mod lane_kotlin;
 mod lane_typescript;
 #[path = "tests/mod.rs"]

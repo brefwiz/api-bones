@@ -81,6 +81,17 @@ jobs:
           # composite takes inputs, not the job's ambient env.
           repository: ${{ cds.workflow_repository }}
           gitea-token: ${{ vars.brefwiz-secrets.FORGEJO_BOT_TOKEN }}
+      # A manifest change the committed lock does not satisfy turns this red and
+      # uploads the lock CI resolved; that artifact is what gets committed.
+      - id: lockfile-record
+        if: ${{ always() }}
+        run: make ci-lockfile-record
+      - id: upload-lockfile-record
+        if: ${{ always() }}
+        uses: actions/uploadArtifact
+        with:
+          path: "target/lockfile-record.tar.gz"
+          if-no-files-found: warn
 
   cargo-package:
     needs: [checks]
@@ -134,6 +145,14 @@ jobs:
         with:
           checkout: "false"
           target-cache: "off"
+      # The step's whole output: the job log stops short of the compiler's error
+      # when the lint fails.
+      - id: upload-lint-log
+        if: ${{ always() }}
+        uses: actions/uploadArtifact
+        with:
+          path: "/tmp/ci-step-logs/lint/lint.log"
+          if-no-files-found: warn
       # The runtime seam's wasm32 suite, run in Node. It shares this worker
       # with the lint step, whose ci-wasm prerequisite compiles the same
       # wasm32 crates, so a separate job would reserve a worker to rebuild them.
@@ -205,6 +224,14 @@ jobs:
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/rustdoc-json-emit@main
         with:
           artifact-name: rustdoc-json
+      # The step's whole output: the job log stops short of the compiler's error
+      # when the emit fails.
+      - id: upload-rustdoc-json-log
+        if: ${{ always() }}
+        uses: actions/uploadArtifact
+        with:
+          path: "/tmp/ci-step-logs/rustdoc-json/rustdoc-json.log"
+          if-no-files-found: warn
       - id: sccache-stats
         if: ${{ always() }}
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/sccache-stats@main

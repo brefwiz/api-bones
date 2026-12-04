@@ -19,6 +19,16 @@ function reviveArg(arg: ErrorArgMessage): ErrorArg | undefined {
   }
 }
 
+/** The arguments of a message, keyed by placeholder name; one that names no member of its oneof is dropped. */
+function reviveArgs(source: Readonly<Record<string, ErrorArgMessage>>): Record<string, ErrorArg> {
+  const args: Record<string, ErrorArg> = {};
+  for (const [name, arg] of Object.entries(source)) {
+    const value = reviveArg(arg);
+    if (value !== undefined) Object.defineProperty(args, name, { value, enumerable: true, writable: true, configurable: true });
+  }
+  return args;
+}
+
 const PAGE_KINDS = new Map<PageFailure_Kind, PageErrorKind>([
   [PageFailure_Kind.CURSOR_INVALID, "cursor_invalid"],
   [PageFailure_Kind.CURSOR_EXPIRED, "cursor_expired"],
@@ -33,18 +43,14 @@ const PAGE_KINDS = new Map<PageFailure_Kind, PageErrorKind>([
  * of an unknown kind is read as a failed call (`rpc`).
  */
 export function errorOf(message: CallError): BonesError | PageError {
-  const args: Record<string, ErrorArg> = {};
-  for (const [name, arg] of Object.entries(message.args)) {
-    const value = reviveArg(arg);
-    if (value !== undefined) Object.defineProperty(args, name, { value, enumerable: true, writable: true, configurable: true });
-  }
   const init = {
     code: message.code,
     emitter: message.emitter,
     platform: message.platform,
     connectCode: message.connectCode,
     message: message.message,
-    args,
+    args: reviveArgs(message.args),
+    violations: message.violations.map((violation) => ({ field: violation.field, message: violation.message, rule: violation.rule, args: reviveArgs(violation.args) })),
     ...(message.retryAfter === undefined ? {} : { retryAfterMs: Number(message.retryAfter.seconds) * 1000 + Math.trunc(message.retryAfter.nanos / 1_000_000) }),
   };
   if (message.page === undefined) return new BonesError(init);

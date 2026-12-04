@@ -10,7 +10,10 @@
 
 use std::time::Duration;
 
+use api_bones::connect::ValidationFailureDetail;
 use api_bones_page::{Page, Total, TotalKind};
+#[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+use api_bones_transport::JarContents;
 use buffa::Message as _;
 use buffa_types::google::protobuf::{Duration as ProtoDuration, Timestamp};
 
@@ -81,6 +84,43 @@ pub(crate) fn session_ended_read(bytes: &[u8]) -> Option<u64> {
     Some(ended.epoch)
 }
 
+/// The bytes of the `bones.sdk.v1.CookieJarState` of a jar bound to `origin`.
+#[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+pub(crate) fn jar_state_bytes(origin: &str, held: &JarContents) -> Vec<u8> {
+    let cookies = held
+        .cookies
+        .iter()
+        .map(|(name, value)| pb::cookie_jar_state::Cookie {
+            name: name.clone(),
+            value: value.clone(),
+            ..pb::cookie_jar_state::Cookie::default()
+        })
+        .collect();
+    pb::CookieJarState {
+        origin: origin.to_owned(),
+        cookies,
+        csrf_token: held.token.clone(),
+        ..pb::CookieJarState::default()
+    }
+    .encode_to_vec()
+}
+
+/// The origin and contents `bytes` hold; `None` when they are not a
+/// `bones.sdk.v1.CookieJarState`.
+#[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+pub(crate) fn jar_state_read(bytes: &[u8]) -> Option<(String, JarContents)> {
+    let state = pb::CookieJarState::decode_from_slice(bytes).ok()?;
+    let held = JarContents {
+        cookies: state
+            .cookies
+            .into_iter()
+            .map(|cookie| (cookie.name, cookie.value))
+            .collect(),
+        token: state.csrf_token,
+    };
+    Some((state.origin, held))
+}
+
 fn page_kind(kind: PageKind) -> pb::page_failure::Kind {
     use pb::page_failure::Kind;
     match kind {
@@ -102,6 +142,17 @@ fn page_kind_of(kind: buffa::EnumValue<pb::page_failure::Kind>) -> Option<PageKi
         Kind::KIND_RPC => Some(PageKind::Rpc),
         Kind::KIND_UNSPECIFIED => None,
     }
+}
+
+/// `failure` as the generated message; both sides are the wire form of
+/// `bones.v1.ValidationFailure`.
+fn violation(failure: &ValidationFailureDetail) -> Option<bones::ValidationFailure> {
+    bones::ValidationFailure::decode_from_slice(&failure.encode()).ok()
+}
+
+/// The violation `wire` holds; `None` when its arguments break the bounds.
+fn violation_of(wire: &bones::ValidationFailure) -> Option<ValidationFailureDetail> {
+    ValidationFailureDetail::decode(&wire.encode_to_vec())
 }
 
 fn call_error(error: &Error) -> pb::CallError {
@@ -126,6 +177,7 @@ fn call_error(error: &Error) -> pb::CallError {
             })
             .into(),
         retry_after: error.retry_after().map(ProtoDuration::from).into(),
+        violations: error.violations().iter().filter_map(violation).collect(),
         ..pb::CallError::default()
     }
 }
@@ -138,8 +190,9 @@ pub fn encode_call_error(error: &Error) -> Vec<u8> {
 }
 
 /// The error a `bones.sdk.v1.CallError` carries: the identity and arguments a
-/// message is rendered from, the page a failed list had reached and the wait a
-/// throttle named. The inverse of [`encode_call_error`].
+/// message is rendered from, the page a failed list had reached, the wait a
+/// throttle named and the violations of a refusal. The inverse of
+/// [`encode_call_error`].
 ///
 /// # Errors
 /// `invalid_argument` when `bytes` is not the encoding of a `CallError`.
@@ -191,7 +244,7 @@ fn error_of(wire: &pb::CallError) -> Error {
     {
         error = error.with_retry_after(wait);
     }
-    error
+    error.with_violations(wire.violations.iter().filter_map(violation_of).collect())
 }
 
 fn total(total: Total) -> bones::Total {
@@ -324,7 +377,7 @@ pub fn encode_build_info(name: &str, version: &str) -> Vec<u8> {
     .encode_to_vec()
 }
 
-pub use host::{credential_read, span_end, span_start, span_started};
+pub use host::{credential_answer, credential_read, span_end, span_start, span_started};
 
 /// The `bones.sdk.v1.FormatResult` bytes of an error's message in a locale:
 /// `text` with an optional `hint`.
@@ -463,6 +516,31 @@ mod host {
         })
     }
 
+    /// What a credential object of the core answers a host that asks it, as
+    /// the bytes of a `bones.sdk.v1.CredentialAnswer`.
+    ///
+    /// # Errors
+    /// `failed_precondition` when a header value is not text.
+    pub fn credential_answer(credential: &Credential) -> Result<Vec<u8>, ConnectError> {
+        use pb::credential_answer::Answer;
+        let mut answered = pb::Credential {
+            subject: credential.identity.subject.clone(),
+            org: credential.identity.org.clone(),
+            ..pb::Credential::default()
+        };
+        for (name, value) in &credential.headers {
+            let value = std::str::from_utf8(value).map_err(|_| {
+                crate::error::sdk_refusal(format!("the credential's header `{name}` is not text"))
+            })?;
+            answered.headers.insert(name.clone(), value.to_owned());
+        }
+        Ok(pb::CredentialAnswer {
+            answer: Some(Answer::Credential(Box::new(answered))),
+            ..pb::CredentialAnswer::default()
+        }
+        .encode_to_vec())
+    }
+
     /// What a host answered when the core asked for its credential.
     ///
     /// # Errors
@@ -501,6 +579,28 @@ mod host {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    #[test]
+    fn what_a_credential_object_answers_reads_back_as_the_credential() {
+        let credential = api_bones_batch::Credential {
+            identity: api_bones_batch::Identity {
+                subject: "ada".to_owned(),
+                org: "acme".to_owned(),
+            },
+            headers: vec![("authorization".to_owned(), b"Bearer t".to_vec())],
+        };
+        let bytes = credential_answer(&credential).expect("an answer");
+        let read = credential_read(&bytes).expect("a credential");
+        assert_eq!(read.identity.subject, "ada");
+        assert_eq!(read.identity.org, "acme");
+        assert_eq!(read.headers, credential.headers);
+        let binary = api_bones_batch::Credential {
+            headers: vec![("authorization".to_owned(), vec![0xff])],
+            ..credential
+        };
+        let error = credential_answer(&binary).expect_err("a header that is not text");
+        assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
+    }
+
     use std::sync::Arc;
     use std::time::{Duration, UNIX_EPOCH};
 
@@ -612,6 +712,33 @@ mod tests {
             assert_eq!(back.page(), None);
             assert_eq!(back.retry_after(), None);
         }
+    }
+
+    #[test]
+    fn a_call_error_keeps_each_violation_of_the_refusal_in_order() {
+        let first = ValidationFailureDetail {
+            field: "/name".to_owned(),
+            message: "too short".to_owned(),
+            rule: "min_length".to_owned(),
+            ..ValidationFailureDetail::default()
+        }
+        .with_arg("min", 3_i64)
+        .expect("in bounds");
+        let second = ValidationFailureDetail {
+            field: "/parts/0".to_owned(),
+            rule: "format".to_owned(),
+            ..ValidationFailureDetail::default()
+        };
+        let mut refusal = ConnectError::new(ErrorCode::InvalidArgument, "bad");
+        refusal.details.push(first.to_detail().expect("attaches"));
+        refusal.details.push(second.to_detail().expect("attaches"));
+        let error = Error::from(refusal);
+        assert_eq!(error.violations(), [first, second]);
+        let back = decode_call_error(&encode_call_error(&error)).expect("decodes");
+        assert_eq!(back.violations(), error.violations());
+        let plain = Error::local(ConnectCode::NotFound, "GONE", "NOT_FOUND", "x");
+        let back = decode_call_error(&encode_call_error(&plain)).expect("decodes");
+        assert_eq!(back.violations(), []);
     }
 
     #[test]

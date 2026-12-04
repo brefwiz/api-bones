@@ -23,7 +23,7 @@ import { Provider } from "../../../sdk-call/typescript/steps/provider_process.ts
 import { AmbientContextManager, beginScenario, endScenario, installTracer, sdkOf as openSdk, settle } from "../../../sdk-call/typescript/steps/lane_support.ts";
 import type { Sdk, Settled } from "../../../sdk-call/typescript/steps/lane_support.ts";
 import type { View } from "../../../sdk-call/typescript/steps/object_support.ts";
-import { partPagesOf, readFirstPage, refusalOf, shared, startServer, stopServer } from "../../../sdk-call/typescript/steps/shared_steps.ts";
+import { readFirstPage, refusalOf, shared, startServer, stopServer } from "../../../sdk-call/typescript/steps/shared_steps.ts";
 
 export { settle };
 
@@ -79,6 +79,8 @@ export class SdkCallWorld extends World {
   receivedParts: Array<{ $typeName: string; kind: number }> = [];
   walkOver = false;
   refusal: unknown;
+  /** The session the server answered to a session over a credential object. */
+  answeredSession: string | undefined;
   /** What the last static function or constant the caller used answered. */
   staticAnswer: number | undefined;
   /** What a fresh process answered to a static call made before the SDK's init. */
@@ -123,7 +125,9 @@ Then("the walk is over", shared.walkIsOver);
 Then("the call is refused with the code {string}", function (this: SdkCallWorld, code: string) {
   assert.equal(refusalOf(this).code, code, `refused with ${String(this.refusal)}`);
 });
-Given("the widget {string} has the parts {string}", shared.widgetHasParts);
+Given("the widget {string} has the parts {string}", async function (this: SdkCallWorld, id: string, pages: string) {
+  await this.provider.configure({ parts: { [id]: pages.split("|").map((page) => page.split(",").filter((part) => part !== "")) } });
+});
 Given("the caller has aborted the signal of the list", shared.signalAborted);
 Then("the refusal says {string}", shared.refusalSays);
 Given("the SDK caller is {string} of organization {string}", function (this: SdkCallWorld, subject: string, org: string) {
@@ -135,7 +139,9 @@ Given("the caller is anonymous", function (this: SdkCallWorld) {
 When("the caller reads the next page of a new walk of the opened list", shared.nextPageOfNewWalk);
 Given("the tracer does not record", shared.tracerDoesNotRecord);
 Then("the caller received the pages {string}", shared.pagesReceived);
-Given("the widgets server has the widget {string} named {string}", shared.widgetsServerHas);
+Given("the widgets server has the widget {string} named {string}", async function (this: SdkCallWorld, id: string, name: string) {
+  await this.provider.configure({ widgets: { [id]: name } });
+});
 Given("the read after the abort has been refused as CANCELED", shared.readAfterAbortRefused);
 
 // --- calls ---
@@ -153,9 +159,12 @@ When("the caller gets the widget {string} through the SDK", async function (this
 When(
   /^the caller lists the parts of the widget "([^"]*)"(?: with the page size (\d+))? through the SDK$/,
   async function (this: SdkCallWorld, id: string, size?: string) {
-    const sdk = await sdkOf(this);
+    const sdk = await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize });
     try {
-      for await (const page of partPagesOf(sdk, id, size)) this.receivedParts.push(...page.items);
+      const options = size === undefined ? undefined : { pageSize: Number(size) };
+      for await (const page of sdk.widgetsClient.listWidgetParts(id, options).pages()) {
+        this.receivedParts = [...this.receivedParts, ...page.items];
+      }
     } catch (error) {
       this.refusal = error;
     }

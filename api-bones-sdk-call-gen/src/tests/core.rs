@@ -1596,10 +1596,8 @@ mod tests {
             )
             .unwrap();
         }
-        let scoped = source(&[
-            ("sdk_object", &["rust", "kotlin"]),
-            ("sdk_object_release", &["rust", "kotlin"]),
-        ]);
+        let literal = LITERAL_STEP_FEATURES.map(|stem| (stem, &["rust", "kotlin"][..]));
+        let scoped = source(&literal);
         let suite = load(&features, &golden_root, &members(), "kotlin", &scoped).unwrap();
         assert_eq!(suite.scope.keys().collect::<Vec<_>>(), ["f"]);
         assert_eq!(suite.features.len(), 1);

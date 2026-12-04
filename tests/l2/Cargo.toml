@@ -26,10 +26,13 @@ crate-type = ["cdylib", "rlib"]
 sdk-all = []
 sdk-m-MAX_PAGE_SIZE = []
 sdk-m-batch_get_widgets = []
+sdk-m-claim_widget = []
 sdk-m-clamp = []
+sdk-m-doubled = []
 sdk-m-draft = []
 sdk-m-echo_fields = []
 sdk-m-get_widget = []
+sdk-m-hold_credential = []
 sdk-m-kind_is = []
 sdk-m-label = []
 sdk-m-list = []
@@ -43,13 +46,17 @@ sdk-m-reload = []
 sdk-m-remember_draft = []
 sdk-m-remember_widget = []
 sdk-m-same_widget = []
+sdk-m-subject = []
 sdk-m-text = []
 sdk-m-watch = []
 sdk-m-who_am_i = []
 sdk-sdk-browser-host = []
 sdk-sdk-call = []
+sdk-sdk-client-module = []
 sdk-sdk-host-capability = []
+sdk-sdk-host-interface = []
 sdk-sdk-object = []
+sdk-sdk-object-credential = []
 wasm = ["api-bones-sdk/wasm"]
 # api-bones-sdk-gen features: end
 # The Kotlin and Swift binding: native only, and TLS to an `https` server.
@@ -62,6 +69,7 @@ testkit = ["api-bones-sdk/testkit"]
 
 [dependencies]
 api-bones = { version = "^31.0.1", path = "../..", registry = "brefwiz", default-features = false, features = ["connect-core"] }
+api-bones-batch = { version = "0.17.1", path = "../../api-bones-batch", registry = "brefwiz" }
 api-bones-page = { version = "0.17.1", path = "../../api-bones-page", registry = "brefwiz" }
 api-bones-rt = { version = "0.2.0", path = "../../api-bones-rt", registry = "brefwiz" }
 api-bones-sdk = { version = "0.12.1", path = "../../api-bones-sdk", registry = "brefwiz" }

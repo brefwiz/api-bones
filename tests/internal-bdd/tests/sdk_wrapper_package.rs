@@ -48,7 +48,25 @@ struct WrapperWorld {
     /// Per crate, the static export that takes the eight-field message whole:
     /// (Rust method, message).
     whole: BTreeMap<String, (String, String)>,
+    /// Per crate, the fields of the whole message from the first through the
+    /// second that are members of the oneof named third.
+    whole_oneof: BTreeMap<String, (String, String, String)>,
+    /// Per crate, the oneof of the arguments message of the host interface
+    /// method.
+    host_oneof: BTreeMap<String, String>,
 }
+
+/// The fields of the eight-field message.
+const EIGHT_FIELDS: [(&str, &str); 8] = [
+    ("string", "name"),
+    ("uint32", "quantity"),
+    ("bool", "active"),
+    ("double", "ratio"),
+    ("int64", "offset"),
+    ("string", "note"),
+    ("int32", "limit"),
+    ("uint64", "serial"),
+];
 
 impl std::fmt::Debug for WrapperWorld {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -222,10 +240,55 @@ impl WrapperWorld {
         .expect("a source");
     }
 
+    /// Rewrites the crate's client to export a method over a host interface
+    /// whose method arguments declare a oneof.
+    fn write_host(&mut self, name: &str) {
+        if !self.host_oneof.contains_key(name) {
+            return;
+        }
+        let client = format!("{}Client", name.to_uppercase());
+        let path = self.root().join("crates").join(name).join("src/lib.rs");
+        fs::write(
+            path,
+            format!(
+                "#[client(host, proto = generated::acme::v1)]\npub trait Claims {{\n    #[export(sync, args = generated::acme::v1::ClaimArgs)]\n    fn claim_it(&self, id: &str, tag: Vec<u8>) -> bool;\n}}\n#[client(surface = \"s-{name}\", proto = generated::acme::v1)]\nimpl {client} {{\n    #[export(sync, args = generated::acme::v1::TakeArgs)]\n    pub fn take(&self, claims: &dyn Claims, id: String) -> bool {{ body() }}\n}}\n"
+            ),
+        )
+        .expect("a source");
+    }
+
+    /// The messages the crate's exports take, beyond its options.
+    fn messages(&self, name: &str) -> String {
+        let mut text = String::new();
+        if let Some((_, message)) = self.whole.get(name) {
+            text.push_str(&format!("message {message} {{\n"));
+            let wrapped = self.whole_oneof.get(name);
+            for (number, (ty, field)) in (1..).zip(EIGHT_FIELDS) {
+                if let Some((first, _, oneof)) = wrapped
+                    && first == field
+                {
+                    text.push_str(&format!("  oneof {oneof} {{\n"));
+                }
+                text.push_str(&format!("  {ty} {field} = {number};\n"));
+                if wrapped.is_some_and(|(_, last, _)| last == field) {
+                    text.push_str("  }\n");
+                }
+            }
+            text.push_str("}\n");
+        }
+        if let Some(oneof) = self.host_oneof.get(name) {
+            text.push_str(&format!(
+                "message ClaimArgs {{\n  string id = 1;\n  oneof {oneof} {{\n    bytes tag = 2;\n  }}\n}}\nmessage TakeArgs {{\n  string id = 1;\n}}\n"
+            ));
+        }
+        text
+    }
+
     fn generate(&mut self, name: &str) {
         self.write_exports(name);
         self.write_whole(name);
         self.write_options_constructor(name);
+        self.write_host(name);
         self.write_spec();
         let root = self.root();
         let descriptor = root.join("contract.fds");
@@ -236,9 +299,7 @@ impl WrapperWorld {
             format!(
                 "syntax = \"proto3\";\npackage acme.v1;\nimport \"google/protobuf/empty.proto\";\nimport \"google/protobuf/wrappers.proto\";\nmessage Empty {{}}\n{}{}",
                 self.options.get(name).map_or("", String::as_str),
-                self.whole.get(name).map_or_else(String::new, |(_, message)| format!(
-                    "message {message} {{\n  string name = 1;\n  uint32 quantity = 2;\n  bool active = 3;\n  double ratio = 4;\n  int64 offset = 5;\n  string note = 6;\n  int32 limit = 7;\n  uint64 serial = 8;\n}}\n"
-                ))
+                self.messages(name)
             ),
         )
         .expect("a proto");
@@ -345,6 +406,34 @@ fn given_options_nested(world: &mut WrapperWorld, name: String, field: String) {
             "message Extras {{\n  string {field} = 1;\n}}\nmessage ClientOptions {{\n  Extras extras = 1;\n}}\n"
         ),
     );
+}
+
+#[given(expr = "the client options of the crate {string} declare the oneof {string}")]
+fn given_options_oneof(world: &mut WrapperWorld, name: String, oneof: String) {
+    world.options.insert(
+        name,
+        format!("message ClientOptions {{\n  oneof {oneof} {{\n    string tenant = 1;\n  }}\n}}\n"),
+    );
+}
+
+#[given(
+    expr = "the message the crate {string} takes whole declares the fields {string} through {string} as the oneof {string}"
+)]
+fn given_whole_oneof(
+    world: &mut WrapperWorld,
+    name: String,
+    first: String,
+    last: String,
+    oneof: String,
+) {
+    world.whole_oneof.insert(name, (first, last, oneof));
+}
+
+#[given(
+    expr = "the crate {string} takes a host interface whose method arguments declare the oneof {string}"
+)]
+fn given_host_oneof(world: &mut WrapperWorld, name: String, oneof: String) {
+    world.host_oneof.insert(name, oneof);
 }
 
 #[given(expr = "the generator is given the bindings directory {string}")]

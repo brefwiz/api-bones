@@ -82,7 +82,8 @@ fn generate(catalogs: &Expr) -> TokenStream {
             ::api_bones_sdk_ffi::format::format_error_bytes(error, &locale, time_zone)
         }
 
-        /// The patterns of a refusal in the negotiated locale; the host formats
+        /// The patterns of a refusal, or of one of its violations (`error`
+        /// then names its `rule`), in the negotiated locale; the host formats
         /// them. Refuses with `locale_not_loaded` when the locale's chunk is not
         /// registered.
         #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
@@ -95,18 +96,24 @@ fn generate(catalogs: &Expr) -> TokenStream {
                 locale: ::std::string::String,
             ) -> ::core::result::Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue> {
                 crate::__api_bones_l2_register();
-                let read = |name: &str| -> ::std::string::String {
+                let text = |name: &str| -> ::core::option::Option<::std::string::String> {
                     #private::js_sys::Reflect::get(&error, &wasm_bindgen::JsValue::from_str(name))
                         .ok()
                         .and_then(|value| value.as_string())
-                        .unwrap_or_default()
                 };
-                let identity = #private::ErrorIdentity::error(
-                    &read("platform"),
-                    Some(read("code").as_str()),
-                    Some(read("emitter").as_str()),
-                    Ok(::core::default::Default::default()),
-                );
+                let read = |name: &str| text(name).unwrap_or_default();
+                let identity = match text("rule") {
+                    ::core::option::Option::Some(rule) => #private::ErrorIdentity::violation(
+                        ::core::option::Option::Some(rule.as_str()),
+                        Ok(::core::default::Default::default()),
+                    ),
+                    ::core::option::Option::None => #private::ErrorIdentity::error(
+                        &read("platform"),
+                        Some(read("code").as_str()),
+                        Some(read("emitter").as_str()),
+                        Ok(::core::default::Default::default()),
+                    ),
+                };
                 let resolved = #private::resolve(&identity, &locale).map_err(|_| {
                     wasm_bindgen::JsValue::from_str("locale_not_loaded")
                 })?;
@@ -194,6 +201,7 @@ mod tests {
             "crate::__api_bones_l2_register();::api_bones_sdk_ffi::format::format_error_bytes"
         ));
         let wasm = text.find("pubfnresolve_error(").expect("wasm export");
+        assert!(text[wasm..].contains("ErrorIdentity::violation("), "{text}");
         assert!(text[wasm..].contains("crate::__api_bones_l2_register();"));
         assert!(text.contains("\"locale_not_loaded\""), "{text}");
     }

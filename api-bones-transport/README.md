@@ -32,6 +32,13 @@ let config = ClientConfig::new("http://127.0.0.1:8080".parse().unwrap());
   I/O error, a reset of any other kind or a streaming request body is never
   replayed. The replay sits below the call-level retry policy and is not one
   of its attempts.
+- **A cookie jar is a request's session.** A request carrying a `CookieJar` in
+  its extensions is sent as the browser session the jar holds, to exactly the
+  jar's scheme, host and port, outside the `/public/` path and never to an
+  anchored peer: cookies, `origin` and the CSRF token. A 403 handing over a new
+  token is replayed once with it, and that is the same single replay as the one
+  of a request that never ran. The Node lane of `fetch()` does the same; a
+  browser refuses a jar with `failed_precondition`.
 - **Connections run on one process runtime.** Started on first construction
   and never dropped, it runs connection tasks, the connector (DNS, TCP, TLS)
   and the HTTP/2 timers, so a connection outlives the runtime of the call

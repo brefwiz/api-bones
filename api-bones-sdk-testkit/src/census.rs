@@ -92,6 +92,8 @@ pub enum Subject {
     Export(String),
     /// One of [`IDIOMS`].
     Idiom(&'static str),
+    /// A request run through the guard this factory builds.
+    Guard(String),
 }
 
 impl Subject {
@@ -101,6 +103,7 @@ impl Subject {
         match self {
             Self::Export(name) => name.clone(),
             Self::Idiom(name) => format!("idiom:{name}"),
+            Self::Guard(factory) => format!("guard:{factory}"),
         }
     }
 }
@@ -126,6 +129,8 @@ struct State {
     provenance: Provenance,
     entries: Vec<Entry>,
     scenarios: Vec<Scenario>,
+    /// The guard factories the run owes a request each.
+    guards: std::collections::BTreeSet<String>,
 }
 
 impl State {
@@ -161,6 +166,8 @@ pub struct Red {
     pub exports: Vec<String>,
     /// The idioms that no command exercised.
     pub idioms: Vec<String>,
+    /// The owed guard factories that no request ran through.
+    pub guards: Vec<String>,
     /// The scenarios that sent no command to the foreign lane.
     pub silent: Vec<String>,
     /// Why the evidence could not be written.
@@ -172,6 +179,7 @@ impl Red {
         self.unreported.is_empty()
             && self.exports.is_empty()
             && self.idioms.is_empty()
+            && self.guards.is_empty()
             && self.silent.is_empty()
             && self.evidence.is_none()
     }
@@ -196,6 +204,12 @@ impl fmt::Display for Red {
             lines.push(format!(
                 "idioms no command exercised: {}",
                 self.idioms.join(", ")
+            ));
+        }
+        if !self.guards.is_empty() {
+            lines.push(format!(
+                "guard factories no request ran through: {}",
+                self.guards.join(", ")
             ));
         }
         if !self.silent.is_empty() {
@@ -248,6 +262,11 @@ impl Census {
     /// What the foreign side said about itself.
     pub fn provenance(&self) -> Provenance {
         self.lock().provenance.clone()
+    }
+
+    /// States the guard factories the run owes a request each.
+    pub fn owe_guards(&self, factories: impl IntoIterator<Item = String>) {
+        self.lock().guards.extend(factories);
     }
 
     /// Records that `step` sent a command about `subject` to `lane`.
@@ -311,7 +330,7 @@ impl Census {
         exports: &[&str],
         idioms: &[&str],
         evidence: Option<&Path>,
-    ) -> Result<Summary, Red> {
+    ) -> Result<Summary, Box<Red>> {
         let state = self.lock();
         let mut red = Red::default();
         let summary = state.summary();
@@ -343,6 +362,14 @@ impl Census {
                 }
             }
         }
+        if state.foreign() {
+            for factory in &state.guards {
+                let subject = Subject::Guard(factory.clone());
+                if !state.entries.iter().any(|e| e.subject == subject) {
+                    red.guards.push(factory.clone());
+                }
+            }
+        }
         if let Some(directory) = evidence
             && !state.entries.is_empty()
             && let Err(error) = write_evidence(directory, &state)
@@ -352,7 +379,7 @@ impl Census {
         if red.is_green() {
             Ok(summary)
         } else {
-            Err(red)
+            Err(Box::new(red))
         }
     }
 }
@@ -440,7 +467,7 @@ pub fn sent() {
 /// # Errors
 ///
 /// [`Red`], naming every reason.
-pub fn finish(exports: &[&str], idioms: &[&str]) -> Result<Summary, Red> {
+pub fn finish(exports: &[&str], idioms: &[&str]) -> Result<Summary, Box<Red>> {
     let directory = evidence_dir(std::env::var_os(EVIDENCE_ENV));
     global().finish(exports, idioms, directory.as_deref())
 }
@@ -550,6 +577,30 @@ mod tests {
         let red = census.finish(&[GET], &IDIOMS, None).expect_err("red");
         assert_eq!(red.exports, [GET]);
         assert_eq!(red.idioms.len(), IDIOMS.len());
+    }
+
+    #[test]
+    fn an_owed_guard_factory_no_request_ran_through_is_red() {
+        let census = Census::default();
+        census.set_provenance(Provenance {
+            lane: "typescript".to_owned(),
+            ..Provenance::default()
+        });
+        census.owe_guards(["requireAuth".to_owned(), "requireGrant".to_owned()]);
+        census
+            .record(
+                "step",
+                "typescript",
+                Subject::Guard("requireAuth".to_owned()),
+            )
+            .report();
+        let red = census.finish(&[], &[], None).expect_err("red");
+        assert_eq!(red.guards, ["requireGrant"]);
+        assert!(
+            red.to_string()
+                .contains("guard factories no request ran through: requireGrant"),
+            "{red}"
+        );
     }
 
     #[test]
@@ -742,6 +793,7 @@ mod tests {
             unreported: vec!["a: x".into(), "b: y".into()],
             exports: vec!["e1".into(), "e2".into()],
             idioms: vec!["gc".into()],
+            guards: vec!["requireAuth".into()],
             silent: vec!["s1".into(), "s2".into()],
             evidence: Some("disk full".into()),
         };
@@ -751,6 +803,7 @@ mod tests {
             "steps sent commands that have no native report: a: x; b: y\n\
              exports no command called: e1, e2\n\
              idioms no command exercised: gc\n\
+             guard factories no request ran through: requireAuth\n\
              scenarios that sent no command to the lane: s1; s2\n\
              the evidence was not written: disk full"
         );

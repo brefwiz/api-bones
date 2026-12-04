@@ -45,5 +45,7 @@
   "bones.validation.range.title": "O valor está fora do intervalo.",
   "bones.validation.length.title": "O comprimento não é permitido.",
   "bones.validation.format.title": "O formato não é válido.",
-  "bones.validation.email.title": "Digite um endereço de e-mail válido."
+  "bones.validation.email.title": "Digite um endereço de e-mail válido.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "Identidade de cliente ausente",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Este chamador não tem identidade de cliente para apresentar, por isso não pode se conectar a outro servidor."
 }

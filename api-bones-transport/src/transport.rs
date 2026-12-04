@@ -3,7 +3,11 @@
 //!
 //! A request carrying a [`Deadline`](crate::Deadline) extension has its
 //! timeout header set to the time remaining and gets `deadline_exceeded`
-//! when that time passes before the response head arrives.
+//! when that time passes before the response head arrives. One carrying a
+//! [`CookieJar`](crate::CookieJar) is sent as the session the jar holds. One
+//! carrying a [`ClientPresentation`](crate::ClientPresentation) is sent over
+//! the connections that present its certificate; an anchored transport refuses
+//! one naming another anchor or identity.
 
 use std::fmt;
 use std::sync::Arc;
@@ -19,8 +23,10 @@ use http::{Request, Response, Uri};
 
 use crate::anchor::{self, ServerAnchor};
 use crate::body::ResponseBody;
+use crate::client_identity::{ClientIdentity, ClientPresentation};
 use crate::conn::Lifecycle;
 use crate::connector::Connector;
+use crate::cookies::Visit;
 use crate::pool::Pool;
 use crate::{FLEET_CONNECT_BOUND, deadline, driver, replay};
 
@@ -33,6 +39,8 @@ use crate::{FLEET_CONNECT_BOUND, deadline, driver, replay};
 pub struct HttpTransport {
     mode: Mode,
     pool: Arc<Pool>,
+    /// The trust and identity an anchored transport keeps to.
+    anchoring: Option<Arc<(Arc<ServerAnchor>, Option<ClientIdentity>)>>,
 }
 
 impl HttpTransport {
@@ -100,14 +108,43 @@ impl HttpTransport {
     /// construction, cannot start its threads.
     #[must_use]
     pub fn anchored(anchor: &ServerAnchor) -> Self {
-        driver::handle();
         let (tcp, establishment) = Mode::Anchored.bounds();
+        let anchor = Arc::new(anchor.clone());
+        let connector = Connector::anchored(Arc::clone(&anchor), tcp, establishment);
+        Self::over_anchor(connector, anchor, None)
+    }
+
+    /// [`anchored`](Self::anchored), presenting `identity` as the client
+    /// certificate. Everything else is as there: the anchor is the only trust,
+    /// identifying headers and cookie jars are never sent, and the destination
+    /// is checked. An identity that [expects a
+    /// peer](crate::ClientIdentity::expecting_peer) admits the server by that
+    /// SPIFFE ID in place of a name of the URL host. No ambient workload
+    /// identity is read. Rotation is a new transport from the new identity.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the process driver runtime, started on the first
+    /// construction, cannot start its threads.
+    #[must_use]
+    pub fn presenting(anchor: &ServerAnchor, identity: &ClientIdentity) -> Self {
+        let (tcp, establishment) = Mode::Anchored.bounds();
+        let anchor = Arc::new(anchor.clone());
+        let connector = Connector::anchored(Arc::clone(&anchor), tcp, establishment)
+            .presenting(identity.clone());
+        Self::over_anchor(connector, anchor, Some(identity.clone()))
+    }
+
+    fn over_anchor(
+        connector: Connector,
+        anchor: Arc<ServerAnchor>,
+        identity: Option<ClientIdentity>,
+    ) -> Self {
+        driver::handle();
         Self {
             mode: Mode::Anchored,
-            pool: Arc::new(Pool::new(
-                Connector::anchored(Arc::new(anchor.clone()), tcp, establishment),
-                Mode::Anchored.lifecycle(),
-            )),
+            anchoring: Some(Arc::new((anchor, identity))),
+            pool: Arc::new(Pool::new(connector, Mode::Anchored.lifecycle())),
         }
     }
 
@@ -127,6 +164,7 @@ impl HttpTransport {
         let (tcp, establishment) = mode.bounds();
         Self {
             mode,
+            anchoring: None,
             pool: Arc::new(Pool::new(
                 Connector::new(tls, tcp, establishment),
                 mode.lifecycle(),
@@ -151,6 +189,18 @@ impl ClientTransport for HttpTransport {
         &self,
         request: Request<ClientBody>,
     ) -> BoxFuture<'static, Result<Response<ResponseBody>, ConnectError>> {
+        // An anchored transport keeps to its own anchor and identity and
+        // refuses a request presenting others; any other hands a presenting
+        // request on whole, so it never leaves without the certificate.
+        if let Some(presented) = request.extensions().get::<ClientPresentation>() {
+            let Some(own) = &self.anchoring else {
+                let presenting = presented.transport().clone();
+                return presenting.send(request);
+            };
+            if let Err(refusal) = presented.agrees_with(&own.0, own.1.as_ref()) {
+                return Box::pin(std::future::ready(Err(refusal)));
+            }
+        }
         if let Some(refusal) = self.mode.refuse(request.uri()) {
             return Box::pin(std::future::ready(Err(refusal)));
         }
@@ -162,10 +212,12 @@ impl ClientTransport for HttpTransport {
             Ok(remaining) => remaining,
             Err(expired) => return Box::pin(std::future::ready(Err(expired))),
         };
+        let anchored = self.mode == Mode::Anchored;
+        let visit = Visit::of(&head.extensions, &head.method, &head.uri, anchored);
         let request = Request::from_parts(head, body);
         Box::pin(deadline::within(
             remaining,
-            replay::send(Arc::clone(&self.pool), request),
+            replay::send(Arc::clone(&self.pool), request, visit),
         ))
     }
 }

@@ -18,3 +18,10 @@ Feature: An object belongs to the wasm module that made it
     Then the call is refused with the code "HANDLE_FOREIGN"
     And the refusal is from the emitter "bones" with the Connect code "failed_precondition"
     And the view still answers its name "Anvil" through the first module
+
+  @state:happy
+  Scenario: An object the core can ask for a credential authenticates a call through the Node host
+    Given the caller holds the credential object of "ada" in "acme"
+    When a session over the credential object asks who the caller is through the SDK
+    Then the session over the credential object is answered
+    And the server saw the requests of the credential object carry "ada" of "acme" at the renewals "0"

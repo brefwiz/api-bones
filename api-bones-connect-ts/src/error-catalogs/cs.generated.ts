@@ -47,6 +47,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.validation.range.title": "Hodnota je mimo rozsah.",
   "bones.validation.length.title": "Délka není povolena.",
   "bones.validation.format.title": "Formát není platný.",
-  "bones.validation.email.title": "Zadejte platnou e-mailovou adresu."
+  "bones.validation.email.title": "Zadejte platnou e-mailovou adresu.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "Chybí identita klienta",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Volající nemá žádnou identitu klienta, kterou by předložil, a proto se nemůže připojit k jinému serveru."
 };
 export default catalog;

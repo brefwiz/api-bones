@@ -2,7 +2,7 @@
 // The browser entry of the package: the runtime, and the raw I/O a Window or Worker provides to the core.
 // Every policy (keys, partition, channel names, credentials, signals) is the core's; this file only hands over
 // the browser's own stores, channel and resume events.
-import { installHostIoDefaults, type KeyValueStore, type SdkChannel, type SdkHostIo } from "./session.js";
+import { installHostIoDefaults, refuseNonBrowserMembers, type KeyValueStore, type SdkChannel, type SdkHostIo } from "./session.js";
 
 export * from "./index.js";
 
@@ -74,3 +74,4 @@ const defaults: SdkHostIo = {
 };
 
 installHostIoDefaults(defaults);
+refuseNonBrowserMembers();

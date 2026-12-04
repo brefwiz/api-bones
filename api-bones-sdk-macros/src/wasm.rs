@@ -63,12 +63,14 @@
 
 use std::collections::BTreeSet;
 
+use api_bones_sdk_model::ty::Env;
 use api_bones_sdk_model::{
-    Client, Export, HandleKind, Input, ProtoRef, Return, Shape, Wire, export_name, gate_features,
+    Client, Export, HandleKind, HostArg, HostInterface, Input, ProtoRef, Return, Shape, Wire,
+    credential_class_name, export_name, gate_features, typescript_name,
 };
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
-use syn::{FnArg, Ident, ImplItem, ItemImpl, Pat, Signature, Type};
+use syn::{FnArg, Ident, ImplItem, ItemImpl, ItemTrait, Pat, Signature, TraitItem, Type};
 
 use crate::common::{head, private, upper_camel};
 
@@ -377,6 +379,99 @@ pub(crate) fn sync_outcome_of(export: &Export, call: &TokenStream) -> syn::Resul
     }
 }
 
+/// The struct that implements the host interface `name` over a host's value.
+fn adapter_ident(name: &Ident) -> Ident {
+    format_ident!("__Host{}", name)
+}
+
+/// The wasm adapter of a `#[client(host)]` trait: `__Host<Trait>`, whose
+/// methods ask the host's value for a boolean, passing each parameter as the
+/// JavaScript value of its kind. Each method is bound to the fields of its
+/// arguments message by name, so the compiler checks the two against each
+/// other.
+pub(crate) fn host_adapter(item: &ItemTrait, host: &HostInterface) -> syn::Result<TokenStream> {
+    let private = private();
+    let name = &item.ident;
+    let adapter = adapter_ident(name);
+    let visibility = &item.vis;
+    let gate = quote!(#[cfg(all(target_arch = "wasm32", feature = "wasm"))]);
+    let value = quote!(#private::wasm_bindgen::JsValue);
+    let bytes = quote!(#private::js_sys::Uint8Array);
+    let declared = item.items.iter().filter_map(|member| match member {
+        TraitItem::Fn(method) => Some(&method.sig),
+        _ => None,
+    });
+    let mut methods = Vec::new();
+    let mut bindings = Vec::new();
+    let mut checks = TokenStream::new();
+    for (method, signature) in host.methods.iter().zip(declared) {
+        let js = typescript_name(&method.name);
+        let ident = &signature.ident;
+        let names: Vec<Ident> = method
+            .params
+            .iter()
+            .map(|param| format_ident!("{}", param.name))
+            .collect();
+        let values =
+            method
+                .params
+                .iter()
+                .zip(&names)
+                .map(|(param, name)| match HostArg::of(&param.ty) {
+                    Some(HostArg::String) if param.by_ref => quote!(#value::from_str(#name)),
+                    Some(HostArg::String) => quote!(#value::from_str(&#name)),
+                    Some(HostArg::Bool) => quote!(#value::from_bool(#name)),
+                    Some(HostArg::Bytes) if param.by_ref => {
+                        quote!(#value::from(#bytes::from(#name)))
+                    }
+                    Some(HostArg::Bytes) => quote!(#value::from(#bytes::from(#name.as_slice()))),
+                    Some(HostArg::Int64) | None => quote!(#value::from(#name)),
+                });
+        let passed = method.params.iter().zip(&names).map(|(param, name)| {
+            if param.by_ref {
+                quote!(&#name)
+            } else {
+                quote!(#name)
+            }
+        });
+        methods.push(quote! {
+            #signature {
+                self.0.ask_bool(#js, &[#(#values),*])
+            }
+        });
+        let path = message_path(&method.args)?;
+        bindings.push(quote! {
+            const _: fn(#path, &dyn #name) -> bool = |__message, __host| {
+                let #path { #(#names,)* .. } = __message;
+                __host.#ident(#(#passed),*)
+            };
+        });
+        checks.extend(guard(&gate, &method.args)?);
+    }
+    Ok(quote! {
+        #gate
+        #[doc(hidden)]
+        #visibility struct #adapter(#visibility #private::HostInterface);
+
+        #gate
+        impl #name for #adapter {
+            #(#methods)*
+        }
+
+        #gate
+        const _: fn(#private::HostInterface) = |__host| {
+            let _: &dyn #name = &#adapter(__host);
+        };
+
+        #checks
+
+        #gate
+        const _: () = {
+            #(#bindings)*
+        };
+    })
+}
+
 /// The handle bytes of `__out`, an object of the type `name`, kept in the
 /// module's table.
 pub(crate) fn object_put(name: &str) -> TokenStream {
@@ -396,6 +491,45 @@ fn object_params(object: bool, objects: &[Ident]) -> (TokenStream, TokenStream) 
         quote!(&self,)
     };
     (receiver, quote!(#(, #objects: #bytes)*))
+}
+
+/// The wasm class through which a host asks the credential object `ty` for
+/// its answer: `answer(handle, refresh, signal)` resolves to the bytes of a
+/// `bones.sdk.v1.CredentialAnswer` computed from `CredentialSource::current`.
+pub(crate) fn credential_class(service: &str, ty: &Ident) -> syn::Result<TokenStream> {
+    let name = credential_class_name(service, &ty.to_string()).map_err(|error| named(&error))?;
+    let class = format_ident!("ApiBonesJsCredential{}", ty);
+    let private = private();
+    let struct_attr = struct_attr(&name);
+    let impl_attr = impl_attr(&name);
+    let method = method_attr();
+    let delivered = js_bytes(&quote!(__bytes));
+    let bytes = quote!(#private::js_sys::Uint8Array);
+    Ok(quote! {
+        #[cfg(all(target_arch = "wasm32", feature = "wasm"))]
+        const _: () = {
+            use #private::wasm_bindgen;
+
+            #struct_attr
+            pub struct #class {}
+
+            #impl_attr
+            impl #class {
+                #[#method(js_name = "answer")]
+                pub fn answer_js(
+                    handle: #bytes,
+                    refresh: bool,
+                    signal: ::core::option::Option<#private::web_sys::AbortSignal>,
+                ) -> #private::js_sys::Promise {
+                    let __object = #private::object_get::<#ty>(&handle.to_vec());
+                    #private::promise(signal, async move {
+                        let __bytes = #private::object_credential(__object?, refresh).await?;
+                        ::core::result::Result::Ok(#delivered)
+                    })
+                }
+            }
+        };
+    })
 }
 
 /// What the expansion of one export needs to know.
@@ -671,7 +805,7 @@ impl Shell<'_> {
             .params
             .iter()
             .zip(self.export.input.params())
-            .filter(|(_, param)| !param.object)
+            .filter(|(_, param)| param.is_field())
             .map(|(name, _)| name)
             .collect()
     }
@@ -685,6 +819,40 @@ impl Shell<'_> {
             .zip(self.export.input.params())
             .filter(|(_, param)| param.object)
             .map(|(name, _)| format_ident!("__obj_{}", name))
+            .collect()
+    }
+
+    /// The shell parameters that carry the values of the host interface
+    /// parameters, in signature order.
+    fn host_idents(&self) -> Vec<Ident> {
+        self.function
+            .params
+            .iter()
+            .zip(self.export.input.params())
+            .filter(|(_, param)| param.host)
+            .map(|(name, _)| format_ident!("__host_{}", name))
+            .collect()
+    }
+
+    /// Each host interface parameter with the expression that adapts the
+    /// value the host passed to the trait it borrows.
+    fn adapters(&self) -> Vec<(Ident, TokenStream)> {
+        let private = private();
+        self.function
+            .inputs
+            .iter()
+            .zip(self.export.input.params())
+            .filter(|(_, param)| param.host)
+            .filter_map(|((name, ty), _)| {
+                let mut path = Env::host_ref(ty)?.clone();
+                let last = path.segments.last_mut()?;
+                last.ident = adapter_ident(&last.ident);
+                let shell = format_ident!("__host_{}", name);
+                Some((
+                    name.clone(),
+                    quote!(#path(#private::HostInterface::new(#shell))),
+                ))
+            })
             .collect()
     }
 
@@ -724,6 +892,9 @@ impl Shell<'_> {
     /// the table of objects, before the arguments are read.
     fn lookups(&self) -> TokenStream {
         let mut out = TokenStream::new();
+        for (name, adapter) in self.adapters() {
+            out.extend(quote!(let #name = #adapter;));
+        }
         for (name, lookup) in self.resolutions() {
             out.extend(quote!(let #name = #lookup;));
             if name == "__object" {
@@ -816,6 +987,7 @@ impl Shell<'_> {
             Shape::Function | Shape::Constant => (TokenStream::new(), TokenStream::new()),
         };
         let objects = self.object_idents();
+        let hosts = self.host_idents();
         let bytes = quote!(#private::js_sys::Uint8Array);
         Ok(quote! {
             #[#wasm_bindgen(js_name = #js)]
@@ -823,6 +995,7 @@ impl Shell<'_> {
                 #receiver
                 __args: #bytes
                 #(, #objects: #bytes)*
+                #(, #hosts: #js_value)*
             ) -> ::core::result::Result<#private::js_sys::Uint8Array, #js_value> {
                 #instance
                 (|| -> ::core::result::Result<::std::vec::Vec<u8>, ::api_bones_sdk::Error> {

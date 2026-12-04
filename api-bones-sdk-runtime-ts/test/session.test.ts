@@ -28,6 +28,12 @@ describe("hostOf", () => {
     expect(host.credential).toBeUndefined();
   });
 
+  it("hands the core the client identity a session names, and null when it names none", () => {
+    const clientIdentity = { chainPem: "chain", keyPem: "key", trustPem: "trust", peerSpiffeId: "spiffe://acme/api" };
+    expect(hostOf({ credential: "anonymous", clientIdentity }, new JsSpanSink()).clientIdentity).toBe(clientIdentity);
+    expect(hostOf({ credential: "anonymous" }, new JsSpanSink()).clientIdentity).toBeNull();
+  });
+
   it("answers the credential of the session, passing it the ask", async () => {
     const seen: CredentialAsk[] = [];
     const signal = new AbortController().signal;

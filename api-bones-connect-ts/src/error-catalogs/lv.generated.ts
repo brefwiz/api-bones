@@ -47,6 +47,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.validation.range.title": "Vērtība ir ārpus diapazona.",
   "bones.validation.length.title": "Garums nav atļauts.",
   "bones.validation.format.title": "Formāts nav derīgs.",
-  "bones.validation.email.title": "Ievadiet derīgu e-pasta adresi."
+  "bones.validation.email.title": "Ievadiet derīgu e-pasta adresi.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "Trūkst klienta identitātes",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Šim izsaucējam nav klienta identitātes, ko uzrādīt, tāpēc tas nevar izveidot savienojumu ar citu serveri."
 };
 export default catalog;

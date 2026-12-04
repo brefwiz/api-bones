@@ -15,7 +15,8 @@ use super::rows::{call, render};
 use super::{Build, Captures, Row};
 use crate::compile::{CompileError, Regs, TabSdk};
 use crate::program::{
-    BrowserBase, BrowserClaim, BrowserOrigin, Client, ErrorExpect, Kind, Op, OpId, TabAction,
+    BrowserBase, BrowserClaim, BrowserOrigin, Client, ErrorExpect, HostSessionMember, Kind, Op,
+    OpId, TabAction,
 };
 
 /// The tab a new browser context opens.
@@ -234,12 +235,60 @@ pub(super) fn host_capability_rows() -> Vec<Row> {
     ]
 }
 
+/// Opens the backend-for-frontend SDK of the page origin in the tab the ops
+/// run in, and makes it the tab's own.
+fn open_bff(_: &Captures, r: &mut Regs) -> Result<Vec<Op>, CompileError> {
+    let tab = current(r)?;
+    let id = r.fresh();
+    r.tab_sdks.insert(
+        tab.clone(),
+        TabSdk {
+            id: id.clone(),
+            base: BrowserBase::Page,
+            in_memory_store: false,
+        },
+    );
+    Ok(vec![Op::BrowserOpenBff { id, tab }])
+}
+
+/// Opens an SDK whose session names `member`, and makes the outcome "the call"
+/// that later steps judge.
+fn open_naming(r: &mut Regs, member: HostSessionMember) -> Result<Vec<Op>, CompileError> {
+    let tab = current(r)?;
+    let id = r.fresh();
+    let mut ops = Vec::new();
+    placed(r, &mut ops, Op::BrowserOpenNaming { id, tab, member })?;
+    Ok(ops)
+}
+
+/// The rows of the sessions a browser's SDK is opened with.
+fn browser_session_member_rows() -> Vec<Row> {
+    vec![
+        row(
+            "the SDK is opened with a backend-for-frontend session",
+            Kind::Sdk,
+            open_bff,
+        ),
+        row(
+            "the caller opens the SDK with a session naming a cookie jar",
+            Kind::Sdk,
+            |_, r| open_naming(r, HostSessionMember::CookieJar),
+        ),
+        row(
+            "the caller opens the SDK with a session naming a client identity",
+            Kind::Sdk,
+            |_, r| open_naming(r, HostSessionMember::ClientIdentity),
+        ),
+    ]
+}
+
 /// The rows of the browser host.
 pub(super) fn browser_rows() -> Vec<Row> {
     let mut rows = context_and_origin_rows();
     rows.extend(page_rows());
     rows.extend(store_rows());
     rows.extend(session_rows());
+    rows.extend(browser_session_member_rows());
     rows.extend(tab_and_signal_rows());
     rows
 }
@@ -276,12 +325,10 @@ fn context_and_origin_rows() -> Vec<Row> {
             },
         ),
         // The second origin starts every scenario with no widget: there is
-        // nothing to script, and the count of its served requests proves it.
-        row(
-            "the second origin serves no widget",
-            Kind::Fixture,
-            |_, _| Ok(vec![]),
-        ),
+        // nothing to script, so the step holds it to having served nothing.
+        row("the second origin serves no widget", Kind::Host, |_, _| {
+            Ok(served(BrowserOrigin::Second, 0))
+        }),
         row(
             "the page origin served {int} request\\(s\\)",
             Kind::Host,
@@ -822,7 +869,7 @@ mod tests {
             ]
         );
         assert_eq!(regs.tab.as_deref(), Some("A"));
-        assert!(regs.tab_sdks.is_empty());
+        assert!(regs.tab_sdks.is_empty(), "no tab SDK left");
     }
 
     #[test]
@@ -855,7 +902,10 @@ mod tests {
         );
         assert_eq!(
             lower(&mut regs, "the second origin serves no widget"),
-            vec![]
+            claim(BrowserClaim::Served {
+                origin: BrowserOrigin::Second,
+                count: 0
+            })
         );
         assert_eq!(
             lower(&mut regs, "the page origin served 1 request(s)"),
@@ -1107,6 +1157,54 @@ mod tests {
         let ops = lower(&mut regs, "the caller has opened a session");
         assert!(matches!(ops.last(), Some(Op::BrowserOpenSession { .. })));
         assert_eq!(regs.session.as_deref(), Some("o2"));
+    }
+
+    #[test]
+    fn the_backend_for_frontend_sdk_is_the_one_the_tab_asks_through() {
+        let mut regs = in_browser();
+        assert_eq!(
+            lower(
+                &mut regs,
+                "the SDK is opened with a backend-for-frontend session"
+            ),
+            [Op::BrowserOpenBff {
+                id: "o1".into(),
+                tab: "A".into(),
+            }]
+        );
+        assert_eq!(
+            lower(&mut regs, "the caller asks who they are"),
+            [Op::BrowserWhoAmI {
+                id: "o2".into(),
+                sdk: "o1".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_session_naming_a_host_only_member_is_opened_by_no_tab_and_is_the_call() {
+        for (text, member) in [
+            (
+                "the caller opens the SDK with a session naming a cookie jar",
+                HostSessionMember::CookieJar,
+            ),
+            (
+                "the caller opens the SDK with a session naming a client identity",
+                HostSessionMember::ClientIdentity,
+            ),
+        ] {
+            let mut regs = in_browser();
+            assert_eq!(
+                lower(&mut regs, text),
+                [Op::BrowserOpenNaming {
+                    id: "o1".into(),
+                    tab: "A".into(),
+                    member,
+                }]
+            );
+            assert_eq!(regs.last.as_deref(), Some("o1"));
+            assert!(regs.tab_sdks.is_empty(), "no tab SDK left");
+        }
     }
 
     #[test]

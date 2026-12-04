@@ -16,14 +16,15 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, anyhow, bail, ensure};
 use api_bones_sdk_model::{
-    Client, Export, HandleKind, Input, L2Methods, Model, Return, Shape, SpecL2Methods, Wire,
-    Wrapper, export_name, l2_methods, typescript_name,
+    Client, Export, HandleKind, HostArg, HostInterface, HostMethod, Input, L2Methods, Model, Param,
+    Return, Shape, SpecL2Methods, Wire, Wrapper, credential_class_name, export_name, l2_methods,
+    typescript_name,
 };
 use prost_reflect::{FieldDescriptor, Kind, MessageDescriptor};
 
 use crate::wrapper_common::{
-    Contract, bound_fields, header, lower_first, merge_option, object_params, object_type,
-    option_fields, pascal, service_pascal,
+    Binding, Contract, Oneof, bound_fields, declared_oneof, header, host_params, lower_first,
+    merge_option, object_params, object_type, option_fields, pascal, service_pascal,
 };
 use crate::wrapper_files::File;
 
@@ -145,6 +146,9 @@ pub(crate) fn generate(
     let glue = package.crate_name.replace('-', "_");
     let rendered = client_ts(model, package, &document, contract, &glue)?;
     let chunks = chunks_of(&package.catalogs)?;
+    let namespaces = namespaces(contract, &package.service)?;
+    let errors = errors_ts(model, &package.license);
+    let index = index_ts(model, &rendered, &namespaces, &errors, &package.license)?;
     let mut files = vec![
         (
             "package.json".to_owned(),
@@ -156,10 +160,7 @@ pub(crate) fn generate(
         ),
         ("l2-methods.json".to_owned(), document.to_json()),
         (format!("{SOURCE_DIR}/types.ts"), types_ts(&package.license)),
-        (
-            format!("{SOURCE_DIR}/errors.ts"),
-            errors_ts(model, &package.license),
-        ),
+        (format!("{SOURCE_DIR}/errors.ts"), errors),
         (format!("{SOURCE_DIR}/init.ts"), init_ts(package, &glue)),
         (format!("{SOURCE_DIR}/catalogs.ts"), catalogs_ts(package)),
         (
@@ -168,15 +169,24 @@ pub(crate) fn generate(
         ),
         (format!("{SOURCE_DIR}/pages.ts"), pages_ts(&package.license)),
         (format!("{SOURCE_DIR}/client.ts"), rendered.client.clone()),
-        (
-            format!("{SOURCE_DIR}/index.ts"),
-            index_ts(model, &rendered, &package.license),
-        ),
+        (format!("{SOURCE_DIR}/index.ts"), index),
         (
             SURFACE_FILE.to_owned(),
-            surface_dts(&rendered, &package.license),
+            surface_dts(&rendered, &namespaces, &package.license),
         ),
     ];
+    for namespace in namespaces.values() {
+        if let Namespace::Package {
+            package: proto,
+            files: protos,
+        } = namespace
+        {
+            files.push((
+                format!("{SOURCE_DIR}/{NAMESPACE_DIR}/{}.ts", barrel_stem(proto)),
+                barrel_ts(protos, &package.license),
+            ));
+        }
+    }
     for chunk in &chunks {
         files.push((
             format!(
@@ -195,7 +205,7 @@ pub(crate) const RUNTIME_PACKAGE: &str = "@brefwiz/api-bones-sdk-runtime";
 
 /// The lowest runtime release the emitted code runs against. Raised when the
 /// emitted code uses a runtime export a lower release lacks.
-pub(crate) const RUNTIME_FLOOR: &str = "0.7.0";
+pub(crate) const RUNTIME_FLOOR: &str = "0.9.0";
 
 /// The runtime dependency of the package written to `out`: a `file:` link to
 /// the runtime package next to the SPEC when `spec_dir` holds it, the floor
@@ -640,6 +650,164 @@ fn proto_specifier(file: &str, base: &str) -> String {
     }
 }
 
+/// The directory of the per-package barrels inside [`SOURCE_DIR`].
+const NAMESPACE_DIR: &str = "ns";
+
+/// What one value namespace of the package's entry is backed by.
+#[derive(Debug, PartialEq, Eq)]
+enum Namespace {
+    /// One proto file of the service's own packages.
+    File(String),
+    /// Every file of one other proto package, behind a generated barrel.
+    Package { package: String, files: Vec<String> },
+}
+
+impl Namespace {
+    /// The module the namespace re-exports, relative to the generated sources.
+    fn specifier(&self) -> String {
+        match self {
+            Self::File(file) => proto_specifier(file, "./"),
+            Self::Package { package, .. } => {
+                format!("./{NAMESPACE_DIR}/{}.js", barrel_stem(package))
+            }
+        }
+    }
+
+    /// What a refusal calls the namespace's source.
+    fn source(&self) -> String {
+        match self {
+            Self::File(file) => format!("`{file}`"),
+            Self::Package { package, .. } => format!("package `{package}`"),
+        }
+    }
+}
+
+fn barrel_stem(package: &str) -> String {
+    package.replace('.', "_")
+}
+
+/// The barrel of one proto package: every file's exports. A package declares
+/// each name once, so no two files of it export the same one.
+fn barrel_ts(files: &[String], license: &str) -> String {
+    let mut out = header(license);
+    for file in files {
+        let _ = writeln!(out, "export * from \"{}\";", proto_specifier(file, "../"));
+    }
+    out
+}
+
+/// `segments`, each of them split at `_`, joined as one lowerCamel name.
+fn lower_camel<'a>(segments: impl Iterator<Item = &'a str>) -> String {
+    let joined: String = segments
+        .flat_map(|segment| segment.split('_'))
+        .map(pascal)
+        .collect();
+    lower_first(&joined)
+}
+
+/// The value namespaces of the package's entry, by name. A file of a package
+/// whose leading segment is the service is a namespace of its own, named by
+/// the rest of its package and its stem; every other package is one namespace.
+/// Packages under Google's `google` root (the well-known types and
+/// googleapis' common protos) take none.
+///
+/// # Errors
+///
+/// A file whose package carries no `vN` segment, and two sources that would
+/// share one name.
+fn namespaces(contract: &Contract, service: &str) -> anyhow::Result<BTreeMap<String, Namespace>> {
+    let own = service.replace('-', "_");
+    let mut files: Vec<(String, String)> = contract
+        .pool()
+        .files()
+        .map(|file| (file.name().to_owned(), file.package_name().to_owned()))
+        .filter(|(_, package)| package.split('.').next() != Some("google"))
+        .collect();
+    files.sort();
+    let mut out: BTreeMap<String, Namespace> = BTreeMap::new();
+    for (file, package) in files {
+        let mut segments: Vec<&str> = package.split('.').collect();
+        let at = segments
+            .iter()
+            .rposition(|segment| {
+                segment
+                    .strip_prefix('v')
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            })
+            .ok_or_else(|| {
+                anyhow!("`{file}` declares package `{package}`, which has no `vN` segment")
+            })?;
+        let version = pascal(segments.remove(at));
+        let is_own = package.split('.').next() == Some(own.as_str());
+        let (name, namespace) = if is_own {
+            let rest = &segments[1.min(segments.len())..];
+            let stem = file.rsplit('/').next().unwrap_or(&file);
+            let stem = stem.strip_suffix(".proto").unwrap_or(stem);
+            let stem = (rest.last() != Some(&stem)).then_some(stem);
+            let name = lower_camel(rest.iter().copied().chain(stem));
+            (format!("{name}{version}"), Namespace::File(file.clone()))
+        } else {
+            let name = format!("{}{version}", lower_camel(segments.iter().copied()));
+            if let Some(Namespace::Package {
+                package: seen,
+                files,
+            }) = out.get_mut(&name)
+                && *seen == package
+            {
+                files.push(file);
+                continue;
+            }
+            let namespace = Namespace::Package {
+                package: package.clone(),
+                files: vec![file.clone()],
+            };
+            (name, namespace)
+        };
+        let source = namespace.source();
+        if let Some(other) = out.insert(name.clone(), namespace) {
+            return Err(anyhow!(
+                "{} and {source} would both be the namespace `{name}`",
+                other.source()
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// One `export * as` line per namespace, in name order. `base` is the
+/// directory of the generated sources relative to the writing module.
+fn namespace_lines(namespaces: &BTreeMap<String, Namespace>, base: &str) -> String {
+    let mut out = String::new();
+    for (name, namespace) in namespaces {
+        let specifier = namespace.specifier().replacen("./", base, 1);
+        let _ = writeln!(out, "export * as {name} from \"{specifier}\";");
+    }
+    out
+}
+
+/// The names a generated module exports by its `export { .. }` lists, each
+/// under the name it leaves as, and its `export type Name` aliases.
+fn exported_names(module: &str) -> BTreeSet<String> {
+    let mut names = BTreeSet::new();
+    for line in module.lines() {
+        let Some(rest) = line.strip_prefix("export ") else {
+            continue;
+        };
+        let rest = rest.strip_prefix("type ").unwrap_or(rest);
+        if let Some(list) = rest.strip_prefix('{') {
+            let list = list.split('}').next().unwrap_or(list);
+            names.extend(
+                list.split(',')
+                    .filter_map(|member| member.split_whitespace().last())
+                    .map(str::to_owned),
+            );
+        } else if !rest.starts_with('*') {
+            names.extend(rest.split_whitespace().next().map(str::to_owned));
+        }
+    }
+    names
+}
+
 /// The TypeScript type a caller passes for `field`.
 fn field_ts(imports: &mut Imports, field: &FieldDescriptor) -> String {
     if let (true, Kind::Message(entry)) = (field.is_map(), field.kind()) {
@@ -685,8 +853,11 @@ fn kind_ts(imports: &mut Imports, kind: &Kind) -> String {
 /// One parameter of a method, bound to the field of the args message it
 /// travels in.
 struct Arg {
-    /// The TypeScript name: the field's camel case name.
+    /// The TypeScript name: the field's or the oneof's camel case name.
     name: String,
+    /// The name of the field parameter whose position it takes: its own, or a
+    /// oneof's first member's.
+    slot: String,
     ty: String,
     /// A field declared `optional` in proto: it goes in the trailing options.
     optional: bool,
@@ -708,25 +879,69 @@ fn args_of(
     imports: &mut Imports,
     export: &Export,
 ) -> anyhow::Result<Vec<Arg>> {
-    let (_, fields) = bound_fields(contract, export, &RESERVED)?;
-    Ok(fields
+    let (_, bound) = bound_fields(contract, export, &RESERVED)?;
+    bound
         .iter()
-        .map(|field| Arg {
-            ty: field_ts(imports, field),
-            list: field.is_list(),
-            optional: field
-                .field_descriptor_proto()
-                .proto3_optional
-                .unwrap_or(false),
-            name: field.json_name().to_owned(),
+        .map(|binding| {
+            Ok(match binding {
+                Binding::Field(field) => Arg {
+                    ty: field_ts(imports, field),
+                    list: field.is_list(),
+                    optional: field
+                        .field_descriptor_proto()
+                        .proto3_optional
+                        .unwrap_or(false),
+                    name: field.json_name().to_owned(),
+                    slot: field.json_name().to_owned(),
+                },
+                Binding::Oneof(oneof) => Arg {
+                    ty: oneof_ts(imports, oneof)?,
+                    list: false,
+                    optional: false,
+                    name: oneof.name.clone(),
+                    slot: oneof.slot.clone(),
+                },
+            })
         })
-        .collect())
+        .collect()
+}
+
+/// The names protobuf-es respells when a message declares them.
+const RESPELLED: [&str; 3] = ["constructor", "toString", "valueOf"];
+
+/// The TypeScript type of the parameter of `oneof`, in the shape protobuf-es
+/// gives a set oneof: the member's name as `case` and its value.
+///
+/// # Errors
+///
+/// A oneof or member name protobuf-es respells.
+fn oneof_ts(imports: &mut Imports, oneof: &Oneof) -> anyhow::Result<String> {
+    let cases = oneof
+        .members
+        .iter()
+        .map(|member| {
+            let case = member.json_name();
+            for name in [case, oneof.name.as_str()] {
+                ensure!(
+                    !RESPELLED.contains(&name),
+                    "oneof `{}`: protobuf-es respells the name `{name}`",
+                    oneof.full_name
+                );
+            }
+            Ok(format!(
+                "{{ readonly case: \"{case}\"; readonly value: {} }}",
+                field_ts(imports, member)
+            ))
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    Ok(cases.join(" | "))
 }
 
 /// The parameters of `export` as the wrapper takes them, by the name they
 /// have in TypeScript, in parameter order, each with whether it is an optional
 /// field that travels in the trailing options. An export that takes its args
-/// message whole is spelled by the message's fields, as `args_of` binds them.
+/// message whole is spelled by the message's fields and oneofs, as `args_of`
+/// binds them.
 ///
 /// # Errors
 ///
@@ -734,17 +949,52 @@ fn args_of(
 /// exactly the parameter names, a zero-parameter export whose args are not
 /// `google.protobuf.Empty`, or a parameter named as a reserved name.
 pub fn bound_params(contract: &Contract, export: &Export) -> anyhow::Result<Vec<(String, bool)>> {
-    let (_, fields) = bound_fields(contract, export, &RESERVED)?;
-    Ok(fields
+    let (_, bound) = bound_fields(contract, export, &RESERVED)?;
+    Ok(bound
         .iter()
-        .map(|field| {
-            (
+        .map(|binding| match binding {
+            Binding::Field(field) => (
                 field.json_name().to_owned(),
                 field
                     .field_descriptor_proto()
                     .proto3_optional
                     .unwrap_or(false),
-            )
+            ),
+            Binding::Oneof(oneof) => (oneof.name.clone(), false),
+        })
+        .collect())
+}
+
+/// One oneof parameter of an export.
+pub struct OneofParam {
+    /// The parameter's name.
+    pub name: String,
+    /// The member at whose position the parameter stands.
+    pub slot: String,
+    /// The members, by the name of their field parameter.
+    pub members: Vec<String>,
+}
+
+/// The oneof parameters of `export`.
+///
+/// # Errors
+///
+/// As [`bound_params`].
+pub fn oneof_params(contract: &Contract, export: &Export) -> anyhow::Result<Vec<OneofParam>> {
+    let (_, bound) = bound_fields(contract, export, &RESERVED)?;
+    Ok(bound
+        .into_iter()
+        .filter_map(|binding| match binding {
+            Binding::Oneof(oneof) => Some(OneofParam {
+                members: oneof
+                    .members
+                    .iter()
+                    .map(|member| member.json_name().to_owned())
+                    .collect(),
+                name: oneof.name,
+                slot: oneof.slot,
+            }),
+            Binding::Field(_) => None,
         })
         .collect())
 }
@@ -882,6 +1132,96 @@ struct Method {
     signature: String,
 }
 
+/// The type a parameter of a host interface method has in TypeScript; `None`
+/// when `field` is repeated, optional or of another kind than the parameter.
+fn host_arg_ts(param: &Param, field: &FieldDescriptor) -> Option<&'static str> {
+    let optional = field
+        .field_descriptor_proto()
+        .proto3_optional
+        .unwrap_or(false);
+    if field.is_list() || optional {
+        return None;
+    }
+    match (HostArg::of(&param.ty), field.kind()) {
+        (Some(HostArg::String), Kind::String) => Some("string"),
+        (Some(HostArg::Int64), Kind::Int64) => Some("bigint"),
+        (Some(HostArg::Bool), Kind::Bool) => Some("boolean"),
+        (Some(HostArg::Bytes), Kind::Bytes) => Some("Uint8Array"),
+        _ => None,
+    }
+}
+
+/// The signature of `method` of a host interface: its parameters in signature
+/// order, which is the order the core passes them in and so the order its
+/// arguments message declares them in.
+///
+/// # Errors
+///
+/// An arguments message the descriptor set lacks, one whose fields are not the
+/// parameters in parameter order, and a field that is not a singular field of
+/// the parameter's kind.
+fn host_method_ts(
+    contract: &Contract,
+    interface: &str,
+    method: &HostMethod,
+) -> anyhow::Result<String> {
+    let args = method.args.full_name.as_str();
+    let at = format!(
+        "host interface method `{interface}::{}` (args `{args}`)",
+        method.name
+    );
+    let fields: Vec<FieldDescriptor> = contract.message(args)?.fields().collect();
+    let wanted: Vec<String> = method.params.iter().map(Param::json_name).collect();
+    let declared: Vec<&str> = fields.iter().map(FieldDescriptor::json_name).collect();
+    ensure!(
+        wanted == declared,
+        "{at}: the message declares fields {declared:?} but the parameters are {wanted:?}, in order"
+    );
+    if let Some(oneof) = fields.iter().find_map(declared_oneof) {
+        return Err(anyhow!(
+            "{at}: the message declares the oneof `{}`, which a host interface cannot spell",
+            oneof.name()
+        ));
+    }
+    let params = method
+        .params
+        .iter()
+        .zip(&fields)
+        .map(|(param, field)| {
+            let name = param.json_name();
+            let ty = host_arg_ts(param, field).ok_or_else(|| {
+                anyhow!(
+                    "{at}: field `{name}` is not a singular field of the kind of `{}`",
+                    param.ty
+                )
+            })?;
+            Ok(format!("{name}: {ty}"))
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    Ok(format!(
+        "  {}({}): boolean;\n",
+        typescript_name(&method.name),
+        params.join(", ")
+    ))
+}
+
+/// The interface a caller implements for `host`, as `client.ts` and the
+/// surface declare it.
+///
+/// # Errors
+///
+/// As [`host_method_ts`].
+fn host_interface_ts(contract: &Contract, host: &HostInterface) -> anyhow::Result<String> {
+    let mut members = String::new();
+    for method in &host.methods {
+        members.push_str(&host_method_ts(contract, &host.name, method)?);
+    }
+    Ok(format!(
+        "/** Implemented by the caller. It is asked synchronously, and only the boolean `true` is a yes. */\nexport interface {} {{\n{members}}}\n",
+        host.name
+    ))
+}
+
 /// The TypeScript method for `export`, indented as a class member. `receiver`
 /// is what the wasm export is read off: `this.#wasm` for a method, the glue
 /// class for a static export or an object's method. `lead` is what that call
@@ -901,8 +1241,8 @@ fn method_ts(
     let name = typescript_name(&export.method);
     let args = args_of(contract, imports, export)?;
     let objects = object_params(export);
-    for object in &objects {
-        let own = object.json_name();
+    let hosts = host_params(export);
+    for own in objects.iter().chain(&hosts).map(|param| param.json_name()) {
         ensure!(
             !RESERVED.contains(&own.as_str()),
             "`{}`: parameter `{own}` takes a name the generated body owns ({})",
@@ -915,9 +1255,12 @@ fn method_ts(
         "`{}` takes an object and returns a handle: only a message, a scalar or an object answers a call that takes an object",
         export.method
     );
+    // What follows the request: the handle of each object, then each host
+    // value as the caller passed it.
     let trail: String = objects
         .iter()
         .map(|object| format!(", handleOf({})", object.json_name()))
+        .chain(hosts.iter().map(|host| format!(", {}", host.json_name())))
         .collect();
     let (opts_ty, declaration) = options_type(export, &args);
     let schema = format!(
@@ -933,8 +1276,11 @@ fn method_ts(
                 if param.object {
                     return Some(format!("{}: {}", param.json_name(), object_type(param)));
                 }
+                if let Some(host) = param.host_name() {
+                    return Some(format!("{}: {host}", param.json_name()));
+                }
                 args.iter()
-                    .find(|arg| arg.name == param.json_name() && !in_options(export, arg))
+                    .find(|arg| arg.slot == param.json_name() && !in_options(export, arg))
                     .map(data)
             })
             .collect(),
@@ -1060,7 +1406,7 @@ const STATIC_DOC: &str =
 
 /// The identifiers `client.ts` and the entry of the package already use, which
 /// a static export cannot take.
-const TAKEN: [&str; 26] = [
+const TAKEN: [&str; 27] = [
     "init",
     "sdkBuildInfo",
     "loaded",
@@ -1075,6 +1421,7 @@ const TAKEN: [&str; 26] = [
     "decodeBatchChunk",
     "decodePage",
     "hostOf",
+    "browserBffSession",
     "iterableOf",
     "JsSpanSink",
     "listCall",
@@ -1133,6 +1480,13 @@ fn wasm_class(package: &Package, client: &Client) -> anyhow::Result<String> {
     Ok(constructor.trim_end_matches("__new").to_owned())
 }
 
+/// The computed member name of a credential object's class.
+const CREDENTIAL_KEY: &str = "[credentialAnswer](";
+
+/// The import of the symbol [`CREDENTIAL_KEY`] names.
+const CREDENTIAL_IMPORT: &str =
+    "import { credentialAnswer } from \"@brefwiz/api-bones-sdk-runtime\";\n";
+
 /// The handle table every object class shares: the handle bytes the core
 /// answered, by object. The class holds nothing else and checks nothing; the
 /// core refuses a released, foreign or never-issued handle. The table is
@@ -1147,6 +1501,20 @@ function handleOf(object: object): Uint8Array {
   return OBJECT_HANDLES.get(object) ?? new Uint8Array(0);
 }
 "#;
+
+/// The member through which the runtime asks a credential object for its
+/// answer, and its signature in the surface: the bytes of a
+/// `bones.sdk.v1.CredentialAnswer` the core computes with the glue class
+/// `class`. The symbol is the runtime's, so no name of the package is taken.
+fn credential_member(class: &str) -> (String, &'static str) {
+    let text = format!(
+        "\n  [credentialAnswer](refresh: boolean, signal: AbortSignal): Promise<Uint8Array> {{\n    return (loaded().{class}.answer(handleOf(this), refresh, signal) as Promise<Uint8Array>).catch((rejection: unknown) => {{\n      throw mapError(rejection);\n    }});\n  }}\n"
+    );
+    (
+        text,
+        "  [credentialAnswer](refresh: boolean, signal: AbortSignal): Promise<Uint8Array>;\n",
+    )
+}
 
 /// The class of an object type `ty` whose glue class is `class`: its
 /// finalizer, `free`, `[Symbol.dispose]` and its `members`, and the same in
@@ -1212,6 +1580,17 @@ fn client_ts(
             .filter(|client| !client.module)
             .map(|client| client.ty.clone()),
     );
+    for host in &model.hosts {
+        ensure!(
+            taken.insert(host.name.clone()),
+            "the host interface `{}` is a name the package already exports or `client.ts` already \
+             uses",
+            host.name
+        );
+        declarations.push_str(&host_interface_ts(contract, host)?);
+        declarations.push('\n');
+        declared.push(host.name.clone());
+    }
     for client in &model.clients {
         let ty = &client.ty;
         let class = wasm_class(package, client)?;
@@ -1266,6 +1645,12 @@ fn client_ts(
             continue;
         }
         if client.object {
+            if model.is_credential_object(ty) {
+                let answering = credential_class_name(&package.service, ty)?;
+                let (text, signature) = credential_member(&answering);
+                members.push_str(&text);
+                surface_members.push_str(signature);
+            }
             let (text, signature) = object_class(ty, &class, &members, &surface_members);
             classes.push_str(&text);
             surface_classes.push_str(&signature);
@@ -1333,6 +1718,9 @@ fn client_ts(
         "import type * as glue from \"./{glue}.js\";\nimport {{ {init_names} }} from \"./init.js\";\nimport {{ listCall }} from \"./pages.js\";\nimport type {{ CallOptions, ListOptions }} from \"./types.js\";"
     );
     client.push_str(&imports.lines("./", false));
+    if surface_classes.contains(CREDENTIAL_KEY) {
+        client.push_str(CREDENTIAL_IMPORT);
+    }
     client.push_str(
         "\nconst sink = new JsSpanSink();\n\nfunction mapError(rejection: unknown): unknown {\n  return mapCallError(rejection);\n}\n\n",
     );
@@ -1365,7 +1753,11 @@ fn client_ts(
 /// `api-surface.d.ts`: every client class with the signatures `client.ts`
 /// implements, so a reader of the tracked surface sees the same parameter
 /// and return types.
-fn surface_dts(rendered: &Rendered, license: &str) -> String {
+fn surface_dts(
+    rendered: &Rendered,
+    namespaces: &BTreeMap<String, Namespace>,
+    license: &str,
+) -> String {
     let mut out = header(license);
     out.push_str(
         "import type { BatchItem, ListCall, SdkSession } from \"@brefwiz/api-bones-sdk-runtime\";\nimport type { MessageInitShape } from \"@bufbuild/protobuf\";\n",
@@ -1375,12 +1767,27 @@ fn surface_dts(rendered: &Rendered, license: &str) -> String {
         "import type {{ CallOptions, ListOptions }} from \"./{SOURCE_DIR}/types.js\";"
     );
     out.push_str(&rendered.imports.lines(&format!("./{SOURCE_DIR}/"), true));
+    if rendered.surface.contains(CREDENTIAL_KEY) {
+        out.push_str(CREDENTIAL_IMPORT);
+    }
     out.push('\n');
+    out.push_str(&namespace_lines(namespaces, &format!("./{SOURCE_DIR}/")));
     out.push_str(&rendered.surface);
     out
 }
 
-fn index_ts(model: &Model, rendered: &Rendered, license: &str) -> String {
+/// `index.ts`, the package's one entry.
+///
+/// # Errors
+///
+/// A value namespace named as another export of the entry.
+fn index_ts(
+    model: &Model,
+    rendered: &Rendered,
+    namespaces: &BTreeMap<String, Namespace>,
+    errors: &str,
+    license: &str,
+) -> anyhow::Result<String> {
     let mut out = header(license);
     let mut names: Vec<&str> = model
         .clients
@@ -1403,14 +1810,26 @@ fn index_ts(model: &Model, rendered: &Rendered, license: &str) -> String {
     out.push_str(
         "export type { BatchItem, CallOptions, CredentialSource, ListOptions, SdkSession } from \"./types.js\";\n",
     );
+    out.push_str("export { browserBffSession } from \"@brefwiz/api-bones-sdk-runtime\";\n");
     out.push_str(&rendered.imports.reexports());
-    out.push_str(
+    let mut tail = String::from(
         "export * from \"./errors.js\";\nexport { init, SdkNotInitializedError, sdkBuildInfo } from \"./init.js\";\n",
     );
-    out.push_str(
+    tail.push_str(
         "export { FormatErrorOptionError, formatError, loadErrorCatalog } from \"./catalogs.js\";\nexport type { FormatErrorOptions, FormattedError } from \"./catalogs.js\";\n",
     );
-    out
+    let mut taken = exported_names(&out);
+    taken.extend(exported_names(&tail));
+    taken.extend(exported_names(errors));
+    if let Some((name, namespace)) = namespaces.iter().find(|(name, _)| taken.contains(*name)) {
+        return Err(anyhow!(
+            "{} would be the namespace `{name}`, a name the package already exports",
+            namespace.source()
+        ));
+    }
+    out.push_str(&namespace_lines(namespaces, "./"));
+    out.push_str(&tail);
+    Ok(out)
 }
 
 fn types_ts(license: &str) -> String {
@@ -1740,7 +2159,7 @@ fn loaders_ts(package: &Package, chunks: &[Chunk]) -> anyhow::Result<String> {
 /// this module formats the patterns it answers and imports the lazy chunks. It
 /// holds no locale rule, key chain or catalog text.
 const CATALOGS_TS: &str = r#"import { FormatErrorOptionError, makeErrorFormatter } from "@brefwiz/api-bones-sdk-runtime";
-import type { BonesError, FormatErrorOptions, FormattedError } from "@brefwiz/api-bones-sdk-runtime";
+import type { BonesError, FormatErrorOptions, FormattedError, Violation } from "@brefwiz/api-bones-sdk-runtime";
 import { init, loaded } from "./init.js";
 import { chunkEmitters, loaders } from "./error-catalogs/loaders.generated.js";
 
@@ -1751,8 +2170,8 @@ const render = makeErrorFormatter({
   resolve_error: (error, locale) => loaded().resolve_error(error, locale),
 });
 
-/** The text of `error` for a person, in `locale` (default time zone `UTC`). Throws `FormatErrorOptionError` for an unknown time zone, or rule `locale_not_loaded` for a platform locale whose catalog chunks are not loaded: `await loadErrorCatalog(locale)` first. */
-export function formatError(error: BonesError, locale: string, options?: FormatErrorOptions): FormattedError {
+/** The text of `error`, or of one of its violations, for a person, in `locale` (default time zone `UTC`). Throws `FormatErrorOptionError` for an unknown time zone, or rule `locale_not_loaded` for a platform locale whose catalog chunks are not loaded: `await loadErrorCatalog(locale)` first. */
+export function formatError(error: BonesError | Violation, locale: string, options?: FormatErrorOptions): FormattedError {
   return render(error, locale, options);
 }
 
@@ -2474,6 +2893,35 @@ impl Widgets {
     }
 
     #[test]
+    fn only_a_credential_object_answers_the_runtime_s_credential_ask() {
+        let source = objects_source().replacen(
+            "#[client(object)]\npub struct WidgetView",
+            "#[client(object, credential)]\npub struct WidgetView",
+            1,
+        );
+        let proto = format!(
+            "{PROTO}\nmessage OpenViewArgs {{ string id = 1; }}\nmessage KindIsArgs {{ string kind = 1; }}\n"
+        );
+        let mut files = generated(&source, &proto).expect("generated");
+        for file in ["src/generated/client.ts", "api-surface.d.ts"] {
+            let text = files.remove(file).expect(file);
+            assert!(text.contains(CREDENTIAL_IMPORT), "{text}");
+            assert_eq!(text.matches(CREDENTIAL_KEY).count(), 1, "{text}");
+            assert!(!objects(file).contains("credentialAnswer"), "{file}");
+        }
+        let client = generated(&source, &proto)
+            .expect("generated")
+            .remove("src/generated/client.ts")
+            .expect("client");
+        assert!(
+            client.contains(
+                "__WidgetView__api_bones_sdk_credential.answer(handleOf(this), refresh, signal)"
+            ),
+            "{client}"
+        );
+    }
+
+    #[test]
     fn an_object_class_releases_its_handle_once_and_on_collection() {
         let client = objects("src/generated/client.ts");
         assert!(client.contains("export class WidgetView {"));
@@ -2558,6 +3006,144 @@ impl Widgets {
         assert!(message.contains("an object has methods only"), "{message}");
     }
 
+    const HOSTED: &str = r#"
+#[client(host, proto = generated::t::v1)]
+pub trait Claims {
+    #[export(sync, args = generated::t::v1::ClaimArgs)]
+    fn claim_it(&self, id: &str, at: i64, live: bool, tag: Vec<u8>) -> bool;
+}
+#[client(surface = "s", proto = generated::t::v1)]
+impl Widgets {
+    #[export(sync, args = generated::t::v1::TakeArgs)]
+    pub fn take(&self, claims: &dyn Claims, id: String) -> bool { body() }
+}
+"#;
+
+    const CLAIM_ARGS: &str = "string id = 1; int64 at = 2; bool live = 3; bytes tag = 4;";
+
+    fn hosted_proto(claim: &str) -> String {
+        format!("{PROTO}\nmessage ClaimArgs {{ {claim} }}\nmessage TakeArgs {{ string id = 1; }}\n")
+    }
+
+    #[test]
+    fn a_host_parameter_is_typed_by_its_interface_and_passed_to_the_core_as_it_is() {
+        let mut files = generated(HOSTED, &hosted_proto(CLAIM_ARGS)).expect("generated");
+        let interface = "export interface Claims {\n  claimIt(id: string, at: bigint, live: boolean, tag: Uint8Array): boolean;\n}\n";
+        for file in ["src/generated/client.ts", "api-surface.d.ts"] {
+            let text = files.remove(file).expect(file);
+            assert!(text.contains(interface), "{file}: {text}");
+            assert!(
+                text.contains("take(claims: Claims, id: string): boolean"),
+                "{file}: {text}"
+            );
+            assert!(!text.contains("handleOf"), "{file}: {text}");
+            if file.ends_with("client.ts") {
+                assert!(
+                    text.contains("this.#wasm.svc__Widgets__take(request, claims);"),
+                    "{text}"
+                );
+            }
+        }
+        let index = files.remove("src/generated/index.ts").expect("index");
+        assert!(index.contains("Claims"), "{index}");
+    }
+
+    const PICK: &str = r#"
+#[client(surface = "s", proto = generated::t::v1)]
+impl Widgets {
+    #[export(sync, args = generated::t::v1::PickArgs)]
+    pub fn pick(&self, id: String, delegation_id: String, serial: u64) -> bool { body() }
+}
+"#;
+
+    #[test]
+    fn a_declared_oneof_is_one_parameter_typed_as_a_discriminated_union() {
+        let proto = format!(
+            "{PROTO}\nmessage PickArgs {{ string id = 1; oneof grant_target {{ string delegation_id = 2; uint64 serial = 3; }} }}\n"
+        );
+        let mut files = generated(PICK, &proto).expect("generated");
+        let union = "pick(id: string, grantTarget: { readonly case: \"delegationId\"; readonly value: string } | { readonly case: \"serial\"; readonly value: bigint }): boolean";
+        for file in ["src/generated/client.ts", "api-surface.d.ts"] {
+            let text = files.remove(file).expect(file);
+            assert!(text.contains(union), "{file}: {text}");
+            if file.ends_with("client.ts") {
+                assert!(
+                    text.contains("create(PickArgsSchema, { id, grantTarget })"),
+                    "{text}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_oneof_name_protobuf_es_respells_is_refused() {
+        let source = PICK.replace("delegation_id: String", "value_of: String");
+        let proto = format!(
+            "{PROTO}\nmessage PickArgs {{ string id = 1; oneof grant_target {{ string value_of = 2; uint64 serial = 3; }} }}\n"
+        );
+        let message = refused(&source, &proto);
+        assert!(
+            message.contains("protobuf-es respells the name `valueOf`"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_host_method_whose_message_declares_a_oneof_is_refused() {
+        let claim = "string id = 1; int64 at = 2; bool live = 3; oneof proof { bytes tag = 4; }";
+        let message = refused(HOSTED, &hosted_proto(claim));
+        assert!(
+            message.contains("declares the oneof `proof`, which a host interface cannot spell"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_host_method_whose_message_differs_from_its_parameters_is_refused() {
+        for (claim, why) in [
+            (
+                "int64 at = 1; string id = 2; bool live = 3; bytes tag = 4;",
+                "in order",
+            ),
+            ("string id = 1; int64 at = 2; bool live = 3;", "in order"),
+            (
+                "string id = 1; int32 at = 2; bool live = 3; bytes tag = 4;",
+                "field `at` is not a singular field",
+            ),
+            (
+                "repeated string id = 1; int64 at = 2; bool live = 3; bytes tag = 4;",
+                "field `id` is not a singular field",
+            ),
+            (
+                "string id = 1; int64 at = 2; optional bool live = 3; bytes tag = 4;",
+                "field `live` is not a singular field",
+            ),
+        ] {
+            let message = refused(HOSTED, &hosted_proto(claim));
+            assert!(message.contains(why), "{claim}: {message}");
+        }
+    }
+
+    #[test]
+    fn a_host_parameter_cannot_take_a_name_the_generated_body_owns() {
+        let source = HOSTED.replace("claims: &dyn Claims", "request: &dyn Claims");
+        let message = refused(&source, &hosted_proto(CLAIM_ARGS));
+        assert!(
+            message.contains("parameter `request` takes a name the generated body owns"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_host_interface_cannot_take_a_name_the_package_exports() {
+        let source = HOSTED.replace("Claims", "Widgets");
+        let message = refused(&source, &hosted_proto(CLAIM_ARGS));
+        assert!(
+            message.contains("the host interface `Widgets`"),
+            "{message}"
+        );
+    }
+
     const STATICS: &str = r#"
 #[client(surface = "s", proto = generated::t::v1)]
 impl Widgets {
@@ -2632,6 +3218,9 @@ mod text {
                 .contains("export { Widgets, limit, bounds, shout, svcSdk } from \"./client.js\";")
         );
         assert!(index.contains("SdkNotInitializedError"));
+        assert!(
+            index.contains("export { browserBffSession } from \"@brefwiz/api-bones-sdk-runtime\";")
+        );
     }
 
     #[test]
@@ -2752,6 +3341,133 @@ impl Items {
     pub async fn get_item(&self, direct: Direct) -> Result<generated::t::v1::Item, Error> { body() }
 }
 "#;
+
+    /// A contract of one file per `(path, package)`, each declaring a message.
+    fn compiled(tag: &str, protos: &[(&str, &str)]) -> Contract {
+        let dir = scratch(tag);
+        let mut set = Vec::new();
+        for (at, (path, package)) in protos.iter().enumerate() {
+            let source = format!("syntax = \"proto3\";\npackage {package};\nmessage M{at} {{}}\n");
+            // Encoded descriptor sets concatenate into one set.
+            set.extend(api_bones_descriptor_support::compile_source(
+                &dir.join(at.to_string()),
+                path,
+                &source,
+            ));
+        }
+        std::fs::remove_dir_all(&dir).expect("cleaned");
+        Contract::decode(&set).expect("a set")
+    }
+
+    #[test]
+    fn a_file_of_an_own_package_is_a_namespace_named_without_a_repeated_stem() {
+        let contract = compiled(
+            "ns-own",
+            &[
+                ("my_svc/edge/v1/edge.proto", "my_svc.edge.v1"),
+                ("my_svc/origin/v1/role.proto", "my_svc.origin.v1"),
+                ("my_svc/types/v2/step_up.proto", "my_svc.types.v2"),
+                ("my_svc/v1/root_key.proto", "my_svc.v1"),
+            ],
+        );
+        let found = namespaces(&contract, "my-svc").expect("namespaces");
+        assert_eq!(
+            namespace_lines(&found, "./"),
+            "export * as edgeV1 from \"./proto/my_svc/edge/v1/edge_pb.js\";\n\
+             export * as originRoleV1 from \"./proto/my_svc/origin/v1/role_pb.js\";\n\
+             export * as rootKeyV1 from \"./proto/my_svc/v1/root_key_pb.js\";\n\
+             export * as typesStepUpV2 from \"./proto/my_svc/types/v2/step_up_pb.js\";\n"
+        );
+    }
+
+    #[test]
+    fn a_foreign_package_is_one_namespace_over_a_barrel_of_its_files() {
+        let contract = compiled(
+            "ns-foreign",
+            &[
+                ("bones/v1/b.proto", "bones.v1"),
+                ("bones/v1/a.proto", "bones.v1"),
+                ("spiffe/server/v1/service.proto", "spiffe.server.v1"),
+            ],
+        );
+        let found = namespaces(&contract, "svc").expect("namespaces");
+        assert_eq!(
+            namespace_lines(&found, "./"),
+            "export * as bonesV1 from \"./ns/bones_v1.js\";\n\
+             export * as spiffeServerV1 from \"./ns/spiffe_server_v1.js\";\n"
+        );
+        let files = generated(WIDGETS, PROTO).expect("generated");
+        let barrel = &files["src/generated/ns/t_v1.ts"];
+        assert!(barrel.contains("export * from \"../proto/"), "{barrel}");
+        let line = "export * as tV1 from \"./ns/t_v1.js\";";
+        assert!(files["src/generated/index.ts"].contains(line));
+        assert!(
+            files["api-surface.d.ts"]
+                .contains("export * as tV1 from \"./src/generated/ns/t_v1.js\";")
+        );
+    }
+
+    #[test]
+    fn googles_packages_take_no_namespace() {
+        let files = generated(WIDGETS, PROTO).expect("generated");
+        assert!(!files["src/generated/index.ts"].contains("as googleProtobuf"));
+        let found = namespaces(&testkit::compile(PROTO), "svc").expect("namespaces");
+        assert_eq!(found.keys().collect::<Vec<_>>(), ["tV1"]);
+        let common = compiled(
+            "ns-google",
+            &[
+                ("google/api/field.proto", "google.api"),
+                ("svc/a/v1/b.proto", "svc.a.v1"),
+            ],
+        );
+        let found = namespaces(&common, "svc").expect("namespaces");
+        assert_eq!(found.keys().collect::<Vec<_>>(), ["aBV1"]);
+    }
+
+    #[test]
+    fn two_sources_of_one_namespace_name_are_refused() {
+        let contract = compiled(
+            "ns-clash",
+            &[
+                ("svc/a/v1/b_c.proto", "svc.a.v1"),
+                ("svc/a/b/v1/c.proto", "svc.a.b.v1"),
+            ],
+        );
+        let message = namespaces(&contract, "svc")
+            .expect_err("refused")
+            .to_string();
+        assert!(message.contains("namespace `aBCV1`"), "{message}");
+    }
+
+    #[test]
+    fn a_namespace_named_as_another_export_of_the_entry_is_refused() {
+        let source = WIDGETS.replace(
+            "impl Widgets {\n",
+            "impl Widgets {\n    #[export(sync)]\n    pub fn t_v1() -> u32 { body() }\n",
+        );
+        let message = refused(&source, PROTO);
+        assert!(
+            message.contains("namespace `tV1`, a name the package already exports"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_file_without_a_version_segment_is_refused() {
+        for (tag, file, package) in [
+            ("ns-versionless-foreign", "acme/field.proto", "acme"),
+            ("ns-versionless-own", "svc/field.proto", "svc"),
+        ] {
+            let contract = compiled(tag, &[(file, package)]);
+            let message = namespaces(&contract, "svc")
+                .expect_err("refused")
+                .to_string();
+            assert!(
+                message.contains(&format!("`{file}`")) && message.contains("no `vN` segment"),
+                "{message}"
+            );
+        }
+    }
 
     #[test]
     fn every_enum_a_signature_reaches_is_re_exported_as_a_value() {

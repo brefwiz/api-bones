@@ -61,12 +61,14 @@
 //!   sessions of a connect once it sees a newer generation on it, within that owner. A call in
 //!   flight finishes on its own generation's session.
 //! - **`destinationAdmissible`.** Present (non-null) only for an anchored call
-//!   (`tls.ca` is the anchor, `cert` and `key` are null). The exchange resolves
+//!   (`tls.ca` is the anchor; `cert` and `key` are the caller's own identity,
+//!   or both null). The exchange resolves
 //!   the host itself, calls it with every resolved address (an IP-literal host
 //!   is checked before any socket is opened, the connected address again after
 //!   `connect`), and fails the call with `code: "PEER_DESTINATION_REFUSED"`
 //!   when any is refused. An anchored call also carries `peerAdmissible`, the
-//!   host name check over the verified chain. Its sessions never mix with an
+//!   check over the verified chain: of the host name, or of the SPIFFE ID the
+//!   caller expects. Its sessions never mix with an
 //!   unguarded call's.
 //! - **`peerAdmissible`.** Present (non-null) only for an in-fleet call, where
 //!   it is a wasm-bindgen `Closure` built by this module: bound to the wasm
@@ -100,6 +102,22 @@
 //! - `name === "AbortError"` or `"TimeoutError"`: `canceled`;
 //! - anything else: `unavailable` with the error's `message`.
 //!
+//! **A cookie jar.** A request carrying a `CookieJar` is sent as the session
+//! the jar holds (see `cookies.rs`): the cookie, origin and CSRF headers are
+//! plain entries of `headers`, and each `set-cookie` of a response is its own
+//! pair. A refusal handing over a new CSRF token is replayed with it, and that
+//! replay is the one replay of the request.
+//!
+//! **A request that never ran is replayed once.** The host marks a rejection
+//! `neverRan: true` when the peer provably did not process the request: a
+//! connection that was already established closed before a stream was opened
+//! for it, or the stream was refused with `REFUSED_STREAM`, which is also how
+//! `node:http2` ends a stream a GOAWAY with `NO_ERROR` excluded. The mark is a
+//! fact; the replay is decided here: once, on the same identity generation,
+//! with the timeout header rewritten to the time remaining, and not at all when
+//! none remains. The host keeps no connection that earned the mark. A failure to
+//! establish a connection carries no mark.
+//!
 //! Refusals Rust makes before it calls the exchange are typed errors too:
 //! `INSECURE_IN_FLEET` (an in-fleet `http:` URL), `WORKLOAD_IDENTITY_UNAVAILABLE`
 //! (no unix `SPIFFE_ENDPOINT_SOCKET`, or the Workload API stream failed) and
@@ -113,8 +131,9 @@
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use bytes::Bytes;
 use connectrpc::ConnectError;
@@ -127,6 +146,9 @@ use wasm_bindgen_futures::JsFuture;
 use web_sys::{AbortSignal, ReadableStream};
 
 use crate::anchor::{self, ServerAnchor};
+use crate::client_identity::ClientIdentity;
+use crate::cookies::Visit;
+use crate::deadline;
 use crate::fetch::{AbortOnDrop, FetchBody, header_of, js_error};
 use crate::identity::{self, Profile, Refusal, Svid};
 
@@ -251,29 +273,51 @@ struct AnchoredPeer {
     /// check refused.
     chain_refusals: Rc<Cell<u32>>,
     destination_refusals: Rc<Cell<u32>>,
+    /// Whether a SPIFFE ID is expected in place of a name of the host: the
+    /// chain check then refuses an identity, the host having verified the chain.
+    expects_identity: bool,
     chain: Closure<dyn Fn(JsValue) -> JsValue>,
     destination: Closure<dyn Fn(JsValue) -> JsValue>,
 }
 
 impl AnchoredPeer {
-    fn new(host: &str, fingerprint: String, generation: u32) -> Self {
+    fn new(
+        host: &str,
+        spiffe_ids: Arc<BTreeSet<String>>,
+        fingerprint: String,
+        generation: u32,
+    ) -> Self {
         let chain_refusals = Rc::new(Cell::new(0_u32));
         let counted = Rc::clone(&chain_refusals);
-        let want = host.to_owned();
+        let expects_identity = !spiffe_ids.is_empty();
+        let want = if expects_identity {
+            let ids: Vec<&str> = spiffe_ids.iter().map(String::as_str).collect();
+            ids.join(" or ")
+        } else {
+            host.to_owned()
+        };
+        let refusal = if expects_identity {
+            identity::PEER_IDENTITY_REFUSED
+        } else {
+            identity::PEER_ANCHOR_REFUSED
+        };
         let chain = Closure::<dyn Fn(JsValue) -> JsValue>::new(move |chain: JsValue| {
             let mut der = Vec::new();
             let admitted = Array::from(&chain).iter().all(|item| {
                 item.dyn_into::<Uint8Array>()
                     .map(|bytes| der.push(bytes.to_vec()))
                     .is_ok()
-            }) && anchor::admits_host(&der, &want).is_ok();
+            }) && if expects_identity {
+                identity::admits_any(&der, &spiffe_ids).is_ok()
+            } else {
+                anchor::admits_host(&der, &want).is_ok()
+            };
             if admitted {
                 JsValue::UNDEFINED
             } else {
                 counted.set(counted.get().saturating_add(1));
                 text(&format!(
-                    "{}: the server's certificate does not name {want}",
-                    identity::PEER_ANCHOR_REFUSED
+                    "{refusal}: the server's certificate does not name {want}"
                 ))
             }
         });
@@ -297,6 +341,7 @@ impl AnchoredPeer {
             generation,
             chain_refusals,
             destination_refusals,
+            expects_identity,
             chain,
             destination,
         }
@@ -310,12 +355,22 @@ thread_local! {
     static ANCHORED: RefCell<HashMap<String, Rc<AnchoredPeer>>> = RefCell::default();
 }
 
-fn anchored_peer(target: &Target, anchor: &ServerAnchor) -> Rc<AnchoredPeer> {
+fn anchored_peer(
+    target: &Target,
+    anchor: &ServerAnchor,
+    presented: Option<&ClientIdentity>,
+) -> Rc<AnchoredPeer> {
+    // A change of anchor, of presented identity or of expected peer is a new
+    // generation, so no session outlives what it was opened under.
+    let fingerprint = presented.map_or_else(
+        || anchor.fingerprint().to_owned(),
+        |presented| format!("{} {}", anchor.fingerprint(), presented.fingerprint()),
+    );
     ANCHORED.with(|peers| {
         let mut peers = peers.borrow_mut();
         let key = format!("{}:{}", target.host, target.port);
         let next = match peers.get(&key) {
-            Some(known) if known.fingerprint == anchor.fingerprint() => {
+            Some(known) if known.fingerprint == fingerprint => {
                 return Rc::clone(known);
             }
             Some(known) => known.generation.saturating_add(1),
@@ -323,7 +378,8 @@ fn anchored_peer(target: &Target, anchor: &ServerAnchor) -> Rc<AnchoredPeer> {
         };
         let peer = Rc::new(AnchoredPeer::new(
             &target.host,
-            anchor.fingerprint().to_owned(),
+            presented.map_or_else(Arc::default, |presented| Arc::clone(presented.peers())),
+            fingerprint,
             next,
         ));
         peers.insert(key, Rc::clone(&peer));
@@ -678,10 +734,12 @@ impl Target {
 /// its body stream.
 pub(crate) async fn send(
     anchor: Option<&ServerAnchor>,
+    presented: Option<&ClientIdentity>,
     method: &Method,
     uri: &Uri,
     headers: &HeaderMap,
     payload: &Bytes,
+    mut visit: Option<Visit>,
 ) -> Result<Response<FetchBody>, ConnectError> {
     let exchange = installed().map_err(|error| match anchor {
         Some(_) => Refusal::UnusableAnchor.into_error(
@@ -705,18 +763,17 @@ pub(crate) async fn send(
             target.host
         ))
     })?;
-    let anchored = anchor.map(|anchor| (anchored_peer(&target, anchor), anchor));
+    let anchored = anchor.map(|anchor| (anchored_peer(&target, anchor, presented), anchor));
 
     let anchored_connect = match &anchored {
         Some((peer, anchor)) => {
             let ca = anchor
                 .live_pem(anchor::now_unix())
                 .map_err(anchor::AnchorError::into_error)?;
-            let tls = object(&[
-                ("ca", text(&ca)),
-                ("cert", JsValue::NULL),
-                ("key", JsValue::NULL),
-            ]);
+            let (cert, key) = presented.map_or((JsValue::NULL, JsValue::NULL), |presented| {
+                (text(&presented.chain_pem()), text(&presented.key_pem()))
+            });
+            let tls = object(&[("ca", text(&ca)), ("cert", cert), ("key", key)]);
             Some((
                 target.connect(tls.into()),
                 peer.generation,
@@ -761,27 +818,18 @@ pub(crate) async fn send(
             }
         };
 
-    let pairs = headers
-        .iter()
-        .map(|(name, value)| {
-            Array::of2(
-                &text(name.as_str()),
-                &text(&String::from_utf8_lossy(value.as_bytes())),
-            )
-        })
-        .collect::<Array>();
     let guard = AbortOnDrop::new()?;
     let signal = guard.controller.signal();
     let path = uri
         .path_and_query()
         .map_or("/", http::uri::PathAndQuery::as_str);
-    let call = Call {
+    let mut call = Call {
         connect,
         owner: &owner,
         generation,
         method: method.as_str(),
         path,
-        headers: pairs,
+        headers: pairs_of(&stated(headers, &mut visit)),
         body: payload,
         signal: &signal,
         check: check.as_deref(),
@@ -791,16 +839,70 @@ pub(crate) async fn send(
     let anchored_before = anchored.as_ref().map_or((0, 0), |(peer, _)| {
         (peer.chain_refusals.get(), peer.destination_refusals.get())
     });
-    let head = call
-        .send(&exchange)
-        .await
-        .map_err(|error| match &anchored {
-            Some((peer, _)) => anchored_error(&error, peer, anchored_before),
-            None => exchange_error(&error, check.as_deref(), refusals_before),
-        })?;
-    guard.disarm();
+    let failed = |error: JsValue| match &anchored {
+        Some((peer, _)) => anchored_error(&error, peer, anchored_before),
+        None => exchange_error(&error, check.as_deref(), refusals_before),
+    };
+    // The request's one replay, taken by a send that never ran or by a refusal
+    // that handed the session a new CSRF token.
+    let sent = api_bones_rt::Instant::now();
+    let first = match call.send(&exchange).await {
+        Ok(head) => {
+            let head = parse_head(&head)?;
+            if keep(visit.as_ref(), &head) {
+                Ok(head)
+            } else {
+                return Ok(answered(guard, head, held));
+            }
+        }
+        Err(error) if never_ran(&error) => Err(error),
+        Err(error) => return Err(failed(error)),
+    };
+    let Some(again) = replay_headers(headers, sent) else {
+        return first
+            .map(|head| answered(guard, head, held))
+            .map_err(failed);
+    };
+    if let Ok((_, _, Some(refused))) = &first {
+        release(refused);
+    }
+    call.headers = pairs_of(&stated(&again, &mut visit));
+    let head = parse_head(&call.send(&exchange).await.map_err(failed)?)?;
+    keep(visit.as_ref(), &head);
+    Ok(answered(guard, head, held))
+}
 
-    let (status, headers, body) = parse_head(&head)?;
+/// A response head as the host answered it.
+type Head = (StatusCode, HeaderMap, Option<ReadableStream>);
+
+/// The headers of one send, stating what the session of `visit` sends.
+fn stated(headers: &HeaderMap, visit: &mut Option<Visit>) -> HeaderMap {
+    let mut headers = headers.clone();
+    if let Some(visit) = visit {
+        visit.state(&mut headers);
+    }
+    headers
+}
+
+/// Keeps what `head` sets in the session of `visit`, and answers whether it
+/// asks for the request to be replayed with the session's new CSRF token.
+fn keep(visit: Option<&Visit>, head: &Head) -> bool {
+    visit.is_some_and(|visit| visit.keep(head.0, &head.1))
+}
+
+/// Releases the body of a response nobody will read.
+fn release(body: &ReadableStream) {
+    let cancelled = body.cancel();
+    wasm_bindgen_futures::spawn_local(async move {
+        let _outcome = JsFuture::from(cancelled).await;
+    });
+}
+
+/// The response the codec layer reads, holding what its connection needs until
+/// the body is done with.
+fn answered(guard: AbortOnDrop, head: Head, held: Option<Rc<dyn Any>>) -> Response<FetchBody> {
+    guard.disarm();
+    let (status, headers, body) = head;
     let mut body = FetchBody::new(body);
     if let Some(held) = held {
         body = body.holding(held);
@@ -808,7 +910,37 @@ pub(crate) async fn send(
     let mut answer = Response::new(body);
     *answer.status_mut() = status;
     *answer.headers_mut() = headers;
-    Ok(answer)
+    answer
+}
+
+/// The headers of a request as the pairs the exchange takes.
+fn pairs_of(headers: &HeaderMap) -> Array {
+    headers
+        .iter()
+        .map(|(name, value)| {
+            Array::of2(
+                &text(name.as_str()),
+                &text(&String::from_utf8_lossy(value.as_bytes())),
+            )
+        })
+        .collect()
+}
+
+/// Whether the host marked the rejection as one of a request that never ran.
+fn never_ran(error: &JsValue) -> bool {
+    lookup(error, &["neverRan"]).and_then(|value| value.as_bool()) == Some(true)
+}
+
+/// The headers to replay a request with, its timeout stating what is left of
+/// the budget it stated when it was `sent`; `None` when nothing is left.
+fn replay_headers(headers: &HeaderMap, sent: api_bones_rt::Instant) -> Option<HeaderMap> {
+    let mut again = headers.clone();
+    let Some(budget) = deadline::timeout(headers) else {
+        return Some(again);
+    };
+    let spent = api_bones_rt::Instant::now().saturating_duration_since(sent);
+    let left = budget.checked_sub(spent).filter(|left| !left.is_zero())?;
+    deadline::rewrite(&mut again, left).then_some(again)
 }
 
 /// The Connect error of a rejected exchange: a refused peer when the call was
@@ -845,6 +977,10 @@ fn anchored_error(error: &JsValue, peer: &AnchoredPeer, before: (u32, u32)) -> C
     {
         return Refusal::PeerDestinationRefused
             .into_error("the peer is at an address that is never dialed");
+    }
+    if peer.expects_identity && peer.chain_refusals.get() > before.0 {
+        return Refusal::PeerIdentityRefused
+            .into_error("the peer did not present the expected identity");
     }
     if peer.chain_refusals.get() > before.0
         || code

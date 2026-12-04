@@ -12,6 +12,12 @@ Feature: A Layer 2 crate generates the wrapper of the package its manifest names
   output directory tracks an `api-surface.d.ts` or a `src/` file the generator
   did not write. An export of a surface that does not list the package belongs
   to another package and is left out of the snapshot.
+  The members of a oneof an args message declares are one parameter, named by
+  the oneof in lower camel case, in the `{ case, value }` shape of
+  protobuf-es. Generation is refused when protobuf-es respells the oneof's or
+  a member's name, and when the arguments message of a host interface method or
+  a client's options message declares a oneof.
+
   The `l2-methods.json` it writes resolves the endpoints of a Rust method per
   surface: one name on Types of different surfaces resolves to each surface's
   own endpoints, the same name on two Types of one surface is refused, and a
@@ -46,6 +52,37 @@ Feature: A Layer 2 crate generates the wrapper of the package its manifest names
     When the wrapper is generated for the crate "alpha"
     Then every generation succeeded
     And the TypeScript client of the crate "alpha" declares "export function echoFields(name: string, quantity: number, active: boolean, ratio: number, offset: bigint, note: string, limit: number, serial: bigint): EightFields"
+
+  @state:happy
+  Scenario: The members of a declared oneof are one parameter in the case and value shape
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" exports "echo_fields" taking the eight-field message "EightFields" whole
+    And the message the crate "alpha" takes whole declares the fields "limit" through "serial" as the oneof "grant_target"
+    When the wrapper is generated for the crate "alpha"
+    Then every generation succeeded
+    And the TypeScript client of the crate "alpha" declares 'export function echoFields(name: string, quantity: number, active: boolean, ratio: number, offset: bigint, note: string, grantTarget: { readonly case: "limit"; readonly value: number } | { readonly case: "serial"; readonly value: bigint }): EightFields'
+
+  @state:error
+  Scenario: A oneof whose name protobuf-es respells is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" exports "echo_fields" taking the eight-field message "EightFields" whole
+    And the message the crate "alpha" takes whole declares the fields "limit" through "serial" as the oneof "to_string"
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "protobuf-es respells the name `toString`"
+
+  @state:error
+  Scenario: A host interface whose method arguments declare a oneof is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" takes a host interface whose method arguments declare the oneof "proof"
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "declares the oneof `proof`, which a host interface cannot spell"
+
+  @state:error
+  Scenario: A TypeScript client options message that declares a oneof is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the client options of the crate "alpha" declare the oneof "scope"
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "declare the oneof `acme.v1.ClientOptions.scope`, which options cannot spell"
 
   @state:error
   Scenario: A crate whose package no surface lists is refused

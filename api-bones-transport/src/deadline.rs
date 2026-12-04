@@ -23,7 +23,7 @@ use http::{Extensions, HeaderMap, HeaderValue};
 
 const CONNECT_TIMEOUT: &str = "connect-timeout-ms";
 const GRPC_TIMEOUT: &str = "grpc-timeout";
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
 const CONNECT_MAX_DIGITS: usize = 10;
 const GRPC_MAX_VALUE: u128 = 99_999_999;
 
@@ -134,7 +134,7 @@ impl Budget {
 }
 
 /// The timeout the request's header states.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
 pub(crate) fn timeout(headers: &HeaderMap) -> Option<Duration> {
     if let Some(value) = headers.get(CONNECT_TIMEOUT) {
         return parse_connect(value.to_str().ok()?);
@@ -164,7 +164,7 @@ pub(crate) fn rewrite(headers: &mut HeaderMap, remaining: Duration) -> bool {
     true
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
 fn parse_connect(text: &str) -> Option<Duration> {
     if text.is_empty()
         || text.len() > CONNECT_MAX_DIGITS
@@ -175,7 +175,7 @@ fn parse_connect(text: &str) -> Option<Duration> {
     text.parse().ok().map(Duration::from_millis)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
 fn parse_grpc(text: &str) -> Option<Duration> {
     let unit = text.chars().next_back()?;
     let digits = &text[..text.len() - unit.len_utf8()];

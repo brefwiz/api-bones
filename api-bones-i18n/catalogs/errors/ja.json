@@ -45,5 +45,7 @@
   "bones.validation.range.title": "値が範囲外です。",
   "bones.validation.length.title": "長さが許可されていません。",
   "bones.validation.format.title": "形式が正しくありません。",
-  "bones.validation.email.title": "有効なメールアドレスを入力してください。"
+  "bones.validation.email.title": "有効なメールアドレスを入力してください。",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "クライアント ID がありません",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "この呼び出し元には提示できるクライアント ID がないため、別のサーバーには接続できません。"
 }

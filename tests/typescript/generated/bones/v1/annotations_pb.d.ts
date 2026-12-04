@@ -2197,6 +2197,16 @@ export declare const format: GenExtension<FieldOptions, ValueFormat>;
 export declare const references: GenExtension<FieldOptions, FieldReference>;
 
 /**
+ * The request-guard factory a guard package exports for this case of a
+ * requirement oneof. A requirement message annotates every case of the oneof
+ * or none. A string case hands its value to the factory; a bool case selects
+ * the factory when true.
+ *
+ * @generated from extension: string guard_factory = 5102383;
+ */
+export declare const guard_factory: GenExtension<FieldOptions, string>;
+
+/**
  * This enum value is output-only: the service reports it, but no request
  * may set it. A consumer that builds or validates a request, such as a
  * Terraform provider's schema or a conformance sampler, leaves it out of

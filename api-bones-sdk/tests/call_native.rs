@@ -18,7 +18,8 @@ use api_bones_batch::{Credential, CredentialAsk, CredentialSource, Identity};
 use api_bones_page::{PageInfo, PageOptions, PagedRequest, PagedResponse, RevisionCache};
 use api_bones_rt::BoxFuture;
 use api_bones_sdk::call::{
-    AbortFlag, Attempt, CALL_BUDGET, CallEnv, CanonicalPagedRequest, ListResponse, PageSend,
+    AbortFlag, Attempt, CALL_BUDGET, CallEnv, CanonicalPagedRequest, CookieJar, ListResponse,
+    PageSend,
 };
 use api_bones_sdk::{
     CALL_BUDGET_ELAPSED, CANCELED, CallCtx, Error, IDENTITY_CHANGED, SpanEnd, SpanKind, SpanSink,
@@ -154,6 +155,15 @@ async fn refusal_and_sends(env: CallEnv) -> (Error, usize) {
         .await
         .expect_err("refused");
     (refusal, sent.load(Ordering::SeqCst))
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_send_of_an_env_with_a_cookie_jar_carries_it() {
+    let jar = CookieJar::new("https://app.example.com").expect("origin");
+    let carried = attempts(steady().with_cookie_jar(Some(jar))).await;
+    assert!(format!("{:?}", carried[0]).contains("https://app.example.com"));
+    let bare = attempts(steady().with_cookie_jar(None)).await;
+    assert!(!format!("{:?}", bare[0]).contains("https://app.example.com"));
 }
 
 #[tokio::test(start_paused = true)]

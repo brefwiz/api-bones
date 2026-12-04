@@ -384,6 +384,54 @@ describe("the exchange over h2c", () => {
     }
   });
 
+  it("marks a refused stream as never run and serves the next call from a new session", async () => {
+    let served = 0;
+    const peer = await h2c((stream) => {
+      served += 1;
+      if (served === 1) {
+        stream.close(http2.constants.NGHTTP2_REFUSED_STREAM);
+        return;
+      }
+      stream.respond({ ":status": 200 });
+      stream.end("ok");
+    });
+    try {
+      await expect(host.exchange(request(peer.port))).rejects.toMatchObject({ neverRan: true });
+      expect(await read((await host.exchange(request(peer.port))).body)).toBe("ok");
+      expect(peer.sessions.length).toBe(2);
+    } finally {
+      await peer.stop();
+    }
+  });
+
+  it("marks a stream a clean GOAWAY excluded as never run", async () => {
+    const peer = await h2c((stream) => {
+      if (stream.id !== 1) {
+        stream.session?.goaway(http2.constants.NGHTTP2_NO_ERROR, 1);
+        return;
+      }
+      stream.respond({ ":status": 200 });
+      stream.end("ok");
+    });
+    try {
+      await read((await host.exchange(request(peer.port))).body);
+      await expect(host.exchange(request(peer.port))).rejects.toMatchObject({ neverRan: true });
+    } finally {
+      await peer.stop();
+    }
+  });
+
+  it("does not mark a request that may have run", async () => {
+    const peer = await h2c((stream) => stream.close(http2.constants.NGHTTP2_INTERNAL_ERROR));
+    try {
+      await expect(host.exchange(request(peer.port))).rejects.not.toHaveProperty("neverRan");
+    } finally {
+      await peer.stop();
+    }
+    // A connection that was never established is not replayed either.
+    await expect(host.exchange(request(peer.port, { owner: "module-b" }))).rejects.not.toHaveProperty("neverRan");
+  });
+
   it("does not leave a failed connection in the pool", async () => {
     const first = await h2c(() => undefined);
     const { port } = first;

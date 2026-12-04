@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use api_bones::connect::Idempotency;
+use api_bones_batch::{Credential, CredentialAsk, CredentialFuture, CredentialSource, Identity};
 use api_bones_page::{CanonicalPagedRequest, PageInfo, PageOptions, PagedRequest, PagedResponse};
 use api_bones_rt::{BoxFuture, MaybeSend};
 use api_bones_sdk::call::{Attempt, CallEnv, ListResponse, PageSend, StoreScope, not_modified};
@@ -529,6 +530,17 @@ pub async fn batch_get_widgets_send(
         .collect())
 }
 
+/// The widget claims the caller's own program keeps.
+#[client(host, proto = generated::contract::sdk::v1)]
+pub trait WidgetClaims {
+    /// Claims widget `widget_id` at `at_unix`; whether the claim was taken.
+    #[export(sync)]
+    fn claim(&self, widget_id: &str, at_unix: i64) -> bool;
+}
+
+/// The time every widget claim is made at, in milliseconds since the epoch.
+const CLAIMED_AT_UNIX: i64 = 1_900_000_000_123;
+
 /// The `Widgets` service.
 #[derive(Clone)]
 pub struct WidgetsClient(Conn);
@@ -587,6 +599,17 @@ impl WidgetsClient {
     pub fn draft(&self) -> Result<String, Error> {
         let store = self.0.env.store(StoreScope::Tab)?;
         Ok(store.get(DRAFT_KEY)?.unwrap_or_default())
+    }
+
+    /// Whether `claims` takes the claim of widget `widget_id`. Nothing is
+    /// sent.
+    #[export(sync, surface = "sdk-host-interface")]
+    pub fn claim_widget(
+        &self,
+        claims: &dyn WidgetClaims,
+        widget_id: String,
+    ) -> Result<bool, Error> {
+        Ok(claims.claim(&widget_id, CLAIMED_AT_UNIX))
     }
 
     /// The view of one widget: the widget as the server answered once, kept by
@@ -787,6 +810,41 @@ impl EventsClient {
     }
 }
 
+/// A credential the core asks before each send: a bearer token of one caller,
+/// tagged with the number of times it was renewed.
+#[client(object, credential)]
+pub struct HeldCredential {
+    subject: String,
+    org: String,
+    renewals: AtomicU32,
+}
+
+#[client(object, surface = "sdk-object-credential")]
+impl HeldCredential {
+    /// Who the credential speaks for.
+    #[export(sync)]
+    #[must_use]
+    pub fn subject(&self) -> String {
+        self.subject.clone()
+    }
+}
+
+impl CredentialSource for HeldCredential {
+    fn current(&self, ask: CredentialAsk) -> CredentialFuture<'_> {
+        let step = u32::from(ask.refresh);
+        let tag = self.renewals.fetch_add(step, Ordering::SeqCst) + step;
+        let token = format!("Bearer bones:{}:{}:{tag}", self.subject, self.org);
+        let credential = Credential {
+            identity: Identity {
+                subject: self.subject.clone(),
+                org: self.org.clone(),
+            },
+            headers: vec![("authorization".to_owned(), token.into_bytes())],
+        };
+        Box::pin(std::future::ready(Ok(credential)))
+    }
+}
+
 /// The attempt of the `OpenSession` call: the id of the session the server
 /// opened.
 pub async fn open_session_send(
@@ -829,6 +887,18 @@ from_ffi_host!(SessionClient);
 
 #[client(surface = "sdk-browser-host", proto = generated::contract::sdk::v1)]
 impl SessionClient {
+    /// A credential of `subject` in `org`, to authenticate another session
+    /// with.
+    #[export(sync, surface = "sdk-object-credential")]
+    #[must_use]
+    pub fn hold_credential(&self, subject: String, org: String) -> HeldCredential {
+        HeldCredential {
+            subject,
+            org,
+            renewals: AtomicU32::new(0),
+        }
+    }
+
     /// Opens a session: the server answers the id of the session and sets its
     /// cookie, which the host keeps.
     #[export]
@@ -858,6 +928,23 @@ impl SessionClient {
     }
 }
 
+/// Arithmetic that needs no client: a module of functions.
+#[client(surface = "sdk-client-module", proto = generated::contract::sdk::v1)]
+pub mod digits {
+    use api_bones_sdk::Error;
+
+    /// Twice `value`.
+    ///
+    /// # Errors
+    /// `invalid_argument` when twice `value` does not fit a `u32`.
+    #[export(sync)]
+    pub fn doubled(value: u32) -> Result<u32, Error> {
+        value
+            .checked_mul(2)
+            .ok_or_else(|| Error::invalid_argument(format!("twice {value} does not fit a u32")))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -881,6 +968,13 @@ mod tests {
         let size = NumbersClient::MAX_PAGE_SIZE;
         assert_eq!(NumbersClient::clamp(size, 1, size), size);
         assert_eq!(NumbersClient::clamp(size + 1, 1, size), size);
+    }
+
+    #[test]
+    fn the_digits_module_doubles_a_value_and_refuses_one_whose_double_does_not_fit() {
+        assert_eq!(digits::doubled(21).expect("42 fits"), 42);
+        let refused = digits::doubled(3_000_000_000).expect_err("6000000000 does not fit");
+        assert_eq!(refused.platform, "VALIDATION_FAILED");
     }
 
     #[test]
@@ -933,6 +1027,42 @@ mod tests {
         assert_eq!(label.text(), "sprocket (gear)", "a label outlives its view");
         drop((second, twin));
         assert_eq!(widgets.live_views(), before);
+    }
+
+    /// Claims that give one answer and keep what they were asked.
+    struct Claims {
+        answer: bool,
+        asked: Mutex<Vec<(String, i64)>>,
+    }
+
+    impl WidgetClaims for Claims {
+        fn claim(&self, widget_id: &str, at_unix: i64) -> bool {
+            self.asked
+                .lock()
+                .unwrap()
+                .push((widget_id.to_owned(), at_unix));
+            self.answer
+        }
+    }
+
+    #[test]
+    fn claiming_a_widget_asks_the_claims_once_and_returns_their_answer() {
+        let widgets = WidgetsClient::new("http://localhost:8080", CallEnv::anonymous())
+            .expect("a URI opens the client");
+        for answer in [true, false] {
+            let claims = Claims {
+                answer,
+                asked: Mutex::default(),
+            };
+            let claimed = widgets
+                .claim_widget(&claims, "w1".to_owned())
+                .expect("a claim is never refused");
+            assert_eq!(claimed, answer);
+            assert_eq!(
+                *claims.asked.lock().unwrap(),
+                [("w1".to_owned(), 1_900_000_000_123)]
+            );
+        }
     }
 
     /// A host store that keeps its entries in memory.

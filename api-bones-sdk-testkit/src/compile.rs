@@ -23,12 +23,22 @@ pub const KEYWORDS: [&str; 5] = ["Given", "When", "Then", "And", "But"];
 /// contract has no skip: a feature carrying one does not compile.
 pub const SKIP_TAGS: [&str; 3] = ["wip", "skip", "ignore"];
 
-/// The features the table does not compile: the object contracts, whose
-/// stateful handles each lane drives through its own literal steps (the Rust
-/// lane through the cucumber steps of `tests/steps/object.rs`, the TypeScript
-/// lane through `tests/sdk-call/typescript`). No program is compiled for them,
-/// no golden is recorded and no generator plans them.
-pub const LITERAL_STEP_FEATURES: [&str; 2] = ["sdk_object", "sdk_object_release"];
+/// The features the table does not compile: the object, credential-object,
+/// client-identity, cookie-jar, error-violation and host-interface contracts,
+/// whose stateful handles and caller-implemented interfaces each lane drives through its own
+/// literal steps (the Rust lane through its cucumber targets, the TypeScript
+/// lane through `tests/sdk-call/typescript`). No program is compiled for them, no
+/// golden is recorded and no generator plans them.
+pub const LITERAL_STEP_FEATURES: [&str; 8] = [
+    "sdk_client_identity",
+    "sdk_cookie_jar",
+    "sdk_error_violations",
+    "sdk_host_interface",
+    "sdk_host_interface_fault",
+    "sdk_object",
+    "sdk_object_credential",
+    "sdk_object_release",
+];
 
 /// Why a feature does not compile.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -793,6 +803,7 @@ pub fn validate_feature(compiled: &Compiled) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::program::HostSessionMember;
 
     const SDK_CALL: &str = include_str!("../../tests/sdk-call/features/sdk_call.feature");
     const SDK_OBJECT: &str = include_str!("../../tests/sdk-call/features/sdk_object.feature");
@@ -802,6 +813,8 @@ mod tests {
         include_str!("../../tests/sdk-browser/features/sdk_browser_host.feature");
     const SDK_FLEET_IDENTITY: &str =
         include_str!("../../tests/sdk-call/features/sdk_fleet_identity.feature");
+    const SDK_CLIENT_MODULE: &str =
+        include_str!("../../tests/sdk-call/features/sdk_client_module.feature");
     const SDK_OBJECT_RELEASE: &str =
         include_str!("../../tests/sdk-call/features/sdk_object_release.feature");
     const SDK_ERROR_CATALOGS: &str =
@@ -1086,6 +1099,7 @@ mod tests {
             compile_feature("sdk_host_capability", SDK_HOST_CAPABILITY),
             compile_feature("sdk_browser_host", SDK_BROWSER_HOST),
             compile_feature("sdk_fleet_identity", SDK_FLEET_IDENTITY),
+            compile_feature("sdk_client_module", SDK_CLIENT_MODULE),
         ]
         .map(|compiled| compiled.expect("every step has a row"));
         assert_eq!(compiled[1].program.scenarios.len(), 8);
@@ -1095,8 +1109,9 @@ mod tests {
         // 4 plain scenarios and the 28 non-English locales of the outline.
         assert_eq!(compiled[4].program.scenarios.len(), 32);
         assert_eq!(compiled[5].program.scenarios.len(), 1);
-        assert_eq!(compiled[6].program.scenarios.len(), 9);
+        assert_eq!(compiled[6].program.scenarios.len(), 12);
         assert_eq!(compiled[7].program.scenarios.len(), 2);
+        assert_eq!(compiled[8].program.scenarios.len(), 2);
         let table = rows();
         let mut used = vec![false; table.len()];
         for one in &compiled {
@@ -1587,6 +1602,15 @@ mod tests {
                 tab: "A".into(),
                 base: BrowserBase::Page,
                 in_memory_store: false,
+            },
+            Op::BrowserOpenBff {
+                id: "o".into(),
+                tab: "A".into(),
+            },
+            Op::BrowserOpenNaming {
+                id: "o".into(),
+                tab: "A".into(),
+                member: HostSessionMember::CookieJar,
             },
             Op::BrowserRecall {
                 id: "r".into(),

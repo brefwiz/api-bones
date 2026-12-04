@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { IntlMessageFormat } from "intl-messageformat";
-import type { BonesError } from "./errors.js";
+import type { BonesError, Violation } from "./errors.js";
 
 /** What {@link FormatErrorBinding.resolve_error} answers: the patterns of the first catalog key that resolves, in the locale Rust negotiated. */
 export interface Resolved {
@@ -14,12 +14,14 @@ export interface Resolved {
   readonly args: Readonly<Record<string, unknown>>;
 }
 
-/** The identity fields of a refusal, the only input that crosses the binding. */
+/** The identity fields of a refusal or of one of its violations, the only input that crosses the binding. */
 export interface ResolveInput {
   readonly code: string;
   readonly emitter: string;
   readonly platform: string;
   readonly args: Readonly<Record<string, unknown>>;
+  /** Present exactly for a violation: the rule that failed, empty when it names none. */
+  readonly rule?: string;
 }
 
 /** The wasm export {@link makeErrorFormatter} binds to. It throws the string `locale_not_loaded` when the negotiated locale's chunk is not registered. */
@@ -27,8 +29,14 @@ export interface FormatErrorBinding {
   resolve_error(error: ResolveInput, locale: string): Resolved;
 }
 
-/** What {@link formatError} reads of an error. */
-export type FormattableError = Pick<BonesError, "emitter" | "code" | "platform" | "args">;
+/** What {@link formatError} reads of an error, or one violation of it. */
+export type FormattableError = Pick<BonesError, "emitter" | "code" | "platform" | "args"> | Violation;
+
+function identityOf(error: FormattableError): ResolveInput {
+  const args = { ...error.args };
+  if ("rule" in error) return { code: "", emitter: "", platform: "", rule: error.rule, args };
+  return { code: error.code, emitter: error.emitter, platform: error.platform, args };
+}
 
 /** What a caller may pin when formatting. */
 export interface FormatErrorOptions {
@@ -73,10 +81,7 @@ export function makeErrorFormatter(
     checkTimeZone(timeZone);
     let resolved: Resolved;
     try {
-      resolved = binding.resolve_error(
-        { code: error.code, emitter: error.emitter, platform: error.platform, args: { ...error.args } },
-        locale,
-      );
+      resolved = binding.resolve_error(identityOf(error), locale);
     } catch (refused) {
       if (refused === "locale_not_loaded") throw new FormatErrorOptionError("locale_not_loaded");
       throw refused;

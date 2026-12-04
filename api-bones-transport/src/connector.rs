@@ -2,6 +2,7 @@
 //! The connector: DNS, TCP and TLS under the establishment bounds, handing
 //! back one erased I/O type whether the connection is cleartext or TLS.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::future::Future;
 use std::sync::Arc;
@@ -26,7 +27,8 @@ use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
 use crate::anchor::{self, ServerAnchor};
-use crate::identity::Refusal;
+use crate::client_identity::{ClientIdentity, ClientIdentityError};
+use crate::identity::{self, Refusal};
 
 /// What an HTTP/2 connection runs over.
 pub(crate) trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
@@ -174,6 +176,8 @@ fn millis(micros: u64) -> String {
 pub(crate) struct Connector {
     tls: Option<TlsConnector>,
     anchor: Option<Arc<ServerAnchor>>,
+    /// What an anchored dial presents of its own, when anything.
+    identity: Option<ClientIdentity>,
     tcp: Duration,
     establishment: Duration,
 }
@@ -189,6 +193,7 @@ impl Connector {
         Self {
             tls: tls.map(TlsConnector::from),
             anchor: None,
+            identity: None,
             tcp,
             establishment,
         }
@@ -205,6 +210,7 @@ impl Connector {
         Self {
             tls: None,
             anchor: Some(anchor),
+            identity: None,
             tcp,
             establishment,
         }
@@ -261,7 +267,7 @@ impl Connector {
         // An anchor with no live certificate refuses the call before any socket
         // is opened, so the peer never sees a connection it cannot serve.
         let tls = match &self.anchor {
-            Some(anchor) => Some(anchored_tls(anchor)?),
+            Some(anchor) => Some(anchored_tls(anchor, self.identity.as_ref())?),
             None => self.tls.clone(),
         };
         let tcp = self
@@ -277,10 +283,14 @@ impl Connector {
             .run(Phase::Tls, tls.connect(name, tcp))
             .await
             .map_err(|e| {
-                if self.anchor.is_some() && is_certificate_refusal(&e) {
+                if self.anchor.is_some() && is_identity_refusal(&e) {
+                    Refusal::PeerIdentityRefused
+                        .into_error("the peer did not present the expected identity")
+                        .with_source(e)
+                } else if self.anchor.is_some() && is_certificate_refusal(&e) {
                     Refusal::PeerAnchorRefused
                         .into_error(
-                            "the peer's chain is not vouched for by the anchor for this host",
+                            "the peer's chain is not vouched for by the anchor, or does not name the expected peer",
                         )
                         .with_source(e)
                 } else {
@@ -356,6 +366,12 @@ impl Connector {
         }
         Err(last.unwrap_or_else(|| ConnectError::unavailable("DNS lookup returned no address")))
     }
+
+    /// The same anchored connector presenting `identity`.
+    pub(crate) fn presenting(mut self, identity: ClientIdentity) -> Self {
+        self.identity = Some(identity);
+        self
+    }
 }
 
 /// Refuses a destination an anchored peer never reaches.
@@ -373,16 +389,25 @@ fn refuse_destination(ip: std::net::IpAddr) -> Result<(), ConnectError> {
 /// verifier adds to what the peer presents, no client certificate is offered,
 /// resumption is off and ALPN is `h2` alone. The protocol floor is TLS 1.2 with
 /// AEAD suites, rustls' own.
-fn anchored_tls(anchor: &ServerAnchor) -> Result<TlsConnector, ConnectError> {
+fn anchored_tls(
+    anchor: &ServerAnchor,
+    identity: Option<&ClientIdentity>,
+) -> Result<TlsConnector, ConnectError> {
     let provider = Arc::new(connectrpc::rustls::crypto::aws_lc_rs::default_provider());
-    let verifier = anchored_verifier(anchor, &provider)?;
+    let mut verifier = anchored_verifier(anchor, &provider)?;
+    verifier.peers = identity.map_or_else(Arc::default, |identity| Arc::clone(identity.peers()));
     let unusable = |detail: &str| Refusal::UnusableAnchor.into_error(detail);
-    let mut config = ClientConfig::builder_with_provider(provider)
+    let builder = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|_| unusable("no TLS protocol version is available"))?
         .dangerous()
-        .with_custom_certificate_verifier(Arc::new(verifier))
-        .with_no_client_auth();
+        .with_custom_certificate_verifier(Arc::new(verifier));
+    let mut config = match identity {
+        None => builder.with_no_client_auth(),
+        Some(identity) => builder
+            .with_client_auth_cert(identity.certificates(), identity.private_key())
+            .map_err(|_| ClientIdentityError::MalformedKey.into_error())?,
+    };
     config.resumption = Resumption::disabled();
     config.alpn_protocols = vec![b"h2".to_vec()];
     Ok(TlsConnector::from(Arc::new(config)))
@@ -416,6 +441,7 @@ fn anchored_verifier(
             .map(|der| CertificateDer::from(der.to_vec()))
             .collect(),
         algorithms: provider.signature_verification_algorithms,
+        peers: Arc::default(),
     })
 }
 
@@ -432,6 +458,9 @@ struct AnchoredVerifier {
     path_lens: Vec<Option<u32>>,
     intermediates: Vec<CertificateDer<'static>>,
     algorithms: WebPkiSupportedAlgorithms,
+    /// The SPIFFE IDs one of which the leaf must present in place of a name of
+    /// the host; empty when the host is what it must name.
+    peers: Arc<BTreeSet<String>>,
 }
 
 impl AnchoredVerifier {
@@ -460,9 +489,43 @@ fn admits_path_len(limit: Option<u32>, held: usize) -> Result<(), webpki::Error>
 
 /// A chain refusal, which [`is_certificate_refusal`] reads back.
 fn certificate_refusal(error: webpki::Error) -> connectrpc::rustls::Error {
+    certificate_error(error)
+}
+
+/// `cause` as the refusal of a certificate.
+fn certificate_error(
+    cause: impl std::error::Error + Send + Sync + 'static,
+) -> connectrpc::rustls::Error {
     connectrpc::rustls::Error::InvalidCertificate(CertificateError::Other(OtherError(Arc::new(
-        error,
+        cause,
     ))))
+}
+
+/// A leaf of a chain the anchor vouches for that is not the expected peer's.
+#[derive(Debug)]
+struct PeerNotNamed;
+
+impl std::fmt::Display for PeerNotNamed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the leaf does not present the expected identity")
+    }
+}
+
+impl std::error::Error for PeerNotNamed {}
+
+/// Whether a handshake failed because the peer is not the expected one.
+fn is_identity_refusal(error: &std::io::Error) -> bool {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<connectrpc::rustls::Error>())
+        .is_some_and(|inner| {
+            matches!(
+                inner,
+                connectrpc::rustls::Error::InvalidCertificate(CertificateError::Other(OtherError(
+                    cause
+                ))) if cause.is::<PeerNotNamed>()
+            )
+        })
 }
 
 impl ServerCertVerifier for AnchoredVerifier {
@@ -487,10 +550,15 @@ impl ServerCertVerifier for AnchoredVerifier {
             Some(&|verified: &webpki::VerifiedPath<'_>| self.within_root_path_len(verified)),
         )
         .map_err(certificate_refusal)?;
-        cert.verify_is_valid_for_subject_name(server_name)
-            .map_err(|_| {
-                connectrpc::rustls::Error::InvalidCertificate(CertificateError::NotValidForName)
-            })?;
+        if self.peers.is_empty() {
+            cert.verify_is_valid_for_subject_name(server_name)
+                .map_err(|_| {
+                    connectrpc::rustls::Error::InvalidCertificate(CertificateError::NotValidForName)
+                })?;
+        } else {
+            identity::admits_any(&[end_entity.to_vec()], &self.peers)
+                .map_err(|_| certificate_error(PeerNotNamed))?;
+        }
         Ok(ServerCertVerified::assertion())
     }
 
@@ -592,6 +660,52 @@ mod tests {
             &[],
             UnixTime::now(),
         )
+    }
+
+    /// A leaf under `issuer` that names [`PEER`] and the SPIFFE ID `id`.
+    fn workload_under(issuer: &Issued, id: &str) -> CertificateDer<'static> {
+        let key = rcgen::KeyPair::generate().expect("key");
+        let mut params = rcgen::CertificateParams::new(Vec::new()).expect("params");
+        params.subject_alt_names = vec![
+            rcgen::SanType::IpAddress(PEER),
+            rcgen::SanType::URI(id.try_into().expect("ia5")),
+        ];
+        params
+            .signed_by(&key, &issuer.cert, &issuer.key)
+            .expect("leaf")
+            .der()
+            .clone()
+    }
+
+    fn expecting(verifier: &mut AnchoredVerifier, ids: &[&str]) {
+        verifier.peers = Arc::new(ids.iter().map(|&id| id.to_owned()).collect());
+    }
+
+    #[test]
+    fn a_leaf_presenting_any_one_expected_id_is_admitted_and_no_other() {
+        let root = authority("root", None, None);
+        let mut verifier = verifier_over(&[&root]);
+        expecting(&mut verifier, &["spiffe://prod/a", "spiffe://prod/b"]);
+        for id in ["spiffe://prod/a", "spiffe://prod/b"] {
+            verify(&verifier, &workload_under(&root, id), &[]).expect(id);
+        }
+        for leaf in [workload_under(&root, "spiffe://prod/c"), leaf_under(&root)] {
+            let refused = verify(&verifier, &leaf, &[]).expect_err("not expected");
+            assert!(is_identity_refusal(&std::io::Error::other(refused)));
+        }
+    }
+
+    #[test]
+    fn no_expected_id_leaves_the_anchor_and_the_host_name_to_decide() {
+        let (root, other) = (
+            authority("root", None, None),
+            authority("other", None, None),
+        );
+        let mut verifier = verifier_over(&[&root]);
+        expecting(&mut verifier, &[]);
+        verify(&verifier, &workload_under(&root, "spiffe://prod/c"), &[]).expect("any id");
+        verify(&verifier, &leaf_under(&root), &[]).expect("no id");
+        verify(&verifier, &leaf_under(&other), &[]).expect_err("another anchor");
     }
 
     #[test]

@@ -987,6 +987,12 @@ extend google.protobuf.FieldOptions {
   // What this string field's value refers to. Absent means the field refers
   // to nothing declared. On a repeated field it applies to each element.
   FieldReference references = 5102378;
+
+  // The request-guard factory a guard package exports for this case of a
+  // requirement oneof. A requirement message annotates every case of the oneof
+  // or none. A string case hands its value to the factory; a bool case selects
+  // the factory when true.
+  string guard_factory = 5102383;
 }
 
 extend google.protobuf.EnumValueOptions {

@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: MIT
+#
+# Native member names of the sdk-client-module surface, for the generated
+# TypeScript test emitter. Row key: `[typescript."module.<facet>"]`; `owner` is
+# the qualifier a test writes before a module function, every other facet a
+# function of the module. Every other member comes from
+# `docs/sdkspec-sdk-call.members.toml`. rust has no emitter and no table
+# (direct backend); kotlin, swift, dart, python and go are not targets.
+
+schema = "bones.sdk.members.v1"
+surface = "sdk-client-module"
+targets = ["typescript"]
+
+[[surfaces]]
+id = "sdk-client-module"
+contract = "tests/sdk-call/features/sdk_client_module.feature"
+targets = ["typescript"]
+
+[surface_member]
+doubled = { row = "module.doubled", kind = "sync", sig = "`digits::doubled(value) -> Result<u32, Error>`", src = "A6" }
+
+[typescript."module.doubled"]
+member = "doubled"
+sig = "`doubled(value): number`"
+src = "A6"
+
+[typescript."module.owner"]
+member = "top-level exports of the package, callable once init() resolved"
+sig = "top-level exports of the package, callable once init() resolved"
+src = "A6"

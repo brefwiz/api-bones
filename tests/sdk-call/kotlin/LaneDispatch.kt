@@ -375,6 +375,7 @@ private class Lane(private val h: LaneHarness, private val scope: CoroutineScope
                 Wire.Command.OpCase.HANDLE -> op(cmd.handle)
                 Wire.Command.OpCase.GC -> gc(cmd.gc)
                 Wire.Command.OpCase.RESET -> unit()
+                Wire.Command.OpCase.GUARD -> unsupported("guard")
                 else -> unsupported("command ${cmd.opCase}")
             }
         } catch (e: ApiBonesError) {

@@ -43,13 +43,40 @@ pub fn descriptor() -> &'static Path {
 /// Panics when `root` cannot be written or the contract protos do not compile.
 #[must_use]
 pub fn compile(contract: &Path, root: &Path) -> PathBuf {
+    compile_with(contract, root, Vec::new())
+}
+
+/// The descriptor set of the test service's contract with every shipped
+/// `bones` proto, imported or not, which is what the contract package ships.
+///
+/// # Panics
+///
+/// Panics when the contract protos or the shipped protos cannot be compiled or
+/// written.
+#[must_use]
+pub fn shipped_descriptor() -> &'static Path {
+    static FILE: OnceLock<PathBuf> = OnceLock::new();
+    FILE.get_or_init(|| {
+        let root = std::env::temp_dir().join(format!(
+            "{}-{}-shipped-protos",
+            env!("CARGO_PKG_NAME"),
+            std::process::id()
+        ));
+        let shipped = api_bones_protos::files()
+            .map(|(relative, _)| relative.to_owned())
+            .filter(|relative| relative.starts_with("bones/"))
+            .collect();
+        compile_with(&repo().join("tests/l2/proto"), &root, shipped)
+    })
+}
+
+fn compile_with(contract: &Path, root: &Path, mut files: Vec<String>) -> PathBuf {
     let _ = fs::remove_dir_all(root);
     for (relative, bytes) in api_bones_protos::files() {
         let path = root.join(relative);
         fs::create_dir_all(path.parent().expect("a directory")).expect("created");
         fs::write(path, bytes).expect("a proto");
     }
-    let mut files = Vec::new();
     protos_under(contract, contract, &mut files);
     let mut compiler = protox::Compiler::new([contract, root]).expect("include paths");
     compiler.include_imports(true);

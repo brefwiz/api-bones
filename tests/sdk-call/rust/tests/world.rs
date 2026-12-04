@@ -36,8 +36,8 @@ use api_bones_sdk_call_fixture::paging::{
 use api_bones_test_service_l2::{ApiBonesSdk, Number, Tick, Widget as L2Widget, WidgetPart};
 use brefwiz_cucumber_steps::WarmupPool;
 use connectrpc::{
-    ConnectError, Encodable, ErrorCode, RequestContext, Response, Router, ServiceRequest,
-    ServiceResult,
+    ConnectError, Encodable, ErrorCode, ErrorDetail, RequestContext, Response, Router,
+    ServiceRequest, ServiceResult,
 };
 use cucumber::{given, then, when};
 use http::{HeaderMap, HeaderValue};
@@ -58,6 +58,8 @@ mod stream;
 mod support;
 #[path = "steps/ticks.rs"]
 mod ticks;
+#[path = "steps/violations.rs"]
+mod violations;
 
 use support::{batch_response, serve_loopback, unserved_widget_methods};
 
@@ -99,6 +101,10 @@ struct Seen {
     page_size: u32,
 }
 
+/// The Connect code, the service code and the further details a call is
+/// refused with.
+type Refusal = (ErrorCode, ErrorInfo, Vec<ErrorDetail>);
+
 /// The server's script and record, the caller's credential source and the
 /// caller's span record.
 #[derive(Debug, Default)]
@@ -106,9 +112,9 @@ struct Shared {
     widgets: Mutex<HashMap<String, String>>,
     /// The kind of each widget, by widget id; empty for a widget with none.
     kinds: Mutex<HashMap<String, String>>,
-    /// The widgets `GetWidget` refuses, by id, with the Connect code and the
-    /// service code it refuses them with.
-    refused_widgets: Mutex<HashMap<String, (ErrorCode, ErrorInfo)>>,
+    /// The widgets `GetWidget` refuses, by id, with the Connect code, the
+    /// service code and the further details it refuses them with.
+    refused_widgets: Mutex<HashMap<String, Refusal>>,
     /// How long the widgets server takes to answer each widget, in
     /// milliseconds.
     widget_delay_ms: AtomicU64,
@@ -361,11 +367,11 @@ impl WidgetsService for Service {
             tokio::time::sleep(Duration::from_millis(delay)).await;
         }
         watch.answered = true;
-        if let Some((code, info)) = lock(&self.0.refused_widgets).get(&asked.id).cloned() {
-            return Err(with_error_info(
-                ConnectError::new(code, "the widget is refused"),
-                &info,
-            ));
+        if let Some((code, info, details)) = lock(&self.0.refused_widgets).get(&asked.id).cloned() {
+            let mut refusal =
+                with_error_info(ConnectError::new(code, "the widget is refused"), &info);
+            refusal.details.extend(details);
+            return Err(refusal);
         }
         let name = lock(&self.0.widgets)
             .get(&asked.id)
@@ -2355,6 +2361,14 @@ fn when_clamp(world: &mut SdkCallWorld, value: u32, low: u32, high: u32) {
     world.static_answer = Some(api_bones_test_service_l2::NumbersClient::clamp(
         value, low, high,
     ));
+}
+
+#[when(expr = "the caller doubles {int} through the SDK module")]
+fn when_doubles(world: &mut SdkCallWorld, value: u32) {
+    match api_bones_test_service_l2::digits::doubled(value) {
+        Ok(answer) => world.static_answer = Some(answer),
+        Err(refusal) => world.refusal = Some(refusal),
+    }
 }
 
 #[when("the caller reads the largest page size through the SDK")]

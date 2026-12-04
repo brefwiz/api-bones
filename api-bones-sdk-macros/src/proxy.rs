@@ -25,6 +25,11 @@
 //! - The call's context is read by the lane's `Remote` as the call starts, so
 //!   the caller's trace fields cross with it; the generated code never names
 //!   `CallCtx`.
+//! - A `#[client]` module `m` gets a sibling module `m_proxy` behind the same
+//!   features, with a function for every export, named and typed like it, that
+//!   picks its arm the same way. The functions are defined inside `m`, so
+//!   their signatures resolve as the exports' own, and `m_proxy` re-exports
+//!   them; nothing is imported that the code does not use.
 //! - An object type `T` gets `TProxy(pub api_bones_sdk::lane::Client<T>)` and
 //!   its exports. An object crosses the lane as the id the lane keeps it under:
 //!   an export that returns one turns the id into its proxy
@@ -38,15 +43,18 @@
 //! Everything the code touches outside the crate is reached through
 //! `api_bones_sdk::__private` and `api_bones_sdk::lane`.
 
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+
 use api_bones_sdk_model::{
-    Client, Export, HandleKind, Input, Param, Return, Shape, Wire, export_name,
+    Client, Export, HandleKind, Input, Param, ProtoRef, Return, Shape, Wire, export_name,
 };
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-use syn::{Ident, Type};
+use syn::{Ident, Item, ItemMod, Type, UseTree};
 
-use crate::common::{head, private};
-use crate::wasm::{Member, message_path, named};
+use crate::common::{head, private, upper_camel};
+use crate::wasm::{Home, Member, message_path, named};
 
 /// The attribute that compiles an item only where the lane exists: with the
 /// consumer's features `testkit` and `uniffi` on a native target.
@@ -68,39 +76,11 @@ pub(crate) fn expand(
     members: &[Member],
 ) -> syn::Result<TokenStream> {
     let gate = gate();
-    let named_error = client.exports.iter().find_map(|export| match &export.ret {
-        Return::Result {
-            error: api_bones_sdk_model::ErrorRef::Named(name),
-            ..
-        }
-        | Return::Object {
-            error: Some(api_bones_sdk_model::ErrorRef::Named(name)),
-            ..
-        } => Some((export.method.as_str(), name.as_str())),
-        _ => None,
-    });
-    if let Some((method, error)) = named_error {
-        let message = format!(
-            "`{}::{method}` returns `Result<_, {error}>`: a test lane carries `api_bones_sdk::Error` alone, so the export must return that",
-            client.ty
-        );
-        return Ok(quote! {
-            #gate
-            ::core::compile_error!(#message);
-        });
+    if let Some(refusal) = named_error(client) {
+        return Ok(refusal);
     }
     let proxy = format_ident!("{}Proxy", client.ty);
-    let mut methods = Vec::new();
-    for (export, member) in client.exports.iter().zip(members) {
-        let shell = Shell {
-            service,
-            client,
-            self_ty,
-            export,
-            member,
-        };
-        methods.push(shell.expand()?);
-    }
+    let methods = shells(service, client, &Home::Impl(self_ty), members)?;
     if client.object {
         return Ok(quote! {
             #gate
@@ -167,6 +147,263 @@ pub(crate) fn expand(
     })
 }
 
+/// The proxy of one client module, in two parts.
+pub(crate) struct ModuleTwin {
+    /// Appended to the module: a function for every export, written where the
+    /// export's own signature is, so every name in it resolves as the export's
+    /// does, with no import; and the proxy of each object the module imports
+    /// by name, beside that import.
+    pub(crate) inside: TokenStream,
+    /// Beside the module: the aliases of the messages the functions encode and
+    /// decode, written where the attribute's `proto` path is, and the sibling
+    /// `<module>_proxy` that re-exports every function under its export's name.
+    pub(crate) beside: TokenStream,
+}
+
+/// The proxy of one client module. Nothing in it is imported unless it is used:
+/// the functions name the module's items through `self`, the messages through
+/// `super`, and an object's proxy where the module names the object.
+pub(crate) fn module(
+    service: &str,
+    client: &Client,
+    item: &ItemMod,
+    members: &[Member],
+) -> syn::Result<ModuleTwin> {
+    if let Some(refusal) = named_error(client) {
+        return Ok(ModuleTwin {
+            inside: TokenStream::new(),
+            beside: refusal,
+        });
+    }
+    let gate = gate();
+    let module = &item.ident;
+    let proxy = format_ident!("{module}_proxy");
+    let home = Home::Module(module);
+    let messages = Messages::Aliased {
+        module: upper_camel(module.to_string().trim_start_matches("r#")),
+        used: RefCell::new(Vec::new()),
+    };
+    let shells: Vec<Shell<'_>> = carried(client, members)
+        .map(|(export, member)| Shell {
+            service,
+            client,
+            home: &home,
+            export,
+            member,
+            messages: &messages,
+        })
+        .collect();
+    let functions = shells
+        .iter()
+        .map(Shell::expand)
+        .collect::<syn::Result<Vec<_>>>()?;
+    let reexports: Vec<TokenStream> = shells
+        .iter()
+        .map(|shell| {
+            let inner = shell.ident();
+            let outer = shell.name();
+            quote!(#inner as #outer)
+        })
+        .collect();
+    let objects: BTreeSet<String> = shells.iter().flat_map(Shell::objects_named).collect();
+    let imports = object_imports(item, &objects);
+    let aliases = messages.aliases();
+    let doc = format!("The test lane's twin of the module `{}`.", client.ty);
+    let reexport = (!reexports.is_empty()).then(|| {
+        quote! {
+            #[doc(inline)]
+            pub use super::#module::{#(#reexports),*};
+        }
+    });
+    Ok(ModuleTwin {
+        inside: quote! {
+            #(
+                #gate
+                #imports
+            )*
+            #(
+                #gate
+                #functions
+            )*
+        },
+        beside: quote! {
+            #(
+                #gate
+                #aliases
+            )*
+
+            #gate
+            #[doc = #doc]
+            pub mod #proxy {
+                #reexport
+            }
+        },
+    })
+}
+
+/// How the generated code names a proto message.
+enum Messages {
+    /// At its path as written: the code sits where the attribute does.
+    Written,
+    /// Through a private alias beside the module, written where the attribute
+    /// is, as `super::<alias>` from inside the module. `used` holds every path
+    /// named so far with its alias, so an alias exists only once it is used.
+    Aliased {
+        module: String,
+        used: RefCell<Vec<(String, syn::Path, Ident)>>,
+    },
+}
+
+impl Messages {
+    /// The type path of `message` as the generated code writes it.
+    fn path(&self, message: &ProtoRef) -> syn::Result<TokenStream> {
+        let path = message_path(message)?;
+        let Self::Aliased { module, used } = self else {
+            return Ok(quote!(#path));
+        };
+        let mut used = used.borrow_mut();
+        let alias = if let Some((_, _, alias)) =
+            used.iter().find(|(written, _, _)| *written == message.path)
+        {
+            alias.clone()
+        } else {
+            let alias = format_ident!("{module}LaneMessage{}", used.len());
+            used.push((message.path.clone(), path, alias.clone()));
+            alias
+        };
+        Ok(quote!(super::#alias))
+    }
+
+    /// The alias of every message named, as a type alias item.
+    fn aliases(&self) -> Vec<TokenStream> {
+        let Self::Aliased { used, .. } = self else {
+            return Vec::new();
+        };
+        used.borrow()
+            .iter()
+            .map(|(_, path, alias)| quote!(type #alias = #path;))
+            .collect()
+    }
+}
+
+/// The proxy import of every object in `objects` that `item` imports by name:
+/// the same path with the object's proxy at its end, under the proxy of the
+/// name it is bound to. An object the module defines, or reaches through a
+/// glob, has its proxy beside it already.
+fn object_imports(item: &ItemMod, objects: &BTreeSet<String>) -> Vec<TokenStream> {
+    let mut out = Vec::new();
+    for member in item.content.iter().flat_map(|(_, items)| items) {
+        let Item::Use(import) = member else {
+            continue;
+        };
+        let cfgs: Vec<_> = import
+            .attrs
+            .iter()
+            .filter(|attr| attr.path().is_ident("cfg"))
+            .collect();
+        let leading = import.leading_colon;
+        let mut leaves = Vec::new();
+        use_leaves(&import.tree, &mut Vec::new(), &mut leaves);
+        for (prefix, name, binding) in leaves {
+            if !objects.contains(&binding.to_string()) {
+                continue;
+            }
+            let name = format_ident!("{name}Proxy");
+            let binding = format_ident!("{binding}Proxy");
+            out.push(quote! {
+                #(#cfgs)*
+                use #leading #(#prefix::)* #name as #binding;
+            });
+        }
+    }
+    out
+}
+
+/// Every name `tree` imports: its path, its name and the name it is bound to.
+fn use_leaves(tree: &UseTree, prefix: &mut Vec<Ident>, out: &mut Vec<(Vec<Ident>, Ident, Ident)>) {
+    match tree {
+        UseTree::Path(path) => {
+            prefix.push(path.ident.clone());
+            use_leaves(&path.tree, prefix, out);
+            prefix.pop();
+        }
+        UseTree::Name(name) => out.push((prefix.clone(), name.ident.clone(), name.ident.clone())),
+        UseTree::Rename(rename) => {
+            out.push((prefix.clone(), rename.ident.clone(), rename.rename.clone()));
+        }
+        UseTree::Glob(_) => {}
+        UseTree::Group(group) => {
+            for tree in &group.items {
+                use_leaves(tree, prefix, out);
+            }
+        }
+    }
+}
+
+/// The gated `compile_error!` that replaces the proxy of a client with an
+/// export whose error a lane cannot carry.
+fn named_error(client: &Client) -> Option<TokenStream> {
+    let mut carried = client
+        .exports
+        .iter()
+        .filter(|export| export.ffi_unsupported().is_none());
+    let (method, error) = carried.find_map(|export| match &export.ret {
+        Return::Result {
+            error: api_bones_sdk_model::ErrorRef::Named(name),
+            ..
+        }
+        | Return::Object {
+            error: Some(api_bones_sdk_model::ErrorRef::Named(name)),
+            ..
+        } => Some((export.method.as_str(), name.as_str())),
+        _ => None,
+    })?;
+    let gate = gate();
+    let message = format!(
+        "`{}::{method}` returns `Result<_, {error}>`: a test lane carries `api_bones_sdk::Error` alone, so the export must return that",
+        client.ty
+    );
+    Some(quote! {
+        #gate
+        ::core::compile_error!(#message);
+    })
+}
+
+/// The proxy's function of every export a lane can carry, in source order: an
+/// export with no native binding has none.
+fn shells(
+    service: &str,
+    client: &Client,
+    home: &Home<'_>,
+    members: &[Member],
+) -> syn::Result<Vec<TokenStream>> {
+    carried(client, members)
+        .map(|(export, member)| {
+            Shell {
+                service,
+                client,
+                home,
+                export,
+                member,
+                messages: &Messages::Written,
+            }
+            .expand()
+        })
+        .collect()
+}
+
+/// Every export a lane can carry with its member, in source order.
+fn carried<'a>(
+    client: &'a Client,
+    members: &'a [Member],
+) -> impl Iterator<Item = (&'a Export, &'a Member)> {
+    client
+        .exports
+        .iter()
+        .zip(members)
+        .filter(|(export, _)| export.ffi_unsupported().is_none())
+}
+
 /// The proxy of the object type `ty`: its type and nothing else; its exports
 /// are the ones of the type's own `#[client(object)]` impl.
 pub(crate) fn object(ty: &Ident) -> TokenStream {
@@ -214,14 +451,16 @@ fn referent(ty: &Type) -> Option<&Ident> {
 struct Shell<'a> {
     service: &'a str,
     client: &'a Client,
-    self_ty: &'a Type,
+    home: &'a Home<'a>,
     export: &'a Export,
     member: &'a Member,
+    messages: &'a Messages,
 }
 
 impl Shell<'_> {
     fn expand(&self) -> syn::Result<TokenStream> {
-        let name = self.name();
+        let name = self.ident();
+        let hidden = matches!(self.home, Home::Module(_)).then(|| quote!(#[doc(hidden)]));
         let asyncness = self.member.asyncness.then(|| quote!(async));
         let receiver = (self.export.shape == Shape::Method).then(|| quote!(&self,));
         let inputs = self.inputs();
@@ -249,6 +488,7 @@ impl Shell<'_> {
             }
         };
         Ok(quote! {
+            #hidden
             pub #asyncness fn #name(#receiver #(#inputs),*) #output {
                 #body
             }
@@ -288,6 +528,28 @@ impl Shell<'_> {
             .filter(|(index, _)| self.object_param(*index).is_some())
             .map(|(_, (name, _))| name)
             .collect()
+    }
+
+    /// The name the proxy's function is defined under: its name on a client's
+    /// proxy and, inside a client module, a name of its own beside the export's,
+    /// which the sibling `<module>_proxy` re-exports as its name.
+    fn ident(&self) -> Ident {
+        match self.home {
+            Home::Impl(_) => self.name(),
+            Home::Module(_) => format_ident!("lane_twin_{}", self.name()),
+        }
+    }
+
+    /// The object types this export's function names by their proxy.
+    fn objects_named(&self) -> Vec<String> {
+        let params = (0..self.member.inputs.len())
+            .filter_map(|index| self.object_param(index))
+            .map(ToString::to_string);
+        let ret = match &self.export.ret {
+            Return::Object { name, .. } => Some(name.clone()),
+            _ => None,
+        };
+        params.chain(ret).collect()
     }
 
     /// The name of the proxy's function: the export's, a constant's in lower
@@ -332,7 +594,10 @@ impl Shell<'_> {
     /// The call of the real client, as the arm where no lane is installed.
     fn direct(&self) -> TokenStream {
         let method = &self.member.ident;
-        let self_ty = self.self_ty;
+        let item = match self.home {
+            Home::Impl(self_ty) => quote!(<#self_ty>::#method),
+            Home::Module(_) => quote!(self::#method),
+        };
         let args = self
             .member
             .inputs
@@ -347,8 +612,8 @@ impl Shell<'_> {
             });
         let call = match self.export.shape {
             Shape::Method => quote!(__client.#method(#(#args),*)),
-            Shape::Function => quote!(<#self_ty>::#method(#(#args),*)),
-            Shape::Constant => quote!(<#self_ty>::#method),
+            Shape::Function => quote!(#item(#(#args),*)),
+            Shape::Constant => item,
         };
         let call = if self.member.asyncness {
             quote!(#call.await)
@@ -454,7 +719,7 @@ impl Shell<'_> {
         let private = private();
         let message = match &self.export.args {
             Wire::Empty => return Ok(quote!(::std::vec::Vec::new())),
-            Wire::Message(message) => message_path(message)?,
+            Wire::Message(message) => self.messages.path(message)?,
             Wire::Wrapper(_) => {
                 return Err(named(&format!(
                     "export `{}`: its arguments arrive as a message of its own",
@@ -494,10 +759,10 @@ impl Shell<'_> {
         let private = private();
         match &self.export.ret {
             Return::Unit => Ok(quote!(#private::decode_empty)),
-            Return::Value(wire) => decode_of(wire, self.member.output.as_ref()),
-            Return::Result { ok, .. } => decode_of(ok, self.argument().as_ref()),
+            Return::Value(wire) => decode_of(self.messages, wire, self.member.output.as_ref()),
+            Return::Result { ok, .. } => decode_of(self.messages, ok, self.argument().as_ref()),
             Return::Handle { kind, item } => {
-                let each = decode_of(item, self.argument().as_ref())?;
+                let each = decode_of(self.messages, item, self.argument().as_ref())?;
                 Ok(match kind {
                     HandleKind::List => {
                         quote!(|__bytes: &[u8]| #private::decode_page(__bytes, #each))
@@ -514,14 +779,15 @@ impl Shell<'_> {
 }
 
 /// The function that reads one value of `wire` from its message's bytes; `ty`
-/// is the Rust type of a scalar's wrapper.
-fn decode_of(wire: &Wire, ty: Option<&Type>) -> syn::Result<TokenStream> {
+/// is the Rust type of a scalar's wrapper, and `messages` how a message is
+/// named.
+fn decode_of(messages: &Messages, wire: &Wire, ty: Option<&Type>) -> syn::Result<TokenStream> {
     let private = private();
     Ok(match wire {
         Wire::Empty => quote!(#private::decode_empty),
         Wire::Wrapper(_) => quote!(#private::decode_wrapped::<#ty>),
         Wire::Message(message) => {
-            let path = message_path(message)?;
+            let path = messages.path(message)?;
             quote!(#private::decode_strict::<#path>)
         }
     })
@@ -890,6 +1156,30 @@ mod tests {
     }
 
     #[test]
+    fn an_export_with_a_host_parameter_has_no_proxy_function() {
+        let source = r#"
+            #[client(host)]
+            pub trait Claims {}
+            #[error(emitter = "e")]
+            pub enum Mine {
+                #[error(code = "A", platform = "NOT_FOUND")]
+                A,
+            }
+            #[client(surface = "s", proto = generated::contract::sdk::v1)]
+            impl C {
+                #[export(sync)]
+                pub fn take(&self, claims: &dyn Claims) -> Result<(), Mine> { body() }
+                #[export(sync)]
+                pub fn label(&self) -> String { body() }
+            }
+        "#;
+        let text = flat(&built_from(source, |_| {}).expect("expanded"));
+        assert!(text.contains("pubfnlabel("), "{text}");
+        assert!(!text.contains("pubfntake("), "{text}");
+        assert!(!text.contains("compile_error"), "{text}");
+    }
+
+    #[test]
     fn a_pattern_parameter_is_not_a_named_input() {
         let sig: syn::Signature = syn::parse_quote!(fn f(&self, (a, b): (u32, u32), c: u32));
         let member = Member::of_fn(&sig);
@@ -1107,5 +1397,53 @@ mod tests {
         let object = format_ident!("WidgetView");
         let mapped = proxied(quote!(Result<(WidgetView, Other), Error>), &object);
         assert_eq!(flat(&mapped), "Result<(WidgetViewProxy,Other),Error>");
+    }
+
+    #[test]
+    fn a_module_imports_the_proxy_of_an_object_it_imports_by_name_and_nothing_else() {
+        let item: ItemMod = syn::parse_str(
+            "mod m { use super::{Widget, Other as O}; #[cfg(x)] use ::c::View as V; use d::*; use e::Part; }",
+        )
+        .expect("a module");
+        let objects: BTreeSet<String> = ["Widget", "V", "Part"].map(str::to_owned).into();
+        let imports: Vec<String> = object_imports(&item, &objects).iter().map(flat).collect();
+        assert_eq!(
+            imports,
+            [
+                "usesuper::WidgetProxyasWidgetProxy;",
+                "#[cfg(x)]use::c::ViewProxyasVProxy;",
+                "usee::PartProxyasPartProxy;",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_message_named_from_a_module_is_its_alias_beside_the_module_once() {
+        let messages = Messages::Aliased {
+            module: "Digits".to_owned(),
+            used: RefCell::new(Vec::new()),
+        };
+        let message = |path: &str| ProtoRef {
+            path: path.to_owned(),
+            full_name: String::new(),
+        };
+        let first = messages.path(&message("p::v1::A")).expect("a path");
+        let again = messages.path(&message("p::v1::A")).expect("a path");
+        let second = messages.path(&message("q::B")).expect("a path");
+        assert_eq!(flat(&first), "super::DigitsLaneMessage0");
+        assert_eq!(flat(&again), "super::DigitsLaneMessage0");
+        assert_eq!(flat(&second), "super::DigitsLaneMessage1");
+        let aliases: Vec<String> = messages.aliases().iter().map(flat).collect();
+        assert_eq!(
+            aliases,
+            [
+                "typeDigitsLaneMessage0=p::v1::A;",
+                "typeDigitsLaneMessage1=q::B;"
+            ]
+        );
+        assert!(
+            Messages::Written.aliases().is_empty(),
+            "written messages need no alias"
+        );
     }
 }

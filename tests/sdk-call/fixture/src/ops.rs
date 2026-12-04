@@ -4,7 +4,7 @@
 //! language owns any of it.
 //!
 //! Setup ops: `widget`, `widget_delay`, `refuse_widget`, `parts`, `pages`, `pages_seq`, `page_delay`, `ticks`, `tick_delay`,
-//! `refuse`, `refuse_stream_after_tick`, `expire_cursor`, `garble`, `revoke_session`.
+//! `refuse`, `refuse_unprocessed`, `unprocessed`, `refuse_stream_after_tick`, `expire_cursor`, `garble`, `revoke_session`.
 //! Gates: `hold`, `await_held`, `release`, `settle`.
 //! Observations: `mark`, `forget`, `seen`, `traceparents`, `count`, `page_size`, `budget`, `no_budget`,
 //! `budget_shrinks`, `traceparent_valid`, `traceparent_in`, `credential`,
@@ -17,7 +17,7 @@ use std::time::Duration;
 use api_bones::connect::{ErrorInfo, parse_rfc3339};
 use connectrpc::ErrorCode;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::scenario::{Dropped, Refusal, Scenario, Seen, Service, WidgetRefusal, cookie_of};
 
@@ -69,6 +69,11 @@ pub enum Op {
     Ticks { count: u32 },
     /// The events server waits `ms` before each tick.
     TickDelay { ms: u64 },
+    /// The next `first` HTTP/2 connections have their first stream refused
+    /// without being processed.
+    RefuseUnprocessed { first: usize },
+    /// Reads back how many streams were refused without being processed.
+    Unprocessed,
     /// The first `first` requests, to `service` or to every service, are
     /// refused as `kind`; a `resource_exhausted` refusal names a retry after
     /// of `retry_after_s` seconds.
@@ -368,6 +373,11 @@ impl Op {
                 script(scenario, |s| s.tick_ms = ms);
                 Ok(None)
             }
+            Self::RefuseUnprocessed { first } => {
+                scenario.owe_unprocessed(first);
+                Ok(None)
+            }
+            Self::Unprocessed => Ok(Some(json!(scenario.with(|s| s.unprocessed)))),
             Self::Refuse {
                 kind,
                 first,
@@ -720,6 +730,7 @@ mod tests {
             cookie: cookie.to_owned(),
             csrf: csrf.to_owned(),
             relayed: String::new(),
+            origin: String::new(),
         }
     }
 

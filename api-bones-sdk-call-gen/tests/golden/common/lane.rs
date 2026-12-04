@@ -87,6 +87,10 @@ pub fn exports(methods: &str) -> Vec<String> {
         .collect()
 }
 
+/// The exports that take a host interface: listed to the harness, with no arm,
+/// since a command cannot carry the caller's implementation.
+const HOST_TAKING: [&str; 1] = ["api_bones__WidgetsClient__claim_widget"];
+
 /// One language's lane: where its committed dispatch and its `l2-methods.json`
 /// are, and how to read the export arms of the committed file.
 pub struct Lane {
@@ -229,7 +233,7 @@ impl Lane {
         for export in &exports {
             assert_eq!(
                 arms.iter().filter(|(name, _)| name == export).count(),
-                1,
+                usize::from(!HOST_TAKING.contains(&export.as_str())),
                 "{export}"
             );
             assert_eq!(
@@ -239,6 +243,7 @@ impl Lane {
             );
         }
         let mut expected = exports.clone();
+        expected.retain(|name| !HOST_TAKING.contains(&name.as_str()));
         let mut carried: Vec<String> = arms.iter().map(|(name, _)| name.clone()).collect();
         expected.sort_unstable();
         carried.sort_unstable();

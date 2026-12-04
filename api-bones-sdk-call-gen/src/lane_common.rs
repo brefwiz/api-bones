@@ -244,7 +244,10 @@ pub(crate) fn object_type(ty: &str) -> &str {
 /// The `open` arms and the `call` arms of every client: `open` builds one
 /// client with methods, `call` runs one export, and `sdk` builds the whole SDK
 /// from the clients opened. An object type is never opened; its exports, and
-/// the exports that make or take an object, have call arms like any other.
+/// the exports that make or take an object, have call arms like any other. An
+/// export with a host interface parameter has none: a lane command carries no
+/// value the program implements, so its feature runs in each language's
+/// literal steps.
 ///
 /// # Errors
 ///
@@ -268,6 +271,9 @@ pub(crate) fn client_arms(
             opened.push(client);
         }
         for export in &client.exports {
+            if export.input.params().iter().any(|param| param.host) {
+                continue;
+            }
             calls.push_str(&call(client, export)?);
         }
     }
@@ -638,6 +644,43 @@ mod tests {
              call WidgetView.label;call Label.text;",
             "{calls}"
         );
+    }
+
+    #[test]
+    fn an_export_that_takes_a_host_interface_has_no_call_arm() {
+        let model = Model::from_source(
+            r#"
+            #[client(host, proto = pb)]
+            pub trait Claims { #[export(sync)] fn claim(&self, id: &str) -> bool; }
+            #[client(surface = "s", proto = pb)]
+            impl C {
+                #[export(sync)]
+                pub fn label(&self) -> bool { body() }
+                #[export(sync)]
+                pub fn take(&self, claims: &dyn Claims) -> bool { body() }
+            }
+            "#,
+        )
+        .expect("a model");
+        let methods = Methods {
+            service: "svc".to_owned(),
+            package: "p.q".to_owned(),
+            exports: ["label", "take"]
+                .map(|method| {
+                    let name = export_name("svc", "C", method).expect("a name");
+                    (name, "s".to_owned())
+                })
+                .to_vec(),
+        };
+        let (_, calls) = client_arms(
+            &model,
+            &methods,
+            |_| Ok(String::new()),
+            |client, export| Ok(format!("call {}.{};", client.ty, export.method)),
+            |_| String::new(),
+        )
+        .expect("arms");
+        assert_eq!(calls, "call C.label;");
     }
 
     fn facet_of(client: &str, method: &str) -> Option<&'static str> {

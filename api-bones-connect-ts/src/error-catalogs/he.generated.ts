@@ -47,6 +47,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.validation.range.title": "הערך מחוץ לטווח.",
   "bones.validation.length.title": "האורך אינו מותר.",
   "bones.validation.format.title": "הפורמט אינו תקין.",
-  "bones.validation.email.title": "הזינו כתובת אימייל תקינה."
+  "bones.validation.email.title": "הזינו כתובת אימייל תקינה.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "זהות לקוח חסרה",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "לקורא הזה אין זהות לקוח להציג, ולכן הוא לא יכול להתחבר לשרת אחר."
 };
 export default catalog;

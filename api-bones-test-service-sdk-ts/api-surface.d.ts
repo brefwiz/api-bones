@@ -4,12 +4,22 @@ import type { BatchItem, ListCall, SdkSession } from "@brefwiz/api-bones-sdk-run
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { CallOptions, ListOptions } from "./src/generated/types.js";
 import type { WatchArgs, WatchArgsSchema } from "./src/generated/proto/contract/sdk/v1/events_pb.js";
-import type { ClampArgs, ClampArgsSchema, EightFields, EightFieldsSchema, ListNumbersArgs, ListNumbersArgsSchema, Number as contract_sdk_v1_Number, NumberSchema as contract_sdk_v1_NumberSchema, NumbersOptions, NumbersOptionsSchema } from "./src/generated/proto/contract/sdk/v1/numbers_pb.js";
-import type { BatchGetWidgetsArgs, BatchGetWidgetsArgsSchema, GetWidgetArgs, GetWidgetArgsSchema, KindIsArgs, KindIsArgsSchema, ListWidgetPartsArgs, ListWidgetPartsArgsSchema, OpenViewArgs, OpenViewArgsSchema, RecalledWidgetNameArgs, RecalledWidgetNameArgsSchema, RememberDraftArgs, RememberDraftArgsSchema, RememberWidgetArgs, RememberWidgetArgsSchema, WidgetPart, WidgetPartSchema } from "./src/generated/proto/contract/sdk/v1/widgets_pb.js";
+import type { ClampArgs, ClampArgsSchema, DoubledArgs, DoubledArgsSchema, EightFields, EightFieldsSchema, ListNumbersArgs, ListNumbersArgsSchema, Number as contract_sdk_v1_Number, NumberSchema as contract_sdk_v1_NumberSchema, NumbersOptions, NumbersOptionsSchema } from "./src/generated/proto/contract/sdk/v1/numbers_pb.js";
+import type { BatchGetWidgetsArgs, BatchGetWidgetsArgsSchema, ClaimWidgetArgs, ClaimWidgetArgsSchema, GetWidgetArgs, GetWidgetArgsSchema, HoldCredentialArgs, HoldCredentialArgsSchema, KindIsArgs, KindIsArgsSchema, ListWidgetPartsArgs, ListWidgetPartsArgsSchema, OpenViewArgs, OpenViewArgsSchema, RecalledWidgetNameArgs, RecalledWidgetNameArgsSchema, RememberDraftArgs, RememberDraftArgsSchema, RememberWidgetArgs, RememberWidgetArgsSchema, WidgetPart, WidgetPartSchema } from "./src/generated/proto/contract/sdk/v1/widgets_pb.js";
 import type { Tick, TickSchema } from "./src/generated/proto/contract/v1/events_pb.js";
 import type { Widget, WidgetSchema } from "./src/generated/proto/contract/v1/widgets_pb.js";
 import type { Empty, EmptySchema } from "@bufbuild/protobuf/wkt";
 import type { BoolValue, BoolValueSchema, StringValue, StringValueSchema, UInt32Value, UInt32ValueSchema } from "@bufbuild/protobuf/wkt";
+import { credentialAnswer } from "@brefwiz/api-bones-sdk-runtime";
+
+export * as bonesSdkV1 from "./src/generated/ns/bones_sdk_v1.js";
+export * as bonesV1 from "./src/generated/ns/bones_v1.js";
+export * as contractSdkV1 from "./src/generated/ns/contract_sdk_v1.js";
+export * as contractV1 from "./src/generated/ns/contract_v1.js";
+/** Implemented by the caller. It is asked synchronously, and only the boolean `true` is a yes. */
+export interface WidgetClaims {
+  claim(widgetId: string, atUnix: bigint): boolean;
+}
 
 /** What the entry takes besides the session: the server's address and the options of its clients. */
 export interface ApiBonesSdkOptions {
@@ -38,6 +48,7 @@ export declare class WidgetsClient {
   recalledWidgetName(id: string): string;
   rememberDraft(text: string): void;
   draft(): string;
+  claimWidget(claims: WidgetClaims, widgetId: string): boolean;
   openView(id: string, opts?: CallOptions): Promise<WidgetView>;
   sameWidget(a: WidgetView, b: WidgetView): boolean;
   liveViews(): number;
@@ -67,8 +78,17 @@ export declare class EventsClient {
   watch(ticks: number, opts?: CallOptions): AsyncIterable<Tick>;
 }
 
+export declare class HeldCredential {
+  private constructor();
+  free(): void;
+  [Symbol.dispose](): void;
+  subject(): string;
+  [credentialAnswer](refresh: boolean, signal: AbortSignal): Promise<Uint8Array>;
+}
+
 export declare class SessionClient {
   private constructor();
+  holdCredential(subject: string, org: string): HeldCredential;
   openSession(opts?: CallOptions): Promise<string>;
   whoAmI(opts?: CallOptions): Promise<string>;
 }
@@ -81,5 +101,8 @@ export declare function clamp(value: number, low: number, high: number): number;
 
 /** Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
 export declare function echoFields(name: string, quantity: number, active: boolean, ratio: number, offset: bigint, note: string, limit: number, serial: bigint): EightFields;
+
+/** Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
+export declare function doubled(value: number): number;
 
 export declare function apiBonesSdk(session: SdkSession, opts?: ApiBonesSdkOptions): Promise<ApiBonesSdk>;

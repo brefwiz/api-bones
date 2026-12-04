@@ -45,5 +45,7 @@
   "bones.validation.range.title": "값이 범위를 벗어났어요.",
   "bones.validation.length.title": "길이가 허용되지 않아요.",
   "bones.validation.format.title": "형식이 올바르지 않아요.",
-  "bones.validation.email.title": "올바른 이메일 주소를 입력해 주세요."
+  "bones.validation.email.title": "올바른 이메일 주소를 입력해 주세요.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "클라이언트 ID 없음",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "이 호출자에게는 제시할 클라이언트 ID가 없어 다른 서버에 연결할 수 없습니다."
 }

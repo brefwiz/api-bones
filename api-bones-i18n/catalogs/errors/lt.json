@@ -45,5 +45,7 @@
   "bones.validation.range.title": "Reikšmė yra už leistino intervalo ribų.",
   "bones.validation.length.title": "Ilgis neleidžiamas.",
   "bones.validation.format.title": "Formatas netinkamas.",
-  "bones.validation.email.title": "Įveskite galiojantį el. pašto adresą."
+  "bones.validation.email.title": "Įveskite galiojantį el. pašto adresą.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "Trūksta kliento tapatybės",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Šis iškvietėjas neturi kliento tapatybės, kurią galėtų pateikti, todėl negali prisijungti prie kito serverio."
 }

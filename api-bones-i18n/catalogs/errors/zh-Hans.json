@@ -45,5 +45,7 @@
   "bones.validation.range.title": "值超出范围。",
   "bones.validation.length.title": "长度不被允许。",
   "bones.validation.format.title": "格式无效。",
-  "bones.validation.email.title": "请输入有效的电子邮件地址。"
+  "bones.validation.email.title": "请输入有效的电子邮件地址。",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "缺少客户端身份",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "此调用方没有可出示的客户端身份，因此无法连接到其他服务器。"
 }
