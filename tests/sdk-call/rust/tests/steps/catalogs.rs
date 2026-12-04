@@ -32,7 +32,7 @@ async fn refuse(
         emitter: EMITTER.to_owned(),
         ..ErrorInfo::from_code(code)
     };
-    lock(&world.shared.refused_widgets).insert(id, (connect, with_args(info)));
+    lock(&world.shared.refused_widgets).insert(id, (connect, with_args(info), Vec::new()));
     serve(world).await;
 }
 

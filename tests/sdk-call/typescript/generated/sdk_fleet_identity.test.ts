@@ -11,7 +11,7 @@ import { Judge, Outcomes, Projector, taken } from "./Projector.ts";
 // The scenarios of the feature `sdk_fleet_identity`: one flat test each, run by the host kit.
 // A scenario of the error catalogs opens its own module instance of the package (`SdkCallKit.freshSdk`).
 // The suite runs as one process (`node --test --test-isolation=none`).
-SdkCallKit.pin("2072809efb62cfcd24c8732292c46d9f8c8ed50882b149ff48b3714b2d8c5d11", "b47f2f432d5d66c0bff7dff9443827d64cd147890cf92de30ec00feebf502d11");
+SdkCallKit.pin("693c353eafb4e4d64796a75525d43a607bbda43644729e20b61d3aed8a350f7c", "05bf9f6e602f3460890b82432c9fcb3039d37ba9fa897a6d24f03f37f85c3dbb");
 
 test("A call to an in-fleet host over plain http is refused before it is sent", async () => {
   await SdkCallKit.scenario("A call to an in-fleet host over plain http is refused before it is sent", "a_call_to_an_in_fleet_host_over_plain_http_is_refused_before_it_is_sent", 6, null, async (sc) => {

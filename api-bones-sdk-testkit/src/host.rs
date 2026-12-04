@@ -24,6 +24,7 @@ use tokio::runtime::Handle;
 use crate::census::{self, Subject};
 use crate::step;
 use crate::wire::boundary as bpb;
+use api_bones_sdk::relay;
 
 /// The `FfiHost` of one client the lane opened: the env the step built for it.
 pub struct LaneHost {
@@ -199,12 +200,25 @@ impl FfiHost for LaneHost {
     }
 
     fn span_start(&self, start: Vec<u8>) -> Vec<u8> {
+        let start = span_start_of(&start);
+        // Events of the core cross as a span of their own: held, never counted
+        // or shown to the sink.
+        if let Some(start) = start.as_ref().filter(|start| start.name == relay::SPAN) {
+            if let Some(events) = start
+                .attributes
+                .get(relay::ATTRIBUTE)
+                .and_then(JsonValue::as_str)
+            {
+                self.parts.relayed.push(events.to_owned());
+            }
+            return span_started(&SpanStarted::default());
+        }
         self.count("host.span_start");
         let started = self
             .parts
             .sink
             .as_ref()
-            .zip(span_start_of(&start))
+            .zip(start)
             .map(|(sink, start)| SpanSink::start(sink.as_ref(), &start))
             .unwrap_or_default();
         span_started(&started)
@@ -221,7 +235,7 @@ impl FfiHost for LaneHost {
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use api_bones_batch::Identity;
     use api_bones_sdk::__private::{
@@ -417,6 +431,55 @@ mod tests {
         assert_eq!(*sink.starts.lock().expect("lock"), [start()]);
     }
 
+    /// Counts the events of the thread it is the subscriber of.
+    #[derive(Default)]
+    struct Events(Arc<AtomicUsize>);
+
+    impl tracing::Subscriber for Events {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn event(&self, _: &tracing::Event<'_>) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    #[test]
+    fn the_span_that_carries_events_is_held_and_neither_counted_nor_shown_to_the_sink() {
+        let sink = Arc::new(Recording::default());
+        let parts = HostParts {
+            sink: Some(sink.clone()),
+            ..HostParts::default()
+        };
+        let relayed = parts.relayed.clone();
+        let host = host_with(parts, None);
+        let events = r#"[["DEBUG","core",[["name","s","a"]]],["WARN","core",[]]]"#;
+        let carrier = SpanStart {
+            name: relay::SPAN.to_owned(),
+            attributes: BTreeMap::from([(relay::ATTRIBUTE.to_owned(), JsonValue::from(events))]),
+            ..start()
+        };
+        let before = census::global().count();
+        let started = span_started(&host.span_start(span_start(&carrier))).expect("a SpanStarted");
+        assert_eq!(started, SpanStarted::default());
+        assert_eq!(census::global().count(), before);
+        assert!(
+            sink.starts.lock().expect("lock").is_empty(),
+            "no start recorded"
+        );
+        let seen = Events::default();
+        let count = Arc::clone(&seen.0);
+        tracing::subscriber::with_default(seen, || relayed.emit());
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+    }
+
     #[test]
     fn a_span_end_reaches_the_sink_with_its_status_error_and_attributes() {
         let sink = Arc::new(Recording::default());
@@ -462,7 +525,10 @@ mod tests {
         let started = span_started(&host.span_start(vec![0xff, 0xff])).expect("answers");
         assert_eq!(started, SpanStarted::default());
         host.span_end(vec![0xff, 0xff]);
-        assert!(sink.starts.lock().expect("lock").is_empty());
+        assert!(
+            sink.starts.lock().expect("lock").is_empty(),
+            "no start recorded"
+        );
         assert!(sink.ends.lock().expect("lock").is_empty());
     }
 

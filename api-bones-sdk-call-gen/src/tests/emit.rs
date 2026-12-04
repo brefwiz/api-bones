@@ -1123,7 +1123,7 @@ impl Planned {
         function: SyncFn,
         args: &Value,
     ) -> anyhow::Result<(&str, Vec<Bound>)> {
-        let member = self.row(&format!("sync.{}", tag(&function)))?;
+        let member = self.row(function.rows().1)?;
         let bound = ordered_names(&format!("`{member}`"), function.params(), args)?;
         Ok((member, bound))
     }

@@ -39,6 +39,10 @@ pub(crate) const HOST_SURFACE: &str = "sdk-host-capability";
 /// rows.
 pub(crate) const CATALOG_SURFACE: &str = "sdk-error-catalogs";
 
+/// The surface of the client-module members file, which carries only
+/// `module.*` rows.
+pub(crate) const MODULE_SURFACE: &str = "sdk-client-module";
+
 /// The row a refused host fault asks for; no target has it, on purpose.
 const FAULT_ROW: &str = "host.fault";
 
@@ -60,6 +64,8 @@ const KNOWN_ROWS: &[&str] = &[
     "sync.echo_fields",
     "sync.max_page_size",
     "sync.owner",
+    "module.doubled",
+    "module.owner",
     "arg.page_size",
     "arg.prefetch",
     "arg.trace",
@@ -236,8 +242,9 @@ impl Members {
                 || file.surface == OBJECT_SURFACE
                 || file.surface == FLEET_SURFACE
                 || file.surface == HOST_SURFACE
-                || file.surface == CATALOG_SURFACE,
-            "surface is `{}`, not `{SURFACE}`, `{OBJECT_SURFACE}`, `{FLEET_SURFACE}`, `{HOST_SURFACE}` or `{CATALOG_SURFACE}`",
+                || file.surface == CATALOG_SURFACE
+                || file.surface == MODULE_SURFACE,
+            "surface is `{}`, not `{SURFACE}`, `{OBJECT_SURFACE}`, `{FLEET_SURFACE}`, `{HOST_SURFACE}`, `{CATALOG_SURFACE}` or `{MODULE_SURFACE}`",
             file.surface
         );
         let mut tables: BTreeMap<String, BTreeMap<String, RawRow>> = BTreeMap::new();
@@ -528,8 +535,9 @@ fn call_rows(rows: &mut Vec<String>, op: &Op) {
             push(rows, &format!("call.{method}"));
         }
         Op::Sync { function, .. } => {
-            push(rows, "sync.owner");
-            push(rows, &format!("sync.{}", tag(function)));
+            let (owner, member) = function.rows();
+            push(rows, owner);
+            push(rows, member);
         }
         Op::ListOpen {
             client,
@@ -809,7 +817,7 @@ fn golden_rows(rows: &mut Vec<String>, golden: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use api_bones_sdk_testkit::program::{Client, ErrorExpect};
+    use api_bones_sdk_testkit::program::{Client, ErrorExpect, SyncFn};
     use serde_json::json;
 
     const FILE: &str = r#"
@@ -1008,6 +1016,24 @@ src = "C1"
     }
 
     #[test]
+    fn the_client_module_members_file_gives_typescript_both_rows_and_no_other_target() {
+        let module = Members::parse(include_str!(
+            "../../../docs/sdkspec-sdk-client-module.members.toml"
+        ))
+        .unwrap();
+        assert_eq!(module.targets().collect::<Vec<_>>(), ["typescript"]);
+        let (owner, member) = SyncFn::Doubled.rows();
+        for key in [owner, member] {
+            assert!(
+                matches!(module.cell("typescript", key), Cell::Locked { .. }),
+                "{key}"
+            );
+            assert!(matches!(module.cell("kotlin", key), Cell::Missing), "{key}");
+        }
+        assert_eq!(module.surface_member("doubled").unwrap().row, member);
+    }
+
+    #[test]
     fn the_members_file_of_the_docs_parses_with_every_row_locked() {
         let members =
             Members::parse(include_str!("../../../docs/sdkspec-sdk-call.members.toml")).unwrap();
@@ -1026,6 +1052,7 @@ src = "C1"
                         && !key.starts_with("host.")
                         && !key.starts_with("browser.")
                         && !key.starts_with("catalog.")
+                        && !key.starts_with("module.")
                 })
                 .filter(|key| matches!(members.cell(target, key), Cell::Missing))
                 .collect();

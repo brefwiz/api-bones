@@ -12,7 +12,9 @@ Feature: A Layer 2 crate generates the Swift package that fronts its uniffi buil
   that lists the package names an endpoint the crate does not serve, when a
   parameter of an export is a Swift keyword, and when a client's options message
   declares a field that carries a root, a certificate, a pin, a verifier, a
-  TLS setting or a trust decision. An export of a surface that does not list
+  TLS setting or a trust decision, or declares a oneof. The members of a oneof
+  an args message declares are one parameter of an enum; a list's page size
+  in a oneof and a oneof named as another parameter are refused. An export of a surface that does not list
   the package belongs to another package and is left out.
 
   After any read of the walk by pages, whether the list ran out or the read
@@ -86,6 +88,39 @@ Feature: A Layer 2 crate generates the Swift package that fronts its uniffi buil
     And the bindgen output declares "apiBonesNumbersclientClamp(args: Data)" as "apiBonesNumbersclientClamp(req: Data)"
     When the Swift wrapper is generated
     Then the generation is refused with "func apiBonesNumbersclientClamp(args:) throws"
+
+  @state:happy
+  Scenario: The members of a declared oneof are one parameter of an enum
+    Given the test service's Layer 2 crate, its SPEC and its swift bindgen output
+    And the contract declares the fields "limit" through "serial" as the oneof "grant_target"
+    When the Swift wrapper is generated
+    Then the generation succeeded
+    And the client source declares "public enum EightFieldsGrantTarget: Sendable {"
+    And the client source declares "case serial(UInt64)"
+    And the client source declares "public static func echoFields(name: String, quantity: UInt32, active: Bool, ratio: Double, offset: Int64, note: String, grantTarget: EightFieldsGrantTarget) throws -> Contract_Sdk_V1_EightFields"
+    And the client source declares "case .serial(let value): args.serial = value"
+
+  @state:error
+  Scenario: A client options message that declares a oneof is refused
+    Given the test service's Layer 2 crate, its SPEC and its swift bindgen output
+    And the numbers client's options declare the oneof "scope"
+    When the Swift wrapper is generated
+    Then the generation is refused with "declare the oneof `contract.sdk.v1.NumbersOptions.scope`, which options cannot spell"
+
+  @state:error
+  Scenario: A list page size that is a member of a oneof is refused
+    Given the test service's Layer 2 crate, its SPEC and its swift bindgen output
+    And the contract declares the fields "page_size" through "page_size" as the oneof "paging"
+    When the Swift wrapper is generated
+    Then the generation is refused with "the page size of a list cannot be a member of a oneof"
+
+  @state:error
+  Scenario: A oneof named as another parameter is refused
+    Given the test service's Layer 2 crate, its SPEC and its swift bindgen output
+    And the contract renames the field "note" to "grantTarget"
+    And the contract declares the fields "limit" through "serial" as the oneof "grant_target"
+    When the Swift wrapper is generated
+    Then the generation is refused with "another parameter is already named `grantTarget`"
 
   @state:error
   Scenario: A SPEC that lists no swift package is refused

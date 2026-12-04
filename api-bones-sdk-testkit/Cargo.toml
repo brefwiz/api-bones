@@ -57,6 +57,10 @@ sha2 = "0.10"
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"], optional = true }
 uniffi = { version = "0.31", features = ["tokio"], optional = true }
 
+[dev-dependencies]
+# Counts the events the lane's host relays.
+tracing = "0.1.44"
+
 [build-dependencies]
 api-bones-protos = { version = "0.12.0", path = "../api-bones-protos", registry = "brefwiz", optional = true }
 connectrpc-build = { version = "0.9", default-features = false, optional = true }

@@ -16,6 +16,15 @@
       ]
     },
     {
+      "export": "api_bones__HeldCredential__subject",
+      "type": "HeldCredential",
+      "rust": "subject",
+      "typescript": "subject",
+      "surface": "sdk-object-credential",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
       "export": "api_bones__Label__text",
       "type": "Label",
       "rust": "text",
@@ -61,6 +70,15 @@
       "endpoints": [
         "contract.v1.NumbersService/ListNoSideEffects"
       ]
+    },
+    {
+      "export": "api_bones__SessionClient__hold_credential",
+      "type": "SessionClient",
+      "rust": "hold_credential",
+      "typescript": "holdCredential",
+      "surface": "sdk-object-credential",
+      "kind": "sync",
+      "endpoints": []
     },
     {
       "export": "api_bones__SessionClient__open_session",
@@ -132,6 +150,15 @@
       "endpoints": [
         "contract.v1.WidgetsService/BatchGetWidgets"
       ]
+    },
+    {
+      "export": "api_bones__WidgetsClient__claim_widget",
+      "type": "WidgetsClient",
+      "rust": "claim_widget",
+      "typescript": "claimWidget",
+      "surface": "sdk-host-interface",
+      "kind": "sync",
+      "endpoints": []
     },
     {
       "export": "api_bones__WidgetsClient__draft",
@@ -219,6 +246,15 @@
       "rust": "same_widget",
       "typescript": "sameWidget",
       "surface": "sdk-object",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
+      "export": "api_bones__digits__doubled",
+      "type": "digits",
+      "rust": "doubled",
+      "typescript": "doubled",
+      "surface": "sdk-client-module",
       "kind": "sync",
       "endpoints": []
     }

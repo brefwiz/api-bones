@@ -53,6 +53,8 @@ mod attempt;
 #[doc(hidden)]
 pub mod host;
 mod identity;
+#[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+mod jar;
 mod refusal;
 mod reopen;
 mod run;
@@ -73,6 +75,9 @@ use api_bones_page::{
     RevisionCache,
 };
 use api_bones_rt::{BoxFuture, MaybeSend, MaybeSync, SharedFn};
+use api_bones_transport::ClientPresentation;
+#[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+use api_bones_transport::anchor::ServerAnchor;
 use connectrpc::ConnectError;
 use connectrpc::client::ClientConfig;
 use futures_util::{Stream as FutureStream, StreamExt as _, stream};
@@ -80,7 +85,8 @@ use futures_util::{Stream as FutureStream, StreamExt as _, stream};
 pub use abort::{AbortFlag, Aborted};
 pub use api_bones_batch::not_modified;
 pub use api_bones_page::{CanonicalPagedRequest, ListMetadata, ListResponse};
-pub use attempt::{Attempt, WithDeadline};
+pub use api_bones_transport::{CookieJar, SessionCookie};
+pub use attempt::{Attempt, WithCall};
 pub use store::{HostStore, KEY_PREFIX, Store, StoreFault, StoreScope};
 
 use crate::ctx::CallCtx;
@@ -129,6 +135,17 @@ pub struct CallEnv {
     /// The Layer 2 surface the env's client belongs to; the host's stores are
     /// partitioned by it.
     surface: Option<Arc<str>>,
+    /// The browser session a host that is not a browser calls as.
+    pub(crate) jar: Option<CookieJar>,
+    /// The client identity the env presents, or why what a host language
+    /// stated is unusable:
+    /// [`CallEnv::at`] admits the server it is presented to, and every send
+    /// carries it.
+    pub(crate) presentation: Option<Result<ClientPresentation, ConnectError>>,
+    /// The bytes of the session a host language holds; [`CallEnv::at`] makes
+    /// the env's jar over them.
+    #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+    jar_cell: Option<Arc<dyn jar::JarCell>>,
     /// What the host supplied to keep entries in. An env of a native process
     /// has none.
     stores: HostStores,
@@ -149,6 +166,8 @@ pub struct CallEnv {
     /// Only the test lane's host asks.
     #[cfg(all(feature = "testkit", not(target_arch = "wasm32")))]
     pub(crate) anonymous: bool,
+    #[cfg(all(feature = "testkit", not(target_arch = "wasm32")))]
+    pub(crate) relayed: crate::relay::Relayed,
     /// The credential refreshes in flight, shared by every call of the env
     /// and its clones.
     pub(crate) flights: RefreshFlights,
@@ -179,6 +198,10 @@ impl CallEnv {
             origin: None,
             service_origin: None,
             surface: None,
+            jar: None,
+            presentation: None,
+            #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+            jar_cell: None,
             stores: HostStores::default(),
             unauthenticated: None,
             #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
@@ -189,6 +212,8 @@ impl CallEnv {
             credentialed: false,
             #[cfg(all(feature = "testkit", not(target_arch = "wasm32")))]
             anonymous: false,
+            #[cfg(all(feature = "testkit", not(target_arch = "wasm32")))]
+            relayed: crate::relay::Relayed::default(),
             flights: RefreshFlights::default(),
         }
     }
@@ -234,6 +259,7 @@ impl CallEnv {
             credentials: (!self.anonymous).then(|| Arc::clone(&self.credentials)),
             sink: self.tracer.sink(),
             unauthenticated: self.unauthenticated.clone(),
+            relayed: self.relayed.clone(),
         }
     }
 
@@ -248,12 +274,29 @@ impl CallEnv {
     /// revision. The cache holds one slot per caller identity, so envs of
     /// different callers may share it; a call that finds its identity changed
     /// or is refused as unauthenticated drops its own caller's slot. A list
-    /// caches only on an env bound to a server with [`CallEnv::at`]. When the
+    /// caches only on an env bound to a server with [`CallEnv::at`]. A bound
+    /// env that holds a cookie jar or a client identity uses its own empty
+    /// cache in place of `cache`: two sessions, or two certificates, may
+    /// answer to one credential identity. When the
     /// session behind the credential ends, the env drops the slots it filled:
     /// a credential read that fails (rejects, or answers no credential) drops
     /// every one, and a read of another caller drops the earlier caller's.
     #[must_use]
-    pub fn with_revision_cache(mut self, cache: RevisionCache) -> Self {
+    pub fn with_revision_cache(self, cache: RevisionCache) -> Self {
+        if self.origin.is_some() && self.is_own_client() {
+            self.holding(RevisionCache::default())
+        } else {
+            self.holding(cache)
+        }
+    }
+
+    /// Whether the env calls as a session or a certificate of its own.
+    fn is_own_client(&self) -> bool {
+        self.jar.is_some() || self.presentation.is_some()
+    }
+
+    /// The env filling and replaying `cache`, as a session of its own over it.
+    fn holding(mut self, cache: RevisionCache) -> Self {
         let inner = self
             .session
             .take()
@@ -263,6 +306,84 @@ impl CallEnv {
         self.session = Some(session);
         self.cache = Some(cache);
         self
+    }
+
+    /// The env with an empty cache in place of the one it holds, if any.
+    fn with_empty_cache(self) -> Self {
+        if self.cache.is_some() {
+            self.holding(RevisionCache::default())
+        } else {
+            self
+        }
+    }
+
+    /// The env once its cookie jar or client identity was set: one already
+    /// bound to a server replays nothing it held before.
+    fn client_changed(self) -> Self {
+        if self.origin.is_some() {
+            self.with_empty_cache()
+        } else {
+            self
+        }
+    }
+
+    /// The client identity a send presents, once the server the env is bound
+    /// to admits it and the cookie jar: either may have been set after
+    /// [`CallEnv::at`].
+    ///
+    /// # Errors
+    /// Why the client identity is unusable, or as [`CookieJar::admit`] and
+    /// [`ClientPresentation::admit`] refuse the server.
+    pub(crate) fn admitted(&self) -> Result<Option<ClientPresentation>, ConnectError> {
+        let presentation = self.presentation.clone().transpose()?;
+        if let Some(origin) = &self.origin {
+            let uri: http::Uri = origin
+                .parse()
+                .map_err(|_| ConnectError::invalid_argument("base_url is not a URI"))?;
+            if let Some(jar) = &self.jar {
+                jar.admit(&uri)?;
+            }
+            if let Some(presentation) = &presentation {
+                presentation.admit(&uri)?;
+            }
+        }
+        Ok(presentation)
+    }
+
+    /// The same env presenting the same client identity to a server the closed
+    /// CA set `trust_pem` vouches for, in place of the anchor it held; no
+    /// other root is trusted. The server's leaf must present any one of
+    /// `peer_spiffe_ids`; with none it must name the URL host. What was
+    /// expected before is dropped. The cookie jar, tracer, stores and revision
+    /// cache are kept.
+    ///
+    /// # Errors
+    /// `failed_precondition` `NO_CLIENT_IDENTITY` for an env without a client
+    /// identity; why the identity the host stated is unusable;
+    /// `invalid_argument` on a browser host, which owns its trust, for a
+    /// `trust_pem` that is not a usable anchor and for an entry that is not a
+    /// SPIFFE ID.
+    #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+    pub fn trusting(&self, trust_pem: &str, peer_spiffe_ids: &[String]) -> Result<Self, Error> {
+        let held = self
+            .presentation
+            .as_ref()
+            .ok_or_else(Error::no_client_identity)?
+            .as_ref()
+            .map_err(Clone::clone)?;
+        // A host that cannot present an identity cannot choose a trust either.
+        held.admit(&http::Uri::from_static("https://anchored.invalid"))?;
+        let anchor = ServerAnchor::from_pem(trust_pem.as_bytes())
+            .map_err(|_| Error::invalid_argument("trust_pem is not a closed set of live CAs"))?;
+        let peers: Vec<&str> = peer_spiffe_ids.iter().map(String::as_str).collect();
+        let identity = held
+            .identity()
+            .clone()
+            .expecting_peers(&peers)
+            .map_err(api_bones_transport::ClientIdentityError::into_error)?;
+        let mut env = self.clone();
+        env.presentation = Some(Ok(ClientPresentation::new(&anchor, &identity)));
+        Ok(env)
     }
 
     /// The client configuration of the server at `base_url`, and this env
@@ -275,15 +396,24 @@ impl CallEnv {
     /// `WORKLOAD_IDENTITY_UNAVAILABLE` over `https`.
     ///
     /// # Errors
-    /// `invalid_argument` when `base_url` is not a URI; on a native target,
+    /// `invalid_argument` when `base_url` is not a URI, or is not one the env's
+    /// cookie jar admits ([`CookieJar::admit`]); on a native target,
     /// `INSECURE_IN_FLEET` or `WORKLOAD_IDENTITY_UNAVAILABLE` for a host of the
-    /// fleet.
+    /// fleet. An env of a host that states a client identity is refused as
+    /// [`ClientPresentation::admit`] refuses, or with why the identity is
+    /// unusable; the identity replaces the workload identity.
     pub fn at(&self, base_url: &str) -> Result<(ClientConfig, Self), Error> {
         let uri: http::Uri = base_url
             .parse()
             .map_err(|_| Error::invalid_argument("base_url is not a URI"))?;
+        if let Some(jar) = &self.jar {
+            jar.admit(&uri)?;
+        }
+        if let Some(presentation) = &self.presentation {
+            presentation.as_ref().map_err(Clone::clone)?.admit(&uri)?;
+        }
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(host) = uri.host() {
+        if let Some(host) = uri.host().filter(|_| self.presentation.is_none()) {
             api_bones_transport::identity::refuse_without_identity(
                 uri.scheme_str().unwrap_or_default(),
                 host,
@@ -293,8 +423,51 @@ impl CallEnv {
         env.origin = Some(Arc::from(uri.to_string()));
         env.service_origin = store::service_origin(&uri).map(Arc::from);
         #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
-        env.join_signals(&uri);
+        {
+            if let Some(cell) = &env.jar_cell {
+                env.jar = Some(jar::hosted_jar(&uri, Arc::clone(cell))?);
+            }
+        }
+        // A session or a certificate of its own caches apart.
+        if env.is_own_client() {
+            env = env.with_empty_cache();
+        }
+        #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+        {
+            env.join_signals(&uri);
+        }
         Ok((ClientConfig::new(uri), env))
+    }
+
+    /// The same env whose calls are made as the browser session whose bytes
+    /// `cell` holds, once [`CallEnv::at`] names its page origin.
+    #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+    pub(crate) fn with_jar_cell(mut self, cell: Arc<dyn jar::JarCell>) -> Self {
+        self.jar_cell = Some(cell);
+        self
+    }
+
+    /// The same env whose every send presents `presentation`, to a server its
+    /// anchor vouches for, once [`CallEnv::at`] admits that server. An env
+    /// already bound to a server takes an empty revision cache of its own. A
+    /// browser presents its own certificates, so [`CallEnv::at`] and every
+    /// send refuse such an env there.
+    #[must_use]
+    pub fn presenting(mut self, presentation: ClientPresentation) -> Self {
+        self.presentation = Some(Ok(presentation));
+        self.client_changed()
+    }
+
+    /// [`presenting`](Self::presenting) what a host language states of its own
+    /// client identity, which may be why it is unusable: such an env sends
+    /// nothing.
+    #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+    pub(crate) fn stating_presentation(
+        mut self,
+        presentation: Result<ClientPresentation, ConnectError>,
+    ) -> Self {
+        self.presentation = Some(presentation);
+        self.client_changed()
     }
 
     /// The same env that learns of, and tells, the end of its session through
@@ -309,7 +482,8 @@ impl CallEnv {
     /// what the env drops when the session ends: the pages it holds for it.
     #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
     fn join_signals(&mut self, base: &http::Uri) {
-        self.credentialed = api_bones_transport::takes_session_path(base);
+        self.credentialed =
+            self.presentation.is_none() && api_bones_transport::takes_session_path(base);
         self.signals = match (&self.signal_host, &self.service_origin) {
             (Some(host), Some(origin)) => {
                 let session = self.session.clone();
@@ -330,6 +504,19 @@ impl CallEnv {
     #[must_use]
     pub fn service_origin(&self) -> Option<String> {
         self.service_origin.as_deref().map(str::to_owned)
+    }
+
+    /// The same env whose calls are made as the browser session `jar` holds,
+    /// when the host has one: every send of every call carries it. A browser
+    /// keeps its own cookies, so on a browser host such a call is refused with
+    /// `failed_precondition`. An env already bound to a server takes an empty
+    /// revision cache of its own, whether a jar is set or removed, and every
+    /// send of a jar that does not admit that server ([`CookieJar::admit`]) is
+    /// refused with `invalid_argument`.
+    #[must_use]
+    pub fn with_cookie_jar(mut self, jar: Option<CookieJar>) -> Self {
+        self.jar = jar;
+        self.client_changed()
     }
 
     /// The same env for a client of the Layer 2 surface `surface` (the

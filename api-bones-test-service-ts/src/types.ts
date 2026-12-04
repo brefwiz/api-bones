@@ -12,18 +12,33 @@ export interface Seen {
   ifNoneMatch: string;
   /** The page size a list request asked for; zero for any other request or none asked. */
   pageSize: number;
+  /** The `cookie` header; empty when the request carried none. */
+  cookie: string;
+  /** The `origin` header; empty when the request carried none. */
+  origin: string;
+  /** The `x-csrf-token` header; empty when the request carried none. */
+  csrf: string;
 }
 
 /**
  * How `GetWidget` refuses a widget, with a service code of the emitter `api-bones-test-service`:
  * `WIDGET_LOCKED` names a `holder`, `WIDGET_EMBARGOED` an RFC 3339 instant `until`, and
- * `WIDGET_RETIRED`, which no catalog carries, names none.
+ * `WIDGET_RETIRED`, which no catalog carries, names none. `VALIDATION_FAILED`, with no emitter,
+ * refuses the request as invalid and names the `violations`, one detail each, in order.
  */
 export interface WidgetRefusal {
-  code: "WIDGET_LOCKED" | "WIDGET_EMBARGOED" | "WIDGET_RETIRED";
+  code: "WIDGET_LOCKED" | "WIDGET_EMBARGOED" | "WIDGET_RETIRED" | "VALIDATION_FAILED";
   holder?: string;
   until?: string;
+  violations?: WidgetViolation[];
 }
+
+/**
+ * One violation detail of a refusal: the field and the rule that failed, with the `bound` the
+ * message of that rule takes under the rule's name when it has one; or a detail of the violation
+ * type whose bytes decode as no violation.
+ */
+export type WidgetViolation = { field: string; rule: string; bound?: number } | { unreadable: true };
 
 /** What a scenario scripts on the server; a `null` clears a scripted change. */
 export interface Patch {
@@ -51,6 +66,10 @@ export interface Patch {
   exhausted?: { count: number; retryAfterSeconds: number };
   /** Answer the next `count` requests as an internal failure, which the SDK never retries; a whole number. */
   failing?: number;
+  /** Refuse the next `count` requests for want of a new CSRF token, handing over `csrf-rotated`. */
+  staleCsrf?: number;
+  /** Refuse the next `count` HTTP/2 streams with `REFUSED_STREAM`, which states they were never processed. */
+  refuseUnprocessed?: number;
   switchTo?: string | null;
   switchOnPage?: { index: number; subject: string } | null;
   refreshTo?: string | null;

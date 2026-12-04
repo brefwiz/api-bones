@@ -44,6 +44,9 @@ pub const SESSION_COOKIE: &str = "bw_session";
 /// the page echoes it back in.
 pub const CSRF_HEADER: &str = "x-csrf-token";
 
+/// The CSRF token a `csrf` refusal hands over.
+pub const ROTATED_CSRF: &str = "csrf-rotated";
+
 /// The header that relays the identity of a caller from one peer to another.
 pub const RELAYED_HEADER: &str = "brefwiz-relayed-credential";
 
@@ -76,6 +79,9 @@ pub enum Refusal {
     Unavailable,
     Internal,
     ResourceExhausted,
+    /// Refused for want of the session's CSRF token, handing over
+    /// [`ROTATED_CSRF`].
+    Csrf,
 }
 
 /// A refusal the script still owes.
@@ -111,6 +117,8 @@ pub struct Seen {
     /// The header that relays a caller's identity; empty when the request
     /// carried none.
     pub relayed: String,
+    /// The `Origin` header; empty when the request carried none.
+    pub origin: String,
 }
 
 /// A request to park, named by the gate that holds it.
@@ -162,6 +170,10 @@ pub(crate) struct State {
     /// The number of requests seen when the script last marked a window.
     pub mark: usize,
     owed: Vec<Owed>,
+    /// The streams the server still refuses without processing them.
+    unprocessed_owed: usize,
+    /// The streams the server refused without processing them.
+    pub unprocessed: usize,
     gates: HashMap<String, Gate>,
     in_flight: usize,
     last_activity: Instant,
@@ -221,6 +233,7 @@ pub struct Arrival<'a> {
     pub cookie: String,
     pub csrf: String,
     pub relayed: String,
+    pub origin: String,
 }
 
 /// What admitting a request decided.
@@ -321,6 +334,8 @@ impl Scenario {
                 seen: Vec::new(),
                 mark: 0,
                 owed: Vec::new(),
+                unprocessed_owed: 0,
+                unprocessed: 0,
                 gates: HashMap::new(),
                 in_flight: 0,
                 last_activity: Instant::now(),
@@ -365,6 +380,20 @@ impl Scenario {
         });
     }
 
+    /// Owes `first` streams refused without being processed.
+    pub(crate) fn owe_unprocessed(&self, first: usize) {
+        self.with(|state| state.unprocessed_owed += first);
+    }
+
+    /// Spends an owed refusal of an unprocessed stream; whether any was owed.
+    pub(crate) fn take_unprocessed(&self) -> bool {
+        self.with(|state| {
+            let owed = state.unprocessed_owed > 0;
+            state.unprocessed_owed = state.unprocessed_owed.saturating_sub(1);
+            owed
+        })
+    }
+
     /// Records the request and decides how it goes on: counted as in flight,
     /// parked by a gate, or refused.
     #[must_use]
@@ -383,6 +412,7 @@ impl Scenario {
             cookie: arrival.cookie.clone(),
             csrf: arrival.csrf.clone(),
             relayed: arrival.relayed.clone(),
+            origin: arrival.origin.clone(),
         });
         let method = arrival.method;
         let arrived = state.seen.iter().filter(|s| s.method == method).count();

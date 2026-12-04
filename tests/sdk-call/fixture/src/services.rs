@@ -27,8 +27,8 @@ use crate::paging::{
     widget_of_kind, widget_response_of_kind,
 };
 use crate::scenario::{
-    Arrival, CSRF_HEADER, InFlight, RELAYED_HEADER, Refusal, Registry, SCENARIO_HEADER,
-    SESSION_COOKIE, Scenario, Service, cookie_of,
+    Arrival, CSRF_HEADER, InFlight, RELAYED_HEADER, ROTATED_CSRF, Refusal, Registry,
+    SCENARIO_HEADER, SESSION_COOKIE, Scenario, Service, cookie_of,
 };
 use crate::support::{batch_response, unserved_widget_methods};
 
@@ -75,6 +75,7 @@ async fn enter(
         cookie: header(ctx, "cookie"),
         csrf: header(ctx, CSRF_HEADER),
         relayed: header(ctx, RELAYED_HEADER),
+        origin: header(ctx, "origin"),
     });
     if let Some(gate) = &admitted.hold {
         scenario.park(gate, request.method, request.cursor).await;
@@ -93,6 +94,11 @@ fn refusal(kind: Refusal, retry_after_s: u64) -> ConnectError {
         Refusal::Unauthenticated => ConnectError::unauthenticated("the caller is not signed in"),
         Refusal::Unavailable => ConnectError::unavailable("the server is down"),
         Refusal::Internal => ConnectError::internal("the server failed"),
+        Refusal::Csrf => {
+            let mut headers = HeaderMap::new();
+            headers.insert(CSRF_HEADER, HeaderValue::from_static(ROTATED_CSRF));
+            ConnectError::permission_denied("the CSRF token is stale").with_headers(headers)
+        }
         Refusal::ResourceExhausted => {
             let mut headers = HeaderMap::new();
             headers.insert(http::header::RETRY_AFTER, HeaderValue::from(retry_after_s));

@@ -187,6 +187,15 @@ describe("makeErrorFormatter", () => {
   });
 });
 
+describe("a violation", () => {
+  it("crosses the binding as its rule and arguments, with no identity of an error", () => {
+    const { binding: bound, calls } = binding(en("at least {min, number}"));
+    const violation = { field: "/name", message: "too short", rule: "min_length", args: { min: 3n } };
+    expect(makeErrorFormatter(bound)(violation, "en")).toEqual({ text: "at least 3" });
+    expect(calls.map((call) => call.error)).toEqual([{ code: "", emitter: "", platform: "", rule: "min_length", args: { min: 3n } }]);
+  });
+});
+
 describe("the time zone option", () => {
   it.each(["", "+05:00", "-03:00", "Mars/Olympus"])("refuses %j before any lookup", (timeZone) => {
     const refused = refusal(timeZone);

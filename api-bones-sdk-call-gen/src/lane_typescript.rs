@@ -15,8 +15,9 @@
 //! Placeholders of the template: `@HEADER@`, `@WRAPPER@` (the package),
 //! `@EXPORTS@` (the export and surface pairs of `l2-methods.json`), `@OPEN@`
 //! (one arm per client with methods and one for the whole SDK), `@CALL@` (one
-//! arm per export), `@RELEASE@` (the method that releases an object) and `@GC@`
-//! (the statement of a collection that drops the objects the lane holds).
+//! arm per export), `@RELEASE@` (the method that releases an object), `@GC@`
+//! (the statement of a collection that drops the objects the lane holds) and the
+//! `@GUARD_*@` fragments of the request guards, empty without a guard package.
 //!
 //! The wrapper is a module instance the program replaces on its hello and on
 //! every reset (`let W`, imported through `freshInstance` of
@@ -40,12 +41,14 @@ use api_bones_sdk_model::{
 };
 
 use api_bones_sdk_gen::wrapper_common::{Contract, lower_first, service_pascal};
-use api_bones_sdk_gen::wrapper_ts::{bound_params, schema_name};
+use api_bones_sdk_gen::wrapper_ts::{bound_params, oneof_params, schema_name};
 use std::path::PathBuf;
 
 use crate::lane_common::{
     LaneArgs, Methods, ObjectRows, client_arms, gated_arm, header, listed, object_type,
 };
+
+use crate::lane_guard::{self, Fragments, GuardPackage};
 
 /// The fixed text of the program; the generated tables and names fill its `@`
 /// placeholders.
@@ -63,6 +66,13 @@ pub(crate) struct LaneTypescriptArgs {
     /// message's fields
     #[arg(long)]
     descriptor: PathBuf,
+    /// The npm package that exports the guard factories the descriptor set
+    /// names with `bones.v1.guard_factory`
+    #[arg(long, requires = "guard_surface")]
+    guard_package: Option<String>,
+    /// The surface that names the factories of the guard package
+    #[arg(long, requires = "guard_package")]
+    guard_surface: Option<String>,
 }
 
 /// Writes, or with `--check` verifies, the dispatch file described by `args`.
@@ -76,8 +86,16 @@ pub(crate) fn run(args: &LaneTypescriptArgs) -> anyhow::Result<()> {
     let (model, methods, _) = args.common.load()?;
     let contract = Contract::read(&args.descriptor)?;
     let rows = args.common.object_rows(&model, "typescript")?;
-    args.common
-        .write("typescript", &render(&model, &contract, &methods, &rows)?)
+    let package = args
+        .guard_package
+        .as_deref()
+        .zip(args.guard_surface.as_deref())
+        .map(|(package, surface)| GuardPackage { package, surface });
+    let guards = lane_guard::fragments(&contract, package.as_ref(), schema)?;
+    args.common.write(
+        "typescript",
+        &render(&model, &contract, &methods, &rows, &guards)?,
+    )
 }
 
 /// The text of `LaneDispatch.ts`.
@@ -91,6 +109,7 @@ fn render(
     contract: &Contract,
     methods: &Methods,
     rows: &ObjectRows,
+    guards: &Fragments,
 ) -> anyhow::Result<String> {
     let service = service_pascal(&methods.service);
     let (open, calls) = client_arms(
@@ -112,6 +131,11 @@ fn render(
     )?;
     Ok(TEMPLATE
         .replace("@HEADER@", &header(LICENSE, "typescript"))
+        .replace("@GUARD_IMPORTS@", &guards.imports)
+        .replace("@GUARD_HOST@", &guards.host)
+        .replace("@GUARD_METHOD@", &guards.method)
+        .replace("@GUARD_CASE@", &guards.case)
+        .replace("@GUARD_HELLO@", &guards.hello)
         .replace("@WRAPPER@", &methods.package)
         .replace(
             "@EXPORTS@",
@@ -231,8 +255,62 @@ fn answer(wire: &Wire, call: &str) -> String {
 enum Slot {
     /// A field of the args message: its name and whether it is optional.
     Data(String, bool),
+    /// A oneof of the args message, by its parameter name.
+    Oneof(String),
     /// An object the command carries, by its type.
     Object(String),
+}
+
+/// The arguments the arm passes: the positional ones, then the options object
+/// when it holds anything.
+fn call_values(export: &Export, params: &[Slot]) -> String {
+    let list = matches!(
+        export.ret,
+        Return::Handle {
+            kind: HandleKind::List,
+            ..
+        }
+    );
+    let mut values: Vec<String> = Vec::new();
+    let mut options: Vec<String> = Vec::new();
+    let mut taken = 0;
+    for slot in params {
+        let (name, optional) = match slot {
+            Slot::Object(ty) => {
+                values.push(format!("this.ob<Pkg.{ty}>(c, {taken})"));
+                taken += 1;
+                continue;
+            }
+            Slot::Oneof(name) => {
+                values.push(format!(
+                    "a.{name} as Extract<typeof a.{name}, {{ case: string }}>"
+                ));
+                continue;
+            }
+            Slot::Data(name, optional) => (name, optional),
+        };
+        if list && name == "pageSize" {
+            options.insert(0, "...this.lo(c, a.pageSize)".to_owned());
+        } else if *optional {
+            options.push(format!(
+                "...(a.{name} === undefined ? {{}} : {{ {name}: a.{name} }})"
+            ));
+        } else {
+            values.push(format!("a.{name}"));
+        }
+    }
+    if list && options.is_empty() {
+        options.push("...this.lo(c)".to_owned());
+    }
+    let awaited =
+        !export.sync && matches!(export.ret, Return::Result { .. } | Return::Object { .. });
+    if awaited {
+        options.push("signal".to_owned());
+    }
+    if !options.is_empty() {
+        values.push(format!("{{ {} }}", options.join(", ")));
+    }
+    values.join(", ")
 }
 
 /// The arm of `call` that runs `export`: it decodes the args message, passes
@@ -278,48 +356,30 @@ fn call_arm(
             .map(|(name, optional)| Slot::Data(name, optional))
             .collect(),
     };
-    let list = matches!(
-        export.ret,
-        Return::Handle {
-            kind: HandleKind::List,
-            ..
-        }
-    );
-    let mut values: Vec<String> = Vec::new();
-    let mut options: Vec<String> = Vec::new();
-    let mut taken = 0;
-    for slot in &params {
-        let (name, optional) = match slot {
-            Slot::Object(ty) => {
-                values.push(format!("this.ob<Pkg.{ty}>(c, {taken})"));
-                taken += 1;
-                continue;
+    let declares_oneof = contract
+        .message(export.args.full_name())
+        .is_ok_and(|message| message.oneofs().any(|oneof| !oneof.is_synthetic()));
+    let oneofs = if declares_oneof {
+        oneof_params(contract, export)?
+    } else {
+        Vec::new()
+    };
+    // The members of a oneof are one parameter, passed where the first stands.
+    let params: Vec<Slot> = params
+        .into_iter()
+        .filter_map(|slot| {
+            let Slot::Data(name, optional) = slot else {
+                return Some(slot);
+            };
+            match oneofs.iter().find(|o| o.members.contains(&name)) {
+                Some(oneof) if oneof.slot == name => Some(Slot::Oneof(oneof.name.clone())),
+                Some(_) => None,
+                None => Some(Slot::Data(name, optional)),
             }
-            Slot::Data(name, optional) => (name, optional),
-        };
-        if list && name == "pageSize" {
-            options.insert(0, "...this.lo(c, a.pageSize)".to_owned());
-        } else if *optional {
-            options.push(format!(
-                "...(a.{name} === undefined ? {{}} : {{ {name}: a.{name} }})"
-            ));
-        } else {
-            values.push(format!("a.{name}"));
-        }
-    }
-    if list && options.is_empty() {
-        options.push("...this.lo(c)".to_owned());
-    }
-    let awaited =
-        !export.sync && matches!(export.ret, Return::Result { .. } | Return::Object { .. });
-    if awaited {
-        options.push("signal".to_owned());
-    }
-    if !options.is_empty() {
-        values.push(format!("{{ {} }}", options.join(", ")));
-    }
+        })
+        .collect();
+    let values = call_values(export, &params);
     let member = typescript_name(&export.method);
-    let values = values.join(", ");
     let call = if export.shape == Shape::Method {
         format!("this.cl<Pkg.{}>(c).{member}({values})", client.ty)
     } else {
@@ -379,7 +439,8 @@ mod tests {
         compile(
             "syntax = \"proto3\";\npackage t.v1;\n\
              message Whole { string display_name = 1; optional uint32 limit = 2; uint64 serial = 3; }\n\
-             message Other { string id = 1; }\n",
+             message Other { string id = 1; }\n\
+             message Pick { string id = 1; oneof grant_target { string delegation_id = 2; uint64 serial = 3; } }\n",
         )
     }
 
@@ -512,6 +573,22 @@ mod tests {
         assert_eq!(
             arm(&whole),
             "      case \"svc__Things__echo\": {\n        const a = fromBinary(W.WholeSchema, c.args);\n        this.cl<Pkg.Things>(c).echo(a.displayName, a.serial, { ...(a.limit === undefined ? {} : { limit: a.limit }) });\n        return unit();\n      }\n"
+        );
+    }
+
+    #[test]
+    fn a_oneof_is_passed_as_one_argument_where_its_first_member_stands() {
+        let arm = arm(&export_of(
+            "pick",
+            &["id", "delegation_id", "serial"],
+            message("Pick"),
+            Return::Unit,
+        ));
+        assert!(
+            arm.contains(
+                ".pick(a.id, a.grantTarget as Extract<typeof a.grantTarget, { case: string }>)"
+            ),
+            "{arm}"
         );
     }
 
@@ -712,6 +789,41 @@ mod tests {
             gc_statement(&ObjectRows::default()),
             "    if (g.objects) return unsupported(\"object.collect\");\n"
         );
+    }
+
+    #[test]
+    fn the_guard_package_and_the_guard_surface_come_together() {
+        #[derive(clap::Parser)]
+        struct Parsed {
+            #[command(flatten)]
+            args: LaneTypescriptArgs,
+        }
+        let parse = |extra: &[&str]| {
+            let base = [
+                "lane",
+                "--crate",
+                "c",
+                "--methods",
+                "m",
+                "--lane-crate",
+                "l",
+                "--out",
+                "o",
+                "--descriptor",
+                "d",
+            ];
+            <Parsed as clap::Parser>::try_parse_from(base.iter().chain(extra))
+                .map(|parsed| parsed.args.guard_package)
+                .map_err(|error| error.kind())
+        };
+        let missing = Err(clap::error::ErrorKind::MissingRequiredArgument);
+        assert_eq!(parse(&["--guard-package", "p"]), missing);
+        assert_eq!(parse(&["--guard-surface", "s"]), missing);
+        assert_eq!(
+            parse(&["--guard-package", "p", "--guard-surface", "s"]),
+            Ok(Some("p".to_owned()))
+        );
+        assert_eq!(parse(&[]), Ok(None));
     }
 
     #[test]

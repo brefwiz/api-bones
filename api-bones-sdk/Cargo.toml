@@ -26,9 +26,10 @@ wasm = ["dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-s
 # The test lane seam (`api_bones_sdk::lane`): lets a test run the calls of a
 # Layer 2 client through another language's binding. Native only. Never part of
 # a release build.
-testkit = ["dep:async-trait", "dep:tokio"]
+testkit = ["dep:async-trait", "dep:tokio", "dep:tracing"]
 
 [dependencies]
+tracing = { version = "0.1.44", optional = true }
 api-bones = { version = "^31.0.1", path = "..", registry = "brefwiz", default-features = false, features = ["connect-core"] }
 api-bones-batch = { version = "0.17.1", path = "../api-bones-batch", registry = "brefwiz" }
 api-bones-page = { version = "0.17.1", path = "../api-bones-page", registry = "brefwiz" }
@@ -64,6 +65,10 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync"], optional = true
 tokio = { version = "1", features = ["rt", "macros", "time", "sync", "test-util"] }
 bytes = "1"
 http-body-util = "0.1"
+# Issues the certificates the client identity tests present.
+rcgen = "0.13"
+# Tells which span a relayed event was emitted in.
+tracing-subscriber = { workspace = true }
 
 # The wasm suite (`tests/call_wasm.rs`) calls the real test server through
 # globalThis.fetch, the way the transport's own suite does. It runs only under

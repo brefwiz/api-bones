@@ -41,8 +41,9 @@ use tokio::net::TcpListener;
 use tower_service::Service as _;
 
 use crate::ops::Op;
-use crate::scenario::{Registry, SCENARIO_HEADER, SERVED};
+use crate::scenario::{Registry, SCENARIO_HEADER, SERVED, Scenario};
 use crate::services::{Events, Numbers, Session, Widgets};
+use crate::unprocessed;
 
 type Body = UnsyncBoxBody<Bytes, Infallible>;
 
@@ -143,6 +144,14 @@ async fn accept(listener: TcpListener, front: Arc<Front>) -> io::Result<()> {
         };
         let front = Arc::clone(&front);
         tokio::spawn(async move {
+            if unprocessed::is_http2(&stream).await
+                && let Some(scenario) = front.current_scenario()
+                && scenario.take_unprocessed()
+            {
+                // The refusing connection ends when its client leaves it.
+                let _ = unprocessed::refuse(stream, scenario).await;
+                return;
+            }
             // One line per connection: an HTTP/1 request its caller drops ends
             // only when the connection closes, an HTTP/2 one with its stream.
             let peer = stream.peer_addr().ok();
@@ -309,6 +318,13 @@ impl Front {
             Ok(()) => respond(StatusCode::OK, &json!({"ok": true})),
             Err(text) => red(format!("scenario {}: {text}", scenario.slug)),
         }
+    }
+
+    /// The scenario opened last, if it is still open.
+    fn current_scenario(&self) -> Option<Arc<Scenario>> {
+        self.registry
+            .current()
+            .and_then(|token| self.registry.get(&token))
     }
 
     /// Hands a call to a page origin to the scenario opened last.

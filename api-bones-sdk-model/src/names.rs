@@ -56,6 +56,20 @@ pub fn export_name(service: &str, ty: &str, method: &str) -> Result<String, Name
     Ok(format!("{service}__{ty}__{method}"))
 }
 
+/// The wasm class through which a host asks a credential object of type `ty`
+/// for its answer. A method name cannot contain `__`, so no export takes it.
+///
+/// # Errors
+///
+/// As [`export_name`].
+pub fn credential_class_name(service: &str, ty: &str) -> Result<String, NameError> {
+    let probe = export_name(service, ty, "new")?;
+    Ok(format!(
+        "{}__api_bones_sdk_credential",
+        probe.trim_end_matches("__new")
+    ))
+}
+
 /// The three features that gate an export, in the order `sdk-all`,
 /// `sdk-<surface>`, `sdk-m-<method>`.
 #[must_use]

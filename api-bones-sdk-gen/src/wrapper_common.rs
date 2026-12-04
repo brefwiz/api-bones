@@ -12,8 +12,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, anyhow, ensure};
-use api_bones_sdk_model::{Client, Export, Input, Model, Param};
-use prost_reflect::{DescriptorPool, FieldDescriptor, MessageDescriptor};
+use api_bones_sdk_model::{Client, Export, HandleKind, Input, Model, Param, Return};
+use prost_reflect::{DescriptorPool, FieldDescriptor, MessageDescriptor, OneofDescriptor};
 
 use crate::wrapper_files::File;
 
@@ -33,8 +33,9 @@ pub(crate) mod prelude {
     };
 
     pub(crate) use super::{
-        Contract, bound_fields, header, lower_first, merge_option, object_params, object_type,
-        option_fields, pascal, read_bindings, read_inputs, service_pascal, yaml_header,
+        Binding, Contract, Oneof, bound_fields, exported_oneofs, header, lower_first, merge_option,
+        object_params, object_type, option_fields, pascal, read_bindings, read_inputs,
+        refuse_credential_objects, refuse_host_interfaces, service_pascal, yaml_header,
     };
     pub(crate) use crate::wrapper_files::{File, write};
     pub(crate) use crate::wrapper_package::{FfiLanguage, FfiWrapper as Package};
@@ -69,6 +70,12 @@ impl Contract {
         Ok(Self { pool })
     }
 
+    /// Every descriptor of the set, for a rule that reads options of its own.
+    #[must_use]
+    pub fn pool(&self) -> &DescriptorPool {
+        &self.pool
+    }
+
     pub fn message(&self, full_name: &str) -> anyhow::Result<MessageDescriptor> {
         // A set built from the contract protos alone leaves out a well-known
         // type no proto imports, such as the `Empty` of a zero-argument export.
@@ -79,8 +86,160 @@ impl Contract {
     }
 }
 
-/// The args message of `export` and the fields its parameters bind to, in
-/// parameter order. A language maps each field to its own type.
+/// What one parameter of a method binds to in the args message.
+#[derive(Debug)]
+pub(crate) enum Binding {
+    /// A singular, `repeated`, map or proto `optional` field.
+    Field(FieldDescriptor),
+    /// A declared oneof: one discriminated parameter.
+    Oneof(Oneof),
+}
+
+/// A declared oneof of an args message, bound as one parameter.
+#[derive(Debug)]
+pub(crate) struct Oneof {
+    /// The parameter's name: the oneof's name in lower camel case.
+    pub(crate) name: String,
+    /// The oneof's name as proto declares it.
+    pub(crate) proto_name: String,
+    /// The oneof's full proto name.
+    pub(crate) full_name: String,
+    /// The name of the type a native language declares for it: the message
+    /// names it is nested in, then the oneof's.
+    pub(crate) type_name: String,
+    /// The name of the first member in parameter order, at whose position the
+    /// parameter stands.
+    pub(crate) slot: String,
+    /// The members, in proto declaration order.
+    pub(crate) members: Vec<FieldDescriptor>,
+}
+
+/// The declared oneof `field` is a member of. The synthetic oneof of a proto
+/// `optional` field is none.
+pub(crate) fn declared_oneof(field: &FieldDescriptor) -> Option<OneofDescriptor> {
+    field
+        .containing_oneof()
+        .filter(|oneof| !oneof.is_synthetic())
+}
+
+/// `name` as protoc spells it in lower camel case.
+fn proto_camel(name: &str) -> String {
+    let mut out = String::new();
+    let mut raise = false;
+    for c in name.chars() {
+        if c == '_' {
+            raise = true;
+        } else if raise {
+            out.push(c.to_ascii_uppercase());
+            raise = false;
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The one parameter `oneof` of `message` binds as, standing where the member
+/// `slot` does.
+///
+/// # Errors
+///
+/// A list whose page size is a member, and a oneof whose parameter name another
+/// field, oneof or parameter of `export` already takes.
+fn oneof_of(
+    message: &MessageDescriptor,
+    export: &Export,
+    oneof: &OneofDescriptor,
+    slot: String,
+) -> anyhow::Result<Oneof> {
+    let at = format!("`{}` (oneof `{}`)", export.method, oneof.full_name());
+    let members: Vec<FieldDescriptor> = oneof.fields().collect();
+    let list = matches!(
+        export.ret,
+        Return::Handle {
+            kind: HandleKind::List,
+            ..
+        }
+    );
+    ensure!(
+        !(list && members.iter().any(|f| f.json_name() == "pageSize")),
+        "{at}: the page size of a list cannot be a member of a oneof"
+    );
+    let name = proto_camel(oneof.name());
+    let field = message.fields().any(|f| f.json_name() == name);
+    let other = message
+        .oneofs()
+        .any(|o| !o.is_synthetic() && o.name() != oneof.name() && proto_camel(o.name()) == name);
+    let param = export
+        .input
+        .params()
+        .iter()
+        .any(|p| !p.is_field() && p.json_name() == name);
+    ensure!(
+        !(field || other || param),
+        "{at}: another parameter is already named `{name}`"
+    );
+    let full = message.full_name();
+    let nested = full.strip_prefix(message.package_name()).unwrap_or(full);
+    let type_name = nested
+        .split('.')
+        .filter(|segment| !segment.is_empty())
+        .chain([name.as_str()])
+        .map(pascal)
+        .collect();
+    Ok(Oneof {
+        proto_name: oneof.name().to_owned(),
+        full_name: oneof.full_name().to_owned(),
+        type_name,
+        slot,
+        members,
+        name,
+    })
+}
+
+/// Every declared oneof the exports of `model` take, once each, in the order
+/// first taken.
+///
+/// # Errors
+///
+/// As [`bound_fields`], and two oneofs, or a oneof and a client, that would
+/// declare one type name.
+pub(crate) fn exported_oneofs(
+    contract: &Contract,
+    model: &Model,
+    reserved: &[&str],
+) -> anyhow::Result<Vec<Oneof>> {
+    let mut found: Vec<Oneof> = Vec::new();
+    for export in model.clients.iter().flat_map(|client| &client.exports) {
+        for binding in bound_fields(contract, export, reserved)?.1 {
+            let Binding::Oneof(oneof) = binding else {
+                continue;
+            };
+            ensure!(
+                model.clients.iter().all(|c| c.ty != oneof.type_name),
+                "oneof `{}` and a client would both declare `{}`",
+                oneof.full_name,
+                oneof.type_name
+            );
+            match found.iter().find(|seen| seen.type_name == oneof.type_name) {
+                Some(seen) => ensure!(
+                    seen.full_name == oneof.full_name,
+                    "oneofs `{}` and `{}` would both declare `{}`",
+                    seen.full_name,
+                    oneof.full_name,
+                    oneof.type_name
+                ),
+                None => found.push(oneof),
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The args message of `export` and what its parameters bind to, in parameter
+/// order: each field as itself, and the members of a declared oneof together as
+/// one parameter at the first member's position. A language maps each binding
+/// to its own type.
 ///
 /// A message that takes the parameters one by one must declare exactly those
 /// fields; a message that is the parameter itself contributes every field it
@@ -90,19 +249,21 @@ impl Contract {
 ///
 /// An args message the descriptor set lacks, one whose field names are not
 /// exactly the parameter names, a zero-parameter export whose args are not
-/// `google.protobuf.Empty`, and a parameter named as a reserved name.
+/// `google.protobuf.Empty`, a parameter named as a reserved name, and a oneof
+/// that cannot be one parameter.
 pub(crate) fn bound_fields(
     contract: &Contract,
     export: &Export,
     reserved: &[&str],
-) -> anyhow::Result<(MessageDescriptor, Vec<FieldDescriptor>)> {
+) -> anyhow::Result<(MessageDescriptor, Vec<Binding>)> {
     let args = export.args.full_name();
     let message = contract.message(args)?;
     let at = || format!("`{}` (args `{args}`)", export.method);
     let names: Vec<String> = match &export.input {
         Input::Fields(all) => {
-            // An object parameter crosses as a handle, never as a field.
-            let params: Vec<&Param> = all.iter().filter(|param| !param.object).collect();
+            // An object parameter crosses as a handle and a host parameter as
+            // the host's value, neither as a field.
+            let params: Vec<&Param> = all.iter().filter(|param| param.is_field()).collect();
             if params.is_empty() {
                 ensure!(
                     args == "google.protobuf.Empty",
@@ -124,21 +285,90 @@ pub(crate) fn bound_fields(
         // argument, whatever the Rust signature spells.
         Input::Message(_) => message.fields().map(|f| f.json_name().to_owned()).collect(),
     };
-    let mut bound = Vec::new();
+    let mut bound: Vec<Binding> = Vec::new();
     for name in names {
-        ensure!(
-            !reserved.contains(&name.as_str()),
-            "{}: parameter `{name}` takes a name the generated body owns ({})",
-            at(),
-            reserved.join(", ")
-        );
         let field = message
             .fields()
             .find(|f| f.json_name() == name)
             .ok_or_else(|| anyhow!("{}: no field `{name}`", at()))?;
-        bound.push(field);
+        let binding = match declared_oneof(&field) {
+            None => Binding::Field(field),
+            Some(oneof) => {
+                let taken = bound.iter().any(
+                    |seen| matches!(seen, Binding::Oneof(seen) if seen.proto_name == oneof.name()),
+                );
+                if taken {
+                    continue;
+                }
+                Binding::Oneof(oneof_of(&message, export, &oneof, name.clone())?)
+            }
+        };
+        let spelled = match &binding {
+            Binding::Field(_) => name.as_str(),
+            Binding::Oneof(oneof) => oneof.name.as_str(),
+        };
+        ensure!(
+            !reserved.contains(&spelled),
+            "{}: parameter `{spelled}` takes a name the generated body owns ({})",
+            at(),
+            reserved.join(", ")
+        );
+        bound.push(binding);
     }
     Ok((message, bound))
+}
+
+/// Refuses a model with a `#[client(object, credential)]` type for a wrapper
+/// of `language`, which has no way to hand the object to a session: the
+/// object is never generated without it.
+///
+/// # Errors
+///
+/// A model that has such a type, named in the error.
+pub(crate) fn refuse_credential_objects(model: &Model, language: &str) -> anyhow::Result<()> {
+    ensure!(
+        model.credential_objects.is_empty(),
+        "`{}` is a `#[client(object, credential)]` type, and the {language} wrapper does not \
+         generate a credential object: {language} is not a declared target of it",
+        model.credential_objects.join("`, `")
+    );
+    Ok(())
+}
+
+/// Refuses a model with an export that has a host interface parameter, for a
+/// wrapper of `language`, which has no way to implement one: the export is
+/// never skipped or stubbed. `model` is the one scoped to the package, so an
+/// export of a surface that does not list the package refuses nothing.
+///
+/// # Errors
+///
+/// A model that has such an export, naming the interface and the export.
+pub(crate) fn refuse_host_interfaces(model: &Model, language: &str) -> anyhow::Result<()> {
+    for client in &model.clients {
+        for export in &client.exports {
+            if let Some(host) = export.input.params().iter().find_map(Param::host_name) {
+                anyhow::bail!(
+                    "host interface {host} on {} of `{}`: the {language} wrapper does not generate \
+                     a host interface, and {language} is not a declared target of it",
+                    export.method,
+                    client.ty
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The host interface parameters of `export` (`&dyn T` of a `#[client(host)]`
+/// trait), in signature order. Each crosses as the host's value beside the args
+/// message.
+pub(crate) fn host_params(export: &Export) -> Vec<&Param> {
+    export
+        .input
+        .params()
+        .iter()
+        .filter(|param| param.host)
+        .collect()
 }
 
 /// The object parameters of `export` (`&T` of a `#[client(object)]` type), in
@@ -282,6 +512,13 @@ pub(crate) fn option_fields<'m>(
         let message = contract.message(&options.full_name)?;
         crate::option_guard::check_options(&message)
             .with_context(|| format!("the options of `{}`", client.ty))?;
+        if let Some(oneof) = message.fields().find_map(|f| declared_oneof(&f)) {
+            return Err(anyhow!(
+                "the options of `{}` declare the oneof `{}`, which options cannot spell",
+                client.ty,
+                oneof.full_name()
+            ));
+        }
         found.extend(message.fields().map(|field| (client, field)));
     }
     Ok(found)
@@ -451,6 +688,48 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn kotlin_and_swift_refuse_a_host_interface_naming_it_and_the_export() {
+        for language in ["Kotlin", "Swift"] {
+            super::refuse_host_interfaces(&api_bones_sdk_model::Model::default(), language)
+                .expect("a model with no host interface");
+            let model = api_bones_sdk_model::Model::from_source(
+                r#"
+                #[client(host)]
+                pub trait Claims {}
+                #[client(surface = "s", proto = t::v1)]
+                impl C { #[export(sync)] pub fn take(&self, claims: &dyn Claims) -> bool { body() } }
+                "#,
+            )
+            .expect("a model");
+            let refused = super::refuse_host_interfaces(&model, language)
+                .expect_err("refused")
+                .to_string();
+            assert!(
+                refused.contains("host interface Claims on take of `C`")
+                    && refused.contains(language),
+                "{refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn kotlin_and_swift_refuse_a_credential_object_by_name() {
+        for language in ["Kotlin", "Swift"] {
+            super::refuse_credential_objects(&api_bones_sdk_model::Model::default(), language)
+                .expect("a model with no credential object");
+            let model = api_bones_sdk_model::Model::from_source(
+                "#[client(object, credential)]\npub struct Held;",
+            )
+            .expect("a model");
+            let refused = super::refuse_credential_objects(&model, language)
+                .expect_err("refused")
+                .to_string();
+            assert!(refused.contains("`Held`"), "{refused}");
+            assert!(refused.contains(language), "{refused}");
+        }
+    }
+
     use super::testkit::{compile, descriptor_file, scratch};
     use super::*;
     use api_bones_sdk_model::{ProtoRef, Return, Shape, Wire};
@@ -474,6 +753,7 @@ mod tests {
             ty: "String".to_owned(),
             by_ref: false,
             object: false,
+            host: false,
         }
     }
 
@@ -496,8 +776,123 @@ mod tests {
         )
     }
 
-    fn json_names(fields: &[FieldDescriptor]) -> Vec<String> {
-        fields.iter().map(|f| f.json_name().to_owned()).collect()
+    fn json_names(bound: &[Binding]) -> Vec<String> {
+        bound
+            .iter()
+            .map(|binding| match binding {
+                Binding::Field(field) => field.json_name().to_owned(),
+                Binding::Oneof(oneof) => oneof.name.clone(),
+            })
+            .collect()
+    }
+
+    const TARGETED: &str = "message Args { string id = 1; oneof grant_target { string delegation_id = 2; uint64 serial = 3; } optional uint32 limit = 4; }";
+
+    #[test]
+    fn a_declared_oneof_is_one_parameter_at_its_first_members_position() {
+        let contract = contract_of(TARGETED);
+        let export = fields_of(
+            &["serial", "id", "delegationId", "limit"],
+            message_wire("Args"),
+        );
+        let (_, bound) = bound_fields(&contract, &export, &[]).expect("bound");
+        assert_eq!(json_names(&bound), ["grantTarget", "id", "limit"]);
+        let Binding::Oneof(oneof) = &bound[0] else {
+            panic!("a oneof");
+        };
+        assert_eq!(oneof.slot, "serial");
+        assert_eq!(oneof.type_name, "ArgsGrantTarget");
+        let members: Vec<&str> = oneof
+            .members
+            .iter()
+            .map(FieldDescriptor::json_name)
+            .collect();
+        assert_eq!(members, ["delegationId", "serial"]);
+        assert!(matches!(&bound[2], Binding::Field(field) if field.json_name() == "limit"));
+        let whole = export_of(Input::Message(param("args")), message_wire("Args"));
+        let (_, bound) = bound_fields(&contract, &whole, &[]).expect("bound");
+        assert_eq!(json_names(&bound), ["id", "grantTarget", "limit"]);
+        let refused = bound_fields(&contract, &whole, &["grantTarget"]).expect_err("refused");
+        assert!(refused.to_string().contains("`grantTarget`"), "{refused}");
+    }
+
+    #[test]
+    fn a_oneof_that_cannot_be_one_parameter_is_refused() {
+        let contract =
+            contract_of("message Args { oneof by_page { uint32 page_size = 1; string id = 2; } }");
+        let mut export = export_of(Input::Message(param("args")), message_wire("Args"));
+        export.ret = Return::Handle {
+            kind: api_bones_sdk_model::HandleKind::List,
+            item: Wire::Empty,
+        };
+        let refused = bound_fields(&contract, &export, &[]).expect_err("refused");
+        assert!(refused.to_string().contains("page size"), "{refused}");
+        let contract = contract_of(
+            "message Args { string aB = 1 [json_name = \"grantTarget\"]; oneof grant_target { string id = 2; } }",
+        );
+        let export = export_of(Input::Message(param("args")), message_wire("Args"));
+        let refused = bound_fields(&contract, &export, &[]).expect_err("refused");
+        assert!(refused.to_string().contains("already named"), "{refused}");
+    }
+
+    #[test]
+    fn a_oneof_named_as_another_oneof_or_a_parameter_that_is_no_field_is_refused() {
+        let contract = contract_of(
+            "message Args { oneof grant_target { string a = 1; } oneof grantTarget { string b = 2; } }",
+        );
+        let export = export_of(Input::Message(param("args")), message_wire("Args"));
+        let refused = bound_fields(&contract, &export, &[]).expect_err("refused");
+        assert!(refused.to_string().contains("already named"), "{refused}");
+        let contract = contract_of("message Args { oneof grant_target { string id = 1; } }");
+        let mut export = fields_of(&["id", "grant_target"], message_wire("Args"));
+        let Input::Fields(params) = &mut export.input else {
+            unreachable!("fields_of builds fields");
+        };
+        params[1].object = true;
+        let refused = bound_fields(&contract, &export, &[]).expect_err("refused");
+        assert!(refused.to_string().contains("already named"), "{refused}");
+    }
+
+    /// A model of the one client `ty` with `exports`.
+    fn model_of(ty: &str, exports: Vec<Export>) -> api_bones_sdk_model::Model {
+        let mut model = api_bones_sdk_model::Model::from_source(&format!(
+            "#[client(surface = \"s\", proto = t::v1)] impl {ty} {{ #[export(sync)] pub fn label(&self) -> String {{ body() }} }}"
+        ))
+        .expect("a model");
+        model.clients[0].exports = exports;
+        model
+    }
+
+    #[test]
+    fn a_oneof_and_a_client_that_would_declare_one_type_are_refused() {
+        let contract = contract_of("message Args { oneof target { string id = 1; } }");
+        let export = export_of(Input::Message(param("args")), message_wire("Args"));
+        let model = model_of("ArgsTarget", vec![export]);
+        let refused = exported_oneofs(&contract, &model, &[])
+            .expect_err("refused")
+            .to_string();
+        assert!(
+            refused
+                .contains("oneof `t.v1.Args.target` and a client would both declare `ArgsTarget`"),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn two_oneofs_that_would_declare_one_type_are_refused() {
+        let contract = contract_of(
+            "message A { message B { oneof c { string id = 1; } } } message AB { oneof c { string id = 1; } }",
+        );
+        let exports = ["A.B", "AB"]
+            .map(|message| export_of(Input::Message(param("args")), message_wire(message)));
+        let model = model_of("Widgets", exports.to_vec());
+        let refused = exported_oneofs(&contract, &model, &[])
+            .expect_err("refused")
+            .to_string();
+        assert!(
+            refused.contains("oneofs `t.v1.A.B.c` and `t.v1.AB.c` would both declare `ABC`"),
+            "{refused}"
+        );
     }
 
     #[test]

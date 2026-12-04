@@ -45,5 +45,7 @@
   "bones.validation.range.title": "Hodnota je mimo rozsahu.",
   "bones.validation.length.title": "Dĺžka nie je povolená.",
   "bones.validation.format.title": "Formát nie je platný.",
-  "bones.validation.email.title": "Zadajte platnú e-mailovú adresu."
+  "bones.validation.email.title": "Zadajte platnú e-mailovú adresu.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "Chýba identita klienta",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Volajúci nemá žiadnu identitu klienta, ktorú by predložil, preto sa nemôže pripojiť k inému serveru."
 }

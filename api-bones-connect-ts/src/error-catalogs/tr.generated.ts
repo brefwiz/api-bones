@@ -47,6 +47,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.validation.range.title": "Değer aralığın dışında.",
   "bones.validation.length.title": "Uzunluğa izin verilmiyor.",
   "bones.validation.format.title": "Biçim geçerli değil.",
-  "bones.validation.email.title": "Geçerli bir e-posta adresi girin."
+  "bones.validation.email.title": "Geçerli bir e-posta adresi girin.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "İstemci kimliği eksik",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Bu çağıranın sunabileceği bir istemci kimliği yok, bu nedenle başka bir sunucuya bağlanamaz."
 };
 export default catalog;

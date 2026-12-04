@@ -11,6 +11,8 @@
 //! module hands over. Only what a TLS stack cannot know is decided here: that
 //! the leaf carries exactly one URI SAN and that it is the expected peer's ID.
 
+use std::collections::BTreeSet;
+
 use api_bones::connect::{ErrorInfo, with_error_info};
 use connectrpc::ConnectError;
 use x509_parser::extensions::GeneralName;
@@ -173,6 +175,16 @@ pub fn admits(chain: &[Vec<u8>], expected: &str) -> Result<(), Refusal> {
     // extension is refused.
     cert.basic_constraints()
         .is_ok_and(|constraints| constraints.is_none_or(|found| !found.value.ca))
+        .then_some(())
+        .ok_or(Refusal::PeerIdentityRefused)
+}
+
+/// Admits a presented chain as [`admits`] does for any one of `expected`; an
+/// empty set admits none.
+pub(crate) fn admits_any(chain: &[Vec<u8>], expected: &BTreeSet<String>) -> Result<(), Refusal> {
+    expected
+        .iter()
+        .any(|id| admits(chain, id).is_ok())
         .then_some(())
         .ok_or(Refusal::PeerIdentityRefused)
 }
@@ -793,6 +805,12 @@ mod tests {
         assert_eq!(profile_of("http", "billing"), Err(Refusal::InsecureInFleet));
         assert_eq!(profile_of("http", "api.example.com"), Ok(Profile::Public));
         assert_eq!(profile_of("https", "10.0.0.1"), Ok(Profile::Public));
+        assert_eq!(
+            profile_of("https", "quorumauth-origin"),
+            Ok(Profile::InFleet {
+                label: "quorumauth-origin".to_owned()
+            })
+        );
     }
 
     #[test]

@@ -550,3 +550,33 @@ fn a_run_without_bindings_is_refused() {
         &["--bindings is required"],
     );
 }
+
+#[test]
+fn a_package_listed_on_a_surface_that_takes_a_host_interface_is_refused() {
+    let spec = SPEC.replace(
+        "  sdk-host-interface:\n    targets:\n",
+        "  sdk-host-interface:\n    targets:\n      kotlin:\n        delivery: package\n        packages: [com.brefwiz.apibones.testservice]\n",
+    );
+    assert_ne!(spec, SPEC);
+    KOTLIN.refuses(
+        "host-interface",
+        &spec,
+        &KOTLIN.bindings(),
+        &["host interface WidgetClaims on claim_widget"],
+    );
+}
+
+#[test]
+fn a_package_listed_on_a_surface_that_reaches_a_credential_object_is_refused() {
+    let spec = SPEC.replace(
+        "  sdk-object-credential:\n    targets:\n",
+        "  sdk-object-credential:\n    targets:\n      kotlin:\n        delivery: package\n        packages: [com.brefwiz.apibones.testservice]\n",
+    );
+    assert_ne!(spec, SPEC);
+    KOTLIN.refuses(
+        "credential-object",
+        &spec,
+        &KOTLIN.bindings(),
+        &["`HeldCredential`", "credential object"],
+    );
+}

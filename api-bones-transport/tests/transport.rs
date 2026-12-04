@@ -17,9 +17,13 @@ use std::time::Duration;
 use api_bones_rt as rt;
 use api_bones_transport::anchor::ServerAnchor;
 use api_bones_transport::identity::{
-    INSECURE_ANCHORED_PEER, PEER_ANCHOR_REFUSED, PEER_DESTINATION_REFUSED, UNUSABLE_ANCHOR,
+    INSECURE_ANCHORED_PEER, PEER_ANCHOR_REFUSED, PEER_DESTINATION_REFUSED, PEER_IDENTITY_REFUSED,
+    UNUSABLE_ANCHOR,
 };
-use api_bones_transport::{Deadline, HttpTransport, failed_to_connect, never_ran};
+use api_bones_transport::{
+    ClientIdentity, ClientPresentation, CookieJar, Deadline, HttpTransport, failed_to_connect,
+    never_ran,
+};
 use bytes::Bytes;
 use connectrpc::ConnectError;
 use connectrpc::client::{ClientBody, ClientTransport, full_body};
@@ -56,6 +60,10 @@ enum Policy {
     /// Refuse each request's first `times` attempts with `REFUSED_STREAM`,
     /// after `delay`.
     Refuse { times: usize, delay: Duration },
+    /// Refuse each request's first `unran` attempts with `REFUSED_STREAM`,
+    /// and answer every later one 403 with a session cookie and a CSRF token
+    /// no earlier attempt was handed.
+    Csrf { unran: usize },
 }
 
 const ANSWER_DELAY: Duration = Duration::from_millis(20);
@@ -275,6 +283,20 @@ where
                     respond.send_reset(Reason::REFUSED_STREAM);
                     drop(request);
                 });
+                continue;
+            }
+            Policy::Csrf { unran } if attempt <= unran => {
+                respond.send_reset(Reason::REFUSED_STREAM);
+                continue;
+            }
+            Policy::Csrf { .. } => {
+                let response = Response::builder()
+                    .status(403)
+                    .header("set-cookie", "sid=abc; Path=/")
+                    .header("x-csrf-token", format!("t{attempt}"))
+                    .body(())
+                    .expect("response");
+                let _sent = respond.send_response(response, true);
                 continue;
             }
             Policy::GoAwayAfter(after) if index == 0 && streams == after => {
@@ -559,6 +581,47 @@ async fn a_stream_refused_twice_fails_after_exactly_two_attempts() {
     .await;
     assert!(result.is_err());
     assert_eq!(server.attempts("twice").len(), 2);
+}
+
+/// One `POST` carrying a jar of the server's own origin, and that jar.
+async fn call_with_jar(server: &Server, id: &str) -> (Result<u16, ConnectError>, CookieJar) {
+    let jar = CookieJar::new(&format!("http://{}", server.addr)).expect("origin");
+    let mut sent = request(&server.uri("http"), id, Some(5_000));
+    sent.extensions_mut().insert(jar.clone());
+    (call(&HttpTransport::h2c(), sent).await, jar)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_handing_the_jar_a_new_token_is_replayed_once_with_it() {
+    let server = Server::start(Policy::Csrf { unran: 0 }).await;
+    let (result, jar) = call_with_jar(&server, "csrf").await;
+    assert_eq!(result.ok(), Some(403));
+    assert_eq!(jar.cookies().len(), 1);
+    let seen = server.state.headers.lock().expect("headers").clone();
+    assert_eq!(seen.len(), 2);
+    assert!(!seen[0].contains_key("cookie") && !seen[0].contains_key("x-csrf-token"));
+    assert_eq!(seen[1]["cookie"], "sid=abc");
+    assert_eq!(seen[1]["x-csrf-token"], "t1");
+    assert_eq!(
+        seen[1]["origin"],
+        format!("http://{}", server.addr).as_str()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_replayed_for_never_running_is_not_replayed_for_its_token_too() {
+    let server = Server::start(Policy::Csrf { unran: 1 }).await;
+    let (result, _) = call_with_jar(&server, "both").await;
+    assert_eq!(result.ok(), Some(403));
+    assert_eq!(server.attempts("both").len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_without_a_jar_is_not_replayed_for_a_token() {
+    let server = Server::start(Policy::Csrf { unran: 0 }).await;
+    let sent = request(&server.uri("http"), "bare", None);
+    assert_eq!(call(&HttpTransport::h2c(), sent).await.ok(), Some(403));
+    assert_eq!(server.attempts("bare").len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -960,6 +1023,18 @@ fn routable_ip() -> std::net::IpAddr {
 /// A TLS acceptor whose leaf names `ip` in an iPAddress SAN (and `dns` in a
 /// DNS SAN), issued by a fresh CA; the CA's PEM is the anchor.
 fn anchored_pair(ip: std::net::IpAddr, dns: &[&str]) -> (tokio_rustls::TlsAcceptor, String) {
+    let mut names: Vec<_> = dns
+        .iter()
+        .map(|name| rcgen::SanType::DnsName((*name).try_into().expect("dns")))
+        .collect();
+    if names.is_empty() {
+        names.push(rcgen::SanType::IpAddress(ip));
+    }
+    anchored_leaf(names)
+}
+
+/// As [`anchored_pair`], with a leaf whose subjectAltNames are `names`.
+fn anchored_leaf(names: Vec<rcgen::SanType>) -> (tokio_rustls::TlsAcceptor, String) {
     let ca_key = rcgen::KeyPair::generate().expect("ca key");
     let mut ca = rcgen::CertificateParams::new(Vec::new()).expect("ca params");
     ca.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
@@ -967,15 +1042,7 @@ fn anchored_pair(ip: std::net::IpAddr, dns: &[&str]) -> (tokio_rustls::TlsAccept
     let ca = ca.self_signed(&ca_key).expect("ca");
     let leaf_key = rcgen::KeyPair::generate().expect("leaf key");
     let mut leaf = rcgen::CertificateParams::new(Vec::new()).expect("leaf params");
-    leaf.subject_alt_names = dns
-        .iter()
-        .map(|name| rcgen::SanType::DnsName((*name).try_into().expect("dns")))
-        .chain(
-            [rcgen::SanType::IpAddress(ip)]
-                .into_iter()
-                .filter(|_| dns.is_empty()),
-        )
-        .collect();
+    leaf.subject_alt_names = names;
     let leaf_cert = leaf.signed_by(&leaf_key, &ca, &ca_key).expect("leaf");
     let key = rustls::pki_types::PrivatePkcs8KeyDer::from(leaf_key.serialize_der());
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
@@ -1009,13 +1076,39 @@ async fn an_anchored_transport_serves_a_peer_its_anchor_vouches_for_and_shares_o
     assert_eq!(server.connections(), 1);
 }
 
+/// Two anchored servers on one address, each under a CA of its own.
+struct Generations {
+    ip: std::net::IpAddr,
+    old: Server,
+    old_pem: String,
+    new: Server,
+    new_pem: String,
+}
+
+impl Generations {
+    async fn start() -> Self {
+        let ip = routable_ip();
+        let (old_acceptor, old_pem) = anchored_pair(ip, &[]);
+        let (new_acceptor, new_pem) = anchored_pair(ip, &[]);
+        Self {
+            ip,
+            old: Server::start_on(&ip.to_string(), Policy::Answer, Some(old_acceptor)).await,
+            old_pem,
+            new: Server::start_on(&ip.to_string(), Policy::Answer, Some(new_acceptor)).await,
+            new_pem,
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_anchor_holding_both_generations_serves_either_and_a_rotated_anchor_drops_the_old() {
-    let ip = routable_ip();
-    let (old_acceptor, old_pem) = anchored_pair(ip, &[]);
-    let (new_acceptor, new_pem) = anchored_pair(ip, &[]);
-    let old = Server::start_on(&ip.to_string(), Policy::Answer, Some(old_acceptor)).await;
-    let new = Server::start_on(&ip.to_string(), Policy::Answer, Some(new_acceptor)).await;
+    let Generations {
+        ip,
+        old,
+        old_pem,
+        new,
+        new_pem,
+    } = Generations::start().await;
     let overlap =
         ServerAnchor::from_pem(format!("{old_pem}{new_pem}").as_bytes()).expect("overlap");
     let transport = HttpTransport::anchored(&overlap);
@@ -1042,6 +1135,174 @@ async fn an_anchor_holding_both_generations_serves_either_and_a_rotated_anchor_d
             .await
             .expect("served"),
         200
+    );
+}
+
+/// A client identity whose leaf authenticates a client.
+fn client_identity() -> ClientIdentity {
+    let key = rcgen::KeyPair::generate().expect("key");
+    let mut params = rcgen::CertificateParams::new(Vec::new()).expect("params");
+    params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ClientAuth];
+    let cert = params.self_signed(&key).expect("certificate");
+    ClientIdentity::from_pem(cert.pem().as_bytes(), key.serialize_pem().as_bytes())
+        .expect("identity")
+}
+
+/// One request to `server` presenting `identity` under the anchor `pem`.
+async fn presented(
+    pem: &str,
+    identity: &ClientIdentity,
+    ip: std::net::IpAddr,
+    server: &Server,
+) -> Result<u16, ConnectError> {
+    let anchor = ServerAnchor::from_pem(pem.as_bytes()).expect("anchor");
+    call(
+        &HttpTransport::presenting(&anchor, identity),
+        request(&anchored_uri(ip, server), "peer", None),
+    )
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_presenting_any_one_expected_id_completes_the_handshake_and_no_other() {
+    let ip = routable_ip();
+    // The leaf names no host: the expected ID is what admits it.
+    let id = "spiffe://prod/b".try_into().expect("ia5");
+    let (acceptor, pem) = anchored_leaf(vec![rcgen::SanType::URI(id)]);
+    let server = Server::start_on(&ip.to_string(), Policy::Answer, Some(acceptor)).await;
+
+    let among = client_identity()
+        .expecting_peers(&["spiffe://prod/a", "spiffe://prod/b"])
+        .expect("SPIFFE IDs");
+    assert_eq!(
+        presented(&pem, &among, ip, &server).await.expect("served"),
+        200
+    );
+
+    let absent = client_identity()
+        .expecting_peers(&["spiffe://prod/a", "spiffe://prod/c"])
+        .expect("SPIFFE IDs");
+    refused_with(
+        &presented(&pem, &absent, ip, &server)
+            .await
+            .expect_err("not expected"),
+        PEER_IDENTITY_REFUSED,
+        connectrpc::ErrorCode::Unavailable,
+    );
+
+    presented(&pem, &client_identity(), ip, &server)
+        .await
+        .expect_err("with no expected ID the leaf must name the URL host");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_carrying_a_presentation_is_sent_over_its_one_presenting_connection() {
+    let ip = routable_ip();
+    let (acceptor, pem) = anchored_pair(ip, &[]);
+    let server = Server::start_on(&ip.to_string(), Policy::Answer, Some(acceptor)).await;
+    let anchor = ServerAnchor::from_pem(pem.as_bytes()).expect("anchor");
+    let presentation = ClientPresentation::new(&anchor, &client_identity());
+    let carrying = |uri: &str| {
+        let mut sent = request(uri, "carried", None);
+        sent.extensions_mut().insert(presentation.clone());
+        sent.headers_mut()
+            .insert("authorization", http::HeaderValue::from_static("Bearer x"));
+        sent
+    };
+    for transport in [
+        HttpTransport::h2c(),
+        HttpTransport::tls(api_bones::connect::client_tls_config()),
+    ] {
+        let status = call(&transport, carrying(&anchored_uri(ip, &server))).await;
+        assert_eq!(status.expect("served"), 200);
+    }
+    assert_eq!(server.connections(), 1);
+    assert!(
+        server
+            .headers()
+            .iter()
+            .all(|headers| !headers.contains_key("authorization"))
+    );
+
+    let clear = format!("http://{ip}:{}/test.v1.Echo/Call", server.addr.port());
+    refused_with(
+        &call(&HttpTransport::h2c(), carrying(&clear))
+            .await
+            .expect_err("never in the clear"),
+        INSECURE_ANCHORED_PEER,
+        connectrpc::ErrorCode::FailedPrecondition,
+    );
+    assert_eq!(server.connections(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_anchored_transport_refuses_a_request_presenting_another_anchor_or_identity() {
+    let ip = routable_ip();
+    let (acceptor, pem) = anchored_pair(ip, &[]);
+    let server = Server::start_on(&ip.to_string(), Policy::Answer, Some(acceptor)).await;
+    let anchor = ServerAnchor::from_pem(pem.as_bytes()).expect("anchor");
+    let other = ServerAnchor::from_pem(anchored_pair(ip, &[]).1.as_bytes()).expect("anchor");
+    let (own, another) = (client_identity(), client_identity());
+    let carrying = |uri: &str, anchor: &ServerAnchor, identity: &ClientIdentity| {
+        let mut sent = request(uri, "carried", None);
+        sent.extensions_mut()
+            .insert(ClientPresentation::new(anchor, identity));
+        sent
+    };
+    let presenting = HttpTransport::presenting(&anchor, &own);
+    let anchor_only = HttpTransport::anchored(&anchor);
+    // TEST-NET-1 answers nobody: a refusal here was made before any connection.
+    let unroutable = "https://192.0.2.1:9/test.v1.Echo/Call";
+    for (transport, anchor, identity) in [
+        (&presenting, &other, &another),
+        (&presenting, &other, &own),
+        (&presenting, &anchor, &another),
+        (&anchor_only, &anchor, &own),
+    ] {
+        let error = call(transport, carrying(unroutable, anchor, identity))
+            .await
+            .expect_err("refused");
+        assert_eq!(
+            error.code,
+            connectrpc::ErrorCode::FailedPrecondition,
+            "{error:?}"
+        );
+    }
+    let uri = anchored_uri(ip, &server);
+    let status = call(&presenting, carrying(&uri, &anchor, &own)).await;
+    assert_eq!(status.expect("served"), 200);
+    assert_eq!(server.connections(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_identity_under_another_anchor_is_served_by_it_and_no_longer_by_the_old() {
+    let Generations {
+        ip,
+        old,
+        old_pem,
+        new,
+        new_pem,
+    } = Generations::start().await;
+    let identity = client_identity();
+
+    assert_eq!(
+        presented(&old_pem, &identity, ip, &old)
+            .await
+            .expect("served"),
+        200
+    );
+    assert_eq!(
+        presented(&new_pem, &identity, ip, &new)
+            .await
+            .expect("served"),
+        200
+    );
+    refused_with(
+        &presented(&new_pem, &identity, ip, &old)
+            .await
+            .expect_err("the old anchor is gone"),
+        PEER_ANCHOR_REFUSED,
+        connectrpc::ErrorCode::Unavailable,
     );
 }
 

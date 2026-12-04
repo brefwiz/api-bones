@@ -22,8 +22,16 @@ export interface CredentialAsk {
   readonly signal: AbortSignal;
 }
 
-/** How a client authenticates: explicitly anonymous, or a credential answered whenever the core asks for it. */
-export type CredentialSource = "anonymous" | ((ask: CredentialAsk) => Promise<Credential>);
+/** The member of a credential object of an SDK, which only its generated class declares. Registered, so two copies of the runtime agree on it. */
+export const credentialAnswer: unique symbol = Symbol.for("@brefwiz/api-bones-sdk/credential-answer");
+
+/** An object of an SDK whose Rust core answers credential asks: the bytes of a `bones.sdk.v1.CredentialAnswer`, renewed first when `refresh` is true. */
+export interface CredentialObject {
+  [credentialAnswer](refresh: boolean, signal: AbortSignal): Promise<Uint8Array>;
+}
+
+/** How a client authenticates: explicitly anonymous, a credential answered whenever the core asks for it, or a credential object of an SDK. */
+export type CredentialSource = "anonymous" | ((ask: CredentialAsk) => Promise<Credential>) | CredentialObject;
 
 /** A synchronous key/value store the host owns; the core decides every key and value. */
 export interface KeyValueStore {
@@ -55,6 +63,55 @@ export interface SdkHostIo {
   readonly onResume?: ((listener: () => void) => () => void) | null;
 }
 
+/** The bytes of a session's cookie jar, as the core reads and writes them. Both members are synchronous. */
+export interface SdkJarStore {
+  load(): Uint8Array;
+  store(bytes: Uint8Array): void;
+}
+
+/**
+ * The cookies of a browser session held by a host that is not a browser, made
+ * by `cookieJar` of the Node entry. Every client of a session that names it
+ * calls as that one session, at the page origin of its base address.
+ */
+export interface SdkCookieJar {
+  /** What the core keeps the session in. Its bytes are credentials. */
+  readonly store: SdkJarStore;
+  /** The page origin of the session; undefined until it was named or a client bound it. */
+  readonly origin: string | undefined;
+  /** The cookies held, with their values, which are credentials: what a test's browser loads to act as this session. */
+  cookies(): ReadonlyArray<{ readonly name: string; readonly value: string }>;
+}
+
+/**
+ * A certificate a host that is not a browser calls with. The core reads it,
+ * refuses what is unusable and presents it only to a server `trustPem` vouches
+ * for, in place of any other identity. A new certificate is a new session.
+ */
+export interface SdkClientIdentity {
+  /** The PEM certificates of the caller, leaf first. */
+  readonly chainPem: string;
+  /** The PEM private key of the leaf. It is a credential. */
+  readonly keyPem: string;
+  /** The closed PEM CA set the server's certificate is verified against. */
+  readonly trustPem: string;
+  /** The one SPIFFE ID the server must present; without it the server's name is verified. */
+  readonly peerSpiffeId?: string;
+}
+
+let entryJar: (() => SdkCookieJar) | undefined;
+let entryIsBrowser = false;
+
+/** Installs the jar a {@link browserBffSession} of this entry holds. Only an entry that runs outside a browser calls it. */
+export function installEntryCookieJar(jar: () => SdkCookieJar): void {
+  entryJar = jar;
+}
+
+/** Makes {@link hostOf} refuse a session naming a cookie jar or a client identity. Only the browser entry calls it: a browser keeps its own cookies and certificates. */
+export function refuseNonBrowserMembers(): void {
+  entryIsBrowser = true;
+}
+
 /** The raw I/O an entry of the runtime supplies where the session names none. */
 export type SdkHostIoDefaults = SdkHostIo;
 
@@ -75,6 +132,23 @@ export interface SdkSession {
   readonly onUnauthenticated?: () => void;
   /** The host I/O of the core: stores, channel and resume signal. Omitted members take the entry's defaults. */
   readonly hostIo?: SdkHostIo;
+  /** The browser session this host calls as, outside a browser. A client refuses a base address that is not at the jar's page origin. */
+  readonly cookieJar?: SdkCookieJar;
+  /** The certificate this host calls with, outside a browser. A client refuses a base address that is not `https`. */
+  readonly clientIdentity?: SdkClientIdentity;
+}
+
+/** What a backend-for-frontend session takes besides its cookies. */
+export type BrowserBffSessionOptions = Pick<SdkSession, "onUnauthenticated" | "hostIo">;
+
+/**
+ * The session of a product served by its backend-for-frontend: no credential is
+ * presented, the session cookie authenticates. In a browser the browser keeps
+ * it and sends it; under Node each call of this holds a fresh cookie jar.
+ */
+export function browserBffSession(options: BrowserBffSessionOptions = {}): SdkSession {
+  const jar = entryJar?.();
+  return { ...options, credential: "anonymous", ...(jar === undefined ? {} : { cookieJar: jar }) };
 }
 
 /** The object the Rust core calls back into: the credential, the unauthenticated notice and the span sink. */
@@ -90,6 +164,10 @@ export interface SdkHost {
   readonly tabStore: KeyValueStore | null;
   readonly channel: ((name: string) => SdkChannel) | null;
   readonly onResume: ((listener: () => void) => () => void) | null;
+  /** The bytes of the session's cookie jar; `null` when it names none. */
+  readonly cookieJar: SdkJarStore | null;
+  /** The certificate the session calls with; `null` when it names none. */
+  readonly clientIdentity: SdkClientIdentity | null;
 }
 
 /** The raw I/O of `session`: a member it names, else the default of the entry, else none. */
@@ -107,6 +185,10 @@ function message(credential: Credential): CredentialMessage {
   return create(CredentialSchema, { subject: credential.subject, org: credential.org, headers: { ...credential.headers } });
 }
 
+function refused(why: string): BonesError {
+  return new BonesError({ code: "VALIDATION_FAILED", emitter: "bones", platform: "VALIDATION_FAILED", connectCode: "invalid_argument", message: why });
+}
+
 /**
  * The host object of one client built from `session`. It answers the core's
  * credential asks as `bones.sdk.v1.CredentialAnswer` bytes: the credential the
@@ -118,12 +200,19 @@ function message(credential: Credential): CredentialMessage {
  */
 export function hostOf(session: SdkSession, sink: JsSpanSink): SdkHost {
   const source = session.credential;
+  if (entryIsBrowser && session.cookieJar !== undefined) throw refused("a browser keeps its own cookies: a cookie jar is for a host that is not one");
+  if (entryIsBrowser && session.clientIdentity !== undefined) throw refused("a browser presents its own certificates: a client identity is for a host that is not one");
   const common = {
     unauthenticated: (): void => session.onUnauthenticated?.(),
     start: (bytes: Uint8Array): Uint8Array => sink.start(bytes),
     end: (bytes: Uint8Array): void => sink.end(bytes),
     ...ioOf(session),
+    cookieJar: session.cookieJar?.store ?? null,
+    clientIdentity: session.clientIdentity ?? null,
   };
+  if (typeof source === "object" && source !== null && typeof source[credentialAnswer] === "function") {
+    return { anonymous: false, credential: (refresh, signal) => source[credentialAnswer](refresh, signal), ...common };
+  }
   if (typeof source !== "function") return { anonymous: true, ...common };
   return {
     anonymous: false,

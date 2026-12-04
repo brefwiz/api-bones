@@ -45,5 +45,7 @@
   "bones.validation.range.title": "Vrednost je izven obsega.",
   "bones.validation.length.title": "Dolžina ni dovoljena.",
   "bones.validation.format.title": "Oblika ni veljavna.",
-  "bones.validation.email.title": "Vnesite veljaven e-poštni naslov."
+  "bones.validation.email.title": "Vnesite veljaven e-poštni naslov.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "Identiteta odjemalca manjka",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Ta klicatelj nima identitete odjemalca, ki bi jo predložil, zato se ne more povezati z drugim strežnikom."
 }

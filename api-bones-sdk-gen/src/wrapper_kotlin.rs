@@ -336,6 +336,80 @@ pub struct Arg {
     pub list: bool,
     /// The Java builder member's suffix: `Id` of `setId`.
     pub member: String,
+    /// The field parameter whose position it takes: its own, or a oneof's
+    /// first member's.
+    pub slot: String,
+    /// The name protoc-java gives the field in a oneof's case enum.
+    pub constant: String,
+    /// The members of a oneof parameter, whose `ty` is its sealed class; none
+    /// for a field.
+    pub cases: Vec<Arg>,
+}
+
+/// The names a case of a sealed class would hide from its siblings.
+const SHADOWING: [&str; 9] = [
+    "String",
+    "Boolean",
+    "Int",
+    "Long",
+    "UInt",
+    "ULong",
+    "Float",
+    "Double",
+    "ByteArray",
+];
+
+/// The parameter of `oneof`.
+fn oneof_arg(oneof: &Oneof) -> anyhow::Result<Arg> {
+    let name = ident(oneof.name.clone())?;
+    let cases = oneof
+        .members
+        .iter()
+        .map(arg_of)
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    if let Some(case) = cases
+        .iter()
+        .find(|case| SHADOWING.contains(&case.member.as_str()) || case.member == oneof.type_name)
+    {
+        return Err(anyhow!(
+            "oneof `{}`: the case `{}` would hide a type of that name",
+            oneof.full_name,
+            case.member
+        ));
+    }
+    Ok(Arg {
+        member: pascal(&name),
+        slot: oneof.slot.clone(),
+        constant: String::new(),
+        ty: oneof.type_name.clone(),
+        conv: Conv::Same,
+        optional: false,
+        list: false,
+        cases,
+        name,
+    })
+}
+
+/// The sealed class a oneof parameter is taken as, and its surface lines.
+fn sealed_class(oneof: &Oneof) -> anyhow::Result<(String, String)> {
+    let arg = oneof_arg(oneof)?;
+    let ty = &arg.ty;
+    let mut text = format!(
+        "\n/** The one member of the oneof `{}` a call sets. */\nsealed class {ty} {{\n",
+        oneof.full_name
+    );
+    let mut surface = format!("sealed class {ty} {{\n");
+    for case in &arg.cases {
+        let line = format!(
+            "data class {}(val value: {}) : {ty}()",
+            case.member, case.ty
+        );
+        let _ = writeln!(text, "    {line}");
+        let _ = writeln!(surface, "    {line}");
+    }
+    text.push_str("}\n");
+    surface.push_str("}\n");
+    Ok((text, surface))
 }
 
 /// The name of an export's function in the uniffi scaffolding: the wasm export
@@ -373,6 +447,9 @@ pub fn arg_of(field: &FieldDescriptor) -> anyhow::Result<Arg> {
     let name = ident(field.json_name().to_owned())?;
     Ok(Arg {
         member: pascal(&name),
+        slot: name.clone(),
+        constant: field.name().to_ascii_uppercase(),
+        cases: Vec::new(),
         name,
         ty,
         conv,
@@ -393,13 +470,15 @@ pub fn arg_of(field: &FieldDescriptor) -> anyhow::Result<Arg> {
 /// exactly the parameter names, a zero-parameter export whose args are not
 /// `google.protobuf.Empty`, and a parameter that cannot be spelled.
 pub fn args_of(contract: &Contract, export: &Export) -> anyhow::Result<Vec<Arg>> {
-    let (_, fields) = bound_fields(contract, export, &RESERVED)?;
-    fields
+    let (_, bound) = bound_fields(contract, export, &RESERVED)?;
+    bound
         .iter()
-        .map(|field| {
-            arg_of(field).with_context(|| {
-                format!("`{}` (args `{}`)", export.method, export.args.full_name())
-            })
+        .map(|binding| {
+            match binding {
+                Binding::Field(field) => arg_of(field),
+                Binding::Oneof(oneof) => oneof_arg(oneof),
+            }
+            .with_context(|| format!("`{}` (args `{}`)", export.method, export.args.full_name()))
         })
         .collect()
 }
@@ -469,7 +548,20 @@ fn request_kt(contract: &Contract, export: &Export, args: &[Arg]) -> anyhow::Res
     for arg in args {
         let name = &arg.name;
         let member = &arg.member;
-        if arg.list {
+        if !arg.cases.is_empty() {
+            let _ = writeln!(text, "        when ({name}) {{");
+            for case in &arg.cases {
+                let _ = writeln!(
+                    text,
+                    "            is {}.{} -> builder.set{}({})",
+                    arg.ty,
+                    case.member,
+                    case.member,
+                    case.conv.to_java(&format!("{name}.value"))
+                );
+            }
+            text.push_str("        }\n");
+        } else if arg.list {
             let value = if arg.conv == Conv::Same {
                 name.clone()
             } else {
@@ -567,7 +659,7 @@ fn method_kt(
                     ));
                 } else if let Some(arg) = args
                     .iter()
-                    .find(|arg| arg.name == param.json_name() && !arg.optional)
+                    .find(|arg| arg.slot == param.json_name() && !arg.optional)
                 {
                     required.push(data(arg));
                 }
@@ -704,6 +796,8 @@ fn generate(
     package.verify(model)?;
     let scoped = package.spec.scope(model);
     let model = &scoped;
+    refuse_credential_objects(model, "Kotlin")?;
+    refuse_host_interfaces(model, "Kotlin")?;
     option_fields(contract, model)?;
     let document = l2_methods(
         model,
@@ -720,6 +814,11 @@ fn generate(
     let mut surface = String::new();
     let mut entry_clients = Vec::new();
     let mut union: Vec<(String, String)> = Vec::new();
+    for oneof in exported_oneofs(contract, model, &RESERVED)? {
+        let (class, lines) = sealed_class(&oneof)?;
+        classes.push_str(&class);
+        surface.push_str(&lines);
+    }
     for client in &model.clients {
         let mut members = Vec::new();
         let mut signatures = Vec::new();
@@ -1342,6 +1441,85 @@ mod tests {
         };
         let refused = format!("{:#}", args_of(&contract, &export).err().expect("refused"));
         assert!(refused.contains("`when` is a Kotlin keyword"), "{refused}");
+    }
+
+    const TARGETED: &str = "message Args { string id = 1; oneof grant_target { string delegation_id = 2; uint64 serial = 3; } }";
+
+    fn whole(message: &str) -> Export {
+        Export {
+            input: Input::Message(param_of("args")),
+            ..export_of("get", &[], message_wire(message), Return::Unit)
+        }
+    }
+
+    #[test]
+    fn a_declared_oneof_is_one_parameter_of_a_sealed_class() {
+        let contract = contract_of(TARGETED);
+        let export = whole("Args");
+        let args = args_of(&contract, &export).expect("bound");
+        let found: Vec<(&str, &str, &str)> = args
+            .iter()
+            .map(|arg| (arg.name.as_str(), arg.ty.as_str(), arg.slot.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("id", "String", "id"),
+                ("grantTarget", "ArgsGrantTarget", "delegationId"),
+            ]
+        );
+        let cases: Vec<(&str, &str)> = args[1]
+            .cases
+            .iter()
+            .map(|case| (case.member.as_str(), case.constant.as_str()))
+            .collect();
+        assert_eq!(
+            cases,
+            [("DelegationId", "DELEGATION_ID"), ("Serial", "SERIAL")]
+        );
+        let request = request_kt(&contract, &export, &args).expect("a request");
+        assert!(
+            request.contains("        when (grantTarget) {\n"),
+            "{request}"
+        );
+        assert!(
+            request.contains(
+                "            is ArgsGrantTarget.DelegationId -> builder.setDelegationId(grantTarget.value)\n"
+            ),
+            "{request}"
+        );
+        assert!(
+            request.contains("            is ArgsGrantTarget.Serial -> builder.setSerial("),
+            "{request}"
+        );
+        let oneofs = bound_fields(&contract, &export, &RESERVED)
+            .expect("bound")
+            .1;
+        let Some(Binding::Oneof(oneof)) = oneofs.get(1) else {
+            panic!("a oneof");
+        };
+        let (class, surface) = sealed_class(oneof).expect("a class");
+        assert_eq!(
+            surface,
+            "sealed class ArgsGrantTarget {\n    data class DelegationId(val value: String) : ArgsGrantTarget()\n    data class Serial(val value: ULong) : ArgsGrantTarget()\n}\n"
+        );
+        assert!(
+            class.contains("The one member of the oneof `t.v1.Args.grant_target`"),
+            "{class}"
+        );
+    }
+
+    #[test]
+    fn a_oneof_case_that_would_hide_a_type_is_refused() {
+        let contract = contract_of("message Args { oneof target { string string = 1; } }");
+        let refused = format!(
+            "{:#}",
+            args_of(&contract, &whole("Args")).err().expect("refused")
+        );
+        assert!(
+            refused.contains("the case `String` would hide a type of that name"),
+            "{refused}"
+        );
     }
 
     #[test]

@@ -114,6 +114,13 @@ export class Provider {
     return (await response.json()) as Seen[];
   }
 
+  /** The streams the server refused without processing them. */
+  async unprocessed(): Promise<number> {
+    const response = await fetch(`${this.#control}/unprocessed`);
+    if (!response.ok) throw new Error(`the sdk-call server refused /unprocessed: ${await response.text()}`);
+    return ((await response.json()) as { refused: number }).refused;
+  }
+
   /** Waits until the server has admitted no request for `quietMs`; fails when it has not gone quiet within the bound. */
   async quiet(quietMs: number): Promise<void> {
     if (quietMs > QUIET_BOUND_MS) throw new Error(`a quiet of ${quietMs} ms exceeds ${QUIET_BOUND_MS} ms`);

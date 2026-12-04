@@ -47,6 +47,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.validation.range.title": "Værdien er uden for intervallet.",
   "bones.validation.length.title": "Længden er ikke tilladt.",
   "bones.validation.format.title": "Formatet er ugyldigt.",
-  "bones.validation.email.title": "Angiv en gyldig e-mailadresse."
+  "bones.validation.email.title": "Angiv en gyldig e-mailadresse.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "Klientidentitet mangler",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Denne kalder har ingen klientidentitet at fremvise og kan derfor ikke oprette forbindelse til en anden server."
 };
 export default catalog;

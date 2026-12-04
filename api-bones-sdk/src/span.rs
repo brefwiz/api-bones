@@ -527,6 +527,20 @@ impl JsSink {
         Self { host }
     }
 
+    /// Hands `events` to the host as the span that carries them.
+    #[cfg(feature = "testkit")]
+    fn relay(&self, events: String) {
+        let span = SpanStart {
+            name: crate::relay::SPAN.to_owned(),
+            start_time_ms: 0.0,
+            kind: SpanKind::Internal,
+            parent: None,
+            tracestate: None,
+            attributes: [(crate::relay::ATTRIBUTE.to_owned(), events.into())].into(),
+        };
+        self.call("start", &crate::boundary::span_start(&span));
+    }
+
     fn call(&self, method: &str, message: &[u8]) -> Option<wasm_bindgen::JsValue> {
         use wasm_bindgen::JsCast as _;
         let function = js_sys::Reflect::get(&self.host, &wasm_bindgen::JsValue::from_str(method))
@@ -543,6 +557,8 @@ impl JsSink {
 impl SpanSink for JsSink {
     fn start(&self, span: &SpanStart) -> SpanStarted {
         use wasm_bindgen::JsCast as _;
+        #[cfg(feature = "testkit")]
+        RELAY.set(Some(self.host.clone()));
         self.call("start", &crate::boundary::span_start(span))
             .and_then(|answer| answer.dyn_into::<js_sys::Uint8Array>().ok())
             .and_then(|answer| crate::boundary::span_started(&answer.to_vec()))
@@ -552,6 +568,98 @@ impl SpanSink for JsSink {
     fn end(&self, end: &SpanEnd) {
         self.call("end", &crate::boundary::span_end(end));
     }
+}
+
+#[cfg(all(feature = "testkit", feature = "wasm", target_arch = "wasm32"))]
+thread_local! {
+    /// The host of the poll under way: that of the last span it started, or
+    /// the one it was bound to.
+    static RELAY: std::cell::RefCell<Option<wasm_bindgen::JsValue>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Makes `host` the one of the poll under way, unless it already has one.
+#[cfg(all(feature = "testkit", feature = "wasm", target_arch = "wasm32"))]
+pub(crate) fn bind(host: &wasm_bindgen::JsValue) {
+    RELAY.with_borrow_mut(|relay| {
+        relay.get_or_insert_with(|| host.clone());
+    });
+}
+
+/// The host of the poll under way, if it has one.
+#[cfg(all(feature = "testkit", feature = "wasm", target_arch = "wasm32"))]
+pub(crate) fn current_host() -> Option<wasm_bindgen::JsValue> {
+    RELAY.with_borrow(Clone::clone)
+}
+
+/// What `open` returns, and the host of the last span it started; the host of
+/// whatever surrounds it is neither seen nor changed.
+#[cfg(all(feature = "testkit", feature = "wasm", target_arch = "wasm32"))]
+pub(crate) fn opening<T>(open: impl FnOnce() -> T) -> (T, Option<wasm_bindgen::JsValue>) {
+    let outer = RELAY.take();
+    let opened = open();
+    let host = current_host();
+    RELAY.set(outer);
+    (opened, host)
+}
+
+/// What one host promise keeps between its polls.
+#[cfg(all(feature = "testkit", feature = "wasm", target_arch = "wasm32"))]
+#[derive(Default)]
+pub(crate) struct Relaying {
+    sink: Option<wasm_bindgen::JsValue>,
+    held: Vec<serde_json::Value>,
+}
+
+#[cfg(all(feature = "testkit", feature = "wasm", target_arch = "wasm32"))]
+impl Relaying {
+    /// Hands the events still held to the promise's host; those of a promise
+    /// that has none are dropped. Called once the promise is over; dropping the
+    /// state does the same for an abandoned one.
+    pub(crate) fn flush(&mut self) {
+        let held = std::mem::take(&mut self.held);
+        let Some(host) = self.sink.clone() else {
+            return;
+        };
+        if let Some(events) = crate::relay::encode(held) {
+            JsSink { host }.relay(events);
+        }
+    }
+}
+
+#[cfg(all(feature = "testkit", feature = "wasm", target_arch = "wasm32"))]
+impl Drop for Relaying {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
+
+/// Runs one poll of a host promise, capturing its events, and hands those
+/// captured so far to the promise's host, kept in `state` across polls: that
+/// of the last span it started, or the one it was bound to. Events of a promise
+/// that has no host yet wait for one until the promise is over.
+#[cfg(all(feature = "testkit", feature = "wasm", target_arch = "wasm32"))]
+pub(crate) fn relaying<T>(state: &mut Relaying, poll: impl FnOnce() -> T) -> T {
+    thread_local! {
+        static CAPTURE: tracing::Dispatch = {
+            let capture = tracing::Dispatch::new(crate::relay::Capture);
+            // A callsite first reached outside a poll must not be cached off.
+            let _ = tracing::dispatcher::set_global_default(capture.clone());
+            capture
+        };
+    }
+    // A poll may run inside another's: the outer one's host is put back.
+    let outer = RELAY.replace(state.sink.take());
+    crate::relay::swap(&mut state.held);
+    let polled = CAPTURE.with(|capture| tracing::dispatcher::with_default(capture, poll));
+    state.sink = RELAY.replace(outer);
+    if let Some(host) = &state.sink
+        && let Some(events) = crate::relay::take()
+    {
+        JsSink { host: host.clone() }.relay(events);
+    }
+    crate::relay::swap(&mut state.held);
+    polled
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

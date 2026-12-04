@@ -45,5 +45,7 @@
   "bones.validation.range.title": "Η τιμή είναι εκτός εύρους.",
   "bones.validation.length.title": "Το μήκος δεν επιτρέπεται.",
   "bones.validation.format.title": "Η μορφή δεν είναι έγκυρη.",
-  "bones.validation.email.title": "Εισαγάγετε μια έγκυρη διεύθυνση email."
+  "bones.validation.email.title": "Εισαγάγετε μια έγκυρη διεύθυνση email.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "Λείπει η ταυτότητα πελάτη",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Ο καλών δεν έχει ταυτότητα πελάτη να παρουσιάσει, επομένως δεν μπορεί να συνδεθεί σε άλλον διακομιστή."
 }

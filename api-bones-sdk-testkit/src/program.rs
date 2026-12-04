@@ -89,6 +89,16 @@ pub enum BrowserBase {
     Public,
 }
 
+/// A member of a session that only a host outside a browser names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HostSessionMember {
+    /// The cookie jar.
+    CookieJar,
+    /// The client identity.
+    ClientIdentity,
+}
+
 /// What the lane host does to the page of a tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -180,6 +190,8 @@ pub enum SyncFn {
     EchoFields,
     /// The `MAX_PAGE_SIZE` constant, read through a function.
     MaxPageSize,
+    /// `doubled(value)`, a function of the client module `digits`.
+    Doubled,
 }
 
 impl SyncFn {
@@ -193,6 +205,19 @@ impl SyncFn {
                 "name", "quantity", "active", "ratio", "offset", "note", "limit", "serial",
             ],
             Self::MaxPageSize => &[],
+            Self::Doubled => &["value"],
+        }
+    }
+
+    /// The members-file rows a target renders the export from: the row of its
+    /// owner, then its own.
+    #[must_use]
+    pub const fn rows(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Clamp => ("sync.owner", "sync.clamp"),
+            Self::EchoFields => ("sync.owner", "sync.echo_fields"),
+            Self::MaxPageSize => ("sync.owner", "sync.max_page_size"),
+            Self::Doubled => ("module.owner", "module.doubled"),
         }
     }
 }
@@ -747,6 +772,26 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         in_memory_store: bool,
     },
+    /// Opens the SDK of the page origin in the page of `tab` with the
+    /// backend-for-frontend session; the tab holds it.
+    #[serde(rename = "browser.open_bff")]
+    BrowserOpenBff {
+        /// The outcome.
+        id: OpId,
+        /// The tab whose page opens it.
+        tab: String,
+    },
+    /// Opens an SDK in the page of `tab` with a session naming `member`.
+    /// Whether it opens is the outcome; no tab holds it.
+    #[serde(rename = "browser.open_naming")]
+    BrowserOpenNaming {
+        /// The outcome.
+        id: OpId,
+        /// The tab whose page opens it.
+        tab: String,
+        /// The member the session names.
+        member: HostSessionMember,
+    },
     /// Recalls the name of a remembered widget: sync, sends nothing.
     #[serde(rename = "browser.recall")]
     BrowserRecall {
@@ -1113,6 +1158,8 @@ impl Op {
             | Op::CatalogChunks { .. }
             | Op::HostRemember { .. }
             | Op::BrowserOpen { .. }
+            | Op::BrowserOpenBff { .. }
+            | Op::BrowserOpenNaming { .. }
             | Op::BrowserRecall { .. }
             | Op::BrowserRememberDraft { .. }
             | Op::BrowserDraft { .. }
@@ -1169,6 +1216,8 @@ impl Op {
             | Op::CatalogChunks { id }
             | Op::HostRemember { id, .. }
             | Op::BrowserOpen { id, .. }
+            | Op::BrowserOpenBff { id, .. }
+            | Op::BrowserOpenNaming { id, .. }
             | Op::BrowserRecall { id, .. }
             | Op::BrowserDraft { id, .. }
             | Op::BrowserOpenSession { id, .. }
@@ -1203,8 +1252,9 @@ impl Op {
 
     /// The facet of the browser-host members file a browser op renders with:
     /// the op needs the row `browser.<facet>` of the target. `None` for an op
-    /// that names no member of the SDK: the lane host's own ops and an open
-    /// that passes no `hostIo`.
+    /// the members file has no row for: the lane host's own ops, an open that
+    /// passes no `hostIo`, and the opens whose session the browser entry
+    /// builds or refuses.
     #[must_use]
     pub fn browser_facet(&self) -> Option<&'static str> {
         match self {
@@ -1372,6 +1422,21 @@ mod tests {
         assert_eq!(SyncFn::EchoFields.params()[0], "name");
         assert_eq!(SyncFn::EchoFields.params()[7], "serial");
         assert_eq!(SyncFn::MaxPageSize.params(), [] as [&str; 0]);
+        assert_eq!(SyncFn::Doubled.params(), ["value"]);
+    }
+
+    #[test]
+    fn a_static_export_names_the_rows_of_its_owner_and_itself() {
+        assert_eq!(SyncFn::Clamp.rows(), ("sync.owner", "sync.clamp"));
+        assert_eq!(
+            SyncFn::EchoFields.rows(),
+            ("sync.owner", "sync.echo_fields")
+        );
+        assert_eq!(
+            SyncFn::MaxPageSize.rows(),
+            ("sync.owner", "sync.max_page_size")
+        );
+        assert_eq!(SyncFn::Doubled.rows(), ("module.owner", "module.doubled"));
     }
 
     #[test]
@@ -1633,8 +1698,29 @@ mod tests {
         assert_eq!(Op::HostBare.id(), None);
     }
 
+    /// An op, its wire name, the facet it renders with, its kind and its id.
+    type BrowserCase = (
+        Op,
+        &'static str,
+        Option<&'static str>,
+        OpKind,
+        Option<&'static str>,
+    );
+
+    fn assert_browser_cases(cases: impl IntoIterator<Item = BrowserCase>) {
+        for (op, name, facet, kind, id) in cases {
+            let json = serde_json::to_value(&op).expect("serialises");
+            assert_eq!(json["op"], name);
+            assert_eq!(serde_json::from_value::<Op>(json).expect("parses"), op);
+            assert_eq!(op.browser_facet(), facet, "{name}");
+            assert_eq!(op.kind(), kind, "{name}");
+            assert_eq!(op.id(), id, "{name}");
+            assert_eq!(op.host_facet(), None);
+        }
+    }
+
     #[test]
-    fn a_browser_op_round_trips_and_names_the_members_facet_it_renders_with() {
+    fn a_browser_open_or_host_op_round_trips_and_names_its_facet() {
         let open = |in_memory_store| Op::BrowserOpen {
             id: "o1".into(),
             tab: "A".into(),
@@ -1651,8 +1737,29 @@ mod tests {
                 count: 0,
             },
         };
-        for (op, name, facet, kind, id) in [
+        assert_browser_cases([
             (open(false), "browser.open", None, OpKind::Sdk, Some("o1")),
+            (
+                Op::BrowserOpenBff {
+                    id: "o6".into(),
+                    tab: "A".into(),
+                },
+                "browser.open_bff",
+                None,
+                OpKind::Sdk,
+                Some("o6"),
+            ),
+            (
+                Op::BrowserOpenNaming {
+                    id: "o7".into(),
+                    tab: "A".into(),
+                    member: HostSessionMember::ClientIdentity,
+                },
+                "browser.open_naming",
+                None,
+                OpKind::Sdk,
+                Some("o7"),
+            ),
             (
                 open(true),
                 "browser.open",
@@ -1660,6 +1767,21 @@ mod tests {
                 OpKind::Sdk,
                 Some("o1"),
             ),
+            (tab, "browser.tab", None, OpKind::Host, None),
+            (
+                Op::BrowserIn { tab: "A".into() },
+                "browser.in",
+                None,
+                OpKind::Host,
+                None,
+            ),
+            (claim, "browser.expect", None, OpKind::Host, None),
+        ]);
+    }
+
+    #[test]
+    fn a_browser_sdk_op_round_trips_and_names_the_members_facet_it_renders_with() {
+        assert_browser_cases([
             (
                 Op::BrowserRecall {
                     id: "o2".into(),
@@ -1711,24 +1833,7 @@ mod tests {
                 OpKind::Sdk,
                 Some("o5"),
             ),
-            (tab, "browser.tab", None, OpKind::Host, None),
-            (
-                Op::BrowserIn { tab: "A".into() },
-                "browser.in",
-                None,
-                OpKind::Host,
-                None,
-            ),
-            (claim, "browser.expect", None, OpKind::Host, None),
-        ] {
-            let json = serde_json::to_value(&op).expect("serialises");
-            assert_eq!(json["op"], name);
-            assert_eq!(serde_json::from_value::<Op>(json).expect("parses"), op);
-            assert_eq!(op.browser_facet(), facet, "{name}");
-            assert_eq!(op.kind(), kind, "{name}");
-            assert_eq!(op.id(), id, "{name}");
-            assert_eq!(op.host_facet(), None);
-        }
+        ]);
     }
 
     #[test]

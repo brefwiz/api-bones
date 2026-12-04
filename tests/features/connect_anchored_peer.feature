@@ -177,3 +177,22 @@ Feature: Anchored peer
     And an HTTP transport on the server anchor of the CAs "mid,root"
     When the workload calls the peer "the peer"
     Then every call succeeds
+
+  Scenario: A request presenting another client identity is refused before any connection is made
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for its address issued by the CA "root"
+    And the client identity "own"
+    And the client identity "another"
+    And an HTTP transport presenting the client identity "own" to the server anchor of the CAs "root"
+    When the workload's http transport calls the peer "the peer" presenting the client identity "another" to the server anchor of the CAs "root"
+    Then the http transport refuses the request as "failed_precondition"
+    And the peer "the peer" accepted 0 connections
+
+  Scenario: A request presenting the transport's own anchor and client identity is served
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for its address issued by the CA "root"
+    And the client identity "own"
+    And an HTTP transport presenting the client identity "own" to the server anchor of the CAs "root"
+    When the workload's http transport calls the peer "the peer" presenting the client identity "own" to the server anchor of the CAs "root"
+    Then every call succeeds
+    And the peer "the peer" accepted 1 connection

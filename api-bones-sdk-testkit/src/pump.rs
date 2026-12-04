@@ -142,6 +142,23 @@ impl Contract {
         Ok(Self::surfaced(exports))
     }
 
+    /// Whether the lane executes the contract of `surface`.
+    #[must_use]
+    pub fn executes(&self, surface: &str) -> bool {
+        self.executed
+            .as_ref()
+            .is_none_or(|executed| executed.contains(surface))
+    }
+
+    /// The factories of `guards` whose surface the lane executes.
+    fn owed_guards(&self, guards: &[pb::GuardDecl]) -> Vec<String> {
+        guards
+            .iter()
+            .filter(|guard| self.executes(&guard.surface))
+            .map(|guard| guard.factory.clone())
+            .collect()
+    }
+
     /// The contract held to the exports of `surfaces`: the surfaces whose
     /// contract the lane executes. An export of another surface may be carried
     /// but is never required.
@@ -562,6 +579,7 @@ impl Core {
             return;
         }
         let _ = self.name.set(lane_name(&hello.lane));
+        census::global().owe_guards(self.contract.owed_guards(&hello.guards));
         census::global().set_provenance(Provenance {
             lane: hello.lane.clone(),
             package: hello.package.clone(),
@@ -856,6 +874,25 @@ mod tests {
             ..pb::Hello::default()
         });
         core.ended().map(str::to_owned)
+    }
+
+    #[test]
+    fn only_the_guard_factories_of_executed_surfaces_are_owed() {
+        let guard = |factory: &str, surface: &str| pb::GuardDecl {
+            factory: factory.to_owned(),
+            surface: surface.to_owned(),
+            ..pb::GuardDecl::default()
+        };
+        let guards = [
+            guard("requireAuth", "middleware"),
+            guard("requireOther", "elsewhere"),
+        ];
+        assert_eq!(
+            contract().owed_guards(&guards),
+            ["requireAuth", "requireOther"]
+        );
+        let narrowed = contract().executing(["middleware"]).expect("a surface");
+        assert_eq!(narrowed.owed_guards(&guards), ["requireAuth"]);
     }
 
     #[test]

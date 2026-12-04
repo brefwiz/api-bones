@@ -12,7 +12,7 @@ class SdkFleetIdentityTest {
     companion object {
         @JvmStatic
         @BeforeClass
-        fun pin() = SdkCallKit.pin("5cc920731d5e9318a67215eb708519982670e75c29097af88460871da3af331e", "b47f2f432d5d66c0bff7dff9443827d64cd147890cf92de30ec00feebf502d11")
+        fun pin() = SdkCallKit.pin("5cc920731d5e9318a67215eb708519982670e75c29097af88460871da3af331e", "bf4ad2ef0eef7c1b159a8bf3614756c34d53526ea4a77d5cf70e51343e87d1aa")
     }
 
     @Test

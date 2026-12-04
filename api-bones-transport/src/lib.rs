@@ -74,7 +74,13 @@
 //! one page, an eligible read goes as a Connect GET, a failed fetch is
 //! `unavailable`, and dropping a call aborts its fetch. Server streams are read
 //! through the response's `ReadableStream`. A request that never ran is not
-//! replayed there.
+//! replayed in a browser; under Node it is replayed once, from what the host
+//! exchange reports.
+//!
+//! **A session outside a browser.** A request that carries a `CookieJar` in
+//! its extensions is sent as the browser session the jar holds, natively and
+//! under Node, with the CSRF replay sharing the one replay a request gets. A
+//! browser keeps its own cookies and refuses a jar. See `cookies.rs`.
 //!
 //! **One deadline source.** A [`Deadline`] in the request's extensions makes
 //! either transport state the time remaining in the timeout header and answer
@@ -102,10 +108,14 @@ mod body;
 mod capture;
 #[cfg(not(target_arch = "wasm32"))]
 mod classify;
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
+mod client_identity;
 #[cfg(not(target_arch = "wasm32"))]
 mod conn;
 #[cfg(not(target_arch = "wasm32"))]
 mod connector;
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
+mod cookies;
 mod deadline;
 #[cfg(not(target_arch = "wasm32"))]
 mod driver;
@@ -132,6 +142,13 @@ use std::time::Duration;
 pub use body::ResponseBody;
 #[cfg(not(target_arch = "wasm32"))]
 pub use classify::{NeverRan, failed_to_connect, never_ran, reach_of};
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
+pub use client_identity::{
+    ClientIdentity, ClientIdentityError, ClientPresentation, MAX_CLIENT_CHAIN_CERTIFICATES,
+    MAX_CLIENT_PEM,
+};
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
+pub use cookies::{CookieJar, JarContents, JarHolder, SessionCookie};
 pub use deadline::Deadline;
 #[cfg(target_arch = "wasm32")]
 pub use fetch::{FetchBody, HttpTransport, forget_session_csrf};

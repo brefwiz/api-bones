@@ -70,7 +70,7 @@ SDK_BROWSER_ROOT := tests/sdk-browser
 SDK_BROWSER_MEMBERS := docs/sdkspec-browser-host.members.toml
 SDK_BROWSER_GEN_ARGS = tests typescript --host browser --root $(SDK_BROWSER_ROOT) --members $(SDK_BROWSER_MEMBERS)
 
-sdk-call-generate-typescript-browser: ## Check, or with SDK_CALL_REGENERATE=1 write, the generated browser bundle sources and their manifest
+sdk-call-generate-typescript-browser: ## Check, or with SDK_CALL_REGENERATE=1 write, the generated browser suite and its manifest
 	$(SDK_CALL_GEN) $(SDK_BROWSER_GEN_ARGS) $(if $(SDK_CALL_REGENERATE),,--check)
 
 sdk-call-generate: $(addprefix sdk-call-generate-,$(SDK_CALL_LANGS)) sdk-call-tracked-guard ## Check the generated suite of every language against the features
@@ -88,7 +88,7 @@ SDK_GEN_SNAPSHOTS := tests-kotlin/expected tests-ts/expected
 SDK_GEN_WRAPPER_FIXTURES := api-bones-sdk-gen/tests/fixtures
 SDK_GEN_WRAPPER_GOLDENS := wrapper-kotlin wrapper-swift/golden wrapper-ts
 
-sdk-call-record-generated: ## Write every generated suite, the browser bundle sources included, and tar them
+sdk-call-record-generated: ## Write every generated suite, the browser suite included, and tar them
 	@mkdir -p target && rm -f target/sdk-generated.tar.gz target/sdk-browser-generated.tar.gz
 	@set -u; status=0; \
 	trees=""; \
@@ -162,9 +162,9 @@ sdk-call-typescript: sdk-call-guard sdk-call-generate-typescript ## Generate, bu
 	test $$status = 0 && python3 -I scripts/sdk-evidence-check.py --evidence $(SDK_CALL_EVIDENCE)/typescript/sdk-provenance.jsonl --manifest $(SDK_CALL_ROOT)/typescript/census-manifest.json --target $(SDK_CALL_TARGET_typescript) --package $(SDK_CALL_PACKAGE_typescript) || status=1; \
 	exit $$status
 
-# The browser host proof: the generated suite of sdk_browser_host.feature is
-# bundled for the browser and driven in headless Chromium by the Cucumber lane
-# tests/sdk-browser/typescript (Node + Playwright's chromium). The browser is the CI image's, never fetched
+# The browser host proof: the generated suite of sdk_browser_host.feature runs
+# its SDK calls in headless Chromium through @brefwiz/page-bridge, driven by the
+# Cucumber lane tests/sdk-browser/typescript. The browser is the CI image's, never fetched
 # here. The real fixture runs on the page origin and a second service origin;
 # the runner starts both. Evidence goes to $(SDK_CALL_EVIDENCE)/typescript-browser.
 # The run records the lock package.json resolves to, its mirror URLs moved to
@@ -182,7 +182,7 @@ SDK_BROWSER_CHROMIUM ?= $(shell { for n in $(SDK_BROWSER_PATH_NAMES); do command
 
 sdk-call-typescript-browser: export CARGO_PROFILE_DEV_DEBUG := 0
 sdk-call-typescript-browser: export CARGO_PROFILE_TEST_DEBUG := 0
-sdk-call-typescript-browser: sdk-call-guard sdk-call-generate-typescript-browser ## Bundle the generated browser suite and run B01-B09 in headless Chromium against the packaged artifact
+sdk-call-typescript-browser: sdk-call-guard sdk-call-generate-typescript-browser ## Run the generated browser suite: B01-B09 in headless Chromium against the packaged artifact
 	$(E2E_COMPILE_SKIP) cargo build --locked --keep-going -q -p api-bones-sdk-call-fixture --bin sdk-call-fixture
 	rm -rf $(SDK_CALL_WORK)/typescript-browser $(SDK_CALL_EVIDENCE)/typescript-browser
 	mkdir -p $(SDK_CALL_WORK)/typescript-browser $(SDK_CALL_EVIDENCE)/typescript-browser
@@ -210,15 +210,15 @@ sdk-call-run-typescript-browser:
 	( cd "$$work/runtime" && npm pkg set version="$$floor" && npm pack --silent --pack-destination "$$work" > "$$work/runtime-tarball" ); \
 	runtime="$$work/$$(cat "$$work/runtime-tarball")"; \
 	test -f "$$lane/package-lock.json" || { echo "sdk-call-typescript-browser: $(SDK_BROWSER_ROOT)/typescript/package-lock.json is missing; the lane installs only from a committed lockfile (npm ci), and records the lock package.json resolves to as ./package-lock.json of its evidence"; exit 1; }; \
-	test -f "$$lane/generated/entry.ts" -a -f "$$lane/generated/scenarios.ts" -a -f "$$lane/generated/steps.ts" || { echo "sdk-call-typescript-browser: $(SDK_BROWSER_ROOT)/typescript/generated holds no entry.ts, scenarios.ts and steps.ts; sdk-call-generate-typescript-browser writes them"; exit 1; }; \
+	test -f "$$lane/generated/pages.ts" -a -f "$$lane/generated/steps.ts" || { echo "sdk-call-typescript-browser: $(SDK_BROWSER_ROOT)/typescript/generated holds no pages.ts and steps.ts; sdk-call-generate-typescript-browser writes them"; exit 1; }; \
 	$(MAKE) --no-print-directory sdk-browser-record-lock SDK_BROWSER_LOCK_DIR="$$lane"; \
 	cp "$$lane/package-lock.json" "$(CURDIR)/$(SDK_CALL_EVIDENCE)/typescript-browser/package-lock.json"; \
 	( cd "$$lane" && git checkout -- package-lock.json ); \
 	( cd "$$lane" && npm ci --ignore-scripts --no-audit --no-fund ); \
 	node scripts/sdk-install-packed.mjs "$$lane" "$$rt" -- "$$tarball" "$$runtime"; \
 	cd "$$lane" && npm run unit && \
-	SDK_BROWSER_BUNDLE="$$lane/generated/entry.ts" SDK_BROWSER_PLAN="$$lane/census-manifest.json" SDK_BROWSER_METHODS="$$real/l2-methods.json" \
-	SDK_BROWSER_FIXTURE_BIN=$(SDK_CALL_FIXTURE_BIN) SDK_BROWSER_WORK="$$work/bundle" SDK_BROWSER_EVIDENCE=$(CURDIR)/$(SDK_CALL_EVIDENCE)/typescript-browser \
+	SDK_BROWSER_PLAN="$$lane/census-manifest.json" SDK_BROWSER_METHODS="$$real/l2-methods.json" \
+	SDK_BROWSER_FIXTURE_BIN=$(SDK_CALL_FIXTURE_BIN) SDK_BROWSER_WORK="$$work/site" SDK_BROWSER_EVIDENCE=$(CURDIR)/$(SDK_CALL_EVIDENCE)/typescript-browser \
 	SDK_BROWSER_CHROMIUM=$(SDK_BROWSER_CHROMIUM) \
 		npm test
 

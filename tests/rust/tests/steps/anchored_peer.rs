@@ -6,8 +6,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use api_bones_transport::HttpTransport;
+use api_bones_rt::Instant;
 use api_bones_transport::anchor::{AnchorError, ServerAnchor};
+use api_bones_transport::{ClientIdentity, ClientPresentation, Deadline, HttpTransport};
 use bytes::Bytes;
 use connectrpc::ConnectError;
 use connectrpc::client::{ClientBody, ClientTransport, full_body};
@@ -251,6 +252,81 @@ fn given_anchor(world: &mut AnchoredPeerWorld, names: String) {
         &ServerAnchor::from_pem(anchor_pem(world, &names).as_bytes())
             .expect("the contract names CAs that make an anchor"),
     ));
+}
+
+#[given(expr = "the client identity {string}")]
+fn given_client_identity(world: &mut AnchoredPeerWorld, name: String) {
+    let key = KeyPair::generate().expect("key");
+    let mut params = CertificateParams::new(Vec::new()).expect("params");
+    params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+    let cert = params.self_signed(&key).expect("certificate");
+    let identity = ClientIdentity::from_pem(cert.pem().as_bytes(), key.serialize_pem().as_bytes())
+        .expect("identity");
+    world.identities.insert(name, identity);
+}
+
+fn identity<'a>(world: &'a AnchoredPeerWorld, name: &str) -> &'a ClientIdentity {
+    world
+        .identities
+        .get(name)
+        .unwrap_or_else(|| panic!("the contract names no client identity {name:?}"))
+}
+
+fn server_anchor(world: &AnchoredPeerWorld, names: &str) -> ServerAnchor {
+    ServerAnchor::from_pem(anchor_pem(world, names).as_bytes())
+        .expect("the contract names CAs that make an anchor")
+}
+
+#[given(
+    expr = "an HTTP transport presenting the client identity {string} to the server anchor of the CAs {string}"
+)]
+fn given_presenting_transport(world: &mut AnchoredPeerWorld, name: String, cas: String) {
+    world.transport = Some(HttpTransport::presenting(
+        &server_anchor(world, &cas),
+        identity(world, &name),
+    ));
+}
+
+#[when(
+    expr = "the workload's http transport calls the peer {string} presenting the client identity {string} to the server anchor of the CAs {string}"
+)]
+async fn when_call_presenting(
+    world: &mut AnchoredPeerWorld,
+    peer_name: String,
+    name: String,
+    cas: String,
+) {
+    let mut request = post(&default_url(world, &peer_name));
+    request.extensions_mut().insert(ClientPresentation::new(
+        &server_anchor(world, &cas),
+        identity(world, &name),
+    ));
+    request
+        .extensions_mut()
+        .insert(Deadline(Instant::now() + CALL_TIMEOUT));
+    let sent = world
+        .transport
+        .as_ref()
+        .expect("no anchor given")
+        .send(request)
+        .await;
+    world.outcomes = Vec::from([status_of(Ok(sent)).await]);
+}
+
+#[then(expr = "the http transport refuses the request as {string}")]
+fn then_refused_as(world: &mut AnchoredPeerWorld, class: String) {
+    assert_eq!(world.outcomes.len(), 1, "exactly one call was made");
+    let error = world
+        .outcomes
+        .first()
+        .expect("one call was made")
+        .as_ref()
+        .expect_err("the call must be refused");
+    let expected = match class.as_str() {
+        "failed_precondition" => connectrpc::ErrorCode::FailedPrecondition,
+        other => panic!("the contract names a class this step cannot map: {other}"),
+    };
+    assert_eq!(error.code, expected, "{error:?}");
 }
 
 #[when(expr = "the workload builds a server anchor from the CAs {string}")]

@@ -45,5 +45,7 @@
   "bones.validation.range.title": "daad1d935cfec1ac",
   "bones.validation.length.title": "4c3007d43c3866b8",
   "bones.validation.format.title": "1089c9cd06d9a9e9",
-  "bones.validation.email.title": "dcfed6e7b373824a"
+  "bones.validation.email.title": "dcfed6e7b373824a",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "950ca794d19014d0",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "4a3c5369b4f8a53f"
 }

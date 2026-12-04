@@ -918,6 +918,20 @@ fn open_and_static_rows() -> Vec<Row> {
         ),
         row!(
             Sdk,
+            "the caller doubles {int} through the SDK module",
+            |c, r| {
+                let id = r.fresh();
+                r.answer = Some(id.clone());
+                r.last = Some(id.clone());
+                Ok(vec![Op::Sync {
+                    id,
+                    function: crate::program::SyncFn::Doubled,
+                    args: json!({"value": c.n::<u32>(0)?}),
+                }])
+            }
+        ),
+        row!(
+            Sdk,
             "the caller reads the largest page size through the SDK",
             |_, r| {
                 let id = r.fresh();

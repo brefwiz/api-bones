@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
-//! Sending a request, and sending it once more when it provably never ran.
+//! Sending a request, and sending it once more when it provably never ran or
+//! was refused for want of the session's CSRF token. A request has one replay,
+//! whichever of the two takes it.
 //!
 //! The replay holds when the failure classifies under [`never_ran`] (see
 //! [`crate::classify`]: the verdict is taken where the failure arose), the
@@ -22,6 +24,7 @@ use http_body_util::BodyExt as _;
 use crate::body::ResponseBody;
 use crate::classify::{NeverRan, TransportError, failed_to_connect, never_ran};
 use crate::conn::Conn;
+use crate::cookies::Visit;
 use crate::deadline::{self, Budget};
 use crate::peer;
 use crate::pool::Pool;
@@ -47,11 +50,13 @@ async fn attempt(
     })
 }
 
-/// Sends `request` through the pool, replaying it once when the transport can
-/// prove the peer never ran it.
+/// Sends `request` through the pool, as the session of `visit` when it has
+/// one, replaying it once when the transport can prove the peer never ran it,
+/// or when the session's backend refused it and handed over a new CSRF token.
 pub(crate) async fn send(
     pool: Arc<Pool>,
     request: Request<ClientBody>,
+    mut visit: Option<Visit>,
 ) -> Result<Response<ResponseBody>, ConnectError> {
     let deadline = Budget::of(request.headers(), Instant::now());
     let (parts, body) = request.into_parts();
@@ -60,42 +65,80 @@ pub(crate) async fn send(
     if body.size_hint().exact().is_none() {
         // A streaming body is consumed as it is sent and cannot be sent
         // again, so its request is never replayed.
-        return attempt(&pool, parts, body).await.map_err(|failure| {
-            failed(&peer, &failure.error, 1, Replay::StreamingBody);
-            into_connect_error(failure.error)
-        });
+        let response = attempt(&pool, stated(parts, &mut visit), body)
+            .await
+            .map_err(|failure| {
+                failed(&peer, &failure.error, 1, Replay::StreamingBody);
+                into_connect_error(failure.error)
+            })?;
+        keep(visit.as_ref(), &response);
+        return Ok(response);
     }
 
     let bytes = body.collect().await?.to_bytes();
-    let failure = match attempt(&pool, parts.clone(), full_body(bytes.clone())).await {
-        Ok(response) => return Ok(response),
-        Err(failure) => failure,
+    let first = stated(parts.clone(), &mut visit);
+    let parts = match attempt(&pool, first, full_body(bytes.clone())).await {
+        Ok(response) => {
+            if !keep(visit.as_ref(), &response) {
+                return Ok(response);
+            }
+            let Some(parts) = replay_parts(parts, deadline) else {
+                return Ok(response);
+            };
+            tracing::info!(
+                target: "api_bones_transport",
+                event = "retry",
+                peer = %peer.0,
+                never_ran = "none",
+                csrf_refused = true,
+            );
+            parts
+        }
+        Err(failure) => {
+            let Some(reason) = failure.error.never_ran() else {
+                failed(&peer, &failure.error, 1, Replay::MayHaveRun);
+                return Err(into_connect_error(failure.error));
+            };
+            let Some(parts) = replay_parts(parts, deadline) else {
+                failed(&peer, &failure.error, 1, Replay::NoTimeLeft(reason));
+                return Err(into_connect_error(failure.error));
+            };
+            failed(&peer, &failure.error, 1, Replay::Replaying(reason));
+            if let Some(conn) = &failure.conn {
+                // The replay must not meet the connection that just failed it.
+                conn.close();
+            }
+            tracing::info!(
+                target: "api_bones_transport",
+                event = "retry",
+                peer = %peer.0,
+                never_ran = reason.as_str(),
+            );
+            parts
+        }
     };
-    let Some(reason) = failure.error.never_ran() else {
-        failed(&peer, &failure.error, 1, Replay::MayHaveRun);
-        return Err(into_connect_error(failure.error));
-    };
-    let Some(parts) = replay_parts(parts, deadline) else {
-        failed(&peer, &failure.error, 1, Replay::NoTimeLeft(reason));
-        return Err(into_connect_error(failure.error));
-    };
-    failed(&peer, &failure.error, 1, Replay::Replaying(reason));
-    if let Some(conn) = &failure.conn {
-        // The replay must not meet the connection that just failed it.
-        conn.close();
-    }
-    tracing::info!(
-        target: "api_bones_transport",
-        event = "retry",
-        peer = %peer.0,
-        never_ran = reason.as_str(),
-    );
-    attempt(&pool, parts, full_body(bytes))
+    let response = attempt(&pool, stated(parts, &mut visit), full_body(bytes))
         .await
         .map_err(|failure| {
             failed(&peer, &failure.error, 2, Replay::AttemptsSpent);
             into_connect_error(failure.error)
-        })
+        })?;
+    keep(visit.as_ref(), &response);
+    Ok(response)
+}
+
+/// The head of one send, stating what the session of `visit` sends.
+fn stated(mut parts: Parts, visit: &mut Option<Visit>) -> Parts {
+    if let Some(visit) = visit {
+        visit.state(&mut parts.headers);
+    }
+    parts
+}
+
+/// Keeps what `response` sets in the session of `visit`, and answers whether
+/// it asks for the request to be replayed with the session's new CSRF token.
+fn keep(visit: Option<&Visit>, response: &Response<ResponseBody>) -> bool {
+    visit.is_some_and(|visit| visit.keep(response.status(), response.headers()))
 }
 
 /// The request head for the replay, with its timeout header stating the

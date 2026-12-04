@@ -45,5 +45,7 @@
   "bones.validation.range.title": "Wartość jest poza zakresem.",
   "bones.validation.length.title": "Długość jest niedozwolona.",
   "bones.validation.format.title": "Format jest nieprawidłowy.",
-  "bones.validation.email.title": "Wpisz prawidłowy adres e-mail."
+  "bones.validation.email.title": "Wpisz prawidłowy adres e-mail.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "Brak tożsamości klienta",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Ten wywołujący nie ma tożsamości klienta, którą mógłby przedstawić, więc nie może połączyć się z innym serwerem."
 }

@@ -13,6 +13,9 @@
 //!   identifies the caller removed. Any other path is the session lane:
 //!   `include`, so the session cookie goes along, and a credentialed `GET`
 //!   bypasses the HTTP cache.
+//! - **Cookie jar.** A browser keeps its own cookies: a request carrying a
+//!   `CookieJar` is refused with `failed_precondition` on every lane but the
+//!   Node exchange, which sends it as the session the jar holds.
 //! - **CSRF.** The session lane echoes the token its BFF handed out for the
 //!   request's origin, remembers the token every response carries, forgets it
 //!   when the session ends (401), and replays a refused call once when the
@@ -58,13 +61,20 @@ use crate::{CSRF_HEADER, deadline, strip_identifying};
 const PAGE_SHARED: &str = "brefwiz.api-bones.page-shared";
 
 /// The Connect client transport of a browser or Node host: `globalThis.fetch`.
-/// See the [module documentation](self).
 ///
 /// Clones share the page's CSRF tokens, as every instance does.
 #[derive(Clone)]
 pub struct HttpTransport {
     #[cfg(feature = "node-exchange")]
-    anchor: Option<std::sync::Arc<crate::anchor::ServerAnchor>>,
+    anchoring: Option<Anchoring>,
+}
+
+/// The closed trust a call is pinned to, and the identity presented under it.
+#[cfg(feature = "node-exchange")]
+#[derive(Clone)]
+struct Anchoring {
+    anchor: std::sync::Arc<crate::anchor::ServerAnchor>,
+    identity: Option<crate::ClientIdentity>,
 }
 
 impl HttpTransport {
@@ -75,7 +85,7 @@ impl HttpTransport {
     pub fn fetch() -> Self {
         Self {
             #[cfg(feature = "node-exchange")]
-            anchor: None,
+            anchoring: None,
         }
     }
 
@@ -88,7 +98,29 @@ impl HttpTransport {
     #[must_use]
     pub fn anchored(anchor: &crate::anchor::ServerAnchor) -> Self {
         Self {
-            anchor: Some(std::sync::Arc::new(anchor.clone())),
+            anchoring: Some(Anchoring {
+                anchor: std::sync::Arc::new(anchor.clone()),
+                identity: None,
+            }),
+        }
+    }
+
+    /// [`anchored`](Self::anchored), presenting `identity` as the client
+    /// certificate. An identity that [expects a
+    /// peer](crate::ClientIdentity::expecting_peer) admits the server by that
+    /// SPIFFE ID in place of a name of the URL host. No ambient workload
+    /// identity is read. A browser refuses the call with `invalid_argument`.
+    #[cfg(feature = "node-exchange")]
+    #[must_use]
+    pub fn presenting(
+        anchor: &crate::anchor::ServerAnchor,
+        identity: &crate::ClientIdentity,
+    ) -> Self {
+        Self {
+            anchoring: Some(Anchoring {
+                anchor: std::sync::Arc::new(anchor.clone()),
+                identity: Some(identity.clone()),
+            }),
         }
     }
 }
@@ -111,7 +143,7 @@ impl ClientTransport for HttpTransport {
     ) -> BoxFuture<'static, Result<Response<FetchBody>, ConnectError>> {
         Box::pin(SendWrapper::new(call(
             #[cfg(feature = "node-exchange")]
-            self.anchor.clone(),
+            self.anchoring.clone(),
             request,
         )))
     }
@@ -154,7 +186,7 @@ struct Outgoing {
 }
 
 async fn call(
-    #[cfg(feature = "node-exchange")] anchor: Option<std::sync::Arc<crate::anchor::ServerAnchor>>,
+    #[cfg(feature = "node-exchange")] anchoring: Option<Anchoring>,
     request: Request<ClientBody>,
 ) -> Result<Response<FetchBody>, ConnectError> {
     let (mut head, body) = request.into_parts();
@@ -164,7 +196,7 @@ async fn call(
         remaining,
         exchange(
             #[cfg(feature = "node-exchange")]
-            anchor,
+            anchoring,
             head,
             payload,
         ),
@@ -174,11 +206,37 @@ async fn call(
 
 /// Sends the request, with the CSRF echo of its lane, up to the response head.
 async fn exchange(
-    #[cfg(feature = "node-exchange")] anchor: Option<std::sync::Arc<crate::anchor::ServerAnchor>>,
+    #[cfg(feature = "node-exchange")] anchoring: Option<Anchoring>,
     head: Parts,
     payload: Bytes,
 ) -> Result<Response<FetchBody>, ConnectError> {
     let lane = Lane::of(&head.uri);
+    // An anchored transport keeps to its own anchor and identity and refuses a
+    // request presenting others.
+    #[cfg(feature = "node-exchange")]
+    let anchoring = match (
+        anchoring,
+        head.extensions.get::<crate::ClientPresentation>(),
+    ) {
+        (Some(own), Some(presented)) => {
+            presented.agrees_with(&own.anchor, own.identity.as_ref())?;
+            Some(own)
+        }
+        (None, Some(presented)) => Some(Anchoring {
+            anchor: std::sync::Arc::clone(presented.anchor()),
+            identity: Some(presented.identity().clone()),
+        }),
+        (own, None) => own,
+    };
+    #[cfg(feature = "node-exchange")]
+    let visit = crate::cookies::Visit::of(
+        &head.extensions,
+        &head.method,
+        &head.uri,
+        anchoring.is_some(),
+    );
+    #[cfg(feature = "node-exchange")]
+    let jarred = head.extensions.get::<crate::CookieJar>().is_some();
     let mut outgoing = Outgoing {
         method: head.method,
         uri: head.uri,
@@ -187,25 +245,37 @@ async fn exchange(
         lane,
     };
     #[cfg(feature = "node-exchange")]
-    let anchored = anchor.is_some();
+    let anchored = anchoring.is_some();
     #[cfg(not(feature = "node-exchange"))]
     let anchored = false;
     if lane == Lane::Public || anchored {
         strip_identifying(&mut outgoing.headers);
     }
-    // Under Node the host exchange carries the request, and there is no
-    // browser session to echo a CSRF token for.
+    // Under Node the host exchange carries the request. There is no browser
+    // session there; a request's own cookie jar is its session.
     #[cfg(feature = "node-exchange")]
     {
         if crate::node::is_node() {
             return crate::node::send(
-                anchor.as_deref(),
+                anchoring.as_ref().map(|pinned| &*pinned.anchor),
+                anchoring
+                    .as_ref()
+                    .and_then(|pinned| pinned.identity.as_ref()),
                 &outgoing.method,
                 &outgoing.uri,
                 &outgoing.headers,
                 &outgoing.payload,
+                visit,
             )
             .await;
+        }
+        if jarred {
+            return Err(ConnectError::failed_precondition(
+                "a browser keeps its own cookies: a cookie jar is for a host that is not one",
+            ));
+        }
+        if anchoring.is_some_and(|pinned| pinned.identity.is_some()) {
+            return Err(crate::client_identity::browser_refusal());
         }
         // Deno, Bun, a Node process that fakes a browser global and any other
         // non-browser host have no exchange on this lane; an in-fleet URL

@@ -4,8 +4,8 @@
 //! The Rust core sorts every failure into one [`Error`]; a host revives the
 //! `bones.sdk.v1.CallError` message it crosses as into its own error class.
 //! The fields are `code`, `emitter`, `platform`, the Connect code, `message`,
-//! `args` and, when present, the page detail (a list that failed part-way) and
-//! the wait a refusal named.
+//! `args` and, when present, the page detail (a list that failed part-way),
+//! the wait a refusal named and the field violations it carried.
 //!
 //! A refusal the Layer 2 core makes itself carries the emitter `bones` and no
 //! catalog key of its own, so a host renders the text of its platform code.
@@ -14,7 +14,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::{Duration, SystemTime};
 
-use api_bones::connect::{ConnectCode, ErrorArg, error_info};
+use api_bones::connect::{
+    ConnectCode, ErrorArg, ValidationFailureDetail, error_info, violations_of,
+};
 use api_bones_page::{PageError, PageErrorKind, reason};
 use buffa_types::google::protobuf::Timestamp;
 use connectrpc::ConnectError;
@@ -66,6 +68,8 @@ pub const IDENTITY_CHANGED: &str = "IDENTITY_CHANGED";
 pub const CALL_BUDGET_ELAPSED: &str = "CALL_BUDGET_ELAPSED";
 /// The caller cancelled, aborted or dropped the call.
 pub const CANCELED: &str = "CANCELED";
+/// An env that presents no client identity was asked to trust another server.
+pub const NO_CLIENT_IDENTITY: &str = "NO_CLIENT_IDENTITY";
 /// A wrapper or runtime stamped for another boundary version tried to open a
 /// client of this core.
 pub const SDK_BOUNDARY_MISMATCH: &str = "SDK_BOUNDARY_MISMATCH";
@@ -221,9 +225,9 @@ pub struct Error {
     /// The message arguments, keyed by placeholder name. Boxed, like
     /// `details`, so a `Result` carrying an `Error` stays small.
     pub args: Box<BTreeMap<String, Arg>>,
-    /// The rarely present members, read through [`Error::page`] and
-    /// [`Error::retry_after`]; one box keeps a `Result` carrying an `Error`
-    /// small.
+    /// The rarely present members, read through [`Error::page`],
+    /// [`Error::retry_after`] and [`Error::violations`]; one box keeps a
+    /// `Result` carrying an `Error` small.
     details: Option<Box<Details>>,
 }
 
@@ -234,6 +238,8 @@ struct Details {
     page: Option<PageDetail>,
     /// The wait a `resource_exhausted` refusal named in its `retry-after`.
     retry_after: Option<Duration>,
+    /// The field violations the refusal carried, in detail order.
+    violations: Vec<ValidationFailureDetail>,
 }
 
 impl Error {
@@ -364,6 +370,16 @@ impl Error {
         )
     }
 
+    /// The env has no client identity to present to another server.
+    #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+    pub(crate) fn no_client_identity() -> Self {
+        Self::local_mapped(
+            ConnectCode::FailedPrecondition,
+            NO_CLIENT_IDENTITY,
+            "the env presents no client identity",
+        )
+    }
+
     /// A wrapper or runtime speaks another boundary version than the core: the
     /// client is refused before it is built. The arguments name the three
     /// versions, so a message can show which side is stale.
@@ -449,6 +465,25 @@ impl Error {
             .and_then(|details| details.retry_after)
     }
 
+    /// The field violations of a refusal, one per `bones.v1.ValidationFailure`
+    /// detail, in detail order; empty when it carried none. A detail that does
+    /// not decode is left out.
+    #[must_use]
+    pub fn violations(&self) -> &[ValidationFailureDetail] {
+        self.details
+            .as_ref()
+            .map_or(&[], |details| details.violations.as_slice())
+    }
+
+    /// The same error, carrying the violations of a refusal.
+    #[must_use]
+    pub(crate) fn with_violations(mut self, violations: Vec<ValidationFailureDetail>) -> Self {
+        if !violations.is_empty() {
+            self.details.get_or_insert_with(Box::default).violations = violations;
+        }
+        self
+    }
+
     /// The `error` of a span that ended in this failure: `<connectCode> <code>`.
     #[must_use]
     pub fn span_error(&self) -> String {
@@ -484,6 +519,7 @@ impl From<ConnectError> for Error {
         let connect_code = ConnectCode::from(error.code);
         let platform = platform_of_connect(connect_code);
         let retry_after = named_wait(&error);
+        let violations = violations_of(&error);
         let (code, emitter, args) = match error_info(&error) {
             Some(info) => (
                 if info.code.is_empty() {
@@ -499,19 +535,19 @@ impl From<ConnectError> for Error {
             ),
             None => (platform.to_owned(), String::new(), BTreeMap::new()),
         };
-        Self {
+        let failure = Self {
             code,
             emitter,
             platform: platform.to_owned(),
             connect_code,
             message: error.message.unwrap_or_default(),
             args: Box::new(args),
-            details: retry_after.map(|wait| {
-                Box::new(Details {
-                    page: None,
-                    retry_after: Some(wait),
-                })
-            }),
+            details: None,
+        }
+        .with_violations(violations);
+        match retry_after {
+            Some(wait) => failure.with_retry_after(wait),
+            None => failure,
         }
     }
 }

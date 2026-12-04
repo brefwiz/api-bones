@@ -14,7 +14,10 @@ Feature: A Layer 2 crate generates the Kotlin package that fronts its native bui
   one, when the package is not a lower-case dotted name, when the bindgen output is missing,
   empty, declares no `FfiHandle` or lacks a function the package calls, and
   when a client's options message declares a field that names an entry
-  parameter or a trust, pin, verifier or transport setting.
+  parameter or a trust, pin, verifier or transport setting, or declares a
+  oneof. The members of a oneof an args message declares are one parameter of a
+  sealed class; a case that would hide a type of its name, a list's page size
+  in a oneof and a oneof named as another parameter are refused.
 
   After any read of the walk by pages, whether the list ran out or the read
   failed, the wrapper does not leave the list: the core already ended it, or a
@@ -72,6 +75,47 @@ Feature: A Layer 2 crate generates the Kotlin package that fronts its native bui
     And the walk by pages in "src/main/kotlin/com/brefwiz/apibones/testservice/Pages.kt" holds "emit(pageOf(bytes, decode)) } } finally { if (owned) ffi.leave() }"
     And the walk by pages in "src/main/kotlin/com/brefwiz/apibones/testservice/Pages.kt" leaves the list 1 time(s)
     And the walk by pages in "src/main/kotlin/com/brefwiz/apibones/testservice/Pages.kt" cancels the list 0 time(s)
+
+  @state:happy
+  Scenario: The members of a declared oneof are one parameter of a sealed class
+    Given the test service's Layer 2 crate, its SPEC and its kotlin bindgen output
+    And the contract declares the fields "limit" through "serial" as the oneof "grant_target"
+    When the Kotlin wrapper is generated
+    Then the generation succeeded
+    And the client source declares "sealed class EightFieldsGrantTarget {"
+    And the client source declares "data class Serial(val value: ULong) : EightFieldsGrantTarget()"
+    And the client source declares "fun echoFields(name: String, quantity: UInt, active: Boolean, ratio: Double, offset: Long, note: String, grantTarget: EightFieldsGrantTarget): contract.sdk.v1.Numbers.EightFields"
+    And the client source declares "is EightFieldsGrantTarget.Serial -> builder.setSerial("
+
+  @state:error
+  Scenario: A client options message that declares a oneof is refused
+    Given the test service's Layer 2 crate, its SPEC and its kotlin bindgen output
+    And the numbers client's options declare the oneof "scope"
+    When the Kotlin wrapper is generated
+    Then the generation is refused with "declare the oneof `contract.sdk.v1.NumbersOptions.scope`, which options cannot spell"
+
+  @state:error
+  Scenario: A oneof case that would hide a type is refused
+    Given the test service's Layer 2 crate, its SPEC and its kotlin bindgen output
+    And the contract renames the field "note" to "string"
+    And the contract declares the fields "string" through "string" as the oneof "target"
+    When the Kotlin wrapper is generated
+    Then the generation is refused with "the case `String` would hide a type of that name"
+
+  @state:error
+  Scenario: A list page size that is a member of a oneof is refused
+    Given the test service's Layer 2 crate, its SPEC and its kotlin bindgen output
+    And the contract declares the fields "page_size" through "page_size" as the oneof "paging"
+    When the Kotlin wrapper is generated
+    Then the generation is refused with "the page size of a list cannot be a member of a oneof"
+
+  @state:error
+  Scenario: A oneof named as another parameter is refused
+    Given the test service's Layer 2 crate, its SPEC and its kotlin bindgen output
+    And the contract renames the field "note" to "grantTarget"
+    And the contract declares the fields "limit" through "serial" as the oneof "grant_target"
+    When the Kotlin wrapper is generated
+    Then the generation is refused with "another parameter is already named `grantTarget`"
 
   @state:error
   Scenario: A SPEC that declares no kotlin package is refused

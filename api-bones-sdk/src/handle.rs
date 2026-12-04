@@ -139,6 +139,10 @@ pub struct Handle<T> {
     /// The caller's abort signal, looked at when a read is asked for: the
     /// task that reacts to it may not have run yet.
     signal: Option<AbortFlag>,
+    /// The span host the handle was opened at, which a read that starts no
+    /// span of its own relays its events to.
+    #[cfg(all(feature = "testkit", feature = "wasm", target_arch = "wasm32"))]
+    origin: Option<wasm_bindgen::JsValue>,
 }
 
 impl<T> fmt::Debug for Handle<T> {
@@ -167,6 +171,8 @@ impl<T: MaybeSend + 'static> Handle<T> {
             }),
             prefetch: None,
             signal: None,
+            #[cfg(all(feature = "testkit", feature = "wasm", target_arch = "wasm32"))]
+            origin: None,
         }
     }
 
@@ -189,6 +195,8 @@ impl<T: MaybeSend + 'static> Handle<T> {
             }),
             prefetch: None,
             signal: None,
+            #[cfg(all(feature = "testkit", feature = "wasm", target_arch = "wasm32"))]
+            origin: None,
         }
     }
 
@@ -209,6 +217,22 @@ impl<T: MaybeSend + 'static> Handle<T> {
     pub(crate) fn watching(mut self, signal: AbortFlag) -> Self {
         self.signal = Some(signal);
         self
+    }
+
+    /// This handle, opened at the span host `origin`.
+    #[cfg(all(feature = "testkit", feature = "wasm", target_arch = "wasm32"))]
+    #[must_use]
+    pub(crate) fn opened_at(mut self, origin: Option<wasm_bindgen::JsValue>) -> Self {
+        self.origin = origin;
+        self
+    }
+
+    /// Binds the poll under way to the span host the handle was opened at.
+    #[cfg(all(feature = "testkit", feature = "wasm", target_arch = "wasm32"))]
+    fn bind_origin(&self) {
+        if let Some(origin) = &self.origin {
+            crate::span::bind(origin);
+        }
     }
 
     fn observe_signal(&self) {
@@ -242,6 +266,8 @@ impl<T: MaybeSend + 'static> Handle<T> {
     /// one was abandoned by `cancel()` or is the one read an abort refuses, and the source's own failure, after
     /// which the handle is finished.
     pub async fn next(&self) -> Result<Option<T>, Error> {
+        #[cfg(all(feature = "testkit", feature = "wasm", target_arch = "wasm32"))]
+        self.bind_origin();
         self.observe_signal();
         let claim = Self::claim(&mut locked(&self.inner))?;
         match claim {
@@ -341,6 +367,8 @@ impl<T: MaybeSend + 'static> Handle<T> {
     /// asked before that read has ended is refused `HANDLE_BUSY`, and every
     /// one after it gives `None`. Safe to call again.
     pub fn cancel(&self) {
+        #[cfg(all(feature = "testkit", feature = "wasm", target_arch = "wasm32"))]
+        self.bind_origin();
         Self::abandon(locked(&self.inner), false);
     }
 
@@ -479,6 +507,8 @@ impl<Item: MaybeSend + MaybeSync + 'static> Handle<Page<Item>> {
     /// has begun, `canceled` when this read is abandoned, and the source's own failure, after which
     /// the handle is finished.
     pub async fn first_page(&self) -> Result<Page<Item>, Error> {
+        #[cfg(all(feature = "testkit", feature = "wasm", target_arch = "wasm32"))]
+        self.bind_origin();
         self.observe_signal();
         let claim = {
             let mut inner = locked(&self.inner);
@@ -509,6 +539,8 @@ impl<Item: MaybeSend + MaybeSync + 'static> Handle<Page<Item>> {
     /// refused as it was before. A fired signal is looked at first, so the
     /// walk it ended keeps its refusal.
     pub(crate) fn leave(&self) {
+        #[cfg(all(feature = "testkit", feature = "wasm", target_arch = "wasm32"))]
+        self.bind_origin();
         self.observe_signal();
         let inner = locked(&self.inner);
         if !matches!(inner.phase, Phase::Finished) {

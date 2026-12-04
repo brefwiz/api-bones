@@ -26,6 +26,8 @@ message Command {
     Catalog catalog = 8;
     // Abandons a command still in flight; answered with a `Report.unit`.
     Abandon abandon = 9;
+    // Runs one request through a request guard.
+    Guard guard = 10;
   }
 }
 
@@ -34,6 +36,40 @@ message Command {
 // is discarded. A command that already ended is left as it is.
 message Abandon {
   uint64 command = 1;
+}
+
+// Runs one HTTP request through a request guard the guard package builds from
+// `requirement`, over the lane-kept verifier object `verifier`; answered with
+// `Report.guarded`, or `unsupported` without guards.
+message Guard {
+  // The encoded requirement message the `guard_factory` options annotate.
+  bytes requirement = 1;
+  // The id of an object an earlier `Call` kept.
+  uint64 verifier = 2;
+  // The HTTP method.
+  string method = 3;
+  // The path the guard is mounted on and the request targets; a query is
+  // allowed.
+  string path = 4;
+  // The `Authorization` header verbatim; absent sends none.
+  optional string authorization = 5;
+}
+
+// What a guarded request was answered with.
+message Guarded {
+  uint32 status = 1;
+  string body = 2;
+  // The factory the requirement selected.
+  string factory = 3;
+  // Whether the guard let the request through to the handler.
+  bool passed = 4;
+}
+
+// One request-guard factory the foreign side carries, with the surface that
+// names it.
+message GuardDecl {
+  string factory = 1;
+  string surface = 2;
 }
 
 // Constructs a client; answered with a `Report.kept`. `host` names the host
@@ -177,6 +213,8 @@ message Report {
     FormatRefused format_refused = 14;
     // The answer of a `Catalog.chunks`.
     ChunkImports chunk_imports = 15;
+    // The answer of a `Command.guard`.
+    Guarded guarded = 16;
   }
 }
 
@@ -203,6 +241,8 @@ message Hello {
   // Whether the dispatcher formats and loads error catalogs itself, so the
   // parent sends it `Catalog` commands instead of formatting in the Rust core.
   bool catalogs = 8;
+  // The request-guard factories the dispatcher builds guards from.
+  repeated GuardDecl guards = 9;
 }
 
 // One read of a handle. Absent is an exhausted handle. A list carries a

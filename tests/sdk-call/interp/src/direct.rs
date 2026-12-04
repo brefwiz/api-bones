@@ -24,7 +24,7 @@ use api_bones_sdk::{
 };
 use api_bones_test_service_l2::{
     EightFields, EventsClientProxy, LabelProxy, Number, NumbersClientProxy, NumbersOptions, Tick,
-    Widget, WidgetPart, WidgetViewProxy, WidgetsClientProxy,
+    Widget, WidgetPart, WidgetViewProxy, WidgetsClientProxy, digits_proxy,
 };
 use async_trait::async_trait;
 use connectrpc::ConnectError;
@@ -43,7 +43,7 @@ use api_bones_sdk_testkit::wire::pb;
 use buffa::Message as _;
 
 /// The members of the surface under test and the kind each has.
-const SURFACE: [(&str, &str); 8] = [
+const SURFACE: [(&str, &str); 9] = [
     ("get_widget", "suspend"),
     ("list_widget_parts", "list"),
     ("batch_get_widgets", "batch"),
@@ -52,6 +52,7 @@ const SURFACE: [(&str, &str); 8] = [
     ("clamp", "sync"),
     ("echo_fields", "sync"),
     ("MAX_PAGE_SIZE", "sync"),
+    ("doubled", "sync"),
 ];
 
 /// The locales a refusal is formatted in.
@@ -361,6 +362,7 @@ fn refusal_of(error: &Error) -> Refusal {
         page_kind: page.map(|p| page_kind_name(p.kind).to_owned()),
         delivered_pages: page.map(|p| u64::from(p.delivered_pages)),
         delivered_items: page.map(|p| p.delivered_items),
+        violations: crate::formatted::violations_of(error),
         retryable: matches!(connect, "unavailable" | "resource_exhausted"),
         wait_ms,
         message: error.message.clone(),
@@ -469,6 +471,9 @@ fn sync(function: SyncFn, args: &Value) -> Result<Outcome, Error> {
         }
         SyncFn::MaxPageSize => Outcome::Static {
             value: json!(NumbersClientProxy::max_page_size()),
+        },
+        SyncFn::Doubled => Outcome::Static {
+            value: json!(digits_proxy::doubled(number(args, "value")?)?),
         },
     })
 }
@@ -1363,6 +1368,18 @@ mod tests {
             ))
             .await;
         assert_eq!(clamped, Outcome::Static { value: json!(10) });
+        let doubled = b.run(&sync_op(SyncFn::Doubled, json!({"value": 21}))).await;
+        assert_eq!(doubled, Outcome::Static { value: json!(42) });
+        let overflowing = b
+            .run(&sync_op(
+                SyncFn::Doubled,
+                json!({"value": 3_000_000_000_u32}),
+            ))
+            .await;
+        assert!(
+            matches!(&overflowing, Outcome::Refused { refusal } if refusal.platform == "VALIDATION_FAILED"),
+            "{overflowing:?}"
+        );
         let max = b.run(&sync_op(SyncFn::MaxPageSize, json!({}))).await;
         assert_eq!(
             max,

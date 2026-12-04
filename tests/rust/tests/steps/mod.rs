@@ -24,6 +24,7 @@ mod pagination;
 mod pinned_peer;
 mod precondition;
 pub mod rate_limit_retry;
+mod request_guard_factories;
 mod retry_after;
 mod root_store;
 mod shared_value_types;

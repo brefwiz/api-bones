@@ -17,10 +17,12 @@ autotests = false
 license = "LicenseRef-Brefwiz-Proprietary"
 
 [dependencies]
-api-bones = { path = "../../..", features = ["connect"] }
+api-bones = { path = "../../..", features = ["connect", "i18n"] }
 api-bones-batch = { path = "../../../api-bones-batch" }
 api-bones-page = { path = "../../../api-bones-page" }
 api-bones-sdk = { path = "../../../api-bones-sdk", features = ["testkit"] }
+# The transport a session with a certificate of its own calls over.
+api-bones-transport = { path = "../../../api-bones-transport" }
 # The generated contract types the loopback server serves.
 api-bones-contract-rust = { path = "../../rust" }
 # The test service's Layer 2: the surface the lane goes through.
@@ -72,6 +74,16 @@ path = "tests/literal_sdk_call.rs"
 harness = false
 
 [[test]]
+name = "sdk_client_identity"
+path = "tests/literal_sdk_client_identity.rs"
+harness = false
+
+[[test]]
+name = "sdk_cookie_jar"
+path = "tests/literal_sdk_cookie_jar.rs"
+harness = false
+
+[[test]]
 name = "sdk_error_catalogs"
 path = "tests/literal_sdk_error_catalogs.rs"
 harness = false
@@ -82,8 +94,23 @@ path = "tests/literal_sdk_fleet_identity.rs"
 harness = false
 
 [[test]]
+name = "sdk_error_violations"
+path = "tests/literal_sdk_error_violations.rs"
+harness = false
+
+[[test]]
 name = "sdk_host_capability"
 path = "tests/literal_sdk_host_capability.rs"
+harness = false
+
+[[test]]
+name = "sdk_host_interface"
+path = "tests/literal_sdk_host_interface.rs"
+harness = false
+
+[[test]]
+name = "sdk_object_credential"
+path = "tests/literal_sdk_object_credential.rs"
 harness = false
 
 [[test]]

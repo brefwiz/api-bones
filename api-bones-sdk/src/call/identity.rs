@@ -757,6 +757,190 @@ mod tests {
         }
     }
 
+    /// Binds `env` twice to one server and walks both: each replays its own
+    /// pages, and neither replays the other's.
+    async fn caches_apart(env: &CallEnv) {
+        let bound = || env.at("https://widgets.example").expect("bound").1;
+        let (one, two) = (bound(), bound());
+        walked(&one).await;
+        assert!(walked(&one).await.iter().all(|page| page.from_cache));
+        assert!(walked(&two).await.iter().all(|page| !page.from_cache));
+    }
+
+    fn cached_env() -> CallEnv {
+        CallEnv::new(source(token(1))).with_revision_cache(api_bones_page::RevisionCache::default())
+    }
+
+    fn presentation() -> api_bones_transport::ClientPresentation {
+        use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
+        let issued = |ca: bool| {
+            let key = KeyPair::generate().expect("key");
+            let mut params =
+                CertificateParams::new(vec!["client.test".to_owned()]).expect("params");
+            if ca {
+                params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+            }
+            let certificate = params.self_signed(&key).expect("certificate");
+            (certificate.pem(), key.serialize_pem())
+        };
+        let (trust, _) = issued(true);
+        let (chain, key) = issued(false);
+        api_bones_transport::ClientPresentation::from_pem(
+            trust.as_bytes(),
+            chain.as_bytes(),
+            key.into_bytes(),
+            None,
+        )
+        .expect("usable")
+    }
+
+    fn authority() -> String {
+        use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
+        let key = KeyPair::generate().expect("key");
+        let mut params = CertificateParams::new(Vec::new()).expect("params");
+        params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+        params.self_signed(&key).expect("certificate").pem()
+    }
+
+    #[test]
+    fn trusting_replaces_the_anchor_and_the_expected_peers_and_keeps_the_identity() {
+        let env = CallEnv::anonymous().presenting(presentation());
+        let held = |env: &CallEnv| env.admitted().expect("usable").expect("presented");
+        let ids = |ids: &[&str]| ids.iter().map(|&id| id.to_owned()).collect::<Vec<_>>();
+        let first = env
+            .trusting(&authority(), &ids(&["spiffe://prod/old"]))
+            .expect("trusted");
+        let second = first
+            .trusting(&authority(), &ids(&["spiffe://prod/b", "spiffe://prod/a"]))
+            .expect("trusted again");
+        let (before, after) = (held(&first), held(&second));
+        assert_ne!(
+            held(&env).anchor().fingerprint(),
+            before.anchor().fingerprint()
+        );
+        assert_ne!(before.anchor().fingerprint(), after.anchor().fingerprint());
+        let shown = |presented: &api_bones_transport::ClientPresentation| {
+            format!("{:?}", presented.identity())
+        };
+        let chain = |text: &str| text.split(", peers").next().map(str::to_owned);
+        assert_eq!(chain(&shown(&held(&env))), chain(&shown(&after)));
+        assert!(!shown(&after).contains("spiffe://prod/old"));
+        assert!(shown(&after).contains(r#"{"spiffe://prod/a", "spiffe://prod/b"}"#));
+    }
+
+    #[test]
+    fn trusting_refuses_an_env_without_an_identity_a_bad_anchor_and_a_bad_peer() {
+        let refused = CallEnv::anonymous()
+            .trusting(&authority(), &[])
+            .expect_err("no identity");
+        assert_eq!(refused.code, crate::NO_CLIENT_IDENTITY);
+        assert_eq!(refused.connect_code.as_wire(), "failed_precondition");
+        let env = CallEnv::anonymous().presenting(presentation());
+        let unusable = CallEnv::anonymous()
+            .stating_presentation(Err(ConnectError::invalid_argument("unusable")));
+        for refused in [
+            env.trusting("", &[]),
+            env.trusting("not a certificate", &[]),
+            env.trusting(&authority(), &["https://a".to_owned()]),
+            unusable.trusting(&authority(), &[]),
+        ] {
+            let refused = refused.expect_err("unusable");
+            assert_eq!(refused.connect_code.as_wire(), "invalid_argument");
+        }
+    }
+
+    #[tokio::test]
+    async fn envs_holding_a_cookie_jar_share_no_cached_pages() {
+        let jar = api_bones_transport::CookieJar::new("https://widgets.example").expect("origin");
+        caches_apart(&cached_env().with_cookie_jar(Some(jar))).await;
+    }
+
+    #[tokio::test]
+    async fn envs_presenting_a_client_identity_share_no_cached_pages() {
+        caches_apart(&cached_env().presenting(presentation())).await;
+    }
+
+    /// Binds a cached env once and applies `set` to two clones of it: the
+    /// bound env's pages replay in neither, and neither replays the other's.
+    async fn caches_apart_when_set_after_binding(set: impl Fn(CallEnv) -> CallEnv) {
+        let bound = cached_env().at("https://widgets.example").expect("bound").1;
+        walked(&bound).await;
+        let (one, two) = (set(bound.clone()), set(bound));
+        assert!(walked(&one).await.iter().all(|page| !page.from_cache));
+        assert!(walked(&one).await.iter().all(|page| page.from_cache));
+        assert!(walked(&two).await.iter().all(|page| !page.from_cache));
+    }
+
+    fn jar() -> api_bones_transport::CookieJar {
+        api_bones_transport::CookieJar::new("https://widgets.example").expect("origin")
+    }
+
+    #[tokio::test]
+    async fn a_cookie_jar_set_or_removed_after_binding_shares_no_cached_pages() {
+        caches_apart_when_set_after_binding(|env| env.with_cookie_jar(Some(jar()))).await;
+        caches_apart_when_set_after_binding(|env| {
+            env.with_cookie_jar(Some(jar())).with_cookie_jar(None)
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_client_identity_set_after_binding_shares_no_cached_pages() {
+        caches_apart_when_set_after_binding(|env| env.presenting(presentation())).await;
+    }
+
+    #[tokio::test]
+    async fn a_shared_cache_set_after_binding_a_session_or_identity_is_not_shared() {
+        let shared = api_bones_page::RevisionCache::default();
+        for env in [
+            cached_env().with_cookie_jar(Some(jar())),
+            cached_env().presenting(presentation()),
+        ] {
+            let bound = env.at("https://widgets.example").expect("bound").1;
+            let one = bound.clone().with_revision_cache(shared.clone());
+            let two = bound.with_revision_cache(shared.clone());
+            walked(&one).await;
+            assert!(walked(&two).await.iter().all(|page| !page.from_cache));
+        }
+    }
+
+    #[test]
+    fn a_jar_or_identity_set_after_binding_a_server_it_does_not_admit_is_refused() {
+        let bound = |url: &str| CallEnv::anonymous().at(url).expect("bound").1;
+        let elsewhere = bound("https://other.example").with_cookie_jar(Some(jar()));
+        assert!(elsewhere.admitted().is_err());
+        let insecure = bound("http://widgets.example").presenting(presentation());
+        assert!(insecure.admitted().is_err());
+        let admitted = bound("https://widgets.example").with_cookie_jar(Some(jar()));
+        assert!(admitted.admitted().is_ok());
+    }
+
+    #[test]
+    fn a_client_identity_admits_only_an_https_server_and_replaces_the_workload_identity() {
+        let env = CallEnv::anonymous().presenting(presentation());
+        assert!(
+            env.at("https://billing.prod.svc.cluster.local:8443")
+                .is_ok()
+        );
+        let refused = env.at("http://widgets.example").expect_err("not https");
+        assert_eq!(refused.code, "INSECURE_ANCHORED_PEER");
+    }
+
+    #[tokio::test]
+    async fn an_unusable_client_identity_binds_no_server_and_sends_nothing() {
+        let env = CallEnv::anonymous()
+            .stating_presentation(Err(ConnectError::invalid_argument("unusable")));
+        assert!(env.at("https://widgets.example").is_err());
+        let sent = env
+            .call("acme.v1.Widgets", "GetWidget")
+            .unary(
+                api_bones::connect::Idempotency::NoSideEffects,
+                |_| async move { Ok::<(), ConnectError>(()) },
+            )
+            .await;
+        assert!(sent.is_err());
+    }
+
     #[tokio::test]
     async fn an_end_signalled_by_another_instance_stops_the_replay_of_cached_pages() {
         let host = Joined::default();

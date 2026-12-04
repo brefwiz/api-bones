@@ -1445,6 +1445,7 @@ impl Drop for AnchoredPeer {
 #[derive(Default, cucumber::World)]
 pub struct AnchoredPeerWorld {
     pub cas: HashMap<String, AnchoredCa>,
+    pub identities: HashMap<String, api_bones_transport::ClientIdentity>,
     pub peers: HashMap<String, AnchoredPeer>,
     pub transport: Option<api_bones_transport::HttpTransport>,
     pub built: Option<Result<(), ConnectError>>,
@@ -1472,6 +1473,18 @@ pub struct DocsPublicWorld {
 }
 
 brefwiz_cucumber_steps::refusal_ledger!(DocsPublicWorld, refusals);
+
+/// The requirement oneof a scenario declares, and the factory each of its
+/// cases names once read back.
+#[derive(Debug, Default, cucumber::World)]
+pub struct RequestGuardFactoriesWorld {
+    pub cases: String,
+    pub factories: Option<std::collections::BTreeMap<String, Option<String>>>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
+}
+
+brefwiz_cucumber_steps::refusal_ledger!(RequestGuardFactoriesWorld, refusals);
 
 /// The contract a scenario declares and the shared message its field is
 /// typed with, once read back.

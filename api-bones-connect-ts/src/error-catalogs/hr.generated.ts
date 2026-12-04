@@ -47,6 +47,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.validation.range.title": "Vrijednost je izvan raspona.",
   "bones.validation.length.title": "Duljina nije dopuštena.",
   "bones.validation.format.title": "Format nije valjan.",
-  "bones.validation.email.title": "Unesite valjanu adresu e-pošte."
+  "bones.validation.email.title": "Unesite valjanu adresu e-pošte.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "Nedostaje identitet klijenta",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Ovaj pozivatelj nema identitet klijenta koji bi predočio pa se ne može povezati s drugim poslužiteljem."
 };
 export default catalog;

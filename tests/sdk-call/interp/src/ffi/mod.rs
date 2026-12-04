@@ -32,7 +32,7 @@ use host::SharedHost;
 use refusal::{refusal, refusal_of_error};
 
 /// Every export this backend calls; a surface member must be one of them.
-const EXPORTS: [&str; 17] = [
+const EXPORTS: [&str; 18] = [
     "api_bones__EventsClient__watch",
     "api_bones__Label__text",
     "api_bones__NumbersClient__MAX_PAGE_SIZE",
@@ -50,14 +50,19 @@ const EXPORTS: [&str; 17] = [
     "api_bones__WidgetsClient__open_view",
     "api_bones__WidgetsClient__remember_widget",
     "api_bones__WidgetsClient__same_widget",
+    "api_bones__digits__doubled",
 ];
 
 /// The exports of the surface this backend never calls: the session pair and
-/// the browser-host members run only in the browser lane.
+/// the browser-host members run only in the browser lane; the credential object
+/// and the host interface surfaces are not carried over the FFI.
 #[cfg(test)]
-const UNCALLED: [&str; 5] = [
+const UNCALLED: [&str; 8] = [
+    "api_bones__HeldCredential__subject",
+    "api_bones__SessionClient__hold_credential",
     "api_bones__SessionClient__open_session",
     "api_bones__SessionClient__who_am_i",
+    "api_bones__WidgetsClient__claim_widget",
     "api_bones__WidgetsClient__draft",
     "api_bones__WidgetsClient__recalled_widget_name",
     "api_bones__WidgetsClient__remember_draft",
@@ -132,6 +137,7 @@ fn local(code: &str, message: impl Into<String>) -> Refusal {
         page_kind: None,
         delivered_pages: None,
         delivered_items: None,
+        violations: Vec::new(),
         retryable: false,
         wait_ms: None,
         message: message.into(),
@@ -418,6 +424,7 @@ impl FfiBackend {
         let answered = match function {
             SyncFn::Clamp => l2::api_bones_numbersclient_clamp(args::clamp(args)),
             SyncFn::MaxPageSize => Ok(l2::api_bones_numbersclient_max_page_size()),
+            SyncFn::Doubled => l2::api_bones_digits_doubled(args::doubled(args)),
             SyncFn::EchoFields => {
                 return match l2::api_bones_numbersclient_echo_fields(args::eight_fields(args)) {
                     Ok(bytes) => match l2::EightFields::decode_from_slice(&bytes) {
@@ -1498,6 +1505,12 @@ mod tests {
             FfiBackend::sync(SyncFn::MaxPageSize, &json!({})),
             Outcome::Static { value: json!(1000) }
         );
+        assert_eq!(
+            FfiBackend::sync(SyncFn::Doubled, &json!({"value": 21})),
+            Outcome::Static { value: json!(42) }
+        );
+        let refused = FfiBackend::sync(SyncFn::Doubled, &json!({"value": 3_000_000_000_u32}));
+        assert!(matches!(refused, Outcome::Refused { .. }), "{refused:?}");
         let echoed = FfiBackend::sync(
             SyncFn::EchoFields,
             &json!({"name": "n", "offset": "-1", "serial": "2"}),

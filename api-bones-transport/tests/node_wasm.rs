@@ -17,19 +17,23 @@
 use std::time::Duration;
 
 use api_bones_rt::{NoRandomSource, fill_random, sleep};
-use api_bones_transport::HttpTransport;
 use api_bones_transport::anchor::ServerAnchor;
 use api_bones_transport::identity::{
     INSECURE_ANCHORED_PEER, INSECURE_IN_FLEET, PEER_ANCHOR_REFUSED, PEER_DESTINATION_REFUSED,
     PEER_IDENTITY_REFUSED, UNUSABLE_ANCHOR, UNUSABLE_PEER_IDENTITY, WORKLOAD_IDENTITY_UNAVAILABLE,
 };
+use api_bones_transport::{ClientPresentation, CookieJar, HttpTransport};
 use buffa_types::google::protobuf::StringValue;
-use connectrpc::client::{CallOptions, ClientConfig, call_unary};
+use connectrpc::client::{CallOptions, ClientConfig, ClientTransport, call_unary, full_body};
 use connectrpc::{ConnectError, ErrorCode, HasMessageView, Spec, StreamType};
 use http::Uri;
 use js_sys::{Function, Object, Reflect};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_test::wasm_bindgen_test;
+
+#[path = "support/tls_fixtures.rs"]
+mod tls_fixtures;
+use tls_fixtures::{CA_A, CA_B, LEAF_OF_A, client_pair};
 
 const PROCEDURE: &str = "/bones.test.v1.Fetch/Read";
 
@@ -119,6 +123,17 @@ globalThis[slot] = (request) => {
       state.refused = request.destinationAdmissible("127.0.0.1");
       return Promise.reject(new Error(String(state.refused)));
     }
+    case "csrf":
+      return Promise.resolve({
+        status: 403,
+        headers: [["set-cookie", "sid=abc"], ["set-cookie", "tab=1"], ["x-csrf-token", "t" + seen.length]],
+        body: null,
+      });
+    case "unran-then-csrf":
+      state.outcome = "csrf";
+      return Promise.reject(Object.assign(new Error("refused stream"), { neverRan: true }));
+    case "never-ran":
+      return Promise.reject(Object.assign(new Error("refused stream"), { neverRan: true }));
     case "destination-code":
       return Promise.reject(Object.assign(new Error("refused"), { code: "PEER_DESTINATION_REFUSED" }));
     case "chain": {
@@ -385,6 +400,23 @@ async fn a_base_url_that_is_not_http_or_https_is_refused_before_the_host_is_call
 }
 
 #[wasm_bindgen_test]
+async fn a_port_is_no_part_of_the_fleet_label_of_a_url() {
+    let host = Host::install();
+    let error = call("http://quorumauth-origin:8080")
+        .await
+        .expect_err("plain http to a workload");
+    assert_refused(&error, INSECURE_IN_FLEET, ErrorCode::FailedPrecondition);
+    assert!(
+        error
+            .to_string()
+            .contains("quorumauth-origin is a workload of the fleet"),
+        "{error}"
+    );
+    let sent = host.take();
+    assert!(sent.is_empty(), "{sent:?}");
+}
+
+#[wasm_bindgen_test]
 async fn a_host_without_the_slot_fails_the_call_and_never_falls_back_to_fetch() {
     let spy = Function::new_no_args(FETCH_SPY)
         .call0(&JsValue::NULL)
@@ -414,6 +446,15 @@ async fn a_rejection_of_the_host_maps_to_its_connect_class() {
         assert_eq!(error.code, class, "{outcome}: {error}");
         // A public call is never a refused peer, whatever the host's code says.
         assert_eq!(stamped(&error), None, "{outcome}");
+    }
+    // A request the host says never ran is sent once more, and only once; any
+    // other rejection is not sent again.
+    for (outcome, sends) in [("never-ran", 2), ("reset", 1)] {
+        host.set("outcome", outcome);
+        host.take();
+        let error = call("https://example.com").await.expect_err("rejected");
+        assert_eq!(error.code, ErrorCode::Unavailable, "{outcome}: {error}");
+        assert_eq!(host.take().len(), sends, "{outcome}");
     }
     // A chain verification failure on a public call is the host's own error.
     host.set("outcome", "verify");
@@ -679,31 +720,16 @@ fn a_host_that_loses_crypto_after_load_has_no_random_source() {
 // The anchored-peer profile
 // ---------------------------------------------------------------------------
 
-/// Two CA certificates (public material, valid for a century) and a leaf of the
-/// first naming `ok.peer.test`, as base64 DER.
-const CA_A: &str = "-----BEGIN CERTIFICATE-----
-MIIBeTCCAR6gAwIBAgIUD/XpWSU4rQPlV22J3CcIbOWTLvswCgYIKoZIzj0EAwIw
-GTEXMBUGA1UEAwwOd2FzbS10ZXN0LWNhLWEwIBcNMjYxMTI4MTgxMjQ4WhgPMjEy
-NjExMDQxODEyNDhaMBkxFzAVBgNVBAMMDndhc20tdGVzdC1jYS1hMFkwEwYHKoZI
-zj0CAQYIKoZIzj0DAQcDQgAELf0cPeTeeIszXZPp1bf0wzuXU2s4gOHokaH1rT7O
-4tyheCX1TWpAUbf6Hd4+iXhUw/uadiMvI7mNYNAVcTAJcqNCMEAwHQYDVR0OBBYE
-FPqaW3NZTpMM3pE+zqocH4+eq/OQMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/
-BAQDAgIEMAoGCCqGSM49BAMCA0kAMEYCIQDo9vxkkpgsunaJ3iELL5nNQAAT3+jq
-c51jfxH3lHDqfQIhAM2EXlZWEZGSJ0MabAHKmuJRmQW/sSOe3+aGfhQ3+Bx+
------END CERTIFICATE-----
-";
-const CA_B: &str = "-----BEGIN CERTIFICATE-----
-MIIBeDCCAR6gAwIBAgIURpGfKavdUYwgTUoiMMgXFUnzDT8wCgYIKoZIzj0EAwIw
-GTEXMBUGA1UEAwwOd2FzbS10ZXN0LWNhLWIwIBcNMjYxMTI4MTgxMjQ4WhgPMjEy
-NjExMDQxODEyNDhaMBkxFzAVBgNVBAMMDndhc20tdGVzdC1jYS1iMFkwEwYHKoZI
-zj0CAQYIKoZIzj0DAQcDQgAEw+DFUJo5D2WyTJho/v/dyzz/ojlIsvUD0sjLX7TH
-aL8UwJ0q416jMOkT4OgOZEWR8/iYv4oIDFnfxUfHxSBeaqNCMEAwHQYDVR0OBBYE
-FP4gVo2bcVUHRTpxy4OSNLg57kimMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/
-BAQDAgIEMAoGCCqGSM49BAMCA0gAMEUCIFxRYe5ykpv2A+2J+/uEDLiaHAmsjwG+
-NSOgyZI6fIhcAiEAz9c2ud+tMOCz0Rj8BwpO4tPInjUuqg2SvP/TGlpbRYY=
------END CERTIFICATE-----
-";
-const LEAF_OF_A: &str = "MIIBaDCCAQ2gAwIBAgIUOykHN02U/69o5RTIc2O6BfObM0EwCgYIKoZIzj0EAwIwGTEXMBUGA1UEAwwOd2FzbS10ZXN0LWNhLWEwIBcNMjYxMTI4MTgxMjQ4WhgPMjEyNjExMDQxODEyNDhaMA8xDTALBgNVBAMMBGxlYWYwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASz3HiurrfAnOKGh4G0BbhvspznyiRa/1D4Grd4tobwNHa9vzao2nVsV7u2Ruwn1yScuvRp+5sWYBkImzwMLYfYozswOTAXBgNVHREEEDAOggxvay5wZWVyLnRlc3QwCQYDVR0TBAIwADATBgNVHSUEDDAKBggrBgEFBQcDATAKBggqhkjOPQQDAgNJADBGAiEAggIKM+3WG4PbSpySAe4UPoH3VqEb/8CHHfwtbbkrI1kCIQDxiwBJE8Cbrw4JTyFpXEWnu1JQu676llFhE7YX8BTVbw==";
+/// A leaf, as base64 DER, whose one URI subjectAltName is
+/// `spiffe://prod/ns/a/svc/b` and whose basicConstraints say `CA:FALSE`.
+const LEAF_OF_B_ID: &str = "MIIBeTCCAR+gAwIBAgIUQy2xAarYtmamPp6dn9P+etC/QjgwCgYIKoZIzj0EAwIw\
+IDEeMBwGA1UEAwwVd2FzbS10ZXN0LXNwaWZmZS1sZWFmMCAXDTI2MTIwMzE2MzEz\
+M1oYDzIxMjYxMTA5MTYzMTMzWjAgMR4wHAYDVQQDDBV3YXNtLXRlc3Qtc3BpZmZl\
+LWxlYWYwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAS/eCLsbgE4mMMXH1V1vngh\
+9EXDSFP512X3qOGrkbB3S8LN/Yt0QBHJC/3xQzgbJcOyxdX1gzE4IAblflkciIaB\
+ozUwMzAMBgNVHRMBAf8EAjAAMCMGA1UdEQQcMBqGGHNwaWZmZTovL3Byb2QvbnMv\
+YS9zdmMvYjAKBggqhkjOPQQDAgNIADBFAiEAq+/Q0Gj7Dy+nKthsRtFZEyBtVVUJ\
+DKGqG9oB/CCT04gCICva7Cnwi05O4NJw/0XtBUVC+Vf9913pnjm+TnyGQodz";
 
 fn anchored(pems: &[&str]) -> HttpTransport {
     let anchor = ServerAnchor::from_pem(pems.concat().as_bytes()).expect("a usable anchor");
@@ -867,4 +893,217 @@ async fn an_anchored_calls_chain_check_names_the_url_host_and_a_failed_verificat
         .expect_err("reset");
     assert_eq!(error.code, ErrorCode::Unavailable);
     assert_eq!(stamped(&error), None);
+}
+
+#[wasm_bindgen_test]
+async fn a_presented_identity_admits_any_one_expected_peer_id_and_refuses_a_leaf_with_none_of_them()
+{
+    let host = Host::install();
+    host.set("leaf", LEAF_OF_B_ID);
+    host.set("outcome", "chain");
+    let presented = presentation();
+    let expecting = |ids: &[&str]| {
+        let identity = presented
+            .identity()
+            .clone()
+            .expecting_peers(ids)
+            .expect("SPIFFE IDs");
+        HttpTransport::presenting(presented.anchor(), &identity)
+    };
+    let base = "https://peers.peer.test:4433";
+    // The leaf presents the second expected ID: admitted, so what the host
+    // raises afterwards is its own error.
+    let transport = expecting(&["spiffe://prod/ns/a/svc/a", "spiffe://prod/ns/a/svc/b"]);
+    let error = call_over(&transport, base, CallOptions::default())
+        .await
+        .expect_err("the host resets the call");
+    assert!(get(&host.state(), "verdict").is_undefined());
+    assert_eq!(error.code, ErrorCode::Unavailable);
+    assert_eq!(stamped(&error), None);
+    let transport = expecting(&["spiffe://prod/ns/a/svc/a", "spiffe://prod/ns/a/svc/c"]);
+    let error = call_over(&transport, base, CallOptions::default())
+        .await
+        .expect_err("refused");
+    let verdict = get(&host.state(), "verdict")
+        .as_string()
+        .expect("the check refused");
+    assert!(verdict.contains(PEER_IDENTITY_REFUSED), "{verdict}");
+    assert_refused(&error, PEER_IDENTITY_REFUSED, ErrorCode::Unavailable);
+}
+
+// ---------------------------------------------------------------------------
+// A cookie jar
+// ---------------------------------------------------------------------------
+
+const PAGE: &str = "https://app.example.com";
+
+/// One `POST` to the page's origin carrying `jar`, and the status answered.
+async fn post_with(jar: &CookieJar) -> u16 {
+    let request = http::Request::post(format!("{PAGE}{PROCEDURE}"))
+        .extension(jar.clone())
+        .body(full_body(bytes::Bytes::from_static(b"{}")))
+        .expect("request");
+    let answer = HttpTransport::fetch().send(request).await.expect("answer");
+    answer.status().as_u16()
+}
+
+/// The value of the header `name` in a request the host saw.
+fn sent_header(request: &JsValue, name: &str) -> Option<String> {
+    js_sys::Array::from(&get(request, "headers"))
+        .iter()
+        .map(|pair| js_sys::Array::from(&pair))
+        .find(|pair| pair.get(0).as_string().as_deref() == Some(name))
+        .and_then(|pair| pair.get(1).as_string())
+}
+
+#[wasm_bindgen_test]
+async fn a_jars_session_is_carried_through_the_exchange_and_a_new_token_replayed_once() {
+    let host = Host::install();
+    host.set("outcome", "csrf");
+    let jar = CookieJar::new(PAGE).expect("origin");
+    assert_eq!(post_with(&jar).await, 403);
+    let seen = host.take();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(sent_header(&seen[0], "cookie"), None);
+    assert_eq!(sent_header(&seen[0], "origin").as_deref(), Some(PAGE));
+    assert_eq!(
+        sent_header(&seen[1], "cookie").as_deref(),
+        Some("sid=abc; tab=1")
+    );
+    assert_eq!(sent_header(&seen[1], "x-csrf-token").as_deref(), Some("t1"));
+}
+
+#[wasm_bindgen_test]
+async fn a_send_that_never_ran_spends_the_one_replay_of_a_jarred_request() {
+    let host = Host::install();
+    host.set("outcome", "unran-then-csrf");
+    let jar = CookieJar::new(PAGE).expect("origin");
+    assert_eq!(post_with(&jar).await, 403);
+    assert_eq!(host.take().len(), 2);
+}
+
+#[wasm_bindgen_test]
+async fn a_host_that_is_a_browser_refuses_a_jar_before_anything_is_sent() {
+    let host = Host::install();
+    let key = JsValue::from_str("window");
+    let global: JsValue = js_sys::global().into();
+    Reflect::set(&global, &key, &Object::new()).expect("a browser global");
+    let request = http::Request::post(format!("{PAGE}{PROCEDURE}"))
+        .extension(CookieJar::new(PAGE).expect("origin"))
+        .body(full_body(bytes::Bytes::from_static(b"{}")))
+        .expect("request");
+    let outcome = HttpTransport::fetch().send(request).await;
+    Reflect::delete_property(global.unchecked_ref::<Object>(), &key).expect("restored");
+    let error = outcome.err().expect("refused");
+    assert_eq!(error.code, ErrorCode::FailedPrecondition, "{error:?}");
+    assert!(host.take().is_empty());
+}
+
+/// A new identity, presented to a server `CA_A` vouches for.
+fn presentation() -> ClientPresentation {
+    let [chain, key] = client_pair();
+    ClientPresentation::from_pem(CA_A.as_bytes(), chain.as_bytes(), key.into_bytes(), None)
+        .expect("usable")
+}
+
+/// One `POST` to `base` carrying `presented`, and the refusal answered.
+async fn post_presenting(base: &str, presented: &ClientPresentation) -> ConnectError {
+    let request = http::Request::post(format!("{base}{PROCEDURE}"))
+        .header("authorization", "opaque-test-value")
+        .extension(presented.clone())
+        .body(full_body(bytes::Bytes::from_static(b"{}")))
+        .expect("request");
+    HttpTransport::fetch()
+        .send(request)
+        .await
+        .err()
+        .expect("refused")
+}
+
+#[wasm_bindgen_test]
+async fn an_anchored_transport_refuses_a_request_presenting_another_anchor_or_identity() {
+    let host = Host::install();
+    host.set("outcome", "reset");
+    let base = "https://present.peer.test:4432";
+    let (own, another) = (presentation(), presentation());
+    let other_anchor = ServerAnchor::from_pem(CA_B.as_bytes()).expect("anchor");
+    let elsewhere = ClientPresentation::new(&other_anchor, own.identity());
+    let presenting = HttpTransport::presenting(own.anchor(), own.identity());
+    let anchor_only = anchored(&[CA_A]);
+    let carrying = |presented: &ClientPresentation| {
+        http::Request::post(format!("{base}{PROCEDURE}"))
+            .extension(presented.clone())
+            .body(full_body(bytes::Bytes::from_static(b"{}")))
+            .expect("request")
+    };
+    for (transport, presented) in [
+        (&presenting, &another),
+        (&presenting, &elsewhere),
+        (&anchor_only, &own),
+    ] {
+        let error = transport
+            .send(carrying(presented))
+            .await
+            .err()
+            .expect("refused");
+        assert_eq!(error.code, ErrorCode::FailedPrecondition, "{error:?}");
+    }
+    assert!(host.take().is_empty());
+
+    let error = presenting
+        .send(carrying(&own))
+        .await
+        .err()
+        .expect("the host resets the call");
+    assert_ne!(error.code, ErrorCode::FailedPrecondition, "{error:?}");
+    assert_eq!(host.take().len(), 1);
+}
+
+#[wasm_bindgen_test]
+async fn a_presented_identity_reaches_the_host_and_another_one_is_a_new_generation() {
+    let host = Host::install();
+    host.set("outcome", "reset");
+    let base = "https://present.peer.test:4432";
+    let (first, second) = (presentation(), presentation());
+    call_over(
+        &HttpTransport::presenting(first.anchor(), first.identity()),
+        base,
+        CallOptions::default(),
+    )
+    .await
+    .expect_err("the host resets the call");
+    post_presenting(base, &first).await;
+    post_presenting(base, &second).await;
+    let seen = host.take();
+    assert_eq!(seen.len(), 3);
+    for request in &seen {
+        let cert = text_of(request, "connect.tcp.tls.cert").expect("the certificate");
+        assert!(cert.contains("BEGIN CERTIFICATE"));
+        assert!(get(request, "connect.tcp.tls.key").is_string());
+        assert_eq!(sent_header(request, "authorization"), None);
+    }
+    let generation = |index: usize| {
+        get(&seen[index], "generation")
+            .as_f64()
+            .expect("generation")
+    };
+    assert_eq!(generation(1), generation(0));
+    assert_eq!(generation(2), generation(0) + 1.0);
+}
+
+#[wasm_bindgen_test]
+async fn a_host_that_is_a_browser_refuses_a_client_identity_before_anything_is_sent() {
+    let host = Host::install();
+    let presented = presentation();
+    let base = "https://browser.peer.test";
+    let key = JsValue::from_str("window");
+    let global: JsValue = js_sys::global().into();
+    Reflect::set(&global, &key, &Object::new()).expect("a browser global");
+    let refused = post_presenting(base, &presented).await;
+    let admitted = presented.admit(&base.parse().expect("a URI"));
+    Reflect::delete_property(global.unchecked_ref::<Object>(), &key).expect("restored");
+    assert_eq!(refused.code, ErrorCode::InvalidArgument, "{refused:?}");
+    let admitted = admitted.expect_err("refused");
+    assert_eq!(admitted.code, ErrorCode::InvalidArgument, "{admitted:?}");
+    assert!(host.take().is_empty());
 }

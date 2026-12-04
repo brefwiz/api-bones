@@ -45,5 +45,7 @@
   "bones.validation.range.title": "Värdet ligger utanför intervallet.",
   "bones.validation.length.title": "Längden är inte tillåten.",
   "bones.validation.format.title": "Formatet är ogiltigt.",
-  "bones.validation.email.title": "Ange en giltig e-postadress."
+  "bones.validation.email.title": "Ange en giltig e-postadress.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "Klientidentitet saknas",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Den här anroparen har ingen klientidentitet att visa upp och kan därför inte ansluta till en annan server."
 }

@@ -481,7 +481,11 @@ def _uniffi_check_contract_api_version(lib):
         raise InternalError("UniFFI contract version mismatch: try cleaning and rebuilding your project")
 
 def _uniffi_check_api_checksums(lib):
+    if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_digits_doubled() != 37189:
+        raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_eventsclient_watch() != 11893:
+        raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_heldcredential_subject() != 44639:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_label_text() != 56899:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
@@ -492,6 +496,8 @@ def _uniffi_check_api_checksums(lib):
     if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_list() != 29881:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_max_page_size() != 34452:
+        raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_sessionclient_hold_credential() != 52863:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_sessionclient_open_session() != 40794:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
@@ -808,6 +814,16 @@ _UniffiLib.uniffi_api_bones_test_service_l2_fn_free_eventsclientffi.argtypes = (
     ctypes.POINTER(_UniffiRustCallStatus),
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_free_eventsclientffi.restype = None
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_clone_heldcredentialffi.argtypes = (
+    ctypes.c_uint64,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_clone_heldcredentialffi.restype = ctypes.c_uint64
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_free_heldcredentialffi.argtypes = (
+    ctypes.c_uint64,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_free_heldcredentialffi.restype = None
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_clone_labelffi.argtypes = (
     ctypes.c_uint64,
     ctypes.POINTER(_UniffiRustCallStatus),
@@ -858,12 +874,23 @@ _UniffiLib.uniffi_api_bones_test_service_l2_fn_free_widgetsclientffi.argtypes = 
     ctypes.POINTER(_UniffiRustCallStatus),
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_free_widgetsclientffi.restype = None
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_digits_doubled.argtypes = (
+    _UniffiRustBuffer,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_digits_doubled.restype = _UniffiRustBuffer
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_eventsclient_watch.argtypes = (
     ctypes.c_uint64,
     _UniffiRustBuffer,
     api_bones_sdk_ffi._UniffiRustBuffer,
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_eventsclient_watch.restype = ctypes.c_uint64
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_heldcredential_subject.argtypes = (
+    ctypes.c_uint64,
+    _UniffiRustBuffer,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_heldcredential_subject.restype = _UniffiRustBuffer
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_label_text.argtypes = (
     ctypes.c_uint64,
     _UniffiRustBuffer,
@@ -891,6 +918,12 @@ _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_numbersclient_max_
     ctypes.POINTER(_UniffiRustCallStatus),
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_numbersclient_max_page_size.restype = _UniffiRustBuffer
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_sessionclient_hold_credential.argtypes = (
+    ctypes.c_uint64,
+    _UniffiRustBuffer,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_sessionclient_hold_credential.restype = ctypes.c_uint64
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_sessionclient_open_session.argtypes = (
     ctypes.c_uint64,
     _UniffiRustBuffer,
@@ -1029,9 +1062,15 @@ _UniffiLib.uniffi_api_bones_test_service_l2_fn_constructor_widgetsclientffi_new.
 _UniffiLib.ffi_api_bones_test_service_l2_uniffi_contract_version.argtypes = (
 )
 _UniffiLib.ffi_api_bones_test_service_l2_uniffi_contract_version.restype = ctypes.c_uint32
+_UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_digits_doubled.argtypes = (
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_digits_doubled.restype = ctypes.c_uint16
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_eventsclient_watch.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_eventsclient_watch.restype = ctypes.c_uint16
+_UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_heldcredential_subject.argtypes = (
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_heldcredential_subject.restype = ctypes.c_uint16
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_label_text.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_label_text.restype = ctypes.c_uint16
@@ -1047,6 +1086,9 @@ _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclien
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_max_page_size.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_max_page_size.restype = ctypes.c_uint16
+_UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_sessionclient_hold_credential.argtypes = (
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_sessionclient_hold_credential.restype = ctypes.c_uint16
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_sessionclient_open_session.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_sessionclient_open_session.restype = ctypes.c_uint16
@@ -1255,6 +1297,65 @@ class _UniffiFfiConverterTypeEventsClientFfi:
 
     @classmethod
     def write(cls, value: EventsClientFfi, buf: _UniffiRustBuffer):
+        buf.write_u64(cls.lower(value))
+
+
+class HeldCredentialFfiProtocol(typing.Protocol):
+    
+    pass
+
+class HeldCredentialFfi(HeldCredentialFfiProtocol):
+    
+    _handle: ctypes.c_uint64
+    
+    def __init__(self, *args, **kwargs):
+        raise ValueError("This class has no default constructor")
+
+    def __del__(self):
+        # In case of partial initialization of instances.
+        handle = getattr(self, "_handle", None)
+        if handle is not None:
+            _uniffi_rust_call(_UniffiLib.uniffi_api_bones_test_service_l2_fn_free_heldcredentialffi, handle)
+
+    def _uniffi_clone_handle(self):
+        return _uniffi_rust_call(_UniffiLib.uniffi_api_bones_test_service_l2_fn_clone_heldcredentialffi, self._handle)
+
+    # Used by alternative constructors or any methods which return this type.
+    @classmethod
+    def _uniffi_make_instance(cls, handle):
+        # Lightly yucky way to bypass the usual __init__ logic
+        # and just create a new instance with the required handle.
+        inst = cls.__new__(cls)
+        inst._handle = handle
+        return inst
+
+
+
+
+
+class _UniffiFfiConverterTypeHeldCredentialFfi:
+    @staticmethod
+    def lift(value: int) -> HeldCredentialFfi:
+        return HeldCredentialFfi._uniffi_make_instance(value)
+
+    @staticmethod
+    def check_lower(value: HeldCredentialFfi):
+        if not isinstance(value, HeldCredentialFfi):
+            raise TypeError("Expected HeldCredentialFfi instance, {} found".format(type(value).__name__))
+
+    @staticmethod
+    def lower(value: HeldCredentialFfi) -> ctypes.c_uint64:
+        return value._uniffi_clone_handle()
+
+    @classmethod
+    def read(cls, buf: _UniffiRustBuffer) -> HeldCredentialFfi:
+        ptr = buf.read_u64()
+        if ptr == 0:
+            raise InternalError("Raw handle value was null")
+        return cls.lift(ptr)
+
+    @classmethod
+    def write(cls, value: HeldCredentialFfi, buf: _UniffiRustBuffer):
         buf.write_u64(cls.lower(value))
 
 
@@ -1689,6 +1790,20 @@ class _UniffiFfiConverterOptionalString(_UniffiConverterRustBuffer):
             raise InternalError("Unexpected flag byte for optional type")
 
 
+def api_bones_digits_doubled(args: bytes) -> bytes:
+    
+    _UniffiFfiConverterBytes.check_lower(args)
+    _uniffi_lowered_args = (
+        _UniffiFfiConverterBytes.lower(args),
+    )
+    _uniffi_lift_return = _UniffiFfiConverterBytes.lift
+    _uniffi_error_converter = api_bones_sdk_ffi._UniffiFfiConverterTypeFfiError
+    _uniffi_ffi_result = _uniffi_rust_call_with_error(
+        _uniffi_error_converter,
+        _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_digits_doubled,
+        *_uniffi_lowered_args,
+    )
+    return _uniffi_lift_return(_uniffi_ffi_result)
 async def api_bones_eventsclient_watch(client: EventsClientFfi,args: bytes,ctx: api_bones_sdk_ffi.FfiCallCtx) -> api_bones_sdk_ffi.FfiHandle:
     
     _UniffiFfiConverterTypeEventsClientFfi.check_lower(client)
@@ -1711,6 +1826,23 @@ async def api_bones_eventsclient_watch(client: EventsClientFfi,args: bytes,ctx: 
         _uniffi_lift_return,
         _uniffi_error_converter,
     )
+def api_bones_heldcredential_subject(client: HeldCredentialFfi,args: bytes) -> bytes:
+    
+    _UniffiFfiConverterTypeHeldCredentialFfi.check_lower(client)
+
+    _UniffiFfiConverterBytes.check_lower(args)
+    _uniffi_lowered_args = (
+        _UniffiFfiConverterTypeHeldCredentialFfi.lower(client),
+        _UniffiFfiConverterBytes.lower(args),
+    )
+    _uniffi_lift_return = _UniffiFfiConverterBytes.lift
+    _uniffi_error_converter = api_bones_sdk_ffi._UniffiFfiConverterTypeFfiError
+    _uniffi_ffi_result = _uniffi_rust_call_with_error(
+        _uniffi_error_converter,
+        _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_heldcredential_subject,
+        *_uniffi_lowered_args,
+    )
+    return _uniffi_lift_return(_uniffi_ffi_result)
 def api_bones_label_text(client: LabelFfi,args: bytes) -> bytes:
     
     _UniffiFfiConverterTypeLabelFfi.check_lower(client)
@@ -1784,6 +1916,23 @@ def api_bones_numbersclient_max_page_size() -> bytes:
     _uniffi_ffi_result = _uniffi_rust_call_with_error(
         _uniffi_error_converter,
         _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_numbersclient_max_page_size,
+        *_uniffi_lowered_args,
+    )
+    return _uniffi_lift_return(_uniffi_ffi_result)
+def api_bones_sessionclient_hold_credential(client: SessionClientFfi,args: bytes) -> HeldCredentialFfi:
+    
+    _UniffiFfiConverterTypeSessionClientFfi.check_lower(client)
+
+    _UniffiFfiConverterBytes.check_lower(args)
+    _uniffi_lowered_args = (
+        _UniffiFfiConverterTypeSessionClientFfi.lower(client),
+        _UniffiFfiConverterBytes.lower(args),
+    )
+    _uniffi_lift_return = _UniffiFfiConverterTypeHeldCredentialFfi.lift
+    _uniffi_error_converter = api_bones_sdk_ffi._UniffiFfiConverterTypeFfiError
+    _uniffi_ffi_result = _uniffi_rust_call_with_error(
+        _uniffi_error_converter,
+        _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_sessionclient_hold_credential,
         *_uniffi_lowered_args,
     )
     return _uniffi_lift_return(_uniffi_ffi_result)
@@ -2129,12 +2278,15 @@ def format_error(error: bytes,locale: str,time_zone: typing.Optional[str]) -> by
 
 __all__ = [
     "InternalError",
+    "api_bones_digits_doubled",
     "api_bones_eventsclient_watch",
+    "api_bones_heldcredential_subject",
     "api_bones_label_text",
     "api_bones_numbersclient_clamp",
     "api_bones_numbersclient_echo_fields",
     "api_bones_numbersclient_list",
     "api_bones_numbersclient_max_page_size",
+    "api_bones_sessionclient_hold_credential",
     "api_bones_sessionclient_open_session",
     "api_bones_sessionclient_who_am_i",
     "api_bones_widgetsclient_batch_get_widgets",
@@ -2154,6 +2306,8 @@ __all__ = [
     "format_error",
     "EventsClientFfi",
     "EventsClientFfiProtocol",
+    "HeldCredentialFfi",
+    "HeldCredentialFfiProtocol",
     "LabelFfi",
     "LabelFfiProtocol",
     "NumbersClientFfi",

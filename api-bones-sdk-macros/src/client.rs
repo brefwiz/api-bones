@@ -4,7 +4,7 @@
 use api_bones_sdk_model::{Client, Model, Return, Shape};
 use proc_macro2::{TokenStream, TokenTree};
 use quote::{ToTokens, quote};
-use syn::{ImplItem, Item, ItemStruct, parse_quote};
+use syn::{ImplItem, Item, ItemStruct, TraitItem, parse_quote};
 
 use crate::common::{finish, head, without};
 use crate::proxy;
@@ -31,7 +31,10 @@ pub(crate) fn expand_for(
         Ok(parsed) => parsed,
         Err(error) => return error.to_compile_error(),
     };
-    let generated = service.and_then(|service| generate(&service, args, &parsed));
+    let (generated, inside) = match service.and_then(|service| generate(&service, args, &parsed)) {
+        Ok((beside, inside)) => (Ok(beside), inside),
+        Err(error) => (Err(error), TokenStream::new()),
+    };
     match &mut parsed {
         Item::Impl(item) => {
             for member in &mut item.items {
@@ -58,6 +61,16 @@ pub(crate) fn expand_for(
                     _ => {}
                 }
             }
+            if let Some((_, items)) = &mut item.content {
+                items.push(Item::Verbatim(inside));
+            }
+        }
+        Item::Trait(item) => {
+            for member in &mut item.items {
+                if let TraitItem::Fn(method) = member {
+                    method.attrs = without(&method.attrs, "export");
+                }
+            }
         }
         Item::Struct(_) => {}
         _ => return not_a_client(&parsed),
@@ -79,7 +92,8 @@ fn register_first(attrs: &[syn::Attribute], block: &mut syn::Block) {
 fn not_a_client(item: &Item) -> TokenStream {
     syn::Error::new_spanned(
         item,
-        "`#[client]` goes on an impl, an inline module or, as `#[client(object)]`, a struct",
+        "`#[client]` goes on an impl, an inline module, as `#[client(object)]` a struct or, as \
+         `#[client(host)]`, a trait",
     )
     .to_compile_error()
 }
@@ -101,8 +115,8 @@ fn client_attribute(args: TokenStream) -> syn::Attribute {
 /// The marker of an object type: its `ObjectType` impl, the test lane's
 /// `<T>Proxy` and, for the native binding, the `<T>Ffi` object that holds it. The exports of the type are the
 /// ones of its own `#[client(object, ...)]` impl.
-fn object_type(args: TokenStream, item: &ItemStruct) -> syn::Result<TokenStream> {
-    api_bones_sdk_model::attrs::is_object_marker(&client_attribute(args))?;
+fn object_type(service: &str, args: TokenStream, item: &ItemStruct) -> syn::Result<TokenStream> {
+    let marker = api_bones_sdk_model::attrs::is_object_marker(&client_attribute(args))?;
     if !item.generics.params.is_empty() {
         return Err(syn::Error::new_spanned(
             &item.generics,
@@ -113,40 +127,64 @@ fn object_type(args: TokenStream, item: &ItemStruct) -> syn::Result<TokenStream>
     let name = ty.to_string();
     let ffi = uniffi::object_type(ty);
     let proxy = proxy::object(ty);
+    let credential = if marker.credential {
+        let class = wasm::credential_class(service, ty)?;
+        quote! {
+            const _: fn() = || {
+                fn credential<T: ::api_bones_batch::CredentialSource>() {}
+                credential::<#ty>();
+            };
+            #class
+        }
+    } else {
+        TokenStream::new()
+    };
     Ok(quote! {
         impl ::api_bones_sdk::ObjectType for #ty {
             const NAME: &'static str = #name;
         }
         #ffi
         #proxy
+        #credential
     })
 }
 
-fn generate(service: &str, args: TokenStream, item: &Item) -> syn::Result<TokenStream> {
+/// What `#[client]` adds beside the item and, for a module, inside it.
+fn generate(
+    service: &str,
+    args: TokenStream,
+    item: &Item,
+) -> syn::Result<(TokenStream, TokenStream)> {
     if let Item::Struct(item) = item {
-        return object_type(args, item);
+        return Ok((object_type(service, args, item)?, TokenStream::new()));
+    }
+    if let Item::Trait(item) = item {
+        let host = api_bones_sdk_model::host_interface(item, &client_attribute(args))?;
+        return Ok((wasm::host_adapter(item, &host)?, TokenStream::new()));
     }
     let client = read(args, item)?;
     let members = members(item);
     argument_counts(&client, &members)?;
     let checks = checks(&client, &members);
-    let exports = match item {
+    let (exports, inside) = match item {
         Item::Impl(item) => {
             let home = Home::Impl(&item.self_ty);
             let mut out = wasm::expand(service, &client, &home, &members)?;
             out.extend(uniffi::expand(service, &client, &home, &members)?);
             out.extend(proxy::expand(service, &client, &item.self_ty, &members)?);
-            out
+            (out, TokenStream::new())
         }
         Item::Mod(item) => {
             let home = Home::Module(&item.ident);
             let mut out = wasm::expand(service, &client, &home, &members)?;
             out.extend(uniffi::expand(service, &client, &home, &members)?);
-            out
+            let proxy = proxy::module(service, &client, item, &members)?;
+            out.extend(proxy.beside);
+            (out, proxy.inside)
         }
         _ => return Err(syn::Error::new_spanned(item, "`#[client]` goes on an impl")),
     };
-    Ok(quote!(#checks #exports))
+    Ok((quote!(#checks #exports), inside))
 }
 
 /// Refuses an export with more than [`MOST_ARGUMENTS`] parameters, the
@@ -575,7 +613,12 @@ mod tests {
     fn an_item_that_is_neither_an_impl_a_module_nor_a_struct_is_only_refused() {
         let text = flat(&run(quote!(surface = "s"), "enum S { A }"));
         assert!(text.starts_with("::core::compile_error!"), "{text}");
-        assert!(text.contains("impl,aninlinemoduleor"), "{text}");
+        assert!(
+            text.contains(
+                "impl,aninlinemodule,as`#[client(object)]`astructor,as`#[client(host)]`,atrait"
+            ),
+            "{text}"
+        );
         assert!(!text.contains("enumS"), "{text}");
     }
 
@@ -620,6 +663,12 @@ mod tests {
             ),
             (quote!(surface = "s"), "struct W;", "takesnootherargument"),
             (quote!(from_host), "struct W;", "takesnootherargument"),
+            (quote!(credential), "struct W;", "onatypeis"),
+            (
+                quote!(object, credential, credential),
+                "struct W;",
+                "thisargumentisgiventwice",
+            ),
             (quote!(object), "struct W<T>(T);", "hasnogenerics"),
         ] {
             let text = flat(&run(args, item));
@@ -628,6 +677,27 @@ mod tests {
             assert!(text.contains("structW"), "{item}: {text}");
             assert!(!text.contains("ObjectType"), "{item}: {text}");
         }
+    }
+
+    #[test]
+    fn a_credential_object_asserts_it_is_a_source_and_answers_its_host() {
+        let plain = flat(&run(quote!(object), "pub struct Held;"));
+        assert!(!plain.contains("CredentialSource"), "{plain}");
+        let text = flat(&run(quote!(object, credential), "pub struct Held;"));
+        assert!(!text.contains("compile_error"), "{text}");
+        assert!(
+            text.contains(
+                "fncredential<T:::api_bones_batch::CredentialSource>(){}credential::<Held>();"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("__Held__api_bones_sdk_credential"), "{text}");
+        assert!(
+            text.contains("object_credential(__object?,refresh)"),
+            "{text}"
+        );
+        syn::parse2::<syn::File>(run(quote!(object, credential), "pub struct Held;"))
+            .expect("a file");
     }
 
     const CLIENT_OF_OBJECTS: &str = r"
@@ -806,6 +876,72 @@ mod tests {
     }
 
     #[test]
+    fn a_client_module_gets_its_twin_inside_and_a_gated_sibling_that_re_exports_it_with_no_import()
+    {
+        let text = flat(&run(
+            quote!(surface = "s", proto = generated::contract::sdk::v1),
+            "mod digits { pub use super::Unit; use super::Count; #[export(sync)] pub fn doubled(value: u32) -> u32 { body() } #[export(sync)] pub const BASE: u32 = 10; }",
+        ));
+        assert!(!text.contains("allow("), "{text}");
+        let at = text
+            .find("pubmoddigits_proxy{")
+            .unwrap_or_else(|| panic!("no proxy module: {text}"));
+        assert!(
+            text[..at].contains(
+                "#[cfg(all(feature=\"testkit\",feature=\"uniffi\",not(target_arch=\"wasm32\")))]#[doc="
+            ),
+            "{text}"
+        );
+        assert!(
+            text[at..].starts_with(
+                "pubmoddigits_proxy{#[doc(inline)]pubusesuper::digits::{lane_twin_doubledasdoubled,lane_twin_baseasbase};}"
+            ),
+            "{text}"
+        );
+        let module = &text[..text.find("pubconstBASE").expect("the module")];
+        let twin = &text[text
+            .find("#[doc(hidden)]pubfnlane_twin_doubled")
+            .expect("the twin in the module")..];
+        assert!(!module.contains("lane_twin_"), "{text}");
+        assert!(
+            twin.starts_with(
+                "#[doc(hidden)]pubfnlane_twin_doubled(value:u32)->u32{match::api_bones_sdk::lane::current(){::core::option::Option::None=>{self::doubled(value)}::core::option::Option::Some(__lane)=>{let__remote=::api_bones_sdk::lane::Remote::statics(__lane,\"digits\");let__args=::api_bones_sdk::__private::encode_message(&super::DigitsLaneMessage0{"
+            ),
+            "{text}"
+        );
+        assert!(
+            twin.contains("__remote.call_blocking(\"svc__digits__doubled\",__args)"),
+            "{text}"
+        );
+        assert!(
+            twin.contains("#[doc(hidden)]pubfnlane_twin_base()->u32{match::api_bones_sdk::lane::current(){::core::option::Option::None=>{self::BASE}"),
+            "{text}"
+        );
+        assert!(
+            text[..at].contains("typeDigitsLaneMessage0=generated::contract::sdk::v1::"),
+            "{text}"
+        );
+        syn::parse2::<syn::File>(run(
+            quote!(surface = "s", proto = generated::contract::sdk::v1),
+            "mod digits { #[export(sync)] pub fn doubled(value: u32) -> u32 { body() } }",
+        ))
+        .expect("a file");
+    }
+
+    #[test]
+    fn a_module_with_a_named_error_gets_a_gated_refusal_in_place_of_its_proxy() {
+        let text = flat(&run(
+            quote!(surface = "s", proto = generated::contract::sdk::v1),
+            "mod digits { #[export(sync)] pub fn check() -> Result<(), Broken> { body() } }",
+        ));
+        assert!(!text.contains("moddigits_proxy"), "{text}");
+        assert!(
+            text.contains("::core::compile_error!(\"`digits::check`returns`Result<_,Broken>`"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn a_module_that_breaks_a_rule_is_reported_with_the_module_kept() {
         let text = flat(&run(
             quote!(surface = "s"),
@@ -813,5 +949,49 @@ mod tests {
         ));
         assert!(text.contains("anasyncexporttakes`&self`"), "{text}");
         assert!(text.contains("modm{"), "{text}");
+    }
+
+    #[test]
+    fn a_host_trait_keeps_its_methods_and_gets_an_adapter_that_asks_the_host() {
+        let text = flat(&run(
+            quote!(host, proto = pb),
+            "pub trait Claims { #[export(sync)] fn claim_it(&self, id: &str, at: i64, tag: Vec<u8>) -> bool; }",
+        ));
+        assert!(
+            text.contains("pubstruct__HostClaims(pub::api_bones_sdk::__private::HostInterface);"),
+            "{text}"
+        );
+        assert!(text.contains("self.0.ask_bool(\"claimIt\""), "{text}");
+        assert!(
+            text.contains("::api_bones_sdk::__private::wasm_bindgen::JsValue::from_str(id),::api_bones_sdk::__private::wasm_bindgen::JsValue::from(at),::api_bones_sdk::__private::wasm_bindgen::JsValue::from(::api_bones_sdk::__private::js_sys::Uint8Array::from(tag.as_slice()))"),
+            "{text}"
+        );
+        assert!(!text.contains("#[export"), "{text}");
+    }
+
+    #[test]
+    fn a_host_parameter_crosses_as_the_value_and_has_no_native_binding() {
+        let text = flat(&run(
+            quote!(surface = "numbers", proto = pb),
+            "impl C { #[export(sync)] pub fn take(&self, claims: &dyn traits::Claims, id: String) -> bool { body() } }",
+        ));
+        assert!(
+            text.contains("__host_claims:::api_bones_sdk::__private::wasm_bindgen::JsValue"),
+            "{text}"
+        );
+        assert!(text.contains("letclaims=traits::__HostClaims(::api_bones_sdk::__private::HostInterface::new(__host_claims));"), "{text}");
+        assert!(!text.contains("api_bones_c_take"), "{text}");
+    }
+
+    #[test]
+    fn a_host_trait_breaking_a_rule_is_refused() {
+        let text = flat(&run(
+            quote!(host),
+            "trait T { #[export(sync)] fn f(&self) -> u32; }",
+        ));
+        assert!(
+            text.contains("compile_error") && text.contains("returns`bool`"),
+            "{text}"
+        );
     }
 }

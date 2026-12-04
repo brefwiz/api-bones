@@ -43,6 +43,7 @@ pub const EXPORTS: &[&str] = &[
     "api_bones__WidgetsClient__open_view",
     "api_bones__WidgetsClient__remember_widget",
     "api_bones__WidgetsClient__same_widget",
+    "api_bones__digits__doubled",
 ];
 
 /// The name an `open` of the whole SDK carries, and the clients it opens.
@@ -228,6 +229,7 @@ impl Dispatcher {
             Some(Op::Gc(gc)) => self.gc(&gc),
             Some(Op::Reset(_)) => unit(),
             Some(Op::Catalog(_)) => unsupported("catalog"),
+            Some(Op::Guard(_)) => unsupported("guard"),
             Some(Op::Abandon(_)) => crash("an abandonment is answered by the pump"),
             Some(Op::Finish(_)) => crash("a finish is answered by ending the run"),
             None => crash("the command carries no operation"),
@@ -426,6 +428,7 @@ impl Dispatcher {
             "api_bones__NumbersClient__echo_fields" => {
                 answer(l2::api_bones_numbersclient_echo_fields(args))
             }
+            "api_bones__digits__doubled" => answer(l2::api_bones_digits_doubled(args)),
             "api_bones__NumbersClient__list" => match self.numbers(client) {
                 Ok(client) => self.list(l2::api_bones_numbersclient_list(client, args, ctx)),
                 Err(outcome) => outcome,
@@ -834,12 +837,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_function_of_a_client_module_runs_with_no_client() {
+        let dispatcher = dispatcher();
+        let doubled = run(
+            &dispatcher,
+            7,
+            call_op(0, "api_bones__digits__doubled", vec![0x08, 21]),
+        )
+        .await;
+        assert!(
+            matches!(&doubled, Outcome::Ok(bytes) if bytes[..] == [0x08, 42]),
+            "{doubled:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn a_call_needs_the_client_type_of_its_export() {
         let dispatcher = dispatcher();
         let numbers = open(&dispatcher, "NumbersClient").await;
-        let foreign = EXPORTS
-            .iter()
-            .filter(|export| !export.starts_with("api_bones__NumbersClient__"));
+        let foreign = EXPORTS.iter().filter(|export| {
+            !export.starts_with("api_bones__NumbersClient__")
+                && !export.starts_with("api_bones__digits__")
+        });
         for export in foreign {
             let Outcome::Crash(wrong) =
                 run(&dispatcher, 8, call_op(numbers, export, Vec::new())).await

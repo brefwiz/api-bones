@@ -28,6 +28,23 @@ pub use api_bones_i18n::{
 pub use buffa::MessageName;
 pub use serde_json;
 
+/// What the credential object `source` answers a host that asks it, as the
+/// bytes of a `bones.sdk.v1.CredentialAnswer`.
+///
+/// # Errors
+/// What the source refuses with, or `failed_precondition` when it answers a
+/// header that is not text.
+pub async fn object_credential<T: api_bones_batch::CredentialSource>(
+    source: std::sync::Arc<T>,
+    refresh: bool,
+) -> Result<Vec<u8>, Error> {
+    let credential = source
+        .current(api_bones_batch::CredentialAsk { refresh })
+        .await
+        .map_err(Error::from)?;
+    crate::boundary::credential_answer(&credential).map_err(Error::from)
+}
+
 pub use crate::boundary::{
     credential_read, decode_batch_chunk, decode_call_error, decode_page, encode_batch_chunk,
     encode_build_info, encode_call_error, encode_format_refused, encode_format_text, encode_page,
@@ -250,6 +267,9 @@ pub fn decode_empty(bytes: &[u8]) -> Result<(), Error> {
 }
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+pub use crate::call::host::HostInterface;
+
+#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 pub use {js_sys, wasm_bindgen, web_sys};
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
@@ -283,10 +303,22 @@ mod browser {
     ) -> Rc<Handle<T>> {
         let flag = AbortFlag::from_signal(signal.as_ref());
         let aborted = flag.is_aborted();
-        let handle = Rc::new(super::opened_at_once(aborted, open).watching(flag));
+        let handle = Rc::new(originated(|| super::opened_at_once(aborted, open)).watching(flag));
         let list = Rc::clone(&handle);
         on_abort(signal, move || list.abort());
         handle
+    }
+
+    /// The handle `open` gives, bound to the span host it started its walk at.
+    #[cfg(feature = "testkit")]
+    fn originated<T: MaybeSend + 'static>(open: impl FnOnce() -> Handle<T>) -> Handle<T> {
+        let (handle, origin) = crate::span::opening(open);
+        handle.opened_at(origin)
+    }
+
+    #[cfg(not(feature = "testkit"))]
+    fn originated<T>(open: impl FnOnce() -> T) -> T {
+        open()
     }
 
     /// A promise for one read of a list. `read` is polled once before this
@@ -296,7 +328,7 @@ mod browser {
     pub fn promise_started(
         read: impl Future<Output = Result<JsValue, Error>> + 'static,
     ) -> js_sys::Promise {
-        let mut read = Box::pin(read);
+        let mut read = Box::pin(relayed(read));
         // The task the promise runs on polls again and leaves its own waker.
         let first = read
             .as_mut()
@@ -434,6 +466,7 @@ mod browser {
     ) -> js_sys::Promise {
         let abort = AbortFlag::from_signal(signal.as_ref());
         wasm_bindgen_futures::future_to_promise(async move {
+            let future = relayed(future);
             let outcome = {
                 match select(abort.aborted(), Box::pin(future)).await {
                     Either::Left(_) => Err(Error::canceled()),
@@ -445,6 +478,25 @@ mod browser {
                     .into()
             })
         })
+    }
+
+    /// `future`, its events handed to the span sink of the env it calls with.
+    #[cfg(feature = "testkit")]
+    fn relayed<F: Future>(future: F) -> impl Future<Output = F::Output> {
+        let mut future = Box::pin(future);
+        let mut state = crate::span::Relaying::default();
+        std::future::poll_fn(move |task| {
+            let polled = crate::span::relaying(&mut state, || future.as_mut().poll(task));
+            if polled.is_ready() {
+                state.flush();
+            }
+            polled
+        })
+    }
+
+    #[cfg(not(feature = "testkit"))]
+    fn relayed<F: Future>(future: F) -> F {
+        future
     }
 
     /// Runs `f` once `signal` aborts, or on the next turn when it already has.

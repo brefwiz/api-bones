@@ -88,3 +88,24 @@ Feature: The TypeScript browser host provides storage, the cookie session and se
     Then the browser's localStorage holds no "brefwiz.api-bones/v1/" key
     When the page reloads and the SDK is opened with an in-memory durable store
     Then the remembered name of the widget "w1" is ""
+
+  @state:happy
+  Scenario: A backend-for-frontend session in a browser uses the browser's own cookies
+    Given the SDK is opened with a backend-for-frontend session
+    When the caller opens a session
+    And the caller asks who they are
+    Then the answer is the session that was opened
+    And the second request carried the "bw_session" cookie
+    And the second request carried no "Authorization" header
+
+  @state:error
+  Scenario: A session naming a cookie jar is refused in a browser before anything is sent
+    When the caller opens the SDK with a session naming a cookie jar
+    Then the call is refused with the code "VALIDATION_FAILED" from the emitter "bones" with the platform code "VALIDATION_FAILED" and the Connect code "invalid_argument"
+    And the page origin served 0 request(s)
+
+  @state:error
+  Scenario: A session naming a client identity is refused in a browser before anything is sent
+    When the caller opens the SDK with a session naming a client identity
+    Then the call is refused with the code "VALIDATION_FAILED" from the emitter "bones" with the platform code "VALIDATION_FAILED" and the Connect code "invalid_argument"
+    And the page origin served 0 request(s)

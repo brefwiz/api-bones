@@ -47,6 +47,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.validation.range.title": "Arvo on sallitun alueen ulkopuolella.",
   "bones.validation.length.title": "Pituus ei ole sallittu.",
   "bones.validation.format.title": "Muoto ei ole kelvollinen.",
-  "bones.validation.email.title": "Anna kelvollinen sähköpostiosoite."
+  "bones.validation.email.title": "Anna kelvollinen sähköpostiosoite.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "Asiakasidentiteetti puuttuu",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Tällä kutsujalla ei ole esitettävää asiakasidentiteettiä, joten se ei voi muodostaa yhteyttä toiseen palvelimeen."
 };
 export default catalog;

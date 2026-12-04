@@ -45,5 +45,7 @@
   "bones.validation.range.title": "القيمة خارج النطاق.",
   "bones.validation.length.title": "الطول غير مسموح به.",
   "bones.validation.format.title": "التنسيق غير صالح.",
-  "bones.validation.email.title": "يُرجى إدخال عنوان بريد إلكتروني صالح."
+  "bones.validation.email.title": "يُرجى إدخال عنوان بريد إلكتروني صالح.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "هوية العميل مفقودة",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "ليست لدى هذا المتصل هوية عميل يقدّمها، لذا لا يمكنه الاتصال بخادم آخر."
 }

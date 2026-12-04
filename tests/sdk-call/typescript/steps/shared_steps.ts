@@ -57,9 +57,6 @@ export const stopServer = (provider: Provider) => async () => provider.stop();
 
 /** The handlers of the steps the lanes answer; each lane registers them under the step text it owns. */
 export const shared = {
-  async widgetsServerHas(this: SharedWorld, id: string, name: string) {
-    await this.provider.configure({ widgets: { [id]: name } });
-  },
   async numbersServerHas(this: SharedWorld, pages: string) {
     await this.provider.configure({ pages: pages.split("|").map(numbersIn) });
   },

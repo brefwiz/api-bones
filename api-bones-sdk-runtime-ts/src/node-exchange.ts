@@ -232,6 +232,9 @@ function secureSocket(host: string, port: number, servername: string, material: 
   return socket;
 }
 
+/** The sessions a peer ended with a GOAWAY carrying an error: it says nothing about what ran. */
+const failedByPeer = new WeakSet<http2.ClientHttp2Session>();
+
 function open(request: ExchangeRequest): Entry {
   const { connect } = request;
   let session: http2.ClientHttp2Session;
@@ -258,6 +261,9 @@ function open(request: ExchangeRequest): Entry {
   ready.catch(() => undefined);
   // Failures reach the calls through `ready` and their streams.
   session.on("error", () => undefined);
+  session.on("goaway", (code: number) => {
+    if (code !== http2.constants.NGHTTP2_NO_ERROR) failedByPeer.add(session);
+  });
   return { generation: request.generation, session, ready, active: 0 };
 }
 
@@ -305,10 +311,29 @@ function retain(request: ExchangeRequest, entry: Entry): (held: boolean) => void
   return hold;
 }
 
+/**
+ * Marks a rejection of a request the peer provably did not process. It states a
+ * fact about the stream; what follows from it is the core's to decide.
+ */
+function neverRan(reason: unknown): unknown {
+  const error = reason instanceof Error ? reason : new Error(String(reason));
+  return Object.assign(error, { neverRan: true });
+}
+
+/** Opens the stream of `request` on an established session. */
+function streamOn(session: http2.ClientHttp2Session, request: ExchangeRequest): http2.ClientHttp2Stream {
+  try {
+    return session.request(outgoing(request), { endStream: request.body.byteLength === 0 });
+  } catch (error) {
+    // A session that closed or was told to go away opens no stream: nothing was sent.
+    throw session.closed || session.destroyed ? neverRan(error) : error;
+  }
+}
+
 /** Sends the request on `session` and answers once the head arrived; the body streams on. */
 function send(session: http2.ClientHttp2Session, request: ExchangeRequest, hold: (held: boolean) => void, done: () => void): Promise<ExchangeResponse> {
   const { signal } = request;
-  const stream = session.request(outgoing(request), { endStream: request.body.byteLength === 0 });
+  const stream = streamOn(session, request);
   if (request.body.byteLength > 0) stream.end(request.body);
 
   let rejectHead: (reason: unknown) => void = () => undefined;
@@ -320,7 +345,9 @@ function send(session: http2.ClientHttp2Session, request: ExchangeRequest, hold:
   let ended = false;
   let failBody: (reason: unknown) => void = () => undefined;
   const fail = (reason: unknown) => {
-    rejectHead(reason);
+    // The peer refused the stream, or its clean GOAWAY excluded it.
+    const refused = !failedByPeer.has(session) && stream.rstCode === http2.constants.NGHTTP2_REFUSED_STREAM;
+    rejectHead(refused ? neverRan(reason) : reason);
     failBody(reason);
   };
 
@@ -387,7 +414,7 @@ export function createNodeExchange(): NodeExchange {
   const groups = new Map<string, Group>();
 
   /** The session that serves `request`, and whether the pool keeps it. */
-  function sessionFor(request: ExchangeRequest): { entry: Entry; pooled: boolean } {
+  function sessionFor(request: ExchangeRequest): { entry: Entry; pooled: boolean; forget: () => void } {
     const key = JSON.stringify([request.owner, connectOf(request.connect, request.destinationAdmissible !== null)]);
     let group = groups.get(key);
     if (group === undefined) {
@@ -395,7 +422,7 @@ export function createNodeExchange(): NodeExchange {
       groups.set(key, group);
     }
     // A request minted under an older generation than one already seen is served by a session of its own.
-    if (request.generation < group.newest) return { entry: open(request), pooled: false };
+    if (request.generation < group.newest) return { entry: open(request), pooled: false, forget: () => undefined };
     if (request.generation > group.newest) {
       group.newest = request.generation;
       for (const [name, older] of group.entries) {
@@ -407,21 +434,22 @@ export function createNodeExchange(): NodeExchange {
     }
     const name = `${request.generation}:${materialOf(request.connect)}`;
     const existing = group.entries.get(name);
-    if (existing !== undefined && !existing.session.closed && !existing.session.destroyed) return { entry: existing, pooled: true };
-    const entry = open(request);
     const entries = group.entries;
-    entries.set(name, entry);
-    const drop = () => {
-      if (entries.get(name) === entry) entries.delete(name);
+    const forgetting = (kept: Entry) => () => {
+      if (entries.get(name) === kept) entries.delete(name);
     };
+    if (existing !== undefined && !existing.session.closed && !existing.session.destroyed) return { entry: existing, pooled: true, forget: forgetting(existing) };
+    const entry = open(request);
+    entries.set(name, entry);
+    const drop = forgetting(entry);
     entry.session.once("close", drop);
     entry.ready.catch(drop);
-    return { entry, pooled: true };
+    return { entry, pooled: true, forget: drop };
   }
 
   const exchange: Exchange = async (request) => {
     if (request.signal.aborted) throw abortError();
-    const { entry, pooled } = sessionFor(request);
+    const { entry, pooled, forget } = sessionFor(request);
     const hold = retain(request, entry);
     try {
       await until(entry.ready, request.signal);
@@ -432,6 +460,11 @@ export function createNodeExchange(): NodeExchange {
     } catch (error) {
       hold(false);
       if (!pooled) entry.session.destroy();
+      else if ((error as { neverRan?: boolean }).neverRan === true) {
+        // No later call is served from this connection; the calls on it finish.
+        forget();
+        entry.session.close();
+      }
       throw error;
     }
   };

@@ -150,6 +150,16 @@ sdk_surfaces:
       rust:
         delivery: package
         packages: [api-bones-protos]
+  # The field option `bones.v1.guard_factory`, read back from a descriptor: the
+  # request-guard factory each case of a requirement oneof names. The artefact
+  # is the shipped `bones/v1` proto, which no TypeScript package wraps as a
+  # reader -- so this surface is Rust alone, the same way docs-public is.
+  request-guard-factories:
+    contract: tests/features/request_guard_factories.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones-protos]
   # The shared value messages `bones.v1.PostalAddress`,
   # `bones.v1.StructuredDataFragment` and `bones.v1.StructuredEvent` (the
   # event's typed twin: identity, timing, capacity, status, the series it
@@ -561,8 +571,10 @@ sdk_surfaces:
         delivery: package
         packages: ["@brefwiz/api-bones-test-service-sdk"]
   # The package exports the schema and enum value of every message its
-  # signatures name; a Rust caller names the generated messages by their crate
-  # path, so this surface is TS alone.
+  # signatures name, and its proto sources as value namespaces: one per file of
+  # the service's own packages, one per other package, none for the well-known
+  # types. A Rust caller names the generated messages by their crate path, so
+  # this surface is TS alone.
   sdk-package-values:
     contract: tests/sdk-wasm/features/sdk_package_values.feature
     targets:
@@ -670,6 +682,65 @@ sdk_surfaces:
         typescript: [whoAmI]
     targets:
       typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
+  # A session outside a browser keeps its cookies in a jar the caller holds:
+  # `CallEnv::with_cookie_jar` in Rust, `SdkSession.cookieJar` from
+  # `cookieJar()` in TypeScript. The session calls it makes are the exports
+  # mapped under sdk-browser-host.
+  sdk-cookie-jar:
+    contract: tests/sdk-call/features/sdk_cookie_jar.feature
+    targets:
+      rust: {delivery: package, packages: [api-bones-test-service-l2]}
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
+  # A session outside a browser calls with a certificate of its own, under the
+  # one CA set it trusts the server by: `ClientPresentation::from_pem` and
+  # `HttpTransport::presenting` in Rust, `SdkSession.clientIdentity` in
+  # TypeScript. The session calls it makes are the exports mapped under
+  # sdk-browser-host.
+  sdk-client-identity:
+    contract: tests/sdk-call/features/sdk_client_identity.feature
+    targets:
+      rust: {delivery: package, packages: [api-bones-test-service-l2]}
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
+  # A credential object answers the session credential from the core, which
+  # asks it before each send and to renew after a refusal. Kotlin, Swift, Dart,
+  # Python and Go are not targets.
+  sdk-object-credential:
+    contract: tests/sdk-call/features/sdk_object_credential.feature
+    targets:
+      rust: {delivery: package, packages: [api-bones-test-service-l2]}
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
+  # A function of a client module answers on every target: Rust calls the
+  # module, TypeScript the package's top-level export, and the lane twin
+  # `<module>_proxy` crosses to the installed lane. Kotlin, Swift, Dart, Python
+  # and Go are not targets.
+  sdk-client-module:
+    contract: tests/sdk-call/features/sdk_client_module.feature
+    targets:
+      rust: {delivery: package, packages: [api-bones-test-service-l2]}
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
+  # An export borrows an interface the caller implements and asks it a
+  # synchronous question: Rust takes the trait object, TypeScript an object with
+  # the declared members. Kotlin, Swift, Dart, Python and Go are not targets.
+  sdk-host-interface:
+    contract: tests/sdk-call/features/sdk_host_interface.feature
+    targets:
+      rust: {delivery: package, packages: [api-bones-test-service-l2]}
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
+  # An interface that throws, answers anything but a boolean, lacks the member
+  # or is null claims nothing. The Rust type system forbids each of these
+  # answers, so this surface is TS alone.
+  sdk-host-interface-fault:
+    contract: tests/sdk-call/features/sdk_host_interface_fault.feature
+    targets:
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
+  # A refused request carries its field violations on the error, in detail
+  # order, each renderable in the viewer's locale. Kotlin, Swift, Dart, Python
+  # and Go are not targets.
+  sdk-error-violations:
+    contract: tests/sdk-call/features/sdk_error_violations.feature
+    targets:
+      rust: {delivery: package, packages: [api-bones-test-service-l2]}
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
 internal_behavior_owners:
   # The sdk-call lane harness (testkit, lane runner, Rust reference steps) is
   # test infrastructure; no declared sdk_surface exposes it. From the contract's
@@ -696,6 +767,7 @@ internal_behavior_owners:
       - api-bones-sdk-call-gen/src/lane_kotlin.rs
       - api-bones-sdk-call-gen/src/lane_kotlin.kt.tmpl
       - api-bones-sdk-call-gen/src/lane_common.rs
+      - api-bones-sdk-call-gen/src/lane_guard.rs
       - api-bones-sdk-call-gen/src/lane_typescript.rs
       - api-bones-sdk-call-gen/src/lane_typescript.ts.tmpl
       - api-bones-sdk-call-gen/src/tests
@@ -950,6 +1022,38 @@ It publishes on two ecosystems, and they release on separate lineages:
   lane installs the in-tree runtime that `package-lane pack` packs at that
   version. A failed registry or planner read fails the lane. The runtime is not
   in the lane's tracked lockfile.
+
+## Wrapper generator contract
+
+How a field of an args message becomes a parameter, in every generated wrapper:
+
+| Proto shape | Parameter |
+|---|---|
+| not proto3 `optional`, singular message fields included (oneof members excepted) | positional |
+| proto `optional` | in the options (TypeScript) or defaulted (Kotlin, Swift) |
+| declared oneof | one discriminated parameter at the first member's position, named by the oneof in lower camel case: the protobuf-es `{ case, value }` shape, a Kotlin sealed class, a Swift enum |
+| any other oneof use (client options, host interface arguments, a list's page size, a clashing name) | generation error |
+
+## Core primitives for Layer 2 authors
+
+These two are building blocks of a Layer 2 surface, not customer surfaces of
+their own: neither adds an export, and no `sdk_surfaces` entry maps them.
+
+- `CallEnv::trusting`, in the WebAssembly core: re-anchors an env that holds a
+  client identity, keeping that identity under another closed CA set. The
+  server's leaf must present any one of the given SPIFFE IDs; with an empty list
+  it must name the URL host. Proof:
+  `api-bones-sdk/src/call/identity.rs`
+  (`trusting_replaces_the_anchor_and_the_expected_peers_and_keeps_the_identity`,
+  `trusting_refuses_an_env_without_an_identity_a_bad_anchor_and_a_bad_peer`) and
+  `api-bones-sdk/tests/call_wasm.rs`
+  (`a_trusting_env_hands_the_node_exchange_the_new_anchor_and_the_same_certificate`,
+  `a_host_that_is_a_browser_refuses_trusting`).
+- `ClientIdentity::expecting_peers`: replaces the set of SPIFFE IDs of which the
+  server's leaf must present one. Proof:
+  `api-bones-transport/src/client_identity.rs`
+  (`only_a_spiffe_id_names_an_expected_peer`,
+  `a_new_peer_set_clears_what_was_expected_before`).
 
 ## Coverage
 

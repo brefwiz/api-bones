@@ -1145,7 +1145,7 @@ impl Syntax for TypeScript {
         let At { p, reference, name } = at;
         let golden = p.golden.clone().unwrap_or(Value::Null);
         Ok(Rendered::Lines({
-            needs(p, "sync.owner")?;
+            needs(p, function.rows().0)?;
             let (member, bound) = p.sync_export(function, args)?;
             let arguments = bound
                 .iter()

@@ -32,12 +32,13 @@ use std::collections::BTreeSet;
 use heck::ToUpperCamelCase;
 use quote::ToTokens;
 use syn::{
-    Attribute, Fields, FnArg, Ident, ImplItem, Item, ItemEnum, ItemImpl, ItemMod, ItemStruct, Pat,
-    Signature, Type,
+    Attribute, Fields, FnArg, Ident, ImplItem, Item, ItemEnum, ItemImpl, ItemMod, ItemStruct,
+    ItemTrait, Pat, ReturnType, Signature, TraitItem, TraitItemFn, Type,
 };
 
 use crate::attrs::{
-    ClientArgs, ErrorArgs, ErrorVariantArgs, ExportArgs, find, is_object_marker, tokens,
+    ClientArgs, ErrorArgs, ErrorVariantArgs, ExportArgs, ObjectMarker, find, is_host_marker,
+    is_object_marker, tokens,
 };
 use crate::names::json_name;
 use crate::ty::{
@@ -58,9 +59,27 @@ pub struct Param {
     /// crosses as a handle, is no field of the arguments message and is
     /// looked up in the object table by the expansion.
     pub object: bool,
+    /// The type is `&dyn T` for a `#[client(host)]` trait `T`: the value the
+    /// host passes crosses as it is and is no field of the arguments message.
+    pub host: bool,
 }
 
 impl Param {
+    /// Whether the parameter is a field of the arguments message.
+    #[must_use]
+    pub fn is_field(&self) -> bool {
+        !self.object && !self.host
+    }
+
+    /// The name of the trait a host parameter borrows, `None` for any other.
+    #[must_use]
+    pub fn host_name(&self) -> Option<String> {
+        let ty: Type = syn::parse_str(&self.ty).ok().filter(|_| self.host)?;
+        Env::host_ref(&ty)
+            .and_then(|path| path.segments.last())
+            .map(|segment| segment.ident.to_string())
+    }
+
     /// The key this parameter has in the JSON.
     #[must_use]
     pub fn json_name(&self) -> String {
@@ -194,6 +213,45 @@ pub struct Export {
     pub ret: Return,
 }
 
+/// Why an export has no native binding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FfiUnsupported {
+    /// Its parameter is a host interface, which only a browser host implements.
+    HostInterface,
+}
+
+impl Export {
+    /// Why the export has no native binding, `None` when it has one.
+    #[must_use]
+    pub fn ffi_unsupported(&self) -> Option<FfiUnsupported> {
+        self.input
+            .params()
+            .iter()
+            .any(|param| param.host)
+            .then_some(FfiUnsupported::HostInterface)
+    }
+}
+
+/// A method of a `#[client(host)]` trait: synchronous, answering a boolean.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostMethod {
+    /// The Rust name.
+    pub name: String,
+    /// The message whose fields the parameters are.
+    pub args: ProtoRef,
+    /// The parameters after `&self`, each a field of `args`.
+    pub params: Vec<Param>,
+}
+
+/// A `#[client(host)]` trait: an interface the host implements.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostInterface {
+    /// The trait name.
+    pub name: String,
+    /// The methods, in declaration order.
+    pub methods: Vec<HostMethod>,
+}
+
 /// An `impl` or an inline `mod` that carries `#[client]`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Client {
@@ -227,9 +285,20 @@ pub struct Model {
     pub clients: Vec<Client>,
     /// The names of the `#[client(object)]` types, in source order.
     pub objects: Vec<String>,
+    /// The names of the `#[client(object, credential)]` types, in source
+    /// order; each is also in `objects`.
+    pub credential_objects: Vec<String>,
+    /// The `#[client(host)]` traits, in source order.
+    pub hosts: Vec<HostInterface>,
 }
 
 impl Model {
+    /// Whether `name` is a `#[client(object, credential)]` type.
+    #[must_use]
+    pub fn is_credential_object(&self, name: &str) -> bool {
+        self.credential_objects.iter().any(|object| object == name)
+    }
+
     /// Whether `name` is a `#[client(object)]` type.
     #[must_use]
     pub fn is_object(&self, name: &str) -> bool {
@@ -289,12 +358,22 @@ impl Model {
             env.with_objects(objects(&items)?)
         };
         let mut model = Self::default();
+        for item in &items {
+            if let Item::Trait(item) = item
+                && let Some(attr) = find(&item.attrs, "client")
+            {
+                model.hosts.push(host_interface(item, attr)?);
+            }
+        }
         for item in items {
             match item {
                 Item::Struct(item) => {
                     if let Some(attr) = find(&item.attrs, "client") {
-                        object_type(item, attr)?;
+                        let marker = object_type(item, attr)?;
                         model.objects.push(item.ident.to_string());
+                        if marker.credential {
+                            model.credential_objects.push(item.ident.to_string());
+                        }
                     }
                 }
                 Item::Enum(item) => {
@@ -316,7 +395,164 @@ impl Model {
                 _ => {}
             }
         }
+        if !deferred_objects {
+            declared_hosts(&model)?;
+        }
         Ok(model)
+    }
+}
+
+/// Refuses a `&dyn T` parameter whose `T` no `#[client(host)]` trait declares.
+fn declared_hosts(model: &Model) -> syn::Result<()> {
+    for export in model.clients.iter().flat_map(|client| &client.exports) {
+        for param in export.input.params().iter().filter(|param| param.host) {
+            let name = param.host_name().unwrap_or_default();
+            if !model.hosts.iter().any(|host| host.name == name) {
+                return Err(syn::Error::new(
+                    proc_macro2::Span::call_site(),
+                    format!(
+                        "export `{}`: `&dyn {name}` needs `{name}` to be a `#[client(host)]` trait",
+                        export.method
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A `#[client(host)]` trait: methods alone, each `#[export(sync)]`, taking
+/// `&self` and fields of its arguments message, and answering `bool`.
+///
+/// # Errors
+///
+/// A [`syn::Error`] naming the first rule the trait breaks.
+pub fn host_interface(item: &ItemTrait, attr: &Attribute) -> syn::Result<HostInterface> {
+    let marker = is_host_marker(attr)?;
+    if !item.generics.params.is_empty() || item.generics.where_clause.is_some() {
+        return Err(syn::Error::new_spanned(
+            &item.ident,
+            "a host interface has no generics",
+        ));
+    }
+    if !item.supertraits.is_empty() || item.unsafety.is_some() || item.auto_token.is_some() {
+        return Err(syn::Error::new_spanned(
+            &item.ident,
+            "a host interface is a plain trait with no supertrait: a browser value is neither \
+             `Send` nor `Sync`",
+        ));
+    }
+    let methods = item
+        .items
+        .iter()
+        .map(|member| match member {
+            TraitItem::Fn(method) => host_method(method, &marker),
+            other => Err(syn::Error::new_spanned(
+                other,
+                "a host interface holds methods only",
+            )),
+        })
+        .collect::<syn::Result<_>>()?;
+    Ok(HostInterface {
+        name: item.ident.to_string(),
+        methods,
+    })
+}
+
+fn host_method(method: &TraitItemFn, marker: &ClientArgs) -> syn::Result<HostMethod> {
+    let sig = &method.sig;
+    let refused = |why: &str| {
+        syn::Error::new_spanned(sig, format!("host interface method `{}`: {why}", sig.ident))
+    };
+    let Some(attr) = find(&method.attrs, "export") else {
+        return Err(refused(
+            "every method of a host interface is `#[export(sync)]`",
+        ));
+    };
+    let args = ExportArgs::parse(tokens(attr)?)?;
+    if sig.asyncness.is_some() || !args.sync {
+        return Err(refused(
+            "a host interface method is synchronous: write `#[export(sync)]` on a plain `fn`",
+        ));
+    }
+    if args.surface.is_some() {
+        return Err(refused("a host interface has no surface"));
+    }
+    if method.default.is_some() {
+        return Err(refused(
+            "a host interface method has no default body: the host implements it",
+        ));
+    }
+    if !sig.generics.params.is_empty() || sig.generics.where_clause.is_some() {
+        return Err(refused("a host interface method has no generics"));
+    }
+    if !sig.receiver().is_some_and(|receiver| {
+        receiver.reference.is_some()
+            && receiver.mutability.is_none()
+            && receiver.colon_token.is_none()
+    }) {
+        return Err(refused("a host interface method takes `&self`"));
+    }
+    if !matches!(&sig.output, ReturnType::Type(_, ty) if ty.to_token_stream().to_string() == "bool")
+    {
+        return Err(refused("a host interface method returns `bool`"));
+    }
+    let mut params = Vec::new();
+    for input in &sig.inputs {
+        let FnArg::Typed(typed) = input else {
+            continue;
+        };
+        let name = plain_name(&typed.pat)?;
+        let ty = typed.ty.to_token_stream().to_string();
+        if HostArg::of(&ty).is_none() {
+            return Err(refused(&format!(
+                "parameter `{name}` is `&str`, `String`, `i64`, `bool`, `&[u8]` or `Vec<u8>`"
+            )));
+        }
+        params.push(Param {
+            name,
+            ty,
+            by_ref: matches!(*typed.ty, Type::Reference(_)),
+            object: false,
+            host: false,
+        });
+    }
+    let name = sig.ident.to_string();
+    let Wire::Message(message) = args_message(&sig.ident, &name, &args, marker, true)? else {
+        return Err(refused("its parameters arrive as the fields of a message"));
+    };
+    Ok(HostMethod {
+        name,
+        args: message,
+        params,
+    })
+}
+
+/// The proto field kind a parameter of a host interface method is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostArg {
+    /// `&str` or `String`: a `string` field.
+    String,
+    /// `i64`: an `int64` field.
+    Int64,
+    /// `bool`: a `bool` field.
+    Bool,
+    /// `&[u8]` or `Vec<u8>`: a `bytes` field.
+    Bytes,
+}
+
+impl HostArg {
+    /// The kind of a type as the tokens print it, `None` for a type a host
+    /// interface method cannot take.
+    #[must_use]
+    pub fn of(ty: &str) -> Option<Self> {
+        match ty.replace(' ', "").as_str() {
+            "&str" | "String" => Some(Self::String),
+            "i64" => Some(Self::Int64),
+            "bool" => Some(Self::Bool),
+            "&[u8]" | "Vec<u8>" => Some(Self::Bytes),
+            _ => None,
+        }
     }
 }
 
@@ -365,15 +601,15 @@ fn objects(items: &[&Item]) -> syn::Result<BTreeSet<String>> {
 }
 
 /// A `#[client(object)]` struct: no generics, no `proto`, no `from_host`.
-fn object_type(item: &ItemStruct, attr: &Attribute) -> syn::Result<()> {
-    is_object_marker(attr)?;
+fn object_type(item: &ItemStruct, attr: &Attribute) -> syn::Result<ObjectMarker> {
+    let marker = is_object_marker(attr)?;
     if !item.generics.params.is_empty() {
         return Err(syn::Error::new_spanned(
             &item.generics,
             "a `#[client(object)]` type has no generics",
         ));
     }
-    Ok(())
+    Ok(marker)
 }
 
 fn outside(span: proc_macro2::Span) -> syn::Error {
@@ -496,6 +732,7 @@ fn module_exported(item: &Item) -> Option<Member<'_>> {
 fn module_client(item: &ItemMod, env: &Env) -> syn::Result<Client> {
     let attr = find(&item.attrs, "client").expect("the caller found it");
     let args = ClientArgs::parse(tokens(attr)?)?;
+    not_a_host(&args, &item.ident)?;
     let Some((_, inner)) = &item.content else {
         return Err(syn::Error::new_spanned(
             &item.ident,
@@ -537,6 +774,7 @@ fn client(item: &ItemImpl, env: &Env) -> syn::Result<Option<Client>> {
             "`#[client]` goes on an impl of a plain type name",
         )
     })?;
+    not_a_host(&args, &item.self_ty)?;
     if args.object && env.knows_objects() && !env.declares_object(&ty) {
         return Err(syn::Error::new_spanned(
             &item.self_ty,
@@ -573,6 +811,16 @@ fn client(item: &ItemImpl, env: &Env) -> syn::Result<Option<Client>> {
         exports,
         options: options(item)?,
     }))
+}
+
+fn not_a_host(args: &ClientArgs, at: &impl ToTokens) -> syn::Result<()> {
+    if args.host {
+        return Err(syn::Error::new_spanned(
+            at,
+            "`host` marks a trait: an impl or a module is no host interface",
+        ));
+    }
+    Ok(())
 }
 
 /// The options message of the impl's `from_host`.
@@ -685,7 +933,7 @@ fn input_of(
 ) -> syn::Result<Input> {
     let whole = types.iter().filter(|ty| names_message(ty, wire)).count();
     match (params.len(), whole) {
-        (1, 1) if !params[0].object => Ok(Input::Message(params.remove(0))),
+        (1, 1) if params[0].is_field() => Ok(Input::Message(params.remove(0))),
         (_, 0) => Ok(Input::Fields(params)),
         _ => Err(syn::Error::new_spanned(
             ident,
@@ -695,6 +943,41 @@ fn input_of(
             ),
         )),
     }
+}
+
+/// An export's parameters, and the types of those that are neither an object
+/// nor a host interface.
+fn export_params<'a>(
+    sig: &'a Signature,
+    sync: bool,
+    env: &Env,
+) -> syn::Result<(Vec<Param>, Vec<&'a Type>)> {
+    let mut params = Vec::new();
+    let mut param_types = Vec::new();
+    for input in &sig.inputs {
+        let FnArg::Typed(typed) = input else {
+            continue;
+        };
+        let object = env.object_ref(&typed.ty).is_some();
+        let host = Env::host_ref(&typed.ty).is_some();
+        if host && !sync {
+            return Err(syn::Error::new_spanned(
+                typed,
+                "a host interface crosses only a synchronous export",
+            ));
+        }
+        params.push(Param {
+            name: plain_name(&typed.pat)?,
+            ty: typed.ty.to_token_stream().to_string(),
+            by_ref: matches!(*typed.ty, Type::Reference(_)),
+            object,
+            host,
+        });
+        if !object && !host {
+            param_types.push(typed.ty.as_ref());
+        }
+    }
+    Ok((params, param_types))
 }
 
 fn export(
@@ -762,25 +1045,9 @@ fn export(
             "a function of a `#[client]` module has no receiver",
         ));
     }
-    let mut params = Vec::new();
-    let mut param_types = Vec::new();
-    for input in &sig.inputs {
-        let FnArg::Typed(typed) = input else {
-            continue;
-        };
-        let object = env.object_ref(&typed.ty).is_some();
-        params.push(Param {
-            name: plain_name(&typed.pat)?,
-            ty: typed.ty.to_token_stream().to_string(),
-            by_ref: matches!(*typed.ty, Type::Reference(_)),
-            object,
-        });
-        if !object {
-            param_types.push(typed.ty.as_ref());
-        }
-    }
+    let (params, param_types) = export_params(sig, args.sync, env)?;
     let method = sig.ident.to_string();
-    let data = params.iter().filter(|param| !param.object).count();
+    let data = params.iter().filter(|param| param.is_field()).count();
     let wire = args_message(&sig.ident, &method, &args, client, data > 0)?;
     let input = input_of(&sig.ident, &method, &wire, params, &param_types)?;
     let ret = classify_return(&sig.output, args.sync, env)?;
@@ -1399,5 +1666,92 @@ mod tests {
                 .expect_err("refused")
                 .to_string();
         assert!(message.contains("`base_url` and `host`"), "{message}");
+    }
+
+    const HOSTS: &str = r#"
+        #[client(host, proto = pb)]
+        pub trait Claims {
+            #[export(sync)]
+            fn claim(&self, id: &str, at: i64) -> bool;
+        }
+        #[client(surface = "s", proto = pb)]
+        impl C {
+            #[export(sync)]
+            pub fn take(&self, claims: &dyn Claims, id: String) -> bool { body() }
+        }
+    "#;
+
+    #[test]
+    fn a_host_interface_is_read_and_its_parameter_is_no_field() {
+        let model = Model::from_source(HOSTS).expect("model");
+        let [host] = &model.hosts[..] else {
+            panic!("{:?}", model.hosts);
+        };
+        assert_eq!(host.name, "Claims");
+        assert_eq!(host.methods[0].args.path, "pb::ClaimArgs");
+        assert_eq!(host.methods[0].params.len(), 2);
+        let export = &model.clients[0].exports[0];
+        assert!(export.input.params()[0].host && !export.input.params()[0].is_field());
+        assert_eq!(
+            export.ffi_unsupported(),
+            Some(FfiUnsupported::HostInterface)
+        );
+    }
+
+    #[test]
+    fn a_host_interface_breaking_a_rule_is_refused_naming_it() {
+        for (method, why) in [
+            ("fn f(&self) -> bool;", "is `#[export(sync)]`"),
+            ("#[export] fn f(&self) -> bool;", "is synchronous"),
+            (
+                "#[export(sync)] async fn f(&self) -> bool;",
+                "is synchronous",
+            ),
+            (
+                "#[export(sync, surface = \"s\")] fn f(&self) -> bool;",
+                "no surface",
+            ),
+            (
+                "#[export(sync)] fn f(&self) -> bool { true }",
+                "no default body",
+            ),
+            ("#[export(sync)] fn f<T>(&self) -> bool;", "no generics"),
+            ("#[export(sync)] fn f(&mut self) -> bool;", "takes `&self`"),
+            ("#[export(sync)] fn f() -> bool;", "takes `&self`"),
+            ("#[export(sync)] fn f(&self);", "returns `bool`"),
+            ("#[export(sync)] fn f(&self) -> String;", "returns `bool`"),
+            (
+                "#[export(sync)] fn f(&self, n: u32) -> bool;",
+                "parameter `n` is",
+            ),
+            ("type T;", "holds methods only"),
+        ] {
+            let message = refused(&format!(
+                "#[client(host, proto = pb)] trait T {{ {method} }}"
+            ));
+            assert!(message.contains(why), "{method}: {message}");
+        }
+        for (source, why) in [
+            ("#[client(host)] trait T<U> {}", "no generics"),
+            ("#[client(host)] trait T: Send {}", "no supertrait"),
+            ("#[client(surface = \"s\")] trait T {}", "on a trait is"),
+            ("#[client(host)] impl C {}", "marks a trait"),
+            ("#[client(host)] mod m {}", "marks a trait"),
+            (
+                "#[client(host)] trait T { #[export(sync)] fn f(&self) -> bool; }",
+                "no message to arrive as",
+            ),
+            (
+                "#[client(surface = \"s\")] impl C { #[export(sync)] fn f(&self, t: &dyn Gone) {} }",
+                "needs `Gone` to be a `#[client(host)]` trait",
+            ),
+            (
+                "#[client(surface = \"s\")] impl C { #[export] async fn f(&self, t: &dyn Gone) -> Result<(), Error> {} }",
+                "crosses only a synchronous export",
+            ),
+        ] {
+            let message = refused(source);
+            assert!(message.contains(why), "{source}: {message}");
+        }
     }
 }

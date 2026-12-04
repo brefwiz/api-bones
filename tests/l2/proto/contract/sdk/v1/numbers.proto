@@ -39,6 +39,11 @@ message EightFields {
   uint64 serial = 8;
 }
 
+// The parameters of `digits::doubled`.
+message DoubledArgs {
+  uint32 value = 1;
+}
+
 // The parameters of `NumbersClient::clamp`.
 message ClampArgs {
   uint32 value = 1;

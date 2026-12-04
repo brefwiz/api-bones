@@ -30,7 +30,9 @@ const forbidden: Array<[string, RegExp, readonly string[]]> = [
   ["batching", /batch|coalesc/i, ["codec.ts"]],
   ["CSRF", /csrf|xsrf/i, []],
   // The session answers the core's credential ask; whether, when and how often to ask is the core's.
-  ["credentials", /credential|authorization|bearer|\bcookie/i, ["session.ts"]],
+  ["credentials", /credential|authorization|bearer/i, ["session.ts"]],
+  // `cookie-jar.ts` keeps the bytes of a session's jar and decodes them; `node.ts` hands it out; `session.ts` names it on the host.
+  ["a cookie", /\bcookie/i, ["session.ts", "cookie-jar.ts", "node.ts"]],
   ["a deadline", /deadline|timeout|AbortSignal\.timeout/i, []],
 ];
 

@@ -55,3 +55,31 @@ Then(
     for (const part of this.receivedParts) assert.equal(part.kind, values[member]);
   },
 );
+
+/** What the package exports under the value namespace of one proto package. */
+function namespaceOf(name: string): Readonly<Record<string, unknown>> {
+  const values = exported[name] as Readonly<Record<string, unknown>> | undefined;
+  assert.ok(values, `the package does not export the namespace ${name}`);
+  return values;
+}
+
+Then(
+  "the package exports the namespace {string} holding the enum {string} with the member {string} valued {int}",
+  function (this: SdkCallWorld, namespace: string, name: string, member: string, value: number) {
+    const values = namespaceOf(namespace)[name] as Readonly<Record<string, unknown>> | undefined;
+    assert.ok(values, `the namespace ${namespace} does not hold the enum ${name}`);
+    assert.equal(values[member], value);
+    assert.ok(this.receivedParts.length > 0, "the call returned no part");
+    assert.ok(
+      this.receivedParts.every((part) => Object.values(values).includes(part.kind)),
+      `a received part carries a kind that ${namespace}.${name} does not name`,
+    );
+  },
+);
+
+Then(
+  "the namespace {string} holds the schema {string} describing {string}",
+  function (namespace: string, name: string, message: string) {
+    assert.equal((namespaceOf(namespace)[name] as Schema | undefined)?.typeName, message);
+  },
+);

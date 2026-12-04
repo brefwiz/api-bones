@@ -17,7 +17,7 @@
 
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { enumDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
-import type { ErrorArg } from "../../v1/errors_pb.js";
+import type { ErrorArg, ValidationFailure } from "../../v1/errors_pb.js";
 import { file_bones_v1_errors } from "../../v1/errors_pb.js";
 import type { Total } from "../../v1/pagination_pb.js";
 import { file_bones_v1_pagination } from "../../v1/pagination_pb.js";
@@ -29,7 +29,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file bones/sdk/v1/boundary.proto.
  */
 export const file_bones_sdk_v1_boundary: GenFile = /*@__PURE__*/
-  fileDesc("Chtib25lcy9zZGsvdjEvYm91bmRhcnkucHJvdG8SDGJvbmVzLnNkay52MSKuAgoJQ2FsbEVycm9yEgwKBGNvZGUYASABKAkSDwoHZW1pdHRlchgCIAEoCRIQCghwbGF0Zm9ybRgDIAEoCRIUCgxjb25uZWN0X2NvZGUYBCABKAkSDwoHbWVzc2FnZRgFIAEoCRIvCgRhcmdzGAYgAygLMiEuYm9uZXMuc2RrLnYxLkNhbGxFcnJvci5BcmdzRW50cnkSJwoEcGFnZRgHIAEoCzIZLmJvbmVzLnNkay52MS5QYWdlRmFpbHVyZRIuCgtyZXRyeV9hZnRlchgIIAEoCzIZLmdvb2dsZS5wcm90b2J1Zi5EdXJhdGlvbho/CglBcmdzRW50cnkSCwoDa2V5GAEgASgJEiEKBXZhbHVlGAIgASgLMhIuYm9uZXMudjEuRXJyb3JBcmc6AjgBIusBCgtQYWdlRmFpbHVyZRIsCgRraW5kGAEgASgOMh4uYm9uZXMuc2RrLnYxLlBhZ2VGYWlsdXJlLktpbmQSFwoPZGVsaXZlcmVkX3BhZ2VzGAIgASgNEhcKD2RlbGl2ZXJlZF9pdGVtcxgDIAEoBCJ8CgRLaW5kEhQKEEtJTkRfVU5TUEVDSUZJRUQQABIXChNLSU5EX0NVUlNPUl9JTlZBTElEEAESFwoTS0lORF9DVVJTT1JfRVhQSVJFRBACEh4KGktJTkRfQ1VSU09SX1FVRVJZX01JU01BVENIEAMSDAoIS0lORF9SUEMQBCJtCgRQYWdlEg0KBWl0ZW1zGAEgAygMEhAKCHJldmlzaW9uGAIgASgJEhIKCmZyb21fY2FjaGUYAyABKAgSEAoIaGFzX25leHQYBCABKAgSHgoFdG90YWwYBSABKAsyDy5ib25lcy52MS5Ub3RhbCI4CgpCYXRjaENodW5rEioKB3Jlc3VsdHMYASADKAsyGS5ib25lcy5zZGsudjEuQmF0Y2hSZXN1bHQiUgoLQmF0Y2hSZXN1bHQSDgoEaXRlbRgBIAEoDEgAEigKBWVycm9yGAIgASgLMhcuYm9uZXMuc2RrLnYxLkNhbGxFcnJvckgAQgkKB291dGNvbWUikgEKCkNyZWRlbnRpYWwSDwoHc3ViamVjdBgBIAEoCRILCgNvcmcYAiABKAkSNgoHaGVhZGVycxgDIAMoCzIlLmJvbmVzLnNkay52MS5DcmVkZW50aWFsLkhlYWRlcnNFbnRyeRouCgxIZWFkZXJzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASJdChBDcmVkZW50aWFsQW5zd2VyEi4KCmNyZWRlbnRpYWwYASABKAsyGC5ib25lcy5zZGsudjEuQ3JlZGVudGlhbEgAQggKBmFuc3dlckoECAIQA1IJdW5jaGFuZ2VkIo0DCglTcGFuU3RhcnQSDAoEbmFtZRgBIAEoCRIuCgpzdGFydF90aW1lGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIqCgRraW5kGAMgASgOMhwuYm9uZXMuc2RrLnYxLlNwYW5TdGFydC5LaW5kEhMKBnBhcmVudBgEIAEoCUgAiAEBEhcKCnRyYWNlc3RhdGUYBSABKAlIAYgBARI7CgphdHRyaWJ1dGVzGAYgAygLMicuYm9uZXMuc2RrLnYxLlNwYW5TdGFydC5BdHRyaWJ1dGVzRW50cnkaTwoPQXR0cmlidXRlc0VudHJ5EgsKA2tleRgBIAEoCRIrCgV2YWx1ZRgCIAEoCzIcLmJvbmVzLnNkay52MS5BdHRyaWJ1dGVWYWx1ZToCOAEiQAoES2luZBIUChBLSU5EX1VOU1BFQ0lGSUVEEAASDwoLS0lORF9DTElFTlQQARIRCg1LSU5EX0lOVEVSTkFMEAJCCQoHX3BhcmVudEINCgtfdHJhY2VzdGF0ZSI1CgtTcGFuU3RhcnRlZBITCgt0cmFjZXBhcmVudBgBIAEoCRIRCglyZWNvcmRpbmcYAiABKAgi+QIKB1NwYW5FbmQSEwoLdHJhY2VwYXJlbnQYASABKAkSLAoIZW5kX3RpbWUYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKBnN0YXR1cxgDIAEoDjIcLmJvbmVzLnNkay52MS5TcGFuRW5kLlN0YXR1cxISCgVlcnJvchgEIAEoCUgAiAEBEjkKCmF0dHJpYnV0ZXMYBSADKAsyJS5ib25lcy5zZGsudjEuU3BhbkVuZC5BdHRyaWJ1dGVzRW50cnkaTwoPQXR0cmlidXRlc0VudHJ5EgsKA2tleRgBIAEoCRIrCgV2YWx1ZRgCIAEoCzIcLmJvbmVzLnNkay52MS5BdHRyaWJ1dGVWYWx1ZToCOAEiUwoGU3RhdHVzEhYKElNUQVRVU19VTlNQRUNJRklFRBAAEg0KCVNUQVRVU19PSxABEhAKDFNUQVRVU19FUlJPUhACEhAKDFNUQVRVU19VTlNFVBADQggKBl9lcnJvciJeCg5BdHRyaWJ1dGVWYWx1ZRIQCgZzdHJpbmcYASABKAlIABIPCgVpbnQ2NBgCIAEoA0gAEhAKBmRvdWJsZRgDIAEoAUgAEg4KBGJvb2wYBCABKAhIAEIHCgV2YWx1ZSI8CglCdWlsZEluZm8SDAoEbmFtZRgBIAEoCRIPCgd2ZXJzaW9uGAIgASgJEhAKCGJvdW5kYXJ5GAMgASgNIqMBCgxGb3JtYXRSZXN1bHQSOQoJZm9ybWF0dGVkGAEgASgLMiQuYm9uZXMuc2RrLnYxLkZvcm1hdFJlc3VsdC5Gb3JtYXR0ZWRIABIWCgxyZWZ1c2VkX3J1bGUYAiABKAlIABo1CglGb3JtYXR0ZWQSDAoEdGV4dBgBIAEoCRIRCgRoaW50GAIgASgJSACIAQFCBwoFX2hpbnRCCQoHb3V0Y29tZSJ1CgpIb3N0U2lnbmFsEj4KDXNlc3Npb25fZW5kZWQYASABKAsyJS5ib25lcy5zZGsudjEuSG9zdFNpZ25hbC5TZXNzaW9uRW5kZWRIABodCgxTZXNzaW9uRW5kZWQSDQoFZXBvY2gYASABKARCCAoGc2lnbmFsYgZwcm90bzM", [file_bones_v1_errors, file_bones_v1_pagination, file_google_protobuf_duration, file_google_protobuf_timestamp]);
+  fileDesc("Chtib25lcy9zZGsvdjEvYm91bmRhcnkucHJvdG8SDGJvbmVzLnNkay52MSLfAgoJQ2FsbEVycm9yEgwKBGNvZGUYASABKAkSDwoHZW1pdHRlchgCIAEoCRIQCghwbGF0Zm9ybRgDIAEoCRIUCgxjb25uZWN0X2NvZGUYBCABKAkSDwoHbWVzc2FnZRgFIAEoCRIvCgRhcmdzGAYgAygLMiEuYm9uZXMuc2RrLnYxLkNhbGxFcnJvci5BcmdzRW50cnkSJwoEcGFnZRgHIAEoCzIZLmJvbmVzLnNkay52MS5QYWdlRmFpbHVyZRIuCgtyZXRyeV9hZnRlchgIIAEoCzIZLmdvb2dsZS5wcm90b2J1Zi5EdXJhdGlvbhIvCgp2aW9sYXRpb25zGAkgAygLMhsuYm9uZXMudjEuVmFsaWRhdGlvbkZhaWx1cmUaPwoJQXJnc0VudHJ5EgsKA2tleRgBIAEoCRIhCgV2YWx1ZRgCIAEoCzISLmJvbmVzLnYxLkVycm9yQXJnOgI4ASLrAQoLUGFnZUZhaWx1cmUSLAoEa2luZBgBIAEoDjIeLmJvbmVzLnNkay52MS5QYWdlRmFpbHVyZS5LaW5kEhcKD2RlbGl2ZXJlZF9wYWdlcxgCIAEoDRIXCg9kZWxpdmVyZWRfaXRlbXMYAyABKAQifAoES2luZBIUChBLSU5EX1VOU1BFQ0lGSUVEEAASFwoTS0lORF9DVVJTT1JfSU5WQUxJRBABEhcKE0tJTkRfQ1VSU09SX0VYUElSRUQQAhIeChpLSU5EX0NVUlNPUl9RVUVSWV9NSVNNQVRDSBADEgwKCEtJTkRfUlBDEAQibQoEUGFnZRINCgVpdGVtcxgBIAMoDBIQCghyZXZpc2lvbhgCIAEoCRISCgpmcm9tX2NhY2hlGAMgASgIEhAKCGhhc19uZXh0GAQgASgIEh4KBXRvdGFsGAUgASgLMg8uYm9uZXMudjEuVG90YWwiOAoKQmF0Y2hDaHVuaxIqCgdyZXN1bHRzGAEgAygLMhkuYm9uZXMuc2RrLnYxLkJhdGNoUmVzdWx0IlIKC0JhdGNoUmVzdWx0Eg4KBGl0ZW0YASABKAxIABIoCgVlcnJvchgCIAEoCzIXLmJvbmVzLnNkay52MS5DYWxsRXJyb3JIAEIJCgdvdXRjb21lIpIBCgpDcmVkZW50aWFsEg8KB3N1YmplY3QYASABKAkSCwoDb3JnGAIgASgJEjYKB2hlYWRlcnMYAyADKAsyJS5ib25lcy5zZGsudjEuQ3JlZGVudGlhbC5IZWFkZXJzRW50cnkaLgoMSGVhZGVyc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiXQoQQ3JlZGVudGlhbEFuc3dlchIuCgpjcmVkZW50aWFsGAEgASgLMhguYm9uZXMuc2RrLnYxLkNyZWRlbnRpYWxIAEIICgZhbnN3ZXJKBAgCEANSCXVuY2hhbmdlZCKNAwoJU3BhblN0YXJ0EgwKBG5hbWUYASABKAkSLgoKc3RhcnRfdGltZRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASKgoEa2luZBgDIAEoDjIcLmJvbmVzLnNkay52MS5TcGFuU3RhcnQuS2luZBITCgZwYXJlbnQYBCABKAlIAIgBARIXCgp0cmFjZXN0YXRlGAUgASgJSAGIAQESOwoKYXR0cmlidXRlcxgGIAMoCzInLmJvbmVzLnNkay52MS5TcGFuU3RhcnQuQXR0cmlidXRlc0VudHJ5Gk8KD0F0dHJpYnV0ZXNFbnRyeRILCgNrZXkYASABKAkSKwoFdmFsdWUYAiABKAsyHC5ib25lcy5zZGsudjEuQXR0cmlidXRlVmFsdWU6AjgBIkAKBEtpbmQSFAoQS0lORF9VTlNQRUNJRklFRBAAEg8KC0tJTkRfQ0xJRU5UEAESEQoNS0lORF9JTlRFUk5BTBACQgkKB19wYXJlbnRCDQoLX3RyYWNlc3RhdGUiNQoLU3BhblN0YXJ0ZWQSEwoLdHJhY2VwYXJlbnQYASABKAkSEQoJcmVjb3JkaW5nGAIgASgIIvkCCgdTcGFuRW5kEhMKC3RyYWNlcGFyZW50GAEgASgJEiwKCGVuZF90aW1lGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIsCgZzdGF0dXMYAyABKA4yHC5ib25lcy5zZGsudjEuU3BhbkVuZC5TdGF0dXMSEgoFZXJyb3IYBCABKAlIAIgBARI5CgphdHRyaWJ1dGVzGAUgAygLMiUuYm9uZXMuc2RrLnYxLlNwYW5FbmQuQXR0cmlidXRlc0VudHJ5Gk8KD0F0dHJpYnV0ZXNFbnRyeRILCgNrZXkYASABKAkSKwoFdmFsdWUYAiABKAsyHC5ib25lcy5zZGsudjEuQXR0cmlidXRlVmFsdWU6AjgBIlMKBlN0YXR1cxIWChJTVEFUVVNfVU5TUEVDSUZJRUQQABINCglTVEFUVVNfT0sQARIQCgxTVEFUVVNfRVJST1IQAhIQCgxTVEFUVVNfVU5TRVQQA0IICgZfZXJyb3IiXgoOQXR0cmlidXRlVmFsdWUSEAoGc3RyaW5nGAEgASgJSAASDwoFaW50NjQYAiABKANIABIQCgZkb3VibGUYAyABKAFIABIOCgRib29sGAQgASgISABCBwoFdmFsdWUiPAoJQnVpbGRJbmZvEgwKBG5hbWUYASABKAkSDwoHdmVyc2lvbhgCIAEoCRIQCghib3VuZGFyeRgDIAEoDSKjAQoMRm9ybWF0UmVzdWx0EjkKCWZvcm1hdHRlZBgBIAEoCzIkLmJvbmVzLnNkay52MS5Gb3JtYXRSZXN1bHQuRm9ybWF0dGVkSAASFgoMcmVmdXNlZF9ydWxlGAIgASgJSAAaNQoJRm9ybWF0dGVkEgwKBHRleHQYASABKAkSEQoEaGludBgCIAEoCUgAiAEBQgcKBV9oaW50QgkKB291dGNvbWUidQoKSG9zdFNpZ25hbBI+Cg1zZXNzaW9uX2VuZGVkGAEgASgLMiUuYm9uZXMuc2RrLnYxLkhvc3RTaWduYWwuU2Vzc2lvbkVuZGVkSAAaHQoMU2Vzc2lvbkVuZGVkEg0KBWVwb2NoGAEgASgEQggKBnNpZ25hbCKlAQoOQ29va2llSmFyU3RhdGUSDgoGb3JpZ2luGAEgASgJEjQKB2Nvb2tpZXMYAiADKAsyIy5ib25lcy5zZGsudjEuQ29va2llSmFyU3RhdGUuQ29va2llEhcKCmNzcmZfdG9rZW4YAyABKAlIAIgBARolCgZDb29raWUSDAoEbmFtZRgBIAEoCRINCgV2YWx1ZRgCIAEoCUINCgtfY3NyZl90b2tlbmIGcHJvdG8z", [file_bones_v1_errors, file_bones_v1_pagination, file_google_protobuf_duration, file_google_protobuf_timestamp]);
 
 /**
  * A failed call. It is the only value an export rejects with, and the only
@@ -94,6 +94,14 @@ export type CallError = Message<"bones.sdk.v1.CallError"> & {
    * @generated from field: google.protobuf.Duration retry_after = 8;
    */
   retryAfter?: Duration | undefined;
+
+  /**
+   * The field violations a refusal carried, in detail order; empty when it
+   * named none.
+   *
+   * @generated from field: repeated bones.v1.ValidationFailure violations = 9;
+   */
+  violations: ValidationFailure[];
 };
 
 /**
@@ -675,4 +683,59 @@ export type HostSignal_SessionEnded = Message<"bones.sdk.v1.HostSignal.SessionEn
  */
 export const HostSignal_SessionEndedSchema: GenMessage<HostSignal_SessionEnded> = /*@__PURE__*/
   messageDesc(file_bones_sdk_v1_boundary, 13, 0);
+
+/**
+ * The browser session a host that is not a browser holds for the core, as the
+ * bytes the core reads and writes through the host's `cookieJar`. Every value
+ * but a name and the origin is a credential.
+ *
+ * @generated from message bones.sdk.v1.CookieJarState
+ */
+export type CookieJarState = Message<"bones.sdk.v1.CookieJarState"> & {
+  /**
+   * The page origin of the session; empty until a client binds the jar.
+   *
+   * @generated from field: string origin = 1;
+   */
+  origin: string;
+
+  /**
+   * @generated from field: repeated bones.sdk.v1.CookieJarState.Cookie cookies = 2;
+   */
+  cookies: CookieJarState_Cookie[];
+
+  /**
+   * @generated from field: optional string csrf_token = 3;
+   */
+  csrfToken?: string | undefined;
+};
+
+/**
+ * Describes the message bones.sdk.v1.CookieJarState.
+ * Use `create(CookieJarStateSchema)` to create a new message.
+ */
+export const CookieJarStateSchema: GenMessage<CookieJarState> = /*@__PURE__*/
+  messageDesc(file_bones_sdk_v1_boundary, 14);
+
+/**
+ * @generated from message bones.sdk.v1.CookieJarState.Cookie
+ */
+export type CookieJarState_Cookie = Message<"bones.sdk.v1.CookieJarState.Cookie"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string value = 2;
+   */
+  value: string;
+};
+
+/**
+ * Describes the message bones.sdk.v1.CookieJarState.Cookie.
+ * Use `create(CookieJarState_CookieSchema)` to create a new message.
+ */
+export const CookieJarState_CookieSchema: GenMessage<CookieJarState_Cookie> = /*@__PURE__*/
+  messageDesc(file_bones_sdk_v1_boundary, 14, 0);
 

@@ -206,8 +206,9 @@ mod tests {
     ];
 
     /// The idioms of every op the contract carries: the corpus of each target,
-    /// and the literal-step features no corpus compiles, which each lane drives
-    /// through its own steps but whose rows lower to the same ops.
+    /// and the object features no corpus compiles, which each lane drives
+    /// through its own steps but whose rows lower to the same ops. The steps of
+    /// the other literal-step features have no row.
     fn idioms_of_the_contract() -> Vec<String> {
         let features = format!("{}/../features", env!("CARGO_MANIFEST_DIR"));
         let mut seen: Vec<String> = Vec::new();
@@ -220,7 +221,8 @@ mod tests {
                     .filter_map(|op| describe(op).idiom),
             );
         }
-        for stem in LITERAL_STEP_FEATURES {
+        for stem in ["sdk_object", "sdk_object_release"] {
+            assert!(LITERAL_STEP_FEATURES.contains(&stem), "{stem} is compiled");
             let text = std::fs::read_to_string(format!("{features}/{stem}.feature")).unwrap();
             let compiled = compile_feature(stem, &text).unwrap();
             let idioms: Vec<String> = compiled

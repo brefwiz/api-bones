@@ -23,6 +23,7 @@ use api_bones_batch::CredentialSource;
 use api_bones_page::Page;
 use async_trait::async_trait;
 use tokio::sync::OnceCell;
+use tracing::Instrument as _;
 
 pub use crate::ctx::CallCtx;
 
@@ -39,6 +40,8 @@ pub struct HostParts {
     pub sink: Option<Arc<dyn SpanSink>>,
     /// Told of an unauthenticated refusal the credential could not cure.
     pub unauthenticated: Option<Notify>,
+    /// The events of a WebAssembly core, held for the caller to emit.
+    pub relayed: crate::relay::Relayed,
 }
 
 /// What a lane answers to a call or to an operation on a handle.
@@ -58,6 +61,33 @@ pub enum LaneValue {
     Unit,
     /// The lane cannot run this export or idiom; names it.
     Unsupported(String),
+    /// What a request run through a request guard was answered with.
+    Guarded {
+        /// The HTTP status of the response.
+        status: u16,
+        /// The response body.
+        body: String,
+        /// The guard factory the requirement selected.
+        factory: String,
+        /// Whether the guard let the request through to the handler.
+        passed: bool,
+    },
+}
+
+/// One HTTP request to run through a request guard of the lane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuardRequest {
+    /// The encoded requirement message the `guard_factory` options annotate.
+    pub requirement: Vec<u8>,
+    /// The id of the verifier object an earlier call kept.
+    pub verifier: u64,
+    /// The HTTP method.
+    pub method: String,
+    /// The path the guard is mounted on and the request targets; a query is
+    /// allowed.
+    pub path: String,
+    /// The `Authorization` header verbatim; `None` sends none.
+    pub authorization: Option<String>,
 }
 
 /// What a caller does to an opened handle.
@@ -194,6 +224,13 @@ pub trait Lane: Send + Sync {
     async fn catalog(&self, _op: CatalogOp) -> Option<LaneValue> {
         None
     }
+
+    /// Runs `request` through a request guard of the lane's runtime, answered
+    /// with [`LaneValue::Guarded`]. A lane without guards answers
+    /// [`LaneValue::Unsupported`].
+    async fn guard(&self, _request: GuardRequest) -> LaneValue {
+        LaneValue::Unsupported("guard".to_owned())
+    }
 }
 
 static LANE: RwLock<Option<Arc<dyn Lane>>> = RwLock::new(None);
@@ -259,6 +296,19 @@ async fn catalog_on(lane: Option<Arc<dyn Lane>>, op: CatalogOp) -> Option<LaneVa
     }
 }
 
+/// The answer of the installed lane to a guarded request; `None` when no lane
+/// is installed, and the caller drives its own HTTP stack.
+pub async fn guard(request: GuardRequest) -> Option<LaneValue> {
+    guard_on(current(), request).await
+}
+
+async fn guard_on(lane: Option<Arc<dyn Lane>>, request: GuardRequest) -> Option<LaneValue> {
+    match lane {
+        Some(lane) => Some(lane.guard(request).await),
+        None => None,
+    }
+}
+
 /// Reads one result from the bytes the lane delivered.
 pub type Decode<T> = fn(&[u8]) -> Result<T, Error>;
 
@@ -300,22 +350,37 @@ pub struct Opened<T> {
     decode: Decode<T>,
     /// The prefetch set before the first read, sent ahead of the next op.
     prefetch: Mutex<Option<u8>>,
+    /// The events of the env that opened the handle.
+    relayed: crate::relay::Relayed,
 }
 
 impl<T> Opened<T> {
-    fn new(lane: Arc<dyn Lane>, id: u64, decode: Decode<T>) -> Self {
+    fn new(
+        lane: Arc<dyn Lane>,
+        id: u64,
+        decode: Decode<T>,
+        relayed: crate::relay::Relayed,
+    ) -> Self {
         Self {
             lane,
             id,
             decode,
             prefetch: Mutex::new(None),
+            relayed,
         }
+    }
+
+    /// Runs `op` on the lane's handle, then emits the events it relayed.
+    async fn ask(&self, op: HandleOp) -> LaneValue {
+        let value = self.lane.handle(self.id, op).await;
+        self.relayed.emit();
+        value
     }
 
     async fn flush(&self) {
         let pending = locked(&self.prefetch).take();
         if let Some(pages) = pending {
-            match self.lane.handle(self.id, HandleOp::Prefetch(pages)).await {
+            match self.ask(HandleOp::Prefetch(pages)).await {
                 LaneValue::Unit => {}
                 other => refuse(self.lane.name(), "prefetch", &other),
             }
@@ -324,7 +389,7 @@ impl<T> Opened<T> {
 
     async fn next(&self) -> Result<Option<T>, Error> {
         self.flush().await;
-        match self.lane.handle(self.id, HandleOp::Next).await {
+        match self.ask(HandleOp::Next).await {
             LaneValue::Item(Some(bytes)) => (self.decode)(&bytes).map(Some),
             LaneValue::Item(None) => Ok(None),
             LaneValue::Error(error) => Err(error),
@@ -334,7 +399,7 @@ impl<T> Opened<T> {
 
     async fn first_page(&self) -> Result<T, Error> {
         self.flush().await;
-        match self.lane.handle(self.id, HandleOp::FirstPage).await {
+        match self.ask(HandleOp::FirstPage).await {
             LaneValue::Item(Some(bytes)) => (self.decode)(&bytes),
             LaneValue::Item(None) => Err(Error::internal("the list ended before its first page")),
             LaneValue::Error(error) => Err(error),
@@ -345,7 +410,7 @@ impl<T> Opened<T> {
     fn cancel(&self) {
         wait(async {
             self.flush().await;
-            match self.lane.handle(self.id, HandleOp::Cancel).await {
+            match self.ask(HandleOp::Cancel).await {
                 LaneValue::Unit => {}
                 other => refuse(self.lane.name(), "cancel", &other),
             }
@@ -355,7 +420,7 @@ impl<T> Opened<T> {
     fn span(&self) -> Option<String> {
         wait(async {
             self.flush().await;
-            match self.lane.handle(self.id, HandleOp::Span).await {
+            match self.ask(HandleOp::Span).await {
                 LaneValue::Span(span) => span,
                 other => refuse(self.lane.name(), "span", &other),
             }
@@ -368,9 +433,15 @@ impl<T> Drop for Opened<T> {
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             let lane = Arc::clone(&self.lane);
             let id = self.id;
-            runtime.spawn(async move {
-                lane.handle(id, HandleOp::Drop).await;
-            });
+            let relayed = self.relayed.clone();
+            let span = tracing::Span::current();
+            runtime.spawn(
+                async move {
+                    lane.handle(id, HandleOp::Drop).await;
+                    relayed.emit();
+                }
+                .instrument(span),
+            );
         }
     }
 }
@@ -518,8 +589,11 @@ impl Remote {
         }
     }
 
+    /// The id of the client in the lane, opening it first when needed; the
+    /// events of an open are emitted whether it succeeds or not.
     async fn id(&self) -> Result<u64, Error> {
-        self.id
+        let id = self
+            .id
             .get_or_try_init(|| {
                 self.lane.open(
                     self.client,
@@ -529,12 +603,18 @@ impl Remote {
                 )
             })
             .await
-            .copied()
+            .copied();
+        self.env.relayed.emit();
+        id
     }
 
     async fn call_with(&self, ctx: CallCtx, export: &'static str, args: Vec<u8>) -> LaneValue {
         match self.id().await {
-            Ok(id) => self.lane.call(id, export, args, ctx).await,
+            Ok(id) => {
+                let value = self.lane.call(id, export, args, ctx).await;
+                self.env.relayed.emit();
+                value
+            }
             Err(error) => LaneValue::Error(error),
         }
     }
@@ -547,7 +627,11 @@ impl Remote {
         objects: Vec<u64>,
     ) -> LaneValue {
         match self.id().await {
-            Ok(id) => self.lane.call_objects(id, export, args, objects, ctx).await,
+            Ok(id) => {
+                let value = self.lane.call_objects(id, export, args, objects, ctx).await;
+                self.env.relayed.emit();
+                value
+            }
             Err(error) => LaneValue::Error(error),
         }
     }
@@ -594,7 +678,9 @@ impl Remote {
     /// Releases this object at once; releasing it again is a no-op.
     pub fn release(&self) {
         let id = self.object_id();
-        match wait(self.lane.handle(id, HandleOp::Release)) {
+        let value = wait(self.lane.handle(id, HandleOp::Release));
+        self.env.relayed.emit();
+        match value {
             LaneValue::Unit => {}
             other => refuse(self.lane.name(), "release", &other),
         }
@@ -668,7 +754,12 @@ impl Remote {
         decode: Decode<T>,
     ) -> Handle<T> {
         match self.call_with(ctx, export, args).await {
-            LaneValue::Handle(id) => Handle::Lane(Opened::new(Arc::clone(&self.lane), id, decode)),
+            LaneValue::Handle(id) => Handle::Lane(Opened::new(
+                Arc::clone(&self.lane),
+                id,
+                decode,
+                self.env.relayed.clone(),
+            )),
             LaneValue::Error(error) => Handle::Direct(crate::Handle::refused(error)),
             other => refuse(self.lane.name(), export, &other),
         }
@@ -798,6 +889,25 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use tracing_subscriber::layer::{Context, SubscriberExt as _};
+    use tracing_subscriber::registry::LookupSpan;
+
+    /// The target of every event, with the name of the span it was emitted in.
+    #[derive(Clone, Default)]
+    struct Under(Arc<Mutex<Vec<Seen>>>);
+
+    /// The target of one event and the name of its span.
+    type Seen = (String, Option<&'static str>);
+
+    impl<S> tracing_subscriber::Layer<S> for Under
+    where
+        S: tracing::Subscriber + for<'a> LookupSpan<'a>,
+    {
+        fn on_event(&self, event: &tracing::Event<'_>, context: Context<'_, S>) {
+            let span = context.event_span(event).map(|span| span.name());
+            locked(&self.0).push((event.metadata().target().to_owned(), span));
+        }
+    }
 
     #[derive(Default)]
     struct Mock {
@@ -807,6 +917,8 @@ mod tests {
         open_error: Mutex<Option<Error>>,
         ctxs: Mutex<Vec<CallCtx>>,
         opened: AtomicU64,
+        /// Where the opened env holds relayed events.
+        relayed: Mutex<crate::relay::Relayed>,
     }
 
     #[async_trait]
@@ -819,10 +931,12 @@ mod tests {
             &self,
             client: &'static str,
             base_url: &str,
-            _env: CallEnv,
+            env: CallEnv,
             options: Vec<u8>,
         ) -> Result<u64, Error> {
             locked(&self.log).push(format!("open {client} {base_url} {options:?}"));
+            *locked(&self.relayed) = env.relayed;
+            self.relay("open");
             if let Some(error) = locked(&self.open_error).take() {
                 return Err(error);
             }
@@ -847,6 +961,7 @@ mod tests {
             ctx: CallCtx,
         ) -> LaneValue {
             locked(&self.log).push(format!("call {client} {export} {args:?}"));
+            self.relay("call");
             locked(&self.ctxs).push(ctx);
             locked(&self.calls).pop_front().unwrap_or(LaneValue::Unit)
         }
@@ -862,12 +977,14 @@ mod tests {
             locked(&self.log).push(format!(
                 "call_objects {client} {export} {args:?} {objects:?}"
             ));
+            self.relay("call_objects");
             locked(&self.ctxs).push(ctx);
             locked(&self.calls).pop_front().unwrap_or(LaneValue::Unit)
         }
 
         async fn handle(&self, handle: u64, op: HandleOp) -> LaneValue {
             locked(&self.log).push(format!("handle {handle} {op:?}"));
+            self.relay("handle");
             locked(&self.handles).pop_front().unwrap_or(LaneValue::Unit)
         }
 
@@ -905,6 +1022,11 @@ mod tests {
 
         fn log(&self) -> Vec<String> {
             locked(&self.log).clone()
+        }
+
+        /// Relays one event named `from`, as a core would during an operation.
+        fn relay(&self, from: &str) {
+            locked(&self.relayed).push(format!(r#"[["DEBUG","core",[["from","s","{from}"]]]]"#));
         }
     }
 
@@ -965,6 +1087,71 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert!(seen, "{entry} never logged: {:?}", mock.log());
+    }
+
+    /// Asserts that the events relayed by `from`, in order, were emitted on
+    /// this thread since the last look.
+    fn emitted(from: &[&str]) {
+        let events: Vec<serde_json::Value> = crate::relay::take()
+            .map(|events| serde_json::from_str(&events).expect("captured events"))
+            .unwrap_or_default();
+        let seen: Vec<&str> = events
+            .iter()
+            .filter_map(|event| event[2][0][2].as_str())
+            .collect();
+        assert_eq!(seen, from);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn every_operation_emits_what_the_core_relayed_during_it() {
+        let _capture = tracing::subscriber::set_default(crate::relay::Capture);
+        crate::relay::take();
+        let mock = Mock::scripted(
+            vec![LaneValue::Unit, LaneValue::Unit, LaneValue::Handle(3)],
+            vec![
+                LaneValue::Item(None),
+                LaneValue::Span(None),
+                LaneValue::Unit,
+            ],
+        );
+        let client = remote(&mock);
+        client.call("a", Vec::new()).await;
+        emitted(&["open", "call"]);
+        client.call_objects("b", Vec::new(), Vec::new()).await;
+        emitted(&["call_objects"]);
+        let list: Handle<u8> = client.open("c", Vec::new(), byte).await;
+        emitted(&["call"]);
+        assert_eq!(list.next().await, Ok(None));
+        emitted(&["handle"]);
+        assert_eq!(list.span(), None);
+        emitted(&["handle"]);
+        list.cancel();
+        emitted(&["handle"]);
+        client.release();
+        emitted(&["handle"]);
+    }
+
+    #[tokio::test]
+    async fn a_dropped_handle_emits_what_the_core_relayed_in_the_span_it_was_dropped_in() {
+        let seen = Under::default();
+        let _subscriber =
+            tracing::subscriber::set_default(tracing_subscriber::registry().with(seen.clone()));
+        let mock = Mock::scripted(vec![LaneValue::Handle(3)], Vec::new());
+        let list: Handle<u8> = remote(&mock).open("c", Vec::new(), byte).await;
+        locked(&seen.0).clear();
+        tracing::info_span!("leaving").in_scope(|| drop(list));
+        logged(&mock, "handle 3 Drop").await;
+        assert_eq!(*locked(&seen.0), [("core".to_owned(), Some("leaving"))]);
+    }
+
+    #[tokio::test]
+    async fn a_refused_open_still_emits_what_the_core_relayed() {
+        let _capture = tracing::subscriber::set_default(crate::relay::Capture);
+        crate::relay::take();
+        let mock = Mock::scripted(Vec::new(), Vec::new());
+        *locked(&mock.open_error) = Some(Error::internal("refused"));
+        remote(&mock).call("a", Vec::new()).await;
+        emitted(&["open"]);
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1507,6 +1694,22 @@ mod tests {
             bare.gc_objects().await,
             LaneValue::Unsupported("object.collect".to_owned())
         );
+    }
+
+    #[tokio::test]
+    async fn a_lane_without_guards_refuses_a_request_and_a_process_without_a_lane_has_none() {
+        let request = GuardRequest {
+            requirement: vec![1],
+            verifier: 2,
+            method: "GET".to_owned(),
+            path: "/things".to_owned(),
+            authorization: None,
+        };
+        assert_eq!(
+            guard_on(Some(Arc::new(Bare)), request.clone()).await,
+            Some(LaneValue::Unsupported("guard".to_owned()))
+        );
+        assert_eq!(guard_on(None, request).await, None);
     }
 
     #[tokio::test]

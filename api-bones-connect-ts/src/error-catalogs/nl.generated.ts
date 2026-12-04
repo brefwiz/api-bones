@@ -47,6 +47,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.validation.range.title": "Waarde valt buiten het bereik.",
   "bones.validation.length.title": "Lengte is niet toegestaan.",
   "bones.validation.format.title": "Indeling is ongeldig.",
-  "bones.validation.email.title": "Voer een geldig e-mailadres in."
+  "bones.validation.email.title": "Voer een geldig e-mailadres in.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "Clientidentiteit ontbreekt",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Deze aanroeper heeft geen clientidentiteit om te tonen en kan daarom geen verbinding maken met een andere server."
 };
 export default catalog;

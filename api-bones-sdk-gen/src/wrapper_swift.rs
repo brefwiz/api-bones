@@ -350,6 +350,49 @@ struct Arg {
     /// A field declared `optional` in proto: the parameter defaults to nil and
     /// the field is set only when it is given.
     optional: bool,
+    /// The field parameter whose position it takes: its own, or a oneof's
+    /// first member's.
+    slot: String,
+    /// The members of a oneof parameter, whose `ty` is its enum; none for a
+    /// field.
+    cases: Vec<Arg>,
+}
+
+/// The argument `field` binds as.
+fn field_arg(field: &FieldDescriptor) -> Arg {
+    let name = field.json_name().to_owned();
+    Arg {
+        ty: field_swift(field),
+        optional: field
+            .field_descriptor_proto()
+            .proto3_optional
+            .unwrap_or(false),
+        property: swift_property(field.name()),
+        slot: name.clone(),
+        cases: Vec::new(),
+        name,
+    }
+}
+
+/// The enum a oneof parameter is taken as, and its surface lines.
+fn oneof_enum(oneof: &Oneof) -> (String, String) {
+    let mut cases = String::new();
+    for member in &oneof.members {
+        let _ = writeln!(
+            cases,
+            "    case {}({})",
+            swift_ident(member.json_name()),
+            field_swift(member)
+        );
+    }
+    let header = format!("public enum {}: Sendable", oneof.type_name);
+    (
+        format!(
+            "\n/// The one member of the oneof `{}` a call sets.\n{header} {{\n{cases}}}\n",
+            oneof.full_name
+        ),
+        format!("{header} {{\n{cases}}}\n"),
+    )
 }
 
 /// The Swift type of the args message of `export` and its parameters bound to
@@ -361,25 +404,28 @@ struct Arg {
 /// exactly the parameter names, a zero-parameter export whose args are not
 /// `google.protobuf.Empty`, or a parameter that cannot be spelled safely.
 fn args_of(contract: &Contract, export: &Export) -> anyhow::Result<(String, Vec<Arg>)> {
-    let (message, fields) = bound_fields(contract, export, LOCALS)?;
+    let (message, bindings) = bound_fields(contract, export, LOCALS)?;
     let mut bound = Vec::new();
-    for field in &fields {
-        let name = field.json_name().to_owned();
+    for binding in &bindings {
+        let arg = match binding {
+            Binding::Field(field) => field_arg(field),
+            Binding::Oneof(oneof) => Arg {
+                name: oneof.name.clone(),
+                property: String::new(),
+                ty: oneof.type_name.clone(),
+                optional: false,
+                slot: oneof.slot.clone(),
+                cases: oneof.members.iter().map(field_arg).collect(),
+            },
+        };
         ensure!(
-            !KEYWORDS.contains(&name.as_str()),
-            "`{}` (args `{}`): parameter `{name}` is a Swift keyword",
+            !KEYWORDS.contains(&arg.name.as_str()),
+            "`{}` (args `{}`): parameter `{}` is a Swift keyword",
             export.method,
-            export.args.full_name()
+            export.args.full_name(),
+            arg.name
         );
-        bound.push(Arg {
-            ty: field_swift(field),
-            optional: field
-                .field_descriptor_proto()
-                .proto3_optional
-                .unwrap_or(false),
-            property: swift_property(field.name()),
-            name,
-        });
+        bound.push(arg);
     }
     Ok((swift_message(&message), bound))
 }
@@ -455,7 +501,18 @@ fn request_lines(message: &str, args: &[Arg], ind: &str) -> String {
     let mut out = format!("{ind}var args = {message}()\n");
     for arg in args {
         let Arg { name, property, .. } = arg;
-        if arg.optional {
+        if !arg.cases.is_empty() {
+            let _ = writeln!(out, "{ind}switch {name} {{");
+            for case in &arg.cases {
+                let _ = writeln!(
+                    out,
+                    "{ind}case .{}(let value): args.{} = value",
+                    swift_ident(&case.name),
+                    case.property
+                );
+            }
+            let _ = writeln!(out, "{ind}}}");
+        } else if arg.optional {
             let _ = writeln!(out, "{ind}if let {name} {{ args.{property} = {name} }}");
         } else {
             let _ = writeln!(out, "{ind}args.{property} = {name}");
@@ -614,7 +671,7 @@ fn method_swift(ctx: &Ctx<'_>, client: &Client, export: &Export) -> anyhow::Resu
                         export.method
                     );
                     params.push(format!("{name}: {}", object_type(param)));
-                } else if let Some(arg) = args.iter().find(|arg| arg.name == param.json_name()) {
+                } else if let Some(arg) = args.iter().find(|arg| arg.slot == param.json_name()) {
                     params.push(data(arg));
                 }
             }
@@ -772,21 +829,28 @@ fn client_swift(
     module: &str,
 ) -> anyhow::Result<Rendered> {
     let listed: BTreeSet<&str> = document.methods.iter().map(|m| m.export.as_str()).collect();
-    let union = client_options(ctx.contract, model)?;
     let service = service_pascal(ctx.service);
     let sdk = format!("{service}Sdk");
     let options_ty = format!("{sdk}Options");
     let reserved = taken(&service);
+    if let Some(client) = model.clients.iter().find(|c| reserved.contains(&c.ty)) {
+        anyhow::bail!(
+            "the client `{}` takes a name the package declares",
+            client.ty
+        );
+    }
+    let union = client_options(ctx.contract, model)?;
     let mut classes: Vec<String> = Vec::new();
     let mut surface_classes: Vec<String> = Vec::new();
     let mut fields = String::new();
     let mut construct = String::new();
+    for oneof in exported_oneofs(ctx.contract, model, LOCALS)? {
+        let (declared, lines) = oneof_enum(&oneof);
+        classes.push(declared);
+        surface_classes.push(lines);
+    }
     for client in &model.clients {
         let ty = &client.ty;
-        ensure!(
-            !reserved.contains(ty),
-            "the client `{ty}` takes a name the package declares"
-        );
         let mut blocks: Vec<String> = Vec::new();
         let mut surface = String::new();
         if client.object {
@@ -1511,6 +1575,8 @@ fn generate(
     verify(model, package)?;
     let scoped = package.spec.scope(model);
     let model = &scoped;
+    refuse_credential_objects(model, "Swift")?;
+    refuse_host_interfaces(model, "Swift")?;
     let document = l2_methods(
         model,
         &package.spec,
@@ -2068,6 +2134,7 @@ impl NumbersClient {
             ty: message.to_owned(),
             by_ref: false,
             object: false,
+            host: false,
         });
         export.args = Wire::Message(ProtoRef {
             path: format!("t::{message}"),
@@ -2120,6 +2187,54 @@ impl NumbersClient {
         assert_eq!(
             spelled,
             [("id", "String", false), ("limit", "UInt32", true)]
+        );
+    }
+
+    #[test]
+    fn a_declared_oneof_is_one_parameter_of_an_enum() {
+        let contract = compile(
+            "syntax = \"proto3\"; package t.v1; message Args { string id = 1; oneof grant_target { string delegation_id = 2; uint64 serial = 3; } }",
+        );
+        let export = message_export("Args");
+        let (_, args) = args_of(&contract, &export).expect("bound");
+        let spelled: Vec<(&str, &str, &str)> = args
+            .iter()
+            .map(|arg| (arg.name.as_str(), arg.ty.as_str(), arg.slot.as_str()))
+            .collect();
+        assert_eq!(
+            spelled,
+            [
+                ("id", "String", "id"),
+                ("grantTarget", "ArgsGrantTarget", "delegationId"),
+            ]
+        );
+        let request = request_lines("M", &args, "  ");
+        assert!(
+            request.contains(
+                "  switch grantTarget {\n  case .delegationId(let value): args.delegationID = value\n  case .serial(let value): args.serial = value\n  }\n"
+            ),
+            "{request}"
+        );
+        let bound = bound_fields(&contract, &export, LOCALS).expect("bound").1;
+        let Some(Binding::Oneof(oneof)) = bound.get(1) else {
+            panic!("a oneof");
+        };
+        let (declared, surface) = oneof_enum(oneof);
+        assert_eq!(
+            surface,
+            "public enum ArgsGrantTarget: Sendable {\n    case delegationId(String)\n    case serial(UInt64)\n}\n"
+        );
+        assert!(declared.contains(&surface), "{declared}");
+    }
+
+    #[test]
+    fn options_that_declare_a_oneof_are_refused() {
+        let contract = options_contract("oneof scope { string tenant = 1; }");
+        let error = client_options(&contract, &options_model()).expect_err("refused");
+        assert!(
+            format!("{error:#}")
+                .contains("declare the oneof `t.v1.Other.scope`, which options cannot spell"),
+            "{error:#}"
         );
     }
 

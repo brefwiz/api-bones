@@ -599,6 +599,112 @@ public func FfiConverterTypeEventsClientFfi_lower(_ value: EventsClientFfi) -> U
 
 
 
+public protocol HeldCredentialFfiProtocol: AnyObject, Sendable {
+    
+}
+open class HeldCredentialFfi: HeldCredentialFfiProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_api_bones_test_service_l2_fn_clone_heldcredentialffi(self.handle, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_api_bones_test_service_l2_fn_free_heldcredentialffi(handle, $0) }
+    }
+
+    
+
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeHeldCredentialFfi: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = HeldCredentialFfi
+
+    public static func lift(_ handle: UInt64) throws -> HeldCredentialFfi {
+        return HeldCredentialFfi(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: HeldCredentialFfi) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> HeldCredentialFfi {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: HeldCredentialFfi, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHeldCredentialFfi_lift(_ handle: UInt64) throws -> HeldCredentialFfi {
+    return try FfiConverterTypeHeldCredentialFfi.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeHeldCredentialFfi_lower(_ value: HeldCredentialFfi) -> UInt64 {
+    return FfiConverterTypeHeldCredentialFfi.lower(value)
+}
+
+
+
+
+
+
 public protocol LabelFfiProtocol: AnyObject, Sendable {
     
 }
@@ -1227,6 +1333,13 @@ fileprivate func uniffiFutureContinuationCallback(handle: UInt64, pollResult: In
         print("uniffiFutureContinuationCallback invalid handle")
     }
 }
+public func apiBonesDigitsDoubled(args: Data)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+    uniffi_api_bones_test_service_l2_fn_func_api_bones_digits_doubled(
+        FfiConverterData.lower(args),$0
+    )
+})
+}
 public func apiBonesEventsclientWatch(client: EventsClientFfi, args: Data, ctx: FfiCallCtx)async throws  -> FfiHandle  {
     return
         try  await uniffiRustCallAsync(
@@ -1240,6 +1353,14 @@ public func apiBonesEventsclientWatch(client: EventsClientFfi, args: Data, ctx: 
             liftFunc: FfiConverterTypeFfiHandle_lift,
             errorHandler: FfiConverterTypeFfiError_lift
         )
+}
+public func apiBonesHeldcredentialSubject(client: HeldCredentialFfi, args: Data)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+    uniffi_api_bones_test_service_l2_fn_func_api_bones_heldcredential_subject(
+        FfiConverterTypeHeldCredentialFfi_lower(client),
+        FfiConverterData.lower(args),$0
+    )
+})
 }
 public func apiBonesLabelText(client: LabelFfi, args: Data)throws  -> Data  {
     return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
@@ -1275,6 +1396,14 @@ public func apiBonesNumbersclientList(client: NumbersClientFfi, args: Data, ctx:
 public func apiBonesNumbersclientMaxPageSize() -> Data  {
     return try!  FfiConverterData.lift(try! rustCall() {
     uniffi_api_bones_test_service_l2_fn_func_api_bones_numbersclient_max_page_size($0
+    )
+})
+}
+public func apiBonesSessionclientHoldCredential(client: SessionClientFfi, args: Data)throws  -> HeldCredentialFfi  {
+    return try  FfiConverterTypeHeldCredentialFfi_lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+    uniffi_api_bones_test_service_l2_fn_func_api_bones_sessionclient_hold_credential(
+        FfiConverterTypeSessionClientFfi_lower(client),
+        FfiConverterData.lower(args),$0
     )
 })
 }
@@ -1476,7 +1605,13 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_digits_doubled() != 37189) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_eventsclient_watch() != 11893) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_heldcredential_subject() != 44639) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_label_text() != 56899) {
@@ -1492,6 +1627,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_max_page_size() != 34452) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_sessionclient_hold_credential() != 52863) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_sessionclient_open_session() != 40794) {

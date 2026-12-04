@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
-//! What one send of a call carries: the credential, the trace context and the
-//! call's one deadline.
+//! What one send of a call carries: the credential, the trace context, the
+//! call's one deadline, the env's cookie jar and its client identity.
 
 use std::fmt;
 
 use api_bones_batch::{BONES_LIST_CACHE, CREDENTIAL_HEADERS, Credential, HeaderPair};
 use api_bones_page::ListMetadata;
-use api_bones_transport::Deadline;
+use api_bones_transport::{ClientPresentation, CookieJar, Deadline};
 use connectrpc::ConnectError;
 use connectrpc::client::{BoxFuture, CallOptions, ClientBody, ClientTransport};
 use http::header::{HeaderName, HeaderValue, IF_NONE_MATCH};
@@ -18,11 +18,14 @@ use http::{Request, Response};
 /// and, when the call has one, `tracestate`. The deadline is the one instant
 /// the whole call shares: every retry sees the same [`Deadline`]. A stream's
 /// open carries none: the server is not told a budget it would apply to the
-/// whole stream.
+/// whole stream. The cookie jar and the client identity, when the env has
+/// them, travel with every send.
 #[derive(Clone)]
 pub struct Attempt {
     headers: Vec<HeaderPair>,
     deadline: Option<Deadline>,
+    jar: Option<CookieJar>,
+    presentation: Option<ClientPresentation>,
 }
 
 /// Names the headers and shows no credential: the values of the credential
@@ -46,6 +49,8 @@ impl fmt::Debug for Attempt {
         f.debug_struct("Attempt")
             .field("headers", &headers)
             .field("deadline", &self.deadline)
+            .field("jar", &self.jar)
+            .field("presentation", &self.presentation)
             .finish()
     }
 }
@@ -55,10 +60,17 @@ impl Attempt {
         credential: Credential,
         trace: &[HeaderPair],
         deadline: Option<Deadline>,
+        jar: Option<CookieJar>,
+        presentation: Option<ClientPresentation>,
     ) -> Self {
         let mut headers = credential.headers;
         headers.extend_from_slice(trace);
-        Self { headers, deadline }
+        Self {
+            headers,
+            deadline,
+            jar,
+            presentation,
+        }
     }
 
     /// This send with a list's cache metadata: `bones-list-cache: 1` when the
@@ -107,28 +119,34 @@ impl Attempt {
         Ok(CallOptions::default().with_headers(pairs))
     }
 
-    /// `inner`, with this send's deadline, when it has one, on every request
-    /// it sends.
+    /// `inner`, with this send's deadline, cookie jar and client identity,
+    /// when it has them, on every request it sends.
     #[must_use]
-    pub fn transport<T: ClientTransport>(&self, inner: T) -> WithDeadline<T> {
-        WithDeadline {
+    pub fn transport<T: ClientTransport>(&self, inner: T) -> WithCall<T> {
+        WithCall {
             inner,
             deadline: self.deadline,
+            jar: self.jar.clone(),
+            presentation: self.presentation.clone(),
         }
     }
 }
 
-/// A transport that puts one call's [`Deadline`] in the extensions of every
-/// request, so the transport states the time left in the timeout header and
-/// gives up when it passes. A send without a deadline leaves the requests as
-/// they are.
+/// A transport that puts what one call carries in the extensions of every
+/// request: its [`Deadline`], so the transport states the time left in the
+/// timeout header and gives up when it passes, its [`CookieJar`], so the
+/// transport calls as the session the jar holds, and its
+/// [`ClientPresentation`], so the transport presents that certificate. A send
+/// with none of them leaves the requests as they are.
 #[derive(Clone)]
-pub struct WithDeadline<T> {
+pub struct WithCall<T> {
     inner: T,
     deadline: Option<Deadline>,
+    jar: Option<CookieJar>,
+    presentation: Option<ClientPresentation>,
 }
 
-impl<T: ClientTransport> ClientTransport for WithDeadline<T> {
+impl<T: ClientTransport> ClientTransport for WithCall<T> {
     type ResponseBody = T::ResponseBody;
     type Error = T::Error;
 
@@ -138,6 +156,12 @@ impl<T: ClientTransport> ClientTransport for WithDeadline<T> {
     ) -> BoxFuture<'static, Result<Response<Self::ResponseBody>, Self::Error>> {
         if let Some(deadline) = self.deadline {
             request.extensions_mut().insert(deadline);
+        }
+        if let Some(jar) = &self.jar {
+            request.extensions_mut().insert(jar.clone());
+        }
+        if let Some(presentation) = &self.presentation {
+            request.extensions_mut().insert(presentation.clone());
         }
         self.inner.send(request)
     }
@@ -170,6 +194,8 @@ mod tests {
             credential,
             &trace,
             deadline.then(|| Deadline(Instant::now() + Duration::from_secs(1))),
+            None,
+            None,
         )
     }
 
@@ -247,6 +273,7 @@ mod tests {
     #[derive(Clone, Default)]
     struct Recorder {
         seen: Arc<Mutex<Vec<Option<Deadline>>>>,
+        jars: Arc<Mutex<Vec<bool>>>,
     }
 
     impl ClientTransport for Recorder {
@@ -261,6 +288,10 @@ mod tests {
                 .lock()
                 .expect("recorder")
                 .push(request.extensions().get::<Deadline>().copied());
+            self.jars
+                .lock()
+                .expect("recorder")
+                .push(request.extensions().get::<CookieJar>().is_some());
             Box::pin(async { Err(ConnectError::unavailable("recorded")) })
         }
     }
@@ -296,5 +327,22 @@ mod tests {
             .await
             .expect_err("recorded failure");
         assert_eq!(*recorder.seen.lock().expect("recorder"), vec![None]);
+    }
+
+    #[tokio::test]
+    async fn the_transport_puts_the_envs_cookie_jar_on_the_request() {
+        let mut sent = attempt_with(&[], false);
+        sent.jar = Some(CookieJar::new("https://app.example.com").expect("origin"));
+        let recorder = Recorder::default();
+        for sent in [sent, attempt_with(&[], false)] {
+            let body: ClientBody = Empty::<Bytes>::new()
+                .map_err(|never| match never {})
+                .boxed();
+            sent.transport(recorder.clone())
+                .send(Request::new(body))
+                .await
+                .expect_err("recorded failure");
+        }
+        assert_eq!(*recorder.jars.lock().expect("recorder"), vec![true, false]);
     }
 }

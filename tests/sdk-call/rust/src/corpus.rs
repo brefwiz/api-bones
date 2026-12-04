@@ -568,6 +568,56 @@ mod tests {
     }
 
     #[test]
+    fn the_kotlin_lane_holds_no_credential_object_feature() {
+        let directory = PathBuf::from(format!("{}/../features", env!("CARGO_MANIFEST_DIR")));
+        let holds = |target| {
+            features_in_scope(&directory, target)
+                .unwrap()
+                .iter()
+                .any(|path| path.file_stem() == Some("sdk_object_credential".as_ref()))
+        };
+        assert!(holds("rust"));
+        assert!(holds("typescript"));
+        assert!(!holds("kotlin"));
+    }
+
+    #[test]
+    fn the_client_module_feature_runs_in_the_rust_and_typescript_lanes_alone() {
+        let directory = PathBuf::from(format!("{}/../features", env!("CARGO_MANIFEST_DIR")));
+        let holds = |target| {
+            features_in_scope(&directory, target)
+                .unwrap()
+                .iter()
+                .any(|path| path.file_stem() == Some("sdk_client_module".as_ref()))
+        };
+        for target in ["rust", "typescript"] {
+            assert!(holds(target), "{target}");
+        }
+        for target in ["kotlin", "swift", "dart", "python", "go"] {
+            assert!(!holds(target), "{target}");
+        }
+    }
+
+    #[test]
+    fn the_host_interface_features_run_in_the_lanes_whose_callers_can_pose_them() {
+        let directory = PathBuf::from(format!("{}/../features", env!("CARGO_MANIFEST_DIR")));
+        let holds = |target, feature: &str| {
+            features_in_scope(&directory, target)
+                .unwrap()
+                .iter()
+                .any(|path| path.file_stem() == Some(feature.as_ref()))
+        };
+        assert!(holds("rust", "sdk_host_interface"));
+        assert!(holds("typescript", "sdk_host_interface"));
+        assert!(holds("typescript", "sdk_host_interface_fault"));
+        assert!(!holds("rust", "sdk_host_interface_fault"));
+        for target in ["kotlin", "swift", "dart", "python", "go"] {
+            assert!(!holds(target, "sdk_host_interface"), "{target}");
+            assert!(!holds(target, "sdk_host_interface_fault"), "{target}");
+        }
+    }
+
+    #[test]
     fn the_surfaces_in_scope_are_those_of_the_features_the_target_carries() {
         let directory = PathBuf::from(format!("{}/../features", env!("CARGO_MANIFEST_DIR")));
         let surfaces = surfaces_in_scope(&directory, "kotlin").unwrap();
@@ -575,7 +625,13 @@ mod tests {
         assert!(!surfaces.contains("sdk-browser-host"), "{surfaces:?}");
         let typescript = surfaces_in_scope(&directory, "typescript").unwrap();
         assert!(typescript.contains("sdk-call"), "{typescript:?}");
-        for literal in ["sdk-object", "sdk-object-release"] {
+        for literal in [
+            "sdk-host-interface",
+            "sdk-host-interface-fault",
+            "sdk-object",
+            "sdk-object-credential",
+            "sdk-object-release",
+        ] {
             assert!(!surfaces.contains(literal), "{surfaces:?}");
             assert!(!typescript.contains(literal), "{typescript:?}");
         }

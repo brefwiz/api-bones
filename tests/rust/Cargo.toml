@@ -25,6 +25,7 @@ api-bones-fields = { path = "../../api-bones-fields", version = "0.3.3", registr
 api-bones-connect = { path = "../../api-bones-connect" }
 api-bones-page = { path = "../../api-bones-page" }
 api-bones-protos = { path = "../../api-bones-protos" }
+api-bones-rt = { path = "../../api-bones-rt" }
 api-bones-transport = { path = "../../api-bones-transport" }
 api-bones-stream = { path = "../../api-bones-stream" }
 prost-reflect = "0.16"
@@ -177,6 +178,10 @@ harness = false
 
 [[test]]
 name = "docs_public"
+harness = false
+
+[[test]]
+name = "request_guard_factories"
 harness = false
 
 [[test]]

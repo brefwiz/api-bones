@@ -7,6 +7,18 @@
 /** One typed argument of an error message, as the wrapper revives it. */
 export type ErrorArg = string | bigint | number | Date;
 
+/** One field violation of a refused request. */
+export interface Violation {
+  /** The JSON Pointer (RFC 6901) to the offending field; empty for the request as a whole. */
+  readonly field: string;
+  /** The diagnostic text, for logs. Clients render `formatError` instead. */
+  readonly message: string;
+  /** The machine-readable rule that failed, such as `min_length`; empty when it names none. */
+  readonly rule: string;
+  /** The arguments of the message for `rule`, keyed by placeholder name. */
+  readonly args: Readonly<Record<string, ErrorArg>>;
+}
+
 /** The fields the Rust core reports for a failed call. */
 export interface BonesErrorInit {
   /** The emitted error code, such as `GRANT_MISSING`. */
@@ -26,6 +38,8 @@ export interface BonesErrorInit {
    * `retry-after`; absent when it named none.
    */
   readonly retryAfterMs?: number;
+  /** The field violations the refusal carried, in detail order. */
+  readonly violations?: readonly Violation[];
 }
 
 /** A failed call. A generated wrapper extends it once per service. */
@@ -38,6 +52,8 @@ export class BonesError extends Error {
   readonly args: Readonly<Record<string, ErrorArg>>;
   /** The wait the refusal named, in milliseconds; `null` when it named none. */
   readonly retryAfterMs: number | null;
+  /** The field violations the refusal carried, in detail order; empty when it carried none. */
+  readonly violations: readonly Violation[];
 
   constructor(init: BonesErrorInit) {
     super(init.message);
@@ -47,6 +63,7 @@ export class BonesError extends Error {
     this.connectCode = init.connectCode;
     this.args = init.args ?? {};
     this.retryAfterMs = init.retryAfterMs ?? null;
+    this.violations = init.violations ?? [];
   }
 }
 

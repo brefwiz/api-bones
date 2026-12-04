@@ -8,6 +8,23 @@ import { callErrorBytes } from "./wire.js";
 const wire = { code: "GRANT_MISSING", emitter: "example", platform: "FORBIDDEN", connectCode: "permission_denied", message: "denied" };
 
 describe("mapCallError", () => {
+  it("revives each violation in order with its arguments, and none as an empty list", () => {
+    const error = mapCallError(
+      callErrorBytes({
+        ...wire,
+        violations: [
+          { field: "/name", message: "too short", rule: "min_length", args: { min: { value: { case: "int64", value: 3n } } } },
+          { field: "/parts/0", rule: "format" },
+        ],
+      }),
+    ) as BonesError;
+    expect(error.violations).toEqual([
+      { field: "/name", message: "too short", rule: "min_length", args: { min: 3n } },
+      { field: "/parts/0", message: "", rule: "format", args: {} },
+    ]);
+    expect((mapCallError(callErrorBytes(wire)) as BonesError).violations).toEqual([]);
+  });
+
   it("revives each typed argument to its plain value", () => {
     const error = mapCallError(
       callErrorBytes({

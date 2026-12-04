@@ -112,7 +112,8 @@ ci-wasm-test: ## Run the api-bones-rt, fetch-transport and Node-exchange wasm-bi
 	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-rt --test wasm; \
 	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-transport --test fetch_wasm; \
 	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-transport --features node-exchange --test node_wasm; \
-	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-sdk --features wasm --test call_wasm
+	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-sdk --features wasm --test call_wasm; \
+	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-sdk --features wasm,testkit --test call_wasm -- relay::
 
 # The uniffi binding of the test service, generated from the built library and
 # compared with the tracked goldens, one directory per language. A golden that
@@ -425,6 +426,7 @@ e2e-contract-rust: ## The Gherkin contracts of api-bones-contract-rust (gate-e2e
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_rate_limit_retry
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_retry_after
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test typed_fields
+	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test request_guard_factories
 
 # sdk-call-record comes first, so the generated suites exist and are tarred
 # before any gate below can stop the run. This target does not hold them
@@ -545,6 +547,14 @@ ci-lockfile-diff: ## Assert Cargo.lock satisfies Cargo.toml
 	# Cargo.toml, which is the thing worth gating. The canonical form lives in
 	# ci-workflows/build/brefwiz-service.mk.
 	@cargo metadata --locked --format-version 1 >/dev/null
+
+.PHONY: ci-lockfile-record
+ci-lockfile-record: ## CI: on lock drift, leave the resolved Cargo.lock in target/lockfile-record.tar.gz and fail
+	@cargo metadata --locked --format-version 1 >/dev/null || { \
+	  cargo metadata --format-version 1 >/dev/null \
+	  && mkdir -p target \
+	  && tar -czf target/lockfile-record.tar.gz Cargo.lock; \
+	  exit 1; }
 
 .PHONY: sc-001-check
 sc-001-check: ## SC-001: ban tracing_subscriber::fmt in main/bin entry points

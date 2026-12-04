@@ -53,5 +53,7 @@
   "bones.errors.UNUSABLE_PEER_IDENTITY.title": "Workload identity unusable",
   "bones.errors.UNUSABLE_PEER_IDENTITY.description": "The workload identity of this caller names no service, so it cannot call the fleet.",
   "bones.errors.PEER_IDENTITY_REFUSED.title": "Service identity refused",
-  "bones.errors.PEER_IDENTITY_REFUSED.description": "The service that answered is not the one that was called, so the call was stopped."
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "The service that answered is not the one that was called, so the call was stopped.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "Client identity missing",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "This caller has no client identity to present, so it cannot connect to another server."
 }

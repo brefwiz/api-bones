@@ -110,6 +110,13 @@ pub(super) fn watch(ticks: u32) -> Vec<u8> {
     out
 }
 
+/// `DoubledArgs`.
+pub(super) fn doubled(args: &Value) -> Vec<u8> {
+    let mut out = Vec::new();
+    uint_field(1, uint(args, "value"), &mut out);
+    out
+}
+
 /// `ClampArgs`.
 pub(super) fn clamp(args: &Value) -> Vec<u8> {
     let mut out = Vec::new();

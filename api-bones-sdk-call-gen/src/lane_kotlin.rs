@@ -206,6 +206,23 @@ fn read_arg(arg: &Arg) -> String {
         Conv::ULong => format!("{value}.toULong()"),
         Conv::Bytes => format!("{value}.toByteArray()"),
     };
+    if !arg.cases.is_empty() {
+        let cases = arg.cases.iter().fold(String::new(), |mut cases, case| {
+            let _ = write!(
+                cases,
+                "\"{}\" -> {}.{}({}); ",
+                case.constant,
+                arg.ty,
+                case.member,
+                read_arg(case)
+            );
+            cases
+        });
+        return format!(
+            "when (a.{0}Case.name) {{ {cases}else -> throw IllegalArgumentException(\"the args set no `{0}`\") }}",
+            arg.name
+        );
+    }
     if arg.list {
         let list = format!("a.{}List", arg.name);
         return match arg.conv {
@@ -291,7 +308,6 @@ fn call_arm(
 /// (objects among them, in declaration order), then the optional ones.
 fn ordered_params(export: &Export, args: &[Arg]) -> (Vec<String>, Vec<String>) {
     let (mut required, mut optional) = (Vec::new(), Vec::new());
-    let mut data = args.iter();
     let mut taken = 0;
     match &export.input {
         Input::Fields(params) => {
@@ -299,7 +315,7 @@ fn ordered_params(export: &Export, args: &[Arg]) -> (Vec<String>, Vec<String>) {
                 if param.object {
                     required.push(format!("ob<{}>(c, {taken})", object_type(&param.ty)));
                     taken += 1;
-                } else if let Some(arg) = data.next() {
+                } else if let Some(arg) = args.iter().find(|arg| arg.slot == param.json_name()) {
                     let side = if arg.optional {
                         &mut optional
                     } else {
@@ -310,7 +326,7 @@ fn ordered_params(export: &Export, args: &[Arg]) -> (Vec<String>, Vec<String>) {
             }
         }
         Input::Message(_) => {
-            for arg in data {
+            for arg in args {
                 let side = if arg.optional {
                     &mut optional
                 } else {
@@ -383,7 +399,8 @@ mod tests {
     const DEFINITIONS: &str = "message Args { string id = 1; optional uint32 limit = 2; repeated string tags = 3; repeated uint32 sizes = 4; bytes blob = 5; uint64 serial = 6; repeated bytes parts = 7; }\n\
          message Opts { string x = 1; }\n\
          message Item { string id = 1; }\n\
-         message One { string id = 1; }";
+         message One { string id = 1; }\n\
+         message Pick { string id = 1; oneof grant_target { string delegation_id = 2; uint64 serial = 3; } }";
 
     fn definitions() -> Contract {
         compile(&format!(
@@ -572,6 +589,20 @@ mod tests {
         assert_eq!(
             arm(&export),
             "        \"svc__Things__get\" -> t.v1.T.Args.parseFrom(c.args).let { a -> cl<Things>(c).get(a.id, a.tagsList, a.sizesList.map { it.toUInt() }, a.blob.toByteArray(), a.serial.toULong(), a.partsList.map { it.toByteArray() }, if (a.hasLimit()) a.limit.toUInt() else null, trace = trace(c.ctx)); unit() }\n"
+        );
+    }
+
+    #[test]
+    fn a_oneof_is_read_back_as_the_sealed_class_case_the_args_set() {
+        let export = export_of(
+            "pick",
+            &["id", "delegation_id", "serial"],
+            message("Pick"),
+            Return::Unit,
+        );
+        assert_eq!(
+            arm(&export),
+            "        \"svc__Things__pick\" -> t.v1.T.Pick.parseFrom(c.args).let { a -> cl<Things>(c).pick(a.id, when (a.grantTargetCase.name) { \"DELEGATION_ID\" -> PickGrantTarget.DelegationId(a.delegationId); \"SERIAL\" -> PickGrantTarget.Serial(a.serial.toULong()); else -> throw IllegalArgumentException(\"the args set no `grantTarget`\") }, trace = trace(c.ctx)); unit() }\n"
         );
     }
 
@@ -818,6 +849,8 @@ mod tests {
         Model {
             errors: vec![],
             objects: vec![],
+            credential_objects: vec![],
+            hosts: vec![],
             clients: vec![
                 client_of(
                     "Things",
@@ -921,6 +954,8 @@ mod tests {
         let unspellable = Model {
             errors: vec![],
             objects: vec![],
+            credential_objects: vec![],
+            hosts: vec![],
             clients: vec![client_of(
                 "Things",
                 false,
@@ -939,6 +974,8 @@ mod tests {
         let model = Model {
             errors: vec![],
             objects: vec![],
+            credential_objects: vec![],
+            hosts: vec![],
             clients: vec![client_of("Things", false, vec![name])],
         };
         same_exports(&model, &methods_of(&["svc_x__Things__name"]))
@@ -951,6 +988,8 @@ mod tests {
         let model = Model {
             errors: vec![],
             objects: vec![],
+            credential_objects: vec![],
+            hosts: vec![],
             clients: vec![client_of(
                 "Things",
                 false,
@@ -986,6 +1025,8 @@ mod tests {
         let model = Model {
             errors: vec![],
             objects: vec![],
+            credential_objects: vec![],
+            hosts: vec![],
             clients: vec![broken],
         };
         assert!(

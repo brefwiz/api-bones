@@ -108,7 +108,12 @@ pub(crate) fn expand(
             .cloned(),
     );
     let mut items = Vec::new();
-    for (export, function) in client.exports.iter().zip(functions) {
+    for (export, function) in client
+        .exports
+        .iter()
+        .zip(functions)
+        .filter(|(export, _)| export.ffi_unsupported().is_none())
+    {
         all.extend(api_bones_sdk_model::gate_features(
             &export.surface,
             &export.method,

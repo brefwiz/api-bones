@@ -11,7 +11,14 @@
 //! `tabStore` are the host's key/value stores (`getItem`, `setItem`,
 //! `removeItem`), `channel(name)` opens its broadcast channel and
 //! `onResume(listener)` subscribes to its resume events, each `null` or absent
-//! where it has none.
+//! where it has none. `cookieJar` (`load()`, `store(bytes)`) holds the bytes
+//! of a browser session for a host that is not a browser. `clientIdentity`
+//! (`chainPem`, `keyPem`, `trustPem` and optionally `peerSpiffeId`, all text)
+//! is the certificate such a host calls with and the closed CA set of the
+//! server it is presented to.
+//!
+//! An interface a Layer 2 declares for its host to implement is asked through
+//! `HostInterface`, and every answer that is not the boolean `true` is a no.
 
 /// The host's credential answer is not usable: it is not a function, not
 /// bytes, or ends before it names an answer. The call fails closed with
@@ -27,18 +34,24 @@ pub(crate) fn unreadable(why: &str) -> connectrpc::ConnectError {
 pub use api_bones_batch::unanswered;
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+pub use browser::HostInterface;
+
+#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 mod browser {
     use std::sync::Arc;
 
     use api_bones_batch::{CredentialAsk, CredentialFuture, CredentialSource};
     use api_bones_page::RevisionCache;
-    use js_sys::{Function, Promise, Reflect, Uint8Array};
+    use api_bones_transport::ClientPresentation;
+    use connectrpc::ConnectError;
+    use js_sys::{Array, Function, Promise, Reflect, Uint8Array};
     use wasm_bindgen::{JsCast as _, JsValue};
     use wasm_bindgen_futures::JsFuture;
     use web_sys::AbortController;
 
     use super::{unanswered, unreadable};
     use crate::boundary::credential_read;
+    use crate::call::jar::JarCell;
     use crate::call::web_signals::WebSignals;
     use crate::call::{CallEnv, HostStore, Notify, StoreFault, StoreScope};
     use crate::span::JsSink;
@@ -55,6 +68,38 @@ mod browser {
             .ok()?
             .dyn_into::<Function>()
             .ok()
+    }
+
+    /// A host object that implements an interface the Layer 2 declares. Its
+    /// methods are asked synchronously and answer a boolean; the host may
+    /// refuse and can never grant by accident.
+    pub struct HostInterface {
+        host: JsValue,
+    }
+
+    impl HostInterface {
+        /// The interface the object `host` implements. Nothing is read from
+        /// it until a method is asked.
+        #[must_use]
+        pub fn new(host: JsValue) -> Self {
+            Self { host }
+        }
+
+        /// What the host's `method` answers `args`: `true` only when it
+        /// returns the boolean `true`. A host that is not an object, a member
+        /// that is absent, unreadable or not a function, a call that throws
+        /// and an answer of any other type are all `false`. A promise is such
+        /// an answer: nothing is awaited.
+        #[must_use]
+        pub fn ask_bool(&self, method: &str, args: &[JsValue]) -> bool {
+            if !self.host.is_object() {
+                return false;
+            }
+            function(&self.host, method)
+                .and_then(|ask| ask.apply(&self.host, &args.iter().collect::<Array>()).ok())
+                .and_then(|answer| answer.as_bool())
+                .unwrap_or(false)
+        }
     }
 
     thread_local! {
@@ -197,6 +242,60 @@ mod browser {
         }
     }
 
+    /// The `cookieJar` object of the host: bytes it keeps and never reads.
+    struct WebJar(JsValue);
+
+    impl JarCell for WebJar {
+        fn load(&self) -> Option<Vec<u8>> {
+            function(&self.0, "load")?
+                .call0(&self.0)
+                .ok()?
+                .dyn_into::<Uint8Array>()
+                .ok()
+                .map(|bytes| bytes.to_vec())
+        }
+
+        fn store(&self, bytes: &[u8]) {
+            if let Some(store) = function(&self.0, "store") {
+                let _ = store.call1(&self.0, &Uint8Array::from(bytes));
+            }
+        }
+    }
+
+    /// The `clientIdentity` object of the host as a presentation; `None`
+    /// when the host states none. A stated identity that is not usable is the
+    /// refusal of the env, never an env without one.
+    fn client_identity(host: &JsValue) -> Option<Result<ClientPresentation, ConnectError>> {
+        let unusable = || {
+            ConnectError::invalid_argument(
+                "the host's clientIdentity must hold chainPem, keyPem, trustPem and optionally peerSpiffeId as text",
+            )
+        };
+        let held = match Reflect::get(host, &JsValue::from_str("clientIdentity")) {
+            Ok(held) if held.is_undefined() || held.is_null() => return None,
+            held => held,
+        };
+        let stated = || {
+            let held = held.map_err(|_| unusable())?;
+            let member =
+                |name| Reflect::get(&held, &JsValue::from_str(name)).map_err(|_| unusable());
+            let text = |name| member(name)?.as_string().ok_or_else(unusable);
+            let peer = member("peerSpiffeId")?;
+            let peer = if peer.is_undefined() || peer.is_null() {
+                None
+            } else {
+                Some(peer.as_string().ok_or_else(unusable)?)
+            };
+            ClientPresentation::from_pem(
+                text("trustPem")?.as_bytes(),
+                text("chainPem")?.as_bytes(),
+                text("keyPem")?.into_bytes(),
+                peer.as_deref(),
+            )
+        };
+        Some(stated())
+    }
+
     impl CallEnv {
         /// The env a browser host describes: its `credential(refresh,
         /// signal)` is read before every send and a rejection or unreadable
@@ -204,7 +303,10 @@ mod browser {
         /// credential; `unauthenticated()` is told of every unauthenticated
         /// refusal the host's own credential could not cure; `start` and
         /// `end` receive the spans; `durableStore` and `tabStore` serve
-        /// [`CallEnv::store`]. Once bound with [`CallEnv::at`], the envs of
+        /// [`CallEnv::store`]; `cookieJar` is the session the env calls as,
+        /// bound to its page origin by [`CallEnv::at`]; `clientIdentity` is
+        /// the certificate every send presents, and an env holding one keeps a
+        /// revision cache of its own. Once bound with [`CallEnv::at`], the envs of
         /// one host share the end of their session with the other instances of
         /// the origin through `durableStore`, `channel` and `onResume`, and
         /// `unauthenticated()` is told of each end once. Every call of the env shares the instance's one
@@ -230,6 +332,11 @@ mod browser {
                 .iter()
                 .find(|(scope, _)| *scope == StoreScope::Durable)
                 .and_then(|(_, store)| store.clone());
+            let jar = Reflect::get(&host, &JsValue::from_str("cookieJar"))
+                .ok()
+                .filter(JsValue::is_object)
+                .map(|cell| Arc::new(WebJar(cell)) as Arc<dyn JarCell>);
+            let presented = client_identity(&host);
             let signals = WebSignals::new(host.clone(), durable, Arc::clone(&notify));
             let env = Self::hosted(
                 credentials,
@@ -238,6 +345,14 @@ mod browser {
                 notify,
             )
             .with_signals(Arc::new(signals));
+            let env = match jar {
+                Some(cell) => env.with_jar_cell(cell),
+                None => env,
+            };
+            let env = match presented {
+                Some(presented) => env.stating_presentation(presented),
+                None => env,
+            };
             stores
                 .into_iter()
                 .fold(env, |env, (scope, store)| match store {

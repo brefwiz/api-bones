@@ -912,6 +912,7 @@ mod scripted_tests {
             page_kind: None,
             delivered_pages: None,
             delivered_items: None,
+            violations: Vec::new(),
             retryable: false,
             wait_ms: None,
             message: "no".to_owned(),

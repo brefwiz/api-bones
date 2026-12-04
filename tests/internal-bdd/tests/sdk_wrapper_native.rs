@@ -107,6 +107,11 @@ struct NativeWorld {
     /// The eight-field message of the contract protos renames this field to
     /// the second name.
     renamed_field: Option<(String, String)>,
+    /// The eight-field message of the contract protos declares the fields from
+    /// the first through the second as members of the oneof named third.
+    wrapped_fields: Option<(String, String, String)>,
+    /// The contract protos' options message gains a oneof of this name.
+    option_oneof: Option<String>,
     output: Option<Output>,
 }
 
@@ -156,8 +161,37 @@ impl NativeWorld {
             assert_ne!(text, altered, "the field `{from}` is not declared");
             fs::write(&numbers, altered).expect("an altered proto");
         }
+        if let Some((first, last, oneof)) = &self.wrapped_fields {
+            wrap_in_oneof(&contract, first, last, oneof);
+        }
+        if let Some(oneof) = &self.option_oneof {
+            options::add_option_field(&contract, "tenant");
+            wrap_in_oneof(&contract, "tenant", "tenant", oneof);
+        }
         api_bones_descriptor_support::compile(&contract, &dir.join("shipped"))
     }
+}
+
+/// Declares the fields from `first` through `last` of the numbers protos
+/// copied under `contract` as members of the oneof `oneof`.
+fn wrap_in_oneof(contract: &std::path::Path, first: &str, last: &str, oneof: &str) {
+    let numbers = contract.join("contract/sdk/v1/numbers.proto");
+    let text = fs::read_to_string(&numbers).expect("the numbers proto");
+    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    let line_of = |field: &str| {
+        lines
+            .iter()
+            .position(|line| line.contains(&format!(" {field} = ")))
+            .unwrap_or_else(|| panic!("the field `{field}` is not declared"))
+    };
+    let (start, end) = (line_of(first), line_of(last));
+    // A oneof member declares no label.
+    for line in &mut lines[start..=end] {
+        *line = line.replace("optional ", "");
+    }
+    lines.insert(end + 1, "  }".to_owned());
+    lines.insert(start, format!("  oneof {oneof} {{"));
+    fs::write(&numbers, lines.join("\n") + "\n").expect("an altered proto");
 }
 
 #[given(expr = "the test service's Layer 2 crate, its SPEC and its {word} bindgen output")]
@@ -281,6 +315,16 @@ fn given_unserved(world: &mut NativeWorld, endpoint: String) {
 #[given(expr = "the contract renames the field {string} to {string}")]
 fn given_renamed_field(world: &mut NativeWorld, from: String, to: String) {
     world.renamed_field = Some((from, to));
+}
+
+#[given(expr = "the contract declares the fields {string} through {string} as the oneof {string}")]
+fn given_wrapped_fields(world: &mut NativeWorld, first: String, last: String, oneof: String) {
+    world.wrapped_fields = Some((first, last, oneof));
+}
+
+#[given(expr = "the numbers client's options declare the oneof {string}")]
+fn given_option_oneof(world: &mut NativeWorld, oneof: String) {
+    world.option_oneof = Some(oneof);
 }
 
 #[given(expr = "the numbers client's options declare the field {string}")]
