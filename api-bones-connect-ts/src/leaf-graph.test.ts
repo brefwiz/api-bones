@@ -49,6 +49,15 @@ describe("static import graph", () => {
     ]);
   });
 
+  it("keeps the error decoders and renderer out of the batch and retry-after wire path", () => {
+    for (const entry of ["batch-primitives.ts", "retry-after.ts"]) {
+      const graph = staticGraph(join(src, entry));
+      expect(graph).toContain("wire.ts");
+      expect(graph).not.toContain("error-info.ts");
+      expect(graph).not.toContain("error-localization.ts");
+    }
+  });
+
   it("keeps every catalog but English out of the barrel's eager graph", () => {
     const eager = staticGraph(join(src, "index.ts")).filter((file) => file.startsWith("error-catalogs/"));
     expect(eager).toEqual(["error-catalogs/en.generated.ts"]);

@@ -22,6 +22,7 @@ import {
   FieldDefinitionSchema,
   UI_LOCALES,
   isReplayableTransportFailure,
+  itemErrorToConnect,
   localize,
   validateDefinition,
 } from "@brefwiz/api-bones-connect";
@@ -37,6 +38,7 @@ const ENTRY_SPECIFIER: Readonly<Record<string, string>> = {
 };
 const dist = dirname(fileURLToPath(import.meta.resolve(ENTRY_SPECIFIER.root!)));
 const FIELD_VALIDATION_MODULES = ["currency-codes", "validator", "@fhir-toolkit/ucum", "dist/fields.js"];
+const ERROR_DECODER_MODULES = ["dist/error-info.js", "dist/error-localization.js"];
 const CATALOGS = resolve(dirname(fileURLToPath(import.meta.url)), "../../../api-bones-i18n/catalogs/errors");
 // One title per locale that no other locale shares.
 const DISTINCTIVE_KEY = "bones.errors.RATE_LIMITED.title";
@@ -80,6 +82,13 @@ When("the page is bundled for the browser", async function (this: TreeShakingWor
 Then("the bundle carries none of the field-validation data", function (this: TreeShakingWorld) {
   const modules = this.bundle?.modules ?? [];
   for (const name of FIELD_VALIDATION_MODULES) {
+    assert.deepEqual(modules.filter((id) => id.includes(name)), [], `${name} leaked into the bundle`);
+  }
+});
+
+Then("the bundle carries none of the error decoders", function (this: TreeShakingWorld) {
+  const modules = this.bundle?.modules ?? [];
+  for (const name of ERROR_DECODER_MODULES) {
     assert.deepEqual(modules.filter((id) => id.includes(name)), [], `${name} leaked into the bundle`);
   }
 });
@@ -147,4 +156,10 @@ Then("the retry helper still reads the server pushback", function () {
 Then("the error renderer still renders English text", function () {
   const rendered = localize(new ConnectError("dropped", Code.NotFound), "en");
   assert.equal(rendered.text, "Not found");
+});
+
+Then("the batch primitives still turn an item error into a Connect error", function () {
+  const failure = itemErrorToConnect({ code: "not_found", message: "gone", info: { code: "GRANT_MISSING", emitter: "itinerwiz" } });
+  assert.equal(failure.code, Code.NotFound);
+  assert.equal(failure.details.length, 1);
 });

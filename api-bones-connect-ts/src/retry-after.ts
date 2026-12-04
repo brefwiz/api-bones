@@ -22,7 +22,7 @@
 
 import { Code, ConnectError } from "@connectrpc/connect";
 
-import { putLen, putVarint, wireFields } from "./error-info.js";
+import { putLen, putVarint, wireFields } from "./wire.js";
 
 /** The fully-qualified protobuf name of the detail message. */
 export const RETRY_INFO_TYPE = "google.rpc.RetryInfo";
