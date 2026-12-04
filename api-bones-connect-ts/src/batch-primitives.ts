@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { Code, ConnectError } from "@connectrpc/connect";
 import { create, toBinary } from "@bufbuild/protobuf";
-import { encodeErrorCode, encodeErrorInfo, type ErrorArg, type ErrorInfo } from "./error-info.js";
+import { encodeErrorCode, encodeErrorInfo, type ErrorArg } from "./error-encode.js";
+import type { ErrorInfo } from "./error-info.js";
 import { ValidationFailureSchema, type ErrorInfo as ErrorInfoMessage } from "./generated/bones/v1/errors_pb.js";
 
 export const BATCH_MAX_ITEMS = 200;

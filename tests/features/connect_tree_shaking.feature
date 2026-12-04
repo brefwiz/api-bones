@@ -43,6 +43,23 @@ Feature: The Connect package ships only what a page imports
     And the bundle is smaller than 314 bytes
     And the retry helper still reads the server pushback
 
+  # Batching frames its wire bytes through leaf modules: reaching the batch
+  # primitives pulls in neither the error decoders nor the error renderer.
+  Scenario: Importing the batch primitives leaves the error decoders out
+    Given a page that imports only "itemErrorToConnect" from the "root" entry
+    When the page is bundled for the browser
+    Then the bundle carries none of the field-validation data
+    And the bundle carries none of the error decoders
+    And the bundle is smaller than 4628 bytes
+    And the batch primitives still turn an item error into a Connect error
+
+  Scenario: Importing the browser transport leaves the error decoders out
+    Given a page that imports only "configureConnectTransport" from the "web" entry
+    When the page is bundled for the browser
+    Then the bundle carries none of the error decoders
+    And the bundle is smaller than 15914 bytes
+    And the browser transport still builds a callable transport
+
   # Leaving the data out of small imports must not remove it from the API that
   # needs it.
   Scenario: The field-validation API still carries its data
