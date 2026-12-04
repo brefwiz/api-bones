@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [31.0.1] - 2026-12-04
+
+### Fixed
+
+- *(connect-ts)* a leaf ./retry entry and a lazy catalog loader table
+
 ## [31.0.0] - 2026-12-04
 
 ### Other
