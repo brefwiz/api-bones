@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-04
+
+### Added
+
+- *(sdk)* [**breaking**] client identity, host interfaces, oneof wrappers and the page-bridge lane
+
 ## [0.9.3] - 2026-12-04
 
 ### Other
