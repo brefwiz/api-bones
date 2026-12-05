@@ -489,6 +489,10 @@ def _uniffi_check_api_checksums(lib):
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_label_text() != 56899:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read() != 25643:
+        raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read_within() != 65071:
+        raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_clamp() != 40332:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_echo_fields() != 13258:
@@ -834,6 +838,16 @@ _UniffiLib.uniffi_api_bones_test_service_l2_fn_free_labelffi.argtypes = (
     ctypes.POINTER(_UniffiRustCallStatus),
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_free_labelffi.restype = None
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_clone_labelwatchffi.argtypes = (
+    ctypes.c_uint64,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_clone_labelwatchffi.restype = ctypes.c_uint64
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_free_labelwatchffi.argtypes = (
+    ctypes.c_uint64,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_free_labelwatchffi.restype = None
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_clone_numbersclientffi.argtypes = (
     ctypes.c_uint64,
     ctypes.POINTER(_UniffiRustCallStatus),
@@ -897,6 +911,18 @@ _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_label_text.argtype
     ctypes.POINTER(_UniffiRustCallStatus),
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_label_text.restype = _UniffiRustBuffer
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_labelwatch_read.argtypes = (
+    ctypes.c_uint64,
+    _UniffiRustBuffer,
+    api_bones_sdk_ffi._UniffiRustBuffer,
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_labelwatch_read.restype = ctypes.c_uint64
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_labelwatch_read_within.argtypes = (
+    ctypes.c_uint64,
+    _UniffiRustBuffer,
+    api_bones_sdk_ffi._UniffiRustBuffer,
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_labelwatch_read_within.restype = ctypes.c_uint64
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_numbersclient_clamp.argtypes = (
     _UniffiRustBuffer,
     ctypes.POINTER(_UniffiRustCallStatus),
@@ -1074,6 +1100,12 @@ _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_heldcredenti
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_label_text.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_label_text.restype = ctypes.c_uint16
+_UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read.argtypes = (
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read.restype = ctypes.c_uint16
+_UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read_within.argtypes = (
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read_within.restype = ctypes.c_uint16
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_clamp.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_clamp.restype = ctypes.c_uint16
@@ -1415,6 +1447,65 @@ class _UniffiFfiConverterTypeLabelFfi:
 
     @classmethod
     def write(cls, value: LabelFfi, buf: _UniffiRustBuffer):
+        buf.write_u64(cls.lower(value))
+
+
+class LabelWatchFfiProtocol(typing.Protocol):
+    
+    pass
+
+class LabelWatchFfi(LabelWatchFfiProtocol):
+    
+    _handle: ctypes.c_uint64
+    
+    def __init__(self, *args, **kwargs):
+        raise ValueError("This class has no default constructor")
+
+    def __del__(self):
+        # In case of partial initialization of instances.
+        handle = getattr(self, "_handle", None)
+        if handle is not None:
+            _uniffi_rust_call(_UniffiLib.uniffi_api_bones_test_service_l2_fn_free_labelwatchffi, handle)
+
+    def _uniffi_clone_handle(self):
+        return _uniffi_rust_call(_UniffiLib.uniffi_api_bones_test_service_l2_fn_clone_labelwatchffi, self._handle)
+
+    # Used by alternative constructors or any methods which return this type.
+    @classmethod
+    def _uniffi_make_instance(cls, handle):
+        # Lightly yucky way to bypass the usual __init__ logic
+        # and just create a new instance with the required handle.
+        inst = cls.__new__(cls)
+        inst._handle = handle
+        return inst
+
+
+
+
+
+class _UniffiFfiConverterTypeLabelWatchFfi:
+    @staticmethod
+    def lift(value: int) -> LabelWatchFfi:
+        return LabelWatchFfi._uniffi_make_instance(value)
+
+    @staticmethod
+    def check_lower(value: LabelWatchFfi):
+        if not isinstance(value, LabelWatchFfi):
+            raise TypeError("Expected LabelWatchFfi instance, {} found".format(type(value).__name__))
+
+    @staticmethod
+    def lower(value: LabelWatchFfi) -> ctypes.c_uint64:
+        return value._uniffi_clone_handle()
+
+    @classmethod
+    def read(cls, buf: _UniffiRustBuffer) -> LabelWatchFfi:
+        ptr = buf.read_u64()
+        if ptr == 0:
+            raise InternalError("Raw handle value was null")
+        return cls.lift(ptr)
+
+    @classmethod
+    def write(cls, value: LabelWatchFfi, buf: _UniffiRustBuffer):
         buf.write_u64(cls.lower(value))
 
 
@@ -1860,6 +1951,50 @@ def api_bones_label_text(client: LabelFfi,args: bytes) -> bytes:
         *_uniffi_lowered_args,
     )
     return _uniffi_lift_return(_uniffi_ffi_result)
+async def api_bones_labelwatch_read(client: LabelWatchFfi,args: bytes,ctx: api_bones_sdk_ffi.FfiCallCtx) -> bytes:
+    
+    _UniffiFfiConverterTypeLabelWatchFfi.check_lower(client)
+
+    _UniffiFfiConverterBytes.check_lower(args)
+
+    api_bones_sdk_ffi._UniffiFfiConverterTypeFfiCallCtx.check_lower(ctx)
+    _uniffi_lowered_args = (
+        _UniffiFfiConverterTypeLabelWatchFfi.lower(client),
+        _UniffiFfiConverterBytes.lower(args),
+        api_bones_sdk_ffi._UniffiFfiConverterTypeFfiCallCtx.lower(ctx),
+    )
+    _uniffi_lift_return = _UniffiFfiConverterBytes.lift
+    _uniffi_error_converter = api_bones_sdk_ffi._UniffiFfiConverterTypeFfiError
+    return await _uniffi_rust_call_async(
+        _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_labelwatch_read(*_uniffi_lowered_args),
+        _UniffiLib.ffi_api_bones_test_service_l2_rust_future_poll_rust_buffer,
+        _UniffiLib.ffi_api_bones_test_service_l2_rust_future_complete_rust_buffer,
+        _UniffiLib.ffi_api_bones_test_service_l2_rust_future_free_rust_buffer,
+        _uniffi_lift_return,
+        _uniffi_error_converter,
+    )
+async def api_bones_labelwatch_read_within(client: LabelWatchFfi,args: bytes,ctx: api_bones_sdk_ffi.FfiCallCtx) -> bytes:
+    
+    _UniffiFfiConverterTypeLabelWatchFfi.check_lower(client)
+
+    _UniffiFfiConverterBytes.check_lower(args)
+
+    api_bones_sdk_ffi._UniffiFfiConverterTypeFfiCallCtx.check_lower(ctx)
+    _uniffi_lowered_args = (
+        _UniffiFfiConverterTypeLabelWatchFfi.lower(client),
+        _UniffiFfiConverterBytes.lower(args),
+        api_bones_sdk_ffi._UniffiFfiConverterTypeFfiCallCtx.lower(ctx),
+    )
+    _uniffi_lift_return = _UniffiFfiConverterBytes.lift
+    _uniffi_error_converter = api_bones_sdk_ffi._UniffiFfiConverterTypeFfiError
+    return await _uniffi_rust_call_async(
+        _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_labelwatch_read_within(*_uniffi_lowered_args),
+        _UniffiLib.ffi_api_bones_test_service_l2_rust_future_poll_rust_buffer,
+        _UniffiLib.ffi_api_bones_test_service_l2_rust_future_complete_rust_buffer,
+        _UniffiLib.ffi_api_bones_test_service_l2_rust_future_free_rust_buffer,
+        _uniffi_lift_return,
+        _uniffi_error_converter,
+    )
 def api_bones_numbersclient_clamp(args: bytes) -> bytes:
     
     _UniffiFfiConverterBytes.check_lower(args)
@@ -2282,6 +2417,8 @@ __all__ = [
     "api_bones_eventsclient_watch",
     "api_bones_heldcredential_subject",
     "api_bones_label_text",
+    "api_bones_labelwatch_read",
+    "api_bones_labelwatch_read_within",
     "api_bones_numbersclient_clamp",
     "api_bones_numbersclient_echo_fields",
     "api_bones_numbersclient_list",
@@ -2310,6 +2447,8 @@ __all__ = [
     "HeldCredentialFfiProtocol",
     "LabelFfi",
     "LabelFfiProtocol",
+    "LabelWatchFfi",
+    "LabelWatchFfiProtocol",
     "NumbersClientFfi",
     "NumbersClientFfiProtocol",
     "SessionClientFfi",

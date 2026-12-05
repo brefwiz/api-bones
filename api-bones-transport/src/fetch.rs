@@ -67,14 +67,19 @@ const PAGE_SHARED: &str = "brefwiz.api-bones.page-shared";
 pub struct HttpTransport {
     #[cfg(feature = "node-exchange")]
     anchoring: Option<Anchoring>,
+    /// The policy an ambient transport keeps to; never beside an anchoring.
+    #[cfg(feature = "node-exchange")]
+    ambient: Option<std::sync::Arc<crate::node::Ambient>>,
 }
 
-/// The closed trust a call is pinned to, and the identity presented under it.
+/// The closed trust a call is pinned to, the identity presented under it and
+/// the policy its peer must pass.
 #[cfg(feature = "node-exchange")]
 #[derive(Clone)]
-struct Anchoring {
-    anchor: std::sync::Arc<crate::anchor::ServerAnchor>,
-    identity: Option<crate::ClientIdentity>,
+pub(crate) struct Anchoring {
+    pub(crate) anchor: std::sync::Arc<crate::anchor::ServerAnchor>,
+    pub(crate) identity: Option<crate::ClientIdentity>,
+    pub(crate) policing: Option<std::sync::Arc<crate::node::Policing>>,
 }
 
 impl HttpTransport {
@@ -86,6 +91,29 @@ impl HttpTransport {
         Self {
             #[cfg(feature = "node-exchange")]
             anchoring: None,
+            #[cfg(feature = "node-exchange")]
+            ambient: None,
+        }
+    }
+
+    /// [`fetch`](Self::fetch) for workloads of the fleet, admitting a server by
+    /// `policy` in place of the SPIFFE ID the URL label names: its leaf
+    /// presents exactly one URI subjectAltName, one `policy` accepts for the
+    /// caller's current workload identity, and `policy` admits the chain the
+    /// host verified against that identity's bundle. The policy is asked on
+    /// each new connection, and a new identity opens new connections.
+    ///
+    /// Every call is made with the workload identity or refused: a URL outside
+    /// the fleet is `PEER_DESTINATION_REFUSED`, a host that is not Node holds
+    /// no identity, and a request presenting a client identity of its own is
+    /// refused. The transport and its clones share no connection with any
+    /// other transport.
+    #[cfg(feature = "node-exchange")]
+    #[must_use]
+    pub fn ambient_with(policy: std::sync::Arc<dyn crate::PeerPolicy>) -> Self {
+        Self {
+            anchoring: None,
+            ambient: Some(std::sync::Arc::new(crate::node::Ambient::new(policy))),
         }
     }
 
@@ -101,7 +129,9 @@ impl HttpTransport {
             anchoring: Some(Anchoring {
                 anchor: std::sync::Arc::new(anchor.clone()),
                 identity: None,
+                policing: None,
             }),
+            ambient: None,
         }
     }
 
@@ -120,8 +150,49 @@ impl HttpTransport {
             anchoring: Some(Anchoring {
                 anchor: std::sync::Arc::new(anchor.clone()),
                 identity: Some(identity.clone()),
+                policing: None,
             }),
+            ambient: None,
         }
+    }
+
+    /// [`anchored`](Self::anchored), admitting a server by `policy` in place
+    /// of a name of the URL host: its leaf presents exactly one URI
+    /// subjectAltName, one `policy` accepts for a caller of no identity, and
+    /// `policy` admits the verified chain. The host's chain verification and
+    /// the destination rule run first and are unchanged. The transport and its
+    /// clones share no connection with any other transport.
+    #[cfg(feature = "node-exchange")]
+    #[must_use]
+    pub fn anchored_with(
+        anchor: &crate::anchor::ServerAnchor,
+        policy: std::sync::Arc<dyn crate::PeerPolicy>,
+    ) -> Self {
+        Self::anchored(anchor).policed(crate::policy::Policed::new(policy, None))
+    }
+
+    /// [`presenting`](Self::presenting), requiring `policy` of the server as
+    /// [`anchored_with`](Self::anchored_with) does, with the SPIFFE ID of
+    /// `identity`'s leaf as the caller's own. SPIFFE IDs `identity` expects
+    /// are required as well.
+    #[cfg(feature = "node-exchange")]
+    #[must_use]
+    pub fn presenting_with(
+        anchor: &crate::anchor::ServerAnchor,
+        identity: &crate::ClientIdentity,
+        policy: std::sync::Arc<dyn crate::PeerPolicy>,
+    ) -> Self {
+        let policed = crate::policy::Policed::new(policy, identity.spiffe_id());
+        Self::presenting(anchor, identity).policed(policed)
+    }
+
+    /// The same anchored transport requiring `policed` of its peer too.
+    #[cfg(feature = "node-exchange")]
+    fn policed(mut self, policed: crate::policy::Policed) -> Self {
+        if let Some(anchoring) = &mut self.anchoring {
+            anchoring.policing = Some(std::sync::Arc::new(crate::node::Policing::new(policed)));
+        }
+        self
     }
 }
 
@@ -144,6 +215,8 @@ impl ClientTransport for HttpTransport {
         Box::pin(SendWrapper::new(call(
             #[cfg(feature = "node-exchange")]
             self.anchoring.clone(),
+            #[cfg(feature = "node-exchange")]
+            self.ambient.clone(),
             request,
         )))
     }
@@ -187,6 +260,7 @@ struct Outgoing {
 
 async fn call(
     #[cfg(feature = "node-exchange")] anchoring: Option<Anchoring>,
+    #[cfg(feature = "node-exchange")] ambient: Option<std::sync::Arc<crate::node::Ambient>>,
     request: Request<ClientBody>,
 ) -> Result<Response<FetchBody>, ConnectError> {
     let (mut head, body) = request.into_parts();
@@ -197,6 +271,8 @@ async fn call(
         exchange(
             #[cfg(feature = "node-exchange")]
             anchoring,
+            #[cfg(feature = "node-exchange")]
+            ambient,
             head,
             payload,
         ),
@@ -207,12 +283,20 @@ async fn call(
 /// Sends the request, with the CSRF echo of its lane, up to the response head.
 async fn exchange(
     #[cfg(feature = "node-exchange")] anchoring: Option<Anchoring>,
+    #[cfg(feature = "node-exchange")] ambient: Option<std::sync::Arc<crate::node::Ambient>>,
     head: Parts,
     payload: Bytes,
 ) -> Result<Response<FetchBody>, ConnectError> {
     let lane = Lane::of(&head.uri);
-    // An anchored transport keeps to its own anchor and identity and refuses a
-    // request presenting others.
+    // A presentation would replace the workload identity and its policy.
+    #[cfg(feature = "node-exchange")]
+    if ambient.is_some() && head.extensions.get::<crate::ClientPresentation>().is_some() {
+        return Err(ConnectError::failed_precondition(
+            "the transport keeps to the workload identity and its peer policy: the request presents a client identity",
+        ));
+    }
+    // An anchored transport keeps to its own anchor, identity and policy and
+    // refuses a request presenting another anchor or identity.
     #[cfg(feature = "node-exchange")]
     let anchoring = match (
         anchoring,
@@ -225,6 +309,7 @@ async fn exchange(
         (None, Some(presented)) => Some(Anchoring {
             anchor: std::sync::Arc::clone(presented.anchor()),
             identity: Some(presented.identity().clone()),
+            policing: None,
         }),
         (own, None) => own,
     };
@@ -257,10 +342,8 @@ async fn exchange(
     {
         if crate::node::is_node() {
             return crate::node::send(
-                anchoring.as_ref().map(|pinned| &*pinned.anchor),
-                anchoring
-                    .as_ref()
-                    .and_then(|pinned| pinned.identity.as_ref()),
+                anchoring.as_ref(),
+                ambient.as_deref(),
                 &outgoing.method,
                 &outgoing.uri,
                 &outgoing.headers,
@@ -268,6 +351,12 @@ async fn exchange(
                 visit,
             )
             .await;
+        }
+        // `fetch` would ask no policy.
+        if ambient.is_some() {
+            return Err(crate::identity::no_workload_identity(
+                outgoing.uri.host().unwrap_or_default(),
+            ));
         }
         if jarred {
             return Err(ConnectError::failed_precondition(

@@ -41,7 +41,8 @@ const held = spkiOf(new crypto.X509Certificate(der).publicKey);
 const pair = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" });
 spkiOf(pair.publicKey).copy(der, der.indexOf(held));
 const serverAuth = Buffer.from("06082b06010505070301", "hex");
-der[der.indexOf(serverAuth) + serverAuth.length - 1] = 2;
+const usage = der.indexOf(serverAuth);
+if (usage >= 0) der[usage + serverAuth.length - 1] = 2;
 const lines = der.toString("base64").match(/.{1,64}/g).join("\n");
 return [
   `-----BEGIN CERTIFICATE-----\n${lines}\n-----END CERTIFICATE-----\n`,
@@ -51,8 +52,14 @@ return [
 
 /// A certificate chain and its key, both PEM, for a client `CA_A` stated.
 pub fn client_pair() -> [String; 2] {
+    client_pair_of(LEAF_OF_A)
+}
+
+/// [`client_pair`] written over `template`, a base64 DER certificate whose
+/// names the pair keeps.
+pub fn client_pair_of(template: &str) -> [String; 2] {
     let pair = js_sys::Function::new_with_args("template", CLIENT_PAIR)
-        .call1(&JsValue::NULL, &JsValue::from_str(LEAF_OF_A))
+        .call1(&JsValue::NULL, &JsValue::from_str(template))
         .expect("a key pair");
     [0, 1].map(|index| {
         js_sys::Array::from(&pair)

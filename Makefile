@@ -672,10 +672,15 @@ ci-ts: export CARGO_PROFILE_TEST_DEBUG := 0
 ci-ts: ts-lint ts-build ts-test ci-e2e-typescript-lane sdk-api-surface ## CI: the whole TypeScript lane in one target
 
 .PHONY: ci-jvm-sdk-smoke
+# Debuginfo off, as ci-ts builds: the smoke run reuses its test service build.
+ci-jvm-sdk-smoke: export CARGO_PROFILE_DEV_DEBUG := 0
+ci-jvm-sdk-smoke: export CARGO_PROFILE_TEST_DEBUG := 0
 ci-jvm-sdk-smoke: ## CI: Kotlin smoke cases and list-adapter unit tests of the generated test-service package (needs ci-ts's test service build)
 	tests/jvm/run-smoke.sh
 
 .PHONY: ci-swift-sdk-smoke
+ci-swift-sdk-smoke: export CARGO_PROFILE_DEV_DEBUG := 0
+ci-swift-sdk-smoke: export CARGO_PROFILE_TEST_DEBUG := 0
 ci-swift-sdk-smoke: ## CI: Swift smoke cases of the generated test-service package, run from a package that depends on it (needs ci-ts's test service build)
 	tests/swift/run-smoke.sh
 

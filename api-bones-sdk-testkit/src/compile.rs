@@ -29,8 +29,9 @@ pub const SKIP_TAGS: [&str; 3] = ["wip", "skip", "ignore"];
 /// literal steps (the Rust lane through its cucumber targets, the TypeScript
 /// lane through `tests/sdk-call/typescript`). No program is compiled for them, no
 /// golden is recorded and no generator plans them.
-pub const LITERAL_STEP_FEATURES: [&str; 8] = [
+pub const LITERAL_STEP_FEATURES: [&str; 9] = [
     "sdk_client_identity",
+    "sdk_client_identity_fault",
     "sdk_cookie_jar",
     "sdk_error_violations",
     "sdk_host_interface",

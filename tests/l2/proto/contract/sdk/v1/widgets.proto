@@ -53,6 +53,32 @@ message ClaimWidgetArgs {
   string widget_id = 1;
 }
 
+// The parameters of `WidgetLabels::label`.
+message LabelArgs {
+  string widget_id = 1;
+}
+
+// The parameters of `LabelWatch::read`.
+message ReadArgs {
+  string widget_id = 1;
+}
+
+// The parameters of `LabelWatch::read_within`.
+message ReadWithinArgs {
+  string widget_id = 1;
+  uint32 millis = 2;
+}
+
+// The parameters of `WidgetClaims::unclaim`.
+message UnclaimArgs {
+  string widget_id = 1;
+}
+
+// The parameters of `WidgetsClient::unclaim_widget`.
+message UnclaimWidgetArgs {
+  string widget_id = 1;
+}
+
 // The parameters of `WidgetView::kind_is`.
 message KindIsArgs {
   string kind = 1;

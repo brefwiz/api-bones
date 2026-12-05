@@ -215,6 +215,9 @@ pub(crate) fn module(
             pub use super::#module::{#(#reexports),*};
         }
     });
+    // A `mod` token in a macro body reads to source analysis as a file the
+    // macro may declare; the keyword is therefore built as a value.
+    let keyword = syn::token::Mod::default();
     Ok(ModuleTwin {
         inside: quote! {
             #(
@@ -234,7 +237,7 @@ pub(crate) fn module(
 
             #gate
             #[doc = #doc]
-            pub mod #proxy {
+            pub #keyword #proxy {
                 #reexport
             }
         },

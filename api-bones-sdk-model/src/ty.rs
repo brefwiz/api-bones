@@ -283,6 +283,34 @@ impl Env {
         self.objects.is_some()
     }
 
+    /// The trait a parameter type takes as a host interface, borrowed or
+    /// owned: see [`Env::host_ref`] and [`Env::host_owned`].
+    #[must_use]
+    pub fn host_param(ty: &Type) -> Option<&syn::Path> {
+        Self::host_ref(ty).or_else(|| Self::host_owned(ty))
+    }
+
+    /// The trait of a host interface an export may retain: the path of `T` in
+    /// `Arc<dyn T>`, under the rules of [`Env::host_ref`].
+    #[must_use]
+    pub fn host_owned(ty: &Type) -> Option<&syn::Path> {
+        let Type::Path(path) = ty else {
+            return None;
+        };
+        let last = path.path.segments.last()?;
+        let syn::PathArguments::AngleBracketed(generics) = &last.arguments else {
+            return None;
+        };
+        if path.qself.is_some() || last.ident != "Arc" || generics.args.len() != 1 {
+            return None;
+        }
+        let Some(syn::GenericArgument::Type(Type::TraitObject(object))) = generics.args.first()
+        else {
+            return None;
+        };
+        Self::host_trait(object)
+    }
+
     /// The trait a parameter type borrows as a host interface: the path of
     /// `T` in `&dyn T`, one trait with no generics, `mut` or further bounds.
     /// Whether `T` is a `#[client(host)]` trait is the model's check; a
@@ -295,10 +323,15 @@ impl Env {
         let Type::TraitObject(object) = &*reference.elem else {
             return None;
         };
-        if reference.mutability.is_some()
-            || reference.lifetime.is_some()
-            || object.bounds.len() != 1
-        {
+        if reference.mutability.is_some() || reference.lifetime.is_some() {
+            return None;
+        }
+        Self::host_trait(object)
+    }
+
+    /// The one trait of `object`, with no generics anywhere in its path.
+    fn host_trait(object: &syn::TypeTraitObject) -> Option<&syn::Path> {
+        if object.bounds.len() != 1 {
             return None;
         }
         let Some(syn::TypeParamBound::Trait(bound)) = object.bounds.first() else {

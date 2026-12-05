@@ -38,6 +38,9 @@
 //!   headers: [string, string][];      // lower-case names, no pseudo-headers
 //!   body: ReadableStream<Uint8Array>;
 //! };
+//!
+//! // A property of the exchange function.
+//! type Release = (owner: string) => void;
 //! ```
 //!
 //! - `tcp.tls === null` is plaintext HTTP/2 (h2c) and happens only for a public
@@ -60,6 +63,11 @@
 //!   serves a request from a session of another generation, and closes the idle
 //!   sessions of a connect once it sees a newer generation on it, within that owner. A call in
 //!   flight finishes on its own generation's session.
+//! - **`release`.** `exchange.release(owner)` says no further request will state
+//!   `owner`: the runtime forgets its sessions and closes each once the calls on
+//!   it finished. It is called when the last holder of a transport with a
+//!   [`PeerPolicy`] (its clones and calls awaiting a response head) is dropped.
+//!   An exchange without the property keeps those sessions.
 //! - **`destinationAdmissible`.** Present (non-null) only for an anchored call
 //!   (`tls.ca` is the anchor; `cert` and `key` are the caller's own identity,
 //!   or both null). The exchange resolves
@@ -67,9 +75,12 @@
 //!   is checked before any socket is opened, the connected address again after
 //!   `connect`), and fails the call with `code: "PEER_DESTINATION_REFUSED"`
 //!   when any is refused. An anchored call also carries `peerAdmissible`, the
-//!   check over the verified chain: of the host name, or of the SPIFFE ID the
-//!   caller expects. Its sessions never mix with an
-//!   unguarded call's.
+//!   check over the chain: of the leaf (the host name, or the SPIFFE ID the
+//!   caller or its [`PeerPolicy`] accepts), then, with a policy, the path
+//!   proof below and the policy's own chain check. Its sessions never mix with an
+//!   unguarded call's, and the calls of a policed transport state an `owner`
+//!   of their own, so no session is shared with a call the policy did not
+//!   guard.
 //! - **`peerAdmissible`.** Present (non-null) only for an in-fleet call, where
 //!   it is a wasm-bindgen `Closure` built by this module: bound to the wasm
 //!   module instance that built it and to the expected peer of the request's
@@ -80,11 +91,25 @@
 //!   calls `peerAdmissible(chain)` synchronously, and fails the handshake with
 //!   `new Error(<returned string>)` when it returns a string; `undefined`
 //!   admits. Node calls `checkServerIdentity` only after the chain verified
-//!   against `ca`. The runtime must use the closure of the request that opens
+//!   against `ca`. **The host's chain is trusted for its leaf alone**: its
+//!   issuer walk goes by name and key identifier, so the certificates after the
+//!   leaf need not be the ones whose signatures verified. The runtime must use the closure of the request that opens
 //!   the connection, and never cache it past that request: it is dropped when
 //!   the identity generation it belongs to is replaced and its calls have
 //!   finished, and calling a dropped closure throws, which refuses the
-//!   connection.
+//!   connection. The in-fleet calls of a transport with an ambient
+//!   [`PeerPolicy`] (`HttpTransport::ambient_with`) carry a closure that asks
+//!   the policy in place of the rule over the URL label, one per identity
+//!   generation, under an `owner` of the transport's own.
+//! - **Path proof.** On a policed call Rust takes the presented certificates
+//!   only as candidates and proves the leaf, for server authentication and
+//!   within the root's path length, to the anchor it set as `ca` (an anchored
+//!   call) or to the trust bundle of its own identity (an ambient one). The
+//!   policy is shown that proven path alone; a chain that does not prove is
+//!   `PEER_IDENTITY_REFUSED`. The proof verifies Ed25519 and ECDSA P-256 with
+//!   SHA-256 certificate signatures only: a policed call over a chain signed
+//!   any other way (RSA, P-384) is refused, and the refusal says so. A bundle
+//!   that is not a usable anchor is `UNUSABLE_ANCHOR`.
 //! - **Response.** `body` carries the response bytes as the server sent them: the
 //!   runtime sends no `accept-encoding` and inflates nothing. Cancelling the
 //!   stream, or aborting `signal` at any point, resets the HTTP/2 stream with
@@ -134,12 +159,16 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use bytes::Bytes;
 use connectrpc::ConnectError;
 use http::{HeaderMap, Method, Response, StatusCode, Uri};
 use http_body_util::BodyExt as _;
 use js_sys::{Array, Function, Object, Promise, Reflect, Symbol, Uint8Array};
+use pki_types::UnixTime;
+use send_wrapper::SendWrapper;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
@@ -149,8 +178,10 @@ use crate::anchor::{self, ServerAnchor};
 use crate::client_identity::ClientIdentity;
 use crate::cookies::Visit;
 use crate::deadline;
-use crate::fetch::{AbortOnDrop, FetchBody, header_of, js_error};
+use crate::fetch::{AbortOnDrop, Anchoring, FetchBody, header_of, js_error};
 use crate::identity::{self, Profile, Refusal, Svid};
+use crate::path::{self, Unproven};
+use crate::policy::{PeerPolicy, Policed};
 
 /// The slot the runtime's `node` entry installs the exchange in.
 const EXCHANGE_SLOT: &str = "brefwiz.api-bones.node-exchange";
@@ -210,6 +241,58 @@ fn text(value: &str) -> JsValue {
     JsValue::from_str(value)
 }
 
+/// Why a peer check refused, and what it states in place of the identity the
+/// call expected.
+#[derive(Clone, Copy)]
+struct Refused {
+    refusal: Refusal,
+    detail: Option<&'static str>,
+}
+
+impl Refused {
+    fn stated(self, expected: &str) -> String {
+        self.detail.map_or_else(
+            || format!("the server did not present {expected}"),
+            str::to_owned,
+        )
+    }
+}
+
+impl From<Refusal> for Refused {
+    fn from(refusal: Refusal) -> Self {
+        Self {
+            refusal,
+            detail: None,
+        }
+    }
+}
+
+impl From<Unproven> for Refused {
+    fn from(unproven: Unproven) -> Self {
+        Self {
+            refusal: Refusal::PeerIdentityRefused,
+            detail: Some(unproven.detail()),
+        }
+    }
+}
+
+/// The chain a peer policy is shown: what the host presented, proven to the
+/// certificates of `anchor` live now, with the algorithms Rust verifies. The
+/// host's own chain never reaches a policy.
+fn proven(presented: &[Vec<u8>], anchor: &ServerAnchor) -> Result<Vec<Vec<u8>>, Refused> {
+    let now = anchor::now_unix();
+    let live = anchor
+        .live_chain(now)
+        .map_err(|_| Refusal::UnusableAnchor)?;
+    let at = UnixTime::since_unix_epoch(Duration::from_secs(u64::try_from(now).unwrap_or(0)));
+    Ok(path::prove(presented, &live, at, path::pure_algs())?)
+}
+
+/// What a rule of the leaf alone reads of a presented chain.
+fn leaf_of(chain: &[Vec<u8>]) -> &[Vec<u8>] {
+    &chain[..chain.len().min(1)]
+}
+
 /// What a call needs of the identity of the current generation to check one
 /// peer.
 struct PeerCheck {
@@ -217,27 +300,70 @@ struct PeerCheck {
     /// Refusals the closure has made, so a failed exchange can say whether it
     /// was a refused peer.
     refusals: Rc<Cell<u32>>,
+    /// What the last refusal was.
+    refused: Rc<Cell<Refused>>,
     closure: Closure<dyn Fn(JsValue) -> JsValue>,
 }
 
 impl PeerCheck {
+    /// The check of the in-fleet rule: the leaf is `expected`'s.
     fn new(expected: String) -> Self {
+        let want = expected.clone();
+        Self::checking(expected, move |chain| {
+            Ok(identity::admits(leaf_of(chain), &want)?)
+        })
+    }
+
+    /// The check of a policy, in place of the in-fleet rule. The policy is
+    /// shown the chain proven to `bundle`, the trust bundle of the identity.
+    fn policed(policed: Policed, bundle: &str) -> Self {
+        let anchor = ServerAnchor::from_pem(bundle.as_bytes());
+        Self::checking(
+            "an identity the caller's peer policy admits".to_owned(),
+            move |chain| {
+                let anchor = anchor.as_ref().map_err(|_| Refused {
+                    refusal: Refusal::UnusableAnchor,
+                    detail: Some("the trust bundle of the identity is not a usable anchor"),
+                })?;
+                Ok(policed.admit(&proven(chain, anchor)?)?)
+            },
+        )
+    }
+
+    /// The check that admits what `rule` admits of the `Uint8Array[]` of DER
+    /// the host hands over, answering the message the host fails the handshake
+    /// with.
+    fn checking(
+        expected: String,
+        rule: impl Fn(&[Vec<u8>]) -> Result<(), Refused> + 'static,
+    ) -> Self {
         let refusals = Rc::new(Cell::new(0_u32));
         let counted = Rc::clone(&refusals);
+        let refused = Rc::new(Cell::new(Refused::from(Refusal::PeerIdentityRefused)));
+        let last = Rc::clone(&refused);
         let want = expected.clone();
         let closure =
             Closure::<dyn Fn(JsValue) -> JsValue>::new(move |chain: JsValue| {
-                match admit(&chain, &want) {
+                match der_of(&chain)
+                    .map_err(Refused::from)
+                    .and_then(|der| rule(&der))
+                {
                     Ok(()) => JsValue::UNDEFINED,
-                    Err(detail) => {
+                    Err(refused) => {
                         counted.set(counted.get().saturating_add(1));
-                        text(&detail)
+                        last.set(refused);
+                        text(&format!(
+                            "{}: {}",
+                            refused.refusal.code(),
+                            refused.stated(&want)
+                        ))
                     }
                 }
             });
         Self {
             expected,
             refusals,
+            refused,
             closure,
         }
     }
@@ -247,21 +373,16 @@ impl PeerCheck {
     }
 }
 
-/// The verdict of [`identity::admits`] over the `Uint8Array[]` of DER the host
-/// hands over, as the message the host fails the handshake with.
-fn admit(chain: &JsValue, expected: &str) -> Result<(), String> {
-    let refused = || {
-        format!(
-            "{}: the server did not present {expected}",
-            identity::PEER_IDENTITY_REFUSED
-        )
-    };
-    let mut der = Vec::new();
-    for item in Array::from(chain).iter() {
-        let bytes = item.dyn_into::<Uint8Array>().map_err(|_| refused())?;
-        der.push(bytes.to_vec());
-    }
-    identity::admits(&der, expected).map_err(|_| refused())
+/// The DER of a `Uint8Array[]`; anything else in it refuses the peer.
+fn der_of(chain: &JsValue) -> Result<Vec<Vec<u8>>, Refusal> {
+    Array::from(chain)
+        .iter()
+        .map(|item| {
+            item.dyn_into::<Uint8Array>()
+                .map(|bytes| bytes.to_vec())
+                .map_err(|_| Refusal::PeerIdentityRefused)
+        })
+        .collect()
 }
 
 /// The checks of one anchored peer (a host and port), and the generation of the
@@ -272,9 +393,14 @@ struct AnchoredPeer {
     /// Refusals each closure has made, so a failed exchange can say which
     /// check refused.
     chain_refusals: Rc<Cell<u32>>,
+    /// What the last chain refusal states, when the chain did not prove.
+    unproven: Rc<Cell<Option<&'static str>>>,
     destination_refusals: Rc<Cell<u32>>,
-    /// Whether a SPIFFE ID is expected in place of a name of the host: the
-    /// chain check then refuses an identity, the host having verified the chain.
+    /// How often the caller's policy refused, and with what the last time.
+    policy_refused: Rc<Cell<(u32, Option<Refusal>)>>,
+    /// Whether a SPIFFE ID is expected, by the identity or a policy, in place
+    /// of a name of the host: the chain check then refuses an identity, the
+    /// host having verified the chain.
     expects_identity: bool,
     chain: Closure<dyn Fn(JsValue) -> JsValue>,
     destination: Closure<dyn Fn(JsValue) -> JsValue>,
@@ -286,13 +412,18 @@ impl AnchoredPeer {
         spiffe_ids: Arc<BTreeSet<String>>,
         fingerprint: String,
         generation: u32,
+        policy: Option<(Policed, ServerAnchor)>,
     ) -> Self {
         let chain_refusals = Rc::new(Cell::new(0_u32));
         let counted = Rc::clone(&chain_refusals);
-        let expects_identity = !spiffe_ids.is_empty();
-        let want = if expects_identity {
+        let policy_refused = Rc::new(Cell::new((0_u32, None::<Refusal>)));
+        let by_policy = Rc::clone(&policy_refused);
+        let expects_identity = !spiffe_ids.is_empty() || policy.is_some();
+        let want = if !spiffe_ids.is_empty() {
             let ids: Vec<&str> = spiffe_ids.iter().map(String::as_str).collect();
             ids.join(" or ")
+        } else if policy.is_some() {
+            "an identity the peer policy accepts".to_owned()
         } else {
             host.to_owned()
         };
@@ -301,24 +432,52 @@ impl AnchoredPeer {
         } else {
             identity::PEER_ANCHOR_REFUSED
         };
+        let unproven = Rc::new(Cell::new(None::<&'static str>));
+        let why = Rc::clone(&unproven);
         let chain = Closure::<dyn Fn(JsValue) -> JsValue>::new(move |chain: JsValue| {
-            let mut der = Vec::new();
-            let admitted = Array::from(&chain).iter().all(|item| {
-                item.dyn_into::<Uint8Array>()
-                    .map(|bytes| der.push(bytes.to_vec()))
-                    .is_ok()
-            }) && if expects_identity {
-                identity::admits_any(&der, &spiffe_ids).is_ok()
-            } else {
-                anchor::admits_host(&der, &want).is_ok()
-            };
-            if admitted {
-                JsValue::UNDEFINED
-            } else {
+            let der = der_of(&chain).ok();
+            let admitted = der.as_deref().filter(|der| {
+                if !spiffe_ids.is_empty() {
+                    identity::admits_any(leaf_of(der), &spiffe_ids).is_ok()
+                } else if policy.is_none() {
+                    anchor::admits_host(leaf_of(der), &want).is_ok()
+                } else {
+                    // The policy's accepted SPIFFE IDs, asked next, stand in
+                    // place of the host name.
+                    true
+                }
+            });
+            let Some(der) = admitted else {
+                why.set(None);
                 counted.set(counted.get().saturating_add(1));
-                text(&format!(
+                return text(&format!(
                     "{refusal}: the server's certificate does not name {want}"
+                ));
+            };
+            let Some((policed, anchor)) = &policy else {
+                return JsValue::UNDEFINED;
+            };
+            let chain = match proven(der, anchor) {
+                Ok(chain) => chain,
+                Err(unproven) => {
+                    why.set(unproven.detail);
+                    counted.set(counted.get().saturating_add(1));
+                    return text(&format!(
+                        "{}: {}",
+                        identity::PEER_IDENTITY_REFUSED,
+                        unproven.stated(&want)
+                    ));
+                }
+            };
+            if let Err(refused) = policed.admit(&chain) {
+                let (count, _) = by_policy.get();
+                by_policy.set((count.saturating_add(1), Some(refused)));
+                text(&format!(
+                    "{}: the peer was refused by the caller's peer policy",
+                    refused.code()
                 ))
+            } else {
+                JsValue::UNDEFINED
             }
         });
         let destination_refusals = Rc::new(Cell::new(0_u32));
@@ -340,7 +499,9 @@ impl AnchoredPeer {
             fingerprint,
             generation,
             chain_refusals,
+            unproven,
             destination_refusals,
+            policy_refused,
             expects_identity,
             chain,
             destination,
@@ -348,17 +509,153 @@ impl AnchoredPeer {
     }
 }
 
+/// The anchored peers called, by `host:port`.
+type AnchoredPeers = HashMap<String, Rc<AnchoredPeer>>;
+
 thread_local! {
-    /// The anchored peers this module instance has called, by `host:port`. A
+    /// The anchored peers this module instance has called without a policy. A
     /// peer whose anchor changed gets the next generation, so the exchange
     /// closes the sessions of the old anchor.
-    static ANCHORED: RefCell<HashMap<String, Rc<AnchoredPeer>>> = RefCell::default();
+    static ANCHORED: RefCell<AnchoredPeers> = RefCell::default();
+}
+
+/// The policy of one transport and its clones. Their calls keep peer checks of
+/// their own and state an exchange owner of their own, so neither side of the
+/// policy is served a session the other opened.
+pub(crate) struct Policing {
+    policed: Policed,
+    /// Unique among the policed transports of this module instance.
+    id: u64,
+    peers: SendWrapper<RefCell<AnchoredPeers>>,
+}
+
+impl Policing {
+    pub(crate) fn new(policed: Policed) -> Self {
+        Self {
+            policed,
+            id: next_policy_id(),
+            peers: SendWrapper::new(RefCell::default()),
+        }
+    }
+
+    /// The exchange owner of these calls, under the module's `owner`.
+    fn owner(&self, owner: &str) -> String {
+        policed_owner(owner, self.id)
+    }
+}
+
+impl Drop for Policing {
+    fn drop(&mut self) {
+        release_owner(self.id);
+    }
+}
+
+impl Drop for Ambient {
+    fn drop(&mut self) {
+        release_owner(self.id);
+    }
+}
+
+/// Tells the exchange to close the sessions of the transport `id`. A call holds
+/// its transport's policy until the response head arrived, so none is left to
+/// open a session afterwards. A host without the slot or without `release` holds
+/// nothing to tell.
+fn release_owner(id: u64) {
+    let Ok(exchange) = installed() else {
+        return;
+    };
+    let release = Reflect::get(&exchange, &text("release"))
+        .ok()
+        .and_then(|value| value.dyn_into::<Function>().ok());
+    let owner = WORKLOAD
+        .try_with(|workload| workload.owner.clone())
+        .ok()
+        .flatten();
+    if let (Some(release), Some(owner)) = (release, owner) {
+        let _released = release.call1(&exchange, &text(&policed_owner(&owner, id)));
+    }
+}
+
+/// An id no other policed transport of this module instance has.
+fn next_policy_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+fn policed_owner(owner: &str, id: u64) -> String {
+    format!("{owner}/p{id}")
+}
+
+/// The policy of one ambient transport and its clones, standing in place of the
+/// in-fleet rule over the URL label. The check is built for the identity the
+/// call is made with, so a new identity is a new check, told its SPIFFE ID, on
+/// sessions of a new generation.
+pub(crate) struct Ambient {
+    policy: Arc<dyn PeerPolicy>,
+    id: u64,
+    /// The check of the newest identity called with, and its generation.
+    check: SendWrapper<RefCell<Option<(u32, Rc<PeerCheck>)>>>,
+}
+
+impl Ambient {
+    pub(crate) fn new(policy: Arc<dyn PeerPolicy>) -> Self {
+        Self {
+            policy,
+            id: next_policy_id(),
+            check: SendWrapper::new(RefCell::default()),
+        }
+    }
+
+    fn owner(&self, owner: &str) -> String {
+        policed_owner(owner, self.id)
+    }
+
+    fn check_for(&self, identity: &Identity) -> Rc<PeerCheck> {
+        let mut held = self.check.borrow_mut();
+        match &*held {
+            Some((generation, check)) if *generation == identity.generation => {
+                return Rc::clone(check);
+            }
+            _ => {}
+        }
+        let own = Some(identity.svid.spiffe_id.clone());
+        let check = Rc::new(PeerCheck::policed(
+            Policed::new(Arc::clone(&self.policy), own),
+            &identity.svid.bundle_pem,
+        ));
+        *held = Some((identity.generation, Rc::clone(&check)));
+        check
+    }
 }
 
 fn anchored_peer(
     target: &Target,
     anchor: &ServerAnchor,
     presented: Option<&ClientIdentity>,
+    policing: Option<&Policing>,
+) -> Rc<AnchoredPeer> {
+    match policing {
+        Some(policing) => peer_in(
+            &mut policing.peers.borrow_mut(),
+            target,
+            anchor,
+            presented,
+            Some(&policing.policed),
+        ),
+        None => {
+            ANCHORED.with(|peers| peer_in(&mut peers.borrow_mut(), target, anchor, presented, None))
+        }
+    }
+}
+
+/// The checks of `target` kept in `peers`, built anew when what they check
+/// changed.
+fn peer_in(
+    peers: &mut AnchoredPeers,
+    target: &Target,
+    anchor: &ServerAnchor,
+    presented: Option<&ClientIdentity>,
+    policed: Option<&Policed>,
 ) -> Rc<AnchoredPeer> {
     // A change of anchor, of presented identity or of expected peer is a new
     // generation, so no session outlives what it was opened under.
@@ -366,25 +663,23 @@ fn anchored_peer(
         || anchor.fingerprint().to_owned(),
         |presented| format!("{} {}", anchor.fingerprint(), presented.fingerprint()),
     );
-    ANCHORED.with(|peers| {
-        let mut peers = peers.borrow_mut();
-        let key = format!("{}:{}", target.host, target.port);
-        let next = match peers.get(&key) {
-            Some(known) if known.fingerprint == fingerprint => {
-                return Rc::clone(known);
-            }
-            Some(known) => known.generation.saturating_add(1),
-            None => 1,
-        };
-        let peer = Rc::new(AnchoredPeer::new(
-            &target.host,
-            presented.map_or_else(Arc::default, |presented| Arc::clone(presented.peers())),
-            fingerprint,
-            next,
-        ));
-        peers.insert(key, Rc::clone(&peer));
-        peer
-    })
+    let key = format!("{}:{}", target.host, target.port);
+    let next = match peers.get(&key) {
+        Some(known) if known.fingerprint == fingerprint => {
+            return Rc::clone(known);
+        }
+        Some(known) => known.generation.saturating_add(1),
+        None => 1,
+    };
+    let peer = Rc::new(AnchoredPeer::new(
+        &target.host,
+        presented.map_or_else(Arc::default, |presented| Arc::clone(presented.peers())),
+        fingerprint,
+        next,
+        policed.map(|policed| (policed.clone(), anchor.clone())),
+    ));
+    peers.insert(key, Rc::clone(&peer));
+    peer
 }
 
 /// One generation of the caller's identity: an X509-SVID, and the peer checks
@@ -733,14 +1028,17 @@ impl Target {
 /// Sends a request through the host exchange and returns the response head and
 /// its body stream.
 pub(crate) async fn send(
-    anchor: Option<&ServerAnchor>,
-    presented: Option<&ClientIdentity>,
+    anchoring: Option<&Anchoring>,
+    ambient: Option<&Ambient>,
     method: &Method,
     uri: &Uri,
     headers: &HeaderMap,
     payload: &Bytes,
     mut visit: Option<Visit>,
 ) -> Result<Response<FetchBody>, ConnectError> {
+    let anchor = anchoring.map(|pinned| &*pinned.anchor);
+    let presented = anchoring.and_then(|pinned| pinned.identity.as_ref());
+    let policing = anchoring.and_then(|pinned| pinned.policing.as_deref());
     let exchange = installed().map_err(|error| match anchor {
         Some(_) => Refusal::UnusableAnchor.into_error(
             "this Node host has no api-bones exchange: load the SDK runtime's node entry",
@@ -750,6 +1048,11 @@ pub(crate) async fn send(
     let owner = WORKLOAD
         .with(|workload| workload.owner.clone())
         .ok_or_else(no_owner)?;
+    let owner = match (policing, ambient) {
+        (Some(policing), _) => policing.owner(&owner),
+        (None, Some(ambient)) => ambient.owner(&owner),
+        (None, None) => owner,
+    };
     let target = Target::of(uri)?;
     if anchor.is_some() {
         let authority = uri.authority().map_or("", |authority| authority.as_str());
@@ -763,7 +1066,16 @@ pub(crate) async fn send(
             target.host
         ))
     })?;
-    let anchored = anchor.map(|anchor| (anchored_peer(&target, anchor, presented), anchor));
+    // An ambient policy is asked about workloads of the fleet only: nothing
+    // else is checked by it, so nothing else is dialed.
+    if ambient.is_some() && profile == Profile::Public {
+        return Err(Refusal::PeerDestinationRefused
+            .into_error(&format!("{} is not a workload of the fleet", target.host)));
+    }
+    let anchored = anchor.map(|anchor| {
+        let peer = anchored_peer(&target, anchor, presented, policing);
+        (peer, anchor)
+    });
 
     let anchored_connect = match &anchored {
         Some((peer, anchor)) => {
@@ -800,20 +1112,27 @@ pub(crate) async fn send(
             }
             (None, Profile::InFleet { label }) => {
                 let identity = current_identity(&target.host).await?;
-                let peer = identity::peer_spiffe_id(&identity.svid.spiffe_id, &label)
-                    .map_err(|refusal| refusal.into_error(&identity.svid.spiffe_id))?;
-                let check = identity.check_for(&peer);
+                let check = match ambient {
+                    Some(ambient) => ambient.check_for(&identity),
+                    None => {
+                        let peer = identity::peer_spiffe_id(&identity.svid.spiffe_id, &label)
+                            .map_err(|refusal| refusal.into_error(&identity.svid.spiffe_id))?;
+                        identity.check_for(&peer)
+                    }
+                };
                 let tls = object(&[
                     ("ca", text(&identity.svid.bundle_pem)),
                     ("cert", text(&identity.svid.cert_pem)),
                     ("key", text(&identity.svid.key_pem)),
                 ]);
                 let generation = identity.generation;
+                // The body keeps the check's closure as long as the identity.
+                let held = Rc::new((identity, Rc::clone(&check)));
                 (
                     target.connect(tls.into()),
                     generation,
                     Some(check),
-                    Some(identity as Rc<dyn Any>),
+                    Some(held as Rc<dyn Any>),
                 )
             }
         };
@@ -836,8 +1155,12 @@ pub(crate) async fn send(
         anchored: anchored.as_ref().map(|(peer, _)| &**peer),
     };
     let refusals_before = check.as_ref().map_or(0, |check| check.refusals.get());
-    let anchored_before = anchored.as_ref().map_or((0, 0), |(peer, _)| {
-        (peer.chain_refusals.get(), peer.destination_refusals.get())
+    let anchored_before = anchored.as_ref().map_or((0, 0, 0), |(peer, _)| {
+        (
+            peer.chain_refusals.get(),
+            peer.destination_refusals.get(),
+            peer.policy_refused.get().0,
+        )
     });
     let failed = |error: JsValue| match &anchored {
         Some((peer, _)) => anchored_error(&error, peer, anchored_before),
@@ -955,22 +1278,25 @@ fn exchange_error(
         return js_error(error);
     };
     let code = lookup(error, &["code"]).and_then(|value| value.as_string());
-    if check.refusals.get() > refusals_before
-        || code
-            .as_deref()
-            .is_some_and(identity::is_verification_failure)
+    let refused = if check.refusals.get() > refusals_before {
+        check.refused.get()
+    } else if code
+        .as_deref()
+        .is_some_and(identity::is_verification_failure)
     {
-        return Refusal::PeerIdentityRefused
-            .into_error(&format!("the server did not present {}", check.expected));
-    }
-    js_error(error)
+        Refused::from(Refusal::PeerIdentityRefused)
+    } else {
+        return js_error(error);
+    };
+    refused.refusal.into_error(&refused.stated(&check.expected))
 }
 
 /// The Connect error of a rejected anchored exchange: a refused destination
-/// when the destination check refused, a refused peer when the chain check
+/// when the destination check refused, the policy's own refusal when the
+/// policy refused, a refused peer when the chain check
 /// refused or the host's rejection is a chain verification failure, otherwise
 /// what the host raised.
-fn anchored_error(error: &JsValue, peer: &AnchoredPeer, before: (u32, u32)) -> ConnectError {
+fn anchored_error(error: &JsValue, peer: &AnchoredPeer, before: (u32, u32, u32)) -> ConnectError {
     let code = lookup(error, &["code"]).and_then(|value| value.as_string());
     if peer.destination_refusals.get() > before.1
         || code.as_deref() == Some(identity::PEER_DESTINATION_REFUSED)
@@ -978,9 +1304,16 @@ fn anchored_error(error: &JsValue, peer: &AnchoredPeer, before: (u32, u32)) -> C
         return Refusal::PeerDestinationRefused
             .into_error("the peer is at an address that is never dialed");
     }
+    let (count, refused) = peer.policy_refused.get();
+    if let Some(refused) = refused.filter(|_| count > before.2) {
+        return refused.into_error("the peer was refused by the caller's peer policy");
+    }
     if peer.expects_identity && peer.chain_refusals.get() > before.0 {
-        return Refusal::PeerIdentityRefused
-            .into_error("the peer did not present the expected identity");
+        return Refusal::PeerIdentityRefused.into_error(
+            peer.unproven
+                .get()
+                .unwrap_or("the peer did not present the expected identity"),
+        );
     }
     if peer.chain_refusals.get() > before.0
         || code

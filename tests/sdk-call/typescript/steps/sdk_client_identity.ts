@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
- * The TypeScript answer to `tests/sdk-call/features/sdk_client_identity.feature`:
- * each caller is an SDK of the generated wrapper whose session holds a client
+ * The TypeScript answer to `tests/sdk-call/features/sdk_client_identity.feature`
+ * and `sdk_client_identity_fault.feature`: each caller is an SDK of the generated wrapper whose session holds a client
  * certificate, against servers that require one. Every certificate is made when
  * its scenario runs.
  */
@@ -36,7 +36,8 @@ interface Server {
 interface Holds {
   authority: string;
   trust?: string;
-  peer?: string;
+  peers?: readonly string[];
+  undeclared?: Readonly<Record<string, string>>;
   ownKey: boolean;
 }
 
@@ -51,7 +52,8 @@ interface Caller {
   chainPem: string;
   keyPem: string;
   trustPem: string;
-  peerSpiffeId?: string;
+  peerSpiffeIds?: readonly string[];
+  undeclared?: Readonly<Record<string, string>>;
   trust: string;
 }
 
@@ -163,7 +165,8 @@ function admit(world: SdkCallWorld, name: string, holds: Holds): void {
     chainPem: leaf.cert,
     keyPem: holds.ownKey ? leaf.key : issue(scenario, issuer, "another", "clientAuth", []).key,
     trustPem: holds.trust === undefined ? "" : named(scenario.authorities, holds.trust).cert,
-    ...(holds.peer === undefined ? {} : { peerSpiffeId: holds.peer }),
+    ...(holds.peers === undefined ? {} : { peerSpiffeIds: holds.peers }),
+    ...(holds.undeclared === undefined ? {} : { undeclared: holds.undeclared }),
     trust: holds.trust ?? "",
   });
 }
@@ -197,7 +200,19 @@ Given("the caller {string} holds a certificate of {string} and trusts {string}",
 });
 
 Given("the caller {string} holds a certificate of {string}, trusts {string} and expects {string}", function (this: SdkCallWorld, name: string, issuer: string, trust: string, peer: string) {
-  admit(this, name, { authority: issuer, trust, peer, ownKey: true });
+  admit(this, name, { authority: issuer, trust, peers: [peer], ownKey: true });
+});
+
+Given("the caller {string} holds a certificate of {string}, trusts {string} and expects {string} or {string}", function (this: SdkCallWorld, name: string, issuer: string, trust: string, first: string, second: string) {
+  admit(this, name, { authority: issuer, trust, peers: [first, second], ownKey: true });
+});
+
+Given("the caller {string} holds a certificate of {string}, trusts {string} and expects an empty set of SPIFFE IDs", function (this: SdkCallWorld, name: string, issuer: string, trust: string) {
+  admit(this, name, { authority: issuer, trust, peers: [], ownKey: true });
+});
+
+Given("the caller {string} holds a certificate of {string}, trusts {string} and states {string} as {string}", function (this: SdkCallWorld, name: string, issuer: string, trust: string, value: string, member: string) {
+  admit(this, name, { authority: issuer, trust, undeclared: { [member]: value }, ownKey: true });
 });
 
 Given("the caller {string} holds a certificate of {string} with the key of another and trusts {string}", function (this: SdkCallWorld, name: string, issuer: string, trust: string) {
@@ -208,11 +223,11 @@ Given("the caller {string} holds a certificate of {string} and trusts no authori
   admit(this, name, { authority: issuer, ownKey: true });
 });
 
-// One `WhoAmI`; the session's credential offers a header a session with a
-// certificate never sends.
+// One `WhoAmI` of an SDK; the session's credential offers a header a session
+// with a certificate never sends.
 When(/^"([^"]*)" asks "([^"]*)" (over plain HTTP )?who they are through the SDK$/, async function (this: SdkCallWorld, name: string, server: string, clear: string | null | undefined) {
   const scenario = scenarioOf(this);
-  const { chainPem, keyPem, trustPem, peerSpiffeId } = named(scenario.callers, name);
+  const { chainPem, keyPem, trustPem, peerSpiffeIds, undeclared } = named(scenario.callers, name);
   const baseUrl = `${clear ? "http" : "https"}://${named(scenario.servers, server).address}`;
   this.answeredSession = undefined;
   this.refusal = undefined;
@@ -221,7 +236,7 @@ When(/^"([^"]*)" asks "([^"]*)" (over plain HTTP )?who they are through the SDK$
       {
         credential: async () => ({ subject: name, org: "acme", headers: { authorization: "Bearer of-someone" } }),
         onUnauthenticated: () => {},
-        clientIdentity: { chainPem, keyPem, trustPem, ...(peerSpiffeId === undefined ? {} : { peerSpiffeId }) },
+        clientIdentity: { chainPem, keyPem, trustPem, ...(peerSpiffeIds === undefined ? {} : { peerSpiffeIds }), ...undeclared },
       },
       { baseUrl },
     );

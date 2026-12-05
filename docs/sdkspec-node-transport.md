@@ -174,11 +174,26 @@ only, so browser bundles never see `node:http2`):
 - The peer-admissible callback is a wasm-bindgen `Closure` created in Rust per
   transport and generation and carried in the request. JS never builds or
   chooses it. Node verifies the chain against `ca`; `checkServerIdentity`
-  hands the full presented chain to the Closure, which checks the URI SAN.
+  hands the presented chain to the Closure, which checks the URI SAN of the
+  leaf.
+- The host's chain is trusted for its leaf only: its issuer walk goes by name
+  and key identifier, so the certificates after the leaf need not be the ones
+  whose signatures verified. On a policed call Rust takes them as candidates
+  and proves the leaf again, for server authentication and within the root's
+  path length, to the anchor Rust set as `ca` (an anchored call) or to the
+  trust bundle of the identity (an ambient one). The policy is shown that
+  proven path alone; a chain that does not prove is `PEER_IDENTITY_REFUSED`.
+- The proof verifies Ed25519 and ECDSA P-256 with SHA-256 certificate
+  signatures only. A policed call over a chain signed any other way (RSA,
+  P-384) is refused, and the refusal says so. A bundle that is not a usable
+  anchor is `UNUSABLE_ANCHOR`.
 - Sessions are pooled per (owner, connect, generation). A newer generation
   closes the idle sessions of older ones of the same owner; generations are
   compared only within an owner. Each pooled session keeps its own
   generation's Closure, dropped when those sessions close.
+- A transport with a peer policy has an owner of its own. Dropping its last
+  holder calls `release(owner)` on the exchange, which closes that owner's
+  sessions once the calls on them finished.
 - Abort resets the stream with CANCEL. A dropped body or an idle session holds
   no handle that keeps the host process alive.
 - Rust speaks the SPIFFE Workload API itself over the Unix form (gRPC frames,
@@ -328,7 +343,9 @@ when any of these holds:
 Unit proof (`make ci-coverage`):
 - the in-fleet host test and the check order against the loopback rule;
 - the Workload API frame encoding and decoding;
-- the SAN check over the full chain, and `UNUSABLE_PEER_IDENTITY`;
+- the SAN check of the leaf, and `UNUSABLE_PEER_IDENTITY`;
+- the path proof of a policed call: only the proven path reaches the policy,
+  and its `wasm32` signature algorithms agree with the native verifier;
 - the generation bump and the per-owner pool;
 - two module instances with crossed generations each admit only their own peer
   (runtime unit tests).

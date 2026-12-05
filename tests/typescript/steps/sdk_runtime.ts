@@ -29,7 +29,9 @@ import {
   FormatErrorOptionError,
   JsSpanSink,
   PageError,
+  RUNTIME_BOUNDARY,
   callCtx,
+  hostOf,
   isCursorRejected,
   lazyOnce,
   mapCallError,
@@ -39,6 +41,9 @@ import {
   type ErrorCatalog,
   type FormatErrorBinding,
   type FormattedError,
+  type SdkClientIdentity,
+  type SdkHost,
+  type SdkSession,
 } from "@brefwiz/api-bones-sdk-runtime";
 import {
   CallErrorSchema,
@@ -130,6 +135,8 @@ interface RuntimeWorld extends World {
   wasmInputResult?: URL | Uint8Array;
   refusal?: unknown;
   exampleLocales?: string[];
+  identitySession?: SdkSession;
+  host?: SdkHost;
   corpusLocales?: string[];
   catalogLocales?: string[];
 }
@@ -700,6 +707,36 @@ Then(
 Then("the start ran once and every call received its one result", function (this: RuntimeWorld) {
   assert.equal(this.counter?.runs, 1);
   assert.deepEqual(this.lazyResults, ["started", "started", "started"]);
+});
+
+// --- boundary ---
+
+/** PEM members the runtime hands on unread; the core is what parses them. */
+const identityPems = { chainPem: "chain", keyPem: "key", trustPem: "trust" };
+
+Given(
+  "a session whose client identity expects the server {string} or {string}",
+  function (this: RuntimeWorld, first: string, second: string) {
+    const clientIdentity: SdkClientIdentity = { ...identityPems, peerSpiffeIds: [first, second] };
+    this.identitySession = { credential: "anonymous", clientIdentity };
+  },
+);
+
+When("the host of that session is built", function (this: RuntimeWorld) {
+  assert.ok(this.identitySession !== undefined, "no session given");
+  const host = hostOf(this.identitySession, new JsSpanSink());
+  this.host = host;
+});
+
+Then(
+  "the host carries the client identity expecting {string} or {string}",
+  function (this: RuntimeWorld, first: string, second: string) {
+    assert.deepEqual(this.host?.clientIdentity, { ...identityPems, peerSpiffeIds: [first, second] });
+  },
+);
+
+Then("the runtime boundary is {int}", function (this: RuntimeWorld, boundary: number) {
+  assert.equal(RUNTIME_BOUNDARY, boundary);
 });
 
 // --- wasm loader input ---

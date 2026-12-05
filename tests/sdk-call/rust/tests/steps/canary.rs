@@ -7,48 +7,54 @@ use api_bones_sdk_call_contract_rust::{Kind, canary_goes_red};
 use api_bones_sdk_testkit::canary::{ALL, Form};
 
 macro_rules! canaries {
-    ($($name:ident => $form:ident),+ $(,)?) => {
+    ($kind:expr) => {
+        canaries!(
+            $kind;
+            value => Value,
+            values => Values,
+            static_answer => Static,
+            pages => Pages,
+            items => Items,
+            page => Page,
+            from_cache => FromCache,
+            over => Over,
+            ticks => Ticks,
+            batch => Batch,
+            error => Error,
+            no_error => NoError,
+            span => Span,
+            host => Host,
+            tracer => Tracer,
+            cache => Cache,
+            surface => Surface,
+        );
+    };
+    ($kind:expr; $($name:ident => $form:ident),+ $(,)?) => {
         $(
-            mod $name {
-                use super::*;
-
-                #[test]
-                fn direct() {
-                    assert!(canary_goes_red(Kind::Direct, Form::$form));
-                }
-
-                #[test]
-                fn ffi() {
-                    assert!(canary_goes_red(Kind::Ffi, Form::$form));
-                }
+            #[test]
+            fn $name() {
+                assert!(canary_goes_red($kind, Form::$form));
             }
         )+
 
-        const TESTED: &[Form] = &[$(Form::$form),+];
+        pub(super) const TESTED: &[Form] = &[$(Form::$form),+];
     };
 }
 
-canaries!(
-    value => Value,
-    values => Values,
-    static_answer => Static,
-    pages => Pages,
-    items => Items,
-    page => Page,
-    from_cache => FromCache,
-    over => Over,
-    ticks => Ticks,
-    batch => Batch,
-    error => Error,
-    no_error => NoError,
-    span => Span,
-    host => Host,
-    tracer => Tracer,
-    cache => Cache,
-    surface => Surface,
-);
+mod direct {
+    use super::*;
+
+    canaries!(Kind::Direct);
+}
+
+mod ffi {
+    use super::*;
+
+    canaries!(Kind::Ffi);
+}
 
 #[test]
 fn every_form_has_its_tests() {
-    assert_eq!(TESTED, ALL);
+    assert_eq!(direct::TESTED, ALL);
+    assert_eq!(ffi::TESTED, ALL);
 }

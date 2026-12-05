@@ -3,7 +3,8 @@
 # Proves the error-catalog build helper end to end: its build script calls
 # `api_bones_i18n::emitters::embed_and_check_error_catalogs` the way an
 # emitting crate's does, and the crate includes the table with
-# `emitter_error_catalogs!`.
+# `emitter_error_catalogs!`. It also registers its catalogs as an emitter with
+# `build::emit_error_catalogs` and `error_catalogs!`.
 [package]
 name = "api-bones-emitter-catalogs-fixture"
 version = "0.0.0"

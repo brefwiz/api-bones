@@ -134,7 +134,7 @@ fn routable_ip() -> IpAddr {
 struct Holds<'a> {
     authority: &'a str,
     trust: Option<&'a str>,
-    peer: Option<&'a str>,
+    peers: &'a [&'a str],
     own_key: bool,
 }
 
@@ -176,7 +176,7 @@ impl IdentityWorld {
             trust.as_bytes(),
             leaf.pem().as_bytes(),
             key.clone().into_bytes(),
-            holds.peer,
+            holds.peers,
         );
         let caller = Caller {
             session,
@@ -288,13 +288,16 @@ async fn the_identified_server(
 }
 
 #[given(expr = "the caller {string} holds a certificate of {string} and trusts {string}")]
+#[given(
+    expr = "the caller {string} holds a certificate of {string}, trusts {string} and expects an empty set of SPIFFE IDs"
+)]
 async fn holds(world: &mut IdentityWorld, name: String, authority: String, trust: String) {
     world.admit(
         &name,
         &Holds {
             authority: &authority,
             trust: Some(&trust),
-            peer: None,
+            peers: &[],
             own_key: true,
         },
     );
@@ -315,7 +318,29 @@ async fn holds_expecting(
         &Holds {
             authority: &authority,
             trust: Some(&trust),
-            peer: Some(&peer),
+            peers: &[&peer],
+            own_key: true,
+        },
+    );
+}
+
+#[given(
+    expr = "the caller {string} holds a certificate of {string}, trusts {string} and expects {string} or {string}"
+)]
+async fn holds_expecting_either(
+    world: &mut IdentityWorld,
+    name: String,
+    authority: String,
+    trust: String,
+    first: String,
+    second: String,
+) {
+    world.admit(
+        &name,
+        &Holds {
+            authority: &authority,
+            trust: Some(&trust),
+            peers: &[&first, &second],
             own_key: true,
         },
     );
@@ -335,7 +360,7 @@ async fn holds_another_key(
         &Holds {
             authority: &authority,
             trust: Some(&trust),
-            peer: None,
+            peers: &[],
             own_key: false,
         },
     );
@@ -348,7 +373,7 @@ async fn holds_trusting_none(world: &mut IdentityWorld, name: String, authority:
         &Holds {
             authority: &authority,
             trust: None,
-            peer: None,
+            peers: &[],
             own_key: true,
         },
     );
@@ -404,7 +429,7 @@ async fn rotates(world: &mut IdentityWorld, name: String, authority: String) {
         &Holds {
             authority: &authority,
             trust: Some(&trust),
-            peer: None,
+            peers: &[],
             own_key: true,
         },
     );

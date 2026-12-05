@@ -13,6 +13,7 @@ module.exports = {
     paths: [
       "../features/sdk_call.feature",
       "../features/sdk_client_identity.feature",
+      "../features/sdk_client_identity_fault.feature",
       "../features/sdk_client_module.feature",
       "../features/sdk_cookie_jar.feature",
       "../features/sdk_object.feature",

@@ -3,6 +3,7 @@
 //! `embed_and_check_error_catalogs` wrote from the build script.
 
 use api_bones_emitter_catalogs_fixture::ERROR_CATALOGS;
+use api_bones_i18n::{Args, ErrorIdentity, resolve};
 
 const EN: &str = include_str!("../catalogs/en.json");
 const FR: &str = include_str!("../catalogs/fr.json");
@@ -43,4 +44,20 @@ fn the_provenance_sidecar_is_not_a_catalog() {
             .iter()
             .all(|(_, locale, _)| *locale != "fr.sources")
     );
+}
+
+#[test]
+fn error_catalogs_registers_each_locale_for_its_emitter() {
+    let limit = ErrorIdentity::error(
+        "BAD_REQUEST",
+        Some("LIMIT"),
+        Some("acme-origin"),
+        Ok(Args::default()),
+    );
+    for (locale, title) in [
+        ("en", "Limit {limit, number} reached"),
+        ("fr", "Limite {limit, number} atteinte"),
+    ] {
+        assert_eq!(resolve(&limit, locale).unwrap().title, title, "{locale}");
+    }
 }

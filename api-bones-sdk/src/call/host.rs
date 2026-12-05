@@ -13,12 +13,19 @@
 //! `onResume(listener)` subscribes to its resume events, each `null` or absent
 //! where it has none. `cookieJar` (`load()`, `store(bytes)`) holds the bytes
 //! of a browser session for a host that is not a browser. `clientIdentity`
-//! (`chainPem`, `keyPem`, `trustPem` and optionally `peerSpiffeId`, all text)
-//! is the certificate such a host calls with and the closed CA set of the
-//! server it is presented to.
+//! (`chainPem`, `keyPem`, `trustPem`, all text, optionally `peerSpiffeIds`, an
+//! array of text, and no other member) is the certificate such a host calls
+//! with, the closed CA set of the server it is presented to and the SPIFFE IDs
+//! one of which that server must present.
 //!
 //! An interface a Layer 2 declares for its host to implement is asked through
-//! `HostInterface`, and every answer that is not the boolean `true` is a no.
+//! `HostInterface`. A method declared to return `bool` reads every answer that
+//! is not the boolean `true` as a no; one declared to return
+//! `Result<bool, HostUnavailable>` reads every answer that is not a boolean as
+//! a host that cannot answer. A returned rejection is swallowed, never read.
+//! One declared to return `HostBytes<'_>` passes its host an `AbortSignal`
+//! last and accepts a `Uint8Array`, returned or resolved; every other answer
+//! is a host that cannot answer, and nothing of it is read.
 
 /// The host's credential answer is not usable: it is not a function, not
 /// bytes, or ends before it names an answer. The call fails closed with
@@ -44,16 +51,19 @@ mod browser {
     use api_bones_page::RevisionCache;
     use api_bones_transport::ClientPresentation;
     use connectrpc::ConnectError;
-    use js_sys::{Array, Function, Promise, Reflect, Uint8Array};
+    use js_sys::{Array, ArrayBuffer, Function, Promise, Reflect, Uint8Array};
+    use wasm_bindgen::closure::Closure;
     use wasm_bindgen::{JsCast as _, JsValue};
     use wasm_bindgen_futures::JsFuture;
     use web_sys::AbortController;
 
     use super::{unanswered, unreadable};
+    use crate::HostBytes;
     use crate::boundary::credential_read;
     use crate::call::jar::JarCell;
     use crate::call::web_signals::WebSignals;
     use crate::call::{CallEnv, HostStore, Notify, StoreFault, StoreScope};
+    use crate::error::HostUnavailable;
     use crate::span::JsSink;
 
     /// The host member that holds the store of each scope.
@@ -70,9 +80,24 @@ mod browser {
             .ok()
     }
 
+    thread_local! {
+        /// A callback that discards the settlement it is given.
+        static IGNORE: Closure<dyn Fn(JsValue)> = Closure::new(|_: JsValue| {});
+    }
+
+    /// Handles a thenable no caller awaits, so its rejection is not reported
+    /// as unhandled. Neither the value nor the reason is read.
+    fn ignore_rejection(answer: &JsValue) {
+        if let Some(then) = function(answer, "then") {
+            IGNORE.with(|ignore| {
+                let _ = then.call2(answer, ignore.as_ref(), ignore.as_ref());
+            });
+        }
+    }
+
     /// A host object that implements an interface the Layer 2 declares. Its
-    /// methods are asked synchronously and answer a boolean; the host may
-    /// refuse and can never grant by accident.
+    /// methods answer a boolean, asked synchronously, or bytes, which may
+    /// come later; the host may refuse and can never grant by accident.
     pub struct HostInterface {
         host: JsValue,
     }
@@ -85,20 +110,84 @@ mod browser {
             Self { host }
         }
 
+        /// The boolean the host's `method` returns for `args`, `None` when
+        /// there is none.
+        fn boolean(&self, method: &str, args: &[JsValue]) -> Option<bool> {
+            if !self.host.is_object() {
+                return None;
+            }
+            let ask = function(&self.host, method)?;
+            let answer = ask
+                .apply(&self.host, &args.iter().collect::<Array>())
+                .ok()?;
+            let boolean = answer.as_bool();
+            if boolean.is_none() {
+                ignore_rejection(&answer);
+            }
+            boolean
+        }
+
         /// What the host's `method` answers `args`: `true` only when it
         /// returns the boolean `true`. A host that is not an object, a member
         /// that is absent, unreadable or not a function, a call that throws
         /// and an answer of any other type are all `false`. A promise is such
-        /// an answer: nothing is awaited.
+        /// an answer: nothing is awaited, and its rejection is swallowed.
         #[must_use]
         pub fn ask_bool(&self, method: &str, args: &[JsValue]) -> bool {
-            if !self.host.is_object() {
-                return false;
-            }
-            function(&self.host, method)
-                .and_then(|ask| ask.apply(&self.host, &args.iter().collect::<Array>()).ok())
-                .and_then(|answer| answer.as_bool())
-                .unwrap_or(false)
+            self.boolean(method, args).unwrap_or(false)
+        }
+
+        /// The boolean the host's `method` returns for `args`.
+        ///
+        /// # Errors
+        ///
+        /// [`HostUnavailable`] in every case [`HostInterface::ask_bool`]
+        /// answers `false` without the host having returned `false`. What
+        /// was thrown or rejected is never read.
+        pub fn try_ask_bool(
+            &self,
+            method: &str,
+            args: &[JsValue],
+        ) -> Result<bool, HostUnavailable> {
+            self.boolean(method, args).ok_or(HostUnavailable)
+        }
+
+        /// The bytes the host's `method` answers `args` followed by an
+        /// `AbortSignal`: a `Uint8Array`, returned or resolved. The host is
+        /// asked when the future is first polled. The signal is aborted when
+        /// the future is dropped before it settled, never after.
+        ///
+        /// # Errors
+        ///
+        /// [`HostUnavailable`] when the host is not an object, the member is
+        /// absent, unreadable or not a function, the call throws, the promise
+        /// rejects, or the answer is anything but a `Uint8Array`. What was
+        /// thrown, rejected or answered instead is never read.
+        #[must_use]
+        pub fn ask_bytes(&self, method: &str, args: &[JsValue]) -> HostBytes<'_> {
+            let method = method.to_owned();
+            let args = args.iter().collect::<Array>();
+            Box::pin(async move {
+                if !self.host.is_object() {
+                    return Err(HostUnavailable);
+                }
+                let ask = function(&self.host, &method).ok_or(HostUnavailable)?;
+                let signal = ReadSignal::new().map_err(|_| HostUnavailable)?;
+                args.push(&signal.signal());
+                let answer = match ask.apply(&self.host, &args) {
+                    Ok(answer) => JsFuture::from(Promise::resolve(&answer)).await,
+                    Err(thrown) => Err(thrown),
+                };
+                signal.settled();
+                answer
+                    .ok()
+                    // A value that only inherits from `Uint8Array.prototype`
+                    // is not a view and would throw on being copied.
+                    .filter(|answer| ArrayBuffer::is_view(answer))
+                    .and_then(|answer| answer.dyn_into::<Uint8Array>().ok())
+                    .map(|bytes| bytes.to_vec())
+                    .ok_or(HostUnavailable)
+            })
         }
     }
 
@@ -119,9 +208,9 @@ mod browser {
         REVISIONS.with(RevisionCache::clear);
     }
 
-    /// The signal a credential read runs under: aborted when the read is
+    /// The signal a read of the host runs under: aborted when the read is
     /// dropped before it settled, so a call that is abandoned or out of
-    /// budget does not leave the host's token request running.
+    /// budget does not leave the host's work running.
     struct ReadSignal(Option<AbortController>);
 
     impl ReadSignal {
@@ -262,13 +351,17 @@ mod browser {
         }
     }
 
+    /// The members a `clientIdentity` may state. A member outside them is
+    /// refused, so a misspelled pin never leaves a server unpinned.
+    const IDENTITY_MEMBERS: [&str; 4] = ["chainPem", "keyPem", "trustPem", "peerSpiffeIds"];
+
     /// The `clientIdentity` object of the host as a presentation; `None`
     /// when the host states none. A stated identity that is not usable is the
     /// refusal of the env, never an env without one.
     fn client_identity(host: &JsValue) -> Option<Result<ClientPresentation, ConnectError>> {
         let unusable = || {
             ConnectError::invalid_argument(
-                "the host's clientIdentity must hold chainPem, keyPem, trustPem and optionally peerSpiffeId as text",
+                "the host's clientIdentity must hold chainPem, keyPem and trustPem as text and optionally peerSpiffeIds as an array of text, and nothing else",
             )
         };
         let held = match Reflect::get(host, &JsValue::from_str("clientIdentity")) {
@@ -277,20 +370,40 @@ mod browser {
         };
         let stated = || {
             let held = held.map_err(|_| unusable())?;
+            let known = |key: JsValue| {
+                key.as_string()
+                    .is_some_and(|key| IDENTITY_MEMBERS.contains(&key.as_str()))
+            };
+            if !Reflect::own_keys(&held)
+                .map_err(|_| unusable())?
+                .iter()
+                .all(known)
+            {
+                return Err(unusable());
+            }
             let member =
                 |name| Reflect::get(&held, &JsValue::from_str(name)).map_err(|_| unusable());
             let text = |name| member(name)?.as_string().ok_or_else(unusable);
-            let peer = member("peerSpiffeId")?;
-            let peer = if peer.is_undefined() || peer.is_null() {
-                None
+            let peers = member("peerSpiffeIds")?;
+            let peers = if peers.is_undefined() || peers.is_null() {
+                Vec::new()
             } else {
-                Some(peer.as_string().ok_or_else(unusable)?)
+                let listed = peers.dyn_into::<Array>().map_err(|_| unusable())?;
+                (0..listed.length())
+                    .map(|index| {
+                        Reflect::get_u32(&listed, index)
+                            .ok()
+                            .and_then(|peer| peer.as_string())
+                            .ok_or_else(unusable)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
             };
+            let peers: Vec<&str> = peers.iter().map(String::as_str).collect();
             ClientPresentation::from_pem(
                 text("trustPem")?.as_bytes(),
                 text("chainPem")?.as_bytes(),
                 text("keyPem")?.into_bytes(),
-                peer.as_deref(),
+                &peers,
             )
         };
         Some(stated())

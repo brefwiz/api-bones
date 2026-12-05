@@ -241,6 +241,11 @@ impl ClientIdentity {
         &self.peers
     }
 
+    /// The SPIFFE ID the leaf presents, when it presents exactly one.
+    pub(crate) fn spiffe_id(&self) -> Option<String> {
+        identity::spiffe_id_of(self.chain.first()?)
+    }
+
     /// What tells one presented identity and peer expectation from another.
     pub(crate) fn fingerprint(&self) -> String {
         let mut digest = Sha256::new();
@@ -475,7 +480,8 @@ impl ClientPresentation {
     }
 
     /// The presentation a host language describes in PEM text: `trust` is the
-    /// closed CA set of the server, `peer` the SPIFFE ID it must present.
+    /// closed CA set of the server, `peers` the SPIFFE IDs one of which it must
+    /// present; with none it must name the URL host.
     ///
     /// # Errors
     /// `UNUSABLE_ANCHOR` for a trust that is not a usable anchor, otherwise
@@ -484,17 +490,13 @@ impl ClientPresentation {
         trust: &[u8],
         chain: &[u8],
         key: Vec<u8>,
-        peer: Option<&str>,
+        peers: &[&str],
     ) -> Result<Self, ConnectError> {
         let key = Zeroizing::new(key);
         let anchor = ServerAnchor::from_pem(trust).map_err(AnchorError::into_error)?;
-        let mut identity =
-            ClientIdentity::from_pem(chain, &key).map_err(ClientIdentityError::into_error)?;
-        if let Some(peer) = peer {
-            identity = identity
-                .expecting_peer(peer)
-                .map_err(ClientIdentityError::into_error)?;
-        }
+        let identity = ClientIdentity::from_pem(chain, &key)
+            .and_then(|identity| identity.expecting_peers(peers))
+            .map_err(ClientIdentityError::into_error)?;
         Ok(Self::new(&anchor, &identity))
     }
 
@@ -714,11 +716,11 @@ mod tests {
     #[test]
     fn a_presentation_needs_a_closed_ca_set_and_a_usable_identity() {
         let (chain, key) = issued(|_| {});
-        let from = |trust: &str, key: &str, peer| {
-            ClientPresentation::from_pem(trust.as_bytes(), chain.as_bytes(), key.into(), peer)
+        let from = |trust: &str, key: &str, peers: &[&str]| {
+            ClientPresentation::from_pem(trust.as_bytes(), chain.as_bytes(), key.into(), peers)
         };
         for trust in ["", chain.as_str()] {
-            let error = from(trust, &key, None).expect_err("no trust");
+            let error = from(trust, &key, &[]).expect_err("no trust");
             assert_eq!(error.code, ErrorCode::FailedPrecondition);
             assert!(
                 error
@@ -728,13 +730,21 @@ mod tests {
             );
         }
         let trust = authority();
-        for refused in [from(&trust, "", None), from(&trust, &key, Some("nobody"))] {
+        for refused in [
+            from(&trust, "", &[]),
+            from(&trust, &key, &["nobody"]),
+            from(&trust, &key, &["spiffe://prod/a", "nobody"]),
+        ] {
             assert_eq!(
                 refused.expect_err("unusable").code,
                 ErrorCode::InvalidArgument
             );
         }
-        let presentation = from(&trust, &key, None).expect("usable");
+        let (a, b) = ("spiffe://prod/a", "spiffe://prod/b");
+        let named = from(&trust, &key, &[b, a]).expect("a set of SPIFFE IDs");
+        assert_eq!(held(&named.identity), [a, b]);
+        let presentation = from(&trust, &key, &[]).expect("usable");
+        assert_eq!(held(&presentation.identity), Vec::<&str>::new());
         let https = "https://peer.example".parse().expect("uri");
         presentation.admit(&https).expect("https");
         for base in ["http://peer.example", "https://user@peer.example"] {

@@ -56,7 +56,8 @@ pub enum Refusal {
     InsecureAnchoredPeer,
     /// The anchor cannot be used.
     UnusableAnchor,
-    /// An anchored peer's destination address is never dialed.
+    /// A destination the transport never dials: an anchored peer's address, or
+    /// a URL outside the fleet on a transport with an ambient peer policy.
     PeerDestinationRefused,
 }
 
@@ -187,6 +188,24 @@ pub(crate) fn admits_any(chain: &[Vec<u8>], expected: &BTreeSet<String>) -> Resu
         .any(|id| admits(chain, id).is_ok())
         .then_some(())
         .ok_or(Refusal::PeerIdentityRefused)
+}
+
+/// The SPIFFE ID `leaf` presents: its one URI subjectAltName.
+pub(crate) fn spiffe_id_of(leaf: &[u8]) -> Option<String> {
+    let (_, cert) = X509Certificate::from_der(leaf).ok()?;
+    let san = cert.subject_alternative_name().ok()??;
+    let mut uris = san
+        .value
+        .general_names
+        .iter()
+        .filter_map(|name| match name {
+            GeneralName::URI(uri) => Some(*uri),
+            _ => None,
+        });
+    match (uris.next(), uris.next()) {
+        (Some(uri), None) if uri.starts_with("spiffe://") => Some(uri.to_owned()),
+        _ => None,
+    }
 }
 
 /// How a URL is reached.

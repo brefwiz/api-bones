@@ -67,6 +67,24 @@ pub(crate) fn scan(root: &Path) -> std::io::Result<Vec<String>> {
     Ok(locales)
 }
 
+/// Append the length-framed `field` to a table `crate::frames` decodes.
+pub(crate) fn push_frame(table: &mut String, field: &str) {
+    write!(table, "{}:{field}", field.len()).expect("writing to a String cannot fail");
+}
+
+/// The framed `(locale, json)` table of the catalogs of `locales`.
+pub(crate) fn catalog_table(root: &Path, locales: &[String]) -> String {
+    let mut table = format!("{};", locales.len());
+    for locale in locales {
+        let path = root.join(format!("{locale}.json"));
+        let json = fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("cannot read {}: {err}", path.display()));
+        push_frame(&mut table, locale);
+        push_frame(&mut table, &json);
+    }
+    table
+}
+
 pub(crate) fn table(root: &Path, locales: &[String]) -> String {
     let mut table = String::from("&[\n");
     for locale in locales {

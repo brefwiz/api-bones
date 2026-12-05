@@ -2476,7 +2476,11 @@ export interface ExchangeResponse {
     readonly body: ReadableStream<Uint8Array>;
 }
 /** The function installed in {@link EXCHANGE_SLOT}. */
-export type Exchange = (request: ExchangeRequest) => Promise<ExchangeResponse>;
+export interface Exchange {
+    (request: ExchangeRequest): Promise<ExchangeResponse>;
+    /** The core asks for no more calls of `owner`: calls in flight finish, then its connections close. */
+    release(owner: string): void;
+}
 /** An exchange with its own session pool. */
 export interface NodeExchange {
     readonly exchange: Exchange;
@@ -2499,7 +2503,7 @@ export type { Exchange, ExchangeConnect, ExchangeRequest, ExchangeResponse, Node
 // ===== ./session.d.ts =====
 import type { JsSpanSink } from "./spans.js";
 /** The boundary version this runtime speaks; a core built for another version refuses to construct a client. */
-export declare const RUNTIME_BOUNDARY = 1;
+export declare const RUNTIME_BOUNDARY = 2;
 /** What the host reads about the caller before every send. */
 export interface Credential {
     readonly subject: string;

@@ -6,7 +6,7 @@ import initGlue, * as glue from "./api_bones_test_service_l2.js";
 export type Glue = typeof glue;
 
 /** The `bones.sdk.v1` boundary version this wrapper speaks. */
-export const WRAPPER_BOUNDARY = 1;
+export const WRAPPER_BOUNDARY = 2;
 
 /** The SHA-256 of the wasm module, stamped when the package was built. */
 const WASM_SHA256 = "abababababababababababababababababababababababababababababababab";

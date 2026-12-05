@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT
 //! Runs `features/sdk_wasm_integrity.feature`.
 //!
-//! The wasm load check and the boundary stamp of a generated TypeScript wrapper
-//! fault only when the built artifact itself is altered, which no SDK call can
-//! do (SPEC.md `internal_behavior_owners`). Each scenario alters a copy of the
+//! The wasm load check and the boundary stamps of a generated TypeScript wrapper
+//! and its runtime fault only when the built artifact itself is altered, which
+//! no SDK call can do (SPEC.md `internal_behavior_owners`). Each scenario alters a copy of the
 //! built `api-bones-test-service-sdk-ts` package and opens it with
 //! `tests/node/open_sdk.mjs`.
 
 use std::fs;
+use std::io::ErrorKind;
+use std::net::TcpListener;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -61,6 +63,7 @@ struct IntegrityWorld {
     caller: Option<(String, String)>,
     evidence: Option<Scratch>,
     copy: Option<Scratch>,
+    server: Option<TcpListener>,
     outcome: Option<Outcome>,
 }
 
@@ -113,13 +116,14 @@ impl IntegrityWorld {
             .join("dist/generated-l2")
     }
 
-    /// Opens the SDK of the altered copy from the caller's session.
-    fn open(&mut self, dist: &Path) {
+    /// Opens the SDK of the altered copy against `base_url` from the caller's
+    /// session.
+    fn open(&mut self, dist: &Path, base_url: &str) {
         let (subject, org) = self.caller.clone().expect("a Given named the caller");
         let mut node = Command::new("node");
         node.arg(OPEN)
             .arg(dist.join("index.js"))
-            .arg(BASE_URL)
+            .arg(base_url)
             .arg(subject)
             .arg(org);
         match &self.evidence {
@@ -174,7 +178,7 @@ fn when_flipped(world: &mut IntegrityWorld) {
     let mut bytes = fs::read(&wasm).expect("read the wasm module");
     *bytes.last_mut().expect("the wasm module has bytes") ^= 0xff;
     fs::write(&wasm, bytes).expect("write the altered wasm module");
-    world.open(&dist);
+    world.open(&dist, BASE_URL);
 }
 
 #[when(expr = "the caller opens an SDK whose wrapper speaks boundary version {int}")]
@@ -182,7 +186,7 @@ fn when_boundary(world: &mut IntegrityWorld, version: u32) {
     let dist = world.copy_built();
     let init = dist.join("init.js");
     let source = fs::read_to_string(&init).expect("read the wrapper's init.js");
-    let stamped = "WRAPPER_BOUNDARY = 1";
+    let stamped = "WRAPPER_BOUNDARY = 2";
     assert!(
         source.contains(stamped),
         "the wrapper's init.js does not carry {stamped}"
@@ -192,7 +196,37 @@ fn when_boundary(world: &mut IntegrityWorld, version: u32) {
         source.replace(stamped, &format!("WRAPPER_BOUNDARY = {version}")),
     )
     .expect("write the altered init.js");
-    world.open(&dist);
+    world.open(&dist, BASE_URL);
+}
+
+#[given("a server that counts the connections it accepts")]
+fn given_counting_server(world: &mut IntegrityWorld) {
+    let server = TcpListener::bind("127.0.0.1:0").expect("bind the counting server");
+    world.server = Some(server);
+}
+
+#[when(expr = "the caller opens an SDK whose runtime speaks boundary version {int}")]
+fn when_runtime_boundary(world: &mut IntegrityWorld, version: u32) {
+    let dist = world.copy_built();
+    let client = dist.join("client.js");
+    let source = fs::read_to_string(&client).expect("read the wrapper's client.js");
+    let stamped = "WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)";
+    assert!(
+        source.contains(stamped),
+        "the wrapper's client.js does not carry {stamped}"
+    );
+    fs::write(
+        &client,
+        source.replace(stamped, &format!("WRAPPER_BOUNDARY, {version})")),
+    )
+    .expect("write the altered client.js");
+    let address = world
+        .server
+        .as_ref()
+        .expect("a Given started the counting server")
+        .local_addr()
+        .expect("the counting server has an address");
+    world.open(&dist, &format!("http://{address}"));
 }
 
 #[then(expr = "the refusal says {string}")]
@@ -227,6 +261,36 @@ fn then_names_versions(world: &mut IntegrityWorld) {
             "the refusal does not name the {part} version: {text}"
         );
     }
+}
+
+#[then(expr = "the refusal names core boundary {int} and runtime boundary {int}")]
+fn then_names_boundaries(world: &mut IntegrityWorld, core: u32, runtime: u32) {
+    let message = &world.refusal().message;
+    assert!(
+        message.contains(&format!("core {core},"))
+            && message.contains(&format!("runtime {runtime}")),
+        "refused with {message}"
+    );
+}
+
+#[then(expr = "the server accepted {int} connections")]
+fn then_accepted_connections(world: &mut IntegrityWorld, expected: usize) {
+    let server = world
+        .server
+        .as_ref()
+        .expect("a Given started the counting server");
+    server
+        .set_nonblocking(true)
+        .expect("drain the counting server without blocking");
+    let mut accepted = 0;
+    loop {
+        match server.accept() {
+            Ok(_) => accepted += 1,
+            Err(error) if error.kind() == ErrorKind::WouldBlock => break,
+            Err(error) => panic!("the counting server failed to accept: {error}"),
+        }
+    }
+    assert_eq!(accepted, expected);
 }
 
 #[tokio::main]

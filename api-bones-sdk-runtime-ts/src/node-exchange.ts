@@ -73,7 +73,11 @@ export interface ExchangeResponse {
 }
 
 /** The function installed in {@link EXCHANGE_SLOT}. */
-export type Exchange = (request: ExchangeRequest) => Promise<ExchangeResponse>;
+export interface Exchange {
+  (request: ExchangeRequest): Promise<ExchangeResponse>;
+  /** The core asks for no more calls of `owner`: calls in flight finish, then its connections close. */
+  release(owner: string): void;
+}
 
 /** An exchange with its own session pool. */
 export interface NodeExchange {
@@ -95,6 +99,7 @@ interface Entry {
 }
 
 interface Group {
+  readonly owner: string;
   /** The newest generation seen on this (owner, connect). */
   newest: number;
   readonly entries: Map<string, Entry>;
@@ -418,7 +423,7 @@ export function createNodeExchange(): NodeExchange {
     const key = JSON.stringify([request.owner, connectOf(request.connect, request.destinationAdmissible !== null)]);
     let group = groups.get(key);
     if (group === undefined) {
-      group = { newest: request.generation, entries: new Map() };
+      group = { owner: request.owner, newest: request.generation, entries: new Map() };
       groups.set(key, group);
     }
     // A request minted under an older generation than one already seen is served by a session of its own.
@@ -447,7 +452,16 @@ export function createNodeExchange(): NodeExchange {
     return { entry, pooled: true, forget: drop };
   }
 
-  const exchange: Exchange = async (request) => {
+  function release(owner: string): void {
+    for (const [key, group] of groups) {
+      if (group.owner !== owner) continue;
+      groups.delete(key);
+      // Closing lets the calls in flight finish.
+      for (const entry of group.entries.values()) entry.session.close();
+    }
+  }
+
+  const call = async (request: ExchangeRequest): Promise<ExchangeResponse> => {
     if (request.signal.aborted) throw abortError();
     const { entry, pooled, forget } = sessionFor(request);
     const hold = retain(request, entry);
@@ -468,6 +482,8 @@ export function createNodeExchange(): NodeExchange {
       throw error;
     }
   };
+  // Frozen: what is installed in the slot, `release` included, cannot be replaced.
+  const exchange: Exchange = Object.freeze(Object.assign(call, { release }));
 
   return {
     exchange,

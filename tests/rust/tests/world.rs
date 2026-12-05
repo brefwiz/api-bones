@@ -1450,6 +1450,12 @@ pub struct AnchoredPeerWorld {
     pub transport: Option<api_bones_transport::HttpTransport>,
     pub built: Option<Result<(), ConnectError>>,
     pub outcomes: Vec<Result<u16, ConnectError>>,
+    /// How often the scenario's peer policy was asked for its accepted set.
+    pub policy_asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    /// The issuing intermediate of a peer and the decoy presented beside it.
+    pub decoyed: Option<[Vec<u8>; 2]>,
+    /// Each chain the scenario's scope rule was shown.
+    pub policy_chains: std::sync::Arc<std::sync::Mutex<Vec<Vec<Vec<u8>>>>>,
     /// Refusals recorded by attempt steps and not yet asserted.
     pub refusals: brefwiz_cucumber_steps::Refusals,
 }

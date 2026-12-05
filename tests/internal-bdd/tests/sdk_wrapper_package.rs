@@ -5,7 +5,7 @@
 //! `internal_behavior_owners`); each scenario writes a service of Layer 2
 //! crates to a scratch directory and runs the generator over it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -54,6 +54,11 @@ struct WrapperWorld {
     /// Per crate, the oneof of the arguments message of the host interface
     /// method.
     host_oneof: BTreeMap<String, String>,
+    /// Per crate, the error type the host interface method answers with.
+    host_error: BTreeMap<String, String>,
+    /// The crates whose export retains a host interface that declares no
+    /// supertrait.
+    host_retained: BTreeSet<String>,
 }
 
 /// The fields of the eight-field message.
@@ -241,17 +246,29 @@ impl WrapperWorld {
     }
 
     /// Rewrites the crate's client to export a method over a host interface
-    /// whose method arguments declare a oneof.
+    /// whose method arguments declare a oneof, or whose method answers an
+    /// error type.
     fn write_host(&mut self, name: &str) {
-        if !self.host_oneof.contains_key(name) {
+        let error = self.host_error.get(name);
+        let retained = self.host_retained.contains(name);
+        if error.is_none() && !retained && !self.host_oneof.contains_key(name) {
             return;
         }
+        let answer = error.map_or_else(
+            || "bool".to_owned(),
+            |error| format!("Result<bool, {error}>"),
+        );
         let client = format!("{}Client", name.to_uppercase());
+        let taken = if retained {
+            "std::sync::Arc<dyn Claims>"
+        } else {
+            "&dyn Claims"
+        };
         let path = self.root().join("crates").join(name).join("src/lib.rs");
         fs::write(
             path,
             format!(
-                "#[client(host, proto = generated::acme::v1)]\npub trait Claims {{\n    #[export(sync, args = generated::acme::v1::ClaimArgs)]\n    fn claim_it(&self, id: &str, tag: Vec<u8>) -> bool;\n}}\n#[client(surface = \"s-{name}\", proto = generated::acme::v1)]\nimpl {client} {{\n    #[export(sync, args = generated::acme::v1::TakeArgs)]\n    pub fn take(&self, claims: &dyn Claims, id: String) -> bool {{ body() }}\n}}\n"
+                "#[client(host, proto = generated::acme::v1)]\npub trait Claims {{\n    #[export(sync, args = generated::acme::v1::ClaimArgs)]\n    fn claim_it(&self, id: &str, tag: Vec<u8>) -> {answer};\n}}\n#[client(surface = \"s-{name}\", proto = generated::acme::v1)]\nimpl {client} {{\n    #[export(sync, args = generated::acme::v1::TakeArgs)]\n    pub fn take(&self, claims: {taken}, id: String) -> bool {{ body() }}\n}}\n"
             ),
         )
         .expect("a source");
@@ -434,6 +451,16 @@ fn given_whole_oneof(
 )]
 fn given_host_oneof(world: &mut WrapperWorld, name: String, oneof: String) {
     world.host_oneof.insert(name, oneof);
+}
+
+#[given(expr = "the crate {string} takes a host interface whose method answers the error {string}")]
+fn given_host_error(world: &mut WrapperWorld, name: String, error: String) {
+    world.host_error.insert(name, error);
+}
+
+#[given(expr = "the crate {string} retains a host interface without MaybeSend and MaybeSync")]
+fn given_host_retained(world: &mut WrapperWorld, name: String) {
+    world.host_retained.insert(name);
 }
 
 #[given(expr = "the generator is given the bindings directory {string}")]

@@ -61,7 +61,9 @@ impl SpecL2Methods {
     /// surface is dropped, and so is a client left with no export when it had
     /// some. A client that never had an export is kept. A credential object
     /// that no carried export returns, accepts or belongs to is no object of
-    /// the result, and its client is dropped.
+    /// the result, and its client is dropped. Any other object whose client is
+    /// dropped, and that no carried export returns or accepts, is none of the
+    /// result either.
     ///
     /// A host interface no carried export takes is none of the result.
     #[must_use]
@@ -101,10 +103,17 @@ impl SpecL2Methods {
             .filter(|host| taken.contains(&host.name))
             .cloned()
             .collect();
+        let had_exports = |name: &str| {
+            model
+                .clients
+                .iter()
+                .any(|client| client.object && client.ty == name && !client.exports.is_empty())
+        };
         let objects = model
             .objects
             .iter()
             .filter(|name| !unreached.contains(name))
+            .filter(|name| reached.contains(name.as_str()) || !had_exports(name))
             .cloned()
             .collect();
         Model {
@@ -274,8 +283,13 @@ pub enum L2Error {
         /// The surface it names.
         surface: String,
     },
-    /// A non-sync export no `l2_methods` entry lists.
+    /// An export neither sync nor local that no `l2_methods` entry lists.
     NoEndpoint {
+        /// The Rust method.
+        method: String,
+    },
+    /// A `local` export an `l2_methods` entry of its surface lists.
+    LocalListed {
         /// The Rust method.
         method: String,
     },
@@ -311,7 +325,11 @@ impl fmt::Display for L2Error {
             ),
             Self::NoEndpoint { method } => write!(
                 f,
-                "export `{method}` is not sync and no `l2_methods` entry lists it under `rust`"
+                "export `{method}` is neither sync nor local and no `l2_methods` entry lists it under `rust`"
+            ),
+            Self::LocalListed { method } => write!(
+                f,
+                "export `{method}` is local, so it serves no endpoint, yet an `l2_methods` entry lists it under `rust`"
             ),
             Self::DuplicateExport { export } => write!(f, "export `{export}` is defined twice"),
             Self::DuplicateTypescript { ty, typescript } => write!(
@@ -339,13 +357,15 @@ impl From<NameError> for L2Error {
 /// An export of a surface the package is not a target of
 /// ([`SpecL2Methods::unlisted`]) is left out. Every `#[export(sync)]` (a
 /// method taking `&self`, a static function or a constant) is listed with
-/// kind `sync` and no endpoints; the constructor and build info are no export
-/// and are not listed.
+/// kind `sync` and no endpoints; an `#[export(local)]` is listed with its call
+/// kind and no endpoints; the constructor and build info are no export and are
+/// not listed.
 ///
 /// # Errors
 ///
 /// An [`L2Error`] for an export that names a surface the SPEC does not list, a
-/// non-sync export no entry lists, a duplicate export, a TypeScript spelling
+/// export neither sync nor local that no entry lists, a local export an entry
+/// lists, a duplicate export, a TypeScript spelling
 /// repeated within one client Type, a Rust method repeated across the client
 /// Types of one surface, or a part of a name that contains `__`.
 pub fn l2_methods(
@@ -367,22 +387,28 @@ pub fn l2_methods(
             if !spec.lists(&export.surface) {
                 continue;
             }
-            let endpoints: Vec<String> = if export.sync {
-                Vec::new()
-            } else {
-                spec.endpoints
-                    .get(&export.surface)
-                    .into_iter()
-                    .flatten()
-                    .filter(|(_, rust)| rust.contains(&export.method))
-                    .map(|(endpoint, _)| endpoint.clone())
-                    .collect()
-            };
-            if endpoints.is_empty() && !export.sync {
-                return Err(L2Error::NoEndpoint {
+            let listed: Vec<String> = spec
+                .endpoints
+                .get(&export.surface)
+                .into_iter()
+                .flatten()
+                .filter(|(_, rust)| rust.contains(&export.method))
+                .map(|(endpoint, _)| endpoint.clone())
+                .collect();
+            if export.local && !listed.is_empty() {
+                return Err(L2Error::LocalListed {
                     method: export.method.clone(),
                 });
             }
+            let endpoints = if export.sync || export.local {
+                Vec::new()
+            } else if listed.is_empty() {
+                return Err(L2Error::NoEndpoint {
+                    method: export.method.clone(),
+                });
+            } else {
+                listed
+            };
             methods.push(L2Method {
                 export: export_name(service, &client.ty, &export.method)?,
                 ty: client.ty.clone(),
@@ -720,6 +746,38 @@ mod tests {
     }
 
     #[test]
+    fn a_local_export_serves_no_endpoint_and_keeps_its_call_kind() {
+        let source = r#"
+            #[client(surface = "s")]
+            impl C {
+                #[export(local)] async fn read(&self) -> Result<generated::p::v1::R, Error> { body() }
+            }
+        "#;
+        let document = build(source, &spec(&[("s", "p.S/A", &["other"])])).expect("built");
+        let read = &document.methods[0];
+        assert_eq!(read.endpoints, [] as [String; 0]);
+        assert_eq!(read.kind, L2Kind::Unary);
+    }
+
+    #[test]
+    fn a_local_export_an_entry_lists_is_refused() {
+        let source = r#"
+            #[client(surface = "s")]
+            impl C {
+                #[export(local)] async fn read(&self) -> Result<generated::p::v1::R, Error> { body() }
+            }
+        "#;
+        let error = build(source, &spec(&[("s", "p.S/A", &["read"])])).expect_err("refused");
+        assert_eq!(
+            error,
+            L2Error::LocalListed {
+                method: "read".to_owned()
+            }
+        );
+        assert!(error.to_string().contains("serves no endpoint"));
+    }
+
+    #[test]
     fn an_endpoint_listed_on_another_surface_is_not_found() {
         let error =
             build(CLIENT, &spec(&[("t", "p.S/A", &["alpha_beta", "zeta"])])).expect_err("refused");
@@ -843,6 +901,37 @@ mod tests {
             spec.scope(&model).credential_objects,
             ["Returned", "Accepted", "Owning", "Unreached"]
         );
+    }
+
+    #[test]
+    fn scope_drops_an_object_whose_client_it_drops() {
+        let source = r#"
+            #[client(object)]
+            pub struct Bare;
+            #[client(object)]
+            pub struct Returned;
+            #[client(object)]
+            pub struct Dropped;
+            #[client(object, surface = "t")]
+            impl Returned {
+                #[export(sync)] fn label(&self) -> String { body() }
+            }
+            #[client(object, surface = "t")]
+            impl Dropped {
+                #[export(sync)] fn label(&self) -> String { body() }
+            }
+            #[client(surface = "s")]
+            impl Kept {
+                #[export(sync)] fn open(&self) -> Returned { body() }
+                #[export(sync, surface = "t")] fn watch(&self) -> Dropped { body() }
+            }
+        "#;
+        let model = Model::from_source(source).expect("a model");
+        let mut spec = spec(&[]);
+        spec.unlisted.insert("t".to_owned());
+        assert_eq!(spec.scope(&model).objects, ["Bare", "Returned"]);
+        spec.unlisted.clear();
+        assert_eq!(spec.scope(&model).objects, ["Bare", "Returned", "Dropped"]);
     }
 
     #[test]

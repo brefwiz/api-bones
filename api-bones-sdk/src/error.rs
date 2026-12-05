@@ -514,6 +514,28 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+const HOST_UNAVAILABLE: &str = "the host could not answer";
+
+/// A host interface method could not answer: its host threw, answered
+/// something that is not a boolean, or does not implement it. Nothing the
+/// host said is carried. As an [`Error`] it is `SERVICE_UNAVAILABLE`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostUnavailable;
+
+impl fmt::Display for HostUnavailable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(HOST_UNAVAILABLE)
+    }
+}
+
+impl std::error::Error for HostUnavailable {}
+
+impl From<HostUnavailable> for Error {
+    fn from(_: HostUnavailable) -> Self {
+        Self::from(ConnectError::unavailable(HOST_UNAVAILABLE))
+    }
+}
+
 impl From<ConnectError> for Error {
     fn from(error: ConnectError) -> Self {
         let connect_code = ConnectCode::from(error.code);
@@ -976,5 +998,21 @@ mod tests {
         assert_eq!(error.code, "GRANT_MISSING");
         assert_eq!(error.platform, "FORBIDDEN");
         assert_eq!(error.page().map(|p| p.kind), Some(PageKind::Rpc));
+    }
+
+    #[test]
+    fn a_host_that_cannot_answer_is_service_unavailable_and_carries_nothing_of_it() {
+        let refusal = HostUnavailable;
+        assert_eq!(refusal.to_string(), "the host could not answer");
+        assert_eq!(format!("{refusal:?}"), "HostUnavailable");
+        assert!(std::error::Error::source(&refusal).is_none());
+        let error = Error::from(refusal);
+        assert_eq!(error.code, "SERVICE_UNAVAILABLE");
+        assert_eq!(error.platform, "SERVICE_UNAVAILABLE");
+        assert_eq!(error.emitter, "");
+        assert_eq!(error.connect_code, ConnectCode::Unavailable);
+        assert_eq!(error.message, "the host could not answer");
+        assert!(error.args.is_empty());
+        assert!(std::error::Error::source(&error).is_none());
     }
 }

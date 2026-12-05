@@ -33,6 +33,7 @@ pub(crate) fn export_of(method: &str, params: &[&str], args: Wire, ret: Return) 
         method: method.to_owned(),
         shape: Shape::Method,
         sync: false,
+        local: false,
         surface: "sdk-call".to_owned(),
         input: Input::Fields(params.iter().map(|name| param_of(name)).collect()),
         args,

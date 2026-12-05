@@ -65,8 +65,8 @@ use std::collections::BTreeSet;
 
 use api_bones_sdk_model::ty::Env;
 use api_bones_sdk_model::{
-    Client, Export, HandleKind, HostArg, HostInterface, Input, ProtoRef, Return, Shape, Wire,
-    credential_class_name, export_name, gate_features, typescript_name,
+    Client, Export, HandleKind, HostAnswer, HostArg, HostInterface, Input, ProtoRef, Return, Shape,
+    Wire, credential_class_name, export_name, gate_features, typescript_name,
 };
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
@@ -385,7 +385,8 @@ fn adapter_ident(name: &Ident) -> Ident {
 }
 
 /// The wasm adapter of a `#[client(host)]` trait: `__Host<Trait>`, whose
-/// methods ask the host's value for a boolean, passing each parameter as the
+/// methods ask the host's value for a boolean, or for a boolean or a refusal
+/// as each declares, passing each parameter as the
 /// JavaScript value of its kind. Each method is bound to the fields of its
 /// arguments message by name, so the compiler checks the two against each
 /// other.
@@ -434,14 +435,22 @@ pub(crate) fn host_adapter(item: &ItemTrait, host: &HostInterface) -> syn::Resul
                 quote!(#name)
             }
         });
+        let (ask, answer) = match method.answer {
+            HostAnswer::Bool => (quote!(ask_bool), quote!(bool)),
+            HostAnswer::Fallible => (
+                quote!(try_ask_bool),
+                quote!(::core::result::Result<bool, ::api_bones_sdk::HostUnavailable>),
+            ),
+            HostAnswer::Bytes => (quote!(ask_bytes), quote!(::api_bones_sdk::HostBytes<'_>)),
+        };
         methods.push(quote! {
             #signature {
-                self.0.ask_bool(#js, &[#(#values),*])
+                self.0.#ask(#js, &[#(#values),*])
             }
         });
         let path = message_path(&method.args)?;
         bindings.push(quote! {
-            const _: fn(#path, &dyn #name) -> bool = |__message, __host| {
+            const _: fn(#path, &dyn #name) -> #answer = |__message, __host| {
                 let #path { #(#names,)* .. } = __message;
                 __host.#ident(#(#passed),*)
             };
@@ -835,7 +844,7 @@ impl Shell<'_> {
     }
 
     /// Each host interface parameter with the expression that adapts the
-    /// value the host passed to the trait it borrows.
+    /// value the host passed to the trait it borrows, or retains as an `Arc`.
     fn adapters(&self) -> Vec<(Ident, TokenStream)> {
         let private = private();
         self.function
@@ -844,14 +853,17 @@ impl Shell<'_> {
             .zip(self.export.input.params())
             .filter(|(_, param)| param.host)
             .filter_map(|((name, ty), _)| {
-                let mut path = Env::host_ref(ty)?.clone();
+                let mut path = Env::host_param(ty)?.clone();
                 let last = path.segments.last_mut()?;
                 last.ident = adapter_ident(&last.ident);
                 let shell = format_ident!("__host_{}", name);
-                Some((
-                    name.clone(),
-                    quote!(#path(#private::HostInterface::new(#shell))),
-                ))
+                let adapted = quote!(#path(#private::HostInterface::new(#shell)));
+                let taken = if Env::host_owned(ty).is_some() {
+                    quote!(::std::sync::Arc::new(#adapted))
+                } else {
+                    adapted
+                };
+                Some((name.clone(), taken))
             })
             .collect()
     }
@@ -2090,6 +2102,7 @@ mod tests {
             method: "f".to_owned(),
             shape: Shape::Method,
             sync: false,
+            local: false,
             surface: "s".to_owned(),
             input: Input::Fields(Vec::new()),
             args: Wire::Empty,

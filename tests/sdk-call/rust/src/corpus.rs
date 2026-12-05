@@ -618,6 +618,21 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_client_identity_member_is_posed_by_the_typescript_lane_alone() {
+        let directory = PathBuf::from(format!("{}/../features", env!("CARGO_MANIFEST_DIR")));
+        let holds = |target| {
+            features_in_scope(&directory, target)
+                .unwrap()
+                .iter()
+                .any(|path| path.file_stem() == Some("sdk_client_identity_fault".as_ref()))
+        };
+        assert!(holds("typescript"));
+        for target in ["rust", "kotlin", "swift", "dart", "python", "go"] {
+            assert!(!holds(target), "{target}");
+        }
+    }
+
+    #[test]
     fn the_surfaces_in_scope_are_those_of_the_features_the_target_carries() {
         let directory = PathBuf::from(format!("{}/../features", env!("CARGO_MANIFEST_DIR")));
         let surfaces = surfaces_in_scope(&directory, "kotlin").unwrap();

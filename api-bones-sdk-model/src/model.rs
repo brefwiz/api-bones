@@ -32,8 +32,8 @@ use std::collections::BTreeSet;
 use heck::ToUpperCamelCase;
 use quote::ToTokens;
 use syn::{
-    Attribute, Fields, FnArg, Ident, ImplItem, Item, ItemEnum, ItemImpl, ItemMod, ItemStruct,
-    ItemTrait, Pat, ReturnType, Signature, TraitItem, TraitItemFn, Type,
+    Attribute, Fields, FnArg, GenericArgument, Ident, ImplItem, Item, ItemEnum, ItemImpl, ItemMod,
+    ItemStruct, ItemTrait, Pat, PathArguments, ReturnType, Signature, TraitItem, TraitItemFn, Type,
 };
 
 use crate::attrs::{
@@ -59,8 +59,9 @@ pub struct Param {
     /// crosses as a handle, is no field of the arguments message and is
     /// looked up in the object table by the expansion.
     pub object: bool,
-    /// The type is `&dyn T` for a `#[client(host)]` trait `T`: the value the
-    /// host passes crosses as it is and is no field of the arguments message.
+    /// The type is `&dyn T` or `Arc<dyn T>` for a `#[client(host)]` trait
+    /// `T`: the value the host passes crosses as it is and is no field of the
+    /// arguments message. Without `by_ref` the export may retain it.
     pub host: bool,
 }
 
@@ -71,11 +72,11 @@ impl Param {
         !self.object && !self.host
     }
 
-    /// The name of the trait a host parameter borrows, `None` for any other.
+    /// The name of the trait a host parameter takes, `None` for any other.
     #[must_use]
     pub fn host_name(&self) -> Option<String> {
         let ty: Type = syn::parse_str(&self.ty).ok().filter(|_| self.host)?;
-        Env::host_ref(&ty)
+        Env::host_param(&ty)
             .and_then(|path| path.segments.last())
             .map(|segment| segment.ident.to_string())
     }
@@ -202,6 +203,9 @@ pub struct Export {
     pub shape: Shape,
     /// `#[export(sync)]`.
     pub sync: bool,
+    /// `#[export(local)]`: an async export that sends no request; it serves no
+    /// endpoint.
+    pub local: bool,
     /// The `sdk_surfaces` id: the method's own, else its client's.
     pub surface: String,
     /// The parameters after `&self` (every parameter of a function), as fields
@@ -232,7 +236,20 @@ impl Export {
     }
 }
 
-/// A method of a `#[client(host)]` trait: synchronous, answering a boolean.
+/// What a host interface method returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostAnswer {
+    /// `bool`: a host that cannot answer reads as `false`.
+    Bool,
+    /// `Result<bool, HostUnavailable>`: a host that cannot answer refuses.
+    Fallible,
+    /// `HostBytes<'_>`: bytes, which may come later, or that the host cannot
+    /// answer.
+    Bytes,
+}
+
+/// A method of a `#[client(host)]` trait: a plain `fn` answering a boolean,
+/// bytes or that it cannot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostMethod {
     /// The Rust name.
@@ -241,6 +258,8 @@ pub struct HostMethod {
     pub args: ProtoRef,
     /// The parameters after `&self`, each a field of `args`.
     pub params: Vec<Param>,
+    /// What the method returns.
+    pub answer: HostAnswer,
 }
 
 /// A `#[client(host)]` trait: an interface the host implements.
@@ -250,6 +269,9 @@ pub struct HostInterface {
     pub name: String,
     /// The methods, in declaration order.
     pub methods: Vec<HostMethod>,
+    /// The trait declares `MaybeSend + MaybeSync`, so an export may take it
+    /// as `Arc<dyn T>` and retain it.
+    pub retainable: bool,
 }
 
 /// An `impl` or an inline `mod` that carries `#[client]`.
@@ -402,19 +424,32 @@ impl Model {
     }
 }
 
-/// Refuses a `&dyn T` parameter whose `T` no `#[client(host)]` trait declares.
+/// Refuses a host parameter whose `T` no `#[client(host)]` trait declares, and
+/// an `Arc<dyn T>` of a `T` that is not retainable.
 fn declared_hosts(model: &Model) -> syn::Result<()> {
     for export in model.clients.iter().flat_map(|client| &client.exports) {
         for param in export.input.params().iter().filter(|param| param.host) {
             let name = param.host_name().unwrap_or_default();
-            if !model.hosts.iter().any(|host| host.name == name) {
-                return Err(syn::Error::new(
+            let refused = |why: String| {
+                syn::Error::new(
                     proc_macro2::Span::call_site(),
-                    format!(
-                        "export `{}`: `&dyn {name}` needs `{name}` to be a `#[client(host)]` trait",
-                        export.method
-                    ),
-                ));
+                    format!("export `{}`: {why}", export.method),
+                )
+            };
+            let spelled = if param.by_ref {
+                format!("`&dyn {name}`")
+            } else {
+                format!("`Arc<dyn {name}>`")
+            };
+            let Some(host) = model.hosts.iter().find(|host| host.name == name) else {
+                return Err(refused(format!(
+                    "{spelled} needs `{name}` to be a `#[client(host)]` trait"
+                )));
+            };
+            if !param.by_ref && !host.retainable {
+                return Err(refused(format!(
+                    "{spelled}: a retained host interface declares `MaybeSend + MaybeSync`"
+                )));
             }
         }
     }
@@ -422,7 +457,9 @@ fn declared_hosts(model: &Model) -> syn::Result<()> {
 }
 
 /// A `#[client(host)]` trait: methods alone, each `#[export(sync)]`, taking
-/// `&self` and fields of its arguments message, and answering `bool`.
+/// `&self` and fields of its arguments message, and returning `bool`,
+/// `Result<bool, HostUnavailable>` or `HostBytes<'_>`. Its only supertraits
+/// are `MaybeSend + MaybeSync`, both or neither.
 ///
 /// # Errors
 ///
@@ -435,13 +472,7 @@ pub fn host_interface(item: &ItemTrait, attr: &Attribute) -> syn::Result<HostInt
             "a host interface has no generics",
         ));
     }
-    if !item.supertraits.is_empty() || item.unsafety.is_some() || item.auto_token.is_some() {
-        return Err(syn::Error::new_spanned(
-            &item.ident,
-            "a host interface is a plain trait with no supertrait: a browser value is neither \
-             `Send` nor `Sync`",
-        ));
-    }
+    let retainable = retainable(item)?;
     let methods = item
         .items
         .iter()
@@ -456,7 +487,78 @@ pub fn host_interface(item: &ItemTrait, attr: &Attribute) -> syn::Result<HostInt
     Ok(HostInterface {
         name: item.ident.to_string(),
         methods,
+        retainable,
     })
+}
+
+/// Whether the host interface declares `MaybeSend + MaybeSync`.
+fn retainable(item: &ItemTrait) -> syn::Result<bool> {
+    let mut names: Vec<String> = item
+        .supertraits
+        .iter()
+        .map(|bound| match bound {
+            syn::TypeParamBound::Trait(bound)
+                if matches!(bound.modifier, syn::TraitBoundModifier::None)
+                    && bound.lifetimes.is_none() =>
+            {
+                bound
+                    .path
+                    .segments
+                    .last()
+                    .filter(|last| last.arguments.is_none())
+                    .map(|last| last.ident.to_string())
+                    .unwrap_or_default()
+            }
+            _ => String::new(),
+        })
+        .collect();
+    names.sort();
+    let both = names == ["MaybeSend", "MaybeSync"];
+    if (!names.is_empty() && !both) || item.unsafety.is_some() || item.auto_token.is_some() {
+        return Err(syn::Error::new_spanned(
+            &item.ident,
+            "a host interface is a plain trait with no supertrait but `MaybeSend + MaybeSync`, \
+             both or neither: a browser value is neither `Send` nor `Sync`",
+        ));
+    }
+    Ok(both)
+}
+
+fn host_answer(output: &ReturnType) -> Option<HostAnswer> {
+    let ReturnType::Type(_, ty) = output else {
+        return None;
+    };
+    if is_bool(ty) {
+        return Some(HostAnswer::Bool);
+    }
+    let Type::Path(path) = &**ty else {
+        return None;
+    };
+    let result = path.path.segments.last()?;
+    let PathArguments::AngleBracketed(generics) = &result.arguments else {
+        return None;
+    };
+    if result.ident == "HostBytes" {
+        return (generics.args.len() == 1
+            && matches!(generics.args.first(), Some(GenericArgument::Lifetime(_))))
+        .then_some(HostAnswer::Bytes);
+    }
+    let mut generics = generics.args.iter();
+    let (Some(GenericArgument::Type(ok)), Some(GenericArgument::Type(Type::Path(error))), None) =
+        (generics.next(), generics.next(), generics.next())
+    else {
+        return None;
+    };
+    let error = error.path.segments.last()?;
+    (result.ident == "Result"
+        && is_bool(ok)
+        && error.ident == "HostUnavailable"
+        && error.arguments.is_none())
+    .then_some(HostAnswer::Fallible)
+}
+
+fn is_bool(ty: &Type) -> bool {
+    ty.to_token_stream().to_string() == "bool"
 }
 
 fn host_method(method: &TraitItemFn, marker: &ClientArgs) -> syn::Result<HostMethod> {
@@ -493,10 +595,12 @@ fn host_method(method: &TraitItemFn, marker: &ClientArgs) -> syn::Result<HostMet
     }) {
         return Err(refused("a host interface method takes `&self`"));
     }
-    if !matches!(&sig.output, ReturnType::Type(_, ty) if ty.to_token_stream().to_string() == "bool")
-    {
-        return Err(refused("a host interface method returns `bool`"));
-    }
+    let Some(answer) = host_answer(&sig.output) else {
+        return Err(refused(
+            "a host interface method returns `bool`, `Result<bool, HostUnavailable>` or \
+             `HostBytes<'_>`",
+        ));
+    };
     let mut params = Vec::new();
     for input in &sig.inputs {
         let FnArg::Typed(typed) = input else {
@@ -517,6 +621,12 @@ fn host_method(method: &TraitItemFn, marker: &ClientArgs) -> syn::Result<HostMet
             host: false,
         });
     }
+    if answer == HostAnswer::Bytes && params.iter().any(|param| param.name == "signal") {
+        return Err(refused(
+            "a method answering `HostBytes` takes no parameter named `signal`: the SDK passes \
+             its host one",
+        ));
+    }
     let name = sig.ident.to_string();
     let Wire::Message(message) = args_message(&sig.ident, &name, &args, marker, true)? else {
         return Err(refused("its parameters arrive as the fields of a message"));
@@ -525,6 +635,7 @@ fn host_method(method: &TraitItemFn, marker: &ClientArgs) -> syn::Result<HostMet
         name,
         args: message,
         params,
+        answer,
     })
 }
 
@@ -959,7 +1070,7 @@ fn export_params<'a>(
             continue;
         };
         let object = env.object_ref(&typed.ty).is_some();
-        let host = Env::host_ref(&typed.ty).is_some();
+        let host = Env::host_param(&typed.ty).is_some();
         if host && !sync {
             return Err(syn::Error::new_spanned(
                 typed,
@@ -1061,6 +1172,7 @@ fn export(
         args: wire,
         shape,
         sync: args.sync,
+        local: args.local,
         surface: args.surface.unwrap_or_else(|| client.surface.clone()),
         input,
         ret,
@@ -1699,6 +1811,105 @@ mod tests {
     }
 
     #[test]
+    fn a_host_interface_method_returns_a_bool_or_that_the_host_cannot_answer() {
+        let model = Model::from_source(
+            "#[client(host, proto = pb)] trait T {
+                #[export(sync)] fn plain(&self) -> bool;
+                #[export(sync)]
+                fn fallible(&self) -> core::result::Result<bool, api_bones_sdk::HostUnavailable>;
+            }",
+        )
+        .expect("model");
+        let answers: Vec<_> = model.hosts[0]
+            .methods
+            .iter()
+            .map(|method| method.answer)
+            .collect();
+        assert_eq!(answers, [HostAnswer::Bool, HostAnswer::Fallible]);
+    }
+
+    #[test]
+    fn a_host_interface_method_answers_bytes_with_either_lifetime_spelling() {
+        let model = Model::from_source(
+            "#[client(host, proto = pb)] trait T {
+                #[export(sync)] fn short(&self, id: &str) -> HostBytes<'_>;
+                #[export(sync)] fn long(&self) -> api_bones_sdk::HostBytes<'static>;
+                #[export(sync)] fn plain(&self, signal: bool) -> bool;
+            }",
+        )
+        .expect("model");
+        let answers: Vec<_> = model.hosts[0]
+            .methods
+            .iter()
+            .map(|method| method.answer)
+            .collect();
+        assert_eq!(
+            answers,
+            [HostAnswer::Bytes, HostAnswer::Bytes, HostAnswer::Bool]
+        );
+        assert!(!model.hosts[0].retainable);
+    }
+
+    #[test]
+    fn a_retained_host_interface_declares_both_maybe_supertraits() {
+        let source = |supertraits: &str, param: &str| {
+            format!(
+                "#[client(host, proto = pb)] trait Labels{supertraits} {{
+                    #[export(sync)] fn label(&self) -> HostBytes<'_>;
+                }}
+                #[client(surface = \"s\", proto = pb)]
+                impl C {{ #[export(sync)] pub fn watch(&self, labels: {param}) {{}} }}"
+            )
+        };
+        for supertraits in [
+            ": MaybeSend + MaybeSync",
+            ": api_bones_sdk::MaybeSync + api_bones_sdk::MaybeSend",
+        ] {
+            for param in [
+                "Arc<dyn Labels>",
+                "std::sync::Arc<dyn Labels>",
+                "&dyn Labels",
+            ] {
+                let model = Model::from_source(&source(supertraits, param)).expect(param);
+                assert!(model.hosts[0].retainable);
+                let export = &model.clients[0].exports[0];
+                let taken = &export.input.params()[0];
+                assert!(taken.host && !taken.is_field(), "{param}");
+                assert_eq!(taken.by_ref, param.starts_with('&'), "{param}");
+                assert_eq!(taken.host_name().as_deref(), Some("Labels"), "{param}");
+                assert_eq!(
+                    export.ffi_unsupported(),
+                    Some(FfiUnsupported::HostInterface)
+                );
+            }
+        }
+        for (supertraits, param, why) in [
+            (
+                "",
+                "Arc<dyn Labels>",
+                "a retained host interface declares `MaybeSend + MaybeSync`",
+            ),
+            (": MaybeSend", "&dyn Labels", "no supertrait"),
+            (": MaybeSync", "&dyn Labels", "no supertrait"),
+            (": MaybeSend + MaybeSend", "&dyn Labels", "no supertrait"),
+            (": Send + Sync", "&dyn Labels", "no supertrait"),
+            (
+                ": MaybeSend + MaybeSync + 'static",
+                "&dyn Labels",
+                "no supertrait",
+            ),
+            (
+                ": MaybeSend + MaybeSync",
+                "Arc<dyn Gone>",
+                "needs `Gone` to be a `#[client(host)]` trait",
+            ),
+        ] {
+            let message = refused(&source(supertraits, param));
+            assert!(message.contains(why), "{supertraits} {param}: {message}");
+        }
+    }
+
+    #[test]
     fn a_host_interface_breaking_a_rule_is_refused_naming_it() {
         for (method, why) in [
             ("fn f(&self) -> bool;", "is `#[export(sync)]`"),
@@ -1718,8 +1929,29 @@ mod tests {
             ("#[export(sync)] fn f<T>(&self) -> bool;", "no generics"),
             ("#[export(sync)] fn f(&mut self) -> bool;", "takes `&self`"),
             ("#[export(sync)] fn f() -> bool;", "takes `&self`"),
-            ("#[export(sync)] fn f(&self);", "returns `bool`"),
-            ("#[export(sync)] fn f(&self) -> String;", "returns `bool`"),
+            ("#[export(sync)] fn f(&self);", "returns `bool`,"),
+            ("#[export(sync)] fn f(&self) -> String;", "returns `bool`,"),
+            (
+                "#[export(sync)] fn f(&self) -> Result<bool, Other>;",
+                "returns `bool`,",
+            ),
+            (
+                "#[export(sync)] fn f(&self) -> Result<String, HostUnavailable>;",
+                "returns `bool`,",
+            ),
+            (
+                "#[export(sync)] fn f(&self) -> Option<bool>;",
+                "returns `bool`,",
+            ),
+            ("#[export(sync)] fn f(&self) -> Vec<u8>;", "returns `bool`,"),
+            (
+                "#[export(sync)] fn f(&self) -> HostBytes;",
+                "returns `bool`,",
+            ),
+            (
+                "#[export(sync)] fn f(&self, signal: &str) -> HostBytes<'_>;",
+                "no parameter named `signal`",
+            ),
             (
                 "#[export(sync)] fn f(&self, n: u32) -> bool;",
                 "parameter `n` is",

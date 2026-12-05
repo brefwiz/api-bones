@@ -74,6 +74,8 @@ import type { Call, Catalog, ChildFrame, Command, Gc, HandleOp, HostAnswer, Host
 const EXPORTS: readonly (readonly [string, string])[] = [
   ["api_bones__EventsClient__watch", "sdk-call"],
   ["api_bones__HeldCredential__subject", "sdk-object-credential"],
+  ["api_bones__LabelWatch__read", "sdk-host-interface"],
+  ["api_bones__LabelWatch__read_within", "sdk-host-interface"],
   ["api_bones__Label__text", "sdk-object"],
   ["api_bones__NumbersClient__MAX_PAGE_SIZE", "sdk-call"],
   ["api_bones__NumbersClient__clamp", "sdk-call"],
@@ -97,6 +99,8 @@ const EXPORTS: readonly (readonly [string, string])[] = [
   ["api_bones__WidgetsClient__remember_draft", "sdk-browser-host"],
   ["api_bones__WidgetsClient__remember_widget", "sdk-host-capability"],
   ["api_bones__WidgetsClient__same_widget", "sdk-object"],
+  ["api_bones__WidgetsClient__unclaim_widget", "sdk-host-interface"],
+  ["api_bones__WidgetsClient__watch_labels", "sdk-host-interface"],
   ["api_bones__digits__doubled", "sdk-client-module"],
 ];
 
@@ -891,6 +895,14 @@ class Lane {
         const a = fromBinary(W.BatchGetWidgetsArgsSchema, c.args);
         return this.batch(c, this.cl<Pkg.WidgetsClient>(c).batchGetWidgets(a.ids), W.WidgetSchema);
       }
+      case "api_bones__LabelWatch__read": {
+        const a = fromBinary(W.ReadArgsSchema, c.args);
+        return ok(toBinary(wkt.BytesValueSchema, create(wkt.BytesValueSchema, { value: await this.cl<Pkg.LabelWatch>(c).read(a.widgetId, { signal }) })));
+      }
+      case "api_bones__LabelWatch__read_within": {
+        const a = fromBinary(W.ReadWithinArgsSchema, c.args);
+        return ok(toBinary(wkt.BytesValueSchema, create(wkt.BytesValueSchema, { value: await this.cl<Pkg.LabelWatch>(c).readWithin(a.widgetId, a.millis, { signal }) })));
+      }
       case "api_bones__WidgetView__name": {
         return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: this.cl<Pkg.WidgetView>(c).name() })));
       }
@@ -951,6 +963,10 @@ class Lane {
       return unit();
     }
     if (object instanceof W.Label) {
+      object.free();
+      return unit();
+    }
+    if (object instanceof W.LabelWatch) {
       object.free();
       return unit();
     }
