@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-05
+
+### Added
+
+- *(sdk)* [**breaking**] server peer sets, peer policy and retained bytes hosts
+
 ## [0.5.0] - 2026-12-04
 
 ### Added

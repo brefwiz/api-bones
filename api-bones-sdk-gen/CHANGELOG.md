@@ -3,6 +3,12 @@
 All notable changes to `api-bones-sdk-gen` are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [12.0.0] - 2026-12-05
+
+### Added
+
+- *(sdk)* [**breaking**] server peer sets, peer policy and retained bytes hosts
+
 ## [11.0.0] - 2026-12-04
 
 ### Added
