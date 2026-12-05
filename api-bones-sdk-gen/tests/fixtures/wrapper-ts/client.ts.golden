@@ -15,24 +15,30 @@ import {
   type ListCall,
   type SdkSession,
 } from "@brefwiz/api-bones-sdk-runtime";
+import { sealRedacted, type Redactions } from "@brefwiz/api-bones-sdk-runtime";
 import type * as glue from "./api_bones_test_service_l2.js";
 import { init, loaded, WRAPPER_BOUNDARY } from "./init.js";
 import { listCall } from "./pages.js";
 import type { CallOptions, ListOptions } from "./types.js";
 import { WatchArgsSchema, type WatchArgs } from "./proto/contract/sdk/v1/events_pb.js";
 import { ClampArgsSchema, DoubledArgsSchema, EightFieldsSchema, ListNumbersArgsSchema, NumberSchema as contract_sdk_v1_NumberSchema, NumbersOptionsSchema, type ClampArgs, type DoubledArgs, type EightFields, type ListNumbersArgs, type Number as contract_sdk_v1_Number, type NumbersOptions } from "./proto/contract/sdk/v1/numbers_pb.js";
-import { BatchGetWidgetsArgsSchema, ClaimWidgetArgsSchema, GetWidgetArgsSchema, HoldCredentialArgsSchema, KindIsArgsSchema, ListWidgetPartsArgsSchema, OpenViewArgsSchema, ReadArgsSchema, ReadWithinArgsSchema, RecalledWidgetNameArgsSchema, RememberDraftArgsSchema, RememberWidgetArgsSchema, UnclaimWidgetArgsSchema, WidgetPartSchema, type BatchGetWidgetsArgs, type ClaimWidgetArgs, type GetWidgetArgs, type HoldCredentialArgs, type KindIsArgs, type ListWidgetPartsArgs, type OpenViewArgs, type ReadArgs, type ReadWithinArgs, type RecalledWidgetNameArgs, type RememberDraftArgs, type RememberWidgetArgs, type UnclaimWidgetArgs, type WidgetPart } from "./proto/contract/sdk/v1/widgets_pb.js";
+import { BatchGetWidgetsArgsSchema, ClaimWidgetArgsSchema, GetWidgetArgsSchema, HoldCredentialArgsSchema, HoldPinnedCredentialArgsSchema, KindIsArgsSchema, ListWidgetPartsArgsSchema, OpenViewArgsSchema, ReadArgsSchema, ReadWithinArgsSchema, RecalledWidgetNameArgsSchema, RememberDraftArgsSchema, RememberWidgetArgsSchema, RepinArgsSchema, UnclaimWidgetArgsSchema, WidgetPartSchema, type BatchGetWidgetsArgs, type ClaimWidgetArgs, type GetWidgetArgs, type HoldCredentialArgs, type HoldPinnedCredentialArgs, type KindIsArgs, type ListWidgetPartsArgs, type OpenViewArgs, type ReadArgs, type ReadWithinArgs, type RecalledWidgetNameArgs, type RememberDraftArgs, type RememberWidgetArgs, type RepinArgs, type UnclaimWidgetArgs, type WidgetPart } from "./proto/contract/sdk/v1/widgets_pb.js";
 import { TickSchema, type Tick } from "./proto/contract/v1/events_pb.js";
 import { WidgetSchema, type Widget } from "./proto/contract/v1/widgets_pb.js";
 import { EmptySchema, type Empty } from "@bufbuild/protobuf/wkt";
 import { BoolValueSchema, BytesValueSchema, StringValueSchema, UInt32ValueSchema, type BoolValue, type BytesValue, type StringValue, type UInt32Value } from "@bufbuild/protobuf/wkt";
-import { credentialAnswer } from "@brefwiz/api-bones-sdk-runtime";
+import { credentialAnswer, credentialPeers } from "@brefwiz/api-bones-sdk-runtime";
 
 const sink = new JsSpanSink();
 
 function mapError(rejection: unknown): unknown {
   return mapCallError(rejection);
 }
+
+/** The fields declared `debug_redact` in the messages the exports answer. */
+const REDACTIONS: Redactions = {
+  "contract.sdk.v1.EightFields": { redacted: [{ name: "note" }] },
+};
 
 /** Implemented by the caller. It is asked synchronously, and only the boolean `true` is a yes. */
 export interface WidgetClaims {
@@ -80,7 +86,7 @@ export class NumbersClient {
     const ctx = callCtx(opts?.signal);
     const request = toBinary(ListNumbersArgsSchema, create(ListNumbersArgsSchema, { pageSize: opts?.pageSize }));
     return listCall<contract_sdk_v1_Number>({
-      walk: this.#wasm.api_bones__NumbersClient__list(request, ctx.traceparent, ctx.tracestate, ctx.signal),
+      walk: this.#wasm.api_bones__NumbersClient__list(request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal),
       prefetch: opts?.prefetch,
       decodePage: (delivered) => decodePage(delivered, contract_sdk_v1_NumberSchema),
       mapError,
@@ -101,7 +107,7 @@ export class WidgetsClient {
     const ctx = callCtx(opts?.signal);
     const request = toBinary(GetWidgetArgsSchema, create(GetWidgetArgsSchema, { id }));
     try {
-      const bytes = await this.#wasm.api_bones__WidgetsClient__get_widget(request, ctx.traceparent, ctx.tracestate, ctx.signal);
+      const bytes = await this.#wasm.api_bones__WidgetsClient__get_widget(request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
       return fromBinary(WidgetSchema, bytes);
     } catch (rejection) {
       throw mapError(rejection);
@@ -112,7 +118,7 @@ export class WidgetsClient {
     const ctx = callCtx(opts?.signal);
     const request = toBinary(RememberWidgetArgsSchema, create(RememberWidgetArgsSchema, { id }));
     try {
-      const bytes = await this.#wasm.api_bones__WidgetsClient__remember_widget(request, ctx.traceparent, ctx.tracestate, ctx.signal);
+      const bytes = await this.#wasm.api_bones__WidgetsClient__remember_widget(request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
       return fromBinary(WidgetSchema, bytes);
     } catch (rejection) {
       throw mapError(rejection);
@@ -182,7 +188,7 @@ export class WidgetsClient {
     const ctx = callCtx(opts?.signal);
     const request = toBinary(OpenViewArgsSchema, create(OpenViewArgsSchema, { id }));
     try {
-      const bytes = await this.#wasm.api_bones__WidgetsClient__open_view(request, ctx.traceparent, ctx.tracestate, ctx.signal);
+      const bytes = await this.#wasm.api_bones__WidgetsClient__open_view(request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
       return new WidgetView(bytes);
     } catch (rejection) {
       throw mapError(rejection);
@@ -213,7 +219,7 @@ export class WidgetsClient {
     const ctx = callCtx(opts?.signal);
     const request = toBinary(ListWidgetPartsArgsSchema, create(ListWidgetPartsArgsSchema, { widgetId, pageSize: opts?.pageSize }));
     return listCall<WidgetPart>({
-      walk: this.#wasm.api_bones__WidgetsClient__list_widget_parts(request, ctx.traceparent, ctx.tracestate, ctx.signal),
+      walk: this.#wasm.api_bones__WidgetsClient__list_widget_parts(request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal),
       prefetch: opts?.prefetch,
       decodePage: (delivered) => decodePage(delivered, WidgetPartSchema),
       mapError,
@@ -225,7 +231,7 @@ export class WidgetsClient {
     const ctx = callCtx(opts?.signal);
     const request = toBinary(BatchGetWidgetsArgsSchema, create(BatchGetWidgetsArgsSchema, { ids: [...ids] }));
     return iterableOf<BatchItem<Widget>[]>(
-      () => this.#wasm.api_bones__WidgetsClient__batch_get_widgets(request, ctx.traceparent, ctx.tracestate, ctx.signal),
+      () => this.#wasm.api_bones__WidgetsClient__batch_get_widgets(request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal),
       (bytes) => decodeBatchChunk(bytes, WidgetSchema),
       mapError,
     );
@@ -265,7 +271,7 @@ export class LabelWatch {
     const ctx = callCtx(opts?.signal);
     const request = toBinary(ReadArgsSchema, create(ReadArgsSchema, { widgetId }));
     try {
-      const bytes = await loaded().api_bones__LabelWatch.api_bones__LabelWatch__read(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.signal);
+      const bytes = await loaded().api_bones__LabelWatch.api_bones__LabelWatch__read(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
       return fromBinary(BytesValueSchema, bytes).value;
     } catch (rejection) {
       throw mapError(rejection);
@@ -276,7 +282,7 @@ export class LabelWatch {
     const ctx = callCtx(opts?.signal);
     const request = toBinary(ReadWithinArgsSchema, create(ReadWithinArgsSchema, { widgetId, millis }));
     try {
-      const bytes = await loaded().api_bones__LabelWatch.api_bones__LabelWatch__read_within(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.signal);
+      const bytes = await loaded().api_bones__LabelWatch.api_bones__LabelWatch__read_within(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
       return fromBinary(BytesValueSchema, bytes).value;
     } catch (rejection) {
       throw mapError(rejection);
@@ -347,7 +353,7 @@ export class WidgetView {
     const ctx = callCtx(opts?.signal);
     const request = toBinary(EmptySchema, create(EmptySchema));
     try {
-      const bytes = await loaded().api_bones__WidgetView.api_bones__WidgetView__reload(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.signal);
+      const bytes = await loaded().api_bones__WidgetView.api_bones__WidgetView__reload(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
       return new WidgetView(bytes);
     } catch (rejection) {
       throw mapError(rejection);
@@ -407,7 +413,17 @@ export class EventsClient {
     const ctx = callCtx(opts?.signal);
     const request = toBinary(WatchArgsSchema, create(WatchArgsSchema, { ticks }));
     return iterableOf<Tick>(
-      () => this.#wasm.api_bones__EventsClient__watch(request, ctx.traceparent, ctx.tracestate, ctx.signal),
+      () => this.#wasm.api_bones__EventsClient__watch(request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal),
+      (bytes) => fromBinary(TickSchema, bytes),
+      mapError,
+    );
+  }
+
+  backgroundWatch(ticks: number, opts?: CallOptions): AsyncIterable<Tick> {
+    const ctx = callCtx(opts?.signal);
+    const request = toBinary(WatchArgsSchema, create(WatchArgsSchema, { ticks }));
+    return iterableOf<Tick>(
+      () => this.#wasm.api_bones__EventsClient__background_watch(request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal),
       (bytes) => fromBinary(TickSchema, bytes),
       mapError,
     );
@@ -458,6 +474,67 @@ export class HeldCredential {
       throw mapError(rejection);
     });
   }
+
+  [credentialPeers](): Uint8Array {
+    try {
+      return loaded().api_bones__HeldCredential__api_bones_sdk_credential.peers(handleOf(this)) as Uint8Array;
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
+}
+
+const PinnedCredentialFinalizer = new FinalizationRegistry<Uint8Array>((handle) => {
+  try {
+    loaded().api_bones__PinnedCredential.__api_bones_sdk_free(handle);
+  } catch {
+    // A finalizer has no caller to tell.
+  }
+});
+
+export class PinnedCredential {
+  /** Built by the export that returns it; not for callers. */
+  constructor(handle: Uint8Array) {
+    OBJECT_HANDLES.set(this, handle);
+    PinnedCredentialFinalizer.register(this, handle, this);
+  }
+
+  /** Releases the object; releasing twice is harmless and a later call on it throws `HANDLE_RELEASED`. */
+  free(): void {
+    PinnedCredentialFinalizer.unregister(this);
+    try {
+      loaded().api_bones__PinnedCredential.__api_bones_sdk_free(handleOf(this));
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
+
+  [Symbol.dispose](): void {
+    this.free();
+  }
+
+  repin(peers: readonly (string)[]): void {
+    const request = toBinary(RepinArgsSchema, create(RepinArgsSchema, { peers: [...peers] }));
+    try {
+      loaded().api_bones__PinnedCredential.api_bones__PinnedCredential__repin(handleOf(this), request);
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
+
+  [credentialAnswer](refresh: boolean, signal: AbortSignal): Promise<Uint8Array> {
+    return (loaded().api_bones__PinnedCredential__api_bones_sdk_credential.answer(handleOf(this), refresh, signal) as Promise<Uint8Array>).catch((rejection: unknown) => {
+      throw mapError(rejection);
+    });
+  }
+
+  [credentialPeers](): Uint8Array {
+    try {
+      return loaded().api_bones__PinnedCredential__api_bones_sdk_credential.peers(handleOf(this)) as Uint8Array;
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
 }
 
 export class SessionClient {
@@ -478,11 +555,21 @@ export class SessionClient {
     }
   }
 
+  holdPinnedCredential(subject: string, org: string, peers: readonly (string)[]): PinnedCredential {
+    const request = toBinary(HoldPinnedCredentialArgsSchema, create(HoldPinnedCredentialArgsSchema, { subject, org, peers: [...peers] }));
+    try {
+      const bytes = this.#wasm.api_bones__SessionClient__hold_pinned_credential(request);
+      return new PinnedCredential(bytes);
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
+
   async openSession(opts?: CallOptions): Promise<string> {
     const ctx = callCtx(opts?.signal);
     const request = toBinary(EmptySchema, create(EmptySchema));
     try {
-      const bytes = await this.#wasm.api_bones__SessionClient__open_session(request, ctx.traceparent, ctx.tracestate, ctx.signal);
+      const bytes = await this.#wasm.api_bones__SessionClient__open_session(request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
       return fromBinary(StringValueSchema, bytes).value;
     } catch (rejection) {
       throw mapError(rejection);
@@ -493,7 +580,7 @@ export class SessionClient {
     const ctx = callCtx(opts?.signal);
     const request = toBinary(EmptySchema, create(EmptySchema));
     try {
-      const bytes = await this.#wasm.api_bones__SessionClient__who_am_i(request, ctx.traceparent, ctx.tracestate, ctx.signal);
+      const bytes = await this.#wasm.api_bones__SessionClient__who_am_i(request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
       return fromBinary(StringValueSchema, bytes).value;
     } catch (rejection) {
       throw mapError(rejection);
@@ -528,7 +615,7 @@ export function echoFields(name: string, quantity: number, active: boolean, rati
   const request = toBinary(EightFieldsSchema, create(EightFieldsSchema, { name, quantity, active, ratio, offset, note, limit, serial }));
   try {
     const bytes = loaded().api_bones__NumbersClient.api_bones__NumbersClient__echo_fields(request);
-    return fromBinary(EightFieldsSchema, bytes);
+    return sealRedacted(REDACTIONS, fromBinary(EightFieldsSchema, bytes));
   } catch (rejection) {
     throw mapError(rejection);
   }

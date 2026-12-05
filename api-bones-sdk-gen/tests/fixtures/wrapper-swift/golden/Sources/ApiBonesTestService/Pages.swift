@@ -30,20 +30,42 @@ public enum BatchItem<Item: Sendable>: Sendable {
     case failed(ApiBonesError)
 }
 
-/// The caller's W3C trace context a call continues; `nil` starts a new trace.
-public struct CallTrace: Sendable {
-    public let traceparent: String
+/// The caller's W3C trace context and baggage a call carries; with no `traceparent` the call starts a new trace.
+/// Its descriptions and mirror name the baggage keys only.
+public struct CallTrace: Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    public let traceparent: String?
     public let tracestate: String?
+    public let baggage: String?
 
-    public init(traceparent: String, tracestate: String? = nil) {
+    public init(traceparent: String? = nil, tracestate: String? = nil, baggage: String? = nil) {
         self.traceparent = traceparent
         self.tracestate = tracestate
+        self.baggage = baggage
+    }
+
+    public var description: String {
+        "CallTrace(traceparent: \(String(describing: traceparent)), tracestate: \(String(describing: tracestate)), baggage: \(ffiBaggageKeys(baggage: baggage)))"
+    }
+
+    public var debugDescription: String { description }
+
+    public var customMirror: Mirror {
+        Mirror(
+            self,
+            children: [
+                "traceparent": traceparent as Any,
+                "tracestate": tracestate as Any,
+                "baggage": ffiBaggageKeys(baggage: baggage),
+            ],
+            displayStyle: .struct)
     }
 }
 
 /// What a call tells the core: its trace and, for a list, the pages fetched ahead.
 func callCtx(trace: CallTrace?, prefetch: UInt8? = nil) -> FfiCallCtx {
-    FfiCallCtx(traceparent: trace?.traceparent, tracestate: trace?.tracestate, prefetch: prefetch)
+    FfiCallCtx(
+        traceparent: trace?.traceparent, tracestate: trace?.tracestate, baggage: trace?.baggage,
+        prefetch: prefetch)
 }
 
 /// One walk of a list: its pages in order, read one at a time or as a sequence.

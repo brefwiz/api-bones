@@ -396,6 +396,11 @@ RustBuffer uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_span(uint64_t ptr, Rus
 void uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_with_prefetch(uint64_t ptr, uint8_t pages, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_FN_FUNC_FFI_BAGGAGE_KEYS
+#define UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_FN_FUNC_FFI_BAGGAGE_KEYS
+RustBuffer uniffi_api_bones_sdk_ffi_fn_func_ffi_baggage_keys(RustBuffer baggage, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_FN_FUNC_API_BONES_SDK_BUILD_INFO
 #define UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_FN_FUNC_API_BONES_SDK_BUILD_INFO
 RustBuffer uniffi_api_bones_sdk_ffi_fn_func_api_bones_sdk_build_info(RustCallStatus *_Nonnull out_status
@@ -660,6 +665,12 @@ void ffi_api_bones_sdk_ffi_rust_future_free_void(uint64_t handle
 #ifndef UNIFFI_FFIDEF_FFI_API_BONES_SDK_FFI_RUST_FUTURE_COMPLETE_VOID
 #define UNIFFI_FFIDEF_FFI_API_BONES_SDK_FFI_RUST_FUTURE_COMPLETE_VOID
 void ffi_api_bones_sdk_ffi_rust_future_complete_void(uint64_t handle, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_CHECKSUM_FUNC_FFI_BAGGAGE_KEYS
+#define UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_CHECKSUM_FUNC_FFI_BAGGAGE_KEYS
+uint16_t uniffi_api_bones_sdk_ffi_checksum_func_ffi_baggage_keys(void
+    
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_CHECKSUM_FUNC_API_BONES_SDK_BUILD_INFO

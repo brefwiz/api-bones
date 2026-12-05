@@ -17,7 +17,7 @@ async function ask(session: SdkSession, refresh: boolean, signal: AbortSignal = 
 
 describe("RUNTIME_BOUNDARY", () => {
   it("is the boundary version this runtime speaks", () => {
-    expect(RUNTIME_BOUNDARY).toBe(2);
+    expect(RUNTIME_BOUNDARY).toBe(3);
   });
 });
 

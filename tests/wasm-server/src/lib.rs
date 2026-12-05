@@ -29,6 +29,8 @@ use connectrpc::{
 use futures_util::stream;
 use http::{HeaderMap, HeaderName, HeaderValue};
 
+pub mod fault;
+
 #[expect(
     clippy::too_many_lines,
     reason = "connectrpc and buffa generate this module; a fix here dies at the next codegen run"

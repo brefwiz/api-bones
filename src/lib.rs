@@ -206,6 +206,9 @@ pub mod i18n;
 #[cfg(feature = "opentelemetry")]
 pub mod propagation;
 
+#[cfg(feature = "http")]
+pub mod baggage;
+
 pub mod has_id;
 pub use has_id::HasId;
 

@@ -2,25 +2,30 @@
 /**
  * The TypeScript answer to `tests/sdk-wasm/features/sdk_node_transport.feature`.
  *
- * Every peer here is a real `node:http2` server on loopback and every call
+ * Every peer here is a real `node:http` or `node:http2` server and every call
  * goes through the generated wrapper of the test service, which runs the wasm
- * core and its Node host exchange.
+ * core over the host's `fetch` or its Node host exchange.
  */
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import * as http from "node:http";
 import * as http2 from "node:http2";
 import * as tls from "node:tls";
-import type { AddressInfo } from "node:net";
+import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { After, Given, Then, When } from "@cucumber/cucumber";
+import { cookieJar } from "@brefwiz/api-bones-sdk-runtime";
 import { apiBonesSdk } from "@brefwiz/api-bones-test-service-sdk";
+import { getGlobalDispatcher, ProxyAgent, setGlobalDispatcher, type Dispatcher } from "undici";
 
+import { leaf, newAuthority } from "../../../sdk-call/typescript/steps/peer_certificates.ts";
+import { routableAddress } from "../../../sdk-call/typescript/steps/routable_address.ts";
 import { defineHostGlobal, restoreHost, withdrawRandomValues } from "./host_globals.ts";
 import { settle } from "./sdk_call.ts";
 import type { SdkCallWorld } from "./sdk_call.ts";
@@ -33,8 +38,8 @@ const scenario = {
   servers: [] as (http2.Http2Server | http2.Http2SecureServer)[],
   sessions: [] as http2.ServerHttp2Session[],
   directory: undefined as string | undefined,
-  /** Streams the peers saw and the RST_STREAM code each was closed with. */
-  streams: [] as { code: number | undefined; closed: boolean }[],
+  /** Calls the peers saw: the RST_STREAM code of each stream, and whether a response ended. */
+  streams: [] as { code: number | undefined; closed: boolean; ended?: boolean }[],
   port: 0,
   connections: 0,
   clientCertificates: [] as (string | undefined)[],
@@ -83,31 +88,36 @@ function holdSocketVariable(): void {
   scenario.socket ??= { value: process.env[SOCKET_VARIABLE] };
 }
 
-async function listen(server: http2.Http2Server | http2.Http2SecureServer): Promise<number> {
+async function listen(server: http2.Http2Server | http2.Http2SecureServer, host = "127.0.0.1"): Promise<number> {
   scenario.servers.push(server);
   server.on("session", (session) => {
     scenario.sessions.push(session);
     session.on("error", () => undefined);
   });
+  await new Promise<void>((resolve) => server.listen(0, host, resolve));
+  return (server.address() as AddressInfo).port;
+}
+
+/** A plaintext HTTP/1.1 peer; resolves to its port. */
+async function httpPeer(onRequest: http.RequestListener, configure?: (server: http.Server) => void): Promise<number> {
+  const server = http.createServer(onRequest);
+  configure?.(server);
+  scenario.plain.push(server);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   return (server.address() as AddressInfo).port;
 }
 
-/** A plaintext HTTP/2 peer that hands every stream to `onStream`; resolves to its port. */
-async function h2cPeer(onStream: (stream: http2.ServerHttp2Stream) => void, configure?: (server: http2.Http2Server) => void): Promise<number> {
-  const server = http2.createServer();
-  configure?.(server);
-  server.on("stream", (stream) => {
-    stream.on("error", () => undefined);
-    onStream(stream);
-  });
-  const port = await listen(server);
-  scenario.port = port;
-  return port;
-}
-
 Given("the SDK is opened at {string}", async function (this: SdkCallWorld, baseUrl: string) {
   this.opened = await apiBonesSdk(this.session(), { baseUrl, defaultPageSize: this.defaultPageSize });
+});
+
+/** A port bound and released, so that a dial to it is refused; `127.0.0.1` is no name of the fleet. */
+Given("the SDK is opened at a public https address nothing listens on", async function (this: SdkCallWorld) {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  this.opened = await apiBonesSdk(this.session(), { baseUrl: `https://127.0.0.1:${port}`, defaultPageSize: this.defaultPageSize });
 });
 
 Given("the host names no Workload API socket", function () {
@@ -131,13 +141,10 @@ Given("the host has no api-bones exchange", function () {
 });
 
 Given("a public HTTP\\/1.1 peer that answers every request with 404", async function (this: SdkCallWorld) {
-  const server = http.createServer((_request, response) => {
+  const port = await httpPeer((_request, response) => {
     scenario.requests += 1;
     response.writeHead(404).end();
   });
-  scenario.plain.push(server);
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as AddressInfo;
   this.opened = await apiBonesSdk(this.session(), { baseUrl: `http://127.0.0.1:${port}`, defaultPageSize: this.defaultPageSize });
 });
 
@@ -145,7 +152,7 @@ Then("the peer served {int} request(s)", function (count: number) {
   assert.equal(scenario.requests, count);
 });
 
-type Refusal = { emitter?: string; connectCode?: string };
+type Refusal = { emitter?: string; connectCode?: string; wire?: unknown };
 
 const refusalOf = (world: SdkCallWorld): Refusal => {
   assert.ok(world.refusal, "the call was refused");
@@ -158,6 +165,10 @@ Then("the call is refused by the emitter {string}", function (this: SdkCallWorld
 
 Then("the call is refused with the Connect code {string}", function (this: SdkCallWorld, code: string) {
   assert.equal(refusalOf(this).connectCode, code, `refused with ${String(this.refusal)}`);
+});
+
+Then("the refusal carries no socket facts", function (this: SdkCallWorld) {
+  assert.equal(refusalOf(this).wire, undefined, `refused with ${String(this.refusal)}`);
 });
 
 // --- a host with no randomness ---
@@ -173,11 +184,11 @@ Given("the host loses crypto.getRandomValues", function () {
  * need randomness the host no longer has.
  */
 Given("a public peer that answers unavailable once and then the host loses its random source", async function (this: SdkCallWorld) {
-  const port = await h2cPeer((stream) => {
+  const port = await httpPeer((_request, response) => {
     scenario.requests += 1;
     scenario.restoreRandom ??= withdrawRandomValues();
-    stream.respond({ ":status": 503, "content-type": "application/json" });
-    stream.end(JSON.stringify({ code: "unavailable", message: "try again" }));
+    response.writeHead(503, { "content-type": "application/json" });
+    response.end(JSON.stringify({ code: "unavailable", message: "try again" }));
   });
   this.opened = await apiBonesSdk(this.session(), { baseUrl: `http://127.0.0.1:${port}`, defaultPageSize: this.defaultPageSize });
 });
@@ -193,20 +204,19 @@ Given("a public https peer that asks every client for a certificate", async func
     { cwd: directory, stdio: "pipe" },
   );
   const read = (name: string): string => readFileSync(join(directory, name), "utf8");
-  const server = http2.createSecureServer({ key: read("peer.key"), cert: read("peer.pem"), requestCert: true, rejectUnauthorized: false });
+  const server = http2.createSecureServer({ allowHTTP1: true, key: read("peer.key"), cert: read("peer.pem"), requestCert: true, rejectUnauthorized: false });
   server.on("secureConnection", (socket) => {
     scenario.connections += 1;
     const presented = socket.getPeerCertificate().raw;
     scenario.clientCertificates.push(presented === undefined ? undefined : presented.toString("hex"));
   });
-  server.on("stream", (stream) => {
-    stream.on("error", () => undefined);
-    stream.respond({ ":status": 404 });
-    stream.end();
+  // The host's fetch speaks HTTP/1.1 to this peer.
+  server.on("request", (_request, response) => {
+    response.writeHead(404).end();
   });
   const port = await listen(server);
   scenario.port = port;
-  // The exchange asks for Node's default roots, so the peer's certificate joins them for this scenario.
+  // The host's fetch asks for Node's default roots, so the peer's certificate joins them for this scenario.
   const roots = tls as unknown as { getCACertificates(kind: string): string[]; setDefaultCACertificates(roots: string[]): void };
   scenario.roots = roots.getCACertificates("default");
   roots.setDefaultCACertificates([...scenario.roots, read("peer.pem")]);
@@ -221,14 +231,88 @@ Then("the peer saw no client certificate", function () {
   assert.deepEqual(scenario.clientCertificates, [undefined]);
 });
 
+// --- CSRF tokens never cross callers ---
+
+/** The `x-csrf-token` header of each request the refusing peer saw, and its origin. */
+const csrf = { sent: [] as (string | undefined)[], origin: "" };
+
+After({ tags: "@node-transport" }, function () {
+  csrf.sent = [];
+  csrf.origin = "";
+});
+
+/** Each refusal hands over a token the request did not carry, which a page would keep and replay. */
+Given("a public peer that refuses every request and hands it a new CSRF token", async function (this: SdkCallWorld) {
+  const port = await httpPeer((request, response) => {
+    scenario.requests += 1;
+    csrf.sent.push(request.headers["x-csrf-token"] as string | undefined);
+    response.writeHead(403, { "content-type": "application/json", "x-csrf-token": `t${csrf.sent.length}` });
+    response.end(JSON.stringify({ code: "permission_denied", message: "refused" }));
+  });
+  csrf.origin = `http://127.0.0.1:${port}`;
+  this.opened = await apiBonesSdk(this.session(), { baseUrl: csrf.origin, defaultPageSize: this.defaultPageSize });
+});
+
+Given("a first caller's call was refused and handed a CSRF token", async function (this: SdkCallWorld) {
+  assert.ok(this.opened, "a Given opened the SDK");
+  await assert.rejects(this.opened.widgetsClient.getWidget("w1"));
+  assert.deepEqual(csrf.sent, [undefined], "the peer refused the first caller's call");
+});
+
+/** Another caller of the same process, with an SDK of its own at the same origin. */
+When("a second caller gets the widget {string} through the SDK", async function (this: SdkCallWorld, id: string) {
+  const sdk = await apiBonesSdk({ credential: "anonymous" }, { baseUrl: csrf.origin });
+  try {
+    this.widget = await sdk.widgetsClient.getWidget(id);
+  } catch (error) {
+    this.refusal = error;
+  }
+});
+
+Then("the peer saw no CSRF token", function () {
+  assert.deepEqual(csrf.sent, [undefined, undefined]);
+});
+
 // --- abort ---
 
-Given("a public peer that never answers", async function (this: SdkCallWorld) {
-  const port = await h2cPeer((stream) => {
+/**
+ * An HTTP/2 peer that admits only the caller's client identity and records each
+ * stream; resolves to its URL and that identity. Presenting the identity makes a
+ * call the Node host exchange's.
+ */
+async function identityPeer(onStream: (stream: http2.ServerHttp2Stream) => void) {
+  const authority = newAuthority("abort");
+  scenario.directory = authority.directory;
+  const address = routableAddress();
+  const served = leaf(authority, "peer", "serverAuth", [`IP:${address}`]);
+  const caller = leaf(authority, "caller", "clientAuth", []);
+  const server = http2.createSecureServer({ key: served.keyPem, cert: served.certPem, ca: authority.certPem, requestCert: true, rejectUnauthorized: true });
+  server.on("stream", (stream) => {
+    stream.on("error", () => undefined);
     const seen = { code: undefined as number | undefined, closed: false };
     scenario.streams.push(seen);
     stream.once("close", () => {
       seen.code = stream.rstCode;
+      seen.closed = true;
+    });
+    onStream(stream);
+  });
+  const port = await listen(server, address);
+  const clientIdentity = { chainPem: caller.certPem, keyPem: caller.keyPem, trustPem: authority.certPem };
+  return { baseUrl: `https://${address}:${port}`, clientIdentity };
+}
+
+Given("a peer that never answers and takes the caller's client identity", async function (this: SdkCallWorld) {
+  const { baseUrl, clientIdentity } = await identityPeer(() => undefined);
+  this.opened = await apiBonesSdk({ ...this.session(), clientIdentity }, { baseUrl, defaultPageSize: this.defaultPageSize });
+});
+
+Given("a public HTTP\\/1.1 peer that never answers", async function (this: SdkCallWorld) {
+  const port = await httpPeer((_request, response) => {
+    const seen = { code: undefined, closed: false, ended: false };
+    scenario.streams.push(seen);
+    response.once("close", () => {
+      seen.ended = response.writableEnded;
       seen.closed = true;
     });
   });
@@ -242,12 +326,25 @@ Given("a read of the first page of the list from that peer is pending", async fu
   assert.equal(scenario.streams.length, 1, "the read never reached the peer");
 });
 
+/** The identity-bound peer speaks HTTP/2 alone and counts the streams it is served. */
+Then("the peer was served {int} HTTP\\/2 stream(s) over the exchange", function (count: number) {
+  assert.equal(scenario.streams.length, count);
+});
+
 Then("the peer saw its stream reset with CANCEL", async function () {
   const [seen] = scenario.streams;
   assert.ok(seen, "the peer saw a stream");
   for (let waited = 0; waited < 500 && !seen.closed; waited += 1) await delay(10);
   assert.ok(seen.closed, "the peer's stream never closed");
   assert.equal(seen.code, http2.constants.NGHTTP2_CANCEL);
+});
+
+Then("the peer saw its request closed before the response ended", async function () {
+  const [seen] = scenario.streams;
+  assert.ok(seen, "the peer saw a request");
+  for (let waited = 0; waited < 500 && !seen.closed; waited += 1) await delay(10);
+  assert.ok(seen.closed, "the peer's request never closed");
+  assert.equal(seen.ended, false);
 });
 
 Then("the abandoned read gives no page", async function (this: SdkCallWorld) {
@@ -267,7 +364,7 @@ const HELD = new Set(["Http2Session", "TCPSocketWrap", "TLSWrap", "Timeout", "TC
  * The scenario's peer lives in this process, so its own sockets are left out of
  * the loop's reference count: only a resource the SDK holds is left to count.
  */
-function unrefPeer(server: http2.Http2Server): void {
+function unrefPeer(server: http.Server): void {
   server.unref();
   server.on("connection", (socket) => socket.unref());
 }
@@ -279,25 +376,19 @@ async function openAtPeer(world: SdkCallWorld, port: number): Promise<void> {
 }
 
 Given("a public peer that answers every call with a body it never ends", async function (this: SdkCallWorld) {
-  const port = await h2cPeer((stream) => {
+  const port = await httpPeer((_request, response) => {
     scenario.requests += 1;
-    const seen = { code: undefined as number | undefined, closed: false };
-    scenario.streams.push(seen);
-    stream.once("close", () => {
-      seen.code = stream.rstCode;
-      seen.closed = true;
-    });
-    stream.respond({ ":status": 200, "content-type": "application/json" });
-    for (let i = 0; i < 8; i += 1) stream.write(Buffer.alloc(16_384, 97));
+    scenario.streams.push({ code: undefined, closed: false });
+    response.writeHead(200, { "content-type": "application/json" });
+    for (let i = 0; i < 8; i += 1) response.write(Buffer.alloc(16_384, 97));
   }, unrefPeer);
   await openAtPeer(this, port);
 });
 
 Given("a public peer that answers every call with 404", async function (this: SdkCallWorld) {
-  const port = await h2cPeer((stream) => {
+  const port = await httpPeer((_request, response) => {
     scenario.requests += 1;
-    stream.respond({ ":status": 404 });
-    stream.end();
+    response.writeHead(404).end();
   }, unrefPeer);
   await openAtPeer(this, port);
 });
@@ -320,4 +411,219 @@ Then("the SDK holds no handle that keeps the host process alive", async function
     added = left();
   }
   assert.deepEqual(added, [], `the SDK still holds ${added.join(", ")}`);
+});
+
+// --- a background watch ---
+
+/** The peer a process of its own watches, and how that process ended. */
+const background = {
+  peer: undefined as Awaited<ReturnType<typeof identityPeer>> | undefined,
+  stdout: "",
+  failure: undefined as Error | undefined,
+};
+
+After({ tags: "@node-transport" }, function () {
+  background.peer = undefined;
+  background.stdout = "";
+  background.failure = undefined;
+});
+
+/** One Connect envelope holding the protobuf `WatchResponse` of the tick 1. */
+const ONE_TICK = Buffer.from([0, 0, 0, 0, 4, 0x0a, 0x02, 0x08, 0x01]);
+
+Given("a peer that takes the caller's client identity and sends one tick of a watch it never ends", async function () {
+  background.peer = await identityPeer((stream) => {
+    stream.respond({ ":status": 200, "content-type": "application/connect+proto" });
+    stream.write(ONE_TICK);
+  });
+});
+
+/**
+ * The watch holds nothing, so a timer keeps the process alive until the first
+ * tick arrives. Clearing it leaves the pending read of the watch as the only
+ * open work.
+ */
+When("a Node process presenting that identity is left with only a background watch open", { timeout: 40_000 }, async function () {
+  assert.ok(background.peer, "a Given started the peer");
+  const program = `
+    const { apiBonesSdk } = await import("@brefwiz/api-bones-test-service-sdk");
+    const { baseUrl, clientIdentity } = JSON.parse(process.env.ABX_PEER);
+    const sdk = await apiBonesSdk({ credential: "anonymous", clientIdentity }, { baseUrl });
+    const waiting = setTimeout(() => process.exit(2), 10_000);
+    const watch = sdk.eventsClient.backgroundWatch(2)[Symbol.asyncIterator]();
+    const first = await watch.next();
+    console.log(JSON.stringify({ tick: first.value?.sequence }));
+    void watch.next();
+    clearTimeout(waiting);
+  `;
+  const env = { ...process.env, ABX_PEER: JSON.stringify(background.peer) };
+  try {
+    const { stdout } = await promisify(execFile)(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", program], { env, timeout: 20_000 });
+    background.stdout = stdout;
+  } catch (error) {
+    background.failure = error as Error;
+    background.stdout = (error as { stdout?: string }).stdout ?? "";
+  }
+});
+
+Then("the process received the tick {int}", function (sequence: number) {
+  const line = background.stdout.trim().split("\n").at(-1);
+  assert.ok(line, `the process read no tick: ${String(background.failure)}`);
+  assert.deepEqual(JSON.parse(line), { tick: sequence });
+});
+
+Then("the process exited on its own", function () {
+  assert.equal(background.failure, undefined, `the process did not exit: ${String(background.failure)}`);
+});
+
+// --- the application's proxy ---
+
+/** A name no resolver knows: only the forwarding proxy reaches the peer behind it. */
+const PROXIED_ORIGIN = "http://widgets.example.test";
+
+const proxied = {
+  /** The targets the proxy was asked to forward to. */
+  forwarded: [] as string[],
+  /** The `cookie` header of each request the peer behind the proxy served. */
+  cookies: [] as (string | undefined)[],
+  url: "",
+  sockets: new Set<Socket>(),
+  dispatcher: undefined as Dispatcher | undefined,
+  agent: undefined as ProxyAgent | undefined,
+};
+
+After({ tags: "@node-transport" }, async function () {
+  if (proxied.dispatcher !== undefined) setGlobalDispatcher(proxied.dispatcher);
+  proxied.dispatcher = undefined;
+  await proxied.agent?.destroy();
+  proxied.agent = undefined;
+  for (const socket of proxied.sockets) socket.destroy();
+  proxied.sockets.clear();
+  proxied.forwarded = [];
+  proxied.cookies = [];
+  proxied.url = "";
+});
+
+/**
+ * A forwarding proxy, for absolute-form requests and `CONNECT` tunnels alike,
+ * that resolves every target to the peer at `port`.
+ */
+async function forwardingProxy(port: number): Promise<void> {
+  const server = http.createServer((request, response) => {
+    const target = new URL(request.url ?? "");
+    proxied.forwarded.push(target.host);
+    const onward = http.request({ host: "127.0.0.1", port, method: request.method, path: target.pathname + target.search, headers: request.headers }, (answer) => {
+      response.writeHead(answer.statusCode ?? 502, answer.rawHeaders);
+      answer.pipe(response);
+    });
+    onward.on("error", () => response.destroy());
+    request.pipe(onward);
+  });
+  server.on("connect", (request, client: Socket, head: Buffer) => {
+    proxied.forwarded.push(request.url ?? "");
+    const onward = connect(port, "127.0.0.1", () => {
+      client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+      onward.write(head);
+      onward.pipe(client);
+      client.pipe(onward);
+    });
+    for (const socket of [client, onward]) {
+      proxied.sockets.add(socket);
+      socket.on("error", () => socket.destroy());
+    }
+  });
+  scenario.plain.push(server);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  proxied.url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+
+Given("a public peer behind a forwarding proxy that answers every request with 404 and two cookies", async function (this: SdkCallWorld) {
+  const port = await httpPeer((request, response) => {
+    scenario.requests += 1;
+    proxied.cookies.push(request.headers.cookie);
+    response.writeHead(404, { "set-cookie": ["first=1; Path=/", "second=2; Expires=Wed, 21 Oct 2099 07:28:00 GMT"] }).end();
+  });
+  await forwardingProxy(port);
+  this.opened = await apiBonesSdk(this.session(), { baseUrl: PROXIED_ORIGIN, defaultPageSize: this.defaultPageSize });
+});
+
+Given("the application sets a proxy agent as its global dispatcher", function () {
+  proxied.dispatcher = getGlobalDispatcher();
+  proxied.agent = new ProxyAgent(proxied.url);
+  setGlobalDispatcher(proxied.agent);
+});
+
+Given("the SDK is opened for the peer behind the proxy with a cookie jar", async function (this: SdkCallWorld) {
+  this.opened = await apiBonesSdk({ credential: "anonymous", onUnauthenticated: () => {}, cookieJar: cookieJar() }, { baseUrl: PROXIED_ORIGIN });
+});
+
+/** The peer answers 404, so the call is refused; the refusal is not the scenario's. */
+Given("the caller got the widget {string} once", async function (this: SdkCallWorld, id: string) {
+  assert.ok(this.opened, "a Given opened the SDK");
+  await assert.rejects(this.opened.widgetsClient.getWidget(id));
+  assert.equal(proxied.cookies.length, 1, "the first call never reached the peer");
+});
+
+/** Node reads `NODE_USE_ENV_PROXY` when it starts, so the call is made by a process of its own. */
+When("a Node process started with NODE_USE_ENV_PROXY naming the proxy gets the widget {string} through the SDK", async function (this: SdkCallWorld, id: string) {
+  const program = `
+    const { apiBonesSdk } = await import("@brefwiz/api-bones-test-service-sdk");
+    const sdk = await apiBonesSdk({ credential: "anonymous" }, { baseUrl: ${JSON.stringify(PROXIED_ORIGIN)} });
+    try {
+      await sdk.widgetsClient.getWidget(${JSON.stringify(id)});
+      console.log(JSON.stringify({}));
+    } catch (error) {
+      console.log(JSON.stringify({ connectCode: error.connectCode, message: String(error) }));
+    }
+  `;
+  const env = { ...process.env, NODE_USE_ENV_PROXY: "1", HTTP_PROXY: proxied.url, http_proxy: proxied.url, NO_PROXY: "", no_proxy: "" };
+  const { stdout } = await promisify(execFile)(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", program], { env, timeout: 30_000 });
+  this.refusal = JSON.parse(stdout.trim().split("\n").at(-1) ?? "");
+});
+
+Then("the proxy forwarded {int} request(s)", function (count: number) {
+  assert.equal(proxied.forwarded.length, count, `the proxy forwarded ${proxied.forwarded.join(", ")}`);
+});
+
+Then("the proxy forwarded the calls to the peer", function () {
+  assert.ok(proxied.forwarded.length > 0, "nothing went through the proxy");
+  for (const target of proxied.forwarded) assert.equal(new URL(`http://${target}`).hostname, new URL(PROXIED_ORIGIN).hostname);
+});
+
+Then("the peer saw the second request carry both cookies", function () {
+  assert.deepEqual(proxied.cookies, [undefined, "first=1; second=2"]);
+});
+
+// --- a jarred call the peer never answers ---
+
+/** The `origin` header of each request the dropping peer saw, and the origin it serves. */
+const dropped = { origins: [] as (string | undefined)[], origin: "" };
+
+After({ tags: "@node-transport" }, function () {
+  dropped.origins = [];
+  dropped.origin = "";
+});
+
+Given("a public peer that drops every request unanswered, opened with a cookie jar", async function (this: SdkCallWorld) {
+  const port = await httpPeer((request) => {
+    scenario.requests += 1;
+    dropped.origins.push(request.headers.origin);
+    request.socket.destroy();
+  });
+  dropped.origin = `http://127.0.0.1:${port}`;
+  this.opened = await apiBonesSdk({ credential: "anonymous", onUnauthenticated: () => {}, cookieJar: cookieJar() }, { baseUrl: dropped.origin });
+});
+
+When("the caller tries to open a session through the SDK", async function (this: SdkCallWorld) {
+  assert.ok(this.opened, "a Given opened the SDK");
+  try {
+    await this.opened.sessionClient.openSession();
+  } catch (error) {
+    this.refusal = error;
+  }
+});
+
+/** A jar states the page origin of its server on each request it carries. */
+Then("the request the peer saw was sent over the jar", function () {
+  assert.deepEqual(dropped.origins, [dropped.origin]);
 });

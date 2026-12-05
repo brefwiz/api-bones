@@ -11,7 +11,7 @@ import { Judge, Outcomes, Projector, taken } from "./Projector.ts";
 // The scenarios of the feature `sdk_fleet_identity`: one flat test each, run by the host kit.
 // A scenario of the error catalogs opens its own module instance of the package (`SdkCallKit.freshSdk`).
 // The suite runs as one process (`node --test --test-isolation=none`).
-SdkCallKit.pin("693c353eafb4e4d64796a75525d43a607bbda43644729e20b61d3aed8a350f7c", "05bf9f6e602f3460890b82432c9fcb3039d37ba9fa897a6d24f03f37f85c3dbb");
+SdkCallKit.pin("6b176067a662faef5533619024886607c5df8f6d678f2d989334f9f70393b54a", "249ab6d97011c3e209a5adcc458f2082e2cdc88bdc0f2255dbc6d88104d5de18");
 
 test("A call to an in-fleet host over plain http is refused before it is sent", async () => {
   await SdkCallKit.scenario("A call to an in-fleet host over plain http is refused before it is sent", "a_call_to_an_in_fleet_host_over_plain_http_is_refused_before_it_is_sent", 6, null, async (sc) => {
@@ -27,7 +27,7 @@ test("A call to an in-fleet host over plain http is refused before it is sent", 
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"INSECURE_IN_FLEET\",\"connect\":\"failed_precondition\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"This service is part of the fleet and is reached over https only.\",\"text\":\"Insecure connection refused\"},\"fr\":{\"hint\":\"This service is part of the fleet and is reached over https only.\",\"text\":\"Insecure connection refused\"}},\"message\":\"INSECURE_IN_FLEET: billing.prod.svc is a workload of the fleet and needs https\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"INSECURE_IN_FLEET\",\"connect\":\"failed_precondition\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"This service is part of the fleet and is reached over https only.\",\"text\":\"Insecure connection refused\"},\"fr\":{\"hint\":\"Ce service fait partie de la flotte et n’est joignable qu’en https.\",\"text\":\"Connexion non sécurisée refusée\"}},\"message\":\"INSECURE_IN_FLEET: billing.prod.svc is a workload of the fleet and needs https\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}");
       return t;
     });
     await sc.op({ step: 3, stepText: "the call is refused with the code \"INSECURE_IN_FLEET\"", index: 3, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o2", "{\"code\":\"INSECURE_IN_FLEET\"}"));
@@ -51,7 +51,7 @@ test("A call to an in-fleet host from a host with no workload identity is refuse
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"WORKLOAD_IDENTITY_UNAVAILABLE\",\"connect\":\"unavailable\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"This host has no workload identity, so the service cannot be called.\",\"text\":\"Workload identity unavailable\"},\"fr\":{\"hint\":\"This host has no workload identity, so the service cannot be called.\",\"text\":\"Workload identity unavailable\"}},\"message\":\"WORKLOAD_IDENTITY_UNAVAILABLE: billing.prod.svc is a workload of the fleet and this host has no workload identity\",\"platform\":\"SERVICE_UNAVAILABLE\",\"retryable\":true}}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"WORKLOAD_IDENTITY_UNAVAILABLE\",\"connect\":\"unavailable\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"This host has no workload identity, so the service cannot be called.\",\"text\":\"Workload identity unavailable\"},\"fr\":{\"hint\":\"Cet hôte n’a aucune Workload Identity, le service ne peut donc pas être appelé.\",\"text\":\"Workload Identity indisponible\"}},\"message\":\"WORKLOAD_IDENTITY_UNAVAILABLE: billing.prod.svc is a workload of the fleet and this host has no workload identity\",\"platform\":\"SERVICE_UNAVAILABLE\",\"retryable\":true}}");
       return t;
     });
     await sc.op({ step: 4, stepText: "the call is refused with the code \"WORKLOAD_IDENTITY_UNAVAILABLE\"", index: 4, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o2", "{\"code\":\"WORKLOAD_IDENTITY_UNAVAILABLE\"}"));

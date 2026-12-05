@@ -15,7 +15,8 @@
 //! Placeholders of the template: `@HEADER@`, `@WRAPPER@` (the package),
 //! `@EXPORTS@` (the export and surface pairs of `l2-methods.json`), `@OPEN@`
 //! (one arm per client with methods and one for the whole SDK), `@CALL@` (one
-//! arm per export), `@RELEASE@` (the method that releases an object), `@GC@`
+//! arm per export), `@HOSTS@` (one adapter per host interface an export takes,
+//! which asks the parent for each method), `@RELEASE@` (the method that releases an object), `@GC@`
 //! (the statement of a collection that drops the objects the lane holds) and the
 //! `@GUARD_*@` fragments of the request guards, empty without a guard package.
 //!
@@ -32,12 +33,13 @@
 //! object facet the file does not lock for `typescript` is `unsupported`, which
 //! fails the lane; the lane never invents a member.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use anyhow::ensure;
+use anyhow::{Context as _, bail, ensure};
 use api_bones_sdk_model::{
-    Client, Export, HandleKind, Input, Model, Return, Shape, Wire, Wrapper, export_name,
-    typescript_name,
+    Client, Export, HandleKind, HostAnswer, HostArg, HostInterface, Input, Model, Param, Return,
+    Shape, Wire, Wrapper, export_name, typescript_name,
 };
 
 use api_bones_sdk_gen::wrapper_common::{Contract, lower_first, service_pascal};
@@ -115,6 +117,7 @@ fn render(
     let (open, calls) = client_arms(
         model,
         methods,
+        true,
         |client| Ok(open_arm(&service, client)),
         |client, export| {
             gated_arm(
@@ -136,6 +139,7 @@ fn render(
         .replace("@GUARD_METHOD@", &guards.method)
         .replace("@GUARD_CASE@", &guards.case)
         .replace("@GUARD_HELLO@", &guards.hello)
+        .replace("@HOSTS@", &host_adapters(contract, model)?)
         .replace("@WRAPPER@", &methods.package)
         .replace(
             "@EXPORTS@",
@@ -147,6 +151,78 @@ fn render(
         .replace("@CALL@", &calls)
         .replace("@RELEASE@", &release_method(model, rows))
         .replace("@GC@", &gc_statement(rows)))
+}
+
+/// The adapters of the host interfaces the exports take: each is the object the
+/// wrapper asks, which encodes a method's arguments message field by field (the
+/// wrapper exports no schema of it) and answers with what the parent answered.
+/// Empty without a host parameter.
+fn host_adapters(contract: &Contract, model: &Model) -> anyhow::Result<String> {
+    let taken: BTreeSet<String> = model
+        .clients
+        .iter()
+        .flat_map(|client| &client.exports)
+        .flat_map(|export| export.input.params())
+        .filter_map(Param::host_name)
+        .collect();
+    let mut adapters = String::new();
+    for host in model.hosts.iter().filter(|h| taken.contains(&h.name)) {
+        adapters.push_str(&host_adapter(contract, host)?);
+    }
+    if adapters.is_empty() {
+        return Ok(adapters);
+    }
+    Ok(format!(
+        "import {{ BinaryWriter, WireType }} from \"@bufbuild/protobuf/wire\";\n\n{adapters}"
+    ))
+}
+
+/// The adapter of one host interface.
+fn host_adapter(contract: &Contract, host: &HostInterface) -> anyhow::Result<String> {
+    let ty = &host.name;
+    let mut members = String::new();
+    for method in &host.methods {
+        let message = contract.message(&method.args.full_name)?;
+        let mut names = Vec::new();
+        let mut encoded = String::new();
+        for (index, param) in method.params.iter().enumerate() {
+            let field = message.get_field_by_name(&param.name).with_context(|| {
+                format!("`{}` has no field `{}`", method.args.full_name, param.name)
+            })?;
+            let (wire, write) = match HostArg::of(&param.ty) {
+                Some(HostArg::String) => ("LengthDelimited", "string"),
+                Some(HostArg::Bytes) => ("LengthDelimited", "bytes"),
+                Some(HostArg::Int64) => ("Varint", "int64"),
+                Some(HostArg::Bool) => ("Varint", "bool"),
+                None => bail!("`{ty}.{}` takes `{}`", method.name, param.ty),
+            };
+            names.push(format!("a{index}"));
+            write!(
+                encoded,
+                ".tag({}, WireType.{wire}).{write}(a{index})",
+                field.number()
+            )?;
+        }
+        let member = typescript_name(&method.name);
+        // Bytes may come later: the answer is awaited off this thread under the
+        // `signal` the wrapper aborts when it stops waiting, so a bound it
+        // keeps can fire while the parent still holds the ask.
+        let (params, asked, signal) = match method.answer {
+            HostAnswer::Bytes => {
+                names.push("signal".to_owned());
+                (names.join(", "), "later", ", signal")
+            }
+            HostAnswer::Bool | HostAnswer::Fallible => (names.join(", "), "now", ""),
+        };
+        writeln!(
+            members,
+            "    {member}: ({params}) => ask.{asked}(\"{}\", new BinaryWriter(){encoded}.finish(){signal}) as ReturnType<Pkg.{ty}[\"{member}\"]>,",
+            method.name
+        )?;
+    }
+    Ok(format!(
+        "/** The `{ty}` the parent implements. */\nfunction host{ty}(ask: AskInterface): Pkg.{ty} {{\n  return {{\n{members}  }};\n}}\n\n"
+    ))
 }
 
 /// The arm of `call` for an export whose object facet the members file does
@@ -259,6 +335,8 @@ enum Slot {
     Oneof(String),
     /// An object the command carries, by its type.
     Object(String),
+    /// A host interface the command carries, by its trait.
+    Host(String),
 }
 
 /// The arguments the arm passes: the positional ones, then the options object
@@ -274,11 +352,17 @@ fn call_values(export: &Export, params: &[Slot]) -> String {
     let mut values: Vec<String> = Vec::new();
     let mut options: Vec<String> = Vec::new();
     let mut taken = 0;
+    let mut hosts = 0;
     for slot in params {
         let (name, optional) = match slot {
             Slot::Object(ty) => {
                 values.push(format!("this.ob<Pkg.{ty}>(c, {taken})"));
                 taken += 1;
+                continue;
+            }
+            Slot::Host(ty) => {
+                values.push(format!("this.hi(c, {hosts}, host{ty})"));
+                hosts += 1;
                 continue;
             }
             Slot::Oneof(name) => {
@@ -338,13 +422,16 @@ fn call_arm(
     );
     // An export that takes its args message whole is called by the message's
     // fields, as the wrapper spreads it into parameters.
-    // A parameter that crosses as an object is no field of the args message:
-    // it is the next of the objects the command carries, in parameter order.
+    // A parameter that crosses as an object or a host interface is no field of
+    // the args message: it is the next of the objects, or of the hosts, the
+    // command carries, in parameter order.
     let params: Vec<Slot> = match &export.input {
         Input::Fields(params) => params
             .iter()
             .map(|param| {
-                if param.object {
+                if let Some(host) = param.host_name() {
+                    Slot::Host(host)
+                } else if param.object {
                     Slot::Object(object_type(&param.ty).to_owned())
                 } else {
                     Slot::Data(param.json_name(), param.ty.starts_with("Option"))
@@ -403,7 +490,10 @@ fn call_arm(
         Return::Object { .. } if !export.sync => format!("return this.object(c, await {call});"),
         Return::Object { .. } => format!("return this.object(c, {call});"),
     };
-    let decode = if params.iter().all(|slot| matches!(slot, Slot::Object(_))) {
+    let decode = if params
+        .iter()
+        .all(|slot| matches!(slot, Slot::Object(_) | Slot::Host(_)))
+    {
         String::new()
     } else {
         format!(
@@ -421,7 +511,7 @@ mod tests {
     use super::*;
     use crate::lane_common::lane_testkit::{as_object, object_param, same_widget};
     use crate::wrapper_common::testkit::{compile, export_of, message_wire as message, param_of};
-    use api_bones_sdk_model::{ErrorRef, Param, ProtoRef};
+    use api_bones_sdk_model::{ErrorRef, ProtoRef};
 
     fn client_of(ty: &str, exports: Vec<Export>) -> Client {
         Client {
@@ -704,6 +794,67 @@ mod tests {
             text.contains("const a = fromBinary(W.IsOpenArgsSchema, c.args);")
                 && text.contains(".sameWidget(this.ob<Pkg.WidgetView>(c, 0), a.kind)"),
             "{text}"
+        );
+    }
+
+    #[test]
+    fn a_host_interface_is_asked_of_the_parent_under_the_hosts_of_the_command() {
+        let model = Model::from_source(
+            r#"
+            #[client(host, proto = t::v1)]
+            pub trait Claims { #[export(sync)] fn claim(&self, id: &str, at_unix: i64) -> bool; }
+            #[client(surface = "s", proto = t::v1)]
+            impl C {
+                #[export(sync)]
+                pub fn take(&self, claims: &dyn Claims) -> bool { body() }
+            }
+            "#,
+        )
+        .expect("a model");
+        let contract = compile(
+            "syntax = \"proto3\";\npackage t.v1;\n\
+             message ClaimArgs { string id = 1; int64 at_unix = 2; }\n",
+        );
+        assert_eq!(
+            host_adapters(&contract, &model).expect("adapters"),
+            "import { BinaryWriter, WireType } from \"@bufbuild/protobuf/wire\";\n\n\
+             /** The `Claims` the parent implements. */\n\
+             function hostClaims(ask: AskInterface): Pkg.Claims {\n  return {\n    \
+             claim: (a0, a1) => ask.now(\"claim\", new BinaryWriter()\
+             .tag(1, WireType.LengthDelimited).string(a0).tag(2, WireType.Varint).int64(a1)\
+             .finish()) as ReturnType<Pkg.Claims[\"claim\"]>,\n  };\n}\n\n"
+        );
+        let export = &model.clients[0].exports[0];
+        let values = call_values(export, &[Slot::Host("Claims".to_owned())]);
+        assert_eq!(values, "this.hi(c, 0, hostClaims)");
+    }
+
+    #[test]
+    fn a_host_interface_method_that_answers_bytes_is_awaited_under_the_signal_of_the_wrapper() {
+        let model = Model::from_source(
+            r#"
+            #[client(host, proto = t::v1)]
+            pub trait Labels { #[export(sync)] fn label(&self, id: &str) -> HostBytes<'_>; }
+            #[client(surface = "s", proto = t::v1)]
+            impl C {
+                #[export(sync)]
+                pub fn take(&self, labels: &dyn Labels) -> bool { body() }
+            }
+            "#,
+        )
+        .expect("a model");
+        let contract = compile(
+            "syntax = \"proto3\";\npackage t.v1;\n\
+             message LabelArgs { string id = 1; }\n",
+        );
+        assert_eq!(
+            host_adapters(&contract, &model).expect("adapters"),
+            "import { BinaryWriter, WireType } from \"@bufbuild/protobuf/wire\";\n\n\
+             /** The `Labels` the parent implements. */\n\
+             function hostLabels(ask: AskInterface): Pkg.Labels {\n  return {\n    \
+             label: (a0, signal) => ask.later(\"label\", new BinaryWriter()\
+             .tag(1, WireType.LengthDelimited).string(a0).finish(), signal) \
+             as ReturnType<Pkg.Labels[\"label\"]>,\n  };\n}\n\n"
         );
     }
 

@@ -5,12 +5,12 @@ import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { CallOptions, ListOptions } from "./src/generated/types.js";
 import type { WatchArgs, WatchArgsSchema } from "./src/generated/proto/contract/sdk/v1/events_pb.js";
 import type { ClampArgs, ClampArgsSchema, DoubledArgs, DoubledArgsSchema, EightFields, EightFieldsSchema, ListNumbersArgs, ListNumbersArgsSchema, Number as contract_sdk_v1_Number, NumberSchema as contract_sdk_v1_NumberSchema, NumbersOptions, NumbersOptionsSchema } from "./src/generated/proto/contract/sdk/v1/numbers_pb.js";
-import type { BatchGetWidgetsArgs, BatchGetWidgetsArgsSchema, ClaimWidgetArgs, ClaimWidgetArgsSchema, GetWidgetArgs, GetWidgetArgsSchema, HoldCredentialArgs, HoldCredentialArgsSchema, KindIsArgs, KindIsArgsSchema, ListWidgetPartsArgs, ListWidgetPartsArgsSchema, OpenViewArgs, OpenViewArgsSchema, ReadArgs, ReadArgsSchema, ReadWithinArgs, ReadWithinArgsSchema, RecalledWidgetNameArgs, RecalledWidgetNameArgsSchema, RememberDraftArgs, RememberDraftArgsSchema, RememberWidgetArgs, RememberWidgetArgsSchema, UnclaimWidgetArgs, UnclaimWidgetArgsSchema, WidgetPart, WidgetPartSchema } from "./src/generated/proto/contract/sdk/v1/widgets_pb.js";
+import type { BatchGetWidgetsArgs, BatchGetWidgetsArgsSchema, ClaimWidgetArgs, ClaimWidgetArgsSchema, GetWidgetArgs, GetWidgetArgsSchema, HoldCredentialArgs, HoldCredentialArgsSchema, HoldPinnedCredentialArgs, HoldPinnedCredentialArgsSchema, KindIsArgs, KindIsArgsSchema, ListWidgetPartsArgs, ListWidgetPartsArgsSchema, OpenViewArgs, OpenViewArgsSchema, ReadArgs, ReadArgsSchema, ReadWithinArgs, ReadWithinArgsSchema, RecalledWidgetNameArgs, RecalledWidgetNameArgsSchema, RememberDraftArgs, RememberDraftArgsSchema, RememberWidgetArgs, RememberWidgetArgsSchema, RepinArgs, RepinArgsSchema, UnclaimWidgetArgs, UnclaimWidgetArgsSchema, WidgetPart, WidgetPartSchema } from "./src/generated/proto/contract/sdk/v1/widgets_pb.js";
 import type { Tick, TickSchema } from "./src/generated/proto/contract/v1/events_pb.js";
 import type { Widget, WidgetSchema } from "./src/generated/proto/contract/v1/widgets_pb.js";
 import type { Empty, EmptySchema } from "@bufbuild/protobuf/wkt";
 import type { BoolValue, BoolValueSchema, BytesValue, BytesValueSchema, StringValue, StringValueSchema, UInt32Value, UInt32ValueSchema } from "@bufbuild/protobuf/wkt";
-import { credentialAnswer } from "@brefwiz/api-bones-sdk-runtime";
+import { credentialAnswer, credentialPeers } from "@brefwiz/api-bones-sdk-runtime";
 
 export * as bonesSdkV1 from "./src/generated/ns/bones_sdk_v1.js";
 export * as bonesV1 from "./src/generated/ns/bones_v1.js";
@@ -94,6 +94,7 @@ export declare class Label {
 export declare class EventsClient {
   private constructor();
   watch(ticks: number, opts?: CallOptions): AsyncIterable<Tick>;
+  backgroundWatch(ticks: number, opts?: CallOptions): AsyncIterable<Tick>;
 }
 
 export declare class HeldCredential {
@@ -102,11 +103,22 @@ export declare class HeldCredential {
   [Symbol.dispose](): void;
   subject(): string;
   [credentialAnswer](refresh: boolean, signal: AbortSignal): Promise<Uint8Array>;
+  [credentialPeers](): Uint8Array;
+}
+
+export declare class PinnedCredential {
+  private constructor();
+  free(): void;
+  [Symbol.dispose](): void;
+  repin(peers: readonly (string)[]): void;
+  [credentialAnswer](refresh: boolean, signal: AbortSignal): Promise<Uint8Array>;
+  [credentialPeers](): Uint8Array;
 }
 
 export declare class SessionClient {
   private constructor();
   holdCredential(subject: string, org: string): HeldCredential;
+  holdPinnedCredential(subject: string, org: string, peers: readonly (string)[]): PinnedCredential;
   openSession(opts?: CallOptions): Promise<string>;
   whoAmI(opts?: CallOptions): Promise<string>;
 }

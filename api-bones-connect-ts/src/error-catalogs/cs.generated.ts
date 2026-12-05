@@ -48,7 +48,17 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.validation.length.title": "Délka není povolena.",
   "bones.validation.format.title": "Formát není platný.",
   "bones.validation.email.title": "Zadejte platnou e-mailovou adresu.",
+  "bones.errors.INSECURE_IN_FLEET.title": "Nezabezpečené připojení bylo odmítnuto",
+  "bones.errors.INSECURE_IN_FLEET.description": "Tato služba je součástí flotily a lze se k ní dostat pouze přes https.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "Identita úlohy není dostupná",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "Tento hostitel nemá žádnou identitu úlohy, proto službu nelze volat.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "Identitu úlohy nelze použít",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "Identita úlohy volajícího neuvádí žádnou službu, a proto volající nemůže volat flotilu.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "Identita služby byla odmítnuta",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "Služba, která odpověděla, není ta, která byla volána, proto bylo volání zastaveno.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "Chybí identita klienta",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "Volající nemá žádnou identitu klienta, kterou by předložil, a proto se nemůže připojit k jinému serveru."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Volající nemá žádnou identitu klienta, kterou by předložil, a proto se nemůže připojit k jinému serveru.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "Certifikát služby byl odmítnut",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "Řetězec certifikátů služby, která odpověděla, neprošel kontrolami volajícího, proto bylo volání zastaveno."
 };
 export default catalog;

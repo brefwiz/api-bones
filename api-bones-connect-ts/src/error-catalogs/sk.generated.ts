@@ -48,7 +48,17 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.validation.length.title": "Dĺžka nie je povolená.",
   "bones.validation.format.title": "Formát nie je platný.",
   "bones.validation.email.title": "Zadajte platnú e-mailovú adresu.",
+  "bones.errors.INSECURE_IN_FLEET.title": "Nezabezpečené pripojenie bolo odmietnuté",
+  "bones.errors.INSECURE_IN_FLEET.description": "Táto služba je súčasťou flotily a dá sa k nej dostať iba cez https.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "Identita pracovnej záťaže nie je dostupná",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "Tento hostiteľ nemá žiadnu identitu pracovnej záťaže, preto službu nemožno volať.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "Identitu pracovnej záťaže nemožno použiť",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "Identita pracovnej záťaže volajúceho neuvádza žiadnu službu, preto volajúci nemôže volať flotilu.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "Identita služby bola odmietnutá",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "Služba, ktorá odpovedala, nie je tá, ktorá bola volaná, preto bolo volanie zastavené.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "Chýba identita klienta",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "Volajúci nemá žiadnu identitu klienta, ktorú by predložil, preto sa nemôže pripojiť k inému serveru."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Volajúci nemá žiadnu identitu klienta, ktorú by predložil, preto sa nemôže pripojiť k inému serveru.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "Certifikát služby bol odmietnutý",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "Reťazec certifikátov služby, ktorá odpovedala, neprešiel kontrolami volajúceho, preto bolo volanie zastavené."
 };
 export default catalog;

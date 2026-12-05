@@ -26,7 +26,7 @@ use std::time::Duration;
 use api_bones::connect::Idempotency;
 use api_bones_batch::{Credential, CredentialAsk, CredentialSource, Identity};
 use api_bones_rt::{Instant, sleep};
-use api_bones_sdk::__private::HostInterface;
+use api_bones_sdk::__private::{HostInterface, decode_call_error, promise};
 use api_bones_sdk::HostUnavailable;
 use api_bones_sdk::call::{AbortFlag, CALL_BUDGET, CallEnv, Store, StoreScope};
 use api_bones_sdk::{CANCELED, Error};
@@ -38,6 +38,7 @@ use futures_util::future::join;
 use http::Uri;
 use js_sys::{Array, Function, Object, Reflect};
 use wasm_bindgen::{JsCast, JsValue};
+use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::wasm_bindgen_test;
 
 const SERVICE: &str = "bones.test.v1.Fetch";
@@ -303,6 +304,60 @@ async fn a_signal_aborted_before_the_call_sends_nothing() {
     let refusal = delay(&env, Some(flag), 30).await.expect_err("canceled");
     assert_eq!(refusal.code, CANCELED);
     assert_eq!(abandoned().await, before);
+}
+
+/// The error an export's promise rejected with.
+async fn rejection(promise: js_sys::Promise) -> Error {
+    let bytes = JsFuture::from(promise).await.expect_err("rejected");
+    decode_call_error(&js_sys::Uint8Array::new(&bytes).to_vec()).expect("a call error")
+}
+
+#[wasm_bindgen_test]
+async fn an_export_aborted_before_its_call_takes_the_signal_rejects_canceled_without_wire() {
+    let (controller, signal) = controller();
+    let env = CallEnv::new(user("a"));
+    let before_the_call = async move {
+        sleep(Duration::from_secs(10)).await;
+        delay(&env, None, 30)
+            .await
+            .map(|label| JsValue::from_str(&label))
+    };
+    let started = Instant::now();
+    let (refusal, ()) = join(rejection(promise(Some(signal), before_the_call)), async {
+        sleep(Duration::from_millis(200)).await;
+        fire(&controller);
+    })
+    .await;
+    assert_eq!(refusal.code, CANCELED);
+    assert_eq!(refusal.wire(), None);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[wasm_bindgen_test]
+async fn the_call_an_export_makes_takes_its_signal_and_answers_the_abort_itself() {
+    let before = abandoned().await;
+    let (controller, signal) = controller();
+    let env = CallEnv::new(user("a"));
+    let returned = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = std::rc::Rc::clone(&returned);
+    let export = async move {
+        let outcome = delay(&env, None, 10_000).await;
+        // Reached only when the call returned: a dropped export stops above.
+        seen.set(true);
+        outcome.map(|label| JsValue::from_str(&label))
+    };
+    let (refusal, ()) = join(rejection(promise(Some(signal), export)), async {
+        sleep(Duration::from_millis(200)).await;
+        fire(&controller);
+    })
+    .await;
+    assert_eq!(refusal.code, CANCELED);
+    assert!(returned.get());
+    await_abandoned(before).await;
 }
 
 #[wasm_bindgen_test]
@@ -714,11 +769,17 @@ async fn send_to(env: &CallEnv, base: &str) {
         .expect_err("the exchange fails the call");
 }
 
+fn any_pin() -> std::sync::Arc<dyn api_bones_transport::PeerPolicy> {
+    let ids = std::collections::BTreeSet::from(["spiffe://prod/svc/trusted".to_owned()]);
+    let pin = api_bones_transport::PeerPin::new(std::sync::Arc::new(ids)).expect("a SPIFFE ID");
+    std::sync::Arc::new(pin)
+}
+
 #[wasm_bindgen_test]
 async fn a_trusting_env_hands_the_node_exchange_the_new_anchor_and_the_same_certificate() {
     const NAME: &str = "trusting.peer.test";
     let held = presenting_env();
-    let trusting = held.trusting(CA_B, &[]).expect("trusted");
+    let trusting = held.trusting(CA_B, any_pin()).expect("trusted");
     // Installs the suite's host, which the capture stands in front of.
     config();
     let seen: Array = Function::new_with_args("name", CAPTURE)
@@ -747,7 +808,7 @@ fn a_host_that_is_a_browser_refuses_trusting() {
     let global: JsValue = js_sys::global().into();
     let key = JsValue::from_str("window");
     Reflect::set(&global, &key, &Object::new()).expect("a browser global");
-    let refused = env.trusting(CA_B, &[]);
+    let refused = env.trusting(CA_B, any_pin());
     Reflect::delete_property(global.unchecked_ref::<Object>(), &key).expect("restored");
     let refused = refused.expect_err("refused");
     assert_eq!(

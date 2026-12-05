@@ -1373,13 +1373,14 @@ public func FfiConverterTypeFfiListCall_lower(_ value: FfiListCall) -> UInt64 {
 
 
 /**
- * What a host says about one call: the trace fields it continues and, for a
- * list, the pages it reads ahead.
+ * What a host says about one call: the trace fields it continues, the baggage
+ * it carries and, for a list, the pages it reads ahead.
  *
  * The record belongs to the call, never to the client: two calls of one
  * client carry their own trace fields. Every async export, list, batch and
- * stream accepts one; `FfiCallCtx::default()` is a call that starts a new trace
- * and leaves the prefetch to the Layer 2 method.
+ * stream accepts one; `FfiCallCtx::default()` is a call that starts a new
+ * trace, carries no baggage and leaves the prefetch to the Layer 2 method.
+ * `Debug` names the baggage keys a call would send and shows no value.
  */
 public struct FfiCallCtx: Equatable, Hashable {
     /**
@@ -1390,6 +1391,10 @@ public struct FfiCallCtx: Equatable, Hashable {
      * The caller's W3C `tracestate`.
      */
     public var tracestate: String?
+    /**
+     * The caller's W3C `baggage` text; parsed and bounded by the core.
+     */
+    public var baggage: String?
     /**
      * The pages a list fetches ahead of its consumer: 0 reads none, any
      * larger value reads one ahead; none leaves the Layer 2 method's choice.
@@ -1407,12 +1412,16 @@ public struct FfiCallCtx: Equatable, Hashable {
          * The caller's W3C `tracestate`.
          */tracestate: String? = nil, 
         /**
+         * The caller's W3C `baggage` text; parsed and bounded by the core.
+         */baggage: String? = nil, 
+        /**
          * The pages a list fetches ahead of its consumer: 0 reads none, any
          * larger value reads one ahead; none leaves the Layer 2 method's choice.
          * Read by a list only.
          */prefetch: UInt8? = nil) {
         self.traceparent = traceparent
         self.tracestate = tracestate
+        self.baggage = baggage
         self.prefetch = prefetch
     }
 
@@ -1434,6 +1443,7 @@ public struct FfiConverterTypeFfiCallCtx: FfiConverterRustBuffer {
             try FfiCallCtx(
                 traceparent: FfiConverterOptionString.read(from: &buf), 
                 tracestate: FfiConverterOptionString.read(from: &buf), 
+                baggage: FfiConverterOptionString.read(from: &buf), 
                 prefetch: FfiConverterOptionUInt8.read(from: &buf)
         )
     }
@@ -1441,6 +1451,7 @@ public struct FfiConverterTypeFfiCallCtx: FfiConverterRustBuffer {
     public static func write(_ value: FfiCallCtx, into buf: inout [UInt8]) {
         FfiConverterOptionString.write(value.traceparent, into: &buf)
         FfiConverterOptionString.write(value.tracestate, into: &buf)
+        FfiConverterOptionString.write(value.baggage, into: &buf)
         FfiConverterOptionUInt8.write(value.prefetch, into: &buf)
     }
 }
@@ -1462,9 +1473,9 @@ public func FfiConverterTypeFfiCallCtx_lower(_ value: FfiCallCtx) -> RustBuffer 
 
 
 /**
- * A failed call: the `bones.sdk.v1.CallError` bytes, the same value the
- * browser binding rejects with. The host decodes them, and renders text for a
- * person through the Layer 2 `format_error`, never from the diagnostic message.
+ * A failed call: `bones.sdk.v1.CallError` bytes that carry no socket facts.
+ * The host decodes them, and renders text for a person through the Layer 2
+ * `format_error`, never from the diagnostic message.
  */
 public enum FfiError: Swift.Error, Equatable, Hashable, Foundation.LocalizedError {
 
@@ -1616,6 +1627,31 @@ fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
         }
     }
 }
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
+    typealias SwiftType = [String]
+
+    public static func write(_ value: [String], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterString.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [String]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterString.read(from: &buf))
+        }
+        return seq
+    }
+}
 private let UNIFFI_RUST_FUTURE_POLL_READY: Int8 = 0
 private let UNIFFI_RUST_FUTURE_POLL_WAKE: Int8 = 1
 
@@ -1665,6 +1701,18 @@ fileprivate func uniffiFutureContinuationCallback(handle: UInt64, pollResult: In
     }
 }
 /**
+ * The key names of the `baggage` members a call carrying this text sends, in
+ * header order: a member the core drops, for its grammar or for either limit,
+ * is not named. Host printers of a trace show these and nothing else.
+ */
+public func ffiBaggageKeys(baggage: String?) -> [String]  {
+    return try!  FfiConverterSequenceString.lift(try! rustCall() {
+    uniffi_api_bones_sdk_ffi_fn_func_ffi_baggage_keys(
+        FfiConverterOptionString.lower(baggage),$0
+    )
+})
+}
+/**
  * The `bones.sdk.v1.BuildInfo` bytes of this core, stamped with the boundary
  * version it speaks. A host reads it to refuse a core built for another one.
  */
@@ -1689,6 +1737,9 @@ private let initializationResult: InitializationResult = {
     let scaffolding_contract_version = ffi_api_bones_sdk_ffi_uniffi_contract_version()
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
+    }
+    if (uniffi_api_bones_sdk_ffi_checksum_func_ffi_baggage_keys() != 58012) {
+        return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_api_bones_sdk_ffi_checksum_func_api_bones_sdk_build_info() != 38064) {
         return InitializationResult.apiChecksumMismatch

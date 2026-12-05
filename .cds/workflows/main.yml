@@ -415,6 +415,12 @@ jobs:
         with:
           path: "target/sdk-evidence-typescript.tar.gz"
           if-no-files-found: warn
+      - id: upload-sdk-evidence-typescript-host-interface
+        if: ${{ always() }}
+        uses: actions/uploadArtifact
+        with:
+          path: "target/sdk-evidence-typescript-host-interface.tar.gz"
+          if-no-files-found: warn
       # The runtime's public declaration surface as this run emitted it: the
       # copy a moved api-bones-sdk-runtime-ts/api-surface.d.ts is committed from.
       - id: upload-sdk-runtime-api-surface
@@ -696,7 +702,7 @@ jobs:
         run: |
           #!/usr/bin/env bash
           set -euo pipefail
-          rm -f target/cucumber-junit-*.xml target/sdk-goldens.tar.gz target/sdk-generated.tar.gz target/sdk-browser-generated.tar.gz
+          rm -f target/cucumber-junit-*.xml target/sdk-goldens.tar.gz target/sdk-generated.tar.gz target/sdk-browser-generated.tar.gz target/sdk-gen-snapshots.tar.gz target/sdk-gen-wrapper-goldens.tar.gz
       # The target verifies the archive, generates the packages, compiles and
       # runs the sdk-call contract, links the archive's files where the test
       # executables expect them and runs the rust lane from them. The lane's
@@ -744,7 +750,7 @@ jobs:
           done | tee target/e2e-lane-out/e2e-lane-memory-0.log
           # A run that stops before the lane tars anything still hands what it
           # recorded to the job's results.
-          for f in sdk-goldens sdk-generated sdk-browser-generated; do
+          for f in sdk-goldens sdk-generated sdk-browser-generated sdk-gen-snapshots sdk-gen-wrapper-goldens; do
             if [ -f "target/$f.tar.gz" ]; then cp "target/$f.tar.gz" target/e2e-lane-out/; fi
           done
       # What the lane wrote: the status, every evidence tarball of the lane and
@@ -849,7 +855,7 @@ jobs:
         run: |
           #!/usr/bin/env bash
           set -euo pipefail
-          rm -f target/cucumber-junit-*.xml target/sdk-goldens.tar.gz target/sdk-generated.tar.gz target/sdk-browser-generated.tar.gz
+          rm -f target/cucumber-junit-*.xml target/sdk-goldens.tar.gz target/sdk-generated.tar.gz target/sdk-browser-generated.tar.gz target/sdk-gen-snapshots.tar.gz target/sdk-gen-wrapper-goldens.tar.gz
       # Every lane verifies the archive, links its files where the test
       # executables expect them and runs; the rust lane starts the test
       # executables of the archive and the others run under their deadline. The
@@ -896,7 +902,7 @@ jobs:
           done | tee target/e2e-lane-out/e2e-lane-memory-1.log
           # A run that stops before the lane tars anything still hands what it
           # recorded to the job's results.
-          for f in sdk-goldens sdk-generated sdk-browser-generated; do
+          for f in sdk-goldens sdk-generated sdk-browser-generated sdk-gen-snapshots sdk-gen-wrapper-goldens; do
             if [ -f "target/$f.tar.gz" ]; then cp "target/$f.tar.gz" target/e2e-lane-out/; fi
           done
       # What the lane wrote: the status, every evidence tarball of the lane and
@@ -1001,7 +1007,7 @@ jobs:
         run: |
           #!/usr/bin/env bash
           set -euo pipefail
-          rm -f target/cucumber-junit-*.xml target/sdk-goldens.tar.gz target/sdk-generated.tar.gz target/sdk-browser-generated.tar.gz
+          rm -f target/cucumber-junit-*.xml target/sdk-goldens.tar.gz target/sdk-generated.tar.gz target/sdk-browser-generated.tar.gz target/sdk-gen-snapshots.tar.gz target/sdk-gen-wrapper-goldens.tar.gz
       # Every lane verifies the archive, links its files where the test
       # executables expect them and runs; the rust lane starts the test
       # executables of the archive and the others run under their deadline. The
@@ -1048,7 +1054,7 @@ jobs:
           done | tee target/e2e-lane-out/e2e-lane-memory-2.log
           # A run that stops before the lane tars anything still hands what it
           # recorded to the job's results.
-          for f in sdk-goldens sdk-generated sdk-browser-generated; do
+          for f in sdk-goldens sdk-generated sdk-browser-generated sdk-gen-snapshots sdk-gen-wrapper-goldens; do
             if [ -f "target/$f.tar.gz" ]; then cp "target/$f.tar.gz" target/e2e-lane-out/; fi
           done
       # What the lane wrote: the status, every evidence tarball of the lane and

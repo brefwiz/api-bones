@@ -4,11 +4,12 @@
 //! language owns any of it.
 //!
 //! Setup ops: `widget`, `widget_delay`, `refuse_widget`, `parts`, `pages`, `pages_seq`, `page_delay`, `ticks`, `tick_delay`,
-//! `refuse`, `refuse_unprocessed`, `unprocessed`, `refuse_stream_after_tick`, `expire_cursor`, `garble`, `revoke_session`.
+//! `refuse`, `refuse_unprocessed`, `unprocessed`, `refuse_stream_after_tick`, `expire_cursor`, `garble`, `revoke_session`, `answer_baggage`,
+//! `redirect_to_second`.
 //! Gates: `hold`, `await_held`, `release`, `settle`.
 //! Observations: `mark`, `forget`, `seen`, `traceparents`, `count`, `page_size`, `budget`, `no_budget`,
 //! `budget_shrinks`, `traceparent_valid`, `traceparent_in`, `credential`,
-//! `credentials`, `anonymous`, `revision`, `aborted`, `cookie_in`, `csrf_in`, `no_caller`.
+//! `second_count`, `credentials`, `anonymous`, `revision`, `aborted`, `cookie_in`, `csrf_in`, `no_caller`.
 //!
 //! Every blocking op is bounded at ten seconds in the fixture.
 
@@ -19,6 +20,7 @@ use connectrpc::ErrorCode;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::redirect::Second;
 use crate::scenario::{Dropped, Refusal, Scenario, Seen, Service, WidgetRefusal, cookie_of};
 
 /// The gate a gate op names when it names none.
@@ -41,6 +43,13 @@ pub enum Op {
     },
     /// The widgets server takes `ms` to answer each `GetWidget`.
     WidgetDelay { ms: u64 },
+    /// Every widget `GetWidget` answers carries the `baggage` header
+    /// `baggage`.
+    AnswerBaggage { baggage: String },
+    /// Every call from now on is redirected, as a `307`, to a second server.
+    RedirectToSecond,
+    /// The second server saw `eq` connections; a request needs one.
+    SecondCount { eq: usize },
     /// `GetWidget` of the widget `id` is refused with the service code `code`
     /// of the emitter `api-bones-test-service`: `WIDGET_LOCKED` names a
     /// `holder`, `WIDGET_EMBARGOED` an RFC 3339 instant `until`, and
@@ -152,6 +161,10 @@ pub enum Op {
     NoBudget,
     /// The call budget shrank from each request to the next.
     BudgetShrinks,
+    /// Every request carried the `baggage` header `eq`, byte for byte.
+    Baggage { eq: String },
+    /// No request carried a `baggage` header.
+    NoBaggage,
     /// Every request carried a valid traceparent.
     TraceparentValid,
     /// Every request carried a traceparent in the trace `trace` under a span
@@ -334,6 +347,15 @@ impl Op {
                 script(scenario, |s| s.widget_delay_ms = ms);
                 Ok(None)
             }
+            Self::AnswerBaggage { baggage } => {
+                script(scenario, |s| s.answer_baggage = Some(baggage));
+                Ok(None)
+            }
+            Self::RedirectToSecond => {
+                let second = Second::bind().map_err(|e| e.to_string())?;
+                script(scenario, |s| s.second = Some(second));
+                Ok(None)
+            }
             Self::RefuseWidget {
                 id,
                 code,
@@ -435,6 +457,18 @@ impl Op {
                 });
                 Ok(None)
             }
+            Self::SecondCount { eq } => scenario.with(|s| {
+                let got = s
+                    .second
+                    .as_mut()
+                    .ok_or_else(|| "no op started the second server".to_owned())?
+                    .connections();
+                if got == eq {
+                    Ok(None)
+                } else {
+                    Err(format!("the second server saw {got} request(s), not {eq}"))
+                }
+            }),
             observation => scenario.with(|state| observation.observe(&state.seen, state.marked())),
         }
     }
@@ -481,6 +515,17 @@ impl Op {
                 }
             }),
             Self::BudgetShrinks => budget_shrinks(seen),
+            Self::Baggage { eq } => every(seen, "baggage", |s| {
+                if s.baggage.as_deref() == Some(eq.as_str()) {
+                    Ok(())
+                } else {
+                    Err(format!("baggage was {:?}, not {eq:?}", s.baggage))
+                }
+            }),
+            Self::NoBaggage => every(seen, "an absent baggage", |s| match &s.baggage {
+                None => Ok(()),
+                Some(carried) => Err(format!("baggage was {carried:?}")),
+            }),
             Self::TraceparentValid => every(seen, "a traceparent", |s| {
                 parse_traceparent(&s.traceparent)
                     .map(|_| ())
@@ -723,6 +768,7 @@ mod tests {
             method: "SessionService/WhoAmI".to_owned(),
             authorization: String::new(),
             traceparent: String::new(),
+            baggage: None,
             timeout_ms: 0,
             page_size: 0,
             first_page: false,

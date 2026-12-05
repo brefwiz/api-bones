@@ -5,6 +5,7 @@
 //! request fields never share a window. The key is a typed tuple: its parts
 //! are compared one by one, never joined into a string.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use api_bones_page::CacheIdentity;
@@ -355,6 +356,13 @@ pub trait CredentialSource: MaybeSend + MaybeSync + 'static {
     /// # Errors
     /// When the source cannot answer. The call fails closed: nothing is sent.
     fn current(&self, ask: CredentialAsk) -> CredentialFuture<'_>;
+
+    /// The SPIFFE IDs one of which every server this credential is sent to
+    /// must present; `None` when the credential names none. Answers the same
+    /// set for the life of the object.
+    fn peers(&self) -> Option<BTreeSet<String>> {
+        None
+    }
 }
 
 impl<F, Fut> CredentialSource for F

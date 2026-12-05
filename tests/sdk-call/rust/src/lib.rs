@@ -49,6 +49,23 @@ pub async fn run_direct() {
     suite::exit_with(Kind::Direct)
 }
 
+/// Runs the literal cucumber steps `steps` of the feature file `features` and
+/// exits the process with the verdict.
+///
+/// With `SDK_LANE=typescript` the same steps run through the TypeScript lane
+/// held to `surface` alone, which is red unless every export and idiom of that
+/// surface crossed to the Node child.
+pub async fn run_literal<F>(surface: &str, features: &str, steps: fn(String) -> F) -> !
+where
+    F: Future<Output = bool> + 'static,
+{
+    #[cfg(unix)]
+    if typescript::selected(std::env::var("SDK_LANE").ok().as_deref()) {
+        std::process::exit(typescript::run_surface(surface, features.to_owned(), steps).await);
+    }
+    std::process::exit(i32::from(!steps(features.to_owned()).await))
+}
+
 /// Runs the contract through the ffi lane and exits the process with the
 /// verdict.
 pub async fn run_ffi() {

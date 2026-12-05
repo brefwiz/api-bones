@@ -148,10 +148,12 @@ FFI_ALLOWED_TYPES := FfiError
 # The one record the binding carries: what a host says about one call. Its
 # members are an allowlist, so it cannot grow one: a member that is not named
 # here fails, whatever it is called. Spelled per language.
+# baggage: the caller's W3C baggage text; the core bounds it and servers never
+# authorize on it (SPEC.md 'Baggage pass-through').
 FFI_ALLOWED_RECORDS := FfiCallCtx
-FFI_RECORD_MEMBERS_kotlin := traceparent|tracestate|prefetch
-FFI_RECORD_MEMBERS_swift := traceparent|tracestate|prefetch
-FFI_RECORD_MEMBERS_python := traceparent|tracestate|prefetch
+FFI_RECORD_MEMBERS_kotlin := traceparent|tracestate|prefetch|baggage
+FFI_RECORD_MEMBERS_swift := traceparent|tracestate|prefetch|baggage
+FFI_RECORD_MEMBERS_python := traceparent|tracestate|prefetch|baggage
 # A member declaration inside the record body, and the prefix that precedes its name.
 FFI_RECORD_MEMBER_kotlin := (^|[[:space:]])(var|val) +`?[A-Za-z0-9_]+
 FFI_RECORD_MEMBER_swift := (^|[[:space:]])(var|let) +[A-Za-z0-9_]+
@@ -296,6 +298,8 @@ ci-e2e-kotlin-lane: ## Run the sdk-call steps through the generated Kotlin dispa
 # it and its protobuf tree in their relative places. tsc output runs under node
 # with the collector exposed; the step lane's package directory supplies
 # node_modules.
+# A second run drives the literal Rust steps of the host-interface contract over
+# the same dispatch, held to that surface alone, with evidence of its own.
 LANE_TS := tests/sdk-call/typescript
 LANE_TS_PROGRAM := tests/sdk-call/lane-typescript
 LANE_TS_DISPATCH := $(LANE_TS_PROGRAM)/LaneDispatch.ts
@@ -314,12 +318,12 @@ ci-e2e-typescript-lane: export CARGO_PROFILE_TEST_DEBUG := 0
 ci-e2e-typescript-lane: ## Run the sdk-call steps through the generated TypeScript dispatch over the TypeScript wrapper (SDK_LANE=typescript)
 	@test -f $(LANE_DESCRIPTOR) || { echo "ci-e2e-typescript-lane: $(LANE_DESCRIPTOR) is missing; ts-test builds it"; exit 1; }
 	@test -f api-bones-test-service-sdk-ts/l2-methods.json || { echo "ci-e2e-typescript-lane: the test service wrapper is not built; ts-test builds it"; exit 1; }
-	rm -f target/sdk-evidence-typescript.tar.gz
+	rm -f target/sdk-evidence-typescript.tar.gz target/sdk-evidence-typescript-host-interface.tar.gz
 	mkdir -p $(LANE_EVIDENCE)/typescript
 	@$(SDK_CALL_GEN) lane typescript $(LANE_DISPATCH_MODE) --crate tests/l2 --descriptor $(LANE_DESCRIPTOR) --methods api-bones-test-service-sdk-ts/l2-methods.json --lane-crate tests/sdk-call/lane --out $(LANE_TS_DISPATCH) || { status=$$?; set -- -C $(LANE_EVIDENCE)/typescript .; if test -f $(LANE_WORK)/typescript/LaneDispatch.expected.ts; then set -- "$$@" -C $(CURDIR)/$(LANE_WORK)/typescript LaneDispatch.expected.ts; fi; set -- "$$@" -C $(CURDIR) $(LANE_TS_REGENERATED); tar -czf target/sdk-evidence-typescript.tar.gz "$$@"; exit $$status; }
 	cd $(LANE_TS) && npm ci --ignore-scripts --no-audit --no-fund
 	rm -rf $(LANE_WORK)/typescript
-	mkdir -p $(LANE_TS_SOURCES)/lane-typescript/pb $(LANE_EVIDENCE)/typescript
+	mkdir -p $(LANE_TS_SOURCES)/lane-typescript/pb $(LANE_EVIDENCE)/typescript $(LANE_EVIDENCE)/typescript-host-interface
 	cp $(LANE_TS_DISPATCH) $(LANE_TS_PROGRAM)/tsconfig.json $(LANE_TS_SOURCES)/lane-typescript/
 	printf '{"type":"module"}\n' > $(LANE_TS_SOURCES)/package.json
 	ln -s $(CURDIR)/$(LANE_TS)/node_modules $(LANE_TS_SOURCES)/node_modules
@@ -345,6 +349,9 @@ ci-e2e-typescript-lane: ## Run the sdk-call steps through the generated TypeScri
 	SDK_LANE=typescript BREFWIZ_SDK_EVIDENCE=$(LANE_EVIDENCE)/typescript SDK_LANE_FEATURES="$(CURDIR)/$(LANE_FEATURES)" SDK_LANE_NODE_DISPATCH="$(CURDIR)/$(LANE_TS_DIST)/lane-typescript/LaneDispatch.js" \
 		cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call_direct || status=$$?; \
 	tar -czf target/sdk-evidence-typescript.tar.gz -C $(LANE_EVIDENCE)/typescript . -C $(CURDIR) $(LANE_TS_REGENERATED) ; \
+	SDK_LANE=typescript BREFWIZ_SDK_EVIDENCE=$(LANE_EVIDENCE)/typescript-host-interface SDK_LANE_NODE_DISPATCH="$(CURDIR)/$(LANE_TS_DIST)/lane-typescript/LaneDispatch.js" \
+		cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_host_interface || status=$$?; \
+	tar -czf target/sdk-evidence-typescript-host-interface.tar.gz -C $(LANE_EVIDENCE)/typescript-host-interface . ; \
 	exit $$status
 
 ci-test: ci-e2e-rust sdk-call-tracked-guard ## Run tests with nextest (local one-shot; CI runs the coverage archive)
@@ -399,6 +406,7 @@ e2e-contract-rust: ## The Gherkin contracts of api-bones-contract-rust (gate-e2e
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_retry_eligibility
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_precondition
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_failure_reach
+	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_wire_facts
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_error_info
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test error_localization
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_csrf_replay_rule
@@ -772,10 +780,13 @@ ts-test: ts-types-generate ## Test TypeScript packages
 		grep -nE '^(error|warning: unused)|could not compile|signal|Killed' "$$log" | head -40; \
 		tail -n 120 "$$log"; rm -f "$$log"; exit 1; \
 	fi
+	: 'The wire-facts contract calls TLS peers that fail on the wire, served by'
+	: 'a program of the test server crate that its steps start.'
+	cargo build --locked --keep-going -p api-bones-wasm-test-server --bin fault-peer
 	@set -e; for pkg in $(TS_TEST_PACKAGES); do \
 		echo "==> test $$pkg"; \
 		log=$$(mktemp); rcf=$$(mktemp); \
-		{ ( cd $$pkg && if [ -f install-runtime.mjs ]; then node install-runtime.mjs; else npm install --no-audit --no-fund; fi && BREFWIZ_SDK_EVIDENCE="$$(mktemp -d)" npm run test && npm run --if-present test:bare-host ) 2>&1 && rc=0 || rc=$$?; echo $$rc > "$$rcf"; } | tee "$$log"; \
+		{ ( cd $$pkg && if [ -f install-runtime.mjs ]; then node install-runtime.mjs; else npm install --no-audit --no-fund; fi && BREFWIZ_SDK_EVIDENCE="$$(mktemp -d)" FAULT_PEER="$(abspath $(or $(CARGO_TARGET_DIR),target))/debug/fault-peer" npm run test&& npm run --if-present test:bare-host ) 2>&1 && rc=0 || rc=$$?; echo $$rc > "$$rcf"; } | tee "$$log"; \
 		rc=$$(cat "$$rcf"); rm -f "$$rcf"; \
 		if [ "$$rc" = 0 ]; then \
 			rm -f "$$log"; \

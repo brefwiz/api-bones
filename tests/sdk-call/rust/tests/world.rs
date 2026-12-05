@@ -95,6 +95,8 @@ struct Seen {
     traceparent: String,
     /// The `authorization` header; empty when the request carried none.
     authorization: String,
+    /// The `baggage` header; absent when the request carried none.
+    baggage: Option<String>,
     timeout_ms: u64,
     /// The page size a list request asked for; zero for any other request or
     /// none asked.
@@ -118,6 +120,8 @@ struct Shared {
     /// How long the widgets server takes to answer each widget, in
     /// milliseconds.
     widget_delay_ms: AtomicU64,
+    /// The `baggage` header every widget answer carries.
+    answer_baggage: Mutex<Option<String>>,
     /// The pages the numbers server serves; the cursor `cN` names page `N`.
     pages: Mutex<Vec<Vec<u32>>>,
     /// The pages of parts each widget has, by widget id; the cursor `cN` names
@@ -256,6 +260,9 @@ impl Shared {
         lock(&self.seen).push(Seen {
             traceparent: header(ctx, "traceparent"),
             authorization: header(ctx, "authorization"),
+            baggage: ctx
+                .header("baggage")
+                .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned()),
             timeout_ms: header(ctx, "connect-timeout-ms")
                 .parse()
                 .unwrap_or_default(),
@@ -385,7 +392,10 @@ impl WidgetsService for Service {
             }
             .into();
         }
-        Response::ok(response)
+        match lock(&self.0.answer_baggage).clone() {
+            Some(baggage) => Ok(Response::new(response).with_header("baggage", baggage)),
+            None => Response::ok(response),
+        }
     }
 
     async fn batch_get_widgets<'a>(
@@ -599,7 +609,12 @@ pub struct SdkCallWorld {
     shared: Arc<Shared>,
     address: Option<SocketAddr>,
     server: Option<tokio::task::JoinHandle<()>>,
+    /// The server a redirect points at; its backlog holds every connection
+    /// made to it.
+    second_server: Option<std::net::TcpListener>,
     trace: Option<String>,
+    /// The `baggage` text the caller's calls carry.
+    pub(crate) baggage: Option<String>,
     /// The widget the caller got.
     widget: Option<L2Widget>,
     /// The per-id results of the batch the caller got.
@@ -956,6 +971,13 @@ fn given_source_rejects(world: &mut SdkCallWorld) {
     world.shared.source_broken.store(true, Ordering::SeqCst);
 }
 
+#[given(expr = "the credential source answers a credential with the header {string}")]
+fn given_credential_header(world: &mut SdkCallWorld, header: String) {
+    lock(&world.shared.credential)
+        .headers
+        .push((header, b"from-the-credential".to_vec()));
+}
+
 #[given(expr = "the caller's credential source answers after {int} ms")]
 fn given_source_slow(world: &mut SdkCallWorld, millis: u64) {
     world
@@ -1100,6 +1122,16 @@ fn refusal(world: &SdkCallWorld) -> &Error {
     world.refusal.as_ref().expect("the call was refused")
 }
 
+#[given(expr = "the caller got the widget {string} once")]
+async fn given_got_once(world: &mut SdkCallWorld, id: String) {
+    when_get(world, id).await;
+    assert!(
+        world.refusal.is_none(),
+        "the first call succeeds: {:?}",
+        world.refusal
+    );
+}
+
 #[when(expr = "the caller gets the widget {string} through the SDK in {int} concurrent calls")]
 async fn when_get_concurrently(world: &mut SdkCallWorld, id: String, calls: usize) {
     let client = api_bones_test_service_l2::WidgetsClient::new(&base_url(world), call_env(world))
@@ -1108,20 +1140,79 @@ async fn when_get_concurrently(world: &mut SdkCallWorld, id: String, calls: usiz
         futures_util::future::join_all((0..calls).map(|_| client.get_widget(id.clone()))).await;
 }
 
-/// Runs `call` as the caller, in its trace when it has one.
-pub(crate) async fn in_caller_trace<T>(
-    world: &SdkCallWorld,
+#[given(expr = "the server answers with the baggage {string}")]
+fn given_answered_baggage(world: &mut SdkCallWorld, baggage: String) {
+    *lock(&world.shared.answer_baggage) = Some(baggage);
+}
+
+#[given("the server redirects to a second server")]
+async fn given_redirect(world: &mut SdkCallWorld) {
+    serve(world).await;
+    let second = std::net::TcpListener::bind("127.0.0.1:0").expect("the second server binds");
+    second
+        .set_nonblocking(true)
+        .expect("the second server polls");
+    let origin = format!(
+        "http://{}",
+        second
+            .local_addr()
+            .expect("the second server has an address")
+    );
+    let (_task, address) = api_bones_sdk_call_fixture::redirect::serve(origin)
+        .await
+        .expect("the redirecting server binds");
+    world.address = Some(address);
+    world.second_server = Some(second);
+}
+
+/// A request needs a connection, so a server no one connected to saw none.
+#[then(expr = "the second server saw {int} request\\(s)")]
+fn then_second_count(world: &mut SdkCallWorld, count: usize) {
+    let second = world
+        .second_server
+        .as_ref()
+        .expect("a Given started the second server");
+    let connections = std::iter::from_fn(|| second.accept().ok()).count();
+    assert_eq!(connections, count);
+}
+
+#[given(expr = "the caller carries the baggage {string}")]
+fn given_baggage(world: &mut SdkCallWorld, baggage: String) {
+    world.baggage = Some(baggage);
+}
+
+/// Runs `call` carrying `baggage`, when the caller has any.
+pub(crate) async fn in_baggage<T>(
+    baggage: Option<String>,
     call: impl std::future::Future<Output = T>,
 ) -> T {
-    match world.trace.clone() {
-        Some(traceparent) => {
+    match baggage {
+        Some(baggage) => {
             let ctx = CallCtx {
-                traceparent: Some(traceparent),
-                ..Default::default()
+                baggage: Some(baggage),
+                ..CallCtx::current()
             };
             CallCtx::scope(ctx, call).await
         }
         None => call.await,
+    }
+}
+
+/// Runs `call` as the caller, in its trace and with its baggage when it has
+/// them.
+pub(crate) async fn in_caller_trace<T>(
+    world: &SdkCallWorld,
+    call: impl std::future::Future<Output = T>,
+) -> T {
+    let ctx = CallCtx {
+        traceparent: world.trace.clone(),
+        baggage: world.baggage.clone(),
+        ..Default::default()
+    };
+    if ctx.traceparent.is_none() && ctx.baggage.is_none() {
+        call.await
+    } else {
+        CallCtx::scope(ctx, call).await
     }
 }
 
@@ -1236,8 +1327,12 @@ async fn when_batch_get(world: &mut SdkCallWorld, ids: String) {
     let ids: Vec<String> = ids.split(',').map(str::to_owned).collect();
     let client = api_bones_test_service_l2::WidgetsClient::new(&base_url(world), call_env(world))
         .expect("the lane's server address is a URI");
-    let batch = client.batch_get_widgets(ids);
-    match batch.next().await {
+    let baggage = world.baggage.clone();
+    let first = in_baggage(baggage, async {
+        client.batch_get_widgets(ids).next().await
+    })
+    .await;
+    match first {
         Ok(Some(chunk)) => world.batch = chunk,
         Ok(None) => panic!("the batch delivered no chunk"),
         Err(error) => world.refusal = Some(error),
@@ -1267,7 +1362,7 @@ async fn when_batch_read(world: &mut SdkCallWorld) {
 
 #[when(expr = "the caller lists the parts of the widget {string} through the SDK")]
 async fn when_list_parts(world: &mut SdkCallWorld, id: String) {
-    list_parts(world, id).await;
+    in_baggage(world.baggage.clone(), list_parts(world, id)).await;
 }
 
 #[when(
@@ -1471,6 +1566,25 @@ async fn given_list_opened_in_trace(world: &mut SdkCallWorld) {
     .await;
     world.walk_span = list.span();
     world.list = Some(Arc::new(list));
+}
+
+#[given("the caller has opened a list of the numbers inside that baggage through the SDK")]
+async fn given_list_opened_in_baggage(world: &mut SdkCallWorld) {
+    let baggage = world.baggage.clone();
+    assert!(baggage.is_some(), "a Given gave the caller baggage");
+    let url = base_url(world);
+    let list = in_baggage(baggage, async {
+        api_bones_test_service_l2::NumbersClient::new(&url, call_env(world))
+            .expect("the lane's server address is a URI")
+            .list(None)
+    })
+    .await;
+    world.list = Some(Arc::new(list));
+}
+
+#[when("the caller walks the opened list by pages outside that baggage")]
+async fn when_walk_opened_outside_baggage(world: &mut SdkCallWorld) {
+    world.refusal = walk_opened_list(world).await;
 }
 
 #[when("the caller walks the opened list by pages outside that trace")]
@@ -1966,6 +2080,18 @@ fn then_span_started(world: &mut SdkCallWorld, count: usize, name: String) {
     }
 }
 
+/// Neither a key nor a value of the baggage appears anywhere in a span.
+#[then(expr = "no span the tracer started names the baggage {string}")]
+fn then_spans_omit_baggage(world: &mut SdkCallWorld, baggage: String) {
+    let starts = lock(&world.shared.starts).clone();
+    assert!(!starts.is_empty(), "the tracer started no span");
+    let ends = lock(&world.shared.ends).clone();
+    let recorded = format!("{starts:?}{ends:?}");
+    for part in baggage.split([',', '=', ';']) {
+        assert!(!recorded.contains(part), "{part:?} is in {recorded}");
+    }
+}
+
 #[then(expr = "the tracer ended every span it started with the status {string}")]
 fn then_span_status(world: &mut SdkCallWorld, status: String) {
     let started = lock(&world.shared.starts).len();
@@ -2014,6 +2140,24 @@ fn then_part_page_size(world: &mut SdkCallWorld, size: u32) {
     let asked: Vec<u32> = world.seen().iter().map(|seen| seen.page_size).collect();
     assert!(!asked.is_empty(), "the server saw no request");
     assert_eq!(asked, vec![size; asked.len()]);
+}
+
+#[then(expr = "every request the server saw carried the baggage {string}")]
+fn then_baggage(world: &mut SdkCallWorld, expected: String) {
+    let seen = world.seen();
+    assert!(!seen.is_empty(), "the server saw no request");
+    for request in seen {
+        assert_eq!(request.baggage.as_deref(), Some(expected.as_str()));
+    }
+}
+
+#[then("every request the server saw carried no baggage")]
+fn then_no_baggage(world: &mut SdkCallWorld) {
+    let seen = world.seen();
+    assert!(!seen.is_empty(), "the server saw no request");
+    for request in seen {
+        assert_eq!(request.baggage, None);
+    }
 }
 
 #[then("every request the server saw carried a valid traceparent")]
@@ -2201,7 +2345,7 @@ async fn given_read_awaits_credential(world: &mut SdkCallWorld) {
 
 #[when("the caller walks the numbers list by pages through the SDK")]
 async fn when_walk_pages(world: &mut SdkCallWorld) {
-    walk_numbers(world, None).await;
+    in_baggage(world.baggage.clone(), walk_numbers(world, None)).await;
 }
 
 #[when("the caller walks the numbers list by items through the SDK")]
@@ -2411,6 +2555,12 @@ fn then_echoed_eight_fields(world: &mut SdkCallWorld) {
     assert_eq!(echoed.note, "kept");
     assert_eq!(echoed.limit, -3);
     assert_eq!(echoed.serial, 9_007_199_254_740_993);
+    // `note` is declared `debug_redact`: it reads as sent and `Debug` keeps it out.
+    let shown = format!("{echoed:?}");
+    assert!(
+        shown.contains("[REDACTED]") && shown.contains("ada") && !shown.contains("kept"),
+        "{shown}"
+    );
 }
 
 #[then(expr = "the static answer is {int}")]

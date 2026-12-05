@@ -48,7 +48,17 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.validation.length.title": "A hossz nem megengedett.",
   "bones.validation.format.title": "A formátum érvénytelen.",
   "bones.validation.email.title": "Adjon meg egy érvényes e-mail-címet.",
+  "bones.errors.INSECURE_IN_FLEET.title": "Nem biztonságos kapcsolat elutasítva",
+  "bones.errors.INSECURE_IN_FLEET.description": "Ez a szolgáltatás a flotta része, és csak https-en keresztül érhető el.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "A munkaterhelés-azonosság nem érhető el",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "Ennek a gazdagépnek nincs munkaterhelés-azonossága, ezért a szolgáltatás nem hívható meg.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "A munkaterhelés-azonosság nem használható",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "Ennek a hívónak a munkaterhelés-azonossága nem nevez meg szolgáltatást, ezért a hívó nem hívhatja a flottát.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "A szolgáltatás azonossága elutasítva",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "Nem az a szolgáltatás válaszolt, amelyet meghívtak, ezért a hívás leállt.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "Hiányzik az ügyfélazonosság",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "Ennek a hívónak nincs bemutatható ügyfélazonossága, ezért nem tud másik kiszolgálóhoz csatlakozni."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Ennek a hívónak nincs bemutatható ügyfélazonossága, ezért nem tud másik kiszolgálóhoz csatlakozni.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "A szolgáltatás tanúsítványa elutasítva",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "A válaszoló szolgáltatás tanúsítványlánca nem felelt meg a hívó ellenőrzésein, ezért a hívás leállt."
 };
 export default catalog;

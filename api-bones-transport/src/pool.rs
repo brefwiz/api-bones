@@ -22,7 +22,8 @@ use crate::FLEET_CONNECT_BOUND;
 use crate::classify::TransportError;
 use crate::conn::{Conn, Lifecycle};
 use crate::connector::Dial;
-use crate::{driver, peer};
+use crate::socket::{Dialing, Probe, Socket};
+use crate::{WireFacts, driver, peer};
 
 /// How long a successor may take to open: the connector's establishment bound
 /// and the HTTP/2 handshake after it. A successor that takes longer failed.
@@ -41,6 +42,14 @@ const SUCCESSOR_WAIT: Duration = SUCCESSOR_DIAL_BOUND.saturating_add(FLEET_CONNE
 /// sooner is left to the next request, which dials for itself.
 const MIN_SUCCESSOR_LIFE: Duration = Duration::from_secs(30);
 
+impl Slot {
+    /// Shows `socket` to the requests queued behind its dial.
+    fn dials(&self, socket: Option<Socket>) {
+        // A single assignment, so a poisoned state is whole.
+        *self.dialing.lock().unwrap_or_else(PoisonError::into_inner) = socket;
+    }
+}
+
 /// A peer's connection, and the failure of the dial that last failed.
 #[derive(Default)]
 struct Slot {
@@ -48,13 +57,15 @@ struct Slot {
     /// it can tell a failure that happened while it waited from an older one.
     epoch: AtomicU64,
     state: AsyncMutex<SlotState>,
+    /// The socket of the dial a request holds `state` across.
+    dialing: Dialing,
 }
 
 #[derive(Default)]
 struct SlotState {
     conn: Option<Arc<Conn>>,
-    /// The epoch and message of the last failed dial.
-    failed: Option<(u64, String, Option<ConnectError>)>,
+    /// The epoch, message, refusal and socket facts of the last failed dial.
+    failed: Option<(u64, String, Option<ConnectError>, Option<WireFacts>)>,
 }
 
 impl Drop for Slot {
@@ -102,7 +113,11 @@ impl Pool {
     /// On a pinned pool, a connection whose server announced its end is
     /// already being replaced: the caller waits, for a bounded time, for the
     /// successor instead of dialing.
-    pub(crate) async fn acquire(&self, uri: &Uri) -> Result<Arc<Conn>, TransportError> {
+    pub(crate) async fn acquire(
+        &self,
+        uri: &Uri,
+        probe: &Probe,
+    ) -> Result<Arc<Conn>, TransportError> {
         let slot = {
             // The map only gains entries, so a panic while holding the lock
             // cannot leave it half-written.
@@ -110,6 +125,7 @@ impl Pool {
             Arc::clone(peers.entry(key(uri)).or_default())
         };
         let ticket = slot.epoch.load(Ordering::SeqCst);
+        probe.queued(&slot.dialing);
         let mut waited = false;
         loop {
             let mut state = slot.state.lock().await;
@@ -125,17 +141,26 @@ impl Pool {
                     continue;
                 }
             }
-            if let Some((_, message, refusal)) = state
-                .failed
-                .as_ref()
-                .filter(|(epoch, _, _)| *epoch > ticket)
+            if let Some((_, message, refusal, wire)) =
+                state.failed.as_ref().filter(|(epoch, ..)| *epoch > ticket)
             {
-                return Err(match refusal {
+                let shared = match refusal {
                     Some(refusal) => TransportError::connect(refusal.clone()),
                     None => TransportError::connect(message.clone()),
+                };
+                return Err(match wire {
+                    Some(facts) => shared.with_wire(facts.clone()),
+                    None => shared,
                 });
             }
-            return match Conn::dial(&self.dial, uri, &self.runtime, self.lifecycle).await {
+            let socket = Socket::default();
+            probe.dialing(&socket);
+            slot.dials(Some(socket.clone()));
+            // Not cleared by a guard: a dropped caller's own probe is read
+            // after its future is gone, and the next dialer replaces this.
+            let dialed = Conn::dial(&self.dial, uri, &self.runtime, self.lifecycle, socket).await;
+            slot.dials(None);
+            return match dialed {
                 Ok(conn) => {
                     state.conn = Some(Arc::clone(&conn));
                     if self.lifecycle == Lifecycle::Pinned {
@@ -145,7 +170,8 @@ impl Pool {
                 }
                 Err(error) => {
                     let epoch = slot.epoch.fetch_add(1, Ordering::SeqCst) + 1;
-                    state.failed = Some((epoch, cause(&error), error.refusal()));
+                    state.failed =
+                        Some((epoch, cause(&error), error.refusal(), error.wire().cloned()));
                     Err(error)
                 }
             };
@@ -213,7 +239,7 @@ async fn replace(
         }
         let successor = tokio::time::timeout(
             SUCCESSOR_DIAL_BOUND,
-            Conn::dial(&dial, &uri, &runtime, Lifecycle::Pinned),
+            Conn::dial(&dial, &uri, &runtime, Lifecycle::Pinned, Socket::default()),
         )
         .await
         .unwrap_or_else(|_elapsed| {
@@ -298,6 +324,7 @@ fn key(uri: &Uri) -> String {
 
 #[cfg(test)]
 mod tests {
+
     use std::sync::atomic::{AtomicBool, AtomicUsize};
 
     use bytes::Bytes;
@@ -367,7 +394,11 @@ mod tests {
     struct Fake(Arc<Peer>);
 
     impl Dial for Fake {
-        fn connect<'a>(&'a self, _uri: &'a Uri) -> BoxFuture<'a, Result<Io, ConnectError>> {
+        fn connect<'a>(
+            &'a self,
+            _uri: &'a Uri,
+            _socket: &'a Socket,
+        ) -> BoxFuture<'a, Result<Io, ConnectError>> {
             Box::pin(async move {
                 self.0.dials.fetch_add(1, Ordering::SeqCst);
                 let delay = *self.0.delay.lock().expect("delay");
@@ -441,12 +472,15 @@ mod tests {
     /// One request, as the transport makes it: the connection the pool hands
     /// out, a stream on it, and the whole response.
     async fn request(pool: &Pool) -> Arc<Conn> {
-        let conn = pool.acquire(&uri()).await.expect("acquire");
+        let conn = pool
+            .acquire(&uri(), &Probe::default())
+            .await
+            .expect("acquire");
         let (parts, body) = http::Request::post("http://peer/svc/Method")
             .body(full_body(Bytes::new()))
             .expect("request")
             .into_parts();
-        let response = conn.send(parts, body).await.expect("sent");
+        let response = conn.send(parts, body, &Arc::default()).await.expect("sent");
         response.into_body().collect().await.expect("response body");
         conn
     }

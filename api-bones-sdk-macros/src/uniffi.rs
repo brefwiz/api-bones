@@ -29,9 +29,13 @@
 //!   functions over `Arc<TFfi>` like those of a client; a call in flight holds
 //!   its own clone of the `Arc<T>`, so releasing the object never cuts it short.
 //!
-//! `ctx` is an `api_bones_sdk_ffi::FfiCallCtx`: the call's trace fields and,
-//! for a list, its prefetch. It belongs to the call, never to the client or
+//! `ctx` is an `api_bones_sdk_ffi::FfiCallCtx`: the call's trace fields, its
+//! baggage and, for a list, its prefetch. It belongs to the call, never to the client or
 //! the host. The call runs under `CallCtx` built from it.
+//!
+//! `ffi = false` on an `#[export]` or a `#[client(object, ...)]` leaves that
+//! export, that type's `TFfi` or every export of that impl out of the native
+//! binding; the wasm exports and the Rust API are unaffected.
 //!
 //! `<symbol>` is the wasm export name in lower case with single underscores.
 //! The consumer calls `uniffi::setup_scaffolding!` once.
@@ -112,7 +116,7 @@ pub(crate) fn expand(
         .exports
         .iter()
         .zip(functions)
-        .filter(|(export, _)| export.ffi_unsupported().is_none())
+        .filter(|(export, function)| function.ffi && export.ffi_unsupported().is_none())
     {
         all.extend(api_bones_sdk_model::gate_features(
             &export.surface,
@@ -854,6 +858,44 @@ mod tests {
         let constructor = export_of(&text, "pubfnnew(");
         assert!(!constructor.contains("ctx"), "{constructor}");
         assert!(!constructor.contains("CallCtx"), "{constructor}");
+    }
+
+    #[test]
+    fn what_is_marked_ffi_false_has_no_uniffi_item() {
+        let gated = "#[cfg(all(feature=\"uniffi\"";
+        let full = |args: TokenStream, item: &str| {
+            let item: TokenStream = item.parse().expect("tokens");
+            flat(&crate::client::expand_for(
+                Ok("api-bones".to_owned()),
+                args,
+                item,
+            ))
+        };
+        let methods = "impl W { #[export(sync)] pub fn name(&self) -> String { body() } }";
+        let marked =
+            "impl W { #[export(sync, ffi = false)] pub fn name(&self) -> String { body() } }";
+        let digits = "mod m { #[export(sync, ffi = false)] pub fn one() -> u32 { 1 } }";
+        for (on, off) in [
+            (
+                full(quote!(object), "pub struct W;"),
+                full(quote!(object, ffi = false), "pub struct W;"),
+            ),
+            (
+                full(quote!(object, surface = "s"), methods),
+                full(quote!(object, surface = "s", ffi = false), methods),
+            ),
+            (
+                full(quote!(object, surface = "s"), methods),
+                full(quote!(object, surface = "s"), marked),
+            ),
+        ] {
+            assert!(on.contains(gated), "{on}");
+            assert!(!off.contains(gated), "{off}");
+            assert!(!off.starts_with("::core::compile_error!"), "{off}");
+        }
+        let module = full(quote!(surface = "s"), digits);
+        assert!(!module.contains(gated), "{module}");
+        assert!(!module.starts_with("::core::compile_error!"), "{module}");
     }
 
     #[test]

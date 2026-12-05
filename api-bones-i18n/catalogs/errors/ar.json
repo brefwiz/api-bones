@@ -46,6 +46,16 @@
   "bones.validation.length.title": "الطول غير مسموح به.",
   "bones.validation.format.title": "التنسيق غير صالح.",
   "bones.validation.email.title": "يُرجى إدخال عنوان بريد إلكتروني صالح.",
+  "bones.errors.INSECURE_IN_FLEET.title": "رُفض الاتصال غير الآمن",
+  "bones.errors.INSECURE_IN_FLEET.description": "هذه الخدمة جزء من الأسطول، ولا يتم الوصول إليها إلا عبر https.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "هوية حمل العمل غير متاحة",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "ليست لدى هذا المضيف هوية حمل عمل، لذا لا يمكن استدعاء الخدمة.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "هوية حمل العمل غير صالحة للاستخدام",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "هوية حمل العمل لهذا المتصل لا تحدد اسم أي خدمة، لذا لا يمكنه استدعاء الأسطول.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "رُفضت هوية الخدمة",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "الخدمة التي أجابت ليست الخدمة التي استُدعيت، لذلك أُوقف الاستدعاء.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "هوية العميل مفقودة",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "ليست لدى هذا المتصل هوية عميل يقدّمها، لذا لا يمكنه الاتصال بخادم آخر."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "ليست لدى هذا المتصل هوية عميل يقدّمها، لذا لا يمكنه الاتصال بخادم آخر.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "رُفضت شهادة الخدمة",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "لم تجتز سلسلة شهادات الخدمة التي أجابت فحوصات هذا المتصل، لذلك أُوقف الاستدعاء."
 }

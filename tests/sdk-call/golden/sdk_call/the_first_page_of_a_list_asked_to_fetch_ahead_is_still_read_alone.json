@@ -1,8 +1,8 @@
 {
   "schema": "bones.sdk.golden.v1",
   "recorded_by": "direct",
-  "program_sha256": "eff437c7d7d9c400121dc2fd88b83365ebe49418b2cfe0a10e35f9737e898103",
-  "fixture_sha256": "af083a527863cc86c84b9b460fe580867207946ebffe30f86bcd61d9572f7626",
+  "program_sha256": "04b9d3f91b666aeb2d22971af6f617b142ba094a104a53f20a78fbbff4da3a2d",
+  "fixture_sha256": "0d46e23b7ce1c9df3903dcdfcb7da3709486740836969d0fab482ec845aa0456",
   "feature": "sdk_call",
   "line": 303,
   "title": "The first page of a list asked to fetch ahead is still read alone",

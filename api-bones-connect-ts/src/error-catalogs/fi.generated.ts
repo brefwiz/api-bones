@@ -48,7 +48,17 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.validation.length.title": "Pituus ei ole sallittu.",
   "bones.validation.format.title": "Muoto ei ole kelvollinen.",
   "bones.validation.email.title": "Anna kelvollinen sähköpostiosoite.",
+  "bones.errors.INSECURE_IN_FLEET.title": "Suojaamaton yhteys hylättiin",
+  "bones.errors.INSECURE_IN_FLEET.description": "Tämä palvelu kuuluu laivastoon, ja siihen saa yhteyden vain https:n kautta.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "Työkuorman identiteetti ei ole saatavilla",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "Tällä isännällä ei ole työkuorman identiteettiä, joten palvelua ei voi kutsua.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "Työkuorman identiteettiä ei voi käyttää",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "Tämän kutsujan työkuorman identiteetti ei nimeä yhtään palvelua, joten se ei voi kutsua laivastoa.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "Palvelun identiteetti hylättiin",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "Vastannut palvelu ei ole se, jota kutsuttiin, joten kutsu keskeytettiin.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "Asiakasidentiteetti puuttuu",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "Tällä kutsujalla ei ole esitettävää asiakasidentiteettiä, joten se ei voi muodostaa yhteyttä toiseen palvelimeen."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Tällä kutsujalla ei ole esitettävää asiakasidentiteettiä, joten se ei voi muodostaa yhteyttä toiseen palvelimeen.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "Palvelun varmenne hylättiin",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "Vastanneen palvelun varmenneketju ei läpäissyt kutsujan tarkistuksia, joten kutsu keskeytettiin."
 };
 export default catalog;

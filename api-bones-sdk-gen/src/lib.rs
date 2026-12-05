@@ -12,6 +12,7 @@ pub mod wrapper_common;
 mod wrapper_files;
 pub mod wrapper_kotlin;
 mod wrapper_package;
+mod wrapper_redaction;
 mod wrapper_swift;
 pub mod wrapper_ts;
 

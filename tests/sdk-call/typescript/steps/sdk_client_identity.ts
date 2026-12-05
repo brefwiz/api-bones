@@ -12,13 +12,14 @@ import { X509Certificate } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as http2 from "node:http2";
 import type { AddressInfo } from "node:net";
-import { networkInterfaces, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TLSSocket } from "node:tls";
 
 import { After, Given, Then, When } from "@cucumber/cucumber";
 import { apiBonesSdk } from "@brefwiz/api-bones-test-service-sdk";
 
+import { routableAddress } from "./routable_address.ts";
 import type { SdkCallWorld } from "./sdk_call.ts";
 
 interface Authority {
@@ -30,6 +31,7 @@ interface Authority {
 interface Server {
   address: string;
   seen: { leaf: string; credentialHeader: boolean }[];
+  connections(): number;
   close(): void;
 }
 
@@ -110,15 +112,6 @@ function issue(scenario: Scenario, issuer: Authority, name: string, usage: "serv
   return { cert: readFileSync(certPath, "utf8"), key: readFileSync(keyPath, "utf8") };
 }
 
-/** An address a certificate may be presented to: loopback is never dialed. */
-function routableAddress(): string {
-  const found = Object.values(networkInterfaces())
-    .flatMap((addresses) => addresses ?? [])
-    .find((address) => address.family === "IPv4" && !address.internal && !address.address.startsWith("169.254."));
-  assert.ok(found, "the host has a routable address");
-  return found.address;
-}
-
 /** A `WhoAmIResponse` whose session is `session`, in its protobuf encoding. */
 function sessionMessage(session: string): Buffer {
   const text = Buffer.from(session, "utf8");
@@ -144,11 +137,14 @@ async function serve(world: SdkCallWorld, name: string, issuer: string, callers:
   );
   const sessions = new Set<http2.ServerHttp2Session>();
   server.on("session", (session) => sessions.add(session));
+  let connections = 0;
+  server.on("connection", () => connections++);
   server.on("tlsClientError", () => undefined);
   await new Promise<void>((resolve) => server.listen(0, ip, resolve));
   scenario.servers.set(name, {
     address: `${ip}:${(server.address() as AddressInfo).port}`,
     seen,
+    connections: () => connections,
     close: () => {
       for (const session of sessions) session.destroy();
       server.close();
@@ -284,6 +280,10 @@ Then("the server {string} saw no authorization or cookie header", function (this
 
 Then("the server {string} saw {int} requests", function (this: SdkCallWorld, server: string, count: number) {
   assert.equal(serverOf(this, server).seen.length, count);
+});
+
+Then("the server {string} accepted {int} connection(s)", function (this: SdkCallWorld, server: string, count: number) {
+  assert.equal(serverOf(this, server).connections(), count);
 });
 
 Then("the server {string} saw {int} different certificates", function (this: SdkCallWorld, server: string, count: number) {

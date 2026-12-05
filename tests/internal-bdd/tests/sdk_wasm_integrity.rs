@@ -186,7 +186,7 @@ fn when_boundary(world: &mut IntegrityWorld, version: u32) {
     let dist = world.copy_built();
     let init = dist.join("init.js");
     let source = fs::read_to_string(&init).expect("read the wrapper's init.js");
-    let stamped = "WRAPPER_BOUNDARY = 2";
+    let stamped = "WRAPPER_BOUNDARY = 3";
     assert!(
         source.contains(stamped),
         "the wrapper's init.js does not carry {stamped}"

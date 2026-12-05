@@ -1047,7 +1047,13 @@ fn pages_kt(
     bindings: &Bindings,
 ) -> anyhow::Result<String> {
     let mut out = format!("{}package {package}\n\n", header(license));
-    for name in ["FfiCallCtx", "FfiException", "FfiHandle", "FfiListCall"] {
+    for name in [
+        "FfiCallCtx",
+        "FfiException",
+        "FfiHandle",
+        "FfiListCall",
+        "ffiBaggageKeys",
+    ] {
         let _ = writeln!(out, "import {}", bindings.import(name)?);
     }
     out.push_str(
@@ -1074,8 +1080,16 @@ sealed class BatchItem<out T> {
     class Failed(val call: bones.sdk.v1.Boundary.CallError) : BatchItem<Nothing>()
 }
 
-/** The caller's W3C trace context a call continues; null starts a new trace. */
-data class CallTrace(val traceparent: String, val tracestate: String? = null)
+/**
+ * The caller's W3C trace context and baggage a call carries; with no traceparent the call starts a new trace.
+ * Its text form names the baggage keys only.
+ */
+data class CallTrace(val traceparent: String? = null, val tracestate: String? = null, val baggage: String? = null) {
+    override fun toString(): String {
+        val keys = ffiBaggageKeys(baggage).joinToString(", ", "[", "]") { "\"$it\"" }
+        return "CallTrace(traceparent=$traceparent, tracestate=$tracestate, baggage: $keys)"
+    }
+}
 
 /** The pages a list fetches ahead, at most 255. */
 private fun ahead(pages: UInt): UByte = minOf(pages, 255u).toUByte()
@@ -1085,6 +1099,7 @@ internal fun callCtx(trace: CallTrace?, prefetch: UInt? = null): FfiCallCtx =
     FfiCallCtx(
         traceparent = trace?.traceparent,
         tracestate = trace?.tracestate,
+        baggage = trace?.baggage,
         prefetch = prefetch?.let(::ahead),
     )
 
@@ -2019,5 +2034,42 @@ mod tests {
         }
         assert!(declares("object Handler {", "Handler"));
         assert!(!declares("subclass Handler", "Handler"));
+    }
+
+    #[test]
+    fn a_call_trace_carries_baggage_and_prints_its_keys_only() {
+        assert!(PAGES_BODY.contains(
+            "data class CallTrace(val traceparent: String? = null, val tracestate: String? = null, val baggage: String? = null) {"
+        ));
+        assert!(PAGES_BODY.contains("baggage = trace?.baggage,"));
+        assert!(PAGES_BODY.contains("override fun toString(): String {"));
+        assert!(PAGES_BODY.contains(
+            "return \"CallTrace(traceparent=$traceparent, tracestate=$tracestate, baggage: $keys)\""
+        ));
+        assert!(!PAGES_BODY.contains("$baggage"));
+        assert!(PAGES_BODY.contains("ffiBaggageKeys(baggage)"));
+        assert!(!PAGES_BODY.contains("split(','"));
+    }
+
+    #[test]
+    fn no_emitted_source_prints_the_native_call_context() {
+        let client = include_str!("../tests/fixtures/wrapper-kotlin/ApiBonesClient.kt");
+        let pages = include_str!("../tests/fixtures/wrapper-kotlin/Pages.kt");
+        for line in client.lines().chain(pages.lines()) {
+            if line.contains("FfiCallCtx") {
+                assert!(
+                    line.starts_with("import ")
+                        || line.starts_with("internal fun callCtx(")
+                        || line.trim() == "FfiCallCtx(",
+                    "{line}"
+                );
+            }
+            if line.contains("callCtx(") && !line.starts_with("internal fun callCtx(") {
+                assert!(line.contains("(ffi, request, callCtx("), "{line}");
+                for printer in ["${", "print", "Log.", "log.", "toString"] {
+                    assert!(!line.contains(printer), "{line}");
+                }
+            }
+        }
     }
 }

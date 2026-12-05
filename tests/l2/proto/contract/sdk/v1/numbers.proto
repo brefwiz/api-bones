@@ -34,7 +34,8 @@ message EightFields {
   bool active = 3;
   double ratio = 4;
   int64 offset = 5;
-  string note = 6;
+  // Echoed as sent; print keeps it out.
+  string note = 6 [debug_redact = true];
   int32 limit = 7;
   uint64 serial = 8;
 }

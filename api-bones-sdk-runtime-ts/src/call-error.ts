@@ -2,8 +2,8 @@
 import { fromBinary } from "@bufbuild/protobuf";
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import type { ErrorArg as ErrorArgMessage } from "./generated/bones/v1/errors_pb.js";
-import { CallErrorSchema, PageFailure_Kind, type CallError } from "./generated/bones/sdk/v1/boundary_pb.js";
-import { BonesError, PageError, type ErrorArg, type PageErrorKind } from "./errors.js";
+import { CallErrorSchema, PageFailure_Kind, WireFacts_ErrorCode, WireFacts_Stage, type CallError, type PresentedIdentity as PresentedIdentityMessage, type WireFacts as WireFactsMessage } from "./generated/bones/sdk/v1/boundary_pb.js";
+import { BonesError, PageError, type ErrorArg, type PageErrorKind, type PresentedIdentity, type WireErrorCode, type WireFacts, type WireStage } from "./errors.js";
 
 /** The argument a `bones.v1.ErrorArg` carries; an argument that names no member of its oneof gives `undefined`. */
 function reviveArg(arg: ErrorArgMessage): ErrorArg | undefined {
@@ -36,6 +36,70 @@ const PAGE_KINDS = new Map<PageFailure_Kind, PageErrorKind>([
   [PageFailure_Kind.RPC, "rpc"],
 ]);
 
+const WIRE_STAGES = new Map<WireFacts_Stage, WireStage>([
+  [WireFacts_Stage.DNS, "dns"],
+  [WireFacts_Stage.TCP_CONNECT, "tcp_connect"],
+  [WireFacts_Stage.TLS_HANDSHAKE, "tls_handshake"],
+  [WireFacts_Stage.BEFORE_REQUEST_WRITE, "before_request_write"],
+  [WireFacts_Stage.AFTER_REQUEST_WRITE, "after_request_write"],
+  [WireFacts_Stage.AFTER_RESPONSE_HEAD, "after_response_head"],
+  [WireFacts_Stage.REUSED_BEFORE_REQUEST_WRITE, "reused_before_request_write"],
+  [WireFacts_Stage.REUSED_AFTER_REQUEST_WRITE, "reused_after_request_write"],
+  [WireFacts_Stage.REUSED_AFTER_RESPONSE_HEAD, "reused_after_response_head"],
+]);
+
+/** Each generated `ErrorCode` but `UNSPECIFIED`, under the core's name for it. */
+const WIRE_ERROR_CODES: ReadonlyMap<WireFacts_ErrorCode, WireErrorCode> = new Map(
+  Object.values(WireFacts_ErrorCode)
+    .filter((code): code is WireFacts_ErrorCode => typeof code === "number" && code !== WireFacts_ErrorCode.UNSPECIFIED)
+    .map((code) => [code, WireFacts_ErrorCode[code].toLowerCase() as WireErrorCode]),
+);
+
+/** Whether `address` is an IPv4 or IPv6 literal as Rust parses one: no brackets, zone or leading zeros. */
+function isIpLiteral(address: string): boolean {
+  if (/^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(?!$)|$)){4}$/.test(address)) return true;
+  if (!address.includes(":") || !/^[0-9a-fA-F:.]+$/.test(address)) return false;
+  try {
+    new URL(`http://[${address}]`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The identity `wire` names; `undefined` without a fingerprint of 64 lower-case hex characters and an expiry. */
+function presentedOf(wire: PresentedIdentityMessage): PresentedIdentity | undefined {
+  const { spiffeId, leafSha256, notAfter } = wire;
+  if (!/^[0-9a-f]{64}$/.test(leafSha256) || notAfter === undefined || notAfter.nanos < 0 || notAfter.nanos > 999_999_999) return undefined;
+  const at = timestampDate(notAfter);
+  if (Number.isNaN(at.getTime())) return undefined;
+  return { ...(spiffeId === undefined ? {} : { spiffeId }), leafSha256, notAfter: at };
+}
+
+/** The facts `wire` holds; `undefined` when a member is unknown or malformed, so partial facts are never handed on. */
+function wireOf(wire: WireFactsMessage): WireFacts | undefined {
+  const { remoteAddress, remotePort, tlsVersion, alpn, bytesWritten, bytesRead } = wire;
+  if ((remoteAddress === undefined) !== (remotePort === undefined)) return undefined;
+  if (remoteAddress !== undefined && !isIpLiteral(remoteAddress)) return undefined;
+  if (remotePort !== undefined && remotePort > 0xffff) return undefined;
+  if (tlsVersion !== undefined && tlsVersion !== "TLSv1.2" && tlsVersion !== "TLSv1.3") return undefined;
+  const stage = WIRE_STAGES.get(wire.stage);
+  const errorCode = WIRE_ERROR_CODES.get(wire.errorCode);
+  if (stage === undefined || errorCode === undefined) return undefined;
+  const presented = wire.presented === undefined ? undefined : presentedOf(wire.presented);
+  if (wire.presented !== undefined && presented === undefined) return undefined;
+  return {
+    ...(remoteAddress === undefined ? {} : { remoteAddress, remotePort }),
+    stage,
+    ...(tlsVersion === undefined ? {} : { tlsVersion }),
+    ...(alpn === undefined ? {} : { alpn }),
+    ...(bytesWritten === undefined ? {} : { bytesWritten: Number(bytesWritten) }),
+    ...(bytesRead === undefined ? {} : { bytesRead: Number(bytesRead) }),
+    errorCode,
+    ...(presented === undefined ? {} : { presented }),
+  };
+}
+
 /**
  * The error a decoded `bones.sdk.v1.CallError` stands for: a {@link PageError}
  * when it names a page failure, else a {@link BonesError}. An argument that
@@ -43,7 +107,9 @@ const PAGE_KINDS = new Map<PageFailure_Kind, PageErrorKind>([
  * of an unknown kind is read as a failed call (`rpc`).
  */
 export function errorOf(message: CallError): BonesError | PageError {
+  const wire = message.wire === undefined ? undefined : wireOf(message.wire);
   const init = {
+    ...(wire === undefined ? {} : { wire }),
     code: message.code,
     emitter: message.emitter,
     platform: message.platform,

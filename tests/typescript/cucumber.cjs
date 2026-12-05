@@ -10,7 +10,7 @@
 // The SDK runtime contract is TypeScript-only: Rust callers use api-bones-sdk directly.
 // The locale contract is TypeScript-only: it is the viewer's choice on a page.
 // The test service preflight contract is TypeScript-only: the Rust test service serves no browser page.
-// The error-info, retry-after, CSRF replay-rule, pinned-peer, field-labels and stream-rotation, stream-keepalive and error-localization contracts are answered by both lanes.
+// The error-info, retry-after, CSRF replay-rule, pinned-peer, field-labels and stream-rotation, stream-keepalive, error-localization and wire-facts contracts are answered by both lanes.
 module.exports = {
   default: {
     paths: [
@@ -45,6 +45,7 @@ module.exports = {
       "../features/sdk_runtime.feature",
       "../features/test_service_preflight.feature",
       "../features/connect_locale.feature",
+      "../features/connect_wire_facts.feature",
     ],
     import: [
       "steps/retry_eligibility.ts",
@@ -77,6 +78,7 @@ module.exports = {
       "steps/sdk_runtime.ts",
       "steps/test_service_preflight.ts",
       "steps/locale.ts",
+      "steps/wire_facts.ts",
     ],
     strict: true,
     // The summary formatter on stderr prints each failing scenario and its

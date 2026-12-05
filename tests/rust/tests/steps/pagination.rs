@@ -783,6 +783,35 @@ async fn when_items(world: &mut PagingWorld) {
     world.ended = true;
 }
 
+#[when(expr = "the consumer reads every item resumed at the cursor {string}")]
+async fn when_resumed_items(world: &mut PagingWorld, cursor: String) {
+    let call = generated_call(world).await.resume_at(cursor);
+    let results = api_bones_page::ListCall::items(call).collect().await;
+    let (items, error) = split_results(results);
+    world.items = items;
+    world.error = error;
+    world.ended = true;
+}
+
+#[when(
+    expr = "the consumer reads every item through the platform list call from a request naming the cursor {string}"
+)]
+async fn when_platform_items_from_cursor(world: &mut PagingWorld, cursor: String) {
+    use api_bones_contract_rust::WidgetsServiceLists;
+
+    let client = super::batch::client(&mut world.batch).await;
+    let mut named = request();
+    let mut page = named.page.take().unwrap_or_default();
+    page.cursor = cursor;
+    named.page = page.into();
+    let call = client.list_widget_parts(named);
+    let results = api_bones_page::ListCall::items(call).collect().await;
+    let (items, error) = split_results(results);
+    world.items = items;
+    world.error = error;
+    world.ended = true;
+}
+
 #[when("the consumer reads every item through the platform list call")]
 async fn when_platform_items(world: &mut PagingWorld) {
     use api_bones_contract_rust::WidgetsServiceLists;

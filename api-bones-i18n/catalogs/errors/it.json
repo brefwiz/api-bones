@@ -46,6 +46,16 @@
   "bones.validation.length.title": "La lunghezza non è consentita.",
   "bones.validation.format.title": "Il formato non è valido.",
   "bones.validation.email.title": "Inserisci un indirizzo e-mail valido.",
+  "bones.errors.INSECURE_IN_FLEET.title": "Connessione non sicura rifiutata",
+  "bones.errors.INSECURE_IN_FLEET.description": "Questo servizio fa parte della flotta ed è raggiungibile solo tramite https.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "Identità del workload non disponibile",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "Questo host non ha un’identità del workload, quindi il servizio non può essere chiamato.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "Identità del workload inutilizzabile",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "L’identità del workload di questo chiamante non indica alcun servizio, quindi il chiamante non può chiamare la flotta.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "Identità del servizio rifiutata",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "Il servizio che ha risposto non è quello chiamato, quindi la chiamata è stata interrotta.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "Identità client mancante",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "Questo chiamante non ha un’identità client da presentare, quindi non può connettersi a un altro server."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Questo chiamante non ha un’identità client da presentare, quindi non può connettersi a un altro server.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "Certificato del servizio rifiutato",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "La catena di certificati del servizio che ha risposto non ha superato i controlli del chiamante, quindi la chiamata è stata interrotta."
 }

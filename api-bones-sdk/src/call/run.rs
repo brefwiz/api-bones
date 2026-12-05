@@ -14,9 +14,10 @@ use futures_util::future::{Either, select};
 use serde_json::json;
 
 use super::abort::AbortFlag;
-use super::attempt::Attempt;
+use super::attempt::{Attempt, LatestAttempt};
 use super::identity::WalkGuard;
-use super::{CallEnv, refusal};
+use super::{CallEnv, peers, refusal};
+use crate::baggage::{self, Baggage};
 use crate::ctx::CallCtx;
 use crate::error::{CANCELED, Error};
 use crate::span::{ActiveSpan, Attributes, SpanKind, SpanStatus, Tracer};
@@ -68,6 +69,9 @@ pub(crate) struct Plan<'a> {
     /// The identity a whole list walk runs as; `None` when the RPC captures
     /// its own.
     pub(crate) walk: Option<&'a WalkGuard>,
+    /// Keeps the record of the latest send: what an abandonment of the caller's
+    /// reads the socket facts from.
+    pub(crate) latest: &'a LatestAttempt,
 }
 
 /// What a replaying caller keeps across the sends of one run.
@@ -146,7 +150,9 @@ impl Plan<'_> {
                 },
             )),
         )
-        .await;
+        .await
+        // The work is dropped by now, so an abandoned send has its record.
+        .map_err(|error| self.latest.wire().delivered(error));
         match &outcome {
             Ok(_) => {
                 // A stream's open is answered only by its first frame.
@@ -198,12 +204,15 @@ impl Plan<'_> {
         let source: &dyn CredentialSource = &*self.env.credentials;
         let guard = walk.get(source, self.batch).await?;
         self.env.record(walk);
-        let trace = trace_headers(span);
+        let baggage = baggage::parse(self.parent.baggage.as_deref());
+        let trace = trace_headers(span, baggage.as_ref());
         let stated = (!self.stream).then_some(Deadline(self.deadline));
         // A client identity that is unusable sends nothing, bound or not.
         let presentation = self.env.admitted()?;
+        let declared = self.env.peers.as_ref();
         // The sends take turns, but each one is made after an await.
         let send = Mutex::new(send);
+        let latest = self.latest;
         // A seeded renewal is the one this call may ask for, already spent.
         if renewed.is_some() {
             spent.store(true, Ordering::SeqCst);
@@ -216,25 +225,33 @@ impl Plan<'_> {
                 || {
                     let first = first.take();
                     let (guard, send, trace, carried) = (&guard, &send, &trace, carried);
-                    let (jar, presentation) = (&self.env.jar, &presentation);
+                    let (jar, presentation, declared) = (&self.env.jar, &presentation, declared);
                     async move {
                         let credential = match first {
                             Some(credential) => credential,
                             None => guard.verify(source).await?,
                         };
-                        *carried.lock().unwrap_or_else(PoisonError::into_inner) =
-                            Some(credential.clone());
+                        let attempt = Attempt::new(
+                            credential.clone(),
+                            trace,
+                            stated,
+                            jar.clone(),
+                            presentation.clone(),
+                        )?
+                        .pinned(peers::carried(declared, &credential.headers)?)
+                        .background(self.env.background);
+                        *carried.lock().unwrap_or_else(PoisonError::into_inner) = Some(credential);
+                        latest.sending(&attempt);
+                        let wire = latest.wire();
                         let pending = {
                             let mut send = send.lock().unwrap_or_else(PoisonError::into_inner);
-                            (*send)(Attempt::new(
-                                credential,
-                                trace,
-                                stated,
-                                jar.clone(),
-                                presentation.clone(),
-                            ))
+                            (*send)(attempt)
                         };
-                        pending.await
+                        let answer = pending.await;
+                        if answer.is_err() {
+                            wire.failed();
+                        }
+                        answer
                     }
                 },
                 self.retries,
@@ -373,11 +390,171 @@ impl CallEnv {
 }
 
 /// The trace context a request carries: the `traceparent` of the span it runs
-/// under and, when there is one, its `tracestate`.
-fn trace_headers(span: &ActiveSpan) -> Vec<HeaderPair> {
+/// under and, when there is one, its `tracestate` and the call's `baggage`.
+fn trace_headers(span: &ActiveSpan, baggage: Option<&Baggage>) -> Vec<HeaderPair> {
     let mut headers = vec![("traceparent".to_owned(), span.traceparent().into_bytes())];
     if let Some(state) = span.tracestate() {
         headers.push(("tracestate".to_owned(), state.as_bytes().to_vec()));
     }
+    if let Some(baggage) = baggage {
+        headers.push(("baggage".to_owned(), baggage.as_bytes().to_vec()));
+    }
     headers
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use std::sync::Arc;
+
+    use api_bones::connect::Idempotency;
+    use api_bones_batch::{CredentialAsk, Identity};
+    use bytes::Bytes;
+    use connectrpc::client::{BoxFuture, ClientBody, ClientTransport};
+    use http::{Request, Response};
+    use http_body_util::{BodyExt as _, Empty};
+
+    use super::*;
+
+    /// An env whose credential carries the header `name`, with another value
+    /// once it was renewed.
+    fn env(name: &'static str) -> CallEnv {
+        CallEnv::new(move |ask: CredentialAsk| {
+            let value: &[u8] = if ask.refresh { b"renewed" } else { b"first" };
+            let credential = Credential {
+                identity: Identity {
+                    subject: "a".to_owned(),
+                    org: "org".to_owned(),
+                },
+                headers: vec![(name.to_owned(), value.to_vec())],
+            };
+            async move { Ok::<_, ConnectError>(credential) }
+        })
+    }
+
+    fn named<'a>(headers: &'a [HeaderPair], name: &str) -> Vec<&'a [u8]> {
+        headers
+            .iter()
+            .filter(|(present, _)| present == name)
+            .map(|(_, value)| value.as_slice())
+            .collect()
+    }
+
+    /// Records whether each request it is handed is marked [`Background`].
+    ///
+    /// [`Background`]: api_bones_transport::Background
+    #[derive(Clone, Default)]
+    struct Marks(Arc<Mutex<Vec<bool>>>);
+
+    impl ClientTransport for Marks {
+        type ResponseBody = Empty<Bytes>;
+        type Error = ConnectError;
+
+        fn send(
+            &self,
+            request: Request<ClientBody>,
+        ) -> BoxFuture<'static, Result<Response<Self::ResponseBody>, Self::Error>> {
+            let marked = request
+                .extensions()
+                .get::<api_bones_transport::Background>()
+                .is_some();
+            self.0.lock().expect("marks").push(marked);
+            Box::pin(async { Err(ConnectError::invalid_argument("recorded")) })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_background_call_marks_its_sends_and_no_other_call_does() {
+        let env = env("x-request");
+        let marks = Marks::default();
+        for background in [true, false] {
+            let call = env.call("pkg.Service", "Method");
+            let call = if background {
+                call.in_background()
+            } else {
+                call
+            };
+            let transport = marks.clone();
+            call.unary(Idempotency::Unspecified, move |attempt| {
+                let transport = attempt.transport(transport.clone());
+                async move {
+                    let body: ClientBody = Empty::<Bytes>::new()
+                        .map_err(|never| match never {})
+                        .boxed();
+                    transport.send(Request::new(body)).await.map(drop)
+                }
+            })
+            .await
+            .expect_err("recorded failure");
+        }
+        assert_eq!(*marks.0.lock().expect("marks"), vec![true, false]);
+    }
+
+    #[test]
+    fn baggage_follows_tracestate_and_is_left_out_when_there_is_none() {
+        let parent = CallCtx {
+            traceparent: Some("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".to_owned()),
+            tracestate: Some("vendor=1".to_owned()),
+            ..CallCtx::default()
+        };
+        let span = Tracer::default()
+            .start("x", SpanKind::Client, &parent, Attributes::new())
+            .expect("a random source");
+        let names = |headers: &[HeaderPair]| -> Vec<String> {
+            headers.iter().map(|(name, _)| name.clone()).collect()
+        };
+        let carried = baggage::parse(Some("user=alice"));
+        let with = trace_headers(&span, carried.as_ref());
+        assert_eq!(names(&with), ["traceparent", "tracestate", "baggage"]);
+        assert_eq!(named(&with, "baggage"), [b"user=alice".as_slice()]);
+        let without = trace_headers(&span, None);
+        assert_eq!(names(&without), ["traceparent", "tracestate"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn every_send_of_a_call_carries_the_baggage_it_started_with() {
+        let env = env("x-session");
+        let ctx = CallCtx {
+            baggage: Some("user=alice, bad member".to_owned()),
+            ..CallCtx::default()
+        };
+        // Started inside the caller's context, sent outside it.
+        let call = CallCtx::with(ctx, || env.call("acme.v1.Widgets", "GetWidget"));
+        let seen = Mutex::new(Vec::new());
+        let answer = call
+            .unary(Idempotency::NoSideEffects, |attempt| {
+                let mut seen = seen.lock().expect("seen");
+                seen.push(attempt.headers().to_vec());
+                std::future::ready(match seen.len() {
+                    1 => Err(ConnectError::unavailable("busy")),
+                    2 => Err(ConnectError::unauthenticated("expired")),
+                    _ => Ok(7),
+                })
+            })
+            .await;
+        assert_eq!(answer.expect("replayed"), 7);
+        let seen = seen.into_inner().expect("seen");
+        assert_eq!(seen.len(), 3, "a send, a retry and a replay");
+        assert_eq!(named(&seen[2], "x-session"), [b"renewed".as_slice()]);
+        for headers in &seen {
+            assert_eq!(named(headers, "baggage"), [b"user=alice".as_slice()]);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_credential_that_names_a_trace_header_makes_no_send() {
+        let sends = AtomicBool::new(false);
+        let refused = env("Baggage")
+            .call("acme.v1.Widgets", "GetWidget")
+            .unary(Idempotency::NoSideEffects, |_| {
+                sends.store(true, Ordering::SeqCst);
+                std::future::ready(Ok::<u32, ConnectError>(7))
+            })
+            .await
+            .expect_err("refused");
+        assert_eq!(
+            refused.code,
+            Error::from(ConnectError::failed_precondition("x")).code
+        );
+        assert!(!sends.load(Ordering::SeqCst));
+    }
 }

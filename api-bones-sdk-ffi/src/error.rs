@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 //! The one failure that crosses to a host.
 
-use api_bones_sdk::__private::encode_call_error;
+use api_bones_sdk::__private::encode_unaddressed_call_error;
 use api_bones_sdk::Error;
 use api_bones_sdk::call::host::unanswered;
 
-/// A failed call: the `bones.sdk.v1.CallError` bytes, the same value the
-/// browser binding rejects with. The host decodes them, and renders text for a
-/// person through the Layer 2 `format_error`, never from the diagnostic message.
+/// A failed call: `bones.sdk.v1.CallError` bytes that carry no socket facts.
+/// The host decodes them, and renders text for a person through the Layer 2
+/// `format_error`, never from the diagnostic message.
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum FfiError {
     /// The encoded `bones.sdk.v1.CallError`.
@@ -21,7 +21,7 @@ pub enum FfiError {
 impl From<Error> for FfiError {
     fn from(error: Error) -> Self {
         Self::Call {
-            bytes: encode_call_error(&error),
+            bytes: encode_unaddressed_call_error(&error),
         }
     }
 }
@@ -45,6 +45,21 @@ mod tests {
         let FfiError::Call { bytes } = FfiError::from(Error::canceled());
         let back = decode_call_error(&bytes).expect("decodes");
         assert_eq!(back.code, Error::canceled().code);
+    }
+
+    #[test]
+    fn socket_facts_never_cross_to_the_host() {
+        let FfiError::Call { mut bytes } = FfiError::from(Error::canceled());
+        // `CallError.wire` (field 10): stage DNS, error code DNS_FAILED.
+        bytes.extend([0x52, 0x04, 0x18, 0x01, 0x40, 0x0a]);
+        let carried = decode_call_error(&bytes).expect("decodes");
+        assert!(carried.wire().is_some());
+        let code = carried.code.clone();
+
+        let FfiError::Call { bytes } = FfiError::from(carried);
+        let back = decode_call_error(&bytes).expect("decodes");
+        assert!(back.wire().is_none());
+        assert_eq!(back.code, code);
     }
 
     #[test]

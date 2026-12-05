@@ -138,8 +138,9 @@ When("the client reads the wait", function (this: RetryAfterWorld) {
   this.readWaitMs = waitMs;
 });
 
-Then("the call is refused as {string}", function (this: RetryAfterWorld, code: string) {
-  assert.equal(CONNECT_CODE_NAMES.get(failureOf(this).code), code);
+// A contract whose refusal is an SDK error states its code as `refusedAs`.
+Then("the call is refused as {string}", function (this: RetryAfterWorld & { refusedAs?: string }, code: string) {
+  assert.equal(this.refusedAs ?? CONNECT_CODE_NAMES.get(failureOf(this).code), code);
 });
 
 Then("the refusal's message is {string}", function (this: RetryAfterWorld, message: string) {

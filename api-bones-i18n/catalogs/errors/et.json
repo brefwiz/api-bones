@@ -46,6 +46,16 @@
   "bones.validation.length.title": "Pikkus ei ole lubatud.",
   "bones.validation.format.title": "Vorming ei ole kehtiv.",
   "bones.validation.email.title": "Sisestage kehtiv e-posti aadress.",
+  "bones.errors.INSECURE_IN_FLEET.title": "Ebaturvaline ühendus lükati tagasi",
+  "bones.errors.INSECURE_IN_FLEET.description": "See teenus kuulub teenuseparki ja selle poole saab pöörduda ainult https-i kaudu.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "Töökoormuse identiteet pole saadaval",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "Sellel hostil pole töökoormuse identiteeti, seega ei saa teenust kutsuda.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "Töökoormuse identiteet on kasutuskõlbmatu",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "Selle kutsuja töökoormuse identiteet ei nimeta ühtegi teenust, seega ei saa ta teenuseparki kutsuda.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "Teenuse identiteet lükati tagasi",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "Vastanud teenus ei ole see, mida kutsuti, seetõttu kutse peatati.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "Kliendi identiteet puudub",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "Sellel kutsujal pole esitatavat kliendi identiteeti, seega ei saa ta teise serveriga ühendust luua."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Sellel kutsujal pole esitatavat kliendi identiteeti, seega ei saa ta teise serveriga ühendust luua.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "Teenuse sert lükati tagasi",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "Vastanud teenuse serdiahel ei läbinud kutsuja kontrolle, seetõttu kutse peatati."
 }

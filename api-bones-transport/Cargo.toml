@@ -26,6 +26,9 @@ path = "src/lib.rs"
 # floor. Any wasm package built without api-bones-sdk must turn it on.
 # Native builds always have the policy.
 [features]
+# Accessors a test lane hands a client's session or identity to another
+# process through. Never part of a release build.
+testkit = []
 node-exchange = ["dep:webpki", "dep:pki-types", "dep:ed25519-dalek", "dep:p256"]
 
 # Depends on api-bones only for `Reach`, a plain enum with no dependencies

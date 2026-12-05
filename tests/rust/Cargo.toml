@@ -51,6 +51,9 @@ connectrpc-build = "0.9"
 protox = "0.9"
 
 [dev-dependencies]
+# The socket-facts contract: the SDK call helper, and the peer that fails calls.
+api-bones-sdk = { path = "../../api-bones-sdk" }
+api-bones-wasm-test-server = { path = "../wasm-server" }
 quorum-chain-issuer = { version = "0.5.0", registry = "brefwiz" }
 quorum-identity = { version = "0.36.0", registry = "brefwiz" }
 quorum-workload-identity = { version = "0.40.0", registry = "brefwiz", features = ["biscuit"] }
@@ -166,6 +169,10 @@ harness = false
 
 [[test]]
 name = "connect_failure_reach"
+harness = false
+
+[[test]]
+name = "connect_wire_facts"
 harness = false
 
 [[test]]

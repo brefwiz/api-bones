@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import { BonesError, PageError, isCursorRejected, mapCallError } from "../src/index.js";
-import { PageFailure_Kind } from "../src/generated/bones/sdk/v1/boundary_pb.js";
+import { PageFailure_Kind, WireFacts_ErrorCode, WireFacts_Stage } from "../src/generated/bones/sdk/v1/boundary_pb.js";
 import { callErrorBytes } from "./wire.js";
 
 const wire = { code: "GRANT_MISSING", emitter: "example", platform: "FORBIDDEN", connectCode: "permission_denied", message: "denied" };
@@ -98,5 +98,36 @@ describe("mapCallError", () => {
     const abort = new AbortController();
     abort.abort();
     expect(mapCallError(abort.signal.reason)).toBe(abort.signal.reason);
+  });
+
+  const socket = { remoteAddress: "127.0.0.1", remotePort: 443, stage: WireFacts_Stage.AFTER_REQUEST_WRITE, errorCode: WireFacts_ErrorCode.CANCELED };
+  const identity = { leafSha256: "0f".repeat(32), notAfter: timestampFromMs(Date.UTC(2026, 0, 2)) };
+
+  it("revives the socket facts of a failed call", () => {
+    const error = mapCallError(callErrorBytes({ ...wire, wire: { ...socket, bytesWritten: 12n, presented: identity } })) as BonesError;
+    expect(error.wire).toEqual({
+      remoteAddress: "127.0.0.1",
+      remotePort: 443,
+      stage: "after_request_write",
+      bytesWritten: 12,
+      errorCode: "canceled",
+      presented: { leafSha256: identity.leafSha256, notAfter: new Date(Date.UTC(2026, 0, 2)) },
+    });
+  });
+
+  it.each([
+    ["an unspecified stage", { stage: WireFacts_Stage.UNSPECIFIED }],
+    ["an unspecified error code", { errorCode: WireFacts_ErrorCode.UNSPECIFIED }],
+    ["an unknown error code", { errorCode: 99 as number as WireFacts_ErrorCode }],
+    ["an unknown TLS version", { tlsVersion: "TLSv1.1" }],
+    ["an address without a port", { remotePort: undefined }],
+    ["an address that is no IP literal", { remoteAddress: "localhost" }],
+    ["a port past 65535", { remotePort: 65536 }],
+    ["a short fingerprint", { presented: { ...identity, leafSha256: "0f" } }],
+    ["an identity without an expiry", { presented: { leafSha256: identity.leafSha256 } }],
+  ] as const)("drops the socket facts whole for %s and keeps the error", (_name, broken) => {
+    const error = mapCallError(callErrorBytes({ ...wire, wire: { ...socket, ...broken } })) as BonesError;
+    expect(error.wire).toBeUndefined();
+    expect(error.code).toBe("GRANT_MISSING");
   });
 });

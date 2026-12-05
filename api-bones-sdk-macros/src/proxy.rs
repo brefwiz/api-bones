@@ -36,6 +36,11 @@
 //!   (`api_bones_sdk::lane::Client::opened`), and an object parameter goes in
 //!   the call's object list, in parameter order, never in the arguments
 //!   message. With no lane installed the proxy wraps the real object.
+//! - A `#[client(host)]` trait `T` gets `__LaneHost<T>`, the lane's dispatcher
+//!   over an implementation: it decodes a method's arguments message, calls
+//!   the method and answers its `HostReply`. A `&dyn T` parameter answers
+//!   while its call runs, an `Arc<dyn T>` one for as long as the lane keeps
+//!   it.
 //! - A `Result` whose error is a named type of the client cannot cross a lane,
 //!   which returns the SDK's error alone; the proxy is then a gated
 //!   `compile_error!`.
@@ -47,11 +52,12 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 use api_bones_sdk_model::{
-    Client, Export, HandleKind, Input, Param, ProtoRef, Return, Shape, Wire, export_name,
+    Client, Env, Export, HandleKind, HostAnswer, HostInterface, Input, Param, ProtoRef, Return,
+    Shape, Wire, export_name,
 };
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
-use syn::{Ident, Item, ItemMod, Type, UseTree};
+use syn::{Ident, Item, ItemMod, ItemTrait, TraitItem, Type, UseTree};
 
 use crate::common::{head, private, upper_camel};
 use crate::wasm::{Home, Member, message_path, named};
@@ -66,6 +72,107 @@ fn gate() -> TokenStream {
             not(target_arch = "wasm32")
         ))]
     }
+}
+
+/// The dispatcher's name for the host interface `name`.
+fn dispatcher_ident(name: &Ident) -> Ident {
+    format_ident!("__LaneHost{}", name)
+}
+
+/// The `HostReply` of the method call `call` that answers as `answer`.
+fn host_reply(answer: HostAnswer, call: &TokenStream) -> TokenStream {
+    let reply = quote!(::api_bones_sdk::lane::HostReply);
+    match answer {
+        HostAnswer::Bool => quote!(#reply::Held(#call)),
+        HostAnswer::Fallible => quote! {
+            match #call {
+                ::core::result::Result::Ok(__held) => #reply::Held(__held),
+                ::core::result::Result::Err(_) => #reply::Unavailable,
+            }
+        },
+        HostAnswer::Bytes => quote! {
+            match #call.await {
+                ::core::result::Result::Ok(__bytes) => #reply::Bytes(__bytes),
+                ::core::result::Result::Err(_) => #reply::Unavailable,
+            }
+        },
+    }
+}
+
+/// The lane dispatcher of a `#[client(host)]` trait: `__LaneHost<Trait>` over
+/// anything that dereferences to an implementation.
+pub(crate) fn host_dispatcher(item: &ItemTrait, host: &HostInterface) -> syn::Result<TokenStream> {
+    let gate = gate();
+    let private = private();
+    let name = &item.ident;
+    let dispatcher = dispatcher_ident(name);
+    let visibility = &item.vis;
+    let declared = item.items.iter().filter_map(|member| match member {
+        TraitItem::Fn(method) => Some(&method.sig.ident),
+        _ => None,
+    });
+    let mut arms = Vec::new();
+    for (method, ident) in host.methods.iter().zip(declared) {
+        let wire = &method.name;
+        let path = message_path(&method.args)?;
+        let names: Vec<Ident> = method
+            .params
+            .iter()
+            .map(|param| format_ident!("{}", param.name))
+            .collect();
+        let passed = method.params.iter().zip(&names).map(|(param, name)| {
+            if param.by_ref {
+                quote!(&#name)
+            } else {
+                quote!(#name)
+            }
+        });
+        let answer = host_reply(method.answer, &quote!(__host.#ident(#(#passed),*)));
+        arms.push(quote! {
+            #wire => match #private::decode_strict::<#path>(__args) {
+                ::core::result::Result::Ok(#path { #(#names,)* .. }) => {
+                    ::core::result::Result::Ok(#answer)
+                }
+                ::core::result::Result::Err(__error) => ::core::result::Result::Err(__error),
+            },
+        });
+    }
+    let unknown = format!("`{name}` has no method `{{}}`");
+    Ok(quote! {
+        #gate
+        #[doc(hidden)]
+        #visibility struct #dispatcher<__T>(#visibility __T);
+
+        #gate
+        const _: fn(&dyn #name) = |__host| {
+            let _: &dyn ::api_bones_sdk::lane::HostDispatch = &#dispatcher(__host);
+        };
+
+        #gate
+        impl<__T> ::api_bones_sdk::lane::HostDispatch for #dispatcher<__T>
+        where
+            __T: ::core::ops::Deref,
+            __T::Target: #name,
+        {
+            fn dispatch<'__a>(
+                &'__a self,
+                __method: &'__a ::core::primitive::str,
+                __args: &'__a [u8],
+            ) -> ::api_bones_sdk::lane::HostReplying<'__a> {
+                ::std::boxed::Box::pin(async move {
+                    let __host = ::core::ops::Deref::deref(&self.0);
+                    match __method {
+                        #(#arms)*
+                        __other => ::core::result::Result::Err(
+                            ::api_bones_sdk::Error::invalid_argument(
+                                ::std::format!(#unknown, __other),
+                            ),
+                        ),
+                    }
+                })
+            }
+        }
+    })
 }
 
 /// The proxy of one client: its type, constructors and exports.
@@ -346,11 +453,7 @@ fn use_leaves(tree: &UseTree, prefix: &mut Vec<Ident>, out: &mut Vec<(Vec<Ident>
 /// The gated `compile_error!` that replaces the proxy of a client with an
 /// export whose error a lane cannot carry.
 fn named_error(client: &Client) -> Option<TokenStream> {
-    let mut carried = client
-        .exports
-        .iter()
-        .filter(|export| export.ffi_unsupported().is_none());
-    let (method, error) = carried.find_map(|export| match &export.ret {
+    let (method, error) = client.exports.iter().find_map(|export| match &export.ret {
         Return::Result {
             error: api_bones_sdk_model::ErrorRef::Named(name),
             ..
@@ -372,8 +475,7 @@ fn named_error(client: &Client) -> Option<TokenStream> {
     })
 }
 
-/// The proxy's function of every export a lane can carry, in source order: an
-/// export with no native binding has none.
+/// The proxy's function of every export, in source order.
 fn shells(
     service: &str,
     client: &Client,
@@ -395,16 +497,12 @@ fn shells(
         .collect()
 }
 
-/// Every export a lane can carry with its member, in source order.
+/// Every export with its member, in source order.
 fn carried<'a>(
     client: &'a Client,
     members: &'a [Member],
 ) -> impl Iterator<Item = (&'a Export, &'a Member)> {
-    client
-        .exports
-        .iter()
-        .zip(members)
-        .filter(|(export, _)| export.ffi_unsupported().is_none())
+    client.exports.iter().zip(members)
 }
 
 /// The proxy of the object type `ty`: its type and nothing else; its exports
@@ -517,6 +615,27 @@ impl Shell<'_> {
                     quote!(#name: #ty)
                 } else {
                     quote!(#name: #ty)
+                }
+            })
+            .collect()
+    }
+
+    /// Each host interface parameter, in parameter order: the statement that
+    /// puts a borrowed one behind its dispatcher, and the lane's `Host` of it.
+    fn hosts(&self) -> Vec<(Option<TokenStream>, TokenStream)> {
+        self.member
+            .host_inputs(self.export, dispatcher_ident)
+            .map(|(name, ty, path)| {
+                let host = quote!(::api_bones_sdk::lane::Host);
+                if Env::host_owned(ty).is_some() {
+                    let kept = quote!(#host::Retained(::std::sync::Arc::new(#path(#name))));
+                    (None, kept)
+                } else {
+                    let held = format_ident!("__host_{}", name);
+                    (
+                        Some(quote!(let #held = #path(#name);)),
+                        quote!(#host::Borrowed(&#held)),
+                    )
                 }
             })
             .collect()
@@ -642,6 +761,14 @@ impl Shell<'_> {
     /// the call.
     fn raw(&self, export: &str) -> TokenStream {
         let objects = !self.objects().is_empty();
+        if !self.hosts().is_empty() {
+            let objects = if objects {
+                quote!(__objects)
+            } else {
+                quote!(::std::vec::Vec::new())
+            };
+            return quote!(__remote.call_hosts_blocking(#export, __args, #objects, __hosts));
+        }
         match (self.member.asyncness, objects) {
             (true, false) => quote!(__remote.call(#export, __args).await),
             (true, true) => quote!(__remote.call_objects(#export, __args, __objects).await),
@@ -660,6 +787,7 @@ impl Shell<'_> {
         let decode = self.decode()?;
         let objects = self.objects();
         let raw = self.raw(&export);
+        let (held, hosts): (Vec<_>, Vec<_>) = self.hosts().into_iter().unzip();
         let call = match &self.export.ret {
             Return::Handle { .. } if !objects.is_empty() => {
                 return Err(named("an export that takes an object returns no handle"));
@@ -670,12 +798,16 @@ impl Shell<'_> {
             Return::Handle { .. } => {
                 quote!(__remote.open_blocking(#export, __args, #decode))
             }
-            Return::Result { .. } if self.member.asyncness && objects.is_empty() => quote! {
-                __remote
-                    .call_value(#export, __args)
-                    .await
-                    .and_then(|__bytes| #decode(&__bytes))
-            },
+            Return::Result { .. }
+                if self.member.asyncness && objects.is_empty() && hosts.is_empty() =>
+            {
+                quote! {
+                    __remote
+                        .call_value(#export, __args)
+                        .await
+                        .and_then(|__bytes| #decode(&__bytes))
+                }
+            }
             Return::Result { .. } => quote! {
                 __remote
                     .bytes(#raw)
@@ -708,9 +840,17 @@ impl Shell<'_> {
                 let __objects = ::std::vec![#(#objects.0.object_id()),*];
             }
         });
+        let hosts = (!hosts.is_empty()).then(|| {
+            let held = held.into_iter().flatten();
+            quote! {
+                #(#held)*
+                let __hosts = ::std::vec![#(#hosts),*];
+            }
+        });
         Ok(quote! {
             let __args = #args;
             #objects
+            #hosts
             #call
         })
     }
@@ -740,7 +880,7 @@ impl Shell<'_> {
                 quote!(#private::encode_message(&#name))
             });
         }
-        let fields = names.zip(params).filter(|(_, param)| !param.object).map(
+        let fields = names.zip(params).filter(|(_, param)| param.is_field()).map(
             |(name, param): (&Ident, &Param)| {
                 if param.by_ref {
                     quote!(#name: ::std::borrow::ToOwned::to_owned(#name))
@@ -1158,28 +1298,108 @@ mod tests {
         assert_ne!(error.to_string(), "");
     }
 
+    const HOSTED: &str = r#"
+        #[client(host, proto = pb)]
+        pub trait Claims: MaybeSend + MaybeSync {
+            #[export(sync)]
+            fn allows(&self, subject: &str, at: i64) -> bool;
+            #[export(sync)]
+            fn knows(&self, tag: Vec<u8>) -> Result<bool, HostUnavailable>;
+            #[export(sync)]
+            fn proof(&self) -> HostBytes<'_>;
+        }
+        #[client(surface = "s", proto = pb)]
+        impl C {
+            #[export(sync)]
+            pub fn take(&self, claims: &dyn traits::Claims, id: String) -> Result<(), Error> { body() }
+            #[export(sync)]
+            pub fn keep(&self, claims: Arc<dyn Claims>) -> Result<(), Error> { body() }
+        }
+    "#;
+
     #[test]
-    fn an_export_with_a_host_parameter_has_no_proxy_function() {
+    fn an_export_with_a_host_parameter_gets_a_shell_that_crosses_the_host() {
+        let text = flat(&built_from(HOSTED, |_| {}).expect("expanded"));
+        let take = function(&text, "take");
+        assert!(
+            take.contains(
+                "::api_bones_sdk::lane::Client::Direct(__client)=>{__client.take(claims,id)}"
+            ),
+            "{take}"
+        );
+        assert!(
+            take.contains(
+                "encode_message(&pb::TakeArgs{id,..::core::default::Default::default()})"
+            ),
+            "{take}"
+        );
+        assert!(
+            take.contains("let__host_claims=traits::__LaneHostClaims(claims);let__hosts=::std::vec![::api_bones_sdk::lane::Host::Borrowed(&__host_claims)];"),
+            "{take}"
+        );
+        assert!(
+            take.contains("__remote.call_hosts_blocking(\"api_bones__C__take\",__args,::std::vec::Vec::new(),__hosts)"),
+            "{take}"
+        );
+        let keep = function(&text, "keep");
+        assert!(
+            keep.contains("::api_bones_sdk::lane::Host::Retained(::std::sync::Arc::new(__LaneHostClaims(claims)))"),
+            "{keep}"
+        );
+        assert!(
+            keep.contains("__remote.call_hosts_blocking(\"api_bones__C__keep\",__args,::std::vec::Vec::new(),__hosts)"),
+            "{keep}"
+        );
+        assert!(!keep.contains("call_value"), "{keep}");
+        assert!(!text.contains("compile_error"), "{text}");
+    }
+
+    #[test]
+    fn a_sync_export_with_a_host_parameter_returns_no_handle() {
         let source = r#"
-            #[client(host)]
-            pub trait Claims {}
-            #[error(emitter = "e")]
-            pub enum Mine {
-                #[error(code = "A", platform = "NOT_FOUND")]
-                A,
-            }
-            #[client(surface = "s", proto = generated::contract::sdk::v1)]
+            #[client(surface = "s", proto = pb)]
             impl C {
                 #[export(sync)]
-                pub fn take(&self, claims: &dyn Claims) -> Result<(), Mine> { body() }
-                #[export(sync)]
-                pub fn label(&self) -> String { body() }
+                pub fn walk(&self, claims: Arc<dyn Claims>) -> ListCall<pb::Number> { body() }
             }
         "#;
-        let text = flat(&built_from(source, |_| {}).expect("expanded"));
-        assert!(text.contains("pubfnlabel("), "{text}");
-        assert!(!text.contains("pubfntake("), "{text}");
-        assert!(!text.contains("compile_error"), "{text}");
+        let file: syn::File = syn::parse_str(source).expect("a file");
+        let error = Model::from_files([&file]).expect_err("refused");
+        assert!(
+            error
+                .to_string()
+                .contains("a sync export never returns a handle"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_host_trait_gets_a_dispatcher_that_decodes_calls_and_answers_each_method() {
+        let file: syn::File = syn::parse_str(HOSTED).expect("a file");
+        let Item::Trait(item) = &file.items[0] else {
+            panic!("a trait");
+        };
+        let model = Model::from_files([&file]).expect("a model");
+        let tokens = host_dispatcher(item, &model.hosts[0]).expect("expanded");
+        syn::parse2::<syn::File>(tokens.clone()).expect("valid Rust");
+        let text = flat(&tokens);
+        assert!(
+            text.contains("pubstruct__LaneHostClaims<__T>(pub__T);"),
+            "{text}"
+        );
+        assert!(
+            text.contains("\"allows\"=>match::api_bones_sdk::__private::decode_strict::<pb::AllowsArgs>(__args){::core::result::Result::Ok(pb::AllowsArgs{subject,at,..})=>{::core::result::Result::Ok(::api_bones_sdk::lane::HostReply::Held(__host.allows(&subject,at)))}"),
+            "{text}"
+        );
+        assert!(
+            text.contains("match__host.knows(tag){::core::result::Result::Ok(__held)=>::api_bones_sdk::lane::HostReply::Held(__held),::core::result::Result::Err(_)=>::api_bones_sdk::lane::HostReply::Unavailable,}"),
+            "{text}"
+        );
+        assert!(
+            text.contains("match__host.proof().await{::core::result::Result::Ok(__bytes)=>::api_bones_sdk::lane::HostReply::Bytes(__bytes),"),
+            "{text}"
+        );
+        assert!(text.contains("`Claims`hasnomethod"), "{text}");
     }
 
     #[test]

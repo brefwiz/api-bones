@@ -2,7 +2,7 @@
   "schema": "bones.sdk.golden.v1",
   "recorded_by": "direct",
   "program_sha256": "c8ff9152884f3a1791525460facad98eac07bd3c418f42825b9bd8adc9d60e96",
-  "fixture_sha256": "af083a527863cc86c84b9b460fe580867207946ebffe30f86bcd61d9572f7626",
+  "fixture_sha256": "0d46e23b7ce1c9df3903dcdfcb7da3709486740836969d0fab482ec845aa0456",
   "feature": "sdk_fleet_identity",
   "line": 15,
   "title": "A call to an in-fleet host over plain http is refused before it is sent",
@@ -62,8 +62,8 @@
                 "text": "Insecure connection refused"
               },
               "fr": {
-                "hint": "This service is part of the fleet and is reached over https only.",
-                "text": "Insecure connection refused"
+                "hint": "Ce service fait partie de la flotte et n’est joignable qu’en https.",
+                "text": "Connexion non sécurisée refusée"
               }
             },
             "message": "INSECURE_IN_FLEET: billing.prod.svc is a workload of the fleet and needs https",

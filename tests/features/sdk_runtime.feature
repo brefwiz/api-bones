@@ -8,7 +8,10 @@ Feature: The TypeScript SDK runtime revives errors and formats them
   core's resolver answers and opens the core's spans live in OpenTelemetry from
   `SpanStart` and `SpanEnd` bytes. The runtime does not walk lists: the
   generated wrapper builds each list over the Rust core's handle. The runtime
-  makes no network call and decides nothing. The list walk is proven in the
+  decides nothing, and its only network traffic is the Node exchange's, which
+  carries the requests the core hands it. A request marked `background` never
+  keeps the Node process alive; any other holds it while its response is being
+  read. The list walk is proven in the
   runtime's unit tests and through the generated wrapper over the real core,
   never through a hand-written handle.
 
@@ -22,6 +25,11 @@ Feature: The TypeScript SDK runtime revives errors and formats them
   `bones.v1.ErrorArg` values the Rust core reports (string, int64, double,
   timestamp), so a count, a number and a timestamp reach the formatter as the
   runtime revives them.
+
+  A generated wrapper seals each answered message that holds a field declared
+  `debug_redact` with the runtime's `sealRedacted`: print shows the field as
+  `[redacted]`, while the caller still reads and sends its value. JSON writes a
+  sealed answer's 64-bit integers as decimal strings.
 
   Scenario Outline: A corpus message formats in every platform locale
     Given the corpus pattern for locale "<locale>" is answered
@@ -496,13 +504,52 @@ Feature: The TypeScript SDK runtime revives errors and formats them
     When the lazy start is called twice in turn
     Then the start ran twice, the first call was rejected and the second received "started"
 
-  Scenario: The runtime speaks SDK boundary 2
+  Scenario: The runtime speaks SDK boundary 3
     Given a session whose client identity expects the server "spiffe://example.test/svc/ledger-a" or "spiffe://example.test/svc/ledger-b"
     When the host of that session is built
     Then the host carries the client identity expecting "spiffe://example.test/svc/ledger-a" or "spiffe://example.test/svc/ledger-b"
-    And the runtime boundary is 2
+    And the runtime boundary is 3
+
+  Scenario: An exchange keeps a session per peer set
+    Given a server that counts the sessions it accepts
+    When the installed exchange sends it requests of one owner pinned to "spiffe://example.test/svc/ledger-a", then "spiffe://example.test/svc/ledger-b", then "spiffe://example.test/svc/ledger-a"
+    Then the server answered 3 requests over 2 sessions
+
+  Scenario: A Node process whose only open work is a background watch exits
+    Given a server that sends a watch one message and keeps it open
+    When a Node process is left reading a background watch of that server
+    Then the Node process exits by itself while the server still keeps the watch open
+
+  Scenario: A Node process reading a foreground watch is held until the watch ends
+    Given a server that sends a watch one message and ends it 3 seconds later
+    When a Node process is left reading a foreground watch of that server
+    Then the Node process is still running while the server keeps the watch open
+    And the Node process exits by itself after the server has ended the watch
 
   Scenario: The wasm loader input is the bytes of a file under Node
     Given a wasm module file on disk
     When the loader input is requested for that file
     Then the loader input is the bytes of the file
+
+  Scenario: A sealed answer prints its redacted fields as redacted
+    Given an answered claim with the run token "secret-run-claim", the digest bytes "171,171" and the automation id "automation-7"
+    When the answer is sealed with the redaction table of its type
+    Then its JSON and its inspect output show "[redacted]" and "automation-7"
+    And neither output shows "secret-run-claim" or "171"
+    And the JSON and the inspect output of its nested basis show "[redacted]" and neither shows "171"
+
+  Scenario: An answer of a generated wrapper prints its redacted field as redacted
+    When the test service's generated wrapper echoes the name "ada" with the note "secret-note"
+    Then the echoed answer's JSON and inspect output show "[redacted]" and "ada" and never "secret-note"
+    And the caller still reads the echoed note "secret-note"
+
+  Scenario: Sealing an answer changes neither its values nor its encoding
+    Given an answered claim with the run token "secret-run-claim", the digest bytes "171,171" and the automation id "automation-7"
+    When the answer is sealed with the redaction table of its type
+    Then the claim still reads the run token "secret-run-claim" and the digest bytes "171,171"
+    And the claim encodes to the bytes it encoded to before it was sealed
+
+  Scenario: A sealed answer with 64-bit integers is written to JSON
+    Given an answered claim carrying the use count "9007199254740993" and expiring at "1700000000" seconds
+    When the answer is sealed with the redaction table of its type
+    Then its JSON writes the use count "9007199254740993" and the expiry seconds "1700000000" as strings

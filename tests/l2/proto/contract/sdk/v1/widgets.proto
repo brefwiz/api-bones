@@ -104,3 +104,15 @@ message HoldCredentialArgs {
   string subject = 1;
   string org = 2;
 }
+
+// The parameters of `SessionClient::hold_pinned_credential`.
+message HoldPinnedCredentialArgs {
+  string subject = 1;
+  string org = 2;
+  repeated string peers = 3;
+}
+
+// The parameters of `PinnedCredential::repin`.
+message RepinArgs {
+  repeated string peers = 1;
+}

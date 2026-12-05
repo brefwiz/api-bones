@@ -45,6 +45,7 @@ pub use browser::HostInterface;
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 mod browser {
+    use std::collections::BTreeSet;
     use std::sync::Arc;
 
     use api_bones_batch::{CredentialAsk, CredentialFuture, CredentialSource};
@@ -281,6 +282,19 @@ mod browser {
     impl CredentialSource for HostCredential {
         fn current(&self, ask: CredentialAsk) -> CredentialFuture<'_> {
             Box::pin(async move { credential_read(&self.answer(ask).await?) })
+        }
+
+        /// What the host's `credentialPeers()` answers; a host without the
+        /// member declares nothing. One that throws or answers no bytes is
+        /// refused, never left unpinned.
+        fn peers(&self) -> Option<BTreeSet<String>> {
+            let declare = function(&self.host, "credentialPeers")?;
+            let bytes = declare
+                .call0(&self.host)
+                .ok()
+                .and_then(|answer| answer.dyn_into::<Uint8Array>().ok())
+                .map_or_else(|| vec![0xff], |answer| answer.to_vec());
+            crate::call::peers::decode(&bytes)
         }
     }
 

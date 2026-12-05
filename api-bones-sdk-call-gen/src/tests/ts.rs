@@ -891,15 +891,22 @@ impl Syntax for TypeScript {
                 let identity = source
                     .identity
                     .map(|(subject, org)| format!(", {}", who(subject, org)));
+                let header = source
+                    .header
+                    .map(|name| format!(", {{ header: {} }}", js_string(name)));
                 format!(
                     "sc.host.source({}{})",
                     js_string(source.name),
-                    delay.or(identity).unwrap_or_default()
+                    delay.or(identity).or(header).unwrap_or_default()
                 )
             }
             Op::HostTrace { trace, span } => {
                 format!("sc.host.trace({}, {})", js_string(trace), js_string(span))
             }
+            Op::HostBaggage { text } => format!(
+                "sc.host.baggage({})",
+                text.as_deref().map_or_else(|| "null".to_owned(), js_string)
+            ),
             Op::HostTracer { records } => format!("sc.host.tracer({records})"),
             Op::HostForget => "sc.host.forget()".into(),
             _ => return None,
@@ -1929,6 +1936,19 @@ mod host_capability_tests {
             TypeScript::host_call(&Op::HostBare).as_deref(),
             Some("undefined")
         );
+    }
+
+    #[test]
+    fn the_host_takes_and_leaves_its_baggage() {
+        for (text, statement) in [
+            (Some("tier=gold"), "sc.host.baggage(\"tier=gold\")"),
+            (None, "sc.host.baggage(null)"),
+        ] {
+            let op = Op::HostBaggage {
+                text: text.map(str::to_owned),
+            };
+            assert_eq!(TypeScript::host_call(&op).as_deref(), Some(statement));
+        }
     }
 
     #[test]

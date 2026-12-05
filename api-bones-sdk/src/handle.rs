@@ -38,7 +38,7 @@ use api_bones_rt::{BoxStream, MaybeSend, MaybeSync};
 use futures_util::StreamExt as _;
 use futures_util::future::{AbortHandle, AbortRegistration, Abortable};
 
-use crate::call::AbortFlag;
+use crate::call::{AbortFlag, LatestAttempt};
 use crate::error::Error;
 use crate::span::{ActiveSpan, SpanStatus};
 
@@ -90,6 +90,9 @@ struct Inner<T> {
     abort_unreported: bool,
     /// A read began: a `next()` that found the source, or a `first_page()`.
     started: bool,
+    /// The record of the latest send of the source: what a `canceled` of the
+    /// handle's own states the socket facts from.
+    latest: Arc<LatestAttempt>,
 }
 
 fn locked<T>(inner: &Mutex<Inner<T>>) -> MutexGuard<'_, Inner<T>> {
@@ -168,6 +171,7 @@ impl<T: MaybeSend + 'static> Handle<T> {
                 canceled: false,
                 abort_unreported: false,
                 started: false,
+                latest: Arc::default(),
             }),
             prefetch: None,
             signal: None,
@@ -192,6 +196,7 @@ impl<T: MaybeSend + 'static> Handle<T> {
                 canceled: false,
                 abort_unreported: false,
                 started: false,
+                latest: Arc::default(),
             }),
             prefetch: None,
             signal: None,
@@ -207,6 +212,13 @@ impl<T: MaybeSend + 'static> Handle<T> {
         let handle = Self::refused(Error::canceled());
         handle.abort();
         handle
+    }
+
+    /// This handle, over a source whose sends `latest` records.
+    #[must_use]
+    pub(crate) fn recording(self, latest: Arc<LatestAttempt>) -> Self {
+        locked(&self.inner).latest = latest;
+        self
     }
 
     /// This handle, which is aborted by the first read asked for once
@@ -283,7 +295,7 @@ impl<T: MaybeSend + 'static> Handle<T> {
             Phase::Finished => {
                 inner.phase = Phase::Finished;
                 if std::mem::take(&mut inner.abort_unreported) {
-                    Err(Error::canceled())
+                    Err(inner.latest.canceled())
                 } else {
                     Ok(None)
                 }
@@ -323,7 +335,7 @@ impl<T: MaybeSend + 'static> Handle<T> {
         inner.abort = None;
         let Ok((live, item)) = outcome else {
             inner.phase = Phase::Finished;
-            return Err(Error::canceled());
+            return Err(inner.latest.canceled());
         };
         let canceled = inner.canceled;
         match item {
@@ -345,6 +357,7 @@ impl<T: MaybeSend + 'static> Handle<T> {
             }
             _ => {
                 inner.phase = Phase::Finished;
+                let latest = Arc::clone(&inner.latest);
                 drop(inner);
                 live.finish(
                     if canceled {
@@ -355,7 +368,8 @@ impl<T: MaybeSend + 'static> Handle<T> {
                     None,
                 );
                 if canceled {
-                    Err(Error::canceled())
+                    // The source is dropped, so its send has its record.
+                    Err(latest.canceled())
                 } else {
                     Ok(None)
                 }
@@ -515,7 +529,7 @@ impl<Item: MaybeSend + MaybeSync + 'static> Handle<Page<Item>> {
             if inner.canceled {
                 // This is the read an abort refuses.
                 inner.abort_unreported = false;
-                return Err(Error::canceled());
+                return Err(inner.latest.canceled());
             }
             if inner.started {
                 return Err(Error::read_started());

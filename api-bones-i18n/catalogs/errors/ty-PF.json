@@ -53,5 +53,9 @@
   "bones.errors.UNUSABLE_PEER_IDENTITY.title": "Aita e nehenehe e faʻaohipa i te ihotaʻata o te ʻohipa",
   "bones.errors.UNUSABLE_PEER_IDENTITY.description": "Aita te ihotaʻata ʻohipa o te taata piʻi e faʻahiti ra i te hōʻē tāvini, nō reira eita ʻoia e nehenehe e piʻi i te pupu tāvini.",
   "bones.errors.PEER_IDENTITY_REFUSED.title": "Ua pātoʻihia te ihotaʻata o te tāvini",
-  "bones.errors.PEER_IDENTITY_REFUSED.description": "Ere te tāvini i pāhono mai i te mea i piʻihia, nō reira ua tāpeʻahia te piʻiraa."
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "Ere te tāvini i pāhono mai i te mea i piʻihia, nō reira ua tāpeʻahia te piʻiraʻa.",
+  "bones.errors.NO_CLIENT_IDENTITY.title": "Aita e ihotaʻata client",
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Aita e ihotaʻata client tā teie taʻata e piʻi ra no te faʻaʻite, nō reira eita ʻoia e nehenehe e tāʻamu i te tahi atu serveur.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "Ua pātoʻihia te parau haʻapāpū a te tāvini",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "Aita te mau parau haʻapāpū a te tāvini i pāhono mai i manuia i te mau hiʻopoʻaraʻa a te taʻata e piʻi ra, nō reira ua tāpeʻahia te piʻiraʻa."
 }

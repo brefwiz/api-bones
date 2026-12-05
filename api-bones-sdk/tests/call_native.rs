@@ -2081,3 +2081,228 @@ async fn a_walk_whose_span_is_not_recorded_makes_no_crossing_for_its_pages() {
         "every page continues the walk's trace: {sent:?}"
     );
 }
+
+/// Which socket facts the error of each call shape carries when the client
+/// built it from a failed response body.
+mod body_failure_facts {
+    use std::net::TcpListener;
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    use api_bones_transport::{HttpTransport, WireFacts, wire_facts};
+    use bytes::Bytes;
+    use connectrpc::client::{ClientBody, ClientTransport};
+    use futures_util::StreamExt as _;
+    use http::{Request, Response};
+    use http_body::{Body, Frame};
+    use http_body_util::{BodyExt as _, Empty};
+
+    use super::*;
+
+    /// A body whose one frame fails with the error it holds.
+    struct Failing(Option<ConnectError>);
+
+    impl Body for Failing {
+        type Data = Bytes;
+        type Error = ConnectError;
+
+        fn poll_frame(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Bytes>, ConnectError>>> {
+            Poll::Ready(self.0.take().map(Err))
+        }
+    }
+
+    /// A transport that answers every send with a body that fails.
+    #[derive(Clone)]
+    struct Breaking(ConnectError);
+
+    impl ClientTransport for Breaking {
+        type ResponseBody = Failing;
+        type Error = ConnectError;
+
+        fn send(
+            &self,
+            _: Request<ClientBody>,
+        ) -> connectrpc::client::BoxFuture<'static, Result<Response<Failing>, ConnectError>>
+        {
+            let broken = self.0.clone();
+            Box::pin(async move { Ok(Response::new(Failing(Some(broken)))) })
+        }
+    }
+
+    fn empty() -> ClientBody {
+        Empty::<Bytes>::new()
+            .map_err(|never| match never {})
+            .boxed()
+    }
+
+    /// A transport failure and the facts it carries: a send to a port nothing
+    /// listens on.
+    async fn broken() -> (ConnectError, WireFacts) {
+        let addr = TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .expect("a free port");
+        let request = Request::post(format!("http://{addr}/pkg.Service/Method"))
+            .body(empty())
+            .expect("request");
+        let error = HttpTransport::h2c()
+            .send(request)
+            .await
+            .err()
+            .expect("nothing listens");
+        let facts = wire_facts(&error).expect("facts").clone();
+        (error, facts)
+    }
+
+    /// What the client says of its read when the response body of `attempt`
+    /// fails with `broken`.
+    fn failed_read(attempt: &Attempt, broken: &ConnectError) -> BoxFuture<'static, ConnectError> {
+        let transport = attempt.transport(Breaking(broken.clone()));
+        Box::pin(async move {
+            let mut body = transport
+                .send(Request::new(empty()))
+                .await
+                .expect("a response head")
+                .into_body();
+            let failed = body.frame().await.expect("a frame").expect_err("it fails");
+            ConnectError::internal(format!("failed to read the body: {failed}"))
+        })
+    }
+
+    /// The words of [`failed_read`], from a send that read no body.
+    fn unread(broken: &ConnectError) -> ConnectError {
+        ConnectError::internal(format!("failed to read the body: {broken}"))
+    }
+
+    #[tokio::test]
+    async fn a_unary_error_carries_the_facts_of_its_failed_body() {
+        let (broken, facts) = broken().await;
+        let error = steady()
+            .call(SERVICE, "GetWidget")
+            .unary(Idempotency::NoSideEffects, |attempt| {
+                let read = failed_read(&attempt, &broken);
+                async move { Err::<u32, _>(read.await) }
+            })
+            .await
+            .expect_err("failed");
+        assert_eq!(error.wire(), Some(&facts));
+    }
+
+    #[tokio::test]
+    async fn a_replayed_sends_failed_body_is_not_the_later_errors() {
+        let (broken, _) = broken().await;
+        let sends = AtomicUsize::new(0);
+        let error = steady()
+            .call(SERVICE, "GetWidget")
+            .unary(Idempotency::NoSideEffects, |attempt| {
+                let first = sends.fetch_add(1, Ordering::SeqCst) == 0;
+                let read = first.then(|| failed_read(&attempt, &broken));
+                let later = unread(&broken);
+                async move {
+                    match read {
+                        Some(read) => {
+                            read.await;
+                            Err::<u32, _>(ConnectError::unavailable("try again"))
+                        }
+                        None => Err(later),
+                    }
+                }
+            })
+            .await
+            .expect_err("failed");
+        assert_eq!(sends.load(Ordering::SeqCst), 2);
+        assert_eq!(error.wire(), None);
+    }
+
+    #[tokio::test]
+    async fn a_stream_frame_error_carries_the_facts_of_its_failed_body() {
+        let (broken, facts) = broken().await;
+        for before in [Vec::new(), vec![1_u32]] {
+            let items = before.clone();
+            let broken = broken.clone();
+            let handle = steady()
+                .call(SERVICE, "Watch")
+                .stream(Idempotency::NoSideEffects, move |attempt| {
+                    let read = failed_read(&attempt, &broken);
+                    let items = stream::iter(items.clone().into_iter().map(Ok))
+                        .chain(stream::once(async move { Err(read.await) }))
+                        .boxed();
+                    async move { Ok::<_, ConnectError>(items) }
+                })
+                .await
+                .expect("the head arrives");
+            for item in before {
+                assert_eq!(handle.next().await.expect("an item"), Some(item));
+            }
+            let error = handle.next().await.expect_err("failed");
+            assert_eq!(error.wire(), Some(&facts));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_renewed_streams_error_does_not_carry_the_replaced_opens_facts() {
+        let (broken, _) = broken().await;
+        let (source, asked) = renewing(credential("a", 0), Ok(credential("a", 1)));
+        let opens = AtomicUsize::new(0);
+        let handle = CallEnv::new(source)
+            .call(SERVICE, "Watch")
+            .stream(Idempotency::NoSideEffects, move |attempt| {
+                let first = opens.fetch_add(1, Ordering::SeqCst) == 0;
+                let read = first.then(|| failed_read(&attempt, &broken));
+                let later = unread(&broken);
+                let items = stream::once(async move {
+                    Err::<u32, _>(match read {
+                        Some(read) => {
+                            read.await;
+                            ConnectError::unauthenticated("expired")
+                        }
+                        None => later,
+                    })
+                })
+                .boxed();
+                async move { Ok::<_, ConnectError>(items) }
+            })
+            .await
+            .expect("the head arrives");
+        let error = handle.next().await.expect_err("failed");
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert_eq!(error.wire(), None);
+    }
+
+    #[tokio::test]
+    async fn a_batch_error_carries_the_facts_of_its_failed_body() {
+        let (broken, facts) = broken().await;
+        let handle = steady().call(SERVICE, "BatchGetWidgets").batch(
+            Idempotency::NoSideEffects,
+            move |attempt| {
+                let read = failed_read(&attempt, &broken);
+                async move { Err::<Vec<Result<u32, ConnectError>>, _>(read.await) }
+            },
+        );
+        let error = handle.next().await.expect_err("failed");
+        assert_eq!(error.wire(), Some(&facts));
+    }
+
+    #[tokio::test]
+    async fn a_list_error_carries_the_facts_of_its_failed_body() {
+        let (broken, facts) = broken().await;
+        let send: PageSend<PageReq, PageResp> = Arc::new(
+            move |(_, attempt): (PageReq, Attempt)| -> BoxFuture<'static, _> {
+                let read = failed_read(&attempt, &broken);
+                Box::pin(async move { Err(read.await) })
+            },
+        );
+        let list = steady().call(SERVICE, "ListWidgets").list(
+            Idempotency::NoSideEffects,
+            PageReq {
+                cursor: String::new(),
+            },
+            send,
+            PageOptions::default(),
+        );
+        let error = list.next().await.expect_err("failed");
+        assert_eq!(error.wire(), Some(&facts));
+    }
+}

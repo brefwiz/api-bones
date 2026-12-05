@@ -24,6 +24,7 @@ Feature: A session outside a browser calls with a certificate of its own
     When "ada" asks "vault" who they are through the SDK
     Then "ada" is refused with "PEER_ANCHOR_REFUSED"
     And the server "vault" saw 0 requests
+    And the server "vault" accepted 1 connection
 
   @state:happy
   Scenario: A session naming the SPIFFE ID of the server is answered

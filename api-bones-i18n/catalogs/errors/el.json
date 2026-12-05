@@ -46,6 +46,16 @@
   "bones.validation.length.title": "Το μήκος δεν επιτρέπεται.",
   "bones.validation.format.title": "Η μορφή δεν είναι έγκυρη.",
   "bones.validation.email.title": "Εισαγάγετε μια έγκυρη διεύθυνση email.",
+  "bones.errors.INSECURE_IN_FLEET.title": "Η μη ασφαλής σύνδεση απορρίφθηκε",
+  "bones.errors.INSECURE_IN_FLEET.description": "Αυτή η υπηρεσία ανήκει στον στόλο και η πρόσβαση σε αυτήν γίνεται μόνο μέσω https.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "Η ταυτότητα φόρτου εργασίας δεν είναι διαθέσιμη",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "Αυτός ο κεντρικός υπολογιστής δεν έχει ταυτότητα φόρτου εργασίας, επομένως η υπηρεσία δεν μπορεί να κληθεί.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "Η ταυτότητα φόρτου εργασίας δεν μπορεί να χρησιμοποιηθεί",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "Η ταυτότητα φόρτου εργασίας του καλούντος δεν κατονομάζει καμία υπηρεσία, επομένως ο καλών δεν μπορεί να καλέσει τον στόλο.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "Η ταυτότητα της υπηρεσίας απορρίφθηκε",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "Η υπηρεσία που απάντησε δεν είναι αυτή που κλήθηκε, επομένως η κλήση διακόπηκε.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "Λείπει η ταυτότητα πελάτη",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "Ο καλών δεν έχει ταυτότητα πελάτη να παρουσιάσει, επομένως δεν μπορεί να συνδεθεί σε άλλον διακομιστή."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Ο καλών δεν έχει ταυτότητα πελάτη να παρουσιάσει, επομένως δεν μπορεί να συνδεθεί σε άλλον διακομιστή.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "Το πιστοποιητικό της υπηρεσίας απορρίφθηκε",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "Η αλυσίδα πιστοποιητικών της υπηρεσίας που απάντησε δεν πέρασε τους ελέγχους του καλούντος, επομένως η κλήση διακόπηκε."
 }

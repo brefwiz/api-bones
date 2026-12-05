@@ -46,6 +46,16 @@
   "bones.validation.length.title": "Duljina nije dopuštena.",
   "bones.validation.format.title": "Format nije valjan.",
   "bones.validation.email.title": "Unesite valjanu adresu e-pošte.",
+  "bones.errors.INSECURE_IN_FLEET.title": "Nesigurna veza odbijena",
+  "bones.errors.INSECURE_IN_FLEET.description": "Ova je usluga dio flote i dostupna je samo putem protokola https.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "Identitet radnog opterećenja nije dostupan",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "Ovaj host nema identitet radnog opterećenja pa se usluga ne može pozvati.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "Identitet radnog opterećenja neupotrebljiv",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "Identitet radnog opterećenja ovog pozivatelja ne imenuje nijednu uslugu pa on ne može pozivati flotu.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "Identitet usluge odbijen",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "Usluga koja je odgovorila nije ona koja je pozvana, pa je poziv zaustavljen.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "Nedostaje identitet klijenta",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "Ovaj pozivatelj nema identitet klijenta koji bi predočio pa se ne može povezati s drugim poslužiteljem."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Ovaj pozivatelj nema identitet klijenta koji bi predočio pa se ne može povezati s drugim poslužiteljem.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "Certifikat usluge odbijen",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "Lanac certifikata usluge koja je odgovorila nije prošao provjere pozivatelja, pa je poziv zaustavljen."
 }

@@ -48,7 +48,17 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.validation.length.title": "길이가 허용되지 않아요.",
   "bones.validation.format.title": "형식이 올바르지 않아요.",
   "bones.validation.email.title": "올바른 이메일 주소를 입력해 주세요.",
+  "bones.errors.INSECURE_IN_FLEET.title": "안전하지 않은 연결이 거부됐어요",
+  "bones.errors.INSECURE_IN_FLEET.description": "이 서비스는 플릿에 속해 있어 https로만 접속할 수 있어요.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "워크로드 ID를 사용할 수 없어요",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "이 호스트에는 워크로드 ID가 없어 서비스를 호출할 수 없어요.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "쓸 수 없는 워크로드 ID예요",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "이 호출자의 워크로드 ID에 지정된 서비스 이름이 없어 플릿을 호출할 수 없어요.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "서비스 ID가 거부됐어요",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "응답한 서비스가 호출한 서비스가 아니어서 호출을 중단했어요.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "클라이언트 ID 없음",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "이 호출자에게는 제시할 클라이언트 ID가 없어 다른 서버에 연결할 수 없습니다."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "이 호출자에게는 제시할 클라이언트 ID가 없어 다른 서버에 연결할 수 없어요.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "서비스 인증서가 거부됐어요",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "응답한 서비스의 인증서 체인이 호출자의 검사를 통과하지 못해 호출을 중단했어요."
 };
 export default catalog;

@@ -39,8 +39,9 @@
 //! - **The trace context.** The call reads [`CallCtx::current`] synchronously
 //!   when it starts, opens its spans against the env's sink, and sends the
 //!   `traceparent` (and `tracestate`) of the span it opened.
-//! - **Abort.** An [`AbortFlag`] drops the call's future and fails it with
-//!   `canceled`.
+//! - **Abort.** An [`AbortFlag`] abandons the call and fails it with
+//!   `canceled`. A call made inside a browser export takes the export's flag
+//!   unless it is given its own.
 //!
 //! The helper does not build requests: the caller's fetch closure gets an
 //! [`Attempt`] and makes the one RPC with it.
@@ -55,6 +56,7 @@ pub mod host;
 mod identity;
 #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
 mod jar;
+pub(crate) mod peers;
 mod refusal;
 mod reopen;
 mod run;
@@ -64,6 +66,7 @@ mod store;
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 mod web_signals;
 
+use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicU8};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -75,17 +78,19 @@ use api_bones_page::{
     RevisionCache,
 };
 use api_bones_rt::{BoxFuture, MaybeSend, MaybeSync, SharedFn};
-use api_bones_transport::ClientPresentation;
-#[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
 use api_bones_transport::anchor::ServerAnchor;
+use api_bones_transport::{ClientPresentation, PeerPolicy};
 use connectrpc::ConnectError;
 use connectrpc::client::ClientConfig;
 use futures_util::{Stream as FutureStream, StreamExt as _, stream};
 
+#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+pub(crate) use abort::offering;
 pub use abort::{AbortFlag, Aborted};
 pub use api_bones_batch::not_modified;
 pub use api_bones_page::{CanonicalPagedRequest, ListMetadata, ListResponse};
 pub use api_bones_transport::{CookieJar, SessionCookie};
+pub(crate) use attempt::LatestAttempt;
 pub use attempt::{Attempt, WithCall};
 pub use store::{HostStore, KEY_PREFIX, Store, StoreFault, StoreScope};
 
@@ -137,11 +142,15 @@ pub struct CallEnv {
     surface: Option<Arc<str>>,
     /// The browser session a host that is not a browser calls as.
     pub(crate) jar: Option<CookieJar>,
+    /// Set on the env of one call by [`Call::in_background`].
+    pub(crate) background: bool,
     /// The client identity the env presents, or why what a host language
     /// stated is unusable:
     /// [`CallEnv::at`] admits the server it is presented to, and every send
     /// carries it.
     pub(crate) presentation: Option<Result<ClientPresentation, ConnectError>>,
+    /// The peers the credential source declared when the env was made.
+    peers: Option<Arc<BTreeSet<String>>>,
     /// The bytes of the session a host language holds; [`CallEnv::at`] makes
     /// the env's jar over them.
     #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
@@ -190,7 +199,9 @@ impl CallEnv {
     /// every send.
     #[must_use]
     pub fn new(credentials: impl CredentialSource) -> Self {
+        let credentials = peers::Pinned::new(credentials);
         Self {
+            peers: credentials.declared(),
             credentials: Arc::new(credentials),
             tracer: Tracer::default(),
             cache: None,
@@ -199,6 +210,7 @@ impl CallEnv {
             service_origin: None,
             surface: None,
             jar: None,
+            background: false,
             presentation: None,
             #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
             jar_cell: None,
@@ -249,9 +261,9 @@ impl CallEnv {
         }
     }
 
-    /// The three pieces a test lane's host needs: the credential source
-    /// (`None` for an anonymous env), the tracer's sink and the
-    /// unauthenticated notifier.
+    /// What a test lane's host answers from: the credential source (`None`
+    /// for an anonymous env), the tracer's sink, the unauthenticated notifier
+    /// the cookie jar and the client identity.
     #[cfg(all(feature = "testkit", not(target_arch = "wasm32")))]
     #[must_use]
     pub fn host_parts(&self) -> crate::lane::HostParts {
@@ -260,6 +272,8 @@ impl CallEnv {
             sink: self.tracer.sink(),
             unauthenticated: self.unauthenticated.clone(),
             relayed: self.relayed.clone(),
+            cookie_jar: self.jar.clone(),
+            client_identity: self.presentation.clone(),
         }
     }
 
@@ -302,6 +316,12 @@ impl CallEnv {
             .take()
             .map_or_else(|| Arc::clone(&self.credentials), Session::into_inner);
         let session = Session::over(inner, cache.clone());
+        // Signals already joined release what the new session fills too.
+        #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+        if let Some(signals) = &self.signals {
+            let held = session.clone();
+            signals.holds(Arc::new(move || held.drop_filled(None)));
+        }
         self.credentials = Arc::new(session.clone());
         self.session = Some(session);
         self.cache = Some(cache);
@@ -335,6 +355,7 @@ impl CallEnv {
     /// Why the client identity is unusable, or as [`CookieJar::admit`] and
     /// [`ClientPresentation::admit`] refuse the server.
     pub(crate) fn admitted(&self) -> Result<Option<ClientPresentation>, ConnectError> {
+        peers::anchored(self.peers.as_deref(), self.presentation.is_some())?;
         let presentation = self.presentation.clone().transpose()?;
         if let Some(origin) = &self.origin {
             let uri: http::Uri = origin
@@ -352,19 +373,19 @@ impl CallEnv {
 
     /// The same env presenting the same client identity to a server the closed
     /// CA set `trust_pem` vouches for, in place of the anchor it held; no
-    /// other root is trusted. The server's leaf must present any one of
-    /// `peer_spiffe_ids`; with none it must name the URL host. What was
-    /// expected before is dropped. The cookie jar, tracer, stores and revision
-    /// cache are kept.
+    /// other root is trusted. `policy` admits the server in place of a name of
+    /// the URL host, as [`ClientPresentation::policed`] states; a
+    /// [`PeerPin`](api_bones_transport::PeerPin) is the policy of an exact set
+    /// of SPIFFE IDs. What was expected before is dropped; a set the
+    /// credential declares is required as well. The cookie jar, tracer, stores
+    /// and revision cache are kept.
     ///
     /// # Errors
     /// `failed_precondition` `NO_CLIENT_IDENTITY` for an env without a client
     /// identity; why the identity the host stated is unusable;
-    /// `invalid_argument` on a browser host, which owns its trust, for a
-    /// `trust_pem` that is not a usable anchor and for an entry that is not a
-    /// SPIFFE ID.
-    #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
-    pub fn trusting(&self, trust_pem: &str, peer_spiffe_ids: &[String]) -> Result<Self, Error> {
+    /// `invalid_argument` on a browser host, which owns its trust, and for a
+    /// `trust_pem` that is not a usable anchor.
+    pub fn trusting(&self, trust_pem: &str, policy: Arc<dyn PeerPolicy>) -> Result<Self, Error> {
         let held = self
             .presentation
             .as_ref()
@@ -375,14 +396,14 @@ impl CallEnv {
         held.admit(&http::Uri::from_static("https://anchored.invalid"))?;
         let anchor = ServerAnchor::from_pem(trust_pem.as_bytes())
             .map_err(|_| Error::invalid_argument("trust_pem is not a closed set of live CAs"))?;
-        let peers: Vec<&str> = peer_spiffe_ids.iter().map(String::as_str).collect();
         let identity = held
             .identity()
             .clone()
-            .expecting_peers(&peers)
+            .expecting_peers(&[])
             .map_err(api_bones_transport::ClientIdentityError::into_error)?;
         let mut env = self.clone();
-        env.presentation = Some(Ok(ClientPresentation::new(&anchor, &identity)));
+        let presentation = Ok(ClientPresentation::new(&anchor, &identity).policed(policy));
+        env.presentation = Some(Ok(peers::pin(self.peers.as_deref(), presentation)?));
         Ok(env)
     }
 
@@ -409,6 +430,7 @@ impl CallEnv {
         if let Some(jar) = &self.jar {
             jar.admit(&uri)?;
         }
+        peers::anchored(self.peers.as_deref(), self.presentation.is_some())?;
         if let Some(presentation) = &self.presentation {
             presentation.as_ref().map_err(Clone::clone)?.admit(&uri)?;
         }
@@ -454,8 +476,30 @@ impl CallEnv {
     /// send refuse such an env there.
     #[must_use]
     pub fn presenting(mut self, presentation: ClientPresentation) -> Self {
-        self.presentation = Some(Ok(presentation));
+        self.presentation = Some(peers::pin(self.peers.as_deref(), Ok(presentation)));
         self.client_changed()
+    }
+
+    /// The same env whose calls are made as `source` says. The client identity
+    /// with its anchor and peer policy, the declared peers, the cookie jar,
+    /// tracer and stores are kept. A revision cache is replaced by an empty
+    /// one, and no refresh in flight is shared with the env this was cloned
+    /// from. A `source` declaring a peer set other than the env's answers no
+    /// credential (`PEER_SET_CHANGED`); one declaring none is held to the
+    /// env's.
+    #[must_use]
+    pub fn with_credentials(mut self, source: impl CredentialSource) -> Self {
+        self.credentials = Arc::new(peers::Pinned::under(source, self.peers.clone()));
+        // A session still held would wrap the replaced source again.
+        self.session = None;
+        self.flights = RefreshFlights::default();
+        #[cfg(all(feature = "testkit", not(target_arch = "wasm32")))]
+        {
+            self.anonymous = false;
+        }
+        // Unlike `client_changed`, an env not yet bound also lets go of its
+        // cache: it is no longer read through a session.
+        self.with_empty_cache()
     }
 
     /// [`presenting`](Self::presenting) what a host language states of its own
@@ -466,7 +510,7 @@ impl CallEnv {
         mut self,
         presentation: Result<ClientPresentation, ConnectError>,
     ) -> Self {
-        self.presentation = Some(presentation);
+        self.presentation = Some(peers::pin(self.peers.as_deref(), presentation));
         self.client_changed()
     }
 
@@ -573,8 +617,17 @@ impl CallEnv {
             route: Route { service, method },
             ctx: CallCtx::current(),
             deadline: api_bones_rt::Instant::now() + CALL_BUDGET,
-            abort: None,
+            abort: abort::offered(),
         }
+    }
+}
+
+/// The context the sends of `walk` open under: the walk span's trace fields and
+/// the `baggage` the caller's context held when the call started.
+fn child_ctx(walk: &ActiveSpan, caller: &CallCtx) -> CallCtx {
+    CallCtx {
+        baggage: caller.baggage.clone(),
+        ..walk.ctx()
     }
 }
 
@@ -589,10 +642,22 @@ pub struct Call {
 }
 
 impl Call {
-    /// Abandons the call when `abort` fires.
+    /// Abandons the call when `abort` fires. It replaces the abort the export
+    /// making the call offered.
     #[must_use]
     pub fn with_abort(mut self, abort: AbortFlag) -> Self {
         self.abort = Some(abort);
+        self
+    }
+
+    /// Marks the call as one nobody waits for, such as a watch kept for the
+    /// life of the process: every send carries
+    /// [`Background`](api_bones_transport::Background), so under Node its
+    /// connection does not keep the process alive. No effect on any other
+    /// host. The call's budget and retry timers are unchanged.
+    #[must_use]
+    pub fn in_background(mut self) -> Self {
+        self.env.background = true;
         self
     }
 
@@ -606,6 +671,7 @@ impl Call {
         F: FnMut(Attempt) -> Fut,
         Fut: Future<Output = Result<T, ConnectError>>,
     {
+        let latest = LatestAttempt::default();
         Plan {
             env: &self.env,
             route: self.route,
@@ -617,6 +683,7 @@ impl Call {
             record: true,
             abort: self.abort.as_ref(),
             walk: None,
+            latest: &latest,
         }
         .run(send)
         .await
@@ -652,7 +719,7 @@ impl Call {
         let mut reopen = Reopen {
             env: self.env.clone(),
             route: self.route,
-            ctx: walk.ctx(),
+            ctx: child_ctx(&walk, &self.ctx),
             deadline: self.deadline,
             retries: retries_for(idempotency),
             record,
@@ -661,11 +728,13 @@ impl Call {
             open,
             carried: Mutex::default(),
             spent: AtomicBool::new(false),
+            latest: Arc::default(),
         };
         match reopen.open(None).await {
             Ok(items) => {
+                let latest = Arc::clone(&reopen.latest);
                 let items = identity::checked(reopen.frames(items), self.env.clone(), guard);
-                Ok(self.handle(items, walk))
+                Ok(self.handle(items, walk, latest))
             }
             Err(error) => {
                 let error = Error::from(error);
@@ -694,12 +763,14 @@ impl Call {
             Ok(walk) => walk,
             Err(refusal) => return Handle::refused(refusal),
         };
-        let ctx = walk.ctx();
+        let ctx = child_ctx(&walk, &self.ctx);
         let record = walk.recorded_traceparent().is_some();
         let Self {
             env, route, abort, ..
         } = self;
         let retries = retries_for(idempotency);
+        let latest = Arc::new(LatestAttempt::default());
+        let sends = Arc::clone(&latest);
         let chunk = async move {
             let deadline = api_bones_rt::Instant::now() + CALL_BUDGET;
             Plan {
@@ -713,6 +784,7 @@ impl Call {
                 record,
                 abort: abort.as_ref(),
                 walk: None,
+                latest: &sends,
             }
             .run(run)
             .await
@@ -724,7 +796,7 @@ impl Call {
             })
             .map_err(Error::from)
         };
-        Handle::new(Box::pin(stream::once(chunk)), walk)
+        Handle::new(Box::pin(stream::once(chunk)), walk).recording(latest)
     }
 
     /// A list: one page per `next()`. Each page
@@ -764,7 +836,7 @@ impl Call {
             Err(refusal) => return Handle::refused(refusal),
         };
         let record = walk.recorded_traceparent().is_some();
-        let ctx = walk.ctx();
+        let ctx = child_ctx(&walk, &self.ctx);
         let options = PageOptions {
             prefetch: self
                 .ctx
@@ -782,6 +854,9 @@ impl Call {
         let checks = (env.clone(), Arc::clone(&identity), abort.clone());
         let cache_identity = identity::cache_identity_of(Arc::clone(&identity));
         let cache = env.cache.clone();
+        // One record for the walk: its pages are fetched one after another.
+        let latest = Arc::new(LatestAttempt::default());
+        let sends = Arc::clone(&latest);
         let fetch = Arc::new(
             move |request: Req,
                   list: Option<ListMetadata>|
@@ -791,6 +866,7 @@ impl Call {
                 let abort = abort.clone();
                 let identity = Arc::clone(&identity);
                 let send = Arc::clone(&send);
+                let sends = Arc::clone(&sends);
                 Box::pin(async move {
                     // Each page starts its own budget.
                     Plan {
@@ -804,6 +880,7 @@ impl Call {
                         record,
                         abort: abort.as_ref(),
                         walk: Some(identity.as_ref()),
+                        latest: &sends,
                     }
                     // The attempt closure owns the request: borrowing it across
                     // the await would need `Req: Sync`, which a request only
@@ -855,7 +932,9 @@ impl Call {
             Box::pin(stream::once(started(own_env, own_identity, abort, pages)).flatten())
         });
         // A page fetched ahead was fetched as whoever the caller was then.
-        Handle::new(identity::checked(pages, env, identity), walk).reading_ahead(ahead)
+        Handle::new(identity::checked(pages, env, identity), walk)
+            .reading_ahead(ahead)
+            .recording(latest)
     }
 
     /// What a revision cache entry of this list is keyed on: the length-prefixed
@@ -899,11 +978,13 @@ impl Call {
         &self,
         items: api_bones_rt::BoxStream<'static, Result<Item, Error>>,
         walk: ActiveSpan,
+        latest: Arc<LatestAttempt>,
     ) -> Stream<Item> {
-        match &self.abort {
-            Some(abort) => Handle::new(abort::abortable(items, abort.clone()), walk),
-            None => Handle::new(items, walk),
-        }
+        let items = match &self.abort {
+            Some(abort) => abort::abortable(items, abort.clone(), Arc::clone(&latest)),
+            None => items,
+        };
+        Handle::new(items, walk).recording(latest)
     }
 }
 

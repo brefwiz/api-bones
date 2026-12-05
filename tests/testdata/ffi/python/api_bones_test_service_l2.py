@@ -483,6 +483,8 @@ def _uniffi_check_contract_api_version(lib):
 def _uniffi_check_api_checksums(lib):
     if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_digits_doubled() != 37189:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_eventsclient_background_watch() != 14345:
+        raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_eventsclient_watch() != 11893:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_heldcredential_subject() != 44639:
@@ -893,6 +895,12 @@ _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_digits_doubled.arg
     ctypes.POINTER(_UniffiRustCallStatus),
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_digits_doubled.restype = _UniffiRustBuffer
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_eventsclient_background_watch.argtypes = (
+    ctypes.c_uint64,
+    _UniffiRustBuffer,
+    api_bones_sdk_ffi._UniffiRustBuffer,
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_eventsclient_background_watch.restype = ctypes.c_uint64
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_eventsclient_watch.argtypes = (
     ctypes.c_uint64,
     _UniffiRustBuffer,
@@ -1091,6 +1099,9 @@ _UniffiLib.ffi_api_bones_test_service_l2_uniffi_contract_version.restype = ctype
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_digits_doubled.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_digits_doubled.restype = ctypes.c_uint16
+_UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_eventsclient_background_watch.argtypes = (
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_eventsclient_background_watch.restype = ctypes.c_uint16
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_eventsclient_watch.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_eventsclient_watch.restype = ctypes.c_uint16
@@ -1895,6 +1906,28 @@ def api_bones_digits_doubled(args: bytes) -> bytes:
         *_uniffi_lowered_args,
     )
     return _uniffi_lift_return(_uniffi_ffi_result)
+async def api_bones_eventsclient_background_watch(client: EventsClientFfi,args: bytes,ctx: api_bones_sdk_ffi.FfiCallCtx) -> api_bones_sdk_ffi.FfiHandle:
+    
+    _UniffiFfiConverterTypeEventsClientFfi.check_lower(client)
+
+    _UniffiFfiConverterBytes.check_lower(args)
+
+    api_bones_sdk_ffi._UniffiFfiConverterTypeFfiCallCtx.check_lower(ctx)
+    _uniffi_lowered_args = (
+        _UniffiFfiConverterTypeEventsClientFfi.lower(client),
+        _UniffiFfiConverterBytes.lower(args),
+        api_bones_sdk_ffi._UniffiFfiConverterTypeFfiCallCtx.lower(ctx),
+    )
+    _uniffi_lift_return = api_bones_sdk_ffi._UniffiFfiConverterTypeFfiHandle.lift
+    _uniffi_error_converter = api_bones_sdk_ffi._UniffiFfiConverterTypeFfiError
+    return await _uniffi_rust_call_async(
+        _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_eventsclient_background_watch(*_uniffi_lowered_args),
+        _UniffiLib.ffi_api_bones_test_service_l2_rust_future_poll_u64,
+        _UniffiLib.ffi_api_bones_test_service_l2_rust_future_complete_u64,
+        _UniffiLib.ffi_api_bones_test_service_l2_rust_future_free_u64,
+        _uniffi_lift_return,
+        _uniffi_error_converter,
+    )
 async def api_bones_eventsclient_watch(client: EventsClientFfi,args: bytes,ctx: api_bones_sdk_ffi.FfiCallCtx) -> api_bones_sdk_ffi.FfiHandle:
     
     _UniffiFfiConverterTypeEventsClientFfi.check_lower(client)
@@ -2414,6 +2447,7 @@ def format_error(error: bytes,locale: str,time_zone: typing.Optional[str]) -> by
 __all__ = [
     "InternalError",
     "api_bones_digits_doubled",
+    "api_bones_eventsclient_background_watch",
     "api_bones_eventsclient_watch",
     "api_bones_heldcredential_subject",
     "api_bones_label_text",

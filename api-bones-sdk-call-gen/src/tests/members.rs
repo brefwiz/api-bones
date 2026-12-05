@@ -72,6 +72,7 @@ const KNOWN_ROWS: &[&str] = &[
     "trace.type",
     "trace.traceparent",
     "trace.tracestate",
+    "trace.baggage",
     "list_call.next",
     "list_call.first_page",
     "list_call.with_prefetch",
@@ -323,6 +324,42 @@ impl Members {
     /// The surface member the Gherkin names `name`.
     pub(crate) fn surface_member(&self, name: &str) -> Option<&SurfaceMember> {
         self.surface.get(name)
+    }
+
+    /// Adds the rows a call under a caller's baggage needs, for a target that
+    /// locks `trace.baggage`: one that passes the baggage with each call.
+    pub(crate) fn carry_baggage(&self, target: &str, op: &Op, resolution: &mut Resolution) {
+        let call = match op {
+            Op::Spawn { run, .. } => run,
+            op => op,
+        };
+        if !matches!(
+            call,
+            Op::Call { .. }
+                | Op::CallConcurrent { .. }
+                | Op::ListOpen { .. }
+                | Op::BatchOpen { .. }
+                | Op::WatchOpen { .. }
+        ) || !matches!(self.cell(target, "trace.baggage"), Cell::Locked { .. })
+        {
+            return;
+        }
+        for key in [
+            "arg.trace",
+            "trace.type",
+            "trace.traceparent",
+            "trace.baggage",
+        ] {
+            if resolution.rows.iter().any(|row| row.key == key) {
+                continue;
+            }
+            if let Cell::Locked { member, .. } = self.cell(target, key) {
+                resolution.rows.push(Row {
+                    key: key.into(),
+                    member,
+                });
+            }
+        }
     }
 
     /// Resolves what `op` needs of `target`.
@@ -1053,6 +1090,8 @@ src = "C1"
                         && !key.starts_with("browser.")
                         && !key.starts_with("catalog.")
                         && !key.starts_with("module.")
+                        // Only a target that passes baggage per call has it.
+                        && *key != "trace.baggage"
                 })
                 .filter(|key| matches!(members.cell(target, key), Cell::Missing))
                 .collect();
@@ -1071,6 +1110,60 @@ src = "C1"
             );
         }
         assert!(members.surface_member("list_widget_parts").is_some());
+    }
+
+    #[test]
+    fn a_call_under_baggage_takes_its_rows_only_where_the_target_locks_them() {
+        let members = Members::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../docs/sdkspec-sdk-call.members.toml"),
+        )
+        .unwrap();
+        for (name, op) in [
+            (
+                "list.open",
+                serde_json::json!({
+                    "op": "list.open", "id": "o2", "sdk": "o1", "client": "numbers",
+                    "method": "list", "args": {}
+                }),
+            ),
+            (
+                "batch.open",
+                serde_json::json!({
+                    "op": "batch.open", "id": "o2", "sdk": "o1", "ids": ["a", "b"]
+                }),
+            ),
+            (
+                "watch.open",
+                serde_json::json!({
+                    "op": "watch.open", "id": "o2", "sdk": "o1", "ticks": 2
+                }),
+            ),
+        ] {
+            let op: Op = serde_json::from_value(op).unwrap();
+            for (target, rows) in [("kotlin", 4), ("typescript", 0)] {
+                let mut resolution = Resolution::default();
+                members.carry_baggage(target, &op, &mut resolution);
+                members.carry_baggage(target, &op, &mut resolution);
+                assert_eq!(resolution.rows.len(), rows, "{name} {target}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_op_that_sends_no_request_of_its_own_takes_no_baggage_rows() {
+        let members = Members::load(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../docs/sdkspec-sdk-call.members.toml"),
+        )
+        .unwrap();
+        let op: Op = serde_json::from_value(serde_json::json!({
+            "op": "batch.read", "id": "o3", "of": "o2"
+        }))
+        .unwrap();
+        let mut resolution = Resolution::default();
+        members.carry_baggage("kotlin", &op, &mut resolution);
+        assert_eq!(resolution.rows, Vec::<Row>::new());
     }
 
     #[test]

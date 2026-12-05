@@ -142,6 +142,12 @@ impl<C> Batched<C> {
 macro_rules! paged_request {
     ($request:ty, $page:ident $(,)?) => {
         impl $crate::__private::PagedRequest for $request {
+            fn page_cursor(&self) -> &str {
+                self.$page
+                    .as_option()
+                    .map_or("", |page| page.cursor.as_str())
+            }
+
             fn set_page(&mut self, cursor: &str, page_size: Option<u32>) {
                 let mut page = self.$page.take().unwrap_or_default();
                 cursor.clone_into(&mut page.cursor);

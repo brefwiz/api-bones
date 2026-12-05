@@ -8,20 +8,39 @@
 //! call starts.
 
 use std::cell::RefCell;
+use std::fmt;
 use std::future::{Future, poll_fn};
 use std::pin::pin;
 
+use crate::baggage;
+
 /// The caller's W3C trace fields and the prefetch it chose for a list.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// `Debug` names the baggage keys a call would send and shows no value.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct CallCtx {
     /// The caller's `traceparent`; absent for a call that starts a new trace.
     pub traceparent: Option<String>,
     /// The caller's `tracestate`.
     pub tracestate: Option<String>,
+    /// The caller's W3C `baggage` text; parsed and bounded by the core.
+    pub baggage: Option<String>,
     /// The pages a list fetches ahead of its consumer: 0 reads none, any
     /// larger value reads one ahead; absent leaves the Layer 2 method's own
     /// choice.
     pub prefetch: Option<u8>,
+}
+
+impl fmt::Debug for CallCtx {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let parsed = baggage::parse(self.baggage.as_deref());
+        let keys: Vec<&str> = parsed.iter().flat_map(baggage::Baggage::keys).collect();
+        f.debug_struct("CallCtx")
+            .field("traceparent", &self.traceparent)
+            .field("tracestate", &self.tracestate)
+            .field("baggage", &keys)
+            .field("prefetch", &self.prefetch)
+            .finish()
+    }
 }
 
 thread_local! {
@@ -77,6 +96,7 @@ mod tests {
         CallCtx {
             traceparent: Some(parent.to_owned()),
             tracestate: Some(format!("k={parent}")),
+            baggage: Some(format!("user={parent}")),
             prefetch: None,
         }
     }
@@ -86,6 +106,20 @@ mod tests {
         assert_eq!(CallCtx::current(), CallCtx::default());
         assert_eq!(CallCtx::current().traceparent, None);
         assert_eq!(CallCtx::current().tracestate, None);
+    }
+
+    #[test]
+    fn debug_names_the_baggage_keys_and_shows_nothing_else_of_it() {
+        let ctx = CallCtx {
+            baggage: Some("user=alice;prop=hidden,bad member,tier=gold".to_owned()),
+            ..CallCtx::default()
+        };
+        let shown = format!("{ctx:?}");
+        assert!(shown.contains(r#"baggage: ["user", "tier"]"#), "{shown}");
+        for hidden in ["alice", "prop", "hidden", "bad member", "gold"] {
+            assert!(!shown.contains(hidden), "{hidden} in {shown}");
+        }
+        assert!(format!("{:?}", CallCtx::default()).contains("baggage: []"));
     }
 
     #[test]
@@ -121,6 +155,7 @@ mod tests {
             CallCtx::current()
         })
         .await;
+        assert_eq!(seen.baggage.as_deref(), Some("user=a"));
         assert_eq!(seen, ctx("a"));
     }
 

@@ -18,10 +18,10 @@ use api_bones_rt as rt;
 use api_bones_transport::anchor::ServerAnchor;
 use api_bones_transport::identity::{
     INSECURE_ANCHORED_PEER, PEER_ANCHOR_REFUSED, PEER_DESTINATION_REFUSED, PEER_IDENTITY_REFUSED,
-    Refusal, UNUSABLE_ANCHOR, UNUSABLE_PEER_IDENTITY,
+    PEER_SET_CONFLICT, Refusal, UNUSABLE_ANCHOR, UNUSABLE_PEER_IDENTITY,
 };
 use api_bones_transport::{
-    ClientIdentity, ClientPresentation, CookieJar, Deadline, HttpTransport, PeerPolicy,
+    ClientIdentity, ClientPresentation, CookieJar, Deadline, HttpTransport, PeerPin, PeerPolicy,
     failed_to_connect, never_ran,
 };
 use bytes::Bytes;
@@ -1140,9 +1140,18 @@ async fn an_anchor_holding_both_generations_serves_either_and_a_rotated_anchor_d
 
 /// A client identity whose leaf authenticates a client.
 fn client_identity() -> ClientIdentity {
+    client_identity_naming(&[])
+}
+
+/// [`client_identity`] whose leaf names the URIs `ids`.
+fn client_identity_naming(ids: &[&str]) -> ClientIdentity {
     let key = rcgen::KeyPair::generate().expect("key");
     let mut params = rcgen::CertificateParams::new(Vec::new()).expect("params");
     params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ClientAuth];
+    params.subject_alt_names = ids
+        .iter()
+        .map(|&id| rcgen::SanType::URI(id.try_into().expect("ia5")))
+        .collect();
     let cert = params.self_signed(&key).expect("certificate");
     ClientIdentity::from_pem(cert.pem().as_bytes(), key.serialize_pem().as_bytes())
         .expect("identity")
@@ -1968,13 +1977,7 @@ async fn a_policy_cannot_admit_another_anchor_or_a_forbidden_destination() {
 async fn a_presenting_policy_is_asked_for_the_id_of_the_presented_leaf() {
     let ip = routable_ip();
     let (server, anchor) = policy_server(ip).await;
-    let key = rcgen::KeyPair::generate().expect("key");
-    let mut params = rcgen::CertificateParams::new(Vec::new()).expect("params");
-    params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ClientAuth];
-    params.subject_alt_names = vec![rcgen::SanType::URI(POLICY_CALLER.try_into().expect("ia5"))];
-    let cert = params.self_signed(&key).expect("certificate");
-    let identity = ClientIdentity::from_pem(cert.pem().as_bytes(), key.serialize_pem().as_bytes())
-        .expect("identity");
+    let identity = client_identity_naming(&[POLICY_CALLER]);
     let policy = Arc::new(Stated::accepting(&[POLICY_PEER]));
     let uri = anchored_uri(ip, &server);
 
@@ -2000,4 +2003,246 @@ async fn a_presenting_policy_is_asked_for_the_id_of_the_presented_leaf() {
         connectrpc::ErrorCode::Unavailable,
     );
     assert_eq!(server.attempts("expected"), [] as [Option<String>; 0]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_policed_presentation_is_sent_only_where_its_policy_is_enforced() {
+    let ip = routable_ip();
+    let (server, anchor) = policy_server(ip).await;
+    let identity = client_identity();
+    let uri = anchored_uri(ip, &server);
+    let presenting = |accepted: &[&'static str]| {
+        ClientPresentation::new(&anchor, &identity).policed(Arc::new(Stated::accepting(accepted)))
+    };
+    let sent = |tag, presentation: ClientPresentation| {
+        let mut sent = request(&uri, tag, None);
+        sent.extensions_mut().insert(presentation);
+        sent
+    };
+
+    let admitted = presenting(&[POLICY_PEER]);
+    let status = call(&HttpTransport::h2c(), sent("admitted", admitted.clone())).await;
+    assert_eq!(status.expect("served"), 200);
+
+    let refused = presenting(&["spiffe://prod/svc/other"]);
+    let error = call(&HttpTransport::h2c(), sent("refused", refused))
+        .await
+        .expect_err("refused");
+    refused_with(
+        &error,
+        PEER_IDENTITY_REFUSED,
+        connectrpc::ErrorCode::Unavailable,
+    );
+
+    let unenforced = HttpTransport::presenting(&anchor, &identity);
+    let error = call(&unenforced, sent("unenforced", admitted))
+        .await
+        .expect_err("refused");
+    assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
+    let policy = Arc::new(Stated::accepting(&[POLICY_PEER]));
+    let held = ClientPresentation::new(&anchor, &identity).policed(policy.clone());
+    let enforcing = HttpTransport::presenting_with(&anchor, &identity, policy);
+    let status = call(&enforcing, sent("enforced", held.clone())).await;
+    assert_eq!(status.expect("served"), 200);
+
+    // A policy of the same answers is still not the presentation's.
+    let alike = Arc::new(Stated::accepting(&[POLICY_PEER]));
+    let different = HttpTransport::presenting_with(&anchor, &identity, alike);
+    let error = call(&different, sent("different", held))
+        .await
+        .expect_err("refused");
+    assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
+
+    for tag in ["refused", "unenforced", "different"] {
+        assert_eq!(server.attempts(tag), [] as [Option<String>; 0]);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_policed_presentations_expected_ids_and_policy_each_refuse_alone() {
+    let ip = routable_ip();
+    let (server, anchor) = policy_server(ip).await;
+    let identity = client_identity();
+    let uri = anchored_uri(ip, &server);
+    let other = "spiffe://prod/svc/other";
+
+    for (tag, expected, accepted, served) in [
+        ("both", POLICY_PEER, POLICY_PEER, true),
+        ("not-expected", other, POLICY_PEER, false),
+        ("not-accepted", POLICY_PEER, other, false),
+    ] {
+        let expecting = identity
+            .clone()
+            .expecting_peers(&[expected])
+            .expect("SPIFFE IDs");
+        let presentation = ClientPresentation::new(&anchor, &expecting)
+            .policed(Arc::new(Stated::accepting(&[accepted])));
+        let mut sent = request(&uri, tag, None);
+        sent.extensions_mut().insert(presentation);
+        let outcome = call(&HttpTransport::h2c(), sent).await;
+        if served {
+            assert_eq!(outcome.expect("served"), 200);
+        } else {
+            refused_with(
+                &outcome.expect_err("refused"),
+                PEER_IDENTITY_REFUSED,
+                connectrpc::ErrorCode::Unavailable,
+            );
+            assert_eq!(server.attempts(tag), [] as [Option<String>; 0]);
+        }
+    }
+}
+
+const PINNED_PEER: &str = "spiffe://prod/svc/pinned";
+
+/// A server whose leaf is [`PINNED_PEER`], and its anchor.
+async fn pinned_server(ip: std::net::IpAddr) -> (Server, ServerAnchor) {
+    let id = PINNED_PEER.try_into().expect("ia5");
+    let (acceptor, pem) = anchored_leaf(vec![rcgen::SanType::URI(id)]);
+    let server = Server::start_on(&ip.to_string(), Policy::Answer, Some(acceptor)).await;
+    let anchor = ServerAnchor::from_pem(pem.as_bytes()).expect("anchor");
+    (server, anchor)
+}
+
+/// A request holding every identifying header, as client defaults or a send
+/// closure put them there, pinned to `peer` by a pin carrying `carried`.
+fn pinned_request(
+    uri: &str,
+    peer: &str,
+    carried: Option<&'static str>,
+    presented: Option<&ClientPresentation>,
+) -> Request<ClientBody> {
+    let ids = Arc::new(BTreeSet::from([peer.to_owned()]));
+    let pin = match carried {
+        Some(value) => PeerPin::carrying(ids, http::HeaderValue::from_static(value)),
+        None => PeerPin::new(ids),
+    }
+    .expect("usable");
+    let mut sent = request(uri, "pinned", None);
+    for name in [
+        "authorization",
+        "brefwiz-relayed-credential",
+        "cookie",
+        "x-csrf-token",
+    ] {
+        sent.headers_mut()
+            .insert(name, http::HeaderValue::from_static("fake-from-request"));
+    }
+    sent.extensions_mut().insert(pin);
+    if let Some(presented) = presented {
+        sent.extensions_mut().insert(presented.clone());
+    }
+    sent
+}
+
+/// The identifying headers of the one request `server` saw.
+fn identifying_seen(server: &Server) -> Vec<(&'static str, String)> {
+    let seen = server.headers();
+    assert_eq!(seen.len(), 1);
+    [
+        "authorization",
+        "brefwiz-relayed-credential",
+        "cookie",
+        "x-csrf-token",
+    ]
+    .into_iter()
+    .flat_map(|name| {
+        seen[0]
+            .get_all(name)
+            .iter()
+            .map(move |value| (name, value.to_str().expect("text").to_owned()))
+    })
+    .collect()
+}
+
+/// Sends one pinned request from a presented identity to a new pinned server,
+/// and answers the server and what the request came to.
+async fn sent_pinned(
+    uri: impl FnOnce(std::net::IpAddr, &Server) -> String,
+    peer: &str,
+    carried: Option<&'static str>,
+) -> (Server, Result<u16, ConnectError>) {
+    let ip = routable_ip();
+    let (server, anchor) = pinned_server(ip).await;
+    let identity = client_identity();
+    let presented = ClientPresentation::new(&anchor, &identity);
+    let sent = pinned_request(&uri(ip, &server), peer, carried, Some(&presented));
+    let status = call(&HttpTransport::presenting(&anchor, &identity), sent).await;
+    (server, status)
+}
+
+/// A client default and a header set by hand are alike to the transport: a
+/// header of the request.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pin_carrying_nothing_sends_no_identifying_header_of_the_request() {
+    let (server, status) = sent_pinned(anchored_uri, PINNED_PEER, None).await;
+    assert_eq!(status.expect("served"), 200);
+    assert_eq!(identifying_seen(&server), []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_carrying_pin_sends_its_value_in_place_of_every_identifying_header() {
+    let carried = Some("Bearer fake-carried");
+    let (server, status) = sent_pinned(anchored_uri, PINNED_PEER, carried).await;
+    assert_eq!(status.expect("served"), 200);
+    assert_eq!(
+        identifying_seen(&server),
+        [("authorization", "Bearer fake-carried".to_owned())]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pinned_request_on_the_public_lane_sends_no_identifying_header() {
+    let public = |ip: std::net::IpAddr, server: &Server| {
+        format!(
+            "https://{ip}:{}/public/test.v1.Echo/Call",
+            server.addr.port()
+        )
+    };
+    let carried = Some("Bearer fake-carried");
+    let (server, status) = sent_pinned(public, PINNED_PEER, carried).await;
+    assert_eq!(status.expect("served"), 200);
+    assert_eq!(identifying_seen(&server), []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_handshake_sends_nothing_of_a_carrying_pin() {
+    let carried = Some("Bearer fake-carried");
+    let (server, status) = sent_pinned(anchored_uri, "spiffe://prod/svc/other", carried).await;
+    let error = status.expect_err("refused");
+    refused_with(
+        &error,
+        PEER_IDENTITY_REFUSED,
+        connectrpc::ErrorCode::Unavailable,
+    );
+    assert_eq!(server.headers(), [] as [http::HeaderMap; 0]);
+}
+
+/// The transport's own identity expects a peer the pin does not name, while
+/// the presented one expects none.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_anchored_transport_expecting_other_peers_than_the_pin_refuses_the_request() {
+    let ip = routable_ip();
+    let (server, anchor) = pinned_server(ip).await;
+    let identity = client_identity();
+    let expecting = identity
+        .clone()
+        .expecting_peers(&["spiffe://prod/svc/other"])
+        .expect("usable");
+    let presented = ClientPresentation::new(&anchor, &identity);
+    let sent = pinned_request(
+        &anchored_uri(ip, &server),
+        PINNED_PEER,
+        Some("Bearer fake-carried"),
+        Some(&presented),
+    );
+    let error = call(&HttpTransport::presenting(&anchor, &expecting), sent)
+        .await
+        .expect_err("refused");
+    refused_with(
+        &error,
+        PEER_SET_CONFLICT,
+        connectrpc::ErrorCode::InvalidArgument,
+    );
+    assert_eq!(server.connections(), 0);
 }

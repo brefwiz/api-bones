@@ -87,9 +87,9 @@ pub fn exports(methods: &str) -> Vec<String> {
         .collect()
 }
 
-/// The exports that take a host interface: listed to the harness, with no arm,
-/// since a command cannot carry the caller's implementation.
-const HOST_TAKING: [&str; 3] = [
+/// The exports that take a host interface. A lane whose dispatch cannot ask its
+/// parent for the caller's implementation lists them with no arm.
+pub const HOST_TAKING: [&str; 3] = [
     "api_bones__WidgetsClient__claim_widget",
     "api_bones__WidgetsClient__unclaim_widget",
     "api_bones__WidgetsClient__watch_labels",
@@ -110,6 +110,8 @@ pub struct Lane {
     pub listed: fn(&str) -> String,
     /// The export each arm of the committed text runs, with the arm.
     pub arms: fn(&str) -> Vec<(String, String)>,
+    /// The exports the dispatch lists and carries no arm for.
+    pub unarmed: &'static [&'static str],
 }
 
 impl Lane {
@@ -237,7 +239,7 @@ impl Lane {
         for export in &exports {
             assert_eq!(
                 arms.iter().filter(|(name, _)| name == export).count(),
-                usize::from(!HOST_TAKING.contains(&export.as_str())),
+                usize::from(!self.unarmed.contains(&export.as_str())),
                 "{export}"
             );
             assert_eq!(
@@ -247,7 +249,7 @@ impl Lane {
             );
         }
         let mut expected = exports.clone();
-        expected.retain(|name| !HOST_TAKING.contains(&name.as_str()));
+        expected.retain(|name| !self.unarmed.contains(&name.as_str()));
         let mut carried: Vec<String> = arms.iter().map(|(name, _)| name.clone()).collect();
         expected.sort_unstable();
         carried.sort_unstable();

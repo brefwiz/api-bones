@@ -10,11 +10,18 @@
 //! ```rust
 //! use api_bones::cors::{CorsHeaders, CorsOrigin};
 //!
-//! // Simple CORS response.
+//! // Simple CORS response. A browser client sends the W3C trace context
+//! // headers (`traceparent`, `tracestate`, `baggage`), so they are allowed.
 //! let cors = CorsHeaders::new()
 //!     .allow_origin(CorsOrigin::Any)
 //!     .allow_methods(["GET", "POST"])
-//!     .allow_headers(["Content-Type", "Authorization"])
+//!     .allow_headers([
+//!         "Content-Type",
+//!         "Authorization",
+//!         "traceparent",
+//!         "tracestate",
+//!         "baggage",
+//!     ])
 //!     .max_age(86_400);
 //!
 //! assert_eq!(cors.allow_origin.as_ref().unwrap().to_string(), "*");

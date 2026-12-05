@@ -12,6 +12,7 @@
 //! whatever it is: a request is replayed at most once.
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
 use connectrpc::ConnectError;
@@ -28,6 +29,8 @@ use crate::cookies::Visit;
 use crate::deadline::{self, Budget};
 use crate::peer;
 use crate::pool::Pool;
+use crate::socket::Probe;
+use crate::wire::Carried;
 
 /// A failed attempt, and the connection it ran on when it got that far.
 struct Failure {
@@ -39,15 +42,28 @@ async fn attempt(
     pool: &Pool,
     parts: Parts,
     body: ClientBody,
+    probe: &Probe,
 ) -> Result<Response<ResponseBody>, Failure> {
+    let started = tokio::time::Instant::now();
     let conn = pool
-        .acquire(&parts.uri)
+        .acquire(&parts.uri, probe)
         .await
         .map_err(|error| Failure { error, conn: None })?;
-    conn.send(parts, body).await.map_err(|error| Failure {
-        error,
-        conn: Some(Arc::clone(&conn)),
-    })
+    let reused = conn.open_since_before(started);
+    let written = Arc::new(AtomicBool::new(false));
+    probe.sending(conn.socket(), &written, reused);
+    match conn.send(parts, body, &written).await {
+        Ok(mut response) => {
+            if reused {
+                response.body_mut().reused();
+            }
+            Ok(response)
+        }
+        Err(error) => Err(Failure {
+            error: if reused { error.reused() } else { error },
+            conn: Some(Arc::clone(&conn)),
+        }),
+    }
 }
 
 /// Sends `request` through the pool, as the session of `visit` when it has
@@ -57,6 +73,7 @@ pub(crate) async fn send(
     pool: Arc<Pool>,
     request: Request<ClientBody>,
     mut visit: Option<Visit>,
+    probe: Probe,
 ) -> Result<Response<ResponseBody>, ConnectError> {
     let deadline = Budget::of(request.headers(), Instant::now());
     let (parts, body) = request.into_parts();
@@ -65,7 +82,7 @@ pub(crate) async fn send(
     if body.size_hint().exact().is_none() {
         // A streaming body is consumed as it is sent and cannot be sent
         // again, so its request is never replayed.
-        let response = attempt(&pool, stated(parts, &mut visit), body)
+        let response = attempt(&pool, stated(parts, &mut visit), body, &probe)
             .await
             .map_err(|failure| {
                 failed(&peer, &failure.error, 1, Replay::StreamingBody);
@@ -77,7 +94,7 @@ pub(crate) async fn send(
 
     let bytes = body.collect().await?.to_bytes();
     let first = stated(parts.clone(), &mut visit);
-    let parts = match attempt(&pool, first, full_body(bytes.clone())).await {
+    let parts = match attempt(&pool, first, full_body(bytes.clone()), &probe).await {
         Ok(response) => {
             if !keep(visit.as_ref(), &response) {
                 return Ok(response);
@@ -117,7 +134,7 @@ pub(crate) async fn send(
             parts
         }
     };
-    let response = attempt(&pool, stated(parts, &mut visit), full_body(bytes))
+    let response = attempt(&pool, stated(parts, &mut visit), full_body(bytes), &probe)
         .await
         .map_err(|failure| {
             failed(&peer, &failure.error, 2, Replay::AttemptsSpent);
@@ -155,7 +172,10 @@ fn replay_parts(mut parts: Parts, deadline: Option<Budget>) -> Option<Parts> {
 /// stays in the `source()` chain for [`failed_to_connect`] and [`never_ran`].
 fn into_connect_error(error: TransportError) -> ConnectError {
     if let Some(refusal) = error.refusal() {
-        return refusal;
+        let Some(facts) = error.wire().cloned() else {
+            return refusal;
+        };
+        return Carried::attach(refusal, facts);
     }
     ConnectError::unavailable_from_transport("HTTP request failed", error)
 }
@@ -216,7 +236,13 @@ fn failed(peer: &Peer, error: &TransportError, attempt: u8, replay: Replay) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{CookieJar, HttpTransport};
     use bytes::Bytes;
+    use connectrpc::ErrorCode;
+    use connectrpc::client::ClientTransport as _;
+    use http_body::{Frame, SizeHint};
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
     use std::time::Duration;
 
     fn parts(timeout_ms: Option<&'static str>) -> Parts {
@@ -274,5 +300,42 @@ mod tests {
             Result<http_body::Frame<Bytes>, ConnectError>,
         >::new()));
         assert!(stream.size_hint().exact().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_body_that_cannot_be_read_is_unavailable() {
+        /// A body that states its size and fails when read.
+        struct Broken;
+
+        impl http_body::Body for Broken {
+            type Data = Bytes;
+            type Error = ConnectError;
+
+            fn poll_frame(
+                self: Pin<&mut Self>,
+                _: &mut Context<'_>,
+            ) -> Poll<Option<Result<Frame<Bytes>, ConnectError>>> {
+                Poll::Ready(Some(Err(ConnectError::unavailable("broken"))))
+            }
+
+            fn size_hint(&self) -> SizeHint {
+                SizeHint::with_exact(1)
+            }
+        }
+
+        let server = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        server.set_nonblocking(true).expect("nonblocking");
+        let origin = format!("http://{}", server.local_addr().expect("address"));
+        let request = Request::post(format!("{origin}/svc/Method"))
+            .extension(CookieJar::new(&origin).expect("origin"))
+            .body(Broken.boxed())
+            .expect("request");
+
+        let outcome = HttpTransport::h2c().send(request).await;
+        let error = outcome.map(drop).expect_err("unreadable");
+
+        assert_eq!(error.code, ErrorCode::Unavailable);
+        let unreached = server.accept().expect_err("no connection");
+        assert_eq!(unreached.kind(), std::io::ErrorKind::WouldBlock);
     }
 }

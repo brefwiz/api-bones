@@ -5,7 +5,7 @@ import { BonesError } from "./errors.js";
 import type { JsSpanSink } from "./spans.js";
 
 /** The boundary version this runtime speaks; a core built for another version refuses to construct a client. */
-export const RUNTIME_BOUNDARY = 2;
+export const RUNTIME_BOUNDARY = 3;
 
 /** What the host reads about the caller before every send. */
 export interface Credential {
@@ -25,9 +25,14 @@ export interface CredentialAsk {
 /** The member of a credential object of an SDK, which only its generated class declares. Registered, so two copies of the runtime agree on it. */
 export const credentialAnswer: unique symbol = Symbol.for("@brefwiz/api-bones-sdk/credential-answer");
 
+/** The member through which a credential object answers the peers it may be sent to, as bytes the core decodes. */
+export const credentialPeers: unique symbol = Symbol.for("@brefwiz/api-bones-sdk/credential-peers");
+
 /** An object of an SDK whose Rust core answers credential asks: the bytes of a `bones.sdk.v1.CredentialAnswer`, renewed first when `refresh` is true. */
 export interface CredentialObject {
   [credentialAnswer](refresh: boolean, signal: AbortSignal): Promise<Uint8Array>;
+  /** The bytes naming the peers; absent on an object that names none. */
+  [credentialPeers]?(): Uint8Array;
 }
 
 /** How a client authenticates: explicitly anonymous, a credential answered whenever the core asks for it, or a credential object of an SDK. */
@@ -211,7 +216,9 @@ export function hostOf(session: SdkSession, sink: JsSpanSink): SdkHost {
     clientIdentity: session.clientIdentity ?? null,
   };
   if (typeof source === "object" && source !== null && typeof source[credentialAnswer] === "function") {
-    return { anonymous: false, credential: (refresh, signal) => source[credentialAnswer](refresh, signal), ...common };
+    // The core reads the peers through the host; the bytes pass through unread.
+    const peers = typeof source[credentialPeers] === "function" ? { credentialPeers: source[credentialPeers].bind(source) } : {};
+    return { anonymous: false, credential: (refresh, signal) => source[credentialAnswer](refresh, signal), ...peers, ...common };
   }
   if (typeof source !== "function") return { anonymous: true, ...common };
   return {

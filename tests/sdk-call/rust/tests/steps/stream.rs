@@ -12,7 +12,7 @@ use connectrpc::{ConnectError, RequestContext};
 use cucumber::{given, then, when};
 
 use super::ticks::Watching;
-use super::{SdkCallWorld, Shared, base_url, call_env, serve};
+use super::{SdkCallWorld, Shared, base_url, call_env, in_baggage, serve};
 
 impl Watching for Shared {
     fn admit(&self, ctx: &RequestContext) -> Result<(), ConnectError> {
@@ -73,7 +73,7 @@ async fn watch_events(world: &mut SdkCallWorld) {
 
 #[when("the caller watches the events through the SDK")]
 async fn when_watch(world: &mut SdkCallWorld) {
-    watch_events(world).await;
+    in_baggage(world.baggage.clone(), watch_events(world)).await;
 }
 
 #[given("the caller has opened a watch of the events through the SDK")]

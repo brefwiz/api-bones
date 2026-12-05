@@ -46,6 +46,16 @@
   "bones.validation.length.title": "Garums nav atļauts.",
   "bones.validation.format.title": "Formāts nav derīgs.",
   "bones.validation.email.title": "Ievadiet derīgu e-pasta adresi.",
+  "bones.errors.INSECURE_IN_FLEET.title": "Nedrošs savienojums noraidīts",
+  "bones.errors.INSECURE_IN_FLEET.description": "Šis pakalpojums ietilpst pakalpojumu parkā, un tam var piekļūt tikai, izmantojot https.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "Darba slodzes identitāte nav pieejama",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "Šim resursdatoram nav darba slodzes identitātes, tāpēc pakalpojumu nevar izsaukt.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "Darba slodzes identitāte nav izmantojama",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "Šī izsaucēja darba slodzes identitātē nav nosaukts neviens pakalpojums, tāpēc tas nevar izsaukt pakalpojumu parku.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "Pakalpojuma identitāte noraidīta",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "Atbildējušais pakalpojums nav tas, kas tika izsaukts, tāpēc izsaukums tika apturēts.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "Trūkst klienta identitātes",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "Šim izsaucējam nav klienta identitātes, ko uzrādīt, tāpēc tas nevar izveidot savienojumu ar citu serveri."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Šim izsaucējam nav klienta identitātes, ko uzrādīt, tāpēc tas nevar izveidot savienojumu ar citu serveri.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "Pakalpojuma sertifikāts noraidīts",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "Atbildējušā pakalpojuma sertifikātu ķēde neizturēja izsaucēja pārbaudes, tāpēc izsaukums tika apturēts."
 }

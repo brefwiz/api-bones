@@ -23,6 +23,7 @@ fn lane() -> Lane {
         indent: "  ",
         listed: |export| format!("  [\"{export}\", \""),
         arms,
+        unarmed: &[],
     }
 }
 
@@ -41,6 +42,28 @@ fn arms(text: &str) -> Vec<(String, String)> {
 }
 
 shared_lane_tests!();
+
+#[test]
+fn a_testkit_command_runs_only_a_testkit_export_on_an_object_the_lane_keeps() {
+    let text = lane().text();
+    let method = &text[text
+        .find("  async testkit(o: Testkit)")
+        .expect("the testkit method")..];
+    let method = &method[..method.find("\n  }\n").expect("its end")];
+    assert!(text.contains("case \"testkit\":\n          return await this.testkit("));
+    for refusal in [
+        "this.#objects.has(o.object) ?",
+        "if (found === undefined) return unsupported(`testkit object ${o.object}`);",
+        "if (!/^__testkit_[a-z0-9_]+$/.test(o.export)) return unsupported(`testkit export ${o.export}`);",
+        "if (typeof run !== \"function\") return unsupported(",
+    ] {
+        assert!(method.contains(refusal), "{refusal}: {method}");
+    }
+    assert!(
+        method.find("o.export)) return") < method.find("W.init()"),
+        "{method}"
+    );
+}
 
 #[test]
 fn the_file_states_mit_whatever_the_lane_crate_declares() {

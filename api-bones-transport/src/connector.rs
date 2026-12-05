@@ -31,6 +31,7 @@ use crate::client_identity::{ClientIdentity, ClientIdentityError};
 use crate::identity::{self, Refusal};
 use crate::path;
 use crate::policy::Policed;
+use crate::socket::{Socket, Tap};
 
 /// What an HTTP/2 connection runs over.
 pub(crate) trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
@@ -46,13 +47,21 @@ pub(crate) type BoxFuture<'a, T> = std::pin::Pin<Box<dyn Future<Output = T> + Se
 /// What opens the byte stream of one connection: the [`Connector`] for real
 /// peers, an in-memory peer in the pool's tests.
 pub(crate) trait Dial: Send + Sync {
-    /// Opens a stream to the peer `uri` names.
-    fn connect<'a>(&'a self, uri: &'a Uri) -> BoxFuture<'a, Result<Io, ConnectError>>;
+    /// Opens a stream to the peer `uri` names, recording it in `socket`.
+    fn connect<'a>(
+        &'a self,
+        uri: &'a Uri,
+        socket: &'a Socket,
+    ) -> BoxFuture<'a, Result<Io, ConnectError>>;
 }
 
 impl Dial for Connector {
-    fn connect<'a>(&'a self, uri: &'a Uri) -> BoxFuture<'a, Result<Io, ConnectError>> {
-        Box::pin(Self::connect(self, uri))
+    fn connect<'a>(
+        &'a self,
+        uri: &'a Uri,
+        socket: &'a Socket,
+    ) -> BoxFuture<'a, Result<Io, ConnectError>> {
+        Box::pin(self.connect_recording(uri, socket))
     }
 }
 
@@ -226,9 +235,14 @@ impl Connector {
     /// as an `Unavailable` [`ConnectError`] caused by
     /// `tokio::time::error::Elapsed`, the shape [`crate::failed_to_connect`]
     /// recognizes.
+    #[cfg(test)]
     pub(crate) async fn connect(&self, uri: &Uri) -> Result<Io, ConnectError> {
+        self.connect_recording(uri, &Socket::default()).await
+    }
+
+    async fn connect_recording(&self, uri: &Uri, socket: &Socket) -> Result<Io, ConnectError> {
         let phases = Phases::new();
-        match tokio::time::timeout(self.establishment, self.establish(uri, &phases)).await {
+        match tokio::time::timeout(self.establishment, self.establish(uri, &phases, socket)).await {
             Ok(established) => {
                 tracing::debug!(
                     target: "api_bones_transport",
@@ -258,7 +272,12 @@ impl Connector {
         }
     }
 
-    async fn establish(&self, uri: &Uri, phases: &Phases) -> Result<Io, ConnectError> {
+    async fn establish(
+        &self,
+        uri: &Uri,
+        phases: &Phases,
+        socket: &Socket,
+    ) -> Result<Io, ConnectError> {
         phases.first_polled();
         let Some(host) = uri.host() else {
             return Err(ConnectError::invalid_argument("request URI has no host"));
@@ -281,42 +300,43 @@ impl Connector {
             None => self.tls.clone(),
         };
         let tcp = self
-            .tcp_connect(host, uri.port_u16().unwrap_or(default_port), phases)
+            .tcp_connect(host, uri.port_u16().unwrap_or(default_port), phases, socket)
             .await?;
+        let tcp = Tap::socket(tcp, socket.clone());
         let Some(tls) = tls else {
             return Ok(erase(tcp));
         };
         let name = ServerName::try_from(host.to_owned()).map_err(|_| {
             ConnectError::invalid_argument(format!("{host} is not a valid TLS server name"))
         })?;
+        let tls = TlsConnector::from(socket.recording(tls.config()));
+        socket.tls_started();
         let stream = phases
             .run(Phase::Tls, tls.connect(name, tcp))
             .await
             .map_err(|e| {
                 if let Some(refusal) = policy_refusal(&e) {
-                    refusal
-                        .into_error("the peer was refused by the caller's peer policy")
-                        .with_source(e)
+                    refusal.caused_by("the peer was refused by the caller's peer policy", e)
                 } else if self.anchor.is_some() && is_identity_refusal(&e) {
                     Refusal::PeerIdentityRefused
-                        .into_error("the peer did not present the expected identity")
-                        .with_source(e)
+                        .caused_by("the peer did not present the expected identity", e)
                 } else if self.anchor.is_some() && is_certificate_refusal(&e) {
-                    Refusal::PeerAnchorRefused
-                        .into_error(
-                            "the peer's chain is not vouched for by the anchor, or does not name the expected peer",
-                        )
-                        .with_source(e)
+                    Refusal::PeerAnchorRefused.caused_by(
+                        "the peer's chain is not vouched for by the anchor, or does not name the expected peer",
+                        e,
+                    )
                 } else {
                     ConnectError::unavailable_from_transport("TLS handshake failed", e)
                 }
             })?;
-        if stream.get_ref().1.alpn_protocol() != Some(&b"h2"[..]) {
+        let session = stream.get_ref().1;
+        socket.tls_completed(session.protocol_version(), session.alpn_protocol());
+        if session.alpn_protocol() != Some(&b"h2"[..]) {
             return Err(ConnectError::unavailable(
                 "the peer did not negotiate h2 through ALPN",
             ));
         }
-        Ok(erase(stream))
+        Ok(erase(Tap::session(stream, socket.clone())))
     }
 
     async fn tcp_connect(
@@ -324,7 +344,9 @@ impl Connector {
         host: &str,
         port: u16,
         phases: &Phases,
+        socket: &Socket,
     ) -> Result<TcpStream, ConnectError> {
+        socket.dialing();
         let addresses = phases
             .run(Phase::Dns, tokio::net::lookup_host((host, port)))
             .await
@@ -332,20 +354,23 @@ impl Connector {
         let addresses: Vec<_> = addresses.collect();
         if self.anchor.is_some() {
             for address in &addresses {
-                refuse_destination(address.ip())?;
+                // The refused address is stated: resolution succeeded.
+                refuse_destination(address.ip()).inspect_err(|_| socket.connecting(*address))?;
             }
         }
         phases
-            .run(Phase::Tcp, self.dial_any(addresses.into_iter()))
+            .run(Phase::Tcp, self.dial_any(addresses.into_iter(), socket))
             .await
     }
 
     async fn dial_any(
         &self,
         addresses: impl Iterator<Item = std::net::SocketAddr>,
+        socket: &Socket,
     ) -> Result<TcpStream, ConnectError> {
         let mut last = None;
         for address in addresses {
+            socket.connecting(address);
             match tokio::time::timeout(self.tcp, TcpStream::connect(address)).await {
                 Ok(Ok(stream)) => {
                     if self.anchor.is_some() {
@@ -357,6 +382,7 @@ impl Connector {
                     stream.set_nodelay(true).map_err(|e| {
                         ConnectError::unavailable_from_transport("TCP_NODELAY failed", e)
                     })?;
+                    socket.connected();
                     return Ok(stream);
                 }
                 Ok(Err(e)) => {
@@ -470,7 +496,7 @@ struct AnchoredVerifier {
     /// the host; empty when the host is what it must name.
     peers: Arc<BTreeSet<String>>,
     /// A policy the verified chain must pass too. With one, and no `peers`,
-    /// the policy's accepted SPIFFE IDs stand in place of the host name.
+    /// the policy's `admits` stands in place of the host name.
     policed: Option<Policed>,
 }
 

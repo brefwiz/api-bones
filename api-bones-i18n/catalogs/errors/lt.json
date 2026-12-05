@@ -46,6 +46,16 @@
   "bones.validation.length.title": "Ilgis neleidžiamas.",
   "bones.validation.format.title": "Formatas netinkamas.",
   "bones.validation.email.title": "Įveskite galiojantį el. pašto adresą.",
+  "bones.errors.INSECURE_IN_FLEET.title": "Nesaugus ryšys atmestas",
+  "bones.errors.INSECURE_IN_FLEET.description": "Ši paslauga priklauso paslaugų parkui ir pasiekiama tik per https.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "Darbo krūvio tapatybė nepasiekiama",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "Šis pagrindinis kompiuteris neturi darbo krūvio tapatybės, todėl paslaugos iškviesti negalima.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "Darbo krūvio tapatybė netinkama naudoti",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "Šio iškvietėjo darbo krūvio tapatybėje nenurodyta jokia paslauga, todėl jis negali kviesti paslaugų parko.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "Paslaugos tapatybė atmesta",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "Atsakiusi paslauga nėra ta, kuri buvo iškviesta, todėl iškvietimas sustabdytas.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "Trūksta kliento tapatybės",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "Šis iškvietėjas neturi kliento tapatybės, kurią galėtų pateikti, todėl negali prisijungti prie kito serverio."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Šis iškvietėjas neturi kliento tapatybės, kurią galėtų pateikti, todėl negali prisijungti prie kito serverio.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "Paslaugos sertifikatas atmestas",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "Atsakiusios paslaugos sertifikatų grandinė neatitiko iškvietėjo patikrų, todėl iškvietimas sustabdytas."
 }

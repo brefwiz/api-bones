@@ -87,6 +87,15 @@ private final class ServedNumbers: @unchecked Sendable {
         return requests.map { $0["traceparent"] as? String ?? "" }
     }
 
+    /// The `baggage` header of every request the server recorded; nil where it carried none.
+    func baggages() async throws -> [String?] {
+        let seen = try JSONSerialization.jsonObject(with: try await send("/seen"))
+        guard let requests = seen as? [[String: Any]] else {
+            throw SmokeFailure(description: "/seen answered no list of requests")
+        }
+        return requests.map { $0["baggage"] as? String }
+    }
+
     /// The process ends when its stdin closes.
     func close() {
         try? input.fileHandleForWriting.close()
@@ -242,6 +251,19 @@ final class GeneratedListSmokeTest: XCTestCase {
             XCTAssertNotNil(span.range(of: "^[0-9a-f]{16}$", options: .regularExpression), traceparent)
             XCTAssertNotEqual(span, spanId, traceparent)
         }
+    }
+
+    // Scenario: A malformed baggage entry is dropped whole and the call succeeds
+    func testAMalformedBaggageEntryIsDroppedWholeAndTheCallSucceeds() async throws {
+        try await served.configure(#"{"widgets":{"w1":"Anvil"}}"#)
+        let trace = CallTrace(baggage: "userId=alice,bad key=2,isProduction=false")
+        let widget = try await sdk.widgetsClient.getWidget(id: "w1", trace: trace)
+        XCTAssertEqual(widget.name, "Anvil")
+        let seen = try await served.baggages()
+        XCTAssertEqual(seen, ["userId=alice,isProduction=false"])
+        XCTAssertEqual(
+            String(describing: trace),
+            #"CallTrace(traceparent: nil, tracestate: nil, baggage: ["userId", "isProduction"])"#)
     }
 
     // Scenario: The first page of a list walked by its pages to the end is refused as READ_STARTED

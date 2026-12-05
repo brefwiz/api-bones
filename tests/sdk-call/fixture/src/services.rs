@@ -65,6 +65,9 @@ async fn enter(
         method: request.method,
         authorization: header(ctx, "authorization"),
         traceparent: header(ctx, "traceparent"),
+        baggage: ctx
+            .header("baggage")
+            .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned()),
         timeout_ms: header(ctx, "connect-timeout-ms")
             .parse()
             .unwrap_or_default(),
@@ -173,7 +176,11 @@ impl WidgetsService for Widgets {
                 })
             })
             .ok_or_else(|| ConnectError::not_found("no such widget"))?;
-        Response::ok(widget_response_of_kind(&asked.id, &name, &kind))
+        let response = widget_response_of_kind(&asked.id, &name, &kind);
+        match entered.scenario.with(|s| s.answer_baggage.clone()) {
+            Some(baggage) => Ok(Response::new(response).with_header("baggage", baggage)),
+            None => Response::ok(response),
+        }
     }
 
     async fn batch_get_widgets<'a>(

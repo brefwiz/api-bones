@@ -2423,6 +2423,7 @@ export { FormatErrorOptionError, makeErrorFormatter, type FormatErrorBinding, ty
 export { JsSpanSink, callCtx, type CallCtx } from "./spans.js";
 export { mapCallError } from "./call-error.js";
 export * from "./codec.js";
+export { sealRedacted, type RedactedMessage, type RedactionMember, type Redactions } from "./redact.js";
 export * from "./session.js";
 export { lazyOnce, wasmInput } from "./loader.js";
 // ===== ./iterable.d.ts =====
@@ -2585,10 +2586,33 @@ import { cookieJar } from "./cookie-jar.js";
 export * from "./index.js";
 export { cookieJar };
 export type { Exchange, ExchangeConnect, ExchangeRequest, ExchangeResponse, NodeExchange, TlsMaterial } from "./node-exchange.js";
+// ===== ./redact.d.ts =====
+/** One member of a message: its property, the property of the declared oneof that holds it, if one does, and whether it is repeated or a map. */
+export interface RedactionMember {
+    readonly name: string;
+    readonly oneof?: string;
+    readonly shape?: "list" | "map";
+}
+/** The members of one message type that are redacted, and those that nest a message holding a redacted field. */
+export interface RedactedMessage {
+    readonly redacted?: readonly RedactionMember[];
+    readonly nested?: readonly RedactionMember[];
+}
+/** By message type name, every type that holds a redacted field however deep. */
+export type Redactions = Readonly<Record<string, RedactedMessage>>;
+/**
+ * Answers `message` itself, which `JSON.stringify` and Node's `util.inspect`
+ * then print with every redacted field, here and in nested messages, replaced.
+ * `JSON.stringify` writes each `bigint` as its decimal string.
+ * The hooks are not enumerable, so the binary encoding and equality are those
+ * of the message without them, and every field still reads as its value. A
+ * copy made by spreading the message does not carry them.
+ */
+export declare function sealRedacted<T>(table: Redactions, message: T): T;
 // ===== ./session.d.ts =====
 import type { JsSpanSink } from "./spans.js";
 /** The boundary version this runtime speaks; a core built for another version refuses to construct a client. */
-export declare const RUNTIME_BOUNDARY = 2;
+export declare const RUNTIME_BOUNDARY = 3;
 /** What the host reads about the caller before every send. */
 export interface Credential {
     readonly subject: string;
@@ -2741,11 +2765,12 @@ export interface CallCtx {
     signal?: AbortSignal;
     traceparent?: string;
     tracestate?: string;
+    baggage?: string;
 }
 /**
- * The call context for the active JavaScript trace: the W3C trace fields the
- * registered propagator writes for `context.active()`, plus the caller's abort
- * signal. Only the host can see the active context.
+ * The call context for the active JavaScript trace: the W3C trace fields and
+ * baggage the registered propagator writes for `context.active()`, plus the
+ * caller's abort signal. Only the host can see the active context.
  */
 export declare function callCtx(signal?: AbortSignal): CallCtx;
 /** The live JavaScript OpenTelemetry spans of the Rust core's spans. */

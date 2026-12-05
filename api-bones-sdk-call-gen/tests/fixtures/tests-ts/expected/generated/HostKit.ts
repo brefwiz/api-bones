@@ -60,12 +60,16 @@
  *     caller(subject, org, bearer?)          sign in; the default bearer is bearer(subject, org)
  *     anonymousCaller()                      the caller presents no credential; takes effect for
  *                                            an SDK opened afterwards
- *     source(mode, { ms, subject, org })     mode is the SourceMode tag: answers_after (ms),
- *                                            rejects, cannot_answer, sign_out, refresh_same,
+ *     source(mode, { ms, subject, org, header })
+ *                                            mode is the SourceMode tag: answers_after (ms),
+ *                                            answers_with_header (header), rejects, cannot_answer, sign_out, refresh_same,
  *                                            refresh_to (subject, org),
  *                                            changes_before_send (subject, org)
  *     trace(trace, span): CallTrace          the caller's trace context, sampled;
  *                                            CallTrace.run(fn) runs fn inside it
+ *     baggage(text)                          the `baggage` text the calls carry from here on;
+ *                                            null: the caller leaves its baggage
+ *     spanTexts(): string[]                  what the tracer was handed for each span
  *     tracer(records)                        false: the tracer gives no span
  *     forget()                               clears told, refreshed, reads, asked and spans
  *     told, refreshed: number                unauthenticated() and refresh credential() counts
@@ -511,6 +515,7 @@ export class NativeHost implements SdkSession {
   #signedOut = false;
   #delayMs = 0;
   #broken = false;
+  #extraHeader: string | null = null;
   #onRefresh: Refresh = { kind: "renew" };
   #changeBeforeSend: Identity | null = null;
   #reads = 0;
@@ -557,7 +562,10 @@ export class NativeHost implements SdkSession {
   }
 
   /** Sets what the credential source does, by the tag of the program's source mode. */
-  source(mode: string, args: { ms?: number | null; subject?: string | null; org?: string | null } = {}): void {
+  source(
+    mode: string,
+    args: { ms?: number | null; subject?: string | null; org?: string | null; header?: string | null } = {},
+  ): void {
     const who = (): Identity => {
       if (args.subject === undefined || args.subject === null) throw new Error(`source \`${mode}\` names a subject`);
       if (args.org === undefined || args.org === null) throw new Error(`source \`${mode}\` names an org`);
@@ -567,6 +575,10 @@ export class NativeHost implements SdkSession {
       case "answers_after":
         if (args.ms === undefined || args.ms === null) throw new Error(`source \`${mode}\` names ms`);
         this.#delayMs = args.ms;
+        break;
+      case "answers_with_header":
+        if (args.header === undefined || args.header === null) throw new Error(`source \`${mode}\` names a header`);
+        this.#extraHeader = args.header;
         break;
       case "rejects":
       case "cannot_answer":
@@ -590,6 +602,16 @@ export class NativeHost implements SdkSession {
   /** The caller is inside this trace, sampled. */
   trace(trace: string, span: string): CallTrace {
     return new CallTrace(trace, span);
+  }
+
+  /** The `baggage` text the calls carry from here on; null leaves it. */
+  baggage(text: string | null): void {
+    this.#recorder.baggage = text;
+  }
+
+  /** What the tracer was handed for each span since `forget()`, as text. */
+  spanTexts(): string[] {
+    return [...this.#recorder.texts];
   }
 
   /** Whether the tracer gives a span to each one the core starts. */
@@ -668,7 +690,10 @@ export class NativeHost implements SdkSession {
     return {
       subject: who.subject,
       org: who.org,
-      headers: this.#bearer === null ? {} : { authorization: this.#bearer },
+      headers: {
+        ...(this.#bearer === null ? {} : { authorization: this.#bearer }),
+        ...(this.#extraHeader === null ? {} : { [this.#extraHeader]: "from-the-credential" }),
+      },
     };
   }
 }
@@ -742,6 +767,8 @@ class StorageContextManager implements ContextManager {
 /** W3C `traceparent` of version 00. */
 class TraceparentPropagator implements TextMapPropagator {
   inject(ctx: Context, carrier: unknown, setter: TextMapSetter): void {
+    const baggage = Tracing.owner?.baggage ?? null;
+    if (baggage !== null) setter.set(carrier, "baggage", baggage);
     const span = otelTrace.getSpanContext(ctx);
     if (span === undefined || !otelTrace.isSpanContextValid(span)) return;
     setter.set(carrier, "traceparent", traceparentOf(span));
@@ -760,7 +787,7 @@ class TraceparentPropagator implements TextMapPropagator {
   }
 
   fields(): string[] {
-    return ["traceparent", "tracestate"];
+    return ["traceparent", "tracestate", "baggage"];
   }
 }
 
@@ -771,7 +798,10 @@ class RecordedSpan implements Span {
   #status: SpanStatus = { code: SpanStatusCode.UNSET };
   #ended = false;
 
-  constructor(spanContext: SpanContext, record: SpanRecord) {
+  readonly #note: (...handed: unknown[]) => void;
+
+  constructor(spanContext: SpanContext, record: SpanRecord, note: (...handed: unknown[]) => void) {
+    this.#note = note;
     this.#context = spanContext;
     this.#record = record;
   }
@@ -780,32 +810,39 @@ class RecordedSpan implements Span {
     return this.#context;
   }
 
-  setAttribute(): this {
+  setAttribute(...handed: unknown[]): this {
+    this.#note(...handed);
     return this;
   }
 
-  setAttributes(): this {
+  setAttributes(...handed: unknown[]): this {
+    this.#note(...handed);
     return this;
   }
 
-  addEvent(): this {
+  addEvent(...handed: unknown[]): this {
+    this.#note(...handed);
     return this;
   }
 
-  addLink(): this {
+  addLink(...handed: unknown[]): this {
+    this.#note(...handed);
     return this;
   }
 
-  addLinks(): this {
+  addLinks(...handed: unknown[]): this {
+    this.#note(...handed);
     return this;
   }
 
   setStatus(status: SpanStatus): this {
+    this.#note(status);
     if (!this.#ended) this.#status = status;
     return this;
   }
 
-  updateName(): this {
+  updateName(...handed: unknown[]): this {
+    this.#note(...handed);
     return this;
   }
 
@@ -820,23 +857,28 @@ class RecordedSpan implements Span {
     return !this.#ended;
   }
 
-  recordException(): void {}
+  recordException(...handed: unknown[]): void {
+    this.#note(...handed.map((value) => String(value)));
+  }
 }
 
 /** The spans of one scenario's host. */
 class Recorder {
   records = true;
+  baggage: string | null = null;
+  readonly texts: string[] = [];
   readonly #spans: SpanRecord[] = [];
 
   clear(): void {
     this.#spans.length = 0;
+    this.texts.length = 0;
   }
 
   list(): SpanRecord[] {
     return this.#spans.map((span) => ({ ...span }));
   }
 
-  start(name: string, parent: Context): Span {
+  start(name: string, parent: Context, options?: SpanOptions): Span {
     if (!this.records) return otelTrace.wrapSpanContext(INVALID_SPAN_CONTEXT);
     const above = otelTrace.getSpanContext(parent);
     const known = above !== undefined && otelTrace.isSpanContextValid(above) ? above : undefined;
@@ -852,7 +894,11 @@ class Recorder {
       traceparent: traceparentOf(spanContext),
     };
     this.#spans.push(record);
-    return new RecordedSpan(spanContext, record);
+    const note = (...handed: unknown[]): void => {
+      this.texts.push(JSON.stringify(handed));
+    };
+    note(name, options);
+    return new RecordedSpan(spanContext, record, note);
   }
 }
 
@@ -860,9 +906,9 @@ class Recorder {
 const Tracing: { owner: Recorder | undefined } = { owner: undefined };
 
 class KitTracer {
-  startSpan(name: string, _options?: SpanOptions, ctx?: Context): Span {
+  startSpan(name: string, options?: SpanOptions, ctx?: Context): Span {
     const owner = Tracing.owner;
-    return owner === undefined ? otelTrace.wrapSpanContext(INVALID_SPAN_CONTEXT) : owner.start(name, ctx ?? context.active());
+    return owner === undefined ? otelTrace.wrapSpanContext(INVALID_SPAN_CONTEXT) : owner.start(name, ctx ?? context.active(), options);
   }
 
   startActiveSpan(name: string, ...rest: unknown[]): unknown {

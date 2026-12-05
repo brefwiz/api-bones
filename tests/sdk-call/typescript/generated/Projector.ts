@@ -614,7 +614,7 @@ export class Judge {
     check("code", "code", refusal["code"]);
     check("platform", "platform", refusal["platform"]);
     check("connect", "connect", refusal["connect"]);
-    check("emitter", "emitter", refusal["emitter"]);
+    check("emitter", "emitter", refusal["emitter"] ?? "");
     check("kind", "kind", refusal["page_kind"]);
     check("pages", "pages", refusal["delivered_pages"]);
     check("items", "items", refusal["delivered_items"]);
@@ -658,6 +658,14 @@ export class Judge {
         expected: String(wantRefreshed),
       });
     }
+  }
+
+  /** No span names a key or a value of `baggage`, and there is a span to judge. */
+  static spansOmit(texts: string[], baggage: string): void {
+    if (texts.length === 0) throw new AssertionError({ message: "the tracer started no span" });
+    const recorded = texts.join("\n");
+    const named = baggage.split(/[,=;]/).find((part) => recorded.includes(part));
+    if (named !== undefined) throw new AssertionError({ message: `${JSON.stringify(named)} is in ${recorded}` });
   }
 
   /**

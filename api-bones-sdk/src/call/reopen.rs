@@ -11,7 +11,7 @@ use connectrpc::ConnectError;
 use futures_util::{Stream as FutureStream, StreamExt as _, stream};
 
 use super::abort::AbortFlag;
-use super::attempt::Attempt;
+use super::attempt::{Attempt, LatestAttempt};
 use super::identity::WalkGuard;
 use super::run::{Plan, Route, guarded, is_refused_credential};
 use super::{CALL_BUDGET, CallEnv};
@@ -34,13 +34,17 @@ pub(super) struct Reopen<F> {
     /// Whether the call's one renewal is used, by the open's own replay or by
     /// the first frame's.
     pub(super) spent: AtomicBool,
+    /// The record of the open that produced the live stream.
+    pub(super) latest: Arc<LatestAttempt>,
 }
 
 /// The frames of an open stream that are still to come.
 type Frames<Item> = BoxStream<'static, Result<Item, ConnectError>>;
 
-/// `error` as the caller's, after it told the host when it is a refusal.
-fn told(env: &CallEnv, walk: &WalkGuard, error: ConnectError) -> Error {
+/// `error` as the caller's, with the facts of the response body that failed
+/// when it came from that, after it told the host when it is a refusal.
+fn told(env: &CallEnv, walk: &WalkGuard, latest: &LatestAttempt, error: ConnectError) -> Error {
+    let error = latest.wire().attach(error);
     env.refused(&error, Some(walk), true);
     Error::from(error)
 }
@@ -73,6 +77,7 @@ impl<F> Reopen<F> {
             record: self.record,
             abort: self.abort.as_ref(),
             walk: Some(self.walk.as_ref()),
+            latest: &self.latest,
         }
         .run_with(&mut self.open, &self.carried, &self.spent, renewed)
         .await
@@ -97,8 +102,9 @@ impl<F> Reopen<F> {
             stream::once(async move {
                 let mut this = self;
                 let (first, rest) = this.first_frame(items).await;
-                let (env, walk) = (this.env, this.walk);
-                let rest = rest.map(move |item| item.map_err(|error| told(&env, &walk, error)));
+                let (env, walk, latest) = (this.env, this.walk, this.latest);
+                let rest =
+                    rest.map(move |item| item.map_err(|error| told(&env, &walk, &latest, error)));
                 stream::iter(first).chain(rest)
             })
             .flatten(),
@@ -137,7 +143,8 @@ impl<F> Reopen<F> {
         if !matches!(first, Some(Err(_))) {
             self.env.answered();
         }
-        let first = first.map(|frame| frame.map_err(|error| told(&self.env, &self.walk, error)));
+        let first = first
+            .map(|frame| frame.map_err(|error| told(&self.env, &self.walk, &self.latest, error)));
         (first, items)
     }
 
@@ -158,7 +165,7 @@ impl<F> Reopen<F> {
         Fut: Future<Output = Result<S, ConnectError>>,
     {
         if self.spent.swap(true, Ordering::SeqCst) {
-            return Err(told(&self.env, &self.walk, refused));
+            return Err(told(&self.env, &self.walk, &self.latest, refused));
         }
         let budget = api_bones_rt::Instant::now() + CALL_BUDGET;
         let (env, walk, carried) = (&self.env, &*self.walk, &self.carried);
@@ -166,7 +173,7 @@ impl<F> Reopen<F> {
             Ok(renewal(env, walk, carried, refused).await)
         })
         .await
-        .map_err(|error| told(&self.env, &self.walk, error))?;
+        .map_err(|error| told(&self.env, &self.walk, &self.latest, error))?;
         self.open(Some(renewal?)).await.map_err(Error::from)
     }
 }

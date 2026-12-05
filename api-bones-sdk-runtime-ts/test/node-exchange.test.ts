@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as http2 from "node:http2";
 import * as net from "node:net";
@@ -8,10 +8,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { X509Certificate } from "node:crypto";
 import * as tls from "node:tls";
+import { promisify } from "node:util";
 import * as v8 from "node:v8";
 import * as vm from "node:vm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { EXCHANGE_SLOT, createNodeExchange, installNodeExchange, type ExchangeRequest, type NodeExchange } from "../src/node-exchange.js";
+import { EXCHANGE_SLOT, createNodeExchange, installNodeExchange, type ExchangeRequest, type ExchangeWire, type NodeExchange } from "../src/node-exchange.js";
 
 v8.setFlagsFromString("--expose-gc");
 
@@ -26,7 +27,7 @@ interface Peer {
   stop(): Promise<void>;
 }
 
-async function listen(either: http2.Http2Server | http2.Http2SecureServer, where: number | string): Promise<Peer> {
+async function listen(either: http2.Http2Server | http2.Http2SecureServer, where: number | string, address = "127.0.0.1"): Promise<Peer> {
   const server = either as http2.Http2Server;
   const sessions: http2.ServerHttp2Session[] = [];
   let closed = 0;
@@ -39,7 +40,7 @@ async function listen(either: http2.Http2Server | http2.Http2SecureServer, where
     });
     session.on("error", () => undefined);
   });
-  await new Promise<void>((resolve) => (typeof where === "number" ? server.listen(where, "127.0.0.1", resolve) : server.listen(where, resolve)));
+  await new Promise<void>((resolve) => (typeof where === "number" ? server.listen(where, address, resolve) : server.listen(where, resolve)));
   const port = typeof where === "number" ? (server.address() as AddressInfo).port : 0;
   return {
     port,
@@ -74,6 +75,9 @@ function request(port: number, overrides: Partial<ExchangeRequest> = {}): Exchan
     signal: new AbortController().signal,
     peerAdmissible: null,
     destinationAdmissible: null,
+    recordWire: null,
+    peers: null,
+    background: false,
     ...overrides,
   };
 }
@@ -83,6 +87,31 @@ async function read(body: ReadableStream<Uint8Array>): Promise<string> {
   let text = "";
   for await (const chunk of body as unknown as AsyncIterable<Uint8Array>) text += decoder.decode(chunk, { stream: true });
   return text;
+}
+
+/** Calls a peer that drops the TCP connection after the first chunk, and checks how the body fails. */
+async function expectDropMidBodyToStateNoStreamReset(
+  either: http2.Http2Server | http2.Http2SecureServer,
+  call: (port: number) => ExchangeRequest,
+): Promise<void> {
+  const server = either as http2.Http2Server;
+  const connections: Socket[] = [];
+  server.on("connection", (socket) => connections.push(socket));
+  server.on("stream", (stream) => {
+    stream.on("error", () => undefined);
+    stream.respond({ ":status": 200 });
+    stream.write("first");
+    globalThis.setTimeout(() => connections[0].destroy(), 30);
+  });
+  const peer = await listen(server, 0);
+  try {
+    const response = await host.exchange(call(peer.port));
+    const dropped = await read(response.body).catch((error: Error & { wire: ExchangeWire }) => error);
+    expect(dropped).toMatchObject({ message: expect.stringMatching(/closed before it ended/), wire: { stage: "after_response_head" } });
+    expect(dropped).not.toHaveProperty("wire.streamReset");
+  } finally {
+    await peer.stop();
+  }
 }
 
 /** The RST_STREAM code of the next stream the peer closes. */
@@ -205,6 +234,24 @@ describe("the exchange over h2c", () => {
     try {
       for (let i = 0; i < 3; i += 1) await read((await host.exchange(request(peer.port, { generation: 1 }))).body);
       expect(peer.sessions.length).toBe(1);
+    } finally {
+      await peer.stop();
+    }
+  });
+
+  it("keeps a session per peer set of one (owner, connect, generation)", async () => {
+    const peer = await h2c((stream) => {
+      stream.respond({ ":status": 200 });
+      stream.end("ok");
+    });
+    try {
+      const first = ["spiffe://example.test/svc/ledger-a"];
+      const second = ["spiffe://example.test/svc/ledger-b"];
+      for (const peers of [first, second, null]) await read((await host.exchange(request(peer.port, { generation: 1, peers }))).body);
+      expect(peer.sessions.length).toBe(3);
+      // An equal set of another array is the same pool.
+      for (const peers of [[...first], [...second], null]) await read((await host.exchange(request(peer.port, { generation: 1, peers }))).body);
+      expect(peer.sessions.length).toBe(3);
     } finally {
       await peer.stop();
     }
@@ -360,6 +407,114 @@ describe("the exchange over h2c", () => {
     }
   });
 
+  it("records the facts of an abort after the request write once, before abort() returns", async () => {
+    let arrived = false;
+    const peer = await h2c(() => {
+      arrived = true;
+    });
+    try {
+      const abort = new AbortController();
+      const records: ExchangeWire[] = [];
+      const pending = host.exchange(request(peer.port, { body: encoder.encode("body"), signal: abort.signal, recordWire: (wire) => records.push(wire) }));
+      pending.catch(() => undefined);
+      await settled(() => arrived);
+      abort.abort();
+      expect(records).toEqual([expect.objectContaining({ stage: "after_request_write", remoteAddress: "127.0.0.1", remotePort: peer.port })]);
+      expect(records[0].bytesWritten).toBeGreaterThan(0);
+      await expect(pending).rejects.toMatchObject({ name: "AbortError", wire: { stage: "after_request_write" } });
+      expect(records.length).toBe(1);
+    } finally {
+      await peer.stop();
+    }
+  });
+
+  it("records after_response_head before cancel() of an open body returns, and nothing for a later abort", async () => {
+    const peer = await h2c((stream) => {
+      stream.respond({ ":status": 200 });
+      stream.write("first");
+    });
+    try {
+      const abort = new AbortController();
+      const records: ExchangeWire[] = [];
+      const over = { signal: abort.signal, recordWire: (wire: ExchangeWire) => records.push(wire) };
+      const reader = (await host.exchange(request(peer.port, over))).body.getReader();
+      await reader.read();
+      const cancelled = reader.cancel();
+      expect(records.map((wire) => wire.stage)).toEqual(["after_response_head"]);
+      await cancelled;
+      abort.abort();
+      expect(records.length).toBe(1);
+      // The second call rides the pooled connection.
+      const again = (await host.exchange(request(peer.port, { recordWire: over.recordWire }))).body.getReader();
+      await again.read();
+      await again.cancel();
+      expect(records[1].stage).toBe("reused_after_response_head");
+    } finally {
+      await peer.stop();
+    }
+  });
+
+  it("records nothing once the body ended", async () => {
+    const peer = await h2c((stream) => {
+      stream.respond({ ":status": 200 });
+      stream.end("done");
+    });
+    try {
+      const abort = new AbortController();
+      const records: ExchangeWire[] = [];
+      const response = await host.exchange(request(peer.port, { signal: abort.signal, recordWire: (wire) => records.push(wire) }));
+      await read(response.body);
+      abort.abort();
+      expect(records).toEqual([]);
+    } finally {
+      await peer.stop();
+    }
+  });
+
+  it("tolerates a null sink and one that throws", async () => {
+    const peer = await h2c((stream) => {
+      stream.respond({ ":status": 200 });
+      stream.write("first");
+    });
+    try {
+      const throwing = (): void => {
+        throw new Error("the sink is gone");
+      };
+      for (const recordWire of [null, throwing]) {
+        const reader = (await host.exchange(request(peer.port, { recordWire }))).body.getReader();
+        await reader.read();
+        await expect(reader.cancel()).resolves.toBeUndefined();
+      }
+    } finally {
+      await peer.stop();
+    }
+  });
+
+  it("states the facts of a failed dial on its rejection, leaving out what it never learned", async () => {
+    const peer = await h2c(() => undefined);
+    const port = peer.port;
+    await peer.stop();
+    await expect(host.exchange(request(port))).rejects.toMatchObject({ code: "ECONNREFUSED", wire: { stage: "tcp_connect", remoteAddress: "127.0.0.1", remotePort: port } });
+    const wire = await host.exchange(request(port)).catch((error: { wire: ExchangeWire }) => error.wire);
+    expect(Object.keys(wire).sort()).toEqual(["remoteAddress", "remotePort", "stage"]);
+  });
+
+  it("states the h2 code of a stream the peer reset on the body's error", async () => {
+    const peer = await h2c((stream) => {
+      // `close(code)` ends the writable side first. Awaiting trailers keeps END_STREAM off that
+      // last frame, so the caller sees a reset and not a body that ended.
+      stream.respond({ ":status": 200 }, { waitForTrailers: true });
+      stream.write("first");
+      globalThis.setTimeout(() => stream.close(http2.constants.NGHTTP2_INTERNAL_ERROR), 30);
+    });
+    try {
+      const response = await host.exchange(request(peer.port));
+      await expect(read(response.body)).rejects.toMatchObject({ wire: { stage: "after_response_head", h2Code: http2.constants.NGHTTP2_INTERNAL_ERROR, streamReset: true } });
+    } finally {
+      await peer.stop();
+    }
+  });
+
   it("rejects with the connection's error when nothing listens", async () => {
     const peer = await h2c(() => undefined);
     const port = peer.port;
@@ -470,22 +625,7 @@ describe("the exchange over h2c", () => {
   });
 
   it("errors the body when the connection drops before the stream ended", async () => {
-    const connections: Socket[] = [];
-    const server = http2.createServer();
-    server.on("connection", (socket) => connections.push(socket));
-    server.on("stream", (stream) => {
-      stream.on("error", () => undefined);
-      stream.respond({ ":status": 200 });
-      stream.write("first");
-      globalThis.setTimeout(() => connections[0].destroy(), 30);
-    });
-    const peer = await listen(server, 0);
-    try {
-      const response = await host.exchange(request(peer.port));
-      await expect(read(response.body)).rejects.toThrow(/closed before it ended/);
-    } finally {
-      await peer.stop();
-    }
+    await expectDropMidBodyToStateNoStreamReset(http2.createServer(), (port) => request(port));
   });
 
   it("lets go of the process once no call uses the session, and reuses it for the next call", async () => {
@@ -518,6 +658,175 @@ describe("the exchange over h2c", () => {
       expect((await reader.read()).value?.byteLength).toBeGreaterThan(0);
       await reader.cancel();
       expect(await reset.code).toBe(NGHTTP2_CANCEL);
+    } finally {
+      await peer.stop();
+    }
+  });
+
+  /** A peer whose streams answer one chunk and stay open until the test ends them, by `x-name`. */
+  async function watched(): Promise<{ peer: Peer; streams: Map<string, http2.ServerHttp2Stream> }> {
+    const streams = new Map<string, http2.ServerHttp2Stream>();
+    const peer = await h2c((stream, headers) => {
+      streams.set(String(headers["x-name"]), stream);
+      stream.respond({ ":status": 200 });
+      stream.write("first");
+    });
+    return { peer, streams };
+  }
+
+  /** Opens a stream and leaves a read of it pending. */
+  async function beingRead(port: number, name: string, background: boolean) {
+    const response = await host.exchange(request(port, { headers: [["x-name", name]], background }));
+    const reader = response.body.getReader();
+    expect((await reader.read()).done).toBe(false);
+    const next = reader.read();
+    await new Promise((resolve) => globalThis.setImmediate(resolve));
+    return { reader, next };
+  }
+
+  it("never holds the process for a background watch whose body is being read", async () => {
+    const { peer, streams } = await watched();
+    try {
+      await within(5000, () => !clientSocketActive());
+      const watch = await beingRead(peer.port, "watch", true);
+      expect(clientSocketActive()).toBe(false);
+      streams.get("watch")?.write("second");
+      expect(new TextDecoder().decode((await watch.next).value)).toBe("second");
+      expect(clientSocketActive()).toBe(false);
+      await watch.reader.cancel();
+    } finally {
+      await peer.stop();
+    }
+  });
+
+  it("holds the process for a foreground call whose body is being read", async () => {
+    const { peer, streams } = await watched();
+    try {
+      const call = await beingRead(peer.port, "call", false);
+      expect(clientSocketActive()).toBe(true);
+      streams.get("call")?.end();
+      expect((await call.next).done).toBe(true);
+      await within(5000, () => !clientSocketActive());
+    } finally {
+      await peer.stop();
+    }
+  });
+
+  it("holds a shared session only while a call that is not background uses it", async () => {
+    const { peer, streams } = await watched();
+    try {
+      await within(5000, () => !clientSocketActive());
+      const watch = await beingRead(peer.port, "watch", true);
+      expect(clientSocketActive()).toBe(false);
+      const call = await beingRead(peer.port, "call", false);
+      expect(clientSocketActive()).toBe(true);
+      const second = await beingRead(peer.port, "second-watch", true);
+      expect(clientSocketActive()).toBe(true);
+      streams.get("call")?.end();
+      expect((await call.next).done).toBe(true);
+      await within(5000, () => !clientSocketActive());
+      expect(peer.sessions.length).toBe(1);
+      await watch.reader.cancel();
+      await second.reader.cancel();
+    } finally {
+      await peer.stop();
+    }
+  });
+});
+
+describe("giving up a call whose request body is still queued", () => {
+  /** A peer with a small stream window: it never reads a stalled request and echoes every other one. */
+  async function stalling(answerStalled: (stream: http2.ServerHttp2Stream) => void) {
+    const reset = resetCode();
+    const stalled: http2.ServerHttp2Stream[] = [];
+    const server = http2.createServer({ settings: { initialWindowSize: 1024 } });
+    server.on("stream", (stream, headers) => {
+      stream.on("error", () => undefined);
+      if (headers["x-stall"] === "yes") {
+        stalled.push(stream);
+        reset.watch(stream);
+        answerStalled(stream);
+        return;
+      }
+      let text = "";
+      stream.on("data", (chunk: Buffer) => {
+        text += chunk.toString("utf8");
+      });
+      stream.on("end", () => {
+        stream.respond({ ":status": 200 });
+        stream.end(`echo:${text}`);
+      });
+    });
+    const peer = await listen(server, 0);
+    const call = async (text: string) => read((await host.exchange(request(peer.port, { body: encoder.encode(text) }))).body);
+    // The pooled session has applied the peer's window before the large body is sent.
+    expect(await call("first")).toBe("echo:first");
+    const large = (overrides: Partial<ExchangeRequest> = {}) => request(peer.port, { headers: [["x-stall", "yes"]], body: new Uint8Array(1 << 20), ...overrides });
+    return { peer, reset: reset.code, stalled, call, large };
+  }
+
+  const pause = (ms: number) => new Promise<void>((resolve) => globalThis.setTimeout(resolve, ms));
+
+  /** Rejects when `work` has not settled after `ms`. */
+  async function bounded<T>(ms: number, work: Promise<T>): Promise<T> {
+    let timer: ReturnType<typeof globalThis.setTimeout> | undefined;
+    const late = new Promise<never>((_resolve, reject) => {
+      timer = globalThis.setTimeout(() => reject(new Error(`not settled after ${ms} ms`)), ms);
+    });
+    try {
+      return await Promise.race([work, late]);
+    } finally {
+      globalThis.clearTimeout(timer);
+    }
+  }
+
+  /** Runs `giveUp` and answers how long a 50 ms timer set at that moment took to fire. */
+  function timedFrom(giveUp: () => void): Promise<number> {
+    const started = globalThis.performance.now();
+    const fired = new Promise<number>((resolve) => globalThis.setTimeout(() => resolve(globalThis.performance.now() - started), 50));
+    giveUp();
+    return fired;
+  }
+
+  /** The thread stayed free, the stream was reset with CANCEL and the session serves the next call. */
+  async function releasedAndServing(elapsed: Promise<number>, { reset, call }: Pick<Awaited<ReturnType<typeof stalling>>, "reset" | "call">) {
+    expect(await elapsed).toBeLessThan(200);
+    expect(await bounded(1000, reset)).toBe(NGHTTP2_CANCEL);
+    expect(await bounded(1000, call("next"))).toBe("echo:next");
+    await within(5000, () => !clientSocketActive());
+  }
+
+  it("rejects an aborted call, resets with CANCEL, keeps the thread free and serves the next call", async () => {
+    const { peer, reset, stalled, call, large } = await stalling(() => undefined);
+    try {
+      const abort = new AbortController();
+      const pending = host.exchange(large({ signal: abort.signal }));
+      pending.catch(() => undefined);
+      await settled(() => stalled.length === 1);
+      await pause(50);
+      const elapsed = timedFrom(() => abort.abort());
+      await expect(bounded(1000, pending)).rejects.toMatchObject({ name: "AbortError", wire: { stage: "reused_before_request_write" } });
+      await releasedAndServing(elapsed, { reset, call });
+    } finally {
+      await peer.stop();
+    }
+  });
+
+  it("cancels a response body, resets with CANCEL, keeps the thread free and serves the next call", async () => {
+    const { peer, reset, call, large } = await stalling((stream) => {
+      stream.respond({ ":status": 200 });
+      stream.write("early");
+    });
+    try {
+      const reader = (await bounded(1000, host.exchange(large()))).body.getReader();
+      expect(new TextDecoder().decode((await reader.read()).value)).toBe("early");
+      await pause(50);
+      let cancelled: Promise<void> = Promise.resolve();
+      const elapsed = timedFrom(() => {
+        cancelled = reader.cancel();
+      });
+      await bounded(1000, cancelled);
+      await releasedAndServing(elapsed, { reset, call });
     } finally {
       await peer.stop();
     }
@@ -575,6 +884,7 @@ describe("releasing an owner", () => {
 
   it("cannot be replaced on the exchange", () => {
     expect(Object.isFrozen(host.exchange)).toBe(true);
+    expect(host.exchange.keysPeers).toBe(true);
   });
 });
 
@@ -705,6 +1015,29 @@ describe("the exchange over TLS", () => {
   function tlsRequest(port: number, material: { ca: string | null; cert: string | null; key: string | null }, extra: Partial<ExchangeRequest> = {}): ExchangeRequest {
     return request(port, { connect: { tcp: { host: "127.0.0.1", port, servername: "ignored.example", tls: material } }, generation: 1, ...extra });
   }
+
+  it("states the negotiated TLS version and ALPN of a connection", async () => {
+    const server = http2.createSecureServer({ key: leafKey, cert: leaf });
+    server.on("stream", (stream) => {
+      stream.on("error", () => undefined);
+    });
+    const peer = await listen(server, 0);
+    try {
+      const abort = new AbortController();
+      const records: ExchangeWire[] = [];
+      let arrived = false;
+      server.on("stream", () => {
+        arrived = true;
+      });
+      const pending = host.exchange(tlsRequest(peer.port, { ca, cert: null, key: null }, { peerAdmissible: () => undefined, signal: abort.signal, recordWire: (wire) => records.push(wire) }));
+      pending.catch(() => undefined);
+      await settled(() => arrived);
+      abort.abort();
+      expect(records[0]).toMatchObject({ stage: "after_request_write", tlsVersion: "TLSv1.3", alpn: "h2" });
+    } finally {
+      await peer.stop();
+    }
+  });
 
   it("hands the verified chain, leaf first, to the peer check instead of a hostname check", async () => {
     const peer = await secure();
@@ -838,6 +1171,40 @@ describe("the exchange over TLS", () => {
     }
   });
 
+  it("trusts the certificates of NODE_EXTRA_CA_CERTS when the supplied trust is null", async () => {
+    const peer = await secure();
+    // The variable is read at process start, so the call runs in a process of its own.
+    const script = `
+      import { createNodeExchange } from ${JSON.stringify(new URL("../src/node-exchange.ts", import.meta.url).href)};
+      const host = createNodeExchange();
+      try {
+        const response = await host.exchange({
+          connect: { tcp: { host: "127.0.0.1", port: ${peer.port}, servername: "ignored.example", tls: { ca: null, cert: null, key: null } } },
+          owner: "module-a", generation: 1, method: "POST", path: "/pkg.Svc/Method", headers: [], body: new Uint8Array(),
+          signal: new AbortController().signal, peerAdmissible: () => undefined, destinationAdmissible: null, recordWire: null, peers: null,
+        });
+        for await (const chunk of response.body) process.stdout.write(chunk);
+      } catch (error) {
+        process.stdout.write("refused:" + error.code);
+      } finally {
+        host.close();
+      }
+    `;
+    const outcome = async (extra: string | undefined) => {
+      const env = { ...process.env };
+      delete env.NODE_EXTRA_CA_CERTS;
+      if (extra !== undefined) env.NODE_EXTRA_CA_CERTS = extra;
+      const args = ["--experimental-strip-types", "--input-type=module", "--eval", script];
+      return (await promisify(execFile)(process.execPath, args, { env, timeout: 10_000 })).stdout;
+    };
+    try {
+      expect(await outcome(join(directory, "ca.pem"))).toBe("secure");
+      expect(await outcome(undefined)).toMatch(/^refused:(UNABLE_TO_|SELF_SIGNED_)/);
+    } finally {
+      await peer.stop();
+    }
+  });
+
   it("presents the supplied client certificate", async () => {
     const subjects: Array<string | undefined> = [];
     const peer = await secure((subject) => subjects.push(subject));
@@ -856,6 +1223,43 @@ describe("the exchange over TLS", () => {
       await read((await host.exchange(tlsRequest(peer.port, { ca, cert: null, key: null }, { owner: "module-a", peerAdmissible: admit }))).body);
       await read((await host.exchange(tlsRequest(peer.port, { ca, cert: null, key: null }, { owner: "module-b", peerAdmissible: admit }))).body);
       expect(peer.sessions.length).toBe(2);
+    } finally {
+      await peer.stop();
+    }
+  });
+
+  it("states no stream reset when the peer drops the TCP connection mid-body", async () => {
+    await expectDropMidBodyToStateNoStreamReset(http2.createSecureServer({ key: leafKey, cert: leaf }), (port) =>
+      tlsRequest(port, { ca, cert: null, key: null }, { peerAdmissible: () => undefined }),
+    );
+  });
+
+  it.each(["127.0.0.1", "::1"])("connects to localhost when the peer listens on %s only", async (address) => {
+    const server = http2.createSecureServer({ key: leafKey, cert: leaf });
+    server.on("stream", (stream) => {
+      stream.on("error", () => undefined);
+      stream.respond({ ":status": 200 });
+      stream.end("secure");
+    });
+    const peer = await listen(server, 0, address);
+    try {
+      const named = request(peer.port, {
+        connect: { tcp: { host: "localhost", port: peer.port, servername: "localhost", tls: { ca, cert: null, key: null } } },
+        generation: 1,
+        peerAdmissible: () => undefined,
+      });
+      expect(await read((await host.exchange(named)).body)).toBe("secure");
+    } finally {
+      await peer.stop();
+    }
+  });
+
+  it("counts the bytes it read when the peer refuses the client certificate", async () => {
+    const peer = await secure(() => undefined, { rejectUnauthorized: true });
+    try {
+      const refused = await host.exchange(tlsRequest(peer.port, { ca, cert: null, key: null }, { peerAdmissible: () => undefined })).catch((error: { wire: ExchangeWire }) => error);
+      expect(refused).toHaveProperty("wire.bytesRead");
+      expect((refused as { wire: ExchangeWire }).wire.bytesRead).toBeGreaterThan(0);
     } finally {
       await peer.stop();
     }

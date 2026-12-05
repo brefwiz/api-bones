@@ -112,30 +112,33 @@ e2e-doctest-stream: ## Run the stream crate's doctests (compiles; the prebuild j
 # each with its own world and loopback server) and the package's unit tests.
 # The canary compares against the goldens, so they are recorded first in the
 # same checkout; a fixture change then never leaves stale goldens in the way of
-# the run that records them. Each graded run is a recipe line that is one cargo
-# command with literal arguments, and the target is a prerequisite of
-# ci-e2e-lane-0: the feature-closure checker reads the run from that job's make
-# target, and it reads no Make variable and no recursive make. Each suite writes
-# its JUnit beside CUCUMBER_OUT_JUNIT, under a stem the rust lane's later suites
-# do not overwrite.
+# the run that records them. One recipe line records and tars every artifact
+# there is to commit: each recorder runs even when an earlier one failed, and
+# the line then fails, before any graded run. Each graded run is a recipe line
+# that is one cargo command with literal arguments, and the target is a
+# prerequisite of ci-e2e-lane-0: the feature-closure checker reads the run from
+# that job's make target, and it reads no Make variable and no recursive make.
+# Each suite writes its JUnit beside CUCUMBER_OUT_JUNIT, under a stem the rust
+# lane's later suites do not overwrite.
 e2e-sdk-call-rust: export CARGO_PROFILE_DEV_DEBUG := 0
 e2e-sdk-call-rust: export CARGO_PROFILE_TEST_DEBUG := 0
 e2e-sdk-call-rust: export CUCUMBER_OUT_JUNIT := $(CURDIR)/target/cucumber-junit-sdk-call.xml
-e2e-sdk-call-rust: ## Compile the sdk-call contract package, record the goldens and manifest, run its test targets
+e2e-sdk-call-rust: ## Compile the sdk-call contract package, record every artifact to commit, run its test targets
 	cargo test --locked --no-run --timings -p api-bones-sdk-call-contract-rust --tests
 	@mkdir -p target && rm -f target/sdk-goldens.tar.gz
 	@set -u; status=0; \
 	SDK_CALL_GOLDEN=record cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call_direct || status=1; \
 	if [ -d $(SDK_CALL_ROOT)/golden ]; then tar -czf target/sdk-goldens.tar.gz -C $(SDK_CALL_ROOT) golden || status=1; fi; \
+	SDK_CALL_MANIFEST=record cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --lib the_committed_manifest_is_what_the_corpus_renders || status=1; \
+	$(MAKE) --no-print-directory sdk-call-record || status=1; \
 	exit $$status
-	SDK_CALL_MANIFEST=record cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --lib the_committed_manifest_is_what_the_corpus_renders
-	$(MAKE) --no-print-directory sdk-call-record-generated
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call_direct
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test ffi_call
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call_ffi
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_client_identity
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_cookie_jar
+	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_credential_peers
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_error_catalogs
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_fleet_identity
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_host_capability

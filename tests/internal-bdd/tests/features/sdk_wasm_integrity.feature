@@ -30,7 +30,7 @@ Feature: The generated SDK refuses a wasm module or wrapper that is not the one 
   Scenario: A runtime stamped for the boundary before the core's is refused
     Given the SDK caller is "ada" of organization "acme"
     And a server that counts the connections it accepts
-    When the caller opens an SDK whose runtime speaks boundary version 1
+    When the caller opens an SDK whose runtime speaks boundary version 2
     Then the call is refused with the code "SDK_BOUNDARY_MISMATCH"
-    And the refusal names core boundary 2 and runtime boundary 1
+    And the refusal names core boundary 3 and runtime boundary 2
     And the server accepted 0 connections

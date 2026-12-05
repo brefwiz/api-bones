@@ -1,0 +1,176 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "04b9d3f91b666aeb2d22971af6f617b142ba094a104a53f20a78fbbff4da3a2d",
+  "fixture_sha256": "0d46e23b7ce1c9df3903dcdfcb7da3709486740836969d0fab482ec845aa0456",
+  "feature": "sdk_call",
+  "line": 1031,
+  "title": "Every kind of call carries the caller's baggage [the widget \"w1\" has the parts \"p1|p2\", the caller lists the parts of the widget \"w1\" through the SDK, the caller received the part pages \"p1|p2\"]",
+  "steps": [
+    {
+      "text": "the widgets server has the widget \"w1\" named \"Anvil\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "id": "w1",
+            "name": "Anvil",
+            "op": "widget"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the widget \"w1\" has the parts \"p1|p2\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "op": "parts",
+            "pages": [
+              [
+                "p1"
+              ],
+              [
+                "p2"
+              ]
+            ],
+            "widget": "w1"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller carries the baggage \"userId=alice,isProduction=false\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.baggage",
+          "text": "userId=alice,isProduction=false"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller lists the parts of the widget \"w1\" through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "list.open",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "widgets",
+          "method": "list_widget_parts",
+          "args": {
+            "widget_id": "w1"
+          }
+        },
+        {
+          "op": "list.span",
+          "id": "o3",
+          "of": "o2"
+        },
+        {
+          "op": "walk",
+          "id": "o4",
+          "of": "o2",
+          "by": "pages",
+          "scoped": "none"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "opened"
+        },
+        "o3": {
+          "kind": "span",
+          "traceparent": "@tp1"
+        },
+        "o4": {
+          "items": [
+            "p1",
+            "p2"
+          ],
+          "kind": "walk",
+          "over": true,
+          "pages": [
+            {
+              "from_cache": false,
+              "has_next": true,
+              "items": [
+                "p1"
+              ],
+              "revision": true
+            },
+            {
+              "from_cache": false,
+              "has_next": false,
+              "items": [
+                "p2"
+              ],
+              "revision": true
+            }
+          ],
+          "refusal": null
+        }
+      }
+    },
+    {
+      "text": "the caller received the part pages \"p1|p2\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.pages",
+          "of": "o2",
+          "eq": [
+            [
+              "p1"
+            ],
+            [
+              "p2"
+            ]
+          ]
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "every request the server saw carried the baggage \"userId=alice,isProduction=false\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": "userId=alice,isProduction=false",
+            "op": "baggage"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

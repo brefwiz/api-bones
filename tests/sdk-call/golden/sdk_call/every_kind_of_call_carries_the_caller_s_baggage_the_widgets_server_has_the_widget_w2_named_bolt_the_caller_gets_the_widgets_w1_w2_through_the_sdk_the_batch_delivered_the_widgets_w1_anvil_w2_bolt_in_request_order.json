@@ -1,0 +1,156 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "04b9d3f91b666aeb2d22971af6f617b142ba094a104a53f20a78fbbff4da3a2d",
+  "fixture_sha256": "0d46e23b7ce1c9df3903dcdfcb7da3709486740836969d0fab482ec845aa0456",
+  "feature": "sdk_call",
+  "line": 1031,
+  "title": "Every kind of call carries the caller's baggage [the widgets server has the widget \"w2\" named \"Bolt\", the caller gets the widgets \"w1,w2\" through the SDK, the batch delivered the widgets \"w1=Anvil,w2=Bolt\" in request order]",
+  "steps": [
+    {
+      "text": "the widgets server has the widget \"w1\" named \"Anvil\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "id": "w1",
+            "name": "Anvil",
+            "op": "widget"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the widgets server has the widget \"w2\" named \"Bolt\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "id": "w2",
+            "name": "Bolt",
+            "op": "widget"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller carries the baggage \"userId=alice,isProduction=false\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.baggage",
+          "text": "userId=alice,isProduction=false"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller gets the widgets \"w1,w2\" through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "batch.open",
+          "id": "o2",
+          "sdk": "o1",
+          "ids": [
+            "w1",
+            "w2"
+          ]
+        },
+        {
+          "op": "batch.read",
+          "id": "o3",
+          "of": "o2"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "opened"
+        },
+        "o3": {
+          "kind": "values",
+          "of": [
+            {
+              "fields": {
+                "id": "w1",
+                "kind": "",
+                "name": "Anvil"
+              },
+              "kind": "value",
+              "message": "contract.v1.Widget"
+            },
+            {
+              "fields": {
+                "id": "w2",
+                "kind": "",
+                "name": "Bolt"
+              },
+              "kind": "value",
+              "message": "contract.v1.Widget"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "text": "the batch delivered the widgets \"w1=Anvil,w2=Bolt\" in request order",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.batch",
+          "of": "o3",
+          "eq": [
+            {
+              "id": "w1",
+              "name": "Anvil"
+            },
+            {
+              "id": "w2",
+              "name": "Bolt"
+            }
+          ],
+          "in_order": true
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "every request the server saw carried the baggage \"userId=alice,isProduction=false\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": "userId=alice,isProduction=false",
+            "op": "baggage"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

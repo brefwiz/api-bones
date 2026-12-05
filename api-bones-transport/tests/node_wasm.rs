@@ -21,15 +21,18 @@ use std::time::Duration;
 use api_bones_rt::{NoRandomSource, fill_random, sleep};
 use api_bones_transport::anchor::ServerAnchor;
 use api_bones_transport::identity::{
-    INSECURE_ANCHORED_PEER, INSECURE_IN_FLEET, PEER_ANCHOR_REFUSED, PEER_DESTINATION_REFUSED,
-    PEER_IDENTITY_REFUSED, Refusal, UNUSABLE_ANCHOR, UNUSABLE_PEER_IDENTITY,
-    WORKLOAD_IDENTITY_UNAVAILABLE,
+    INSECURE_ANCHORED_PEER, INSECURE_IN_FLEET, PEER_ANCHOR_REFUSED, PEER_CHAIN_REFUSED,
+    PEER_DESTINATION_REFUSED, PEER_IDENTITY_REFUSED, PEER_SET_UNANCHORED, Refusal, UNUSABLE_ANCHOR,
+    UNUSABLE_PEER_IDENTITY, WORKLOAD_IDENTITY_UNAVAILABLE,
 };
 use api_bones_transport::{
-    ClientIdentity, ClientPresentation, CookieJar, HttpTransport, PeerPolicy,
+    Background, ClientIdentity, ClientPresentation, CookieJar, HttpTransport, PeerPin, PeerPolicy,
+    WireErrorCode, WireFacts, WireRecorder, WireStage, wire_facts,
 };
 use buffa_types::google::protobuf::StringValue;
-use connectrpc::client::{CallOptions, ClientConfig, ClientTransport, call_unary, full_body};
+use connectrpc::client::{
+    BoxFuture, CallOptions, ClientBody, ClientConfig, ClientTransport, call_unary, full_body,
+};
 use connectrpc::{ConnectError, ErrorCode, HasMessageView, Spec, StreamType};
 use http::Uri;
 use js_sys::{Function, Object, Reflect};
@@ -37,6 +40,9 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_test::wasm_bindgen_test;
 use x509_parser::prelude::{FromDer as _, GeneralName, X509Certificate};
 
+#[path = "support/test_server.rs"]
+mod test_server;
+use test_server::server;
 #[path = "support/tls_fixtures.rs"]
 mod tls_fixtures;
 use tls_fixtures::{CA_A, CA_B, LEAF_OF_A, client_pair, client_pair_of};
@@ -102,6 +108,12 @@ const scripts = {
 state.push = (id) => state.stream.enqueue(frame(id));
 state.end = () => state.stream.close();
 
+// Reports each payload of `state.wires`; none is a host that never calls
+// `recordWire`.
+const record = (request) => {
+  for (const wire of JSON.parse(state.wires ?? "[]")) request.recordWire?.(wire);
+};
+
 globalThis[slot] = (request) => {
   seen.push(request);
   if (!("unix" in request.connect)) open.add(request.owner);
@@ -155,6 +167,15 @@ globalThis[slot] = (request) => {
       state.verdict = request.peerAdmissible(state.leaf.split(",").map(decode));
       return Promise.reject(Object.assign(new Error("closed"), { code: "ECONNRESET" }));
     }
+    // As "chain", but a server whose chain is admitted answers.
+    case "checked": {
+      state.verdict = request.peerAdmissible(state.leaf.split(",").map(decode));
+      if (state.verdict !== undefined) {
+        return Promise.reject(Object.assign(new Error("closed"), { code: "ECONNRESET" }));
+      }
+      state.served = (state.served ?? 0) + 1;
+      return Promise.resolve({ status: 200, headers: [], body: null });
+    }
     case "verify":
       return Promise.reject(Object.assign(new Error("chain"), { code: "UNABLE_TO_VERIFY_LEAF_SIGNATURE" }));
     case "abort":
@@ -163,12 +184,26 @@ globalThis[slot] = (request) => {
       return Promise.reject(new DOMException("slow", "TimeoutError"));
     case "no-status":
       return Promise.resolve({ status: 0, headers: [], body: null });
+    case "hang":
+      return new Promise((_, reject) => {
+        request.signal.addEventListener("abort", () => {
+          record(request);
+          reject(new DOMException("gone", "AbortError"));
+        });
+      });
+    case "open-body":
+      return Promise.resolve({
+        status: 200,
+        headers: [],
+        body: new ReadableStream({ cancel: () => record(request) }),
+      });
     default:
       return Promise.reject(Object.assign(new Error("reset by peer"), { code: "ECONNRESET" }));
   }
 };
 
 globalThis[slot].release = (owner) => open.delete(owner);
+globalThis[slot].keysPeers = true;
 
 return {
   state,
@@ -185,6 +220,9 @@ return {
       destination:
         request.destinationAdmissible === null ? null : typeof request.destinationAdmissible,
       headers: request.headers,
+      peers: request.peers,
+      background: request.background,
+      sink: request.recordWire === null ? null : typeof request.recordWire,
     }));
     return JSON.stringify(taken);
   },
@@ -204,12 +242,15 @@ const previous = globalThis[slot];
 delete globalThis[slot];
 const original = globalThis.fetch;
 let calls = 0;
-globalThis.fetch = function () {
+const urls = [];
+globalThis.fetch = function (input) {
   calls += 1;
+  urls.push(String(input));
   return Promise.reject(new Error("fetch must not be called"));
 };
 return {
   calls: () => calls,
+  urls: () => urls.join("\n"),
   restore() {
     globalThis.fetch = original;
     if (previous !== undefined) globalThis[slot] = previous;
@@ -347,6 +388,23 @@ async fn call_over(
     Ok(response.into_owned().value)
 }
 
+/// A transport whose every request is marked [`Background`].
+#[derive(Clone)]
+struct InBackground(HttpTransport);
+
+impl ClientTransport for InBackground {
+    type ResponseBody = <HttpTransport as ClientTransport>::ResponseBody;
+    type Error = ConnectError;
+
+    fn send(
+        &self,
+        mut request: http::Request<ClientBody>,
+    ) -> BoxFuture<'static, Result<http::Response<Self::ResponseBody>, ConnectError>> {
+        request.extensions_mut().insert(Background);
+        self.0.send(request)
+    }
+}
+
 /// The platform code a refusal carries, and the emitter that stamped it.
 fn stamped(error: &ConnectError) -> Option<(String, String)> {
     api_bones::connect::error_info(error).map(|info| (info.code, info.emitter))
@@ -367,51 +425,111 @@ fn assert_refused(error: &ConnectError, code: &str, class: ErrorCode) {
 // ---------------------------------------------------------------------------
 
 #[wasm_bindgen_test]
-async fn a_public_url_is_reached_with_its_scheme_default_port_and_literal_host() {
+async fn a_public_url_is_fetched_as_stated_and_never_reaches_the_exchange() {
+    // The spy empties the slot, so it goes in before the host fills it.
+    let spy = Function::new_no_args(FETCH_SPY)
+        .call0(&JsValue::NULL)
+        .expect("the spy installs");
     let host = Host::install();
-    host.set("outcome", "reset");
-    for base in [
+    let bases = [
         "http://example.com",
         "https://example.com",
         "http://example.com:8080",
         "https://[::1]:8443",
         "https://127.0.0.1",
-    ] {
-        call(base).await.expect_err("the host resets the call");
+    ];
+    for base in bases {
+        call(base).await.expect_err("the spy rejects the call");
     }
-    let seen = host.take();
-    assert_eq!(seen.len(), 5);
+    let urls: Function = get(&spy, "urls").unchecked_into();
+    let fetched = urls
+        .call0(&spy)
+        .expect("the spy lists its URLs")
+        .as_string()
+        .expect("as text");
+    assert_eq!(
+        fetched.lines().collect::<Vec<_>>(),
+        bases.map(|base| format!("{base}{PROCEDURE}"))
+    );
+    assert!(host.take().is_empty());
+    drop(host);
+    let restore: Function = get(&spy, "restore").unchecked_into();
+    restore.call0(&spy).expect("the spy restores fetch");
+}
+
+#[wasm_bindgen_test]
+async fn an_exchange_call_is_dialed_at_its_literal_host_and_scheme_default_port() {
+    let host = Host::install();
+    host.set("outcome", "reset");
+    let transport = anchored(&[CA_A]);
+    for base in ["https://[::1]:8443", "https://10.0.0.1"] {
+        call_over(&transport, base, CallOptions::default())
+            .await
+            .expect_err("the host resets the call");
+    }
+    workload_showing_b(&host);
+    host.set("outcome", "reset");
+    call("https://billing")
+        .await
+        .expect_err("the host resets the call");
+    // The Workload API stream dials no TCP peer.
+    let seen: Vec<JsValue> = host
+        .take()
+        .into_iter()
+        .filter(|request| !get(request, "connect.tcp").is_undefined())
+        .collect();
+    assert_eq!(seen.len(), 3);
     let shape = |index: usize| {
         let request = &seen[index];
         (
-            get(request, "connect.tcp.host").as_string(),
+            text_of(request, "connect.tcp.host"),
             get(request, "connect.tcp.port").as_f64(),
-            get(request, "connect.tcp.servername").as_string(),
-            js_sys::JSON::stringify(&get(request, "connect.tcp.tls"))
-                .ok()
-                .map(String::from),
-            get(request, "generation").as_f64(),
-            get(request, "check").is_null(),
-            get(request, "path").as_string(),
+            text_of(request, "connect.tcp.servername"),
+            text_of(request, "check"),
+            text_of(request, "path"),
         )
     };
-    let public = |host: &str, port: f64, tls: &str| {
+    let dialed = |host: &str, port: f64| {
         (
             Some(host.to_owned()),
             Some(port),
             Some(host.to_owned()),
-            Some(tls.to_owned()),
-            Some(0.0),
-            true,
+            Some("function".to_owned()),
             Some(PROCEDURE.to_owned()),
         )
     };
-    let default_roots = r#"{"ca":null,"cert":null,"key":null}"#;
-    assert_eq!(shape(0), public("example.com", 80.0, "null"));
-    assert_eq!(shape(1), public("example.com", 443.0, default_roots));
-    assert_eq!(shape(2), public("example.com", 8080.0, "null"));
-    assert_eq!(shape(3), public("::1", 8443.0, default_roots));
-    assert_eq!(shape(4), public("127.0.0.1", 443.0, default_roots));
+    assert_eq!(shape(0), dialed("::1", 8443.0));
+    assert_eq!(shape(1), dialed("10.0.0.1", 443.0));
+    assert_eq!(shape(2), dialed("billing", 443.0));
+    end_workload(&host).await;
+}
+
+#[wasm_bindgen_test]
+async fn the_exchange_is_told_which_requests_are_background() {
+    let host = Host::install();
+    host.set("outcome", "reset");
+    let transport = anchored(&[CA_A]);
+    let base = "https://10.0.0.1";
+    call_over(&transport, base, CallOptions::default())
+        .await
+        .expect_err("the host resets the call");
+    let config = ClientConfig::new(base.parse::<Uri>().expect("the base URL is a URI"));
+    call_unary::<_, StringValue, Text>(
+        &InBackground(transport),
+        &config,
+        Spec::client(PROCEDURE, StreamType::Unary),
+        StringValue::default(),
+        CallOptions::default(),
+    )
+    .await
+    .map(drop)
+    .expect_err("the host resets the call");
+    let marked: Vec<Option<bool>> = host
+        .take()
+        .iter()
+        .map(|request| get(request, "background").as_bool())
+        .collect();
+    assert_eq!(marked, [Some(false), Some(true)]);
 }
 
 #[wasm_bindgen_test]
@@ -447,12 +565,16 @@ async fn a_host_without_the_slot_fails_the_call_and_never_falls_back_to_fetch() 
     let spy = Function::new_no_args(FETCH_SPY)
         .call0(&JsValue::NULL)
         .expect("the spy installs");
-    for base in [
-        "https://example.com",
-        "https://billing.prod.svc",
-        "http://billing",
+    let bound = anchored(&[CA_A]);
+    let plain = HttpTransport::fetch();
+    for (transport, base) in [
+        (&bound, "https://example.com"),
+        (&plain, "https://billing.prod.svc"),
+        (&plain, "http://billing"),
     ] {
-        let error = call(base).await.expect_err("no exchange");
+        let error = call_over(transport, base, CallOptions::default())
+            .await
+            .expect_err("no exchange");
         assert_eq!(error.code, ErrorCode::FailedPrecondition, "{base}: {error}");
         assert!(error.to_string().contains("exchange"), "{base}: {error}");
     }
@@ -462,15 +584,17 @@ async fn a_host_without_the_slot_fails_the_call_and_never_falls_back_to_fetch() 
 #[wasm_bindgen_test]
 async fn a_rejection_of_the_host_maps_to_its_connect_class() {
     let host = Host::install();
+    let bound = anchored(&[CA_A]);
+    let rejected = || call_over(&bound, "https://example.com", CallOptions::default());
     for (outcome, class) in [
         ("abort", ErrorCode::Canceled),
         ("timeout", ErrorCode::Canceled),
         ("reset", ErrorCode::Unavailable),
     ] {
         host.set("outcome", outcome);
-        let error = call("https://example.com").await.expect_err("rejected");
+        let error = rejected().await.expect_err("rejected");
         assert_eq!(error.code, class, "{outcome}: {error}");
-        // A public call is never a refused peer, whatever the host's code says.
+        // None of these is a refused peer.
         assert_eq!(stamped(&error), None, "{outcome}");
     }
     // A request the host says never ran is sent once more, and only once; any
@@ -478,22 +602,49 @@ async fn a_rejection_of_the_host_maps_to_its_connect_class() {
     for (outcome, sends) in [("never-ran", 2), ("reset", 1)] {
         host.set("outcome", outcome);
         host.take();
-        let error = call("https://example.com").await.expect_err("rejected");
+        let error = rejected().await.expect_err("rejected");
         assert_eq!(error.code, ErrorCode::Unavailable, "{outcome}: {error}");
         assert_eq!(host.take().len(), sends, "{outcome}");
     }
-    // A chain verification failure on a public call is the host's own error.
-    host.set("outcome", "verify");
-    let error = call("https://example.com").await.expect_err("rejected");
-    assert_eq!(error.code, ErrorCode::Unavailable);
-    assert_eq!(stamped(&error), None);
     // A response with no valid status is internal.
     host.set("outcome", "no-status");
     host.take();
-    let error = call("https://example.com")
-        .await
-        .expect_err("no status is internal");
+    let error = rejected().await.expect_err("no status is internal");
     assert_eq!(error.code, ErrorCode::Internal, "{error}");
+    host.take();
+
+    // A public call is the host's `fetch`'s: it is never a refused peer,
+    // whatever the code says, a chain verification failure included.
+    let global: JsValue = js_sys::global().into();
+    let key = JsValue::from_str("fetch");
+    let real = Reflect::get(&global, &key).expect("fetch");
+    for (raised, class) in [
+        (
+            "new DOMException('gone', 'AbortError')",
+            ErrorCode::Canceled,
+        ),
+        (
+            "new DOMException('slow', 'TimeoutError')",
+            ErrorCode::Canceled,
+        ),
+        (
+            "Object.assign(new Error('reset by peer'), { code: 'ECONNRESET' })",
+            ErrorCode::Unavailable,
+        ),
+        (
+            "Object.assign(new Error('chain'), { code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' })",
+            ErrorCode::Unavailable,
+        ),
+    ] {
+        let fetch = Function::new_no_args(&format!("return Promise.reject({raised});"));
+        Reflect::set(&global, &key, &fetch).expect("replaced fetch");
+        let outcome = call("https://example.com").await;
+        Reflect::set(&global, &key, &real).expect("restored");
+        let error = outcome.expect_err("rejected");
+        assert_eq!(error.code, class, "{raised}: {error}");
+        assert_eq!(stamped(&error), None, "{raised}");
+    }
+    assert!(host.take().is_empty());
 }
 
 // ---------------------------------------------------------------------------
@@ -1550,9 +1701,19 @@ async fn an_ambient_policy_is_not_asked_about_a_chain_without_a_usable_identity_
 
 const PAGE: &str = "https://app.example.com";
 
-/// One `POST` to the page's origin carrying `jar`, and the status answered.
+/// A jar of [`FLEET`], the workload identity already streaming on `host` and
+/// the requests that opened it taken off the log.
+async fn fleet_jar(host: &Host) -> CookieJar {
+    set_socket(Some("unix:///run/spire/agent.sock"));
+    host.set("outcome", "reset");
+    failed_over(&HttpTransport::fetch(), FLEET).await;
+    host.take();
+    CookieJar::new(FLEET).expect("origin")
+}
+
+/// One `POST` to [`FLEET`] carrying `jar`, and the status answered.
 async fn post_with(jar: &CookieJar) -> u16 {
-    let request = http::Request::post(format!("{PAGE}{PROCEDURE}"))
+    let request = http::Request::post(format!("{FLEET}{PROCEDURE}"))
         .extension(jar.clone())
         .body(full_body(bytes::Bytes::from_static(b"{}")))
         .expect("request");
@@ -1572,27 +1733,73 @@ fn sent_header(request: &JsValue, name: &str) -> Option<String> {
 #[wasm_bindgen_test]
 async fn a_jars_session_is_carried_through_the_exchange_and_a_new_token_replayed_once() {
     let host = Host::install();
+    let jar = fleet_jar(&host).await;
     host.set("outcome", "csrf");
-    let jar = CookieJar::new(PAGE).expect("origin");
     assert_eq!(post_with(&jar).await, 403);
     let seen = host.take();
     assert_eq!(seen.len(), 2);
     assert_eq!(sent_header(&seen[0], "cookie"), None);
-    assert_eq!(sent_header(&seen[0], "origin").as_deref(), Some(PAGE));
+    assert_eq!(sent_header(&seen[0], "origin").as_deref(), Some(FLEET));
     assert_eq!(
         sent_header(&seen[1], "cookie").as_deref(),
         Some("sid=abc; tab=1")
     );
     assert_eq!(sent_header(&seen[1], "x-csrf-token").as_deref(), Some("t1"));
+    end_workload(&host).await;
 }
 
 #[wasm_bindgen_test]
 async fn a_send_that_never_ran_spends_the_one_replay_of_a_jarred_request() {
     let host = Host::install();
+    let jar = fleet_jar(&host).await;
     host.set("outcome", "unran-then-csrf");
-    let jar = CookieJar::new(PAGE).expect("origin");
     assert_eq!(post_with(&jar).await, 403);
     assert_eq!(host.take().len(), 2);
+    end_workload(&host).await;
+}
+
+#[wasm_bindgen_test]
+async fn a_jarred_fetch_is_replayed_once_only_for_a_refused_stream() {
+    let global: JsValue = js_sys::global().into();
+    let key = JsValue::from_str("fetch");
+    let real = Reflect::get(&global, &key).expect("fetch");
+    let refused = "Stream closed with error code NGHTTP2_REFUSED_STREAM";
+    for (cause, jarred, sends) in [
+        (refused, true, 2),
+        ("HTTP/2: \"stream error\" received - code 7", true, 2),
+        (refused, false, 1),
+        ("other side closed", true, 1),
+    ] {
+        let fetch = Function::new_no_args(&format!(
+            "globalThis.__sends = (globalThis.__sends || 0) + 1;\
+             return Promise.reject(new TypeError('fetch failed', {{ cause: new Error({cause:?}) }}));"
+        ));
+        Reflect::set(&global, &key, &fetch).expect("replaced fetch");
+        let mut request = http::Request::post(format!("{PAGE}{PROCEDURE}"))
+            .body(full_body(bytes::Bytes::from_static(b"{}")))
+            .expect("request");
+        if jarred {
+            request
+                .extensions_mut()
+                .insert(CookieJar::new(PAGE).expect("origin"));
+        }
+        let error = HttpTransport::fetch()
+            .send(request)
+            .await
+            .err()
+            .expect("failed");
+        assert_eq!(error.code, ErrorCode::Unavailable, "{error:?}");
+        let count = JsValue::from_str("__sends");
+        assert_eq!(
+            Reflect::get(&global, &count).expect("count").as_f64(),
+            Some(f64::from(sends)),
+            "{cause} {jarred}"
+        );
+        Reflect::delete_property(global.unchecked_ref::<Object>(), &count).expect("cleared");
+        let named = error.message.is_some_and(|message| message.contains(cause));
+        assert_eq!(named, jarred, "{cause}");
+    }
+    Reflect::set(&global, &key, &real).expect("restored");
 }
 
 #[wasm_bindgen_test]
@@ -1703,6 +1910,110 @@ async fn an_anchored_transport_refuses_a_request_presenting_another_anchor_or_id
     assert_eq!(host.take().len(), 1);
 }
 
+/// Sends one request carrying a presentation policed by each of three policies
+/// over the transport `transport_for` gives, and holds the peer check to the
+/// policy: only the admitted server is served.
+async fn assert_presented_policy_decides(
+    host: &Host,
+    transport_for: impl Fn(&ClientPresentation, &Arc<Fixed>) -> HttpTransport,
+) {
+    host.set("outcome", "checked");
+    let served = || get(&host.state(), "served").as_f64().unwrap_or(0.0);
+    for (leaf, base, accepted, chain, admitted) in [
+        (LEAF_B, "https://policy.peer.test", ID_OF_B, Ok(()), true),
+        // The leaf names this host: only the policy refuses it.
+        (
+            LEAF_OK,
+            "https://ok.peer.test",
+            "spiffe://prod/ns/a/svc/other",
+            Ok(()),
+            false,
+        ),
+        (
+            LEAF_B,
+            "https://policy.peer.test",
+            ID_OF_B,
+            Err(Refusal::PeerIdentityRefused),
+            false,
+        ),
+    ] {
+        host.set("leaf", leaf);
+        let policy = Fixed::new(Ok(vec![accepted]), chain);
+        let presented = presentation_to(&root_pem()).policed(shared(&policy));
+        let request = http::Request::post(format!("{base}{PROCEDURE}"))
+            .extension(presented.clone())
+            .body(full_body(bytes::Bytes::from_static(b"{}")))
+            .expect("request");
+        let before = served();
+        let outcome = transport_for(&presented, &policy).send(request).await;
+        assert!(!policy.owns().is_empty(), "the policy was not asked");
+        if admitted {
+            assert_eq!(outcome.expect("served").status().as_u16(), 200);
+            assert_eq!(served(), before + 1.0);
+        } else {
+            let error = outcome.err().expect("refused");
+            assert_refused(&error, PEER_IDENTITY_REFUSED, ErrorCode::Unavailable);
+            assert_eq!(served(), before, "a refused server was sent a request");
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+async fn a_policy_naming_the_chain_rule_ends_the_verdict_and_the_error_with_it() {
+    let host = Host::install();
+    host.set("outcome", "checked");
+    host.set("leaf", LEAF_B);
+    let rule = "the issuer is revoked";
+    let policy = Fixed::new(Ok(vec![ID_OF_B]), Err(Refusal::PeerChainRefused(rule)));
+    let error = failed_over(&policed(&policy), "https://policy.peer.test").await;
+    let named = format!(": {rule}");
+    let verdict = get(&host.state(), "verdict")
+        .as_string()
+        .expect("the check refused");
+    assert!(verdict.contains(PEER_CHAIN_REFUSED), "{verdict}");
+    assert!(verdict.ends_with(&named), "{verdict}");
+    assert_refused(&error, PEER_CHAIN_REFUSED, ErrorCode::Unavailable);
+    assert!(
+        error
+            .message
+            .as_deref()
+            .is_some_and(|message| message.ends_with(&named)),
+        "{error}"
+    );
+    assert!(
+        get(&host.state(), "served").is_undefined(),
+        "a refused server was sent a request"
+    );
+}
+
+#[wasm_bindgen_test]
+async fn a_policed_presentation_is_enforced_by_a_transport_without_an_anchor() {
+    let host = Host::install();
+    assert_presented_policy_decides(&host, |_, _| HttpTransport::fetch()).await;
+}
+
+#[wasm_bindgen_test]
+async fn a_policed_presentation_is_enforced_by_a_transport_anchored_with_its_policy() {
+    let host = Host::install();
+    assert_presented_policy_decides(&host, |presented, policy| {
+        HttpTransport::presenting_with(presented.anchor(), presented.identity(), shared(policy))
+    })
+    .await;
+}
+
+#[wasm_bindgen_test]
+async fn an_anchored_transport_not_enforcing_the_presented_policy_refuses_the_request() {
+    let host = Host::install();
+    host.set("outcome", "reset");
+    let (policy, other) = (Fixed::accepting(ID_OF_B), Fixed::accepting(ID_OF_B));
+    let presented = presentation_to(&root_pem()).policed(shared(&policy));
+    let unpoliced = HttpTransport::presenting(presented.anchor(), presented.identity());
+    let otherwise =
+        HttpTransport::presenting_with(presented.anchor(), presented.identity(), shared(&other));
+    let mismatched = [(&unpoliced, &presented), (&otherwise, &presented)];
+    refuses_before_sending(&host, "https://policy.peer.test", &mismatched).await;
+}
+
 #[wasm_bindgen_test]
 async fn a_presented_identity_reaches_the_host_and_another_one_is_a_new_generation() {
     let host = Host::install();
@@ -1733,6 +2044,38 @@ async fn a_presented_identity_reaches_the_host_and_another_one_is_a_new_generati
     };
     assert_eq!(generation(1), generation(0));
     assert_eq!(generation(2), generation(0) + 1.0);
+}
+
+#[wasm_bindgen_test]
+async fn a_pinned_request_sends_the_carried_value_and_nothing_on_the_public_path() {
+    let host = Host::install();
+    host.set("outcome", "reset");
+    let base = "https://carried.peer.test:4435";
+    let presented = presentation();
+    let ids = Arc::new(BTreeSet::from(["spiffe://prod/ns/a/svc/a".to_owned()]));
+    let pin = PeerPin::carrying(ids, http::HeaderValue::from_static("Bearer fake-carried"))
+        .expect("usable");
+    let transport = HttpTransport::presenting(presented.anchor(), presented.identity());
+    for path in [PROCEDURE.to_owned(), format!("/public{PROCEDURE}")] {
+        let request = http::Request::post(format!("{base}{path}"))
+            .header("authorization", "fake-from-request")
+            .header("cookie", "fake-from-request")
+            .extension(presented.clone())
+            .extension(pin.clone())
+            .body(full_body(bytes::Bytes::from_static(b"{}")))
+            .expect("request");
+        assert!(transport.send(request).await.is_err(), "the host resets");
+    }
+    let seen = host.take();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(
+        sent_header(&seen[0], "authorization").as_deref(),
+        Some("Bearer fake-carried")
+    );
+    assert_eq!(sent_header(&seen[1], "authorization"), None);
+    for request in &seen {
+        assert_eq!(sent_header(request, "cookie"), None);
+    }
 }
 
 #[wasm_bindgen_test]
@@ -1793,4 +2136,443 @@ async fn a_host_that_is_a_browser_refuses_a_client_identity_before_anything_is_s
     let admitted = admitted.expect_err("refused");
     assert_eq!(admitted.code, ErrorCode::InvalidArgument, "{admitted:?}");
     assert!(host.take().is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// recordWire: the facts of an exchange this side abandons
+// ---------------------------------------------------------------------------
+
+const WIRE_BASE: &str = "https://wire.example.com";
+
+/// A payload the core keeps, as the host states it at `stage`.
+fn payload(stage: &str) -> String {
+    format!(
+        r#"{{"stage":"{stage}","remoteAddress":"203.0.113.7","remotePort":443,"bytesWritten":12,"bytesRead":0}}"#
+    )
+}
+
+/// A POST carrying `recorder`, its budget short enough to expire unanswered.
+fn recorded_request(recorder: &WireRecorder) -> http::Request<connectrpc::client::ClientBody> {
+    http::Request::post(format!("{WIRE_BASE}{PROCEDURE}"))
+        .header("connect-timeout-ms", "50")
+        .extension(recorder.clone())
+        .body(full_body(bytes::Bytes::from_static(b"{}")))
+        .expect("request")
+}
+
+/// The transport of the recorded calls: anchored, so the exchange carries them.
+fn wire_transport() -> HttpTransport {
+    anchored(&[CA_A])
+}
+
+/// A call the deadline abandons while the host, reporting `wires`, hangs.
+async fn aborted_with(wires: &str) -> (ConnectError, Option<WireFacts>) {
+    let host = Host::install();
+    host.set("outcome", "hang");
+    host.set("wires", wires);
+    let recorder = WireRecorder::default();
+    let error = wire_transport()
+        .send(recorded_request(&recorder))
+        .await
+        .err()
+        .expect("the deadline expires");
+    assert_eq!(host.take().len(), 1);
+    (error, recorder.take())
+}
+
+/// A response whose body is dropped before its end while the host reports
+/// `wires`.
+async fn cancelled_with(wires: &str) -> Option<WireFacts> {
+    let host = Host::install();
+    host.set("outcome", "open-body");
+    host.set("wires", wires);
+    let recorder = WireRecorder::default();
+    let answer = wire_transport()
+        .send(recorded_request(&recorder))
+        .await
+        .expect("the head arrives");
+    assert_eq!(recorder.take(), None);
+    drop(answer);
+    recorder.take()
+}
+
+fn assert_canceled_at(facts: &WireFacts, stage: WireStage) {
+    assert_eq!(facts.stage, stage);
+    assert_eq!(facts.error_code, WireErrorCode::Canceled);
+    assert_eq!(
+        facts.remote,
+        Some("203.0.113.7:443".parse().expect("address"))
+    );
+    assert_eq!(facts.bytes_written, Some(12));
+    assert_eq!(facts.bytes_read, Some(0));
+    assert_eq!(facts.presented, None);
+}
+
+#[wasm_bindgen_test]
+async fn an_aborted_call_carries_the_facts_the_host_records_as_canceled() {
+    let (error, recorded) = aborted_with(&format!("[{}]", payload("after_request_write"))).await;
+    let recorded = recorded.expect("the sink recorded");
+    assert_canceled_at(&recorded, WireStage::AfterRequestWrite);
+    assert_eq!(wire_facts(&error), Some(&recorded), "{error:?}");
+}
+
+#[wasm_bindgen_test]
+async fn a_cancelled_body_records_the_facts_of_the_host_as_canceled() {
+    let recorded = cancelled_with(&format!("[{}]", payload("after_response_head")))
+        .await
+        .expect("the sink recorded");
+    assert_canceled_at(&recorded, WireStage::AfterResponseHead);
+}
+
+#[wasm_bindgen_test]
+async fn the_first_record_of_an_attempt_wins() {
+    let wires = format!(
+        "[{},{}]",
+        payload("after_response_head"),
+        payload("reused_after_response_head")
+    );
+    let recorded = cancelled_with(&wires).await.expect("the sink recorded");
+    assert_eq!(recorded.stage, WireStage::AfterResponseHead);
+}
+
+#[wasm_bindgen_test]
+async fn a_malformed_wire_is_dropped_whole() {
+    let malformed = [
+        r#"[{"stage":"half_way"}]"#,
+        r#"[{"remoteAddress":"203.0.113.7","remotePort":443}]"#,
+        r#"[{"stage":"after_request_write","remoteAddress":"203.0.113.7"}]"#,
+        r#"[{"stage":"after_request_write","remoteAddress":"nowhere","remotePort":443}]"#,
+        r#"[{"stage":"after_request_write","bytesWritten":-1}]"#,
+        r#"[{"stage":"after_request_write","tlsVersion":"SSLv3"}]"#,
+    ];
+    for wires in malformed {
+        let (error, recorded) = aborted_with(wires).await;
+        assert_eq!(recorded, None, "{wires}");
+        assert_eq!(wire_facts(&error), None, "{wires}");
+        assert_eq!(cancelled_with(wires).await, None, "{wires}");
+    }
+}
+
+#[wasm_bindgen_test]
+async fn a_host_that_never_records_gives_no_facts() {
+    let (error, recorded) = aborted_with("[]").await;
+    assert_eq!(recorded, None);
+    assert_eq!(wire_facts(&error), None, "{error:?}");
+    assert_eq!(cancelled_with("[]").await, None);
+}
+
+#[wasm_bindgen_test]
+async fn only_a_request_with_a_recorder_hands_the_host_a_sink() {
+    let host = Host::install();
+    host.set("outcome", "open-body");
+    let recorder = WireRecorder::default();
+    let bare = http::Request::post(format!("{WIRE_BASE}{PROCEDURE}"))
+        .body(full_body(bytes::Bytes::from_static(b"{}")))
+        .expect("request");
+    for (request, sink) in [
+        (bare, None),
+        (recorded_request(&recorder), Some("function")),
+    ] {
+        let answer = wire_transport().send(request).await.expect("answer");
+        drop(answer);
+        let seen = host.take();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(text_of(&seen[0], "sink").as_deref(), sink);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// A pinned peer set rooted in the workload identity
+// ---------------------------------------------------------------------------
+
+/// The refusal or host error of one `POST` to `base` over `transport`, pinned
+/// to `ids` and presenting no client identity.
+async fn post_pinned(transport: &HttpTransport, base: &str, ids: &[&str]) -> ConnectError {
+    let ids: BTreeSet<String> = ids.iter().map(|id| (*id).to_owned()).collect();
+    let request = http::Request::post(format!("{base}{PROCEDURE}"))
+        .extension(PeerPin::new(Arc::new(ids)).expect("SPIFFE IDs"))
+        .body(full_body(bytes::Bytes::from_static(b"{}")))
+        .expect("request");
+    transport.send(request).await.err().expect("the call fails")
+}
+
+/// The requests `host` was handed for a peer, without the Workload API reads.
+fn dialed(host: &Host) -> Vec<JsValue> {
+    host.take()
+        .into_iter()
+        .filter(|request| text_of(request, "check").is_some())
+        .collect()
+}
+
+/// A workload in the trust domain of [`ID_OF_B`], whose peer shows `LEAF_B`.
+async fn workload_beside_b(host: &Host) {
+    workload_showing_b(host);
+    host.set("outcome", "reset");
+    failed_over(&HttpTransport::fetch(), FLEET).await;
+    host.push("spiffe://prod/svc/bff");
+    sleep(Duration::from_millis(50)).await;
+    host.take();
+    host.set("outcome", "chain");
+}
+
+#[wasm_bindgen_test]
+async fn a_pinned_set_outside_the_trust_domain_of_the_workload_is_never_dialed() {
+    let host = Host::install();
+    workload_showing_b(&host);
+    // The workload is `spiffe://new/...`: another domain, and one that only
+    // starts with its name.
+    for ids in [
+        &[ID_OF_B][..],
+        &["spiffe://new.evil/x"],
+        &["spiffe://new/svc/a", ID_OF_B],
+    ] {
+        let error = post_pinned(&HttpTransport::fetch(), FLEET, ids).await;
+        assert_refused(&error, PEER_SET_UNANCHORED, ErrorCode::FailedPrecondition);
+    }
+    assert!(dialed(&host).is_empty());
+    end_workload(&host).await;
+}
+
+#[wasm_bindgen_test]
+async fn a_pinned_set_to_a_public_url_is_refused_before_anything_is_dialed() {
+    let host = Host::install();
+    workload_showing_b(&host);
+    let base = "https://api.example.com";
+    let error = post_pinned(&HttpTransport::fetch(), base, &[ID_OF_B]).await;
+    assert_refused(&error, PEER_SET_UNANCHORED, ErrorCode::FailedPrecondition);
+    assert!(host.take().is_empty());
+    end_workload(&host).await;
+}
+
+#[wasm_bindgen_test]
+async fn a_pinned_set_admits_its_member_in_place_of_the_url_label() {
+    let host = Host::install();
+    workload_beside_b(&host).await;
+    let error = post_pinned(&HttpTransport::fetch(), FLEET, &[ID_OF_B]).await;
+    assert_admitted(&host, &error);
+    assert_eq!(dialed(&host).len(), 1);
+    end_workload(&host).await;
+}
+
+#[wasm_bindgen_test]
+async fn a_pinned_set_refuses_a_server_outside_it_at_the_handshake() {
+    let host = Host::install();
+    workload_beside_b(&host).await;
+    let other = "spiffe://prod/ns/a/svc/other";
+    let error = post_pinned(&HttpTransport::fetch(), FLEET, &[other]).await;
+    // The host fails the handshake with the verdict, so nothing of the request
+    // is written.
+    let verdict = get(&host.state(), "verdict")
+        .as_string()
+        .expect("the check refused");
+    assert!(verdict.contains(PEER_IDENTITY_REFUSED), "{verdict}");
+    assert_refused(&error, PEER_IDENTITY_REFUSED, ErrorCode::Unavailable);
+    end_workload(&host).await;
+}
+
+#[wasm_bindgen_test]
+async fn an_ambient_policy_refuses_a_member_of_the_pinned_set() {
+    let host = Host::install();
+    workload_beside_b(&host).await;
+    let policy = Fixed::accepting("spiffe://prod/ns/a/svc/other");
+    let transport = HttpTransport::ambient_with(shared(&policy));
+    let ids = [ID_OF_B, "spiffe://prod/ns/a/svc/other"];
+    let error = post_pinned(&transport, FLEET, &ids).await;
+    assert_refused(&error, PEER_IDENTITY_REFUSED, ErrorCode::Unavailable);
+    assert!(policy.chains().is_empty());
+    end_workload(&host).await;
+}
+
+#[wasm_bindgen_test]
+async fn two_pinned_sets_over_a_plain_fetch_transport_are_two_sessions() {
+    let host = Host::install();
+    workload_beside_b(&host).await;
+    host.set("outcome", "reset");
+    let transport = HttpTransport::fetch();
+    let other = "spiffe://prod/ns/a/svc/other";
+    post_pinned(&transport, FLEET, &[ID_OF_B]).await;
+    post_pinned(&transport, FLEET, &[other]).await;
+    let seen = dialed(&host);
+    assert_eq!(seen.len(), 2);
+    // The host keys a session by owner, address and pinned set.
+    assert_eq!(text_of(&seen[0], "owner"), text_of(&seen[1], "owner"));
+    let pinned = |request: &JsValue| {
+        js_sys::Array::from(&get(request, "peers"))
+            .iter()
+            .filter_map(|id| id.as_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(pinned(&seen[0]), [ID_OF_B]);
+    assert_eq!(pinned(&seen[1]), [other]);
+    end_workload(&host).await;
+}
+
+// ---------------------------------------------------------------------------
+// Public calls of one Node process, against the real test server
+// ---------------------------------------------------------------------------
+
+/// Passes every call to the real `fetch` and notes the CSRF token it carried.
+const CSRF_RECORDER: &str = r#"
+const original = globalThis.fetch;
+const sent = [];
+globalThis.fetch = function (input, init) {
+  sent.push(init.headers.get("x-csrf-token"));
+  return original.call(globalThis, input, init);
+};
+return { sent, restore() { globalThis.fetch = original; } };
+"#;
+
+/// The page store's token for `origin`, set to `token` first when given.
+const PAGE_TOKEN: &str = r#"
+const shared = (globalThis[Symbol.for("brefwiz.api-bones.page-shared")] ??= {});
+const tokens = (shared.csrfTokens ??= {});
+if (token === null) delete tokens[origin];
+else if (token !== undefined) tokens[origin] = token;
+return tokens[origin];
+"#;
+
+fn page_token(origin: &str, token: &JsValue) -> Option<String> {
+    Function::new_with_args("origin, token", PAGE_TOKEN)
+        .call2(&JsValue::NULL, &JsValue::from_str(origin), token)
+        .expect("the page store is reachable")
+        .as_string()
+}
+
+/// The tokens of the fetches `recorder` saw since the last call.
+fn tokens_sent(recorder: &JsValue) -> Vec<Option<String>> {
+    let sent: js_sys::Array = get(recorder, "sent").unchecked_into();
+    let tokens = sent.iter().map(|token| token.as_string()).collect();
+    sent.set_length(0);
+    tokens
+}
+
+async fn session_call(
+    procedure: &'static str,
+    jar: Option<&CookieJar>,
+) -> Result<(), ConnectError> {
+    let mut request = http::Request::post(format!("{}{procedure}", server()))
+        .header("content-type", "application/json")
+        .header("connect-protocol-version", "1");
+    if let Some(jar) = jar {
+        request = request.extension(jar.clone());
+    }
+    let request = request
+        .body(full_body(bytes::Bytes::from_static(b"{}")))
+        .expect("request");
+    let answer = HttpTransport::fetch().send(request).await?;
+    match answer.status().as_u16() {
+        200 => Ok(()),
+        403 => Err(ConnectError::permission_denied("refused")),
+        status => Err(ConnectError::internal(format!("status {status}"))),
+    }
+}
+
+#[wasm_bindgen_test]
+async fn the_csrf_tokens_of_two_callers_under_node_never_cross() {
+    let origin = server();
+    page_token(&origin, &JsValue::NULL);
+    let recorder = Function::new_with_args("", CSRF_RECORDER)
+        .call0(&JsValue::NULL)
+        .expect("the recorder installs");
+
+    // The first caller is handed a token; the process keeps none of it.
+    session_call("/bones.test.v1.Fetch/Session", None)
+        .await
+        .expect("the first caller's session call succeeds");
+    assert_eq!(page_token(&origin, &JsValue::UNDEFINED), None);
+    assert_eq!(tokens_sent(&recorder), [None]);
+
+    // The second caller sends none, and the refusal's token is neither
+    // replayed nor kept.
+    let refused = session_call("/bones.test.v1.Fetch/Write", None)
+        .await
+        .expect_err("a write with no token is refused");
+    assert_eq!(refused.code, ErrorCode::PermissionDenied, "{refused}");
+    assert_eq!(page_token(&origin, &JsValue::UNDEFINED), None);
+    assert_eq!(tokens_sent(&recorder), [None]);
+
+    // A token in the page store goes with no call, including one whose jar is
+    // bound to another origin.
+    page_token(&origin, &JsValue::from_str("another-callers-token"));
+    let elsewhere = CookieJar::new(PAGE).expect("origin");
+    for jar in [None, Some(&elsewhere)] {
+        let refused = session_call("/bones.test.v1.Fetch/Write", jar)
+            .await
+            .expect_err("a write with no token is refused");
+        assert_eq!(refused.code, ErrorCode::PermissionDenied, "{refused}");
+        assert_eq!(tokens_sent(&recorder), [None]);
+    }
+    assert_eq!(
+        page_token(&origin, &JsValue::UNDEFINED).as_deref(),
+        Some("another-callers-token")
+    );
+
+    page_token(&origin, &JsValue::NULL);
+    let restore: Function = get(&recorder, "restore").unchecked_into();
+    restore
+        .call0(&recorder)
+        .expect("the recorder restores fetch");
+}
+
+#[wasm_bindgen_test]
+async fn a_node_without_get_set_cookie_refuses_a_jarred_call_before_sending_it() {
+    let taken = Function::new_with_args(
+        "",
+        r#"
+const method = Headers.prototype.getSetCookie;
+const original = globalThis.fetch;
+const sent = [];
+delete Headers.prototype.getSetCookie;
+globalThis.fetch = function (input, init) {
+  sent.push(null);
+  return original.call(globalThis, input, init);
+};
+return {
+  sent,
+  restore() { Headers.prototype.getSetCookie = method; globalThis.fetch = original; },
+};
+"#,
+    )
+    .call0(&JsValue::NULL)
+    .expect("the host loses getSetCookie");
+    let jar = CookieJar::new(&server()).expect("origin");
+
+    let refused = session_call("/bones.test.v1.Fetch/Session", Some(&jar)).await;
+    let sent = tokens_sent(&taken);
+    let restore: Function = get(&taken, "restore").unchecked_into();
+    restore.call0(&taken).expect("the host is restored");
+
+    let refused = refused.expect_err("a jar needs getSetCookie");
+    assert_eq!(refused.code, ErrorCode::FailedPrecondition, "{refused}");
+    assert!(sent.is_empty(), "nothing was sent");
+}
+
+#[wasm_bindgen_test]
+async fn a_redirect_under_node_is_handed_back_unfollowed() {
+    let other = call_unary::<_, buffa_types::google::protobuf::Empty, Text>(
+        &HttpTransport::fetch(),
+        &ClientConfig::new(server().parse::<Uri>().expect("a URI")),
+        Spec::client("/bones.test.v1.Fetch/Redirector", StreamType::Unary),
+        buffa_types::google::protobuf::Empty::default(),
+        CallOptions::default(),
+    )
+    .await
+    .expect("the server names its redirecting origin")
+    .into_owned()
+    .value;
+
+    let request = http::Request::post(format!("{other}/bones.test.v1.Fetch/Write"))
+        .header("content-type", "application/json")
+        .body(full_body(bytes::Bytes::from_static(b"{}")))
+        .expect("request");
+    let answer = HttpTransport::fetch()
+        .send(request)
+        .await
+        .expect("the redirect is the response");
+    assert_eq!(answer.status().as_u16(), 307);
+
+    let refused = call_over(&HttpTransport::fetch(), &other, CallOptions::default())
+        .await
+        .expect_err("a redirect is no answer");
+    assert_eq!(refused.code, ErrorCode::Unknown, "{refused}");
 }

@@ -3,6 +3,7 @@
  * The error model a generated wrapper raises. The Rust core sorts every
  * failure into these fields; the runtime only revives them into classes.
  */
+import type { WireFacts_ErrorCode } from "./generated/bones/sdk/v1/boundary_pb.js";
 
 /** One typed argument of an error message, as the wrapper revives it. */
 export type ErrorArg = string | bigint | number | Date;
@@ -17,6 +18,73 @@ export interface Violation {
   readonly rule: string;
   /** The arguments of the message for `rule`, keyed by placeholder name. */
   readonly args: Readonly<Record<string, ErrorArg>>;
+}
+
+/** How far an attempt got on its connection; `reused_*` rode a connection that already existed. */
+export type WireStage =
+  | "dns"
+  | "tcp_connect"
+  | "tls_handshake"
+  | "before_request_write"
+  | "after_request_write"
+  | "after_response_head"
+  | "reused_before_request_write"
+  | "reused_after_request_write"
+  | "reused_after_response_head";
+
+/** The closed vocabulary the Rust core names a socket failure with. */
+export type WireErrorCode = Lowercase<Exclude<keyof typeof WireFacts_ErrorCode, "UNSPECIFIED">>;
+
+/** The client certificate a handshake sent. */
+export interface PresentedIdentity {
+  /** The `spiffe://` URI SAN of the leaf; absent when it names none. */
+  readonly spiffeId?: string;
+  /** SHA-256 of the leaf DER, 64 lower-case hex characters. */
+  readonly leafSha256: string;
+  readonly notAfter: Date;
+}
+
+/**
+ * The socket facts of a failed call. Only the Node transport states them: a
+ * browser's `fetch` exposes no socket, so there they are always absent.
+ */
+export interface WireFacts {
+  /** An IP literal without brackets; present exactly with `remotePort`. */
+  readonly remoteAddress?: string;
+  readonly remotePort?: number;
+  readonly stage: WireStage;
+  readonly tlsVersion?: "TLSv1.2" | "TLSv1.3";
+  readonly alpn?: string;
+  /** The connection's cumulative total when the call failed. */
+  readonly bytesWritten?: number;
+  /** The connection's cumulative total when the call failed. */
+  readonly bytesRead?: number;
+  readonly errorCode: WireErrorCode;
+  readonly presented?: PresentedIdentity;
+}
+
+/** `at` in RFC 3339 UTC to the second; a time before 1970 reads as the epoch, as in Rust. */
+function rfc3339(at: Date): string {
+  return new Date(Math.max(0, Math.floor(at.getTime() / 1000)) * 1000).toISOString().replace(".000Z", "Z");
+}
+
+/** The log line of `facts`, byte-identical to the Rust `Display` of the same facts. */
+export function wireFactsLine(facts: WireFacts): string {
+  const { remoteAddress, remotePort, presented } = facts;
+  const remote =
+    remoteAddress === undefined || remotePort === undefined ? "unknown" : `${remoteAddress.includes(":") ? `[${remoteAddress}]` : remoteAddress}:${remotePort}`;
+  return [
+    `remote=${remote}`,
+    `stage=${facts.stage}`,
+    `tls_version=${facts.tlsVersion ?? "unknown"}`,
+    `alpn=${facts.alpn ?? "unknown"}`,
+    `bytes_written=${facts.bytesWritten ?? "unknown"}`,
+    `bytes_read=${facts.bytesRead ?? "unknown"}`,
+    `error_code=${facts.errorCode}`,
+    `spiffe_id=${presented?.spiffeId ?? "unknown"}`,
+    `leaf_sha256=${presented?.leafSha256 ?? "unknown"}`,
+    `not_after=${presented === undefined ? "unknown" : rfc3339(presented.notAfter)}`,
+  ].join(" ");
 }
 
 /** The fields the Rust core reports for a failed call. */
@@ -40,6 +108,8 @@ export interface BonesErrorInit {
   readonly retryAfterMs?: number;
   /** The field violations the refusal carried, in detail order. */
   readonly violations?: readonly Violation[];
+  /** The socket facts of the failed attempt; absent when none were recorded. */
+  readonly wire?: WireFacts;
 }
 
 /** A failed call. A generated wrapper extends it once per service. */
@@ -54,6 +124,8 @@ export class BonesError extends Error {
   readonly retryAfterMs: number | null;
   /** The field violations the refusal carried, in detail order; empty when it carried none. */
   readonly violations: readonly Violation[];
+  /** The socket facts of the failed attempt; absent when none were recorded. */
+  readonly wire?: WireFacts;
 
   constructor(init: BonesErrorInit) {
     super(init.message);
@@ -64,6 +136,7 @@ export class BonesError extends Error {
     this.args = init.args ?? {};
     this.retryAfterMs = init.retryAfterMs ?? null;
     this.violations = init.violations ?? [];
+    if (init.wire !== undefined) this.wire = init.wire;
   }
 }
 

@@ -1,0 +1,138 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "04b9d3f91b666aeb2d22971af6f617b142ba094a104a53f20a78fbbff4da3a2d",
+  "fixture_sha256": "0d46e23b7ce1c9df3903dcdfcb7da3709486740836969d0fab482ec845aa0456",
+  "feature": "sdk_call",
+  "line": 1162,
+  "title": "A redirect never carries the baggage to another origin",
+  "steps": [
+    {
+      "text": "the widgets server has the widget \"w1\" named \"Anvil\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "id": "w1",
+            "name": "Anvil",
+            "op": "widget"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the server redirects to a second server",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "op": "redirect_to_second"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller carries the baggage \"userId=alice,isProduction=false\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.baggage",
+          "text": "userId=alice,isProduction=false"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller gets the widget \"w1\" through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "call",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "widgets",
+          "method": "get_widget",
+          "args": {
+            "id": "w1"
+          }
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "refused",
+          "refusal": {
+            "class": "call",
+            "code": "INTERNAL_SERVER_ERROR",
+            "connect": "unknown",
+            "formatted": {
+              "en": {
+                "hint": "Something went wrong on our end. Please try again later.",
+                "text": "Server error"
+              },
+              "fr": {
+                "hint": "Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.",
+                "text": "Erreur serveur"
+              }
+            },
+            "message": "HTTP error 307: ",
+            "platform": "INTERNAL_SERVER_ERROR",
+            "retryable": false
+          }
+        }
+      }
+    },
+    {
+      "text": "the call is refused with the code \"INTERNAL_SERVER_ERROR\" from the emitter \"\" with the platform code \"INTERNAL_SERVER_ERROR\" and the Connect code \"unknown\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.error",
+          "of": "o2",
+          "code": "INTERNAL_SERVER_ERROR",
+          "platform": "INTERNAL_SERVER_ERROR",
+          "emitter": "",
+          "connect": "unknown"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the second server saw 0 request(s)",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": 0,
+            "op": "second_count"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

@@ -8,24 +8,23 @@
 //! host that cannot present it refuses the call.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
-#[cfg(not(target_arch = "wasm32"))]
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use connectrpc::ConnectError;
 #[cfg(not(target_arch = "wasm32"))]
 use connectrpc::rustls::pki_types::{
     CertificateDer, PrivateKeyDer, PrivatePkcs1KeyDer, PrivatePkcs8KeyDer, PrivateSec1KeyDer,
 };
+use http::HeaderValue;
 use sha2::{Digest, Sha256};
 use x509_parser::pem::Pem;
 use x509_parser::prelude::{FromDer, X509Certificate};
 use zeroize::Zeroizing;
 
-#[cfg(not(target_arch = "wasm32"))]
 use crate::HttpTransport;
 use crate::anchor::{self, AnchorError, ServerAnchor};
 use crate::identity::{self, Refusal};
+use crate::policy::{PeerPolicy, Policed};
 
 /// The most certificates a client chain holds.
 pub const MAX_CLIENT_CHAIN_CERTIFICATES: usize = 16;
@@ -108,7 +107,7 @@ impl KeyFormat {
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", feature = "testkit"))]
     const fn label(self) -> &'static str {
         match self {
             Self::Pkcs8 => "PRIVATE KEY",
@@ -235,15 +234,32 @@ impl ClientIdentity {
         Ok(self)
     }
 
+    /// Whether `id` names a workload: `spiffe://<trust domain>/<path>`, with
+    /// no userinfo or port in the trust domain.
+    #[must_use]
+    pub fn names_peer(id: &str) -> bool {
+        is_spiffe_id(id)
+            && id["spiffe://".len()..]
+                .split_once('/')
+                .is_some_and(|(domain, path)| !domain.contains(['@', ':']) && !path.is_empty())
+    }
+
     /// The SPIFFE IDs one of which the server must present; empty when none
     /// was named.
-    pub(crate) fn peers(&self) -> &Arc<BTreeSet<String>> {
+    #[must_use]
+    pub fn peers(&self) -> &Arc<BTreeSet<String>> {
         &self.peers
     }
 
     /// The SPIFFE ID the leaf presents, when it presents exactly one.
     pub(crate) fn spiffe_id(&self) -> Option<String> {
         identity::spiffe_id_of(self.chain.first()?)
+    }
+
+    /// What tells one presented certificate chain from another, whatever peers
+    /// are expected of it.
+    pub(crate) fn certificate_fingerprint(&self) -> &str {
+        &self.fingerprint
     }
 
     /// What tells one presented identity and peer expectation from another.
@@ -260,7 +276,7 @@ impl ClientIdentity {
         )
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", feature = "testkit"))]
     pub(crate) fn chain_pem(&self) -> String {
         self.chain
             .iter()
@@ -268,7 +284,7 @@ impl ClientIdentity {
             .collect()
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", feature = "testkit"))]
     pub(crate) fn key_pem(&self) -> Zeroizing<String> {
         Zeroizing::new(identity::pem(self.format.label(), &self.key))
     }
@@ -290,6 +306,128 @@ impl ClientIdentity {
             KeyFormat::Pkcs1 => PrivatePkcs1KeyDer::from(der).into(),
         }
     }
+}
+
+/// The SPIFFE IDs one of which the server of one request must present, carried
+/// in the request's extensions. It names peers and states no trust: the root is
+/// the [`ClientPresentation`] of the request or, under Node, the bundle of the
+/// workload identity. A transport that cannot verify it refuses the request
+/// with `PEER_SET_UNANCHORED`; one whose identity expects other peers refuses
+/// it with `PEER_SET_CONFLICT`.
+///
+/// A pin also carries the one `authorization` value a pinned request sends:
+/// the transport removes every identifying header of the request and writes
+/// this value, if any. `Debug` and `==` cover the IDs alone.
+#[derive(Clone)]
+pub struct PeerPin {
+    ids: Arc<BTreeSet<String>>,
+    carried: Option<HeaderValue>,
+}
+
+/// Shows the IDs, never the carried value.
+impl std::fmt::Debug for PeerPin {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("PeerPin").field(&self.ids).finish()
+    }
+}
+
+/// Compares the IDs, never the carried value.
+impl PartialEq for PeerPin {
+    fn eq(&self, other: &Self) -> bool {
+        self.ids == other.ids
+    }
+}
+
+impl Eq for PeerPin {}
+
+/// The policy of an exact set: the server presents one of the pinned IDs.
+impl PeerPolicy for PeerPin {
+    fn accepted(&self, _own: Option<&str>) -> Result<BTreeSet<String>, Refusal> {
+        Ok(self.ids.as_ref().clone())
+    }
+
+    fn admit_chain(&self, _chain: &[Vec<u8>]) -> Result<(), Refusal> {
+        Ok(())
+    }
+}
+
+impl PeerPin {
+    /// The pin to `ids`, carrying no `authorization`.
+    ///
+    /// # Errors
+    /// [`ClientIdentityError::MalformedPeer`] for an empty set, or an entry
+    /// that [`ClientIdentity::names_peer`] refuses.
+    pub fn new(ids: Arc<BTreeSet<String>>) -> Result<Self, ClientIdentityError> {
+        if ids.is_empty() || !ids.iter().all(|id| ClientIdentity::names_peer(id)) {
+            return Err(ClientIdentityError::MalformedPeer);
+        }
+        Ok(Self { ids, carried: None })
+    }
+
+    /// The pin to `ids` whose requests send `authorization`, marked
+    /// sensitive.
+    ///
+    /// # Errors
+    /// As [`new`](Self::new).
+    pub fn carrying(
+        ids: Arc<BTreeSet<String>>,
+        mut authorization: HeaderValue,
+    ) -> Result<Self, ClientIdentityError> {
+        authorization.set_sensitive(true);
+        let mut pin = Self::new(ids)?;
+        pin.carried = Some(authorization);
+        Ok(pin)
+    }
+
+    /// The `authorization` value a pinned request sends.
+    pub(crate) fn carried(&self) -> Option<&HeaderValue> {
+        self.carried.as_ref()
+    }
+
+    /// The set, never empty.
+    #[must_use]
+    pub fn ids(&self) -> &Arc<BTreeSet<String>> {
+        &self.ids
+    }
+
+    /// Refuses an `identity` that expects peers other than these.
+    fn permits(&self, identity: &ClientIdentity) -> Result<(), ConnectError> {
+        if identity.peers.is_empty() || identity.peers == self.ids {
+            return Ok(());
+        }
+        Err(Refusal::PeerSetConflict
+            .into_error("the client identity expects other peers than the request is pinned to"))
+    }
+
+    /// `identity` for a server that presents one of these.
+    ///
+    /// # Errors
+    /// `PEER_SET_CONFLICT` for an identity expecting other peers.
+    pub(crate) fn expected_of(
+        &self,
+        identity: &ClientIdentity,
+    ) -> Result<ClientIdentity, ConnectError> {
+        self.permits(identity)?;
+        let mut pinned = identity.clone();
+        pinned.peers = Arc::clone(&self.ids);
+        Ok(pinned)
+    }
+
+    /// Whether every ID is in the trust domain of `own`, compared as written:
+    /// no federation, no prefix, suffix or case folding.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn within_trust_domain_of(&self, own: &str) -> bool {
+        trust_domain(own).is_some_and(|own| self.ids.iter().all(|id| trust_domain(id) == Some(own)))
+    }
+}
+
+/// The text between `spiffe://` and the first `/` after it.
+#[cfg(target_arch = "wasm32")]
+fn trust_domain(id: &str) -> Option<&str> {
+    id.strip_prefix("spiffe://")?
+        .split('/')
+        .next()
+        .filter(|domain| !domain.is_empty())
 }
 
 fn is_spiffe_id(id: &str) -> bool {
@@ -450,14 +588,24 @@ fn pkcs8_public(key: &[u8]) -> Option<Public<'_>> {
 /// identity are the presentation's, and otherwise refuses it with
 /// `failed_precondition` before any connection. Natively the clones of one
 /// presentation share its connections.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ClientPresentation {
     anchor: Arc<ServerAnchor>,
     identity: ClientIdentity,
-    /// The transport of the native requests carrying this presentation, made
-    /// by the first of them.
-    #[cfg(not(target_arch = "wasm32"))]
+    policy: Option<Arc<dyn PeerPolicy>>,
+    /// The transport of the requests carrying this presentation, made by the
+    /// first of them.
     transport: Arc<OnceLock<HttpTransport>>,
+}
+
+impl std::fmt::Debug for ClientPresentation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClientPresentation")
+            .field("anchor", &self.anchor)
+            .field("identity", &self.identity)
+            .field("policed", &self.policy.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl ClientPresentation {
@@ -467,16 +615,72 @@ impl ClientPresentation {
         Self {
             anchor: Arc::new(anchor.clone()),
             identity: identity.clone(),
-            #[cfg(not(target_arch = "wasm32"))]
+            policy: None,
             transport: Arc::default(),
         }
     }
 
+    /// The same presentation admitting a server by `policy` in place of a name
+    /// of the URL host, as [`HttpTransport::presenting_with`] does. A
+    /// transport with an anchor of its own sends it only when it enforces this
+    /// very policy.
+    #[must_use]
+    pub fn policed(mut self, policy: Arc<dyn PeerPolicy>) -> Self {
+        self.policy = Some(policy);
+        self.transport = Arc::default();
+        self
+    }
+
+    /// The same trust and policy presenting `identity`.
+    #[must_use]
+    pub fn with_identity(&self, identity: &ClientIdentity) -> Self {
+        Self {
+            anchor: Arc::clone(&self.anchor),
+            identity: identity.clone(),
+            policy: self.policy.clone(),
+            transport: Arc::default(),
+        }
+    }
+
+    /// The policy the server must pass, if one was set.
+    #[must_use]
+    pub fn policy(&self) -> Option<&Arc<dyn PeerPolicy>> {
+        self.policy.as_ref()
+    }
+
+    /// The PEM text of what is presented, for a test lane to state to a client
+    /// in another process. `key_pem` is the private key.
+    ///
+    /// # Errors
+    /// `UNUSABLE_ANCHOR` when no certificate of the trust is live;
+    /// `failed_precondition` for a presentation with a policy, which PEM text
+    /// cannot state.
+    #[cfg(feature = "testkit")]
+    pub fn stated_pem(&self) -> Result<ClientIdentityPem, ConnectError> {
+        if self.policy.is_some() {
+            return Err(ConnectError::failed_precondition(
+                "a peer policy cannot be stated as PEM text",
+            ));
+        }
+        Ok(ClientIdentityPem {
+            chain_pem: self.identity.chain_pem(),
+            key_pem: self.identity.key_pem(),
+            trust_pem: self
+                .anchor
+                .live_pem(anchor::now_unix())
+                .map_err(AnchorError::into_error)?,
+            peer_spiffe_ids: self.identity.peers().iter().cloned().collect(),
+        })
+    }
+
     /// The presenting transport every clone of this presentation sends over.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn transport(&self) -> &HttpTransport {
-        self.transport
-            .get_or_init(|| HttpTransport::presenting(&self.anchor, &self.identity))
+        self.transport.get_or_init(|| match &self.policy {
+            Some(policy) => {
+                HttpTransport::presenting_with(&self.anchor, &self.identity, Arc::clone(policy))
+            }
+            None => HttpTransport::presenting(&self.anchor, &self.identity),
+        })
     }
 
     /// The presentation a host language describes in PEM text: `trust` is the
@@ -519,21 +723,42 @@ impl ClientPresentation {
         )
     }
 
-    /// Refuses a transport that keeps to `anchor` and `identity` when this
-    /// presentation names other ones.
+    /// Refuses a transport that keeps to `anchor`, `identity` and `policed`
+    /// when this presentation names others, or a policy it does not enforce. On a request pinned to `pin` the
+    /// certificates must be the same, and each side must expect the pinned set
+    /// or no peer.
     pub(crate) fn agrees_with(
         &self,
         anchor: &ServerAnchor,
         identity: Option<&ClientIdentity>,
+        policed: Option<&Policed>,
+        pin: Option<&PeerPin>,
     ) -> Result<(), ConnectError> {
-        let same_identity =
-            identity.is_some_and(|own| own.fingerprint() == self.identity.fingerprint());
-        if *self.anchor == *anchor && same_identity {
-            return Ok(());
+        if let Some(policy) = &self.policy
+            && !policed.is_some_and(|policed| policed.enforces(policy))
+        {
+            return Err(ConnectError::failed_precondition(
+                "the transport does not enforce the peer policy the request presents",
+            ));
         }
-        Err(ConnectError::failed_precondition(
-            "the transport keeps to its own anchor and client identity: the request presents others",
-        ))
+        let own = identity.filter(|own| {
+            *self.anchor == *anchor
+                && if pin.is_some() {
+                    own.certificate_fingerprint() == self.identity.certificate_fingerprint()
+                } else {
+                    own.fingerprint() == self.identity.fingerprint()
+                }
+        });
+        let Some(own) = own else {
+            return Err(ConnectError::failed_precondition(
+                "the transport keeps to its own anchor and client identity: the request presents others",
+            ));
+        };
+        if let Some(pin) = pin {
+            pin.permits(&self.identity)?;
+            pin.permits(own)?;
+        }
+        Ok(())
     }
 
     /// The trust of the server the identity is presented to.
@@ -558,6 +783,30 @@ pub(crate) fn browser_refusal() -> ConnectError {
     )
 }
 
+/// A [`ClientPresentation`] in PEM text, as a host states its `clientIdentity`.
+#[cfg(feature = "testkit")]
+pub struct ClientIdentityPem {
+    /// The certificate chain, leaf first.
+    pub chain_pem: String,
+    /// The private key of the leaf; wiped on drop.
+    pub key_pem: Zeroizing<String>,
+    /// The closed CA set of the server.
+    pub trust_pem: String,
+    /// The SPIFFE IDs one of which the server must present.
+    pub peer_spiffe_ids: Vec<String>,
+}
+
+/// Names the expected peers; no PEM text is shown.
+#[cfg(feature = "testkit")]
+impl std::fmt::Debug for ClientIdentityPem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClientIdentityPem")
+            .field("peer_spiffe_ids", &self.peer_spiffe_ids)
+            .field("key_pem", &"<redacted>")
+            .finish_non_exhaustive()
+    }
+}
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use connectrpc::ErrorCode;
@@ -577,6 +826,39 @@ mod tests {
         issued(|params| params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained)).0
     }
 
+    #[cfg(feature = "testkit")]
+    #[test]
+    fn a_policed_presentation_has_no_pem_statement() {
+        let (chain, key) = issued(|_| ());
+        let ids = Arc::new(BTreeSet::from(["spiffe://test/server".to_owned()]));
+        let policy = Arc::new(PeerPin::new(ids).expect("usable"));
+        let presentation = ClientPresentation::from_pem(
+            authority().as_bytes(),
+            chain.as_bytes(),
+            key.into_bytes(),
+            &[],
+        )
+        .expect("usable")
+        .policed(policy);
+        let refused = presentation.stated_pem().expect_err("refused");
+        assert_eq!(refused.code, ErrorCode::FailedPrecondition, "{refused:?}");
+    }
+
+    #[test]
+    fn a_carrying_pin_shows_and_compares_its_ids_alone() {
+        let ids = Arc::new(BTreeSet::from(["spiffe://prod/svc/a".to_owned()]));
+        let carrying = |value: &'static str| {
+            PeerPin::carrying(Arc::clone(&ids), HeaderValue::from_static(value)).expect("usable")
+        };
+        let pin = carrying("Bearer fake-token");
+        assert!(pin.carried().expect("carried").is_sensitive());
+        let shown = format!("{pin:?}");
+        assert!(shown.contains("spiffe://prod/svc/a"), "{shown}");
+        assert!(!shown.contains("fake-token"), "{shown}");
+        assert_eq!(pin, carrying("Bearer other-fake-token"));
+        assert_eq!(pin, PeerPin::new(Arc::clone(&ids)).expect("usable"));
+    }
+
     fn refusal(chain: &str, key: &str) -> ClientIdentityError {
         ClientIdentity::from_pem(chain.as_bytes(), key.as_bytes()).expect_err("refused")
     }
@@ -588,6 +870,37 @@ mod tests {
         let shown = format!("{identity:?}");
         assert!(shown.contains("<redacted>"), "{shown}");
         assert!(!shown.contains("PRIVATE"), "{shown}");
+    }
+
+    #[cfg(feature = "testkit")]
+    #[test]
+    fn a_stated_presentation_reads_back_and_its_debug_hides_the_key() {
+        let (chain, key) = issued(|_| ());
+        let trust = authority();
+        let presentation = ClientPresentation::from_pem(
+            trust.as_bytes(),
+            chain.as_bytes(),
+            key.clone().into_bytes(),
+            &["spiffe://test/server"],
+        )
+        .expect("usable");
+        let stated = presentation.stated_pem().expect("live trust");
+        assert_eq!(stated.peer_spiffe_ids, ["spiffe://test/server"]);
+        let again = ClientPresentation::from_pem(
+            stated.trust_pem.as_bytes(),
+            stated.chain_pem.as_bytes(),
+            stated.key_pem.as_bytes().to_vec(),
+            &["spiffe://test/server"],
+        )
+        .expect("what is stated is usable");
+        assert_eq!(
+            again.identity().fingerprint(),
+            presentation.identity().fingerprint()
+        );
+        let shown = format!("{stated:?}");
+        let body = key.lines().nth(1).expect("a key body");
+        assert!(!shown.contains(body) && !shown.contains("PRIVATE KEY"));
+        assert!(shown.contains("<redacted>"));
     }
 
     #[test]

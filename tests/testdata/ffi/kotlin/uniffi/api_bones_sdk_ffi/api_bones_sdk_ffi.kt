@@ -689,6 +689,8 @@ internal object IntegrityCheckingUniffiLib {
         uniffiCheckContractApiVersion(this)
         uniffiCheckApiChecksums(this)
     }
+    external fun uniffi_api_bones_sdk_ffi_checksum_func_ffi_baggage_keys(
+    ): Int
     external fun uniffi_api_bones_sdk_ffi_checksum_func_api_bones_sdk_build_info(
     ): Int
     external fun uniffi_api_bones_sdk_ffi_checksum_method_ffihandle_cancel(
@@ -780,6 +782,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_with_prefetch(`ptr`: Long,`pages`: Byte,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_api_bones_sdk_ffi_fn_func_ffi_baggage_keys(`baggage`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_api_bones_sdk_ffi_fn_func_api_bones_sdk_build_info(uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun ffi_api_bones_sdk_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
@@ -901,6 +905,9 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
+    if (lib.uniffi_api_bones_sdk_ffi_checksum_func_ffi_baggage_keys() != 58012) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_api_bones_sdk_ffi_checksum_func_api_bones_sdk_build_info() != 38064) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -2536,13 +2543,14 @@ public object FfiConverterTypeFfiListCall: FfiConverter<FfiListCall, Long> {
 
 
 /**
- * What a host says about one call: the trace fields it continues and, for a
- * list, the pages it reads ahead.
+ * What a host says about one call: the trace fields it continues, the baggage
+ * it carries and, for a list, the pages it reads ahead.
  *
  * The record belongs to the call, never to the client: two calls of one
  * client carry their own trace fields. Every async export, list, batch and
- * stream accepts one; `FfiCallCtx::default()` is a call that starts a new trace
- * and leaves the prefetch to the Layer 2 method.
+ * stream accepts one; `FfiCallCtx::default()` is a call that starts a new
+ * trace, carries no baggage and leaves the prefetch to the Layer 2 method.
+ * `Debug` names the baggage keys a call would send and shows no value.
  */
 data class FfiCallCtx (
     /**
@@ -2554,6 +2562,11 @@ data class FfiCallCtx (
      * The caller's W3C `tracestate`.
      */
     var `tracestate`: kotlin.String? = null 
+    , 
+    /**
+     * The caller's W3C `baggage` text; parsed and bounded by the core.
+     */
+    var `baggage`: kotlin.String? = null 
     , 
     /**
      * The pages a list fetches ahead of its consumer: 0 reads none, any
@@ -2579,6 +2592,7 @@ public object FfiConverterTypeFfiCallCtx: FfiConverterRustBuffer<FfiCallCtx> {
         return FfiCallCtx(
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
             FfiConverterOptionalUByte.read(buf),
         )
     }
@@ -2586,12 +2600,14 @@ public object FfiConverterTypeFfiCallCtx: FfiConverterRustBuffer<FfiCallCtx> {
     override fun allocationSize(value: FfiCallCtx) = (
             FfiConverterOptionalString.allocationSize(value.`traceparent`) +
             FfiConverterOptionalString.allocationSize(value.`tracestate`) +
+            FfiConverterOptionalString.allocationSize(value.`baggage`) +
             FfiConverterOptionalUByte.allocationSize(value.`prefetch`)
     )
 
     override fun write(value: FfiCallCtx, buf: ByteBuffer) {
             FfiConverterOptionalString.write(value.`traceparent`, buf)
             FfiConverterOptionalString.write(value.`tracestate`, buf)
+            FfiConverterOptionalString.write(value.`baggage`, buf)
             FfiConverterOptionalUByte.write(value.`prefetch`, buf)
     }
 }
@@ -2601,9 +2617,9 @@ public object FfiConverterTypeFfiCallCtx: FfiConverterRustBuffer<FfiCallCtx> {
 
 
 /**
- * A failed call: the `bones.sdk.v1.CallError` bytes, the same value the
- * browser binding rejects with. The host decodes them, and renders text for a
- * person through the Layer 2 `format_error`, never from the diagnostic message.
+ * A failed call: `bones.sdk.v1.CallError` bytes that carry no socket facts.
+ * The host decodes them, and renders text for a person through the Layer 2
+ * `format_error`, never from the diagnostic message.
  */
 sealed class FfiException: kotlin.Exception() {
     
@@ -2768,9 +2784,52 @@ public object FfiConverterOptionalByteArray: FfiConverterRustBuffer<kotlin.ByteA
 
 
 
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.String>> {
+    override fun read(buf: ByteBuffer): List<kotlin.String> {
+        val len = buf.getInt()
+        return List<kotlin.String>(len) {
+            FfiConverterString.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.String>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterString.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.String>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterString.write(it, buf)
+        }
+    }
+}
 
 
 
+
+
+
+
+
+        /**
+         * The key names of the `baggage` members a call carrying this text sends, in
+         * header order: a member the core drops, for its grammar or for either limit,
+         * is not named. Host printers of a trace show these and nothing else.
+         */ fun `ffiBaggageKeys`(`baggage`: kotlin.String?): List<kotlin.String> {
+            return FfiConverterSequenceString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_api_bones_sdk_ffi_fn_func_ffi_baggage_keys(
+    
+        FfiConverterOptionalString.lower(`baggage`),_status)
+}
+    )
+    }
+    
 
         /**
          * The `bones.sdk.v1.BuildInfo` bytes of this core, stamped with the boundary

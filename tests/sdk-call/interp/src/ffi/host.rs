@@ -45,6 +45,11 @@ struct State {
     told: u64,
     records: bool,
     spans: Vec<SpanRecord>,
+    span_texts: Vec<String>,
+    /// The header the source answers beside its own.
+    extra_header: Option<String>,
+    /// The `baggage` text the caller's calls carry.
+    baggage: Option<String>,
 }
 
 impl Default for State {
@@ -65,6 +70,9 @@ impl Default for State {
             told: 0,
             records: true,
             spans: Vec::new(),
+            span_texts: Vec::new(),
+            extra_header: None,
+            baggage: None,
         }
     }
 }
@@ -86,7 +94,11 @@ fn default_bearer(identity: &Identity) -> String {
 }
 
 /// The `bones.sdk.v1.CredentialAnswer` bytes of a caller.
-fn credential_answer(identity: &Identity, bearer: Option<&str>) -> Vec<u8> {
+fn credential_answer(
+    identity: &Identity,
+    bearer: Option<&str>,
+    extra_header: Option<&str>,
+) -> Vec<u8> {
     bpb::CredentialAnswer {
         answer: Some(bpb::credential_answer::Answer::Credential(Box::new(
             bpb::Credential {
@@ -95,6 +107,10 @@ fn credential_answer(identity: &Identity, bearer: Option<&str>) -> Vec<u8> {
                 headers: bearer
                     .map(|value| ("authorization".to_owned(), value.to_owned()))
                     .into_iter()
+                    .chain(
+                        extra_header
+                            .map(|name| (name.to_owned(), "from-the-credential".to_owned())),
+                    )
                     .collect(),
                 ..bpb::Credential::default()
             },
@@ -144,6 +160,9 @@ impl SharedHost {
                     org: org.clone(),
                 });
             }
+            SourceMode::AnswersWithHeader { name } => {
+                state.extra_header = Some(name.clone());
+            }
             SourceMode::ChangesBeforeSend { subject, .. } => {
                 state.change_before_send = Some(subject.clone());
             }
@@ -162,6 +181,7 @@ impl SharedHost {
         state.reads = 0;
         state.refreshes = 0;
         state.spans.clear();
+        state.span_texts.clear();
     }
 
     /// What the host was told and asked.
@@ -171,6 +191,21 @@ impl SharedHost {
             told: state.told,
             refreshed: state.refreshes,
         }
+    }
+
+    /// The caller is inside this baggage, or leaves it.
+    pub(super) fn set_baggage(&self, text: Option<&str>) {
+        locked(&self.state).baggage = text.map(str::to_owned);
+    }
+
+    /// The `baggage` text the caller is inside.
+    pub(super) fn baggage(&self) -> Option<String> {
+        locked(&self.state).baggage.clone()
+    }
+
+    /// What the tracer was handed for each span.
+    pub(super) fn span_texts(&self) -> Vec<String> {
+        locked(&self.state).span_texts.clone()
     }
 
     /// The spans the tracer recorded.
@@ -201,7 +236,11 @@ impl FfiHost for SharedHost {
                     state.identity = identity;
                 }
             }
-            return Ok(credential_answer(&state.identity, state.bearer.as_deref()));
+            return Ok(credential_answer(
+                &state.identity,
+                state.bearer.as_deref(),
+                state.extra_header.as_deref(),
+            ));
         }
         let read = state.reads;
         state.reads += 1;
@@ -209,7 +248,11 @@ impl FfiHost for SharedHost {
         if let Some(subject) = state.change_before_send.as_ref().filter(|_| read >= 1) {
             identity.subject.clone_from(subject);
         }
-        Ok(credential_answer(&identity, state.bearer.as_deref()))
+        Ok(credential_answer(
+            &identity,
+            state.bearer.as_deref(),
+            state.extra_header.as_deref(),
+        ))
     }
 
     fn anonymous(&self) -> bool {
@@ -240,6 +283,7 @@ impl FfiHost for SharedHost {
             _ => "unset",
         };
         let mut state = locked(&self.state);
+        state.span_texts.push(format!("{wire:?}"));
         if let Some(span) = state
             .spans
             .iter_mut()
@@ -259,6 +303,7 @@ impl SharedHost {
         let Ok(wire) = bpb::SpanStart::decode_from_slice(bytes) else {
             return SpanStarted::default();
         };
+        state.span_texts.push(format!("{wire:?}"));
         let parent = wire.parent.clone();
         let parsed = parent.as_deref().and_then(Traceparent::parse);
         let Ok(minted) = Traceparent::mint(parsed.as_ref()) else {
@@ -499,7 +544,7 @@ mod tests {
     #[test]
     fn the_default_bearer_and_the_answer_name_the_caller() {
         assert_eq!(default_bearer(&who("ada")), "Bearer bones:ada:acme");
-        let credential = credential_from(&credential_answer(&who("ada"), None));
+        let credential = credential_from(&credential_answer(&who("ada"), None, None));
         assert_eq!(
             (credential.subject.as_str(), credential.org.as_str()),
             ("ada", "acme")

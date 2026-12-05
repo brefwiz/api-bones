@@ -23,6 +23,8 @@ use std::io;
 use api_bones::Reach;
 use connectrpc::ErrorCode;
 
+use crate::WireFacts;
+
 /// Why a failed request provably never ran, so sending it again cannot run it
 /// twice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +103,7 @@ enum Kind {
 /// [`connectrpc::ConnectError`] the caller gets.
 #[derive(Debug)]
 pub(crate) struct TransportError {
+    wire: Option<Box<WireFacts>>,
     kind: Kind,
     never_ran: Option<NeverRan>,
     source: Box<dyn Error + Send + Sync>,
@@ -113,6 +116,7 @@ impl TransportError {
         source: impl Into<Box<dyn Error + Send + Sync>>,
     ) -> Self {
         Self {
+            wire: None,
             kind,
             never_ran,
             source: source.into(),
@@ -152,6 +156,24 @@ impl TransportError {
                 api_bones::connect::error_info(error).is_some_and(|info| info.emitter == "bones")
             })
             .cloned()
+    }
+
+    /// The same failure carrying the socket facts of its attempt.
+    pub(crate) fn with_wire(mut self, facts: WireFacts) -> Self {
+        self.wire = Some(Box::new(facts));
+        self
+    }
+
+    /// Restates the stage for a connection that existed before the attempt.
+    pub(crate) fn reused(mut self) -> Self {
+        if let Some(wire) = &mut self.wire {
+            wire.stage = wire.stage.reused();
+        }
+        self
+    }
+
+    pub(crate) fn wire(&self) -> Option<&WireFacts> {
+        self.wire.as_deref()
     }
 
     pub(crate) const fn never_ran(&self) -> Option<NeverRan> {

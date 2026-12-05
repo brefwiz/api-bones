@@ -15,10 +15,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
+use api_bones_sdk::lane::HostSlot;
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot, watch};
 
 use crate::census::{self, Provenance, owed_idioms};
-use crate::host::LaneHost;
+use crate::host::{Interfaces, LaneHost};
 use crate::wire::{self, pb};
 
 /// How long a command waits for its report before the lane gives up on it.
@@ -27,6 +28,9 @@ pub const REPORT_TIMEOUT: Duration = Duration::from_secs(120);
 /// The `sdk_surfaces` surface of the error-catalog loading feature; a lane that
 /// executes it is owed `catalogs`.
 pub const CATALOG_SURFACE: &str = "sdk-error-catalogs-loading";
+
+/// The surface whose exports ask interfaces the caller implements.
+pub const HOST_INTERFACE_SURFACE: &str = "sdk-host-interface";
 
 /// What a call of an export hands back, which decides the idiom the census
 /// counts for it and for the reads of its handle.
@@ -211,6 +215,22 @@ impl Contract {
             .is_some_and(|surfaces| surfaces.contains(CATALOG_SURFACE))
     }
 
+    /// The idioms the census of a run owes: those of
+    /// [`census::owed_idioms`], except that a lane executing
+    /// [`HOST_INTERFACE_SURFACE`] alone owes
+    /// [`census::HOST_INTERFACE_IDIOMS`], the ones that contract exercises.
+    #[must_use]
+    pub fn owed_idioms(&self) -> Vec<&'static str> {
+        let host_interface_alone = self.executed.as_ref().is_some_and(|surfaces| {
+            surfaces.len() == 1 && surfaces.contains(HOST_INTERFACE_SURFACE)
+        });
+        if host_interface_alone {
+            census::HOST_INTERFACE_IDIOMS.to_vec()
+        } else {
+            owed_idioms(self.catalogs())
+        }
+    }
+
     /// The names of the exports the lane must carry and call, in declaration
     /// order: those whose surface the lane executes, or every export when no
     /// surface set was given.
@@ -310,6 +330,7 @@ pub struct Core {
     ids: AtomicU64,
     hosts: Mutex<HashMap<u64, Arc<LaneHost>>>,
     host_ids: AtomicU64,
+    interfaces: Interfaces,
     shapes: Mutex<HashMap<u64, Shape>>,
     sender: Mutex<Option<mpsc::UnboundedSender<Vec<u8>>>>,
     commands: AsyncMutex<mpsc::UnboundedReceiver<Vec<u8>>>,
@@ -345,6 +366,7 @@ impl Core {
             ids: AtomicU64::new(1),
             hosts: Mutex::default(),
             host_ids: AtomicU64::new(1),
+            interfaces: Interfaces::default(),
             shapes: Mutex::default(),
             sender: Mutex::new(Some(sender)),
             commands: AsyncMutex::new(commands),
@@ -411,6 +433,18 @@ impl Core {
         locked(&self.hosts).get(&id).cloned()
     }
 
+    /// Makes `slot` the host interface the foreign side asks under the
+    /// returned id, which no client host shares.
+    pub fn register_interface(&self, slot: HostSlot) -> u64 {
+        let id = self.host_ids.fetch_add(1, Ordering::SeqCst);
+        self.interfaces.register(id, slot);
+        id
+    }
+
+    pub(crate) fn interfaces(&self) -> &Interfaces {
+        &self.interfaces
+    }
+
     /// Remembers that handle `handle` was opened by a call of `shape`.
     pub fn note_handle(&self, handle: u64, shape: Shape) {
         locked(&self.shapes).insert(handle, shape);
@@ -424,6 +458,7 @@ impl Core {
 
     /// Forgets `handle`.
     pub fn forget_handle(&self, handle: u64) {
+        self.interfaces.release(handle);
         locked(&self.shapes).remove(&handle);
     }
 
@@ -928,6 +963,24 @@ mod tests {
         assert!(why.contains("stale") && why.contains("a__list"), "{why}");
         let lost = core.ready().await.expect_err("never ready");
         assert!(matches!(lost, Lost::Ended(_)));
+    }
+
+    #[test]
+    fn only_a_lane_of_the_host_interface_surface_alone_owes_its_idioms_alone() {
+        let held = |surfaces: &[&str]| {
+            Contract::surfaced([("a__claim", Shape::Await, HOST_INTERFACE_SURFACE)])
+                .executing(surfaces.iter().copied())
+                .expect("surfaces")
+                .owed_idioms()
+        };
+        assert_eq!(
+            held(&[HOST_INTERFACE_SURFACE]),
+            census::HOST_INTERFACE_IDIOMS
+        );
+        assert_eq!(held(&[HOST_INTERFACE_SURFACE, "run"]), owed_idioms(false));
+        assert_eq!(held(&["run"]), owed_idioms(false));
+        assert_eq!(contract().owed_idioms(), owed_idioms(false));
+        assert_eq!(catalog_core().contract().owed_idioms(), owed_idioms(true));
     }
 
     /// The core of a lane that executes the surface of the loading feature.

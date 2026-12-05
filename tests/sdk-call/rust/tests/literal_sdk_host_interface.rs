@@ -2,7 +2,9 @@
 //! Runs `../features/sdk_host_interface.feature` through the literal Rust
 //! steps: an export of the test service's widgets client asks claims the steps
 //! implement, and a watch retains labels they implement. Nothing is sent, so no
-//! server runs.
+//! server runs. The calls go through the lane proxies, so with
+//! `SDK_LANE=typescript` the TypeScript wrapper asks these same claims and
+//! labels; with no lane a proxy is the real client.
 
 use std::collections::hash_map::RandomState;
 use std::error::Error as _;
@@ -15,8 +17,11 @@ use api_bones_sdk::call::CallEnv;
 use api_bones_sdk::{
     Error, HostBytes, HostUnavailable, SpanEnd, SpanSink, SpanStart, SpanStarted, Tracer,
 };
-use api_bones_test_service_l2::{LabelWatch, WidgetClaims, WidgetLabels, WidgetsClient};
-use brefwiz_cucumber_steps::{TwoPass, assert_refused_with, record_refusal};
+use api_bones_sdk_call_contract_rust::run_literal;
+use api_bones_test_service_l2::{LabelWatchProxy, WidgetClaims, WidgetLabels, WidgetsClientProxy};
+use brefwiz_cucumber_steps::{
+    ExecutionMode, ScenarioLifecycle, TwoPass, assert_refused_with, record_refusal,
+};
 use cucumber::{World, given, then, when};
 
 /// The secret the process that only unclaims (`src/bin/unclaim_probe.rs`)
@@ -126,7 +131,7 @@ impl WidgetLabels for Labels {
 /// The watch the SDK answered over the labels of one scenario.
 struct Watched {
     labels: Arc<Labels>,
-    watch: LabelWatch,
+    watch: LabelWatchProxy,
 }
 
 impl std::fmt::Debug for Watched {
@@ -197,7 +202,7 @@ fn keeps_failing_claims(world: &mut ClaimWorld) {
 
 #[when(expr = "the caller claims the widget {string} through the SDK")]
 fn claims_the_widget(world: &mut ClaimWorld, id: String) {
-    let widgets = WidgetsClient::new("http://localhost:8080", CallEnv::anonymous())
+    let widgets = WidgetsClientProxy::new("http://localhost:8080", CallEnv::anonymous())
         .expect("the client opens");
     let claimed = widgets.claim_widget(world.claims(), id).expect("an answer");
     world.claimed = Some(claimed);
@@ -207,7 +212,7 @@ fn claims_the_widget(world: &mut ClaimWorld, id: String) {
 fn unclaims_the_widget(world: &mut ClaimWorld, id: String) {
     let spans: Arc<Reported> = Arc::clone(&world.spans);
     let env = CallEnv::anonymous().with_tracer(Tracer::new(spans));
-    let widgets = WidgetsClient::new("http://localhost:8080", env).expect("the client opens");
+    let widgets = WidgetsClientProxy::new("http://localhost:8080", env).expect("the client opens");
     let unclaimed = widgets.unclaim_widget(world.claims(), id);
     if let Err(refusal) = &unclaimed {
         record_refusal(world, refusal.to_string());
@@ -309,7 +314,7 @@ fn watch_labels(world: &mut ClaimWorld, answer: LabelAnswer) {
         answer,
         asked: Mutex::default(),
     });
-    let widgets = WidgetsClient::new("http://localhost:8080", CallEnv::anonymous())
+    let widgets = WidgetsClientProxy::new("http://localhost:8080", CallEnv::anonymous())
         .expect("the client opens");
     let retained: Arc<Labels> = Arc::clone(&labels);
     world.watched = Some(Watched {
@@ -417,17 +422,26 @@ fn read_is_past_its_bound(world: &mut ClaimWorld) {
     assert_refused_with(world, "the labels did not answer in time");
 }
 
+/// Runs every scenario of `features`, and says whether all passed.
+async fn steps(features: String) -> bool {
+    TwoPass {
+        skip_tags: vec![],
+        isolated_tag: "isolated".into(),
+        parallel: 1,
+    }
+    .run_verdict::<ClaimWorld>(
+        features,
+        ExecutionMode::TwoPass,
+        ScenarioLifecycle::default(),
+    )
+    .await
+}
+
 #[tokio::main]
 async fn main() {
     let features = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../features/sdk_host_interface.feature"
     );
-    TwoPass {
-        skip_tags: vec![],
-        isolated_tag: "isolated".into(),
-        parallel: 1,
-    }
-    .run::<ClaimWorld>(features)
-    .await;
+    run_literal("sdk-host-interface", features, steps).await;
 }

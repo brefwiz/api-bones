@@ -28,5 +28,6 @@ export const LOADERS: Readonly<Record<string, () => Promise<{ default: Readonly<
   "sl": () => import("./sl.generated.js"),
   "sv": () => import("./sv.generated.js"),
   "tr": () => import("./tr.generated.js"),
+  "ty-PF": () => import("./ty-PF.generated.js"),
   "zh-Hans": () => import("./zh-Hans.generated.js"),
 };

@@ -15,7 +15,7 @@ TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 OUT="$PWD/target/swift-sdk-smoke"
 MODULE=ApiBonesTestService
 # The cases below; `swift test` also succeeds when it discovers none.
-CASES=7
+CASES=8
 # The generator reads the package name and the listed surface from a SPEC. This
 # one lists the Swift package for generation only; SPEC.md claims no Swift
 # parity for `sdk-call`.

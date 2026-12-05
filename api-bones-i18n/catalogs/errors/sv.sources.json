@@ -46,6 +46,16 @@
   "bones.validation.length.title": "4c3007d43c3866b8",
   "bones.validation.format.title": "1089c9cd06d9a9e9",
   "bones.validation.email.title": "dcfed6e7b373824a",
+  "bones.errors.INSECURE_IN_FLEET.title": "6c84b53ecb50fc05",
+  "bones.errors.INSECURE_IN_FLEET.description": "00a73529606b0fdb",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "d57c59e3c2221aa4",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "a082ada4335b89fe",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "948f8930098d0785",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "cda64194dede843a",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "3123b69da130195a",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "5db300d30b689571",
   "bones.errors.NO_CLIENT_IDENTITY.title": "950ca794d19014d0",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "4a3c5369b4f8a53f"
+  "bones.errors.NO_CLIENT_IDENTITY.description": "4a3c5369b4f8a53f",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "03b1f126ee3e38c7",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "9a961f6651830581"
 }

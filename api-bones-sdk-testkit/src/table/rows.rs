@@ -302,6 +302,7 @@ fn build_table() -> Vec<Row> {
     let mut t = server_rows();
     t.extend(cursor_and_stream_server_rows());
     t.extend(observation_rows());
+    t.extend(budget_page_credential_rows());
     t.extend(host_rows());
     t.extend(credential_source_rows());
     t.extend(host_and_tracer_rows());
@@ -450,6 +451,31 @@ fn observation_rows() -> Vec<Row> {
         ),
         row!(
             Fixture,
+            "every request the server saw carried the baggage {string}",
+            |c, _| Ok(vec![fx("baggage", json!({"eq": c.s(0)}))])
+        ),
+        row!(
+            Fixture,
+            "every request the server saw carried no baggage",
+            |_, _| Ok(vec![bare("no_baggage")])
+        ),
+        row!(
+            Fixture,
+            "the server answers with the baggage {string}",
+            |c, _| Ok(vec![fx("answer_baggage", json!({"baggage": c.s(0)}))])
+        ),
+        row!(
+            Fixture,
+            "the server redirects to a second server",
+            |_, _| Ok(vec![bare("redirect_to_second")])
+        ),
+        row!(
+            Fixture,
+            "the second server saw {int} request\\(s\\)",
+            |c, _| Ok(vec![fx("second_count", json!({"eq": c.n::<u32>(0)?}))])
+        ),
+        row!(
+            Fixture,
             "every request the server saw carried a valid traceparent",
             |_, _| { Ok(vec![bare("traceparent_valid")]) }
         ),
@@ -461,6 +487,11 @@ fn observation_rows() -> Vec<Row> {
                 json!({"trace": c.s(0), "not_span": c.s(1)})
             )])
         ),
+    ]
+}
+
+fn budget_page_credential_rows() -> Vec<Row> {
+    vec![
         row!(
             Fixture,
             "every request the server saw stated a call budget above {int} ms and at most {int} ms",
@@ -648,6 +679,19 @@ fn credential_source_rows() -> Vec<Row> {
                 org: c.s(1)
             }))
         ),
+        row!(
+            Host,
+            "the credential source answers a credential with the header {string}",
+            |c, _| Ok(source(SourceMode::AnswersWithHeader { name: c.s(0) }))
+        ),
+        row!(Host, "the caller carries the baggage {string}", |c, _| {
+            Ok(vec![Op::HostBaggage { text: Some(c.s(0)) }])
+        }),
+        row!(
+            Host,
+            "no span the tracer started names the baggage {string}",
+            |c, _| Ok(vec![Op::ExpectSpansOmit { baggage: c.s(0) }])
+        ),
         row!(Host, "the tracer does not record", |_, _| Ok(vec![
             Op::HostTracer { records: false }
         ])),
@@ -754,6 +798,23 @@ fn host_and_tracer_rows() -> Vec<Row> {
     ]
 }
 
+/// A read of the widget that an earlier step made and that succeeded.
+fn got_widget(c: &Captures, r: &mut Regs) -> Ops {
+    let mut ops = Vec::new();
+    let sdk = r.sdk(&mut ops);
+    call(
+        r,
+        &mut ops,
+        sdk,
+        "get_widget",
+        Client::Widgets,
+        json!({"id": c.s(0)}),
+    )?;
+    let of = Regs::need(&r.value, "the call")?;
+    ops.push(Op::ExpectNoError { of });
+    Ok(ops)
+}
+
 fn call_rows() -> Vec<Row> {
     vec![
         row!(
@@ -773,6 +834,7 @@ fn call_rows() -> Vec<Row> {
                 Ok(ops)
             }
         ),
+        row!(Sdk, "the caller got the widget {string} once", got_widget),
         row!(
             Sdk,
             "the caller gets the widget {string} through the opened SDK",
@@ -1070,6 +1132,11 @@ fn opened_list_rows() -> Vec<Row> {
         ),
         row!(
             Sdk,
+            "the caller has opened a list of the numbers inside that baggage through the SDK",
+            |_, r| Ok(open_numbers(r, None, false, None))
+        ),
+        row!(
+            Sdk,
             "the caller has opened a list of the numbers at another address of the server through the SDK",
             |_, r| Ok(open_numbers(r, None, true, None))
         ),
@@ -1135,6 +1202,16 @@ fn first_page_rows() -> Vec<Row> {
             |_, r| {
                 let list = Regs::need(&r.list, "the list")?;
                 let mut ops = Vec::new();
+                walk(r, &mut ops, list, By::Pages, None)?;
+                Ok(ops)
+            }
+        ),
+        row!(
+            Sdk,
+            "the caller walks the opened list by pages outside that baggage",
+            |_, r| {
+                let list = Regs::need(&r.list, "the list")?;
+                let mut ops = vec![Op::HostBaggage { text: None }];
                 walk(r, &mut ops, list, By::Pages, None)?;
                 Ok(ops)
             }

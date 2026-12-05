@@ -9,8 +9,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
 import { ROOT_CONTEXT, context, propagation, trace } from "@opentelemetry/api";
-import type { Context, ContextManager } from "@opentelemetry/api";
-import { W3CTraceContextPropagator } from "@opentelemetry/core";
+import type { Context, ContextManager, TextMapPropagator } from "@opentelemetry/api";
+import { CompositePropagator, W3CBaggagePropagator, W3CTraceContextPropagator } from "@opentelemetry/core";
 import { BasicTracerProvider, SamplingDecision } from "@opentelemetry/sdk-trace-base";
 import type { Sampler, SpanProcessor } from "@opentelemetry/sdk-trace-base";
 import type { SdkSession } from "@brefwiz/api-bones-sdk-runtime";
@@ -132,8 +132,25 @@ export async function beginScenario(
 ): Promise<void> {
   await provider.configure({ scenario: scenario.name, token: scenario.token });
   context.setGlobalContextManager(ambient.enable());
-  propagation.setGlobalPropagator(new W3CTraceContextPropagator());
+  propagation.setGlobalPropagator(new CompositePropagator({ propagators: [new W3CTraceContextPropagator(), new W3CBaggagePropagator()] }));
   recording.on = true;
+}
+
+/** Registers a host propagator that writes `text` verbatim as the caller's `baggage`, beside the trace context one. */
+export function carryBaggage(text: string): void {
+  const verbatim: TextMapPropagator = {
+    inject: (_context, carrier, setter) => setter.set(carrier, "baggage", text),
+    extract: (held) => held,
+    fields: () => ["baggage"],
+  };
+  propagation.disable();
+  propagation.setGlobalPropagator(new CompositePropagator({ propagators: [new W3CTraceContextPropagator(), verbatim] }));
+}
+
+/** Registers a host propagator that writes the trace context and no `baggage`. */
+export function carryNoBaggage(): void {
+  propagation.disable();
+  propagation.setGlobalPropagator(new W3CTraceContextPropagator());
 }
 
 /** Resets the server's record of the scenario and unregisters what the scenario's host registered. */

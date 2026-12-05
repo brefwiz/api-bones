@@ -76,6 +76,12 @@ pub trait Backend: Send + Sync + 'static {
     /// The spans the tracer recorded.
     async fn spans(&self) -> Vec<SpanRecord>;
 
+    /// Everything the tracer was handed at the start and the end of each span,
+    /// as text; empty when the backend keeps no such record.
+    async fn span_texts(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Whether `member` is a method of `kind` of the surface under test.
     async fn surface(&self, member: &str, kind: &str) -> Result<(), String>;
 }
@@ -258,6 +264,7 @@ impl<B: Backend, F: Fixture> Interp<B, F> {
             | Op::HostBare
             | Op::HostSource { .. }
             | Op::HostTrace { .. }
+            | Op::HostBaggage { .. }
             | Op::HostTracer { .. }
             | Op::HostForget
             | Op::HostFault { .. } => self.unrefused(op).await.map(|()| None),
@@ -270,6 +277,9 @@ impl<B: Backend, F: Fixture> Interp<B, F> {
                 .tracer(spans, all_ended.as_deref(), *carried)
                 .await
                 .map(|()| None),
+            Op::ExpectSpansOmit { baggage } => {
+                spans_omit(&self.backend.span_texts().await, baggage).map(|()| None)
+            }
             Op::ExpectCache {
                 client,
                 method,
@@ -595,6 +605,21 @@ impl<B: Backend, F: Fixture> Interp<B, F> {
         self.send(json!({"op": "revision", "carried": holds}))
             .await
             .map(|_| ())
+    }
+}
+
+/// No span names a key or a value of `baggage`, and there is a span to judge.
+fn spans_omit(texts: &[String], baggage: &str) -> Result<(), String> {
+    if texts.is_empty() {
+        return Err("the tracer started no span".to_owned());
+    }
+    let recorded = texts.join("\n");
+    match baggage
+        .split([',', '=', ';'])
+        .find(|part| recorded.contains(part))
+    {
+        Some(part) => Err(format!("{part:?} is in {recorded}")),
+        None => Ok(()),
     }
 }
 

@@ -181,6 +181,7 @@ fn call_ctx(ctx: Option<&pb::CallCtx>) -> FfiCallCtx {
     ctx.map_or_else(FfiCallCtx::default, |ctx| FfiCallCtx {
         traceparent: non_empty(&ctx.traceparent),
         tracestate: non_empty(&ctx.tracestate),
+        baggage: non_empty(&ctx.baggage),
         prefetch: ctx
             .prefetch
             .map(|pages| u8::try_from(pages).unwrap_or(u8::MAX)),
@@ -230,6 +231,7 @@ impl Dispatcher {
             Some(Op::Reset(_)) => unit(),
             Some(Op::Catalog(_)) => unsupported("catalog"),
             Some(Op::Guard(_)) => unsupported("guard"),
+            Some(Op::Testkit(run)) => unsupported(format!("testkit export {}", run.export)),
             Some(Op::Abandon(_)) => crash("an abandonment is answered by the pump"),
             Some(Op::Finish(_)) => crash("a finish is answered by ending the run"),
             None => crash("the command carries no operation"),
@@ -1311,6 +1313,7 @@ mod tests {
         let wire = pb::CallCtx {
             traceparent: "00-t".to_owned(),
             tracestate: String::new(),
+            baggage: "user=ada".to_owned(),
             prefetch: Some(300),
             ..pb::CallCtx::default()
         };
@@ -1319,6 +1322,7 @@ mod tests {
             FfiCallCtx {
                 traceparent: Some("00-t".to_owned()),
                 tracestate: None,
+                baggage: Some("user=ada".to_owned()),
                 prefetch: Some(u8::MAX),
             }
         );

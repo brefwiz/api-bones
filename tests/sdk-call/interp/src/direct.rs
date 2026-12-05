@@ -82,6 +82,11 @@ struct Host {
     /// that cannot answer and one signed out are the same failure to the core.
     down: AtomicBool,
     trace: Mutex<Option<String>>,
+    /// The `baggage` text the caller's calls carry.
+    baggage: Mutex<Option<String>>,
+    /// The header the source answers beside its own.
+    extra_header: Mutex<Option<String>>,
+    span_texts: Mutex<Vec<String>>,
     on_refresh: Mutex<OnRefresh>,
     change_before_send: Mutex<Option<Identity>>,
     silent: AtomicBool,
@@ -106,7 +111,12 @@ impl Host {
     async fn read(&self, ask: CredentialAsk) -> Result<Credential, ConnectError> {
         let first = *self.first_ask.get_or_init(Instant::now);
         let asked = first.elapsed().as_millis();
-        let answered = self.answer(ask).await?;
+        let mut answered = self.answer(ask).await?;
+        if let Some(name) = locked(&self.extra_header).clone() {
+            answered
+                .headers
+                .push((name, b"from-the-credential".to_vec()));
+        }
         let bearer = answered
             .headers
             .iter()
@@ -191,6 +201,9 @@ impl Host {
                     org: org.clone(),
                 });
             }
+            SourceMode::AnswersWithHeader { name } => {
+                *locked(&self.extra_header) = Some(name.clone());
+            }
             SourceMode::ChangesBeforeSend { subject, org } => {
                 *locked(&self.change_before_send) = Some(Identity {
                     subject: subject.clone(),
@@ -206,6 +219,7 @@ impl Host {
         self.told.store(0, Ordering::SeqCst);
         self.refreshed.store(0, Ordering::SeqCst);
         locked(&self.spans).clear();
+        locked(&self.span_texts).clear();
         locked(&self.asks).clear();
     }
 }
@@ -223,6 +237,7 @@ impl SpanSink for Recorder {
             return SpanStarted::default();
         };
         let traceparent = minted.to_string();
+        locked(&self.0.span_texts).push(format!("{span:?}"));
         locked(&self.0.spans).push(SpanRecord {
             name: span.name.clone(),
             status: None,
@@ -233,6 +248,7 @@ impl SpanSink for Recorder {
     }
 
     fn end(&self, end: &SpanEnd) {
+        locked(&self.0.span_texts).push(format!("{end:?}"));
         let status = match end.status {
             SpanStatus::Ok => "ok",
             SpanStatus::Error => "error",
@@ -1032,6 +1048,7 @@ impl DirectBackend {
             Op::HostTrace { trace, span } => {
                 *locked(&self.host.trace) = Some(format!("00-{trace}-{span}-01"));
             }
+            Op::HostBaggage { text } => locked(&self.host.baggage).clone_from(text),
             Op::HostTracer { records } => self.host.silent.store(!records, Ordering::SeqCst),
             Op::HostForget => self.host.forget(),
             other => {
@@ -1265,7 +1282,19 @@ impl Backend for DirectBackend {
     }
 
     async fn run(&self, op: &Op) -> Outcome {
-        match Box::pin(self.dispatch(op)).await {
+        let baggage = locked(&self.host.baggage).clone();
+        let call = Box::pin(self.dispatch(op));
+        let answer = match baggage {
+            Some(baggage) => {
+                let ctx = CallCtx {
+                    baggage: Some(baggage),
+                    ..CallCtx::current()
+                };
+                CallCtx::scope(ctx, call).await
+            }
+            None => call.await,
+        };
+        match answer {
             Ok(outcome) => outcome,
             Err(error) => {
                 // The refusal of a call stays readable under the call's id, so
@@ -1297,6 +1326,10 @@ impl Backend for DirectBackend {
 
     async fn spans(&self) -> Vec<SpanRecord> {
         locked(&self.host.spans).clone()
+    }
+
+    async fn span_texts(&self) -> Vec<String> {
+        locked(&self.host.span_texts).clone()
     }
 
     async fn surface(&self, member: &str, kind: &str) -> Result<(), String> {

@@ -27,7 +27,7 @@ use api_bones_sdk_testkit::census::v2::{
 };
 use api_bones_sdk_testkit::compile::{
     CompileError, LITERAL_STEP_FEATURES, Parsed, compile_feature, parse_feature, refuse_tags,
-    scope, slug, validate_feature,
+    scope, validate_feature,
 };
 use api_bones_sdk_testkit::golden::{self, GOLDEN_SCHEMA, Golden, RECORDER};
 use api_bones_sdk_testkit::program::{
@@ -103,6 +103,8 @@ pub(crate) struct Planned {
     pub item: Option<&'static ListItem>,
     /// The op a join waits for: the one its spawn started.
     pub spawned: Option<Op>,
+    /// The `baggage` text the caller is inside when the op runs.
+    pub baggage: Option<String>,
 }
 
 /// One step of a scenario.
@@ -485,6 +487,23 @@ pub(crate) fn read_catalogs(krate: &Path) -> anyhow::Result<Vec<(String, String)
     Ok(catalogs)
 }
 
+/// The index of the canary's last op of `count`, which is an expectation.
+fn canary_op(steps: &[Step], count: usize) -> anyhow::Result<usize> {
+    let last = count
+        .checked_sub(1)
+        .ok_or_else(|| anyhow!("the canary has no op"))?;
+    let designated = steps
+        .iter()
+        .flat_map(|step| step.ops.iter())
+        .nth(last)
+        .map(|planned| planned.kind);
+    ensure!(
+        designated == Some(OpKind::Expect),
+        "the canary does not end in an expectation"
+    );
+    Ok(last)
+}
+
 /// One scenario, joined to its golden and to the members of the target.
 fn plan_scenario(
     plan: &Plan<'_>,
@@ -523,6 +542,7 @@ fn plan_scenario(
     let mut index = 0;
     let mut lists: BTreeMap<&str, &'static ListItem> = BTreeMap::new();
     let mut spawned: BTreeMap<&str, &Op> = BTreeMap::new();
+    let mut baggage: Option<String> = None;
     let mut steps = Vec::with_capacity(program.steps.len());
     for (at, (authored, compiled)) in written.steps.iter().zip(&program.steps).enumerate() {
         let mut ops = Vec::with_capacity(compiled.ops.len());
@@ -541,9 +561,15 @@ fn plan_scenario(
                 Op::Join { of, .. } | Op::CallAbort { of } => spawned.get(of.as_str()).copied(),
                 _ => None,
             };
-            let resolution =
+            if let Op::HostBaggage { text } = op {
+                baggage.clone_from(text);
+            }
+            let mut resolution =
                 plan.members
                     .resolve(plan.target, &resolved, golden.as_ref(), joined)?;
+            if baggage.is_some() {
+                plan.members.carry_baggage(plan.target, op, &mut resolution);
+            }
             let item = list_item_of(op, &mut lists, &spawned);
             let titled = with_catalog_title(plan.catalogs, op)
                 .with_context(|| format!("step {at} `{}`", authored.1))?;
@@ -560,6 +586,7 @@ fn plan_scenario(
                 declared,
                 item,
                 spawned: joined.cloned(),
+                baggage: baggage.clone(),
             });
             index += 1;
         }
@@ -569,23 +596,7 @@ fn plan_scenario(
             ops,
         });
     }
-    let canary = if is_canary {
-        let last = index
-            .checked_sub(1)
-            .ok_or_else(|| anyhow!("the canary has no op"))?;
-        let designated = steps
-            .iter()
-            .flat_map(|step| step.ops.iter())
-            .nth(last)
-            .map(|planned| planned.kind);
-        ensure!(
-            designated == Some(OpKind::Expect),
-            "the canary does not end in an expectation"
-        );
-        Some(last)
-    } else {
-        None
-    };
+    let canary = is_canary.then(|| canary_op(&steps, index)).transpose()?;
     Ok(Scenario {
         feature: plan.feature.to_owned(),
         slug: program.slug.clone(),
@@ -777,7 +788,7 @@ pub(crate) fn load(
         features_scope.insert(stem.clone(), targets.into_iter().collect());
         let mut recorded = BTreeMap::new();
         for written in parse_feature(&text).into_iter().filter(|_| has_golden) {
-            let name = slug(&written.title);
+            let name = written.slug;
             let file = golden::path(goldens, &stem, &name);
             let bytes = std::fs::read(&file).with_context(|| {
                 format!(

@@ -29,9 +29,9 @@
 //!   message itself; a scalar result is its `google.protobuf` wrapper message
 //!   and a unit result is the empty message. Each message path is checked
 //!   against the proto name the model recorded, in a constant.
-//! - An async export takes `(args, traceparent, tracestate, signal)` and
-//!   returns a `Promise`. The call runs inside `CallCtx::scope`, so the call
-//!   helper reads the caller's trace fields. The promise resolves to the
+//! - An async export takes `(args, traceparent, tracestate, baggage, signal)`
+//!   and returns a `Promise`. The call runs inside `CallCtx::scope`, so the
+//!   call helper reads the caller's trace fields. The promise resolves to the
 //!   result bytes and rejects with `bones.sdk.v1.CallError` bytes.
 //! - A list or batch export is a plain `fn` that returns the handle; `async` on
 //!   one is refused. A stream export is `async`, because opening a stream awaits
@@ -209,6 +209,7 @@ fn async_params(object: bool, objects: &[Ident]) -> TokenStream {
         __args: #bytes,
         __traceparent: ::core::option::Option<::std::string::String>,
         __tracestate: ::core::option::Option<::std::string::String>,
+        __baggage: ::core::option::Option<::std::string::String>,
         __signal: ::core::option::Option<#signal>
         #objects,
     }
@@ -222,6 +223,7 @@ fn scoped(reads: &TokenStream, body: &TokenStream) -> TokenStream {
             ::api_bones_sdk::CallCtx {
                 traceparent: __traceparent,
                 tracestate: __tracestate,
+                baggage: __baggage,
                 prefetch: ::core::option::Option::None,
             },
             async move {
@@ -241,9 +243,30 @@ pub(crate) struct Member {
     pub(crate) inputs: Vec<(Ident, Type)>,
     pub(crate) asyncness: bool,
     pub(crate) output: Option<Type>,
+    /// Whether the member has a native binding: false under `ffi = false`.
+    pub(crate) ffi: bool,
 }
 
 impl Member {
+    /// Each host interface parameter, in parameter order: its name, its type
+    /// and its trait's path with the last segment renamed by `rename`.
+    pub(crate) fn host_inputs<'a>(
+        &'a self,
+        export: &'a Export,
+        rename: fn(&Ident) -> Ident,
+    ) -> impl Iterator<Item = (&'a Ident, &'a Type, syn::Path)> {
+        self.inputs
+            .iter()
+            .zip(export.input.params())
+            .filter(|(_, param)| param.host)
+            .filter_map(move |((name, ty), _)| {
+                let mut path = Env::host_param(ty)?.clone();
+                let last = path.segments.last_mut()?;
+                last.ident = rename(&last.ident);
+                Some((name, ty, path))
+            })
+    }
+
     /// A method or function, from its signature.
     pub(crate) fn of_fn(sig: &Signature) -> Self {
         let inputs: Vec<(Ident, Type)> = sig
@@ -267,6 +290,7 @@ impl Member {
             inputs,
             asyncness: sig.asyncness.is_some(),
             output,
+            ffi: true,
         }
     }
 
@@ -278,7 +302,18 @@ impl Member {
             inputs: Vec::new(),
             asyncness: false,
             output: Some(ty.clone()),
+            ffi: true,
         }
+    }
+
+    /// The member as its `#[export]` attribute among `attrs` marks it. The
+    /// model has already refused an attribute that does not parse.
+    pub(crate) fn marked_by(mut self, attrs: &[syn::Attribute]) -> Self {
+        self.ffi = !api_bones_sdk_model::attrs::find(attrs, "export")
+            .and_then(|attr| api_bones_sdk_model::attrs::tokens(attr).ok())
+            .and_then(|args| api_bones_sdk_model::attrs::ExportArgs::parse(args).ok())
+            .is_some_and(|args| args.ffi_off);
+        self
     }
 
     /// The exported members of `item`, in source order, the same members and
@@ -290,10 +325,10 @@ impl Member {
             .iter()
             .filter_map(|member| match member {
                 ImplItem::Fn(function) if marked(&function.attrs) => {
-                    Some(Self::of_fn(&function.sig))
+                    Some(Self::of_fn(&function.sig).marked_by(&function.attrs))
                 }
                 ImplItem::Const(constant) if marked(&constant.attrs) => {
-                    Some(Self::of_const(&constant.ident, &constant.ty))
+                    Some(Self::of_const(&constant.ident, &constant.ty).marked_by(&constant.attrs))
                 }
                 _ => None,
             })
@@ -503,8 +538,10 @@ fn object_params(object: bool, objects: &[Ident]) -> (TokenStream, TokenStream) 
 }
 
 /// The wasm class through which a host asks the credential object `ty` for
-/// its answer: `answer(handle, refresh, signal)` resolves to the bytes of a
-/// `bones.sdk.v1.CredentialAnswer` computed from `CredentialSource::current`.
+/// its answer and its peers: `answer(handle, refresh, signal)` resolves to the
+/// bytes of a `bones.sdk.v1.CredentialAnswer` computed from
+/// `CredentialSource::current`, and `peers(handle)` returns the bytes of a
+/// `bones.sdk.v1.CredentialPeers` computed from `CredentialSource::peers`.
 pub(crate) fn credential_class(service: &str, ty: &Ident) -> syn::Result<TokenStream> {
     let name = credential_class_name(service, &ty.to_string()).map_err(|error| named(&error))?;
     let class = format_ident!("ApiBonesJsCredential{}", ty);
@@ -514,6 +551,8 @@ pub(crate) fn credential_class(service: &str, ty: &Ident) -> syn::Result<TokenSt
     let method = method_attr();
     let delivered = js_bytes(&quote!(__bytes));
     let bytes = quote!(#private::js_sys::Uint8Array);
+    let declared = uint8(&quote!(#private::object_peers(&*__object)));
+    let rejected = rejection(&quote!(&__error));
     Ok(quote! {
         #[cfg(all(target_arch = "wasm32", feature = "wasm"))]
         const _: () = {
@@ -535,6 +574,15 @@ pub(crate) fn credential_class(service: &str, ty: &Ident) -> syn::Result<TokenSt
                         let __bytes = #private::object_credential(__object?, refresh).await?;
                         ::core::result::Result::Ok(#delivered)
                     })
+                }
+
+                #[#method(js_name = "peers")]
+                pub fn peers_js(
+                    handle: #bytes,
+                ) -> ::core::result::Result<#bytes, #private::wasm_bindgen::JsValue> {
+                    let __object = #private::object_get::<#ty>(&handle.to_vec())
+                        .map_err(|__error| #rejected)?;
+                    ::core::result::Result::Ok(#declared)
                 }
             }
         };
@@ -848,14 +896,8 @@ impl Shell<'_> {
     fn adapters(&self) -> Vec<(Ident, TokenStream)> {
         let private = private();
         self.function
-            .inputs
-            .iter()
-            .zip(self.export.input.params())
-            .filter(|(_, param)| param.host)
-            .filter_map(|((name, ty), _)| {
-                let mut path = Env::host_param(ty)?.clone();
-                let last = path.segments.last_mut()?;
-                last.ident = adapter_ident(&last.ident);
+            .host_inputs(self.export, adapter_ident)
+            .map(|(name, ty, path)| {
                 let shell = format_ident!("__host_{}", name);
                 let adapted = quote!(#path(#private::HostInterface::new(#shell)));
                 let taken = if Env::host_owned(ty).is_some() {
@@ -863,7 +905,7 @@ impl Shell<'_> {
                 } else {
                     adapted
                 };
-                Some((name.clone(), taken))
+                (name.clone(), taken)
             })
             .collect()
     }
@@ -1237,6 +1279,7 @@ fn list_shell(parts: &Parts, handle: &syn::Ident) -> TokenStream {
                     ::api_bones_sdk::CallCtx {
                         traceparent: __traceparent,
                         tracestate: __tracestate,
+                        baggage: __baggage,
                         prefetch: ::core::option::Option::None,
                     },
                     || -> ::core::result::Result<_, ::api_bones_sdk::Error> {
@@ -1652,8 +1695,8 @@ mod tests {
             text.contains("js_name=\"api_bones__NumbersClient__get\""),
             "{text}"
         );
-        assert!(text.contains("pubfnget_js(&self,__args:::api_bones_sdk::__private::js_sys::Uint8Array,__traceparent:::core::option::Option<::std::string::String>,__tracestate:::core::option::Option<::std::string::String>,__signal:::core::option::Option<::api_bones_sdk::__private::web_sys::AbortSignal>,)->::api_bones_sdk::__private::js_sys::Promise"), "{text}");
-        assert!(text.contains("::api_bones_sdk::__private::promise(__signal,::api_bones_sdk::CallCtx::scope(::api_bones_sdk::CallCtx{traceparent:__traceparent,tracestate:__tracestate,prefetch:::core::option::Option::None,}"), "{text}");
+        assert!(text.contains("pubfnget_js(&self,__args:::api_bones_sdk::__private::js_sys::Uint8Array,__traceparent:::core::option::Option<::std::string::String>,__tracestate:::core::option::Option<::std::string::String>,__baggage:::core::option::Option<::std::string::String>,__signal:::core::option::Option<::api_bones_sdk::__private::web_sys::AbortSignal>,)->::api_bones_sdk::__private::js_sys::Promise"), "{text}");
+        assert!(text.contains("::api_bones_sdk::__private::promise(__signal,::api_bones_sdk::CallCtx::scope(::api_bones_sdk::CallCtx{traceparent:__traceparent,tracestate:__tracestate,baggage:__baggage,prefetch:::core::option::Option::None,}"), "{text}");
     }
 
     #[test]
@@ -1816,7 +1859,7 @@ mod tests {
     fn a_handle_export_returns_its_class_at_once() {
         let text = text();
         assert!(text.contains("__signal:::core::option::Option<::api_bones_sdk::__private::web_sys::AbortSignal>,)->ApiBonesJsNumbersClientWatchHandle{"), "{text}");
-        assert!(text.contains("let__lazy=::api_bones_sdk::__private::Lazy::new(::api_bones_sdk::CallCtx::scope(::api_bones_sdk::CallCtx{traceparent:__traceparent,tracestate:__tracestate,prefetch:::core::option::Option::None,},asyncmove{"), "{text}");
+        assert!(text.contains("let__lazy=::api_bones_sdk::__private::Lazy::new(::api_bones_sdk::CallCtx::scope(::api_bones_sdk::CallCtx{traceparent:__traceparent,tracestate:__tracestate,baggage:__baggage,prefetch:::core::option::Option::None,},asyncmove{"), "{text}");
         assert!(
             text.contains("::core::result::Result::Ok(__client.watch().await)"),
             "{text}"
@@ -1938,8 +1981,8 @@ mod tests {
     #[test]
     fn a_list_export_takes_no_read_choice_of_its_own() {
         let text = text();
-        assert!(text.contains("pubfnlist_js(&self,__args:::api_bones_sdk::__private::js_sys::Uint8Array,__traceparent:::core::option::Option<::std::string::String>,__tracestate:::core::option::Option<::std::string::String>,__signal:::core::option::Option<::api_bones_sdk::__private::web_sys::AbortSignal>,)->ApiBonesJsNumbersClientListHandle"), "{text}");
-        assert!(text.contains("::api_bones_sdk::CallCtx{traceparent:__traceparent,tracestate:__tracestate,prefetch:::core::option::Option::None,}"), "{text}");
+        assert!(text.contains("pubfnlist_js(&self,__args:::api_bones_sdk::__private::js_sys::Uint8Array,__traceparent:::core::option::Option<::std::string::String>,__tracestate:::core::option::Option<::std::string::String>,__baggage:::core::option::Option<::std::string::String>,__signal:::core::option::Option<::api_bones_sdk::__private::web_sys::AbortSignal>,)->ApiBonesJsNumbersClientListHandle"), "{text}");
+        assert!(text.contains("::api_bones_sdk::CallCtx{traceparent:__traceparent,tracestate:__tracestate,baggage:__baggage,prefetch:::core::option::Option::None,}"), "{text}");
         assert!(!text.contains("__prefetch"), "{text}");
         assert!(!text.contains("first_only"), "{text}");
     }

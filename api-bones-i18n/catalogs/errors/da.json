@@ -46,6 +46,16 @@
   "bones.validation.length.title": "Længden er ikke tilladt.",
   "bones.validation.format.title": "Formatet er ugyldigt.",
   "bones.validation.email.title": "Angiv en gyldig e-mailadresse.",
+  "bones.errors.INSECURE_IN_FLEET.title": "Usikker forbindelse blev afvist",
+  "bones.errors.INSECURE_IN_FLEET.description": "Denne tjeneste er en del af flåden og kan kun nås via https.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "Workload-identitet er ikke tilgængelig",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "Denne vært har ingen workload-identitet, så tjenesten kan ikke kaldes.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "Workload-identiteten kan ikke bruges",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "Denne kalders workload-identitet angiver ingen tjeneste, så kalderen kan ikke kalde flåden.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "Tjenestens identitet blev afvist",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "Den tjeneste, der svarede, er ikke den, der blev kaldt, så kaldet blev stoppet.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "Klientidentitet mangler",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "Denne kalder har ingen klientidentitet at fremvise og kan derfor ikke oprette forbindelse til en anden server."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Denne kalder har ingen klientidentitet at fremvise og kan derfor ikke oprette forbindelse til en anden server.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "Tjenestens certifikat blev afvist",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "Certifikatkæden fra den tjeneste, der svarede, bestod ikke kalderens kontroller, så kaldet blev stoppet."
 }

@@ -28,6 +28,8 @@ message Command {
     Abandon abandon = 9;
     // Runs one request through a request guard.
     Guard guard = 10;
+    // Runs a `__testkit_` export on an object the lane keeps.
+    Testkit testkit = 11;
   }
 }
 
@@ -53,6 +55,18 @@ message Guard {
   string path = 4;
   // The `Authorization` header verbatim; absent sends none.
   optional string authorization = 5;
+}
+
+// Runs the export `export` of the module built for the lane on the object
+// `object` an earlier `Call` kept, with the object's core handle and `args`;
+// answered with `Report.ok` holding the bytes the export returns. A dispatcher
+// answers `unsupported` for an object it does not keep, for an export that does
+// not start with `__testkit_` or that the module lacks, and when it runs no
+// such exports.
+message Testkit {
+  string export = 1;
+  uint64 object = 2;
+  bytes args = 3;
 }
 
 // What a guarded request was answered with.
@@ -96,6 +110,9 @@ message Call {
   // The objects the export takes, in parameter order; each is the id of an
   // object an earlier call returned.
   repeated uint64 objects = 5;
+  // The host interfaces the export takes, in parameter order; each is the
+  // `HostCall.host` an `interface_call` for it names.
+  repeated uint64 hosts = 6;
 }
 
 // What the caller chose around one call.
@@ -106,6 +123,8 @@ message CallCtx {
   // ahead (0 reads none).
   optional uint32 prefetch = 3;
   reserved 4;
+  // The caller's W3C `baggage` text; empty for none.
+  string baggage = 5;
 }
 
 // One operation on a handle a call returned.
@@ -303,8 +322,25 @@ message CredentialAsk {
   bool refresh = 1;
 }
 
+// What a client presents, in PEM text. `key_pem` is a private key.
+message ClientIdentity {
+  string chain_pem = 1;
+  bytes key_pem = 2 [debug_redact = true];
+  string trust_pem = 3;
+  repeated string peer_spiffe_ids = 4;
+}
+
+// One method of a host interface an export took.
+message InterfaceCall {
+  // The Rust name of the method.
+  string method = 1;
+  // The method's arguments message.
+  bytes args = 2;
+}
+
 // A call of the child's host into the parent. `call` is above zero and unique
-// within a child run; `host` is the `Open.host` of the client it is made for.
+// within a child run; `host` is the `Open.host` of the client it is made for,
+// or for an `interface_call` the one of `Call.hosts` it asks.
 message HostCall {
   uint64 call = 1;
   uint64 host = 2;
@@ -316,6 +352,16 @@ message HostCall {
     bytes span_start = 6;
     // A `bones.sdk.v1.SpanEnd`.
     bytes span_end = 7;
+    // Reads the client's cookie jar.
+    Unit jar_load = 8;
+    // A `bones.sdk.v1.CookieJarState` to hold in the client's cookie jar.
+    bytes jar_store = 9 [debug_redact = true];
+    // Reads what the client presents.
+    Unit client_identity = 10;
+    // Asks a host interface of `Call.hosts`. One asked after it ended, which
+    // is when its call ended unless the export retains it, is answered with
+    // `error`.
+    InterfaceCall interface_call = 11;
   }
 }
 
@@ -326,10 +372,20 @@ message HostAnswer {
     // A `bones.sdk.v1.CredentialAnswer`.
     bytes credential = 2;
     bool anonymous = 3;
-    // The answer of `unauthenticated` and `span_end`.
+    // The answer of `unauthenticated`, `span_end`, `jar_store`, and of a
+    // `jar_load` or `client_identity` for a client that has none.
     Unit done = 4;
     // A `bones.sdk.v1.SpanStarted`.
     bytes span_started = 5;
     bones.sdk.v1.CallError error = 6;
+    // The `bones.sdk.v1.CookieJarState` a `jar_load` reads.
+    bytes jar_state = 7 [debug_redact = true];
+    ClientIdentity client_identity = 8;
+    // The boolean of a host interface method.
+    bool held = 9;
+    // The host interface could not answer.
+    Unit unavailable = 10;
+    // The bytes of a host interface method.
+    bytes bytes = 11;
   }
 }

@@ -43,11 +43,13 @@
  *   NativeHost (sc.host), an FfiHost mirroring the Rust ffi host:
  *     caller(subject, org, bearer = null)   sign in; the default bearer is bearer(subject, org)
  *     anonymousCaller()                      the caller presents no credential
- *     source(mode, ms, subject, org)         mode is the SourceMode tag: answers_after (ms),
- *                                            rejects, cannot_answer, sign_out, refresh_same,
+ *     source(mode, ms, subject, org, header)
+ *                                            mode is the SourceMode tag: answers_after (ms),
+ *                                            answers_with_header (header), rejects, cannot_answer, sign_out, refresh_same,
  *                                            refresh_to (subject, org),
  *                                            changes_before_send (subject, org)
  *     trace(trace, span): CallTrace          the caller's trace context, sampled
+ *     spanTexts(): List<String>              what the tracer was handed for each span
  *     tracer(records)                        false: the tracer gives no span
  *     forget()                               clears told, refreshed, reads, asked and spans
  *     told, refreshed: Long                  unauthenticated() and refresh credential() counts
@@ -368,6 +370,7 @@ class NativeHost : FfiHost {
     private var signedOut = false
     private var delayMs = 0L
     private var broken = false
+    private var extraHeader: String? = null
     private var onRefresh: Refresh = Refresh.Renew
     private var changeBeforeSend: Identity? = null
     private var reads = 0L
@@ -377,6 +380,7 @@ class NativeHost : FfiHost {
     private var firstAsk: Long? = null
     private var records = true
     private val recorded = ArrayList<SpanRecord>()
+    private val handed = ArrayList<String>()
 
     /** What the host was told: servers that refused the caller its credential could not cure. */
     val told: Long get() = synchronized(lock) { toldCount }
@@ -403,7 +407,7 @@ class NativeHost : FfiHost {
     fun anonymousCaller() = synchronized(lock) { signedOut = true }
 
     /** Sets what the credential source does, by the tag of the program's source mode. */
-    fun source(mode: String, ms: Long? = null, subject: String? = null, org: String? = null) =
+    fun source(mode: String, ms: Long? = null, subject: String? = null, org: String? = null, header: String? = null) =
         synchronized(lock) {
             fun who() = Identity(
                 subject ?: throw IllegalArgumentException("source `$mode` names a subject"),
@@ -412,6 +416,9 @@ class NativeHost : FfiHost {
             when (mode) {
                 "answers_after" -> {
                     delayMs = ms ?: throw IllegalArgumentException("source `$mode` names ms")
+                }
+                "answers_with_header" -> {
+                    extraHeader = header ?: throw IllegalArgumentException("source `$mode` names a header")
                 }
                 "rejects", "cannot_answer", "sign_out" -> {
                     broken = true
@@ -443,10 +450,14 @@ class NativeHost : FfiHost {
         asks.clear()
         firstAsk = null
         recorded.clear()
+        handed.clear()
     }
 
     /** The spans the tracer recorded. */
     fun spans(): List<SpanRecord> = synchronized(lock) { recorded.toList() }
+
+    /** What the tracer was handed for each span since `forget()`, as text. */
+    fun spanTexts(): List<String> = synchronized(lock) { handed.toList() }
 
     override fun credential(refresh: Boolean): ByteArray {
         val asked = synchronized(lock) { elapsed() }
@@ -508,6 +519,7 @@ class NativeHost : FfiHost {
         val parent = if (wire.hasParent()) wire.parent else null
         val traceparent = Traceparent.mint(Traceparent.parse(parent))
         recorded.add(SpanRecord(wire.name, null, parent, traceparent))
+        handed.add(wire.toString())
         Boundary.SpanStarted.newBuilder().setTraceparent(traceparent).setRecording(true).build().toByteArray()
     }
 
@@ -523,6 +535,7 @@ class NativeHost : FfiHost {
             else -> "unset"
         }
         synchronized(lock) {
+            handed.add(wire.toString())
             val at = recorded.indexOfFirst { it.traceparent == wire.traceparent }
             if (at >= 0) recorded[at] = recorded[at].copy(status = status)
         }
@@ -531,6 +544,7 @@ class NativeHost : FfiHost {
     private fun answer(who: Identity): ByteArray {
         val credential = Boundary.Credential.newBuilder().setSubject(who.subject).setOrg(who.org)
         bearer?.let { credential.putHeaders("authorization", it) }
+        extraHeader?.let { credential.putHeaders(it, "from-the-credential") }
         return Boundary.CredentialAnswer.newBuilder().setCredential(credential).build().toByteArray()
     }
 }

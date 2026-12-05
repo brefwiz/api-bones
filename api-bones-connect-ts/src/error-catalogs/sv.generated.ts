@@ -48,7 +48,17 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.validation.length.title": "Längden är inte tillåten.",
   "bones.validation.format.title": "Formatet är ogiltigt.",
   "bones.validation.email.title": "Ange en giltig e-postadress.",
+  "bones.errors.INSECURE_IN_FLEET.title": "Osäker anslutning avvisades",
+  "bones.errors.INSECURE_IN_FLEET.description": "Den här tjänsten ingår i flottan och nås endast via https.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "Arbetsbelastningsidentitet är inte tillgänglig",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "Den här värden har ingen arbetsbelastningsidentitet, så tjänsten kan inte anropas.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "Arbetsbelastningsidentiteten kan inte användas",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "Den här anroparens arbetsbelastningsidentitet anger ingen tjänst, så anroparen kan inte anropa flottan.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "Tjänstens identitet avvisades",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "Tjänsten som svarade är inte den som anropades, så anropet stoppades.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "Klientidentitet saknas",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "Den här anroparen har ingen klientidentitet att visa upp och kan därför inte ansluta till en annan server."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Den här anroparen har ingen klientidentitet att visa upp och kan därför inte ansluta till en annan server.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "Tjänstens certifikat avvisades",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "Certifikatkedjan för tjänsten som svarade klarade inte anroparens kontroller, så anropet stoppades."
 };
 export default catalog;

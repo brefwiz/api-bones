@@ -85,6 +85,7 @@ count:
   will be ready and is returned at once.
 - An `Unavailable`, while the attempt count is below `retries`, which
   `retries_for` derives from the method's declared idempotency.
+  A local peer refusal, a peer this client refused itself, is never replayed.
 
 Because the count is shared, a throttle after blind retries has fewer repeats
 left, and the other way round. A request the transport replays on its own

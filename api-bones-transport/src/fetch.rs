@@ -3,8 +3,11 @@
 //!
 //! The transport calls `globalThis.fetch`, so it runs in a Window, a Worker
 //! and Node 18 or later, and the host supplies nothing. Under Node (with the
-//! `node-exchange` feature) the request goes through the runtime's host
-//! exchange instead; see the `node` module. It sits under
+//! `node-exchange` feature) a call to a workload of the fleet, and one bound to
+//! an anchor, a client identity, a pinned peer set or an ambient peer policy,
+//! goes through the runtime's host exchange instead; see the `node` module.
+//! Every other call is the host's `fetch`'s, with the dispatcher and proxy the
+//! application configured for it. It sits under
 //! connectrpc's client core, which is built without its `client` features: the
 //! host owns the connection.
 //!
@@ -14,14 +17,17 @@
 //!   `include`, so the session cookie goes along, and a credentialed `GET`
 //!   bypasses the HTTP cache.
 //! - **Cookie jar.** A browser keeps its own cookies: a request carrying a
-//!   `CookieJar` is refused with `failed_precondition` on every lane but the
-//!   Node exchange, which sends it as the session the jar holds.
-//! - **CSRF.** The session lane echoes the token its BFF handed out for the
-//!   request's origin, remembers the token every response carries, forgets it
+//!   `CookieJar` is refused with `failed_precondition` on every host but Node,
+//!   where the request is sent as the session the jar holds, by `fetch` or by
+//!   the exchange.
+//! - **CSRF.** Outside Node, the session lane echoes the token its BFF handed
+//!   out for the request's origin, remembers the token every response carries, forgets it
 //!   when the session ends (401), and replays a refused call once when the
 //!   refusal carries a different token. Tokens live in
 //!   `globalThis[Symbol.for("brefwiz.api-bones.page-shared")].csrfTokens`, an
-//!   object keyed by origin, so every wasm module on a page shares them.
+//!   object keyed by origin, so every wasm module on a page shares them. Under
+//!   Node one process serves many callers: a request with no `CookieJar` that
+//!   applies to it echoes no token, keeps none and is not replayed.
 //! - **Deadline.** A [`Deadline`](crate::Deadline) in the request's extensions
 //!   is stated in the timeout header, and the fetch is aborted when it passes
 //!   before the response head arrives.
@@ -174,7 +180,9 @@ impl HttpTransport {
     /// [`presenting`](Self::presenting), requiring `policy` of the server as
     /// [`anchored_with`](Self::anchored_with) does, with the SPIFFE ID of
     /// `identity`'s leaf as the caller's own. SPIFFE IDs `identity` expects
-    /// are required as well.
+    /// are required as well. A request pinned to a peer set sends as
+    /// `authorization` the value its pin carries, if any, taken from nowhere
+    /// else.
     #[cfg(feature = "node-exchange")]
     #[must_use]
     pub fn presenting_with(
@@ -250,11 +258,14 @@ impl Lane {
 
 /// A request as `fetch` will take it: the body is buffered, so a replay can
 /// send it again.
-struct Outgoing {
-    method: Method,
-    uri: Uri,
-    headers: HeaderMap,
-    payload: Bytes,
+pub(crate) struct Outgoing {
+    pub(crate) method: Method,
+    pub(crate) uri: Uri,
+    pub(crate) headers: HeaderMap,
+    pub(crate) payload: Bytes,
+    /// The request carries [`Background`](crate::Background).
+    #[cfg(feature = "node-exchange")]
+    pub(crate) background: bool,
     lane: Lane,
 }
 
@@ -266,6 +277,8 @@ async fn call(
     let (mut head, body) = request.into_parts();
     let remaining = deadline::bound(&mut head.headers, &head.extensions)?;
     let payload = body.collect().await?.to_bytes();
+    #[cfg(feature = "node-exchange")]
+    let recorder = head.extensions.get::<crate::WireRecorder>().cloned();
     deadline::within(
         remaining,
         exchange(
@@ -276,6 +289,15 @@ async fn call(
             head,
             payload,
         ),
+        |refusal| {
+            // The attempt is dropped by now, and its abort recorded what it
+            // rode.
+            #[cfg(feature = "node-exchange")]
+            if let Some(facts) = recorder.as_ref().and_then(crate::WireRecorder::recorded) {
+                return crate::wire::Carried::attach(refusal, facts);
+            }
+            refusal
+        },
     )
     .await
 }
@@ -295,22 +317,43 @@ async fn exchange(
             "the transport keeps to the workload identity and its peer policy: the request presents a client identity",
         ));
     }
+    #[cfg(feature = "node-exchange")]
+    let pin = head.extensions.get::<crate::PeerPin>().cloned();
     // An anchored transport keeps to its own anchor, identity and policy and
-    // refuses a request presenting another anchor or identity.
+    // refuses a request presenting another anchor or identity. A pinned set is
+    // required of the peer on top of both.
     #[cfg(feature = "node-exchange")]
     let anchoring = match (
         anchoring,
         head.extensions.get::<crate::ClientPresentation>(),
     ) {
-        (Some(own), Some(presented)) => {
-            presented.agrees_with(&own.anchor, own.identity.as_ref())?;
+        (Some(mut own), Some(presented)) => {
+            presented.agrees_with(
+                &own.anchor,
+                own.identity.as_ref(),
+                own.policing.as_deref().map(crate::node::Policing::policed),
+                pin.as_ref(),
+            )?;
+            if let (Some(pin), Some(identity)) = (&pin, &own.identity) {
+                own.identity = Some(pin.expected_of(identity)?);
+            }
             Some(own)
         }
-        (None, Some(presented)) => Some(Anchoring {
-            anchor: std::sync::Arc::clone(presented.anchor()),
-            identity: Some(presented.identity().clone()),
-            policing: None,
-        }),
+        (None, Some(presented)) => {
+            let mut own = presented.transport().anchoring.clone();
+            if let Some(own) = &mut own
+                && let (Some(pin), Some(identity)) = (&pin, &own.identity)
+            {
+                own.identity = Some(pin.expected_of(identity)?);
+            }
+            own
+        }
+        // A transport's own anchor is no root of a pinned set: the session
+        // states it.
+        (Some(_), None) if pin.is_some() => {
+            return Err(crate::identity::Refusal::PeerSetUnanchored
+                .into_error("the request is pinned and presents no client identity to root it"));
+        }
         (own, None) => own,
     };
     #[cfg(feature = "node-exchange")]
@@ -318,11 +361,17 @@ async fn exchange(
         &head.extensions,
         &head.method,
         &head.uri,
-        anchoring.is_some(),
+        anchoring.is_some() || pin.is_some(),
     );
     #[cfg(feature = "node-exchange")]
     let jarred = head.extensions.get::<crate::CookieJar>().is_some();
+    #[cfg(feature = "node-exchange")]
+    let recorder = head.extensions.get::<crate::WireRecorder>().cloned();
+    #[cfg(feature = "node-exchange")]
+    let background = head.extensions.get::<crate::Background>().is_some();
     let mut outgoing = Outgoing {
+        #[cfg(feature = "node-exchange")]
+        background,
         method: head.method,
         uri: head.uri,
         headers: head.headers,
@@ -333,25 +382,52 @@ async fn exchange(
     let anchored = anchoring.is_some();
     #[cfg(not(feature = "node-exchange"))]
     let anchored = false;
-    if lane == Lane::Public || anchored {
+    #[cfg(feature = "node-exchange")]
+    let pinned = pin.is_some();
+    #[cfg(not(feature = "node-exchange"))]
+    let pinned = false;
+    if lane == Lane::Public || anchored || pinned {
         strip_identifying(&mut outgoing.headers);
     }
-    // Under Node the host exchange carries the request. There is no browser
-    // session there; a request's own cookie jar is its session.
+    // The pin is the only source of a pinned request's `authorization`.
     #[cfg(feature = "node-exchange")]
+    if let Some(value) = pin
+        .as_ref()
+        .and_then(crate::PeerPin::carried)
+        .filter(|_| lane == Lane::Session)
     {
-        if crate::node::is_node() {
+        outgoing
+            .headers
+            .insert(http::header::AUTHORIZATION, value.clone());
+    }
+    // Under Node there is no browser session: a request's own cookie jar is
+    // its session. A call that needs an identity or a trust of its own, or one
+    // to the fleet, is the host exchange's and never reaches `fetch`.
+    #[cfg(feature = "node-exchange")]
+    if crate::node::is_node() {
+        if crate::identity::takes_node_exchange(
+            anchoring.is_some() || ambient.is_some() || pin.is_some(),
+            outgoing.uri.scheme_str().unwrap_or_default(),
+            outgoing.uri.host().unwrap_or_default(),
+        ) {
             return crate::node::send(
                 anchoring.as_ref(),
                 ambient.as_deref(),
-                &outgoing.method,
-                &outgoing.uri,
-                &outgoing.headers,
-                &outgoing.payload,
+                pin.as_ref(),
+                &outgoing,
                 visit,
+                recorder,
             )
             .await;
         }
+        // One process serves many callers: without a jar of its own, a request
+        // takes no token from the page store, leaves none there and is sent
+        // once.
+        return match visit {
+            Some(visit) => fetch_visit(outgoing, visit).await,
+            None => into_response(&fetch_head(&outgoing).await?),
+        };
+    } else {
         // `fetch` would ask no policy.
         if ambient.is_some() {
             return Err(crate::identity::no_workload_identity(
@@ -375,6 +451,11 @@ async fn exchange(
         }
         if refuses_fleet() {
             refuse_in_fleet(&outgoing.uri)?;
+        }
+        // `fetch` would verify no pinned set.
+        if pin.is_some() {
+            return Err(crate::identity::Refusal::PeerSetUnanchored
+                .into_error("a pinned peer set needs the Node host exchange; this host has none"));
         }
     }
     let origin = origin_of(&outgoing.uri);
@@ -404,12 +485,187 @@ async fn exchange(
     into_response(&response)
 }
 
+/// Sends a request as the session of `visit` through Node's `fetch`: the jar
+/// states the `cookie` and CSRF headers, keeps what the response sets, and a
+/// refusal handing over a new token is replayed once. The page's CSRF tokens
+/// are neither sent nor learned. A stream the peer refused unprocessed is sent
+/// once more, taking the request's one replay.
+#[cfg(feature = "node-exchange")]
+async fn fetch_visit(
+    mut outgoing: Outgoing,
+    mut visit: crate::cookies::Visit,
+) -> Result<Response<FetchBody>, ConnectError> {
+    // Refused before anything is sent: a response whose cookies cannot be read
+    // must not follow a request the server has processed.
+    require_get_set_cookie()?;
+    let unstated = outgoing.headers.clone();
+    visit.state(&mut outgoing.headers);
+    let sent = api_bones_rt::Instant::now();
+    let first = match fetch_response(&outgoing).await {
+        Ok(response) => {
+            let answer = answer_with_cookies(&response)?;
+            if !visit.keep(answer.status(), answer.headers()) {
+                return Ok(answer);
+            }
+            Ok(answer)
+        }
+        Err(Unanswered::Failed(error)) if refused_unprocessed(&error) => {
+            Err(Unanswered::Failed(error))
+        }
+        Err(failure) => return Err(failure.with_causes()),
+    };
+    let Some(again) = crate::node::replay_headers(&unstated, sent) else {
+        return first.map_err(Unanswered::with_causes);
+    };
+    // Dropping the refused response cancels its body.
+    drop(first);
+    outgoing.headers = again;
+    visit.state(&mut outgoing.headers);
+    let response = fetch_response(&outgoing)
+        .await
+        .map_err(Unanswered::with_causes)?;
+    let answer = answer_with_cookies(&response)?;
+    visit.keep(answer.status(), answer.headers());
+    Ok(answer)
+}
+
+/// A failed fetch and the causes under it, outermost first.
+#[cfg(feature = "node-exchange")]
+fn cause_chain(error: &JsValue) -> impl Iterator<Item = JsValue> {
+    std::iter::successors(Some(error.clone()), |link| {
+        Reflect::get(link, &JsValue::from_str("cause"))
+            .ok()
+            .filter(JsValue::is_object)
+    })
+    .take(8)
+}
+
+/// Whether Node's `fetch` failed on an HTTP/2 stream closed with
+/// `REFUSED_STREAM` (code 7), which proves the request never ran: the rule the
+/// native transport's `never_ran` applies to that reset. Node and undici state
+/// the code only in the message of a cause.
+#[cfg(feature = "node-exchange")]
+fn refused_unprocessed(error: &JsValue) -> bool {
+    cause_chain(error).any(|link| {
+        matches!(
+            Reflect::get(&link, &JsValue::from_str("message"))
+                .ok()
+                .and_then(|message| message.as_string())
+                .as_deref(),
+            Some(
+                "Stream closed with error code NGHTTP2_REFUSED_STREAM"
+                    | "HTTP/2: \"stream error\" received - code 7"
+            )
+        )
+    })
+}
+
+/// Refuses a host whose `Headers` cannot state each cookie of a response.
+#[cfg(feature = "node-exchange")]
+fn require_get_set_cookie() -> Result<(), ConnectError> {
+    ["Headers", "prototype", "getSetCookie"]
+        .iter()
+        .try_fold(JsValue::from(js_sys::global()), |at, key| {
+            Reflect::get(&at, &JsValue::from_str(key)).ok()
+        })
+        .filter(JsValue::is_function)
+        .map(drop)
+        .ok_or_else(no_get_set_cookie)
+}
+
+#[cfg(feature = "node-exchange")]
+fn no_get_set_cookie() -> ConnectError {
+    ConnectError::failed_precondition(
+        "this host's fetch has no Headers.getSetCookie, which a cookie jar needs",
+    )
+}
+
+/// [`into_response`] with one `set-cookie` header per cookie, as
+/// `Headers.getSetCookie()` states them.
+#[cfg(feature = "node-exchange")]
+fn answer_with_cookies(response: &web_sys::Response) -> Result<Response<FetchBody>, ConnectError> {
+    let mut answer = into_response(response)?;
+    let headers: JsValue = response.headers().into();
+    let lines = Reflect::get(&headers, &JsValue::from_str("getSetCookie"))
+        .ok()
+        .and_then(|value| value.dyn_into::<Function>().ok())
+        .ok_or_else(no_get_set_cookie)?
+        .call0(&headers)
+        .map_err(|error| js_error(&error))?;
+    answer.headers_mut().remove(http::header::SET_COOKIE);
+    for line in js_sys::Array::from(&lines).iter() {
+        if let Some(mut value) = line
+            .as_string()
+            .and_then(|line| HeaderValue::from_str(&line).ok())
+        {
+            value.set_sensitive(true);
+            answer.headers_mut().append(http::header::SET_COOKIE, value);
+        }
+    }
+    Ok(answer)
+}
+
 /// Calls `fetch` and waits for the response head. Dropping the future before
 /// the head arrives aborts the fetch.
 async fn fetch_head(outgoing: &Outgoing) -> Result<web_sys::Response, ConnectError> {
-    let guard = AbortOnDrop::new()?;
-    let init = request_init(outgoing, &guard.controller.signal())?;
-    let fetch = global_fetch()?;
+    fetch_response(outgoing)
+        .await
+        .map_err(Unanswered::into_error)
+}
+
+/// Why a fetch yielded no response head.
+enum Unanswered {
+    /// The transport could not call `fetch`.
+    Unstarted(ConnectError),
+    /// What `fetch` threw or rejected with.
+    Failed(JsValue),
+}
+
+impl Unanswered {
+    fn into_error(self) -> ConnectError {
+        match self {
+            Self::Unstarted(error) => error,
+            Self::Failed(error) => js_error(&error),
+        }
+    }
+
+    /// [`into_error`](Self::into_error), naming each cause of a failed fetch.
+    /// A cause that speaks of a header is named without its message, which can
+    /// quote the header's value.
+    #[cfg(feature = "node-exchange")]
+    fn with_causes(self) -> ConnectError {
+        let Self::Failed(error) = &self else {
+            return self.into_error();
+        };
+        let causes: String = cause_chain(error)
+            .skip(1)
+            .map(|link| {
+                let text = |key: &str| {
+                    Reflect::get(&link, &JsValue::from_str(key))
+                        .ok()
+                        .and_then(|value| value.as_string())
+                        .unwrap_or_default()
+                };
+                let mut message = text("message");
+                if message.to_ascii_lowercase().contains("header") {
+                    message.clear();
+                }
+                format!("; cause: {} {} {message}", text("name"), text("code"))
+            })
+            .collect();
+        let mut failure = self.into_error();
+        if let Some(message) = &mut failure.message {
+            message.push_str(&causes);
+        }
+        failure
+    }
+}
+
+/// [`fetch_head`], keeping what `fetch` failed with.
+async fn fetch_response(outgoing: &Outgoing) -> Result<web_sys::Response, Unanswered> {
+    let guard = AbortOnDrop::new().map_err(Unanswered::Unstarted)?;
+    let init = request_init(outgoing, &guard.controller.signal()).map_err(Unanswered::Unstarted)?;
+    let fetch = global_fetch().map_err(Unanswered::Unstarted)?;
     let global = js_sys::global();
     let promise = fetch
         .call2(
@@ -417,10 +673,10 @@ async fn fetch_head(outgoing: &Outgoing) -> Result<web_sys::Response, ConnectErr
             &JsValue::from_str(&outgoing.uri.to_string()),
             &init,
         )
-        .map_err(|error| js_error(&error))?;
+        .map_err(Unanswered::Failed)?;
     let response = JsFuture::from(promise.unchecked_into::<Promise>())
         .await
-        .map_err(|error| js_error(&error))?;
+        .map_err(Unanswered::Failed)?;
     guard.disarm();
     Ok(response.unchecked_into())
 }
@@ -465,9 +721,7 @@ fn request_init(outgoing: &Outgoing, signal: &AbortSignal) -> Result<JsValue, Co
     init.set_method(outgoing.method.as_str());
     init.set_headers_headers(&headers);
     init.set_credentials(outgoing.lane.credentials());
-    // A redirect would carry the origin's CSRF token to another origin and
-    // file that origin's token under this one; it fails the fetch instead.
-    init.set_redirect(RequestRedirect::Error);
+    init.set_redirect(unfollowed_redirect());
     init.set_signal(Some(signal));
     let reads = outgoing.method == Method::GET;
     if reads && outgoing.lane == Lane::Session {
@@ -477,6 +731,17 @@ fn request_init(outgoing: &Outgoing, signal: &AbortSignal) -> Result<JsValue, Co
         init.set_body_opt_u8_array(Some(&Uint8Array::from(&outgoing.payload[..])));
     }
     Ok(init.into())
+}
+
+/// A redirect is never followed: it would carry the call's credentials and CSRF
+/// token to another origin. Node hands the 3xx back as the response; every
+/// other host fails the fetch.
+fn unfollowed_redirect() -> RequestRedirect {
+    #[cfg(feature = "node-exchange")]
+    if crate::node::is_node() {
+        return RequestRedirect::Manual;
+    }
+    RequestRedirect::Error
 }
 
 /// `globalThis.fetch`, read on every call.
@@ -651,6 +916,8 @@ impl FetchBody {
                 pending: None,
                 #[cfg(feature = "node-exchange")]
                 held: None,
+                #[cfg(feature = "node-exchange")]
+                reporting: None,
             }),
         }
     }
@@ -659,6 +926,13 @@ impl FetchBody {
     #[cfg(feature = "node-exchange")]
     pub(crate) fn holding(mut self, held: std::rc::Rc<dyn std::any::Any>) -> Self {
         self.reading.held = Some(held);
+        self
+    }
+
+    /// States the socket facts of a failed read, as `reporting` completes them.
+    #[cfg(feature = "node-exchange")]
+    pub(crate) fn reporting(mut self, reporting: crate::node::Reporting) -> Self {
+        self.reading.reporting = Some(reporting);
         self
     }
 }
@@ -689,6 +963,8 @@ struct Reading {
     /// What the response needs for as long as it is read.
     #[cfg(feature = "node-exchange")]
     held: Option<std::rc::Rc<dyn std::any::Any>>,
+    #[cfg(feature = "node-exchange")]
+    reporting: Option<crate::node::Reporting>,
 }
 
 impl Reading {
@@ -708,7 +984,13 @@ impl Reading {
             Ok(chunk) => chunk,
             Err(error) => {
                 self.reader = None;
-                return Poll::Ready(Some(Err(js_error(&error))));
+                let failure = js_error(&error);
+                #[cfg(feature = "node-exchange")]
+                let failure = match &self.reporting {
+                    Some(reporting) => reporting.attach(failure, &error, None),
+                    None => failure,
+                };
+                return Poll::Ready(Some(Err(failure)));
             }
         };
         let done = Reflect::get(&chunk, &JsValue::from_str("done"))
