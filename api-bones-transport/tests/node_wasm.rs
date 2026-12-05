@@ -14,15 +14,20 @@
 
 #![cfg(all(target_arch = "wasm32", feature = "node-exchange"))]
 
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use api_bones_rt::{NoRandomSource, fill_random, sleep};
 use api_bones_transport::anchor::ServerAnchor;
 use api_bones_transport::identity::{
     INSECURE_ANCHORED_PEER, INSECURE_IN_FLEET, PEER_ANCHOR_REFUSED, PEER_DESTINATION_REFUSED,
-    PEER_IDENTITY_REFUSED, UNUSABLE_ANCHOR, UNUSABLE_PEER_IDENTITY, WORKLOAD_IDENTITY_UNAVAILABLE,
+    PEER_IDENTITY_REFUSED, Refusal, UNUSABLE_ANCHOR, UNUSABLE_PEER_IDENTITY,
+    WORKLOAD_IDENTITY_UNAVAILABLE,
 };
-use api_bones_transport::{ClientPresentation, CookieJar, HttpTransport};
+use api_bones_transport::{
+    ClientIdentity, ClientPresentation, CookieJar, HttpTransport, PeerPolicy,
+};
 use buffa_types::google::protobuf::StringValue;
 use connectrpc::client::{CallOptions, ClientConfig, ClientTransport, call_unary, full_body};
 use connectrpc::{ConnectError, ErrorCode, HasMessageView, Spec, StreamType};
@@ -30,10 +35,16 @@ use http::Uri;
 use js_sys::{Function, Object, Reflect};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_test::wasm_bindgen_test;
+use x509_parser::prelude::{FromDer as _, GeneralName, X509Certificate};
 
 #[path = "support/tls_fixtures.rs"]
 mod tls_fixtures;
-use tls_fixtures::{CA_A, CA_B, LEAF_OF_A, client_pair};
+use tls_fixtures::{CA_A, CA_B, LEAF_OF_A, client_pair, client_pair_of};
+#[path = "support/path_fixtures.rs"]
+mod path_fixtures;
+use path_fixtures::{
+    DECOY, LEAF_B, LEAF_INSIDE, LEAF_OK, LEAF_OUTSIDE, LEAF_P384, MID, ROOT, ROOT_P384,
+};
 
 const PROCEDURE: &str = "/bones.test.v1.Fetch/Read";
 
@@ -49,6 +60,7 @@ const previous = globalThis[slot];
 const env = process.env;
 const previousSocket = env.SPIFFE_ENDPOINT_SOCKET;
 const seen = [];
+const open = new Set();
 const state = { stream: null, mode: "stream", outcome: "reset", chunks: "rotating" };
 
 const varint = (n) => {
@@ -63,8 +75,10 @@ const varint = (n) => {
 const field = (number, bytes) => [(number << 3) | 2, ...varint(bytes.length), ...bytes];
 const text = (value) => [...new TextEncoder().encode(value)];
 const der = [0x30, 0x02, 1, 2];
+const decode = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 const frame = (id) => {
-  const svid = [...field(1, text(id)), ...field(2, der), ...field(3, text("key")), ...field(4, der)];
+  const bundle = state.bundle ? [...decode(state.bundle)] : der;
+  const svid = [...field(1, text(id)), ...field(2, der), ...field(3, text("key")), ...field(4, bundle)];
   const message = field(1, svid);
   return new Uint8Array([0, 0, 0, (message.length >> 8) & 255, message.length & 255, ...message]);
 };
@@ -90,6 +104,7 @@ state.end = () => state.stream.close();
 
 globalThis[slot] = (request) => {
   seen.push(request);
+  if (!("unix" in request.connect)) open.add(request.owner);
   if ("unix" in request.connect) {
     if (state.mode === "refuse") return Promise.reject(new Error("the socket is gone"));
     if (state.mode === "503") return Promise.resolve({ status: 503, headers: [], body: null });
@@ -137,8 +152,7 @@ globalThis[slot] = (request) => {
     case "destination-code":
       return Promise.reject(Object.assign(new Error("refused"), { code: "PEER_DESTINATION_REFUSED" }));
     case "chain": {
-      const leaf = Uint8Array.from(atob(state.leaf), (c) => c.charCodeAt(0));
-      state.verdict = request.peerAdmissible([leaf]);
+      state.verdict = request.peerAdmissible(state.leaf.split(",").map(decode));
       return Promise.reject(Object.assign(new Error("closed"), { code: "ECONNRESET" }));
     }
     case "verify":
@@ -154,8 +168,11 @@ globalThis[slot] = (request) => {
   }
 };
 
+globalThis[slot].release = (owner) => open.delete(owner);
+
 return {
   state,
+  open: () => open.size,
   take() {
     const taken = seen.splice(0).map((request) => ({
       connect: request.connect,
@@ -240,6 +257,15 @@ impl Host {
             .as_string()
             .expect("as JSON text");
         js_sys::Array::from(&js_sys::JSON::parse(&json).expect("JSON")).to_vec()
+    }
+
+    /// The owners that made a call and were not released.
+    fn open_owners(&self) -> f64 {
+        let open: Function = get(&self.handle, "open").unchecked_into();
+        open.call0(&self.handle)
+            .expect("the host counts its owners")
+            .as_f64()
+            .expect("a count")
     }
 
     fn end_stream(&self) {
@@ -932,6 +958,593 @@ async fn a_presented_identity_admits_any_one_expected_peer_id_and_refuses_a_leaf
 }
 
 // ---------------------------------------------------------------------------
+// A peer policy
+// ---------------------------------------------------------------------------
+
+/// The SPIFFE ID `LEAF_B` presents.
+const ID_OF_B: &str = "spiffe://prod/ns/a/svc/b";
+
+/// A policy with fixed answers that records what it was asked.
+struct Fixed {
+    accepted: Result<Vec<&'static str>, Refusal>,
+    chain: Result<(), Refusal>,
+    /// The caller's own SPIFFE ID of each `accepted` question.
+    owns: Mutex<Vec<Option<String>>>,
+    /// Each chain asked about.
+    chains: Mutex<Vec<Vec<Vec<u8>>>>,
+}
+
+impl Fixed {
+    fn new(accepted: Result<Vec<&'static str>, Refusal>, chain: Result<(), Refusal>) -> Arc<Self> {
+        Arc::new(Self {
+            accepted,
+            chain,
+            owns: Mutex::default(),
+            chains: Mutex::default(),
+        })
+    }
+
+    fn accepting(id: &'static str) -> Arc<Self> {
+        Self::new(Ok(vec![id]), Ok(()))
+    }
+
+    fn owns(&self) -> Vec<Option<String>> {
+        self.owns.lock().expect("unpoisoned").clone()
+    }
+
+    fn chains(&self) -> Vec<usize> {
+        let chains = self.chains.lock().expect("unpoisoned");
+        chains.iter().map(Vec::len).collect()
+    }
+}
+
+impl PeerPolicy for Fixed {
+    fn accepted(&self, own: Option<&str>) -> Result<BTreeSet<String>, Refusal> {
+        self.owns
+            .lock()
+            .expect("unpoisoned")
+            .push(own.map(str::to_owned));
+        self.accepted
+            .clone()
+            .map(|ids| ids.into_iter().map(str::to_owned).collect())
+    }
+
+    fn admit_chain(&self, chain: &[Vec<u8>]) -> Result<(), Refusal> {
+        self.chains.lock().expect("unpoisoned").push(chain.to_vec());
+        self.chain
+    }
+}
+
+/// The PEM of [`ROOT`].
+fn root_pem() -> String {
+    format!("-----BEGIN CERTIFICATE-----\n{ROOT}\n-----END CERTIFICATE-----\n")
+}
+
+fn root_anchor() -> ServerAnchor {
+    ServerAnchor::from_pem(root_pem().as_bytes()).expect("a usable anchor")
+}
+
+fn shared(policy: &Arc<Fixed>) -> Arc<dyn PeerPolicy> {
+    policy.clone()
+}
+
+fn policed(policy: &Arc<Fixed>) -> HttpTransport {
+    HttpTransport::anchored_with(&root_anchor(), shared(policy))
+}
+
+/// One call to `base` over `transport` that the host or a check fails.
+async fn failed_over(transport: &HttpTransport, base: &str) -> ConnectError {
+    call_over(transport, base, CallOptions::default())
+        .await
+        .expect_err("the call fails")
+}
+
+/// The peer check admitted: what the host raised afterwards is its own error.
+#[track_caller]
+fn assert_admitted(host: &Host, error: &ConnectError) {
+    assert!(get(&host.state(), "verdict").is_undefined(), "{error}");
+    assert_eq!(error.code, ErrorCode::Unavailable, "{error}");
+    assert_eq!(stamped(error), None, "{error}");
+}
+
+#[wasm_bindgen_test]
+async fn a_policy_admits_an_accepted_spiffe_id_in_place_of_the_host_name() {
+    let host = Host::install();
+    host.set("leaf", LEAF_B);
+    host.set("outcome", "chain");
+    let policy = Fixed::accepting(ID_OF_B);
+    let error = failed_over(&policed(&policy), "https://policy.peer.test").await;
+    assert_admitted(&host, &error);
+    assert_eq!(policy.owns(), [None]);
+    assert_eq!(policy.chains(), [2]);
+}
+
+#[wasm_bindgen_test]
+async fn a_policy_refuses_another_spiffe_id_and_an_empty_set_refuses_a_named_host() {
+    let host = Host::install();
+    host.set("outcome", "chain");
+    for (leaf, base, accepted) in [
+        (
+            LEAF_B,
+            "https://policy.peer.test",
+            vec!["spiffe://prod/ns/a/svc/other"],
+        ),
+        (LEAF_B, "https://policy.peer.test", vec![]),
+        // The leaf names this host: an empty set refuses it all the same.
+        (LEAF_OK, "https://ok.peer.test", vec![]),
+    ] {
+        host.set("leaf", leaf);
+        let policy = Fixed::new(Ok(accepted), Ok(()));
+        let error = failed_over(&policed(&policy), base).await;
+        assert!(get(&host.state(), "verdict").is_string());
+        assert_refused(&error, PEER_IDENTITY_REFUSED, ErrorCode::Unavailable);
+        assert!(policy.chains().is_empty());
+    }
+}
+
+#[wasm_bindgen_test]
+async fn the_refusal_of_a_policy_is_the_refusal_of_the_call() {
+    let host = Host::install();
+    host.set("leaf", LEAF_B);
+    host.set("outcome", "chain");
+    for policy in [
+        Fixed::new(Err(Refusal::UnusablePeerIdentity), Ok(())),
+        Fixed::new(Ok(vec![ID_OF_B]), Err(Refusal::UnusablePeerIdentity)),
+    ] {
+        let error = failed_over(&policed(&policy), "https://policy.peer.test").await;
+        assert!(get(&host.state(), "verdict").is_string());
+        assert_refused(
+            &error,
+            UNUSABLE_PEER_IDENTITY,
+            ErrorCode::FailedPrecondition,
+        );
+    }
+}
+
+#[wasm_bindgen_test]
+async fn a_policy_cannot_admit_what_the_transport_refuses() {
+    let host = Host::install();
+    let policy = Fixed::accepting(ID_OF_B);
+    let transport = policed(&policy);
+    let base = "https://policy.peer.test";
+    host.set("outcome", "verify");
+    let error = failed_over(&transport, base).await;
+    assert_refused(&error, PEER_ANCHOR_REFUSED, ErrorCode::Unavailable);
+    host.set("outcome", "destination");
+    let error = failed_over(&transport, base).await;
+    assert_refused(
+        &error,
+        PEER_DESTINATION_REFUSED,
+        ErrorCode::FailedPrecondition,
+    );
+    for outcome in ["empty-chain", "not-bytes"] {
+        host.set("outcome", outcome);
+        let error = failed_over(&transport, base).await;
+        assert_refused(&error, PEER_IDENTITY_REFUSED, ErrorCode::Unavailable);
+    }
+    let error = failed_over(&transport, "http://policy.peer.test").await;
+    assert_refused(
+        &error,
+        INSECURE_ANCHORED_PEER,
+        ErrorCode::FailedPrecondition,
+    );
+    assert!(policy.chains().is_empty());
+}
+
+#[wasm_bindgen_test]
+async fn a_policy_is_required_beside_the_expected_ids_and_told_the_callers_own_id() {
+    let host = Host::install();
+    host.set("leaf", LEAF_B);
+    host.set("outcome", "chain");
+    let [chain, key] = client_pair_of(LEAF_B);
+    let identity = ClientIdentity::from_pem(chain.as_bytes(), key.as_bytes()).expect("usable");
+    let expecting = identity
+        .clone()
+        .expecting_peers(&["spiffe://prod/ns/a/svc/other"])
+        .expect("a SPIFFE ID");
+    let policy = Fixed::accepting(ID_OF_B);
+    let presenting = |identity: &ClientIdentity| {
+        HttpTransport::presenting_with(&root_anchor(), identity, shared(&policy))
+    };
+    let base = "https://policy.peer.test";
+    let error = failed_over(&presenting(&expecting), base).await;
+    assert_refused(&error, PEER_IDENTITY_REFUSED, ErrorCode::Unavailable);
+    assert!(policy.owns().is_empty());
+    let error = failed_over(&presenting(&identity), base).await;
+    assert_admitted(&host, &error);
+    assert_eq!(policy.owns(), [Some(ID_OF_B.to_owned())]);
+}
+
+#[wasm_bindgen_test]
+async fn rebuilding_a_policed_transport_leaves_no_owner_behind() {
+    let host = Host::install();
+    host.set("outcome", "reset");
+    let base = "https://release.peer.test";
+    let policy = Fixed::accepting(ID_OF_B);
+    let kept = policed(&policy);
+    failed_over(&kept.clone(), base).await;
+    for _ in 0..8 {
+        let transport = policed(&policy);
+        let clone = transport.clone();
+        failed_over(&transport, base).await;
+        drop(transport);
+        // A clone still holds the owner.
+        assert_eq!(host.open_owners(), 2.0);
+        drop(clone);
+        assert_eq!(host.open_owners(), 1.0);
+    }
+    drop(kept);
+    assert_eq!(host.open_owners(), 0.0);
+}
+
+#[wasm_bindgen_test]
+async fn the_calls_of_a_policed_transport_share_a_session_with_no_other_transport() {
+    let host = Host::install();
+    host.set("outcome", "reset");
+    let base = "https://pool.peer.test";
+    let policy = Fixed::accepting(ID_OF_B);
+    let (one, other) = (policed(&policy), policed(&policy));
+    for transport in [
+        &anchored(&[&root_pem()]),
+        &one,
+        &one.clone(),
+        &other,
+        &anchored(&[&root_pem()]),
+    ] {
+        failed_over(transport, base).await;
+    }
+    let seen = host.take();
+    let owners: Vec<String> = seen
+        .iter()
+        .map(|request| text_of(request, "owner").expect("an owner"))
+        .collect();
+    assert_eq!(owners.len(), 5);
+    assert_eq!(owners[0], owners[4]);
+    assert_eq!(owners[1], owners[2]);
+    assert_ne!(owners[1], owners[3]);
+    for owner in &owners[1..4] {
+        assert!(owner.starts_with(&format!("{}/p", owners[0])), "{owners:?}");
+    }
+}
+
+#[wasm_bindgen_test]
+async fn a_request_presentation_never_takes_the_policy_off_a_transport() {
+    let host = Host::install();
+    host.set("leaf", LEAF_B);
+    host.set("outcome", "chain");
+    let base = "https://policy.peer.test";
+    let root = root_pem();
+    let (own, another) = (presentation_to(&root), presentation_to(&root));
+    let policy = Fixed::new(Ok(vec![]), Ok(()));
+    let anchor_only = HttpTransport::anchored_with(own.anchor(), shared(&policy));
+    let presenting = HttpTransport::presenting_with(own.anchor(), own.identity(), shared(&policy));
+    let mismatched = [(&anchor_only, &own), (&presenting, &another)];
+    refuses_before_sending(&host, base, &mismatched).await;
+    let error = refusal_over(&presenting, base, &own).await;
+    assert_refused(&error, PEER_IDENTITY_REFUSED, ErrorCode::Unavailable);
+    assert_eq!(policy.owns(), [None]);
+}
+
+/// Opens the Workload API stream of the next in-fleet call on `host`, which
+/// answers each call by showing the peer check `LEAF_B`.
+fn workload_showing_b(host: &Host) {
+    set_socket(Some("unix:///run/spire/agent.sock"));
+    host.set("leaf", LEAF_B);
+    host.set("bundle", ROOT);
+    host.set("outcome", "chain");
+}
+
+/// Ends the stream, so the next test starts with no identity.
+async fn end_workload(host: &Host) {
+    host.end_stream();
+    sleep(Duration::from_millis(50)).await;
+}
+
+const FLEET: &str = "https://billing.prod.svc";
+
+#[wasm_bindgen_test]
+async fn an_ambient_policy_stands_in_place_of_the_url_label_and_is_asked_with_each_identity() {
+    let host = Host::install();
+    workload_showing_b(&host);
+    let policy = Fixed::accepting(ID_OF_B);
+    let transport = HttpTransport::ambient_with(shared(&policy));
+    // The leaf names `svc/b`, not the workload the URL label names.
+    let error = failed_over(&transport, FLEET).await;
+    assert_admitted(&host, &error);
+    host.push("spiffe://third/svc/bff");
+    sleep(Duration::from_millis(50)).await;
+    let error = failed_over(&transport, FLEET).await;
+    assert_admitted(&host, &error);
+    assert_eq!(
+        policy.owns(),
+        [
+            Some("spiffe://new/svc/bff".to_owned()),
+            Some("spiffe://third/svc/bff".to_owned()),
+        ]
+    );
+    let calls: Vec<JsValue> = host
+        .take()
+        .into_iter()
+        .filter(|request| text_of(request, "check").is_some())
+        .collect();
+    assert_eq!(calls.len(), 2);
+    let generation = |request: &JsValue| get(request, "generation").as_f64().expect("generation");
+    assert_eq!(generation(&calls[1]), generation(&calls[0]) + 1.0);
+    end_workload(&host).await;
+}
+
+#[wasm_bindgen_test]
+async fn an_ambient_policy_only_adds_refusals() {
+    let host = Host::install();
+    workload_showing_b(&host);
+    let refused = Fixed::accepting(ID_OF_B);
+    let transport = HttpTransport::ambient_with(shared(&refused));
+
+    // Nothing the policy is not asked about is dialed.
+    let error = failed_over(&transport, "https://api.example.com").await;
+    assert_refused(
+        &error,
+        PEER_DESTINATION_REFUSED,
+        ErrorCode::FailedPrecondition,
+    );
+    let error = failed_over(&transport, "http://billing.prod.svc").await;
+    assert_refused(&error, INSECURE_IN_FLEET, ErrorCode::FailedPrecondition);
+    let presenting = http::Request::post(format!("{FLEET}{PROCEDURE}"))
+        .extension(presentation())
+        .body(full_body(bytes::Bytes::from_static(b"{}")))
+        .expect("request");
+    let error = transport.send(presenting).await.err().expect("refused");
+    assert_eq!(error.code, ErrorCode::FailedPrecondition, "{error:?}");
+    assert!(host.take().is_empty());
+
+    // A chain the host does not verify or the core cannot read.
+    for outcome in ["verify", "empty-chain", "not-bytes"] {
+        host.set("outcome", outcome);
+        let error = failed_over(&transport, FLEET).await;
+        assert_refused(&error, PEER_IDENTITY_REFUSED, ErrorCode::Unavailable);
+    }
+    assert!(refused.chains().is_empty());
+
+    // Another ID, and an empty set.
+    host.set("outcome", "chain");
+    for accepted in [vec!["spiffe://prod/ns/a/svc/other"], vec![]] {
+        let policy = Fixed::new(Ok(accepted), Ok(()));
+        let transport = HttpTransport::ambient_with(shared(&policy));
+        let error = failed_over(&transport, FLEET).await;
+        assert_refused(&error, PEER_IDENTITY_REFUSED, ErrorCode::Unavailable);
+        assert!(policy.chains().is_empty());
+    }
+    for policy in [
+        Fixed::new(Err(Refusal::UnusablePeerIdentity), Ok(())),
+        Fixed::new(Ok(vec![ID_OF_B]), Err(Refusal::UnusablePeerIdentity)),
+    ] {
+        let transport = HttpTransport::ambient_with(shared(&policy));
+        let error = failed_over(&transport, FLEET).await;
+        assert_refused(
+            &error,
+            UNUSABLE_PEER_IDENTITY,
+            ErrorCode::FailedPrecondition,
+        );
+    }
+    end_workload(&host).await;
+}
+
+#[wasm_bindgen_test]
+async fn rebuilding_an_ambient_transport_leaves_no_owner_behind() {
+    let host = Host::install();
+    workload_showing_b(&host);
+    host.set("outcome", "reset");
+    let policy = Fixed::accepting(ID_OF_B);
+    for _ in 0..8 {
+        let transport = HttpTransport::ambient_with(shared(&policy));
+        failed_over(&transport, FLEET).await;
+        assert_eq!(host.open_owners(), 1.0);
+        drop(transport);
+        assert_eq!(host.open_owners(), 0.0);
+    }
+    end_workload(&host).await;
+}
+
+#[wasm_bindgen_test]
+async fn the_calls_of_an_ambient_policy_share_a_session_with_no_other_transport() {
+    let host = Host::install();
+    workload_showing_b(&host);
+    host.set("outcome", "reset");
+    let policy = Fixed::accepting(ID_OF_B);
+    let one = HttpTransport::ambient_with(shared(&policy));
+    let other = HttpTransport::ambient_with(shared(&policy));
+    for transport in [&HttpTransport::fetch(), &one, &one.clone(), &other] {
+        failed_over(transport, FLEET).await;
+    }
+    let owners: Vec<String> = host
+        .take()
+        .iter()
+        .filter(|request| text_of(request, "check").is_some())
+        .map(|request| text_of(request, "owner").expect("an owner"))
+        .collect();
+    assert_eq!(owners.len(), 4);
+    assert_eq!(owners[1], owners[2]);
+    assert_ne!(owners[1], owners[3]);
+    for owner in &owners[1..] {
+        assert!(owner.starts_with(&format!("{}/p", owners[0])), "{owners:?}");
+    }
+    end_workload(&host).await;
+}
+
+// ---------------------------------------------------------------------------
+// The path a policy is shown
+// ---------------------------------------------------------------------------
+
+fn der(b64: &str) -> Vec<u8> {
+    let atob: Function = get(&js_sys::global().into(), "atob").unchecked_into();
+    let binary = atob
+        .call1(&JsValue::NULL, &JsValue::from_str(b64))
+        .expect("base64")
+        .as_string()
+        .expect("a binary string");
+    binary
+        .chars()
+        .map(|c| u8::try_from(u32::from(c)).expect("a byte"))
+        .collect()
+}
+
+/// A rule of scope: every certificate above the leaf that names a SPIFFE ID
+/// must cover the leaf's. It records each chain it is asked about.
+#[derive(Default)]
+struct Scoped {
+    chains: Mutex<Vec<Vec<Vec<u8>>>>,
+}
+
+fn uris(der: &[u8]) -> Vec<String> {
+    let (_, cert) = X509Certificate::from_der(der).expect("certificate");
+    let names = cert.subject_alternative_name().expect("one extension");
+    names
+        .into_iter()
+        .flat_map(|names| &names.value.general_names)
+        .filter_map(|name| match name {
+            GeneralName::URI(uri) => Some((*uri).to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+impl PeerPolicy for Scoped {
+    fn accepted(&self, _own: Option<&str>) -> Result<BTreeSet<String>, Refusal> {
+        Ok(["spiffe://td/o/A/w", "spiffe://td/o/B/w"]
+            .map(str::to_owned)
+            .into())
+    }
+
+    fn admit_chain(&self, chain: &[Vec<u8>]) -> Result<(), Refusal> {
+        self.chains.lock().expect("unpoisoned").push(chain.to_vec());
+        let leaf = uris(&chain[0]);
+        let covered = chain[1..]
+            .iter()
+            .flat_map(|der| uris(der))
+            .all(|scope| leaf.iter().all(|id| id.starts_with(&format!("{scope}/"))));
+        if covered {
+            Ok(())
+        } else {
+            Err(Refusal::PeerIdentityRefused)
+        }
+    }
+}
+
+/// Shows the peer check of a transport under a scope rule each presented chain
+/// of the contract, and holds the rule to the proven path alone.
+async fn shows_only_the_proven_path(
+    host: &Host,
+    base: &str,
+    transport: impl Fn(Arc<dyn PeerPolicy>) -> HttpTransport,
+) {
+    let proven = |leaf: &str| vec![der(leaf), der(MID), der(ROOT)];
+    for (presented, asked, admitted) in [
+        (
+            vec![LEAF_OUTSIDE, DECOY, MID, ROOT],
+            Some(LEAF_OUTSIDE),
+            false,
+        ),
+        (vec![LEAF_INSIDE, DECOY, MID, ROOT], Some(LEAF_INSIDE), true),
+        (vec![LEAF_OUTSIDE, DECOY], None, false),
+    ] {
+        host.set("leaf", &presented.join(","));
+        let policy = Arc::new(Scoped::default());
+        let error = failed_over(&transport(policy.clone()), base).await;
+        if admitted {
+            assert_admitted(host, &error);
+        } else {
+            let verdict = get(&host.state(), "verdict")
+                .as_string()
+                .expect("the check refused");
+            assert!(verdict.contains(PEER_IDENTITY_REFUSED), "{verdict}");
+            assert_refused(&error, PEER_IDENTITY_REFUSED, ErrorCode::Unavailable);
+        }
+        let expected: Vec<_> = asked.map(proven).into_iter().collect();
+        assert_eq!(*policy.chains.lock().expect("unpoisoned"), expected);
+    }
+}
+
+#[wasm_bindgen_test]
+async fn an_anchored_policy_is_shown_only_the_proven_path() {
+    let host = Host::install();
+    host.set("outcome", "chain");
+    let anchor = root_anchor();
+    shows_only_the_proven_path(&host, "https://policy.peer.test", |policy| {
+        HttpTransport::anchored_with(&anchor, policy)
+    })
+    .await;
+}
+
+#[wasm_bindgen_test]
+async fn an_ambient_policy_is_shown_only_the_proven_path() {
+    let host = Host::install();
+    workload_showing_b(&host);
+    shows_only_the_proven_path(&host, FLEET, HttpTransport::ambient_with).await;
+    end_workload(&host).await;
+}
+
+/// Fails one call over `transport` whose peer shows `LEAF_P384`, and holds the
+/// refusal to name the algorithms a proof takes, with the policy's chain rule
+/// never asked.
+async fn refuses_p384_by_name(
+    host: &Host,
+    base: &str,
+    policy: &Arc<Fixed>,
+    transport: &HttpTransport,
+) {
+    host.set("leaf", LEAF_P384);
+    let error = failed_over(transport, base).await;
+    assert_refused(&error, PEER_IDENTITY_REFUSED, ErrorCode::Unavailable);
+    let message = error.to_string();
+    assert!(
+        message.contains("takes Ed25519 and ECDSA P-256 with SHA-256 certificate signatures only"),
+        "{message}"
+    );
+    assert!(policy.chains().is_empty());
+}
+
+#[wasm_bindgen_test]
+async fn an_anchored_refusal_names_an_unsupported_signature_algorithm() {
+    let host = Host::install();
+    host.set("outcome", "chain");
+    let pem = format!("-----BEGIN CERTIFICATE-----\n{ROOT_P384}\n-----END CERTIFICATE-----\n");
+    let anchor = ServerAnchor::from_pem(pem.as_bytes()).expect("a usable anchor");
+    let policy = Fixed::accepting(ID_OF_B);
+    let transport = HttpTransport::anchored_with(&anchor, shared(&policy));
+    refuses_p384_by_name(&host, "https://policy.peer.test", &policy, &transport).await;
+}
+
+#[wasm_bindgen_test]
+async fn an_ambient_refusal_names_an_unsupported_signature_algorithm() {
+    let host = Host::install();
+    workload_showing_b(&host);
+    host.set("bundle", ROOT_P384);
+    let policy = Fixed::accepting(ID_OF_B);
+    let transport = HttpTransport::ambient_with(shared(&policy));
+    refuses_p384_by_name(&host, FLEET, &policy, &transport).await;
+    end_workload(&host).await;
+}
+
+#[wasm_bindgen_test]
+async fn an_ambient_policy_is_not_asked_about_a_chain_without_a_usable_identity_bundle() {
+    let host = Host::install();
+    workload_showing_b(&host);
+    // Framed as a certificate in the identity, but none.
+    host.set("bundle", "MAIBAg==");
+    let policy = Fixed::accepting(ID_OF_B);
+    let transport = HttpTransport::ambient_with(shared(&policy));
+    let error = failed_over(&transport, FLEET).await;
+    assert_refused(&error, UNUSABLE_ANCHOR, ErrorCode::FailedPrecondition);
+    let message = error.to_string();
+    assert!(
+        message.contains("the trust bundle of the identity is not a usable anchor"),
+        "{message}"
+    );
+    assert!(policy.chains().is_empty());
+    end_workload(&host).await;
+}
+
+// ---------------------------------------------------------------------------
 // A cookie jar
 // ---------------------------------------------------------------------------
 
@@ -999,25 +1612,73 @@ async fn a_host_that_is_a_browser_refuses_a_jar_before_anything_is_sent() {
     assert!(host.take().is_empty());
 }
 
-/// A new identity, presented to a server `CA_A` vouches for.
-fn presentation() -> ClientPresentation {
-    let [chain, key] = client_pair();
-    ClientPresentation::from_pem(CA_A.as_bytes(), chain.as_bytes(), key.into_bytes(), None)
-        .expect("usable")
+#[wasm_bindgen_test]
+async fn a_host_that_is_a_browser_makes_no_call_under_an_ambient_policy() {
+    let host = Host::install();
+    let key = JsValue::from_str("window");
+    let global: JsValue = js_sys::global().into();
+    Reflect::set(&global, &key, &Object::new()).expect("a browser global");
+    let policy = Fixed::accepting(ID_OF_B);
+    let transport = HttpTransport::ambient_with(shared(&policy));
+    let mut outcomes = Vec::new();
+    for base in [PAGE, FLEET] {
+        outcomes.push(call_over(&transport, base, CallOptions::default()).await);
+    }
+    Reflect::delete_property(global.unchecked_ref::<Object>(), &key).expect("restored");
+    for outcome in outcomes {
+        let error = outcome.expect_err("refused");
+        assert_refused(
+            &error,
+            WORKLOAD_IDENTITY_UNAVAILABLE,
+            ErrorCode::Unavailable,
+        );
+    }
+    assert!(host.take().is_empty());
+    assert!(policy.owns().is_empty());
 }
 
-/// One `POST` to `base` carrying `presented`, and the refusal answered.
-async fn post_presenting(base: &str, presented: &ClientPresentation) -> ConnectError {
+/// The refusal of one `POST` to `base` over `transport` carrying `presented`.
+async fn refusal_over(
+    transport: &HttpTransport,
+    base: &str,
+    presented: &ClientPresentation,
+) -> ConnectError {
     let request = http::Request::post(format!("{base}{PROCEDURE}"))
         .header("authorization", "opaque-test-value")
         .extension(presented.clone())
         .body(full_body(bytes::Bytes::from_static(b"{}")))
         .expect("request");
-    HttpTransport::fetch()
-        .send(request)
-        .await
-        .err()
-        .expect("refused")
+    transport.send(request).await.err().expect("refused")
+}
+
+/// Every presentation is refused by its transport before `host` sees a request.
+async fn refuses_before_sending(
+    host: &Host,
+    base: &str,
+    mismatched: &[(&HttpTransport, &ClientPresentation)],
+) {
+    for (transport, presented) in mismatched {
+        let error = refusal_over(transport, base, presented).await;
+        assert_eq!(error.code, ErrorCode::FailedPrecondition, "{error:?}");
+    }
+    assert!(host.take().is_empty());
+}
+
+/// A new identity, presented to a server `CA_A` vouches for.
+fn presentation() -> ClientPresentation {
+    presentation_to(CA_A)
+}
+
+/// A new identity, presented to a server `anchor` vouches for.
+fn presentation_to(anchor: &str) -> ClientPresentation {
+    let [chain, key] = client_pair();
+    ClientPresentation::from_pem(anchor.as_bytes(), chain.as_bytes(), key.into_bytes(), &[])
+        .expect("usable")
+}
+
+/// One `POST` to `base` carrying `presented`, and the refusal answered.
+async fn post_presenting(base: &str, presented: &ClientPresentation) -> ConnectError {
+    refusal_over(&HttpTransport::fetch(), base, presented).await
 }
 
 #[wasm_bindgen_test]
@@ -1030,31 +1691,14 @@ async fn an_anchored_transport_refuses_a_request_presenting_another_anchor_or_id
     let elsewhere = ClientPresentation::new(&other_anchor, own.identity());
     let presenting = HttpTransport::presenting(own.anchor(), own.identity());
     let anchor_only = anchored(&[CA_A]);
-    let carrying = |presented: &ClientPresentation| {
-        http::Request::post(format!("{base}{PROCEDURE}"))
-            .extension(presented.clone())
-            .body(full_body(bytes::Bytes::from_static(b"{}")))
-            .expect("request")
-    };
-    for (transport, presented) in [
+    let mismatched = [
         (&presenting, &another),
         (&presenting, &elsewhere),
         (&anchor_only, &own),
-    ] {
-        let error = transport
-            .send(carrying(presented))
-            .await
-            .err()
-            .expect("refused");
-        assert_eq!(error.code, ErrorCode::FailedPrecondition, "{error:?}");
-    }
-    assert!(host.take().is_empty());
+    ];
+    refuses_before_sending(&host, base, &mismatched).await;
 
-    let error = presenting
-        .send(carrying(&own))
-        .await
-        .err()
-        .expect("the host resets the call");
+    let error = refusal_over(&presenting, base, &own).await;
     assert_ne!(error.code, ErrorCode::FailedPrecondition, "{error:?}");
     assert_eq!(host.take().len(), 1);
 }
@@ -1089,6 +1733,49 @@ async fn a_presented_identity_reaches_the_host_and_another_one_is_a_new_generati
     };
     assert_eq!(generation(1), generation(0));
     assert_eq!(generation(2), generation(0) + 1.0);
+}
+
+#[wasm_bindgen_test]
+async fn another_expected_peer_set_is_a_new_generation_so_no_pooled_session_crosses_peers() {
+    let host = Host::install();
+    host.set("outcome", "reset");
+    let base = "https://pool.peer.test:4434";
+    let presented = presentation();
+    let a = "spiffe://prod/ns/a/svc/a";
+    let b = "spiffe://prod/ns/a/svc/b";
+    // Same anchor, certificate and address throughout: only the expected peers differ.
+    for ids in [&[a][..], &[a], &[b], &[a], &[a, b], &[b, a]] {
+        let identity = presented
+            .identity()
+            .clone()
+            .expecting_peers(ids)
+            .expect("SPIFFE IDs");
+        call_over(
+            &HttpTransport::presenting(presented.anchor(), &identity),
+            base,
+            CallOptions::default(),
+        )
+        .await
+        .expect_err("the host resets the call");
+    }
+    let seen = host.take();
+    let generations: Vec<f64> = seen
+        .iter()
+        .map(|request| get(request, "generation").as_f64().expect("generation"))
+        .collect();
+    let first = generations[0];
+    // A set seen before never returns to its earlier generation, and order is not a change.
+    assert_eq!(
+        generations,
+        [
+            first,
+            first,
+            first + 1.0,
+            first + 2.0,
+            first + 3.0,
+            first + 3.0
+        ]
+    );
 }
 
 #[wasm_bindgen_test]

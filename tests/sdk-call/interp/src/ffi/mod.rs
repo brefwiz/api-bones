@@ -57,8 +57,10 @@ const EXPORTS: [&str; 18] = [
 /// the browser-host members run only in the browser lane; the credential object
 /// and the host interface surfaces are not carried over the FFI.
 #[cfg(test)]
-const UNCALLED: [&str; 8] = [
+const UNCALLED: [&str; 12] = [
     "api_bones__HeldCredential__subject",
+    "api_bones__LabelWatch__read",
+    "api_bones__LabelWatch__read_within",
     "api_bones__SessionClient__hold_credential",
     "api_bones__SessionClient__open_session",
     "api_bones__SessionClient__who_am_i",
@@ -66,6 +68,8 @@ const UNCALLED: [&str; 8] = [
     "api_bones__WidgetsClient__draft",
     "api_bones__WidgetsClient__recalled_widget_name",
     "api_bones__WidgetsClient__remember_draft",
+    "api_bones__WidgetsClient__unclaim_widget",
+    "api_bones__WidgetsClient__watch_labels",
 ];
 
 /// The methods of the surface under test, by export.

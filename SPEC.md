@@ -360,6 +360,10 @@ sdk_surfaces:
   # TypeScript-side can pass a ServerAnchor: no call reachable from the
   # generated wrapper hands the wasm core one, so the Node exchange's own checks
   # are covered by the package's unit tests until a surface can reach them.
+  # A `PeerPolicy` passed to `anchored_with`/`presenting_with` adds the SPIFFE
+  # IDs the caller accepts for its own ID and a check of the verified chain; it
+  # only refuses (docs/sdkspec-sdk-client-identity.md A2). `ambient_with` is
+  # Node-only and covered by unit tests until a surface reaches it.
   connect-anchored-peer:
     contract: tests/features/connect_anchored_peer.feature
     targets:
@@ -694,12 +698,22 @@ sdk_surfaces:
   # A session outside a browser calls with a certificate of its own, under the
   # one CA set it trusts the server by: `ClientPresentation::from_pem` and
   # `HttpTransport::presenting` in Rust, `SdkSession.clientIdentity` in
-  # TypeScript. The session calls it makes are the exports mapped under
-  # sdk-browser-host.
+  # TypeScript. It may name a set of SPIFFE IDs, one of which the server must
+  # present (`peers` in Rust, `peerSpiffeIds` in TypeScript); naming none, the
+  # server must name the URL host. The session calls it makes are the exports
+  # mapped under sdk-browser-host. The Rust target ships api-bones-sdk, the
+  # core that decides the member set and the peer set.
   sdk-client-identity:
     contract: tests/sdk-call/features/sdk_client_identity.feature
     targets:
-      rust: {delivery: package, packages: [api-bones-test-service-l2]}
+      rust: {delivery: package, packages: [api-bones-test-service-l2, api-bones-sdk]}
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
+  # A TypeScript client identity stating a member the session does not declare is
+  # refused before anything is sent. The Rust type system forbids stating such a
+  # member, so this surface is TS alone.
+  sdk-client-identity-fault:
+    contract: tests/sdk-call/features/sdk_client_identity_fault.feature
+    targets:
       typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
   # A credential object answers the session credential from the core, which
   # asks it before each send and to renew after a refusal. Kotlin, Swift, Dart,
@@ -720,15 +734,24 @@ sdk_surfaces:
       typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
   # An export borrows an interface the caller implements and asks it a
   # synchronous question: Rust takes the trait object, TypeScript an object with
-  # the declared members. Kotlin, Swift, Dart, Python and Go are not targets.
+  # the declared members. A method declared `Result<bool, HostUnavailable>`
+  # refuses when the interface cannot answer. Kotlin, Swift, Dart, Python and Go
+  # are not targets: the FFI carries no host interface.
+  # An interface may also answer bytes, at once or later, and an object may
+  # retain it and ask it again on each read; the retained reads are local
+  # exports: they send nothing and serve no endpoint.
   sdk-host-interface:
     contract: tests/sdk-call/features/sdk_host_interface.feature
     targets:
-      rust: {delivery: package, packages: [api-bones-test-service-l2]}
+      rust: {delivery: package, packages: [api-bones-test-service-l2, api-bones-sdk]}
       typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
   # An interface that throws, answers anything but a boolean, lacks the member
-  # or is null claims nothing. The Rust type system forbids each of these
-  # answers, so this surface is TS alone.
+  # or is null claims nothing where the method answers `bool`, and refuses where
+  # it answers `Result<bool, HostUnavailable>`. The Rust type system forbids
+  # each of these answers, so this surface is TS alone; the FFI targets stay
+  # undeclared. A retained source of bytes that throws, rejects, answers
+  # anything but bytes, lacks the member or is null refuses with none of its
+  # text, and a read whose bound lapses aborts its ask.
   sdk-host-interface-fault:
     contract: tests/sdk-call/features/sdk_host_interface_fault.feature
     targets:
@@ -864,13 +887,14 @@ internal_behavior_owners:
   # library code callers embed directly; no generated contract reaches it.
   - paths: [api-bones-protos/src/lib.rs, api-bones-automation/src/batch_of.rs, api-bones-automation/src/nested_write_of.rs, api-bones-automation/src/method_shape.rs]
     feature: tests/internal-bdd/tests/features/proto_vocabulary.feature
-  # The wasm load check and the boundary stamp of a generated TypeScript
-  # wrapper fault only when the built artifact is altered (a flipped module
-  # byte, another boundary version in the wrapper's init). Those faults change
-  # the artifact itself, so no SDK call can produce them; the proof alters a
-  # copy of the built package and opens it. The provenance a healthy load
-  # records stays on the sdk-wasm-load surface.
-  - paths: [api-bones-sdk-gen/src/wrapper_ts.rs]
+  # The wasm load check and the boundary stamps of a generated TypeScript
+  # wrapper and of its runtime, each held against the core's (`BOUNDARY`), fault
+  # only when the built artifact is altered (a flipped module byte, another
+  # boundary version in the wrapper's init or handed as the runtime's stamp).
+  # Those faults change the artifact itself, so no SDK call can produce them;
+  # the proof alters a copy of the built package and opens it. The provenance a
+  # healthy load records stays on the sdk-wasm-load surface.
+  - paths: [api-bones-sdk-gen/src/wrapper_ts.rs, api-bones-sdk/src/lib.rs]
     feature: tests/internal-bdd/tests/features/sdk_wasm_integrity.feature
   # The package a generated wrapper publishes is the name in the
   # `package.json` tracked beside it; the generator refuses a crate whose
@@ -890,6 +914,7 @@ internal_behavior_owners:
       - api-bones-sdk-gen/src/lib.rs
       - api-bones-sdk-gen/src/main.rs
       - api-bones-sdk-model/src/l2.rs
+      - api-bones-sdk-model/src/model.rs
     feature: tests/internal-bdd/tests/features/sdk_wrapper_package.feature
   # The layer the generated native bindings are built from: the host, handle
   # and error types and the message formatter, plus the per-call context

@@ -789,7 +789,7 @@ mod tests {
             trust.as_bytes(),
             chain.as_bytes(),
             key.into_bytes(),
-            None,
+            &[],
         )
         .expect("usable")
     }

@@ -21,11 +21,11 @@ import { listCall } from "./pages.js";
 import type { CallOptions, ListOptions } from "./types.js";
 import { WatchArgsSchema, type WatchArgs } from "./proto/contract/sdk/v1/events_pb.js";
 import { ClampArgsSchema, DoubledArgsSchema, EightFieldsSchema, ListNumbersArgsSchema, NumberSchema as contract_sdk_v1_NumberSchema, NumbersOptionsSchema, type ClampArgs, type DoubledArgs, type EightFields, type ListNumbersArgs, type Number as contract_sdk_v1_Number, type NumbersOptions } from "./proto/contract/sdk/v1/numbers_pb.js";
-import { BatchGetWidgetsArgsSchema, ClaimWidgetArgsSchema, GetWidgetArgsSchema, HoldCredentialArgsSchema, KindIsArgsSchema, ListWidgetPartsArgsSchema, OpenViewArgsSchema, RecalledWidgetNameArgsSchema, RememberDraftArgsSchema, RememberWidgetArgsSchema, WidgetPartSchema, type BatchGetWidgetsArgs, type ClaimWidgetArgs, type GetWidgetArgs, type HoldCredentialArgs, type KindIsArgs, type ListWidgetPartsArgs, type OpenViewArgs, type RecalledWidgetNameArgs, type RememberDraftArgs, type RememberWidgetArgs, type WidgetPart } from "./proto/contract/sdk/v1/widgets_pb.js";
+import { BatchGetWidgetsArgsSchema, ClaimWidgetArgsSchema, GetWidgetArgsSchema, HoldCredentialArgsSchema, KindIsArgsSchema, ListWidgetPartsArgsSchema, OpenViewArgsSchema, ReadArgsSchema, ReadWithinArgsSchema, RecalledWidgetNameArgsSchema, RememberDraftArgsSchema, RememberWidgetArgsSchema, UnclaimWidgetArgsSchema, WidgetPartSchema, type BatchGetWidgetsArgs, type ClaimWidgetArgs, type GetWidgetArgs, type HoldCredentialArgs, type KindIsArgs, type ListWidgetPartsArgs, type OpenViewArgs, type ReadArgs, type ReadWithinArgs, type RecalledWidgetNameArgs, type RememberDraftArgs, type RememberWidgetArgs, type UnclaimWidgetArgs, type WidgetPart } from "./proto/contract/sdk/v1/widgets_pb.js";
 import { TickSchema, type Tick } from "./proto/contract/v1/events_pb.js";
 import { WidgetSchema, type Widget } from "./proto/contract/v1/widgets_pb.js";
 import { EmptySchema, type Empty } from "@bufbuild/protobuf/wkt";
-import { BoolValueSchema, StringValueSchema, UInt32ValueSchema, type BoolValue, type StringValue, type UInt32Value } from "@bufbuild/protobuf/wkt";
+import { BoolValueSchema, BytesValueSchema, StringValueSchema, UInt32ValueSchema, type BoolValue, type BytesValue, type StringValue, type UInt32Value } from "@bufbuild/protobuf/wkt";
 import { credentialAnswer } from "@brefwiz/api-bones-sdk-runtime";
 
 const sink = new JsSpanSink();
@@ -37,6 +37,14 @@ function mapError(rejection: unknown): unknown {
 /** Implemented by the caller. It is asked synchronously, and only the boolean `true` is a yes. */
 export interface WidgetClaims {
   claim(widgetId: string, atUnix: bigint): boolean;
+  /** Throw, or return a promise that rejects, when you cannot answer; the export then fails `SERVICE_UNAVAILABLE` with none of it. */
+  unclaim(widgetId: string): boolean | Promise<never>;
+}
+
+/** Implemented by the caller. */
+export interface WidgetLabels {
+  /** Answer the bytes or a promise of them; throw or reject when you cannot answer: the export then fails `SERVICE_UNAVAILABLE` with none of it. `signal` aborts when the SDK stops waiting. */
+  label(widgetId: string, signal: AbortSignal): Uint8Array | Promise<Uint8Array>;
 }
 
 /** What the entry takes besides the session: the server's address and the options of its clients. */
@@ -150,6 +158,26 @@ export class WidgetsClient {
     }
   }
 
+  unclaimWidget(claims: WidgetClaims, widgetId: string): boolean {
+    const request = toBinary(UnclaimWidgetArgsSchema, create(UnclaimWidgetArgsSchema, { widgetId }));
+    try {
+      const bytes = this.#wasm.api_bones__WidgetsClient__unclaim_widget(request, claims);
+      return fromBinary(BoolValueSchema, bytes).value;
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
+
+  watchLabels(labels: WidgetLabels): LabelWatch {
+    const request = toBinary(EmptySchema, create(EmptySchema));
+    try {
+      const bytes = this.#wasm.api_bones__WidgetsClient__watch_labels(request, labels);
+      return new LabelWatch(bytes);
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
+
   async openView(id: string, opts?: CallOptions): Promise<WidgetView> {
     const ctx = callCtx(opts?.signal);
     const request = toBinary(OpenViewArgsSchema, create(OpenViewArgsSchema, { id }));
@@ -201,6 +229,58 @@ export class WidgetsClient {
       (bytes) => decodeBatchChunk(bytes, WidgetSchema),
       mapError,
     );
+  }
+}
+
+const LabelWatchFinalizer = new FinalizationRegistry<Uint8Array>((handle) => {
+  try {
+    loaded().api_bones__LabelWatch.__api_bones_sdk_free(handle);
+  } catch {
+    // A finalizer has no caller to tell.
+  }
+});
+
+export class LabelWatch {
+  /** Built by the export that returns it; not for callers. */
+  constructor(handle: Uint8Array) {
+    OBJECT_HANDLES.set(this, handle);
+    LabelWatchFinalizer.register(this, handle, this);
+  }
+
+  /** Releases the object; releasing twice is harmless and a later call on it throws `HANDLE_RELEASED`. */
+  free(): void {
+    LabelWatchFinalizer.unregister(this);
+    try {
+      loaded().api_bones__LabelWatch.__api_bones_sdk_free(handleOf(this));
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
+
+  [Symbol.dispose](): void {
+    this.free();
+  }
+
+  async read(widgetId: string, opts?: CallOptions): Promise<Uint8Array> {
+    const ctx = callCtx(opts?.signal);
+    const request = toBinary(ReadArgsSchema, create(ReadArgsSchema, { widgetId }));
+    try {
+      const bytes = await loaded().api_bones__LabelWatch.api_bones__LabelWatch__read(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.signal);
+      return fromBinary(BytesValueSchema, bytes).value;
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
+
+  async readWithin(widgetId: string, millis: number, opts?: CallOptions): Promise<Uint8Array> {
+    const ctx = callCtx(opts?.signal);
+    const request = toBinary(ReadWithinArgsSchema, create(ReadWithinArgsSchema, { widgetId, millis }));
+    try {
+      const bytes = await loaded().api_bones__LabelWatch.api_bones__LabelWatch__read_within(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.signal);
+      return fromBinary(BytesValueSchema, bytes).value;
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
   }
 }
 

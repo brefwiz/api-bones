@@ -31,12 +31,14 @@ pub struct ClientArgs {
     pub host: bool,
 }
 
-/// The arguments of `#[export]`, `#[export(sync)]`, `#[export(surface = "...")]`
-/// and `#[export(args = <message path>)]`.
+/// The arguments of `#[export]`, `#[export(sync)]`, `#[export(local)]`,
+/// `#[export(surface = "...")]` and `#[export(args = <message path>)]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ExportArgs {
     /// The export is synchronous: no endpoint, no handle.
     pub sync: bool,
+    /// An async export that sends no request: it serves no endpoint.
+    pub local: bool,
     /// Overrides the surface of the `#[client]` impl for this method.
     pub surface: Option<String>,
     /// The generated message the export's parameters arrive as, when it is not
@@ -237,16 +239,18 @@ impl ClientArgs {
 }
 
 impl ExportArgs {
-    /// Reads `sync`, `surface = "..."` and `args = <message path>`, all
-    /// optional.
+    /// Reads `sync`, `local`, `surface = "..."` and `args = <message path>`,
+    /// all optional.
     ///
     /// # Errors
     ///
-    /// A [`syn::Error`] for an unknown or repeated argument.
+    /// A [`syn::Error`] for an unknown or repeated argument, or `local`
+    /// beside `sync`.
     pub fn parse(args: TokenStream) -> syn::Result<Self> {
         let mut parsed = Self::default();
         let mut surface = None;
         let mut args_path = None;
+        let span = args.clone();
         syn::meta::parser(|meta| {
             if meta.path.is_ident("sync") {
                 if parsed.sync {
@@ -254,17 +258,29 @@ impl ExportArgs {
                 }
                 parsed.sync = true;
                 Ok(())
+            } else if meta.path.is_ident("local") {
+                if parsed.local {
+                    return Err(meta.error("this argument is given twice"));
+                }
+                parsed.local = true;
+                Ok(())
             } else if meta.path.is_ident("surface") {
                 string_arg(&meta, &mut surface)
             } else if meta.path.is_ident("args") {
                 path_arg(&meta, &mut args_path)
             } else {
                 Err(meta.error(
-                    "unknown argument, expected `sync`, `surface = \"...\"` or `args = <message path>`",
+                    "unknown argument, expected `sync`, `local`, `surface = \"...\"` or `args = <message path>`",
                 ))
             }
         })
         .parse2(args)?;
+        if parsed.sync && parsed.local {
+            return Err(syn::Error::new_spanned(
+                span,
+                "`local` marks an async export: a `sync` export already sends nothing",
+            ));
+        }
         parsed.surface = surface;
         parsed.args = args_path;
         Ok(parsed)
@@ -367,6 +383,22 @@ mod tests {
         let sync = ExportArgs::parse(stream("sync")).expect("sync");
         assert!(sync.sync);
         assert_eq!(sync.surface, None);
+    }
+
+    #[test]
+    fn export_takes_local_and_refuses_it_beside_sync() {
+        let local = ExportArgs::parse(stream("local")).expect("local");
+        assert!(local.local);
+        assert!(!local.sync);
+        for both in ["local, sync", "sync, local"] {
+            let error = ExportArgs::parse(stream(both)).expect_err("both");
+            assert!(
+                error.to_string().contains("already sends nothing"),
+                "{error}"
+            );
+        }
+        let twice = ExportArgs::parse(stream("local, local")).expect_err("twice");
+        assert!(twice.to_string().contains("given twice"), "{twice}");
     }
 
     #[test]

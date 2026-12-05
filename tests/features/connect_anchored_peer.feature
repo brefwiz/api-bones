@@ -196,3 +196,77 @@ Feature: Anchored peer
     When the workload's http transport calls the peer "the peer" presenting the client identity "own" to the server anchor of the CAs "root"
     Then every call succeeds
     And the peer "the peer" accepted 1 connection
+
+  @state:happy
+  Scenario: A peer policy serves a peer presenting an accepted SPIFFE ID
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for its address and the SPIFFE ID "spiffe://prod/svc/ledger" issued by the CA "root"
+    And an HTTP transport on the server anchor of the CAs "root" with a peer policy accepting "spiffe://prod/svc/ledger"
+    When the workload calls the peer "the peer"
+    Then every call succeeds
+
+  @state:happy
+  Scenario: A presenting transport's peer policy serves a peer presenting an accepted SPIFFE ID
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for its address and the SPIFFE ID "spiffe://prod/svc/ledger" issued by the CA "root"
+    And the client identity "own"
+    And an HTTP transport presenting the client identity "own" to the server anchor of the CAs "root" with a peer policy accepting "spiffe://prod/svc/ledger"
+    When the workload calls the peer "the peer"
+    Then every call succeeds
+
+  @state:error
+  Scenario: A peer policy refuses a peer presenting a SPIFFE ID outside the accepted set
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for its address and the SPIFFE ID "spiffe://prod/svc/ledger" issued by the CA "root"
+    And an HTTP transport on the server anchor of the CAs "root" with a peer policy accepting "spiffe://prod/svc/other"
+    When the workload calls the peer "the peer"
+    Then the call is refused with "PEER_IDENTITY_REFUSED" as "unavailable"
+    And the peer "the peer" handled no request
+
+  @state:error
+  Scenario: A peer policy accepting no SPIFFE ID refuses a peer that names the URL host
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for its address and the SPIFFE ID "spiffe://prod/svc/ledger" issued by the CA "root"
+    And an HTTP transport on the server anchor of the CAs "root" with a peer policy accepting no SPIFFE ID
+    When the workload calls the peer "the peer"
+    Then the call is refused with "PEER_IDENTITY_REFUSED" as "unavailable"
+    And the peer "the peer" handled no request
+
+  @state:error
+  Scenario: A peer policy that refuses the verified chain refuses the call
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for its address and the SPIFFE ID "spiffe://prod/svc/ledger" issued by the CA "root"
+    And an HTTP transport on the server anchor of the CAs "root" with a peer policy accepting "spiffe://prod/svc/ledger" that refuses the chain
+    When the workload calls the peer "the peer"
+    Then the call is refused with "UNUSABLE_ANCHOR" as "failed_precondition"
+    And the peer "the peer" handled no request
+
+  @state:error
+  Scenario: A peer policy cannot admit a chain the anchor does not vouch for
+    Given the CA "served by"
+    And the CA "unrelated"
+    And a peer "the peer" presenting a certificate for its address and the SPIFFE ID "spiffe://prod/svc/ledger" issued by the CA "served by"
+    And an HTTP transport on the server anchor of the CAs "unrelated" with a peer policy accepting "spiffe://prod/svc/ledger"
+    When the workload calls the peer "the peer"
+    Then the call is refused with "PEER_ANCHOR_REFUSED" as "unavailable"
+    And the peer policy was never asked
+    And the peer "the peer" handled no request
+
+  @state:error
+  Scenario: A decoy intermediate named like the issuer never reaches the peer policy
+    Given the CA "root"
+    And a peer "the peer" presenting the SPIFFE ID "spiffe://td/o/B/w" with a decoy of its issuing intermediate, issued under the CA "root"
+    And an HTTP transport on the server anchor of the CAs "root" with a peer policy holding "spiffe://td/o/B/w" to its issuer's scope
+    When the workload calls the peer "the peer"
+    Then the call is refused with "PEER_IDENTITY_REFUSED" as "unavailable"
+    And the peer policy was shown the issuing intermediate and no decoy
+    And the peer "the peer" handled no request
+
+  @state:happy
+  Scenario: A peer within its issuer's scope is served past a decoy intermediate
+    Given the CA "root"
+    And a peer "the peer" presenting the SPIFFE ID "spiffe://td/o/A/w" with a decoy of its issuing intermediate, issued under the CA "root"
+    And an HTTP transport on the server anchor of the CAs "root" with a peer policy holding "spiffe://td/o/A/w" to its issuer's scope
+    When the workload calls the peer "the peer"
+    Then every call succeeds
+    And the peer policy was shown the issuing intermediate and no decoy

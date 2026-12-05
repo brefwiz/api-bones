@@ -27,6 +27,7 @@ use crate::client_identity::{ClientIdentity, ClientPresentation};
 use crate::conn::Lifecycle;
 use crate::connector::Connector;
 use crate::cookies::Visit;
+use crate::policy::{PeerPolicy, Policed};
 use crate::pool::Pool;
 use crate::{FLEET_CONNECT_BOUND, deadline, driver, replay};
 
@@ -132,6 +133,48 @@ impl HttpTransport {
         let anchor = Arc::new(anchor.clone());
         let connector = Connector::anchored(Arc::clone(&anchor), tcp, establishment)
             .presenting(identity.clone());
+        Self::over_anchor(connector, anchor, Some(identity.clone()))
+    }
+
+    /// [`anchored`](Self::anchored), admitting a server by `policy` in place
+    /// of a name of the URL host: its leaf presents exactly one URI
+    /// subjectAltName, one `policy` accepts for a caller of no identity, and
+    /// `policy` admits the verified chain. The anchor and destination rules
+    /// run first and are unchanged.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the process driver runtime, started on the first
+    /// construction, cannot start its threads.
+    #[must_use]
+    pub fn anchored_with(anchor: &ServerAnchor, policy: Arc<dyn PeerPolicy>) -> Self {
+        let (tcp, establishment) = Mode::Anchored.bounds();
+        let anchor = Arc::new(anchor.clone());
+        let connector = Connector::anchored(Arc::clone(&anchor), tcp, establishment)
+            .policed(Policed::new(policy, None));
+        Self::over_anchor(connector, anchor, None)
+    }
+
+    /// [`presenting`](Self::presenting), requiring `policy` of the server as
+    /// [`anchored_with`](Self::anchored_with) does, with the SPIFFE ID of
+    /// `identity`'s leaf as the caller's own. SPIFFE IDs `identity` expects
+    /// are required as well.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the process driver runtime, started on the first
+    /// construction, cannot start its threads.
+    #[must_use]
+    pub fn presenting_with(
+        anchor: &ServerAnchor,
+        identity: &ClientIdentity,
+        policy: Arc<dyn PeerPolicy>,
+    ) -> Self {
+        let (tcp, establishment) = Mode::Anchored.bounds();
+        let anchor = Arc::new(anchor.clone());
+        let connector = Connector::anchored(Arc::clone(&anchor), tcp, establishment)
+            .presenting(identity.clone())
+            .policed(Policed::new(policy, identity.spiffe_id()));
         Self::over_anchor(connector, anchor, Some(identity.clone()))
     }
 

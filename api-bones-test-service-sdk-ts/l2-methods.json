@@ -25,6 +25,24 @@
       "endpoints": []
     },
     {
+      "export": "api_bones__LabelWatch__read",
+      "type": "LabelWatch",
+      "rust": "read",
+      "typescript": "read",
+      "surface": "sdk-host-interface",
+      "kind": "unary",
+      "endpoints": []
+    },
+    {
+      "export": "api_bones__LabelWatch__read_within",
+      "type": "LabelWatch",
+      "rust": "read_within",
+      "typescript": "readWithin",
+      "surface": "sdk-host-interface",
+      "kind": "unary",
+      "endpoints": []
+    },
+    {
       "export": "api_bones__Label__text",
       "type": "Label",
       "rust": "text",
@@ -246,6 +264,24 @@
       "rust": "same_widget",
       "typescript": "sameWidget",
       "surface": "sdk-object",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
+      "export": "api_bones__WidgetsClient__unclaim_widget",
+      "type": "WidgetsClient",
+      "rust": "unclaim_widget",
+      "typescript": "unclaimWidget",
+      "surface": "sdk-host-interface",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
+      "export": "api_bones__WidgetsClient__watch_labels",
+      "type": "WidgetsClient",
+      "rust": "watch_labels",
+      "typescript": "watchLabels",
+      "surface": "sdk-host-interface",
       "kind": "sync",
       "endpoints": []
     },

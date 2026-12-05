@@ -524,6 +524,60 @@ describe("the exchange over h2c", () => {
   });
 });
 
+describe("releasing an owner", () => {
+  function answering(): Promise<Peer> {
+    return h2c((stream) => {
+      stream.respond({ ":status": 200 });
+      stream.end("ok");
+    });
+  }
+
+  it("keeps the open sessions bounded while owners come and go", async () => {
+    const peer = await answering();
+    try {
+      await read((await host.exchange(request(peer.port, { owner: "kept" }))).body);
+      for (let i = 0; i < 20; i += 1) {
+        const owner = `gone-${i}`;
+        await read((await host.exchange(request(peer.port, { owner }))).body);
+        host.exchange.release(owner);
+        await settled(() => peer.sessions.length - peer.closed() === 1);
+      }
+      expect(peer.sessions.length).toBe(21);
+      // The owner nobody released is still served from its own session.
+      await read((await host.exchange(request(peer.port, { owner: "kept" }))).body);
+      expect(peer.sessions.length).toBe(21);
+    } finally {
+      await peer.stop();
+    }
+  });
+
+  it("lets a call in flight finish before it closes the session", async () => {
+    let finish: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const peer = await h2c((stream) => {
+      stream.respond({ ":status": 200 });
+      stream.write("head;");
+      void held.then(() => stream.end("tail"));
+    });
+    try {
+      const response = await host.exchange(request(peer.port));
+      host.exchange.release("module-a");
+      expect(peer.closed()).toBe(0);
+      finish();
+      expect(await read(response.body)).toBe("head;tail");
+      await settled(() => peer.closed() === 1);
+    } finally {
+      await peer.stop();
+    }
+  });
+
+  it("cannot be replaced on the exchange", () => {
+    expect(Object.isFrozen(host.exchange)).toBe(true);
+  });
+});
+
 describe("the exchange over a unix socket", () => {
   it("carries the Workload API stream and reads frames as they arrive", async () => {
     const directory = mkdtempSync(join(tmpdir(), "abx-"));

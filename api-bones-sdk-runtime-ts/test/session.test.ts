@@ -17,7 +17,7 @@ async function ask(session: SdkSession, refresh: boolean, signal: AbortSignal = 
 
 describe("RUNTIME_BOUNDARY", () => {
   it("is the boundary version this runtime speaks", () => {
-    expect(RUNTIME_BOUNDARY).toBe(1);
+    expect(RUNTIME_BOUNDARY).toBe(2);
   });
 });
 
@@ -29,7 +29,7 @@ describe("hostOf", () => {
   });
 
   it("hands the core the client identity a session names, and null when it names none", () => {
-    const clientIdentity = { chainPem: "chain", keyPem: "key", trustPem: "trust", peerSpiffeId: "spiffe://acme/api" };
+    const clientIdentity = { chainPem: "chain", keyPem: "key", trustPem: "trust", peerSpiffeIds: ["spiffe://acme/api", "spiffe://acme/api-next"] };
     expect(hostOf({ credential: "anonymous", clientIdentity }, new JsSpanSink()).clientIdentity).toBe(clientIdentity);
     expect(hostOf({ credential: "anonymous" }, new JsSpanSink()).clientIdentity).toBeNull();
   });

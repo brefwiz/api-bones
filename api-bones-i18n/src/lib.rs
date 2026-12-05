@@ -10,6 +10,9 @@ mod check;
 #[cfg(feature = "descriptor")]
 pub mod emitters;
 mod format;
+// This crate's `rust-version` is above the workspace `clippy.toml` minimum.
+#[clippy::msrv = "1.88"]
+mod frames;
 mod locale;
 mod localize;
 pub mod states;
@@ -34,6 +37,7 @@ pub use localize::{
 #[doc(hidden)]
 pub mod __private {
     pub use crate::catalog::Registration;
+    pub use crate::frames::{pair_rows, pairs, triple_rows, triples};
     pub use inventory;
 }
 
@@ -49,7 +53,13 @@ macro_rules! error_catalogs {
         $crate::__private::inventory::submit! {
             $crate::__private::Registration {
                 emitter: $emitter,
-                catalogs: include!(concat!(env!("OUT_DIR"), "/error_catalogs.rs")),
+                catalogs: {
+                    const TABLE: &str =
+                        include_str!(concat!(env!("OUT_DIR"), "/error_catalogs.frames"));
+                    const ROWS: [(&str, &str); $crate::__private::pair_rows(TABLE)] =
+                        $crate::__private::pairs(TABLE);
+                    &ROWS
+                },
             }
         }
     };
@@ -64,22 +74,11 @@ macro_rules! error_catalogs {
 /// ```
 #[macro_export]
 macro_rules! emitter_error_catalogs {
-    () => {
-        include!(concat!(
-            env!("OUT_DIR"),
-            "/",
-            $crate::__emitter_table_file!()
-        ))
-    };
-}
-
-/// The file under `OUT_DIR` that holds the table: written by
-/// `emitters::embed_and_check_error_catalogs`, read by
-/// [`emitter_error_catalogs!`]. A macro, so `concat!` can take it.
-#[doc(hidden)]
-#[macro_export]
-macro_rules! __emitter_table_file {
-    () => {
-        "emitter_error_catalogs.rs"
-    };
+    () => {{
+        const TABLE: &str =
+            include_str!(concat!(env!("OUT_DIR"), "/emitter_error_catalogs.frames"));
+        const ROWS: [(&str, &str, &str); $crate::__private::triple_rows(TABLE)] =
+            $crate::__private::triples(TABLE);
+        &ROWS
+    }};
 }

@@ -496,6 +496,12 @@ Feature: The TypeScript SDK runtime revives errors and formats them
     When the lazy start is called twice in turn
     Then the start ran twice, the first call was rejected and the second received "started"
 
+  Scenario: The runtime speaks SDK boundary 2
+    Given a session whose client identity expects the server "spiffe://example.test/svc/ledger-a" or "spiffe://example.test/svc/ledger-b"
+    When the host of that session is built
+    Then the host carries the client identity expecting "spiffe://example.test/svc/ledger-a" or "spiffe://example.test/svc/ledger-b"
+    And the runtime boundary is 2
+
   Scenario: The wasm loader input is the bytes of a file under Node
     Given a wasm module file on disk
     When the loader input is requested for that file

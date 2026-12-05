@@ -75,13 +75,13 @@ pub struct LocalizeError { pub rule: &'static str }   // "unknown_time_zone"
 pub struct Localized { pub text: String, pub hint: Option<String> }
 pub fn localize(error: &impl Localizable, locale: &str, options: &LocalizeOptions) -> Localized;
 pub fn register_catalog(emitter: &str, locale: &str, json: &str);   // same store as the macro
-#[macro_export] macro_rules! error_catalogs { ($emitter:literal) => { /* include! of the build table + inventory::submit! */ } }
+#[macro_export] macro_rules! error_catalogs { ($emitter:literal) => { /* decode of the build table + inventory::submit! */ } }
 // api_bones_i18n::build::emit_error_catalogs("<dir relative to CARGO_MANIFEST_DIR>"), called from the emitter's build.rs
 ```
 
 The emitter's `build.rs` calls `api_bones_i18n::build::emit_error_catalogs(dir)`:
 it scans `<dir>/*.json` (files whose stem holds a `.` are sidecars, not
-catalogs), writes the sorted `(locale, include_str!(absolute path))` table to
+catalogs), writes the sorted, length-framed `(locale, json)` table to
 `OUT_DIR`, prints `cargo:rerun-if-changed=<dir>` and fails the build when
 `en.json` is missing. `error_catalogs!("<emitter>")` in the library submits that
 table; adding a locale is a new file and no code.

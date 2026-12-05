@@ -9,18 +9,17 @@
 
 use std::collections::BTreeMap;
 use std::error::Error;
-use std::fmt::Write as _;
 use std::path::Path;
 use std::{env, fs};
 
 use api_bones_protos::error_args::{ErrorArgKind, declared_error_args};
 
-use crate::build::scan;
+use crate::build::{push_frame, scan};
 use crate::{ArgDeclaration, ArgKind, check_error_catalogs};
 
 /// The file under `OUT_DIR` that holds the table, the one
-/// [`emitter_error_catalogs!`](crate::emitter_error_catalogs) includes.
-const TABLE_FILE: &str = crate::__emitter_table_file!();
+/// [`emitter_error_catalogs!`](crate::emitter_error_catalogs) reads.
+const TABLE_FILE: &str = "emitter_error_catalogs.frames";
 
 /// One emitter whose catalog strings are checked: the `service_name` its
 /// binary bootstraps with, the proto enum whose values are its error codes and
@@ -54,8 +53,8 @@ impl<'a> Emitter<'a> {
 /// so a string cannot name a code that does not exist or an argument no code
 /// declares.
 ///
-/// Writes `OUT_DIR/emitter_error_catalogs.rs`, the `(emitter, locale, json)`
-/// table [`emitter_error_catalogs!`](crate::emitter_error_catalogs) includes.
+/// Writes `OUT_DIR/emitter_error_catalogs.frames`, the `(emitter, locale, json)`
+/// table [`emitter_error_catalogs!`](crate::emitter_error_catalogs) reads.
 /// Each `<locale>.json` is embedded once and listed under every emitter, since
 /// one file holds all the emitters' keys; `<locale>.sources.json` sidecars are
 /// not catalogs. Prints `cargo:rerun-if-changed=<dir>` and the content-hash
@@ -140,31 +139,17 @@ fn emit_table(root: &Path, out_dir: &Path, emitters: &[Emitter<'_>]) -> Result<(
     Ok(())
 }
 
-fn table(
-    root: &Path,
-    locales: &[String],
-    emitters: &[Emitter<'_>],
-) -> Result<String, std::fmt::Error> {
-    let mut table = String::from("{\n");
-    for (index, locale) in locales.iter().enumerate() {
-        let path = root.join(format!("{locale}.json"));
-        writeln!(
-            table,
-            "const CATALOG_{index}: &str = include_str!({:?});",
-            path.display().to_string()
-        )?;
+/// The framed `(emitter, locale, json)` table of the catalogs of `locales`.
+fn table(root: &Path, locales: &[String], emitters: &[Emitter<'_>]) -> std::io::Result<String> {
+    let mut table = format!("{};{};", emitters.len(), locales.len());
+    for emitter in emitters {
+        push_frame(&mut table, emitter.name);
     }
-    table.push_str("&[\n");
-    for (index, locale) in locales.iter().enumerate() {
-        for emitter in emitters {
-            writeln!(
-                table,
-                "    ({:?}, {locale:?}, CATALOG_{index}),",
-                emitter.name
-            )?;
-        }
+    for locale in locales {
+        push_frame(&mut table, locale);
+        let json = fs::read_to_string(root.join(format!("{locale}.json")))?;
+        push_frame(&mut table, &json);
     }
-    table.push_str("]\n}\n");
     Ok(table)
 }
 
@@ -220,26 +205,27 @@ mod tests {
         crate::test_support::scratch_dir("emitters", name, files)
     }
 
+    fn rows(table: String) -> Vec<(&'static str, &'static str, &'static str)> {
+        use crate::frames::{triple_rows, triples};
+        let table: &'static str = table.leak();
+        assert_eq!(triple_rows(table), 4, "{table}");
+        triples::<4>(table).to_vec()
+    }
+
     #[test]
     fn table_lists_each_locale_once_and_under_every_emitter() {
-        let rendered = table(
-            Path::new("/c"),
-            &["en".to_owned(), "fr".to_owned()],
-            &[ORIGIN, EDGE],
-        )
-        .unwrap();
+        let root = scratch("table", &[("en.json", "{\"é\": 1}"), ("fr.json", "{}")]);
+        let written = table(&root, &["en".to_owned(), "fr".to_owned()], &[ORIGIN, EDGE]).unwrap();
         assert_eq!(
-            rendered,
-            "{\n\
-             const CATALOG_0: &str = include_str!(\"/c/en.json\");\n\
-             const CATALOG_1: &str = include_str!(\"/c/fr.json\");\n\
-             &[\n    \
-             (\"acme-origin\", \"en\", CATALOG_0),\n    \
-             (\"acme-edge\", \"en\", CATALOG_0),\n    \
-             (\"acme-origin\", \"fr\", CATALOG_1),\n    \
-             (\"acme-edge\", \"fr\", CATALOG_1),\n\
-             ]\n}\n"
+            written,
+            "2;2;11:acme-origin9:acme-edge2:en9:{\"é\": 1}2:fr2:{}"
         );
+    }
+
+    #[test]
+    fn table_of_a_locale_with_no_file_is_an_error() {
+        let root = scratch("table-gone", &[]);
+        assert!(table(&root, &["en".to_owned()], &[ORIGIN]).is_err());
     }
 
     #[test]
@@ -255,9 +241,7 @@ mod tests {
         let out = scratch("emit-out", &[]);
         emit_table(&root, &out, &[ORIGIN]).unwrap();
         let written = fs::read_to_string(out.join(TABLE_FILE)).unwrap();
-        assert!(written.contains("CATALOG_1"), "{written}");
-        assert!(!written.contains("CATALOG_2"), "{written}");
-        assert!(!written.contains("sources"), "{written}");
+        assert_eq!(written, "1;2;11:acme-origin2:en2:{}2:fr2:{}");
     }
 
     #[test]
@@ -358,9 +342,14 @@ mod tests {
         )
         .unwrap();
         let written = fs::read_to_string(out.join(TABLE_FILE)).unwrap();
-        assert!(
-            written.contains("(\"acme-edge\", \"fr\", CATALOG_1),"),
-            "{written}"
+        assert_eq!(
+            rows(written),
+            [
+                ("acme-origin", "en", CATALOG),
+                ("acme-edge", "en", CATALOG),
+                ("acme-origin", "fr", CATALOG),
+                ("acme-edge", "fr", CATALOG),
+            ]
         );
     }
 

@@ -18,7 +18,7 @@ use api_bones_page::{CanonicalPagedRequest, PageInfo, PageOptions, PagedRequest,
 use api_bones_rt::{BoxFuture, MaybeSend};
 use api_bones_sdk::call::{Attempt, CallEnv, ListResponse, PageSend, StoreScope, not_modified};
 use api_bones_sdk::{
-    Attributes, Batch, CallCtx, Error, Handle, ListCall, SpanKind, Stream, Tracer,
+    Attributes, Batch, CallCtx, Error, Handle, HostUnavailable, ListCall, SpanKind, Stream, Tracer,
 };
 use api_bones_sdk_macros::{client, l2};
 use api_bones_transport::HttpTransport;
@@ -536,6 +536,18 @@ pub trait WidgetClaims {
     /// Claims widget `widget_id` at `at_unix`; whether the claim was taken.
     #[export(sync)]
     fn claim(&self, widget_id: &str, at_unix: i64) -> bool;
+
+    /// Releases the claim of widget `widget_id`; whether it was released.
+    #[export(sync)]
+    fn unclaim(&self, widget_id: &str) -> Result<bool, HostUnavailable>;
+}
+
+/// The widget labels the caller's own program keeps. An export may retain it.
+#[client(host, proto = generated::contract::sdk::v1)]
+pub trait WidgetLabels: api_bones_sdk::MaybeSend + api_bones_sdk::MaybeSync {
+    /// The label of widget `widget_id`.
+    #[export(sync)]
+    fn label(&self, widget_id: &str) -> api_bones_sdk::HostBytes<'_>;
 }
 
 /// The time every widget claim is made at, in milliseconds since the epoch.
@@ -610,6 +622,25 @@ impl WidgetsClient {
         widget_id: String,
     ) -> Result<bool, Error> {
         Ok(claims.claim(&widget_id, CLAIMED_AT_UNIX))
+    }
+
+    /// Whether `claims` releases the claim of widget `widget_id`; claims that
+    /// cannot answer refuse it. Nothing is sent.
+    #[export(sync, surface = "sdk-host-interface")]
+    pub fn unclaim_widget(
+        &self,
+        claims: &dyn WidgetClaims,
+        widget_id: String,
+    ) -> Result<bool, Error> {
+        Ok(claims.unclaim(&widget_id)?)
+    }
+
+    /// A watch over the labels `labels` keeps. Nothing is asked until it is
+    /// read, and nothing is sent.
+    #[export(sync, surface = "sdk-host-interface")]
+    #[must_use]
+    pub fn watch_labels(&self, labels: Arc<dyn WidgetLabels>) -> LabelWatch {
+        LabelWatch { labels }
     }
 
     /// The view of one widget: the widget as the server answered once, kept by
@@ -701,6 +732,38 @@ impl Drop for WidgetView {
 #[client(object)]
 pub struct Label {
     text: String,
+}
+
+/// Labels retained by the object that reads them.
+#[client(object)]
+pub struct LabelWatch {
+    labels: Arc<dyn WidgetLabels>,
+}
+
+#[client(object, surface = "sdk-host-interface", proto = generated::contract::sdk::v1)]
+impl LabelWatch {
+    /// The label of widget `widget_id`, asked of the retained labels each
+    /// time; labels that cannot answer refuse it. Nothing is sent.
+    #[export(local)]
+    pub async fn read(&self, widget_id: String) -> Result<Vec<u8>, Error> {
+        Ok(self.labels.label(&widget_id).await?)
+    }
+
+    /// As [`LabelWatch::read`], giving up after `millis` milliseconds: the ask
+    /// is dropped and the read refused `DEADLINE_EXCEEDED`.
+    #[export(local)]
+    pub async fn read_within(&self, widget_id: String, millis: u32) -> Result<Vec<u8>, Error> {
+        let bound = std::time::Duration::from_millis(millis.into());
+        let answered = api_bones_rt::timeout(bound, self.labels.label(&widget_id))
+            .await
+            .map_err(|_| {
+                ConnectError::new(
+                    ErrorCode::DeadlineExceeded,
+                    "the labels did not answer in time",
+                )
+            })?;
+        Ok(answered?)
+    }
 }
 
 #[client(object, surface = "sdk-object", proto = generated::contract::sdk::v1)]
@@ -1032,7 +1095,9 @@ mod tests {
     /// Claims that give one answer and keep what they were asked.
     struct Claims {
         answer: bool,
+        released: Result<bool, HostUnavailable>,
         asked: Mutex<Vec<(String, i64)>>,
+        unasked: Mutex<Vec<String>>,
     }
 
     impl WidgetClaims for Claims {
@@ -1043,6 +1108,35 @@ mod tests {
                 .push((widget_id.to_owned(), at_unix));
             self.answer
         }
+
+        fn unclaim(&self, widget_id: &str) -> Result<bool, HostUnavailable> {
+            self.unasked.lock().unwrap().push(widget_id.to_owned());
+            self.released
+        }
+    }
+
+    #[test]
+    fn unclaiming_a_widget_asks_the_claims_once_and_returns_or_refuses() {
+        let widgets = WidgetsClient::new("http://localhost:8080", CallEnv::anonymous())
+            .expect("a URI opens the client");
+        for released in [Ok(true), Ok(false), Err(HostUnavailable)] {
+            let claims = Claims {
+                answer: false,
+                released,
+                asked: Mutex::default(),
+                unasked: Mutex::default(),
+            };
+            let answered = widgets
+                .unclaim_widget(&claims, "w1".to_owned())
+                .map_err(|error| (error.platform.clone(), error.message.clone()));
+            let expected = released.map_err(|refusal| {
+                let error = Error::from(refusal);
+                (error.platform.clone(), error.message.clone())
+            });
+            assert_eq!(answered, expected);
+            assert_eq!(*claims.unasked.lock().unwrap(), ["w1".to_owned()]);
+            assert!(claims.asked.lock().unwrap().is_empty());
+        }
     }
 
     #[test]
@@ -1052,7 +1146,9 @@ mod tests {
         for answer in [true, false] {
             let claims = Claims {
                 answer,
+                released: Ok(false),
                 asked: Mutex::default(),
+                unasked: Mutex::default(),
             };
             let claimed = widgets
                 .claim_widget(&claims, "w1".to_owned())
@@ -1062,6 +1158,39 @@ mod tests {
                 *claims.asked.lock().unwrap(),
                 [("w1".to_owned(), 1_900_000_000_123)]
             );
+        }
+    }
+
+    /// Labels that answer the widget id's bytes, or cannot answer.
+    struct Labels(bool);
+
+    impl WidgetLabels for Labels {
+        fn label(&self, widget_id: &str) -> api_bones_sdk::HostBytes<'_> {
+            let answer = self
+                .0
+                .then(|| widget_id.as_bytes().to_vec())
+                .ok_or(HostUnavailable);
+            Box::pin(std::future::ready(answer))
+        }
+    }
+
+    #[test]
+    fn a_retained_watch_reads_what_its_labels_answer() {
+        let widgets = WidgetsClient::new("http://localhost:8080", CallEnv::anonymous())
+            .expect("a URI opens the client");
+        for answers in [true, false] {
+            let watch = widgets.watch_labels(Arc::new(Labels(answers)));
+            for id in ["w1", "w2"] {
+                let read = watch
+                    .read(id.to_owned())
+                    .now_or_never()
+                    .expect("the labels answer at once")
+                    .map_err(|error| error.platform.clone());
+                let expected = answers
+                    .then(|| id.as_bytes().to_vec())
+                    .ok_or_else(|| "SERVICE_UNAVAILABLE".to_owned());
+                assert_eq!(read, expected);
+            }
         }
     }
 

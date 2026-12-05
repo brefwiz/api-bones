@@ -2,7 +2,7 @@
 
 The one Connect client transport of the brefwiz fleet. Every Rust Connect
 client is built from `HttpTransport`, a `connectrpc::client::ClientTransport`
-with three constructors and no options:
+with no options. Inside and outside the fleet:
 
 | Constructor | For | Establishment bound |
 |---|---|---|
@@ -17,6 +17,21 @@ use connectrpc::client::ClientConfig;
 let transport = HttpTransport::h2c();
 let config = ClientConfig::new("http://127.0.0.1:8080".parse().unwrap());
 ```
+
+A peer outside the host's root store is reached through
+`HttpTransport::anchored(anchor)`, where the caller's anchor is the only trust,
+or `HttpTransport::presenting(anchor, identity)`, which also presents a client
+certificate.
+
+### A caller's peer policy
+
+`anchored_with(anchor, policy)` and `presenting_with(anchor, identity, policy)`
+admit a server by a `PeerPolicy`: its leaf presents exactly one URI
+subjectAltName, `accepted` names it, in place of a name of the URL host, and
+`admit_chain` passes the verified chain (DER, leaf first). Under Node,
+`ambient_with(policy)` applies a policy over the workload identity. The
+transport's own checks run first, an empty accepted set refuses every peer and a
+transport with a policy shares no connection with any other.
 
 ## What every constructor does
 

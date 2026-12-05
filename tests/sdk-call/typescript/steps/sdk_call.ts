@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
+import { inspect } from "node:util";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 
@@ -24,6 +25,7 @@ import type { ReadableSpan, SpanProcessor } from "@opentelemetry/sdk-trace-base"
 import type { Credential, CredentialAsk, SdkSession } from "@brefwiz/api-bones-sdk-runtime";
 import type { Patch } from "@brefwiz/api-bones-test-service";
 import { apiBonesSdk, clamp, echoFields, init, maxPageSize } from "@brefwiz/api-bones-test-service-sdk";
+import type { LabelWatch } from "@brefwiz/api-bones-test-service-sdk";
 
 import { Provider } from "./provider_process.ts";
 import type { CallerChange } from "./provider_process.ts";
@@ -50,6 +52,12 @@ const processor: SpanProcessor = {
 // The wrapper's span sink is module-level on the global tracer, so the global
 // provider is registered once for the whole run.
 installTracer([processor]);
+
+/** The name, attributes, events, status and links of every span recorded, as text. */
+export function renderedSpans(): string {
+  const recorded = [...spans.started, ...spans.ended].map((span) => [span.name, span.attributes, span.events, span.status, span.links]);
+  return inspect(recorded, { depth: Infinity, maxArrayLength: Infinity, maxStringLength: Infinity });
+}
 
 // --- the caller's context ---
 
@@ -118,6 +126,10 @@ export class SdkCallWorld extends World {
   views: View[] = [];
   /** The label the caller read from a view. */
   label: Label | undefined;
+  /** The watch the SDK answered over the caller's widget labels. */
+  labelWatch: LabelWatch | undefined;
+  /** What the last read of that watch answered. */
+  labelRead: Uint8Array | undefined;
   /** What the reload of a view answered, when it was not refused. */
   reloaded: View | undefined;
   /** The refusals of the calls of one step, in the order called. */
@@ -163,6 +175,8 @@ export class SdkCallWorld extends World {
   answeredSession: string | undefined;
   /** What the claims export answered. */
   claimed: boolean | undefined;
+  /** What the unclaim export answered, when it answered. */
+  released: boolean | undefined;
   /** The session each caller holding a cookie jar opened. */
   readonly jarOpened = new Map<string, string>();
   /** The numbers of the first page a caller holding a cookie jar last read. */

@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! The Rust half of `../../../features/connect_anchored_peer.feature`.
 
+use std::collections::BTreeSet;
 use std::net::IpAddr;
-use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use api_bones_rt::Instant;
 use api_bones_transport::anchor::{AnchorError, ServerAnchor};
-use api_bones_transport::{ClientIdentity, ClientPresentation, Deadline, HttpTransport};
+use api_bones_transport::identity::Refusal;
+use api_bones_transport::{
+    ClientIdentity, ClientPresentation, Deadline, HttpTransport, PeerPolicy,
+};
 use bytes::Bytes;
 use connectrpc::ConnectError;
 use connectrpc::client::{ClientBody, ClientTransport, full_body};
@@ -20,7 +24,7 @@ use http::Request;
 use http_body_util::BodyExt as _;
 use rcgen::{
     BasicConstraints, CertificateParams, CidrSubnet, DnType, ExtendedKeyUsagePurpose,
-    GeneralSubtree, IsCa, KeyPair, KeyUsagePurpose, NameConstraints, SanType,
+    GeneralSubtree, IsCa, KeyIdMethod, KeyPair, KeyUsagePurpose, NameConstraints, SanType,
 };
 
 use crate::world::{AnchoredCa, AnchoredPeer, AnchoredPeerWorld};
@@ -94,13 +98,21 @@ fn acceptor(
     let leaf = params
         .signed_by(&leaf_key, &issuer.cert, &issuer.key)
         .expect("leaf");
+    serving(vec![leaf.der().clone()], &leaf_key)
+}
+
+/// A TLS server presenting `chain`, leaf first, under the leaf's `leaf_key`.
+fn serving(
+    chain: Vec<rustls::pki_types::CertificateDer<'static>>,
+    leaf_key: &KeyPair,
+) -> tokio_rustls::TlsAcceptor {
     let key = rustls::pki_types::PrivatePkcs8KeyDer::from(leaf_key.serialize_der());
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut server = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .expect("versions")
         .with_no_client_auth()
-        .with_single_cert(vec![leaf.der().clone()], key.into())
+        .with_single_cert(chain, key.into())
         .expect("server config");
     server.alpn_protocols = vec![b"h2".to_vec()];
     tokio_rustls::TlsAcceptor::from(Arc::new(server))
@@ -198,6 +210,23 @@ async fn given_peer(world: &mut AnchoredPeerWorld, name: String, issuer: String)
 }
 
 #[given(
+    expr = "a peer {string} presenting a certificate for its address and the SPIFFE ID {string} issued by the CA {string}"
+)]
+async fn given_spiffe_peer(
+    world: &mut AnchoredPeerWorld,
+    name: String,
+    spiffe_id: String,
+    issuer: String,
+) {
+    let ip = routable_ip();
+    let names = vec![
+        SanType::IpAddress(ip),
+        SanType::URI(spiffe_id.as_str().try_into().expect("uri name")),
+    ];
+    start_peer(world, name, &ip.to_string(), &issuer, names, Vec::new()).await;
+}
+
+#[given(
     expr = "a peer {string} presenting a certificate for the DNS name {string} issued by the CA {string}"
 )]
 async fn given_dns_peer(world: &mut AnchoredPeerWorld, name: String, dns: String, issuer: String) {
@@ -285,6 +314,199 @@ fn given_presenting_transport(world: &mut AnchoredPeerWorld, name: String, cas: 
         &server_anchor(world, &cas),
         identity(world, &name),
     ));
+}
+
+/// A peer policy answering what the scenario states.
+struct StatedPolicy {
+    accepted: BTreeSet<String>,
+    chain: Result<(), Refusal>,
+    asked: Arc<AtomicUsize>,
+}
+
+impl PeerPolicy for StatedPolicy {
+    fn accepted(&self, _own: Option<&str>) -> Result<BTreeSet<String>, Refusal> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        Ok(self.accepted.clone())
+    }
+
+    fn admit_chain(&self, _chain: &[Vec<u8>]) -> Result<(), Refusal> {
+        self.chain
+    }
+}
+
+fn policy(
+    world: &AnchoredPeerWorld,
+    accepted: Option<String>,
+    chain: Result<(), Refusal>,
+) -> Arc<StatedPolicy> {
+    Arc::new(StatedPolicy {
+        accepted: accepted.into_iter().collect(),
+        chain,
+        asked: Arc::clone(&world.policy_asked),
+    })
+}
+
+#[given(
+    expr = "an HTTP transport on the server anchor of the CAs {string} with a peer policy accepting {string}"
+)]
+fn given_policed(world: &mut AnchoredPeerWorld, cas: String, accepted: String) {
+    let stated = policy(world, Some(accepted), Ok(()));
+    world.transport = Some(HttpTransport::anchored_with(
+        &server_anchor(world, &cas),
+        stated,
+    ));
+}
+
+#[given(
+    expr = "an HTTP transport on the server anchor of the CAs {string} with a peer policy accepting no SPIFFE ID"
+)]
+fn given_policed_empty(world: &mut AnchoredPeerWorld, cas: String) {
+    let stated = policy(world, None, Ok(()));
+    world.transport = Some(HttpTransport::anchored_with(
+        &server_anchor(world, &cas),
+        stated,
+    ));
+}
+
+#[given(
+    expr = "an HTTP transport on the server anchor of the CAs {string} with a peer policy accepting {string} that refuses the chain"
+)]
+fn given_policed_chain_refusal(world: &mut AnchoredPeerWorld, cas: String, accepted: String) {
+    let stated = policy(world, Some(accepted), Err(Refusal::UnusableAnchor));
+    world.transport = Some(HttpTransport::anchored_with(
+        &server_anchor(world, &cas),
+        stated,
+    ));
+}
+
+#[given(
+    expr = "an HTTP transport presenting the client identity {string} to the server anchor of the CAs {string} with a peer policy accepting {string}"
+)]
+fn given_policed_presenting(
+    world: &mut AnchoredPeerWorld,
+    name: String,
+    cas: String,
+    accepted: String,
+) {
+    let stated = policy(world, Some(accepted), Ok(()));
+    world.transport = Some(HttpTransport::presenting_with(
+        &server_anchor(world, &cas),
+        identity(world, &name),
+        stated,
+    ));
+}
+
+/// An intermediate named `X` under the key identifier `K`, claiming `scope`.
+fn scoped_intermediate(scope: &str) -> CertificateParams {
+    let mut params = CertificateParams::new(Vec::new()).expect("params");
+    params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
+    params.distinguished_name.push(DnType::CommonName, "X");
+    params.subject_alt_names = vec![SanType::URI(scope.try_into().expect("uri name"))];
+    params.key_identifier_method = KeyIdMethod::PreSpecified(b"K".to_vec());
+    params.use_authority_key_identifier_extension = true;
+    params
+}
+
+const ISSUING_SCOPE: &str = "spiffe://td/o/A";
+const DECOY_SCOPE: &str = "spiffe://td/o/B";
+
+#[given(
+    expr = "a peer {string} presenting the SPIFFE ID {string} with a decoy of its issuing intermediate, issued under the CA {string}"
+)]
+async fn given_decoyed_peer(
+    world: &mut AnchoredPeerWorld,
+    name: String,
+    spiffe_id: String,
+    issuer: String,
+) {
+    let issuer = ca(world, &issuer);
+    let issuing_key = KeyPair::generate().expect("key");
+    let issuing = scoped_intermediate(ISSUING_SCOPE)
+        .signed_by(&issuing_key, &issuer.cert, &issuer.key)
+        .expect("intermediate");
+    let mut decoy = scoped_intermediate(DECOY_SCOPE);
+    decoy.not_after = rcgen::date_time_ymd(2001, 1, 1);
+    let decoy = decoy
+        .self_signed(&KeyPair::generate().expect("key"))
+        .expect("decoy");
+    let ip = routable_ip();
+    let leaf_key = KeyPair::generate().expect("leaf key");
+    let mut params = CertificateParams::new(Vec::new()).expect("leaf params");
+    params.subject_alt_names = vec![
+        SanType::IpAddress(ip),
+        SanType::URI(spiffe_id.as_str().try_into().expect("uri name")),
+    ];
+    params.use_authority_key_identifier_extension = true;
+    let leaf = params
+        .signed_by(&leaf_key, &issuing, &issuing_key)
+        .expect("leaf");
+    let chain = vec![
+        leaf.der().clone(),
+        decoy.der().clone(),
+        issuing.der().clone(),
+    ];
+    world.decoyed = Some([issuing.der().to_vec(), decoy.der().to_vec()]);
+    let peer = AnchoredPeer::start(&ip.to_string(), serving(chain, &leaf_key)).await;
+    world.peers.insert(name, peer);
+}
+
+/// A rule of scope: the leaf's `id` lies within what the CA above it claims.
+struct ScopeRule {
+    id: String,
+    scopes: [(Vec<u8>, &'static str); 2],
+    shown: Arc<Mutex<Vec<Vec<Vec<u8>>>>>,
+}
+
+impl PeerPolicy for ScopeRule {
+    fn accepted(&self, _own: Option<&str>) -> Result<BTreeSet<String>, Refusal> {
+        Ok(BTreeSet::from([self.id.clone()]))
+    }
+
+    fn admit_chain(&self, chain: &[Vec<u8>]) -> Result<(), Refusal> {
+        self.shown.lock().expect("chains").push(chain.to_vec());
+        let covered = self.scopes.iter().any(|(der, scope)| {
+            chain.get(1) == Some(der) && self.id.starts_with(&format!("{scope}/"))
+        });
+        if covered {
+            Ok(())
+        } else {
+            Err(Refusal::PeerIdentityRefused)
+        }
+    }
+}
+
+#[given(
+    expr = "an HTTP transport on the server anchor of the CAs {string} with a peer policy holding {string} to its issuer's scope"
+)]
+fn given_scope_policed(world: &mut AnchoredPeerWorld, cas: String, id: String) {
+    let [issuing, decoy] = world.decoyed.clone().expect("a decoyed peer");
+    let rule = Arc::new(ScopeRule {
+        id,
+        scopes: [(issuing, ISSUING_SCOPE), (decoy, DECOY_SCOPE)],
+        shown: Arc::clone(&world.policy_chains),
+    });
+    world.transport = Some(HttpTransport::anchored_with(
+        &server_anchor(world, &cas),
+        rule,
+    ));
+}
+
+#[then("the peer policy was shown the issuing intermediate and no decoy")]
+fn then_shown_no_decoy(world: &mut AnchoredPeerWorld) {
+    let [issuing, decoy] = world.decoyed.clone().expect("a decoyed peer");
+    let shown = world.policy_chains.lock().expect("chains");
+    assert!(!shown.is_empty(), "the policy was not asked");
+    for chain in shown.iter() {
+        assert_eq!(chain.len(), 3, "leaf, issuing intermediate and root");
+        assert_eq!(chain[1], issuing);
+        assert!(!chain.contains(&decoy));
+    }
+}
+
+#[then("the peer policy was never asked")]
+fn then_policy_not_asked(world: &mut AnchoredPeerWorld) {
+    assert_eq!(world.policy_asked.load(Ordering::SeqCst), 0);
 }
 
 #[when(

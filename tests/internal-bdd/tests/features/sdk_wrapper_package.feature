@@ -78,6 +78,20 @@ Feature: A Layer 2 crate generates the wrapper of the package its manifest names
     Then the generation is refused with "declares the oneof `proof`, which a host interface cannot spell"
 
   @state:error
+  Scenario: A host interface method answering another error type is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" takes a host interface whose method answers the error "Other"
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "returns `bool`, `Result<bool, HostUnavailable>` or `HostBytes<'_>`"
+
+  @state:error
+  Scenario: A retained host interface without MaybeSend and MaybeSync is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" retains a host interface without MaybeSend and MaybeSync
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "a retained host interface declares `MaybeSend + MaybeSync`"
+
+  @state:error
   Scenario: A TypeScript client options message that declares a oneof is refused
     Given a service with the crate "alpha" published as "@acme/alpha"
     And the client options of the crate "alpha" declare the oneof "scope"

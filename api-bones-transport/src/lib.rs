@@ -2,14 +2,22 @@
 //! The one Connect client transport of the fleet.
 //!
 //! Every Rust Connect client is built from [`HttpTransport`], a
-//! [`connectrpc::client::ClientTransport`] with three constructors and no
-//! options:
+//! [`connectrpc::client::ClientTransport`] with no options. Inside and outside
+//! the fleet it is built by:
 //!
 //! - [`HttpTransport::fleet`]: mutual TLS to a peer inside the fleet, with
 //!   connection establishment bounded by [`FLEET_CONNECT_BOUND`];
 //! - [`HttpTransport::tls`]: TLS to a public endpoint;
 //! - [`HttpTransport::h2c`]: prior-knowledge cleartext HTTP/2, for loopback
 //!   and contract tests.
+//!
+//! A peer outside the host's root store is reached through
+//! [`HttpTransport::anchored`] (the caller's anchor is the only trust) or
+//! [`HttpTransport::presenting`] (the same, presenting a client certificate).
+//! [`HttpTransport::anchored_with`] and [`HttpTransport::presenting_with`] add
+//! a [`PeerPolicy`], which admits the server by the SPIFFE IDs it accepts in
+//! place of a name of the URL host and then checks the verified chain. The
+//! anchor and destination rules run first: a policy only refuses.
 //!
 //! Three behaviours hold on every constructor.
 //!
@@ -127,8 +135,12 @@ pub mod identity;
 pub mod identity;
 #[cfg(all(target_arch = "wasm32", feature = "node-exchange"))]
 mod node;
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
+mod path;
 #[cfg(not(target_arch = "wasm32"))]
 mod peer;
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
+mod policy;
 #[cfg(not(target_arch = "wasm32"))]
 mod pool;
 #[cfg(not(target_arch = "wasm32"))]
@@ -152,6 +164,8 @@ pub use cookies::{CookieJar, JarContents, JarHolder, SessionCookie};
 pub use deadline::Deadline;
 #[cfg(target_arch = "wasm32")]
 pub use fetch::{FetchBody, HttpTransport, forget_session_csrf};
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
+pub use policy::PeerPolicy;
 #[cfg(not(target_arch = "wasm32"))]
 pub use transport::HttpTransport;
 

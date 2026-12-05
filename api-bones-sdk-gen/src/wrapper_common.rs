@@ -762,6 +762,7 @@ mod tests {
             method: "get".to_owned(),
             shape: Shape::Method,
             sync: false,
+            local: false,
             surface: "sdk-call".to_owned(),
             input,
             args,

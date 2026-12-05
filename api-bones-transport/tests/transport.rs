@@ -7,7 +7,7 @@
 //! It counts accepted connections and every attempt of each request, keyed by
 //! the request's `x-request-id`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -18,11 +18,11 @@ use api_bones_rt as rt;
 use api_bones_transport::anchor::ServerAnchor;
 use api_bones_transport::identity::{
     INSECURE_ANCHORED_PEER, PEER_ANCHOR_REFUSED, PEER_DESTINATION_REFUSED, PEER_IDENTITY_REFUSED,
-    UNUSABLE_ANCHOR,
+    Refusal, UNUSABLE_ANCHOR, UNUSABLE_PEER_IDENTITY,
 };
 use api_bones_transport::{
-    ClientIdentity, ClientPresentation, CookieJar, Deadline, HttpTransport, failed_to_connect,
-    never_ran,
+    ClientIdentity, ClientPresentation, CookieJar, Deadline, HttpTransport, PeerPolicy,
+    failed_to_connect, never_ran,
 };
 use bytes::Bytes;
 use connectrpc::ConnectError;
@@ -1821,4 +1821,183 @@ async fn a_successor_that_stalls_is_logged_at_the_connect_bound_and_the_next_req
         started.elapsed()
     );
     assert_eq!(server.connections(), 3, "the request dialed for itself");
+}
+
+const POLICY_PEER: &str = "spiffe://prod/svc/ledger";
+const POLICY_CALLER: &str = "spiffe://prod/svc/ada";
+
+/// A policy answering what a test states, recording what it was asked.
+#[derive(Default)]
+struct Stated {
+    accepted: Vec<&'static str>,
+    accepted_refusal: Option<Refusal>,
+    chain_refusal: Option<Refusal>,
+    owns: Mutex<Vec<Option<String>>>,
+}
+
+impl Stated {
+    fn accepting(accepted: &[&'static str]) -> Self {
+        Self {
+            accepted: accepted.to_vec(),
+            ..Self::default()
+        }
+    }
+}
+
+impl PeerPolicy for Stated {
+    fn accepted(&self, own: Option<&str>) -> Result<BTreeSet<String>, Refusal> {
+        self.owns.lock().expect("owns").push(own.map(str::to_owned));
+        match self.accepted_refusal {
+            Some(refusal) => Err(refusal),
+            None => Ok(self.accepted.iter().map(|&id| id.to_owned()).collect()),
+        }
+    }
+
+    fn admit_chain(&self, _chain: &[Vec<u8>]) -> Result<(), Refusal> {
+        self.chain_refusal.map_or(Ok(()), Err)
+    }
+}
+
+/// A server whose leaf names both `ip` and [`POLICY_PEER`], and its anchor.
+async fn policy_server(ip: std::net::IpAddr) -> (Server, ServerAnchor) {
+    let id = POLICY_PEER.try_into().expect("ia5");
+    let (acceptor, pem) =
+        anchored_leaf(vec![rcgen::SanType::IpAddress(ip), rcgen::SanType::URI(id)]);
+    let server = Server::start_on(&ip.to_string(), Policy::Answer, Some(acceptor)).await;
+    let anchor = ServerAnchor::from_pem(pem.as_bytes()).expect("anchor");
+    (server, anchor)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_policy_is_asked_once_per_connection_and_shares_it_with_no_other_transport() {
+    let ip = routable_ip();
+    let (server, anchor) = policy_server(ip).await;
+    let uri = anchored_uri(ip, &server);
+    let policy = Arc::new(Stated::accepting(&[POLICY_PEER]));
+    let policed = HttpTransport::anchored_with(&anchor, policy.clone());
+
+    for (transport, id) in [(&policed, "first"), (&policed.clone(), "second")] {
+        let status = call(transport, request(&uri, id, None)).await;
+        assert_eq!(status.expect("served"), 200);
+    }
+    assert_eq!(server.connections(), 1);
+    assert_eq!(*policy.owns.lock().expect("owns"), [None]);
+
+    let unpoliced = HttpTransport::anchored(&anchor);
+    let status = call(&unpoliced, request(&uri, "third", None)).await;
+    assert_eq!(status.expect("served"), 200);
+    assert_eq!(server.connections(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_policy_refusal_fails_the_call_before_it_is_sent() {
+    use connectrpc::ErrorCode::{FailedPrecondition, Unavailable};
+
+    let ip = routable_ip();
+    let (server, anchor) = policy_server(ip).await;
+    let uri = anchored_uri(ip, &server);
+    for (policy, code, class) in [
+        (
+            Stated::accepting(&["spiffe://prod/svc/other"]),
+            PEER_IDENTITY_REFUSED,
+            Unavailable,
+        ),
+        // The leaf names the URL host: an empty set does not fall back to it.
+        (Stated::accepting(&[]), PEER_IDENTITY_REFUSED, Unavailable),
+        (
+            Stated {
+                accepted_refusal: Some(Refusal::UnusablePeerIdentity),
+                ..Stated::default()
+            },
+            UNUSABLE_PEER_IDENTITY,
+            FailedPrecondition,
+        ),
+        (
+            Stated {
+                chain_refusal: Some(Refusal::UnusableAnchor),
+                ..Stated::accepting(&[POLICY_PEER])
+            },
+            UNUSABLE_ANCHOR,
+            FailedPrecondition,
+        ),
+    ] {
+        let transport = HttpTransport::anchored_with(&anchor, Arc::new(policy));
+        let error = call(&transport, request(&uri, "refused", None))
+            .await
+            .expect_err("refused");
+        refused_with(&error, code, class);
+    }
+    assert_eq!(server.attempts("refused"), [] as [Option<String>; 0]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_policy_cannot_admit_another_anchor_or_a_forbidden_destination() {
+    let ip = routable_ip();
+    let (server, _) = policy_server(ip).await;
+    let (_, stranger) = policy_server(ip).await;
+    let policy = Arc::new(Stated::accepting(&[POLICY_PEER]));
+    let transport = HttpTransport::anchored_with(&stranger, policy.clone());
+
+    let error = call(
+        &transport,
+        request(&anchored_uri(ip, &server), "unanchored", None),
+    )
+    .await
+    .expect_err("refused");
+    refused_with(
+        &error,
+        PEER_ANCHOR_REFUSED,
+        connectrpc::ErrorCode::Unavailable,
+    );
+
+    let loopback = "https://127.0.0.1:9/test.v1.Echo/Call";
+    let error = call(&transport, request(loopback, "forbidden", None))
+        .await
+        .expect_err("refused");
+    refused_with(
+        &error,
+        PEER_DESTINATION_REFUSED,
+        connectrpc::ErrorCode::FailedPrecondition,
+    );
+
+    assert!(policy.owns.lock().expect("owns").is_empty());
+    assert_eq!(server.attempts("unanchored"), [] as [Option<String>; 0]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_presenting_policy_is_asked_for_the_id_of_the_presented_leaf() {
+    let ip = routable_ip();
+    let (server, anchor) = policy_server(ip).await;
+    let key = rcgen::KeyPair::generate().expect("key");
+    let mut params = rcgen::CertificateParams::new(Vec::new()).expect("params");
+    params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ClientAuth];
+    params.subject_alt_names = vec![rcgen::SanType::URI(POLICY_CALLER.try_into().expect("ia5"))];
+    let cert = params.self_signed(&key).expect("certificate");
+    let identity = ClientIdentity::from_pem(cert.pem().as_bytes(), key.serialize_pem().as_bytes())
+        .expect("identity");
+    let policy = Arc::new(Stated::accepting(&[POLICY_PEER]));
+    let uri = anchored_uri(ip, &server);
+
+    let transport = HttpTransport::presenting_with(&anchor, &identity, policy.clone());
+    let status = call(&transport, request(&uri, "presented", None)).await;
+    assert_eq!(status.expect("served"), 200);
+    assert_eq!(
+        *policy.owns.lock().expect("owns"),
+        [Some(POLICY_CALLER.to_owned())]
+    );
+
+    // The IDs the identity expects are required as well as the policy's.
+    let expecting = identity
+        .expecting_peers(&["spiffe://prod/svc/other"])
+        .expect("SPIFFE IDs");
+    let transport = HttpTransport::presenting_with(&anchor, &expecting, policy);
+    let error = call(&transport, request(&uri, "expected", None))
+        .await
+        .expect_err("refused");
+    refused_with(
+        &error,
+        PEER_IDENTITY_REFUSED,
+        connectrpc::ErrorCode::Unavailable,
+    );
+    assert_eq!(server.attempts("expected"), [] as [Option<String>; 0]);
 }

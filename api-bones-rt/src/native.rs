@@ -54,6 +54,12 @@ pub async fn sleep(d: Duration) {
     tokio::time::sleep(d).await;
 }
 
+/// Completes after `d`, as [`sleep`] does. On `wasm32` the wait additionally
+/// does not keep the host process alive; a native runtime has no such hold.
+pub async fn background_sleep(d: Duration) {
+    sleep(d).await;
+}
+
 /// Completes at `t`, at once when `t` has passed.
 pub async fn sleep_until(t: Instant) {
     tokio::time::sleep_until(t.0).await;

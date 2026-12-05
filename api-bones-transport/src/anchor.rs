@@ -19,7 +19,8 @@
 //! self-signed root and never ends at an intermediate. Natively the signature of every link is verified
 //! here; on the Node lane the link is checked by name and OpenSSL verifies every
 //! signature on each handshake, so a decoy builds there and its connections are
-//! refused.
+//! refused. A call with a peer policy also proves the presented chain to the
+//! anchor in Rust, on both lanes, before the policy sees it (see `path.rs`).
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
@@ -112,21 +113,19 @@ enum Standing {
 }
 
 /// The live certificates of an anchor, split by what they may be to a verifier.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) struct LiveAnchor<'a> {
+pub(crate) struct LiveAnchor {
     /// Self-signed: the trust anchors.
-    pub(crate) roots: Vec<LiveRoot<'a>>,
+    pub(crate) roots: Vec<LiveRoot>,
     /// Issued by a certificate of the set: path elements, never trust anchors.
-    pub(crate) intermediates: Vec<&'a [u8]>,
+    pub(crate) intermediates: Vec<Vec<u8>>,
 }
 
 /// A live self-signed certificate and the path length its basicConstraints
 /// allow below it. A verifier that keeps only a root's name and key never sees
 /// the limit, so it is carried beside the certificate.
-#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct LiveRoot<'a> {
-    pub(crate) der: &'a [u8],
+pub(crate) struct LiveRoot {
+    pub(crate) der: Vec<u8>,
     /// The `pathLenConstraint`: the most intermediates a path may hold between
     /// this root and its leaf. `None` when the root sets no limit.
     pub(crate) path_len: Option<u32>,
@@ -303,8 +302,7 @@ impl ServerAnchor {
     /// # Errors
     ///
     /// [`AnchorError::Expired`] when no self-signed certificate is live.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn live_chain(&self, now: i64) -> Result<LiveAnchor<'_>, AnchorError> {
+    pub(crate) fn live_chain(&self, now: i64) -> Result<LiveAnchor, AnchorError> {
         let mut live = LiveAnchor {
             roots: Vec::new(),
             intermediates: Vec::new(),
@@ -312,10 +310,10 @@ impl ServerAnchor {
         for (der, place) in self.certs.iter().zip(self.live_standing(now)?) {
             match place {
                 Standing::Root => live.roots.push(LiveRoot {
-                    der: der.as_slice(),
+                    der: der.clone(),
                     path_len: path_len_of(der),
                 }),
-                Standing::Intermediate => live.intermediates.push(der.as_slice()),
+                Standing::Intermediate => live.intermediates.push(der.clone()),
                 Standing::Orphan => {}
             }
         }
@@ -338,7 +336,6 @@ impl ServerAnchor {
 
 /// The `pathLenConstraint` of an anchor certificate, which `from_pem` has
 /// already parsed.
-#[cfg(not(target_arch = "wasm32"))]
 fn path_len_of(der: &[u8]) -> Option<u32> {
     let (_, cert) = X509Certificate::from_der(der).ok()?;
     cert.basic_constraints()
@@ -790,11 +787,11 @@ mod tests {
         assert_eq!(
             chain.roots,
             vec![LiveRoot {
-                der: live_root.der.as_slice(),
+                der: live_root.der.clone(),
                 path_len: None
             }]
         );
-        assert_eq!(chain.intermediates, vec![&**intermediate.der()]);
+        assert_eq!(chain.intermediates, vec![intermediate.der().to_vec()]);
 
         // The root expired, the intermediate has not: the intermediate is no
         // trust anchor, so nothing is live.

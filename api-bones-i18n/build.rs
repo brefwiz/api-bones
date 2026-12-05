@@ -16,8 +16,8 @@ fn main() {
     scan::emit_state_catalogs("catalogs/states");
 }
 
-/// Write `OUT_DIR/error_catalogs.rs`, the table of the platform's own error
-/// catalogs, plus `OUT_DIR/error_catalog_digests.rs`, the `(locale, SHA-256 hex)`
+/// Write `OUT_DIR/error_catalogs.rs` and `OUT_DIR/error_catalogs.frames`, the
+/// tables of the platform's own error catalogs, plus `OUT_DIR/error_catalog_digests.rs`, the `(locale, SHA-256 hex)`
 /// of every non-`en` file.
 ///
 /// When `CARGO_CFG_TARGET_ARCH` is `wasm32` the table holds the `en` row only
@@ -37,6 +37,10 @@ fn emit_platform_error_catalogs(dir: &str) {
         .cloned()
         .collect();
     scan::write_out("error_catalogs.rs", &scan::table(&root, &embedded));
+    scan::write_out(
+        "error_catalogs.frames",
+        &scan::catalog_table(&root, &embedded),
+    );
     scan::write_out("error_catalog_digests.rs", &digest_table(&root, &locales));
 }
 

@@ -9,6 +9,10 @@
 //!   `wasm_bindgen_futures::spawn_local` and timers are read from
 //!   `globalThis`, so the same code runs in a window, a worker and Node.
 //!
+//! A pending [`sleep`] keeps a Node process alive, because it may be the only
+//! work the process still owes, such as the wait before a retry. A loop that
+//! must not hold the process open waits with [`background_sleep`] instead.
+//!
 //! A browser has one thread, so a future on `wasm32` is never `Send`. The
 //! [`MaybeSend`] and [`MaybeSync`] bounds, the [`BoxFuture`], [`BoxStream`] and
 //! [`SharedFn`] aliases are the one place that difference is spelled: they
@@ -81,12 +85,16 @@ macro_rules! instant_arithmetic {
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::{Instant, Task, sleep, sleep_until, spawn, system_now, timeout, yield_now};
+pub use native::{
+    Instant, Task, background_sleep, sleep, sleep_until, spawn, system_now, timeout, yield_now,
+};
 
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 #[cfg(target_arch = "wasm32")]
-pub use wasm::{Instant, Task, sleep, sleep_until, spawn, system_now, timeout, yield_now};
+pub use wasm::{
+    Instant, Task, background_sleep, sleep, sleep_until, spawn, system_now, timeout, yield_now,
+};
 
 /// A value that may cross threads where the target has threads.
 ///
@@ -230,6 +238,13 @@ mod tests {
         let callback: SharedFn<u8, u8> = Arc::new(|n| n + 1);
         needs_send(&callback);
         assert_eq!(callback(1), 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_background_sleep_lasts_its_duration() {
+        let started = Instant::now();
+        background_sleep(core::time::Duration::from_secs(30)).await;
+        assert_eq!(started.elapsed(), core::time::Duration::from_secs(30));
     }
 
     #[tokio::test]

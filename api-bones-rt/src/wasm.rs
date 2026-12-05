@@ -90,7 +90,9 @@ struct Timer {
 }
 
 impl Timer {
-    fn new(ms: f64) -> Self {
+    /// A timer of `ms`. Without `keep_alive`, the host may exit while it is
+    /// pending.
+    fn new(ms: f64, keep_alive: bool) -> Self {
         let (tx, fired) = oneshot::channel();
         let callback: Closure<dyn FnMut()> = Closure::once(move || {
             let _ = tx.send(());
@@ -98,11 +100,25 @@ impl Timer {
         let id = global_fn("setTimeout")
             .call2(&js_sys::global(), callback.as_ref(), &JsValue::from_f64(ms))
             .unwrap_or_else(|e| panic!("setTimeout refused the timer: {e:?}"));
+        if !keep_alive {
+            unref(&id);
+        }
         Self {
             id,
             fired,
             _callback: callback,
         }
+    }
+}
+
+/// Calls `unref` on a host timer that has one, as Node's does. A browser's
+/// timer is a number, which holds nothing open.
+fn unref(timer: &JsValue) {
+    let method = Reflect::get(timer, &JsValue::from_str("unref"))
+        .ok()
+        .and_then(|value| value.dyn_into::<Function>().ok());
+    if let Some(method) = method {
+        let _ = method.call0(timer);
     }
 }
 
@@ -122,10 +138,20 @@ impl Drop for Timer {
 
 /// Completes after `d`.
 pub async fn sleep(d: Duration) {
+    sleep_on_timers(d, true).await;
+}
+
+/// Completes after `d`, without the wait keeping the host process alive.
+pub async fn background_sleep(d: Duration) {
+    sleep_on_timers(d, false).await;
+}
+
+/// Waits `d` on as many host timers as it takes.
+async fn sleep_on_timers(d: Duration, keep_alive: bool) {
     let mut remaining_ms = d.as_secs_f64() * 1000.0;
     loop {
         let step = remaining_ms.min(MAX_TIMER_MS);
-        Timer::new(step).await;
+        Timer::new(step, keep_alive).await;
         remaining_ms -= step;
         if remaining_ms <= 0.0 {
             break;

@@ -970,6 +970,20 @@ mod tests {
     }
 
     #[test]
+    fn a_fallible_host_method_asks_whether_the_host_could_answer() {
+        let text = flat(&run(
+            quote!(host, proto = pb),
+            "pub trait Claims { #[export(sync)] fn unclaim(&self, id: &str) -> Result<bool, HostUnavailable>; }",
+        ));
+        assert!(text.contains("self.0.try_ask_bool(\"unclaim\""), "{text}");
+        assert!(!text.contains("self.0.ask_bool("), "{text}");
+        assert!(
+            text.contains("&dynClaims)->::core::result::Result<bool,::api_bones_sdk::HostUnavailable>=|__message,__host|"),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn a_host_parameter_crosses_as_the_value_and_has_no_native_binding() {
         let text = flat(&run(
             quote!(surface = "numbers", proto = pb),

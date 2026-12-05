@@ -40,6 +40,27 @@ Feature: A session outside a browser calls with a certificate of its own
     Then "ada" is refused with "PEER_IDENTITY_REFUSED"
     And the server "ledger" saw 0 requests
 
+  @state:happy
+  Scenario: A server presenting any one of the SPIFFE IDs named is answered
+    Given the server "ledger" of "servers" identified as "spiffe://example.test/svc/ledger-b" requires a client certificate of "callers"
+    And the caller "ada" holds a certificate of "callers", trusts "servers" and expects "spiffe://example.test/svc/ledger-a" or "spiffe://example.test/svc/ledger-b"
+    When "ada" asks "ledger" who they are through the SDK
+    Then "ada" is answered by "ledger"
+
+  @state:error
+  Scenario: A server presenting none of the SPIFFE IDs named is refused
+    Given the server "ledger" of "servers" identified as "spiffe://example.test/svc/ledger-c" requires a client certificate of "callers"
+    And the caller "ada" holds a certificate of "callers", trusts "servers" and expects "spiffe://example.test/svc/ledger-a" or "spiffe://example.test/svc/ledger-b"
+    When "ada" asks "ledger" who they are through the SDK
+    Then "ada" is refused with "PEER_IDENTITY_REFUSED"
+    And the server "ledger" saw 0 requests
+
+  @state:happy
+  Scenario: A session naming an empty set of SPIFFE IDs is answered by server name
+    Given the caller "ada" holds a certificate of "callers", trusts "servers" and expects an empty set of SPIFFE IDs
+    When "ada" asks "vault" who they are through the SDK
+    Then "ada" is answered by "vault"
+
   @state:error
   Scenario: A key that is not the certificate's is refused without quoting it
     Given the caller "ada" holds a certificate of "callers" with the key of another and trusts "servers"

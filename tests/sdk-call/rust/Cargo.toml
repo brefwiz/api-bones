@@ -108,6 +108,12 @@ name = "sdk_host_interface"
 path = "tests/literal_sdk_host_interface.rs"
 harness = false
 
+# The process `sdk_host_interface` runs to read everything an unclaim refused by
+# claims holding a secret writes; cargo builds it for that target.
+[[bin]]
+name = "unclaim_probe"
+path = "src/bin/unclaim_probe.rs"
+
 [[test]]
 name = "sdk_object_credential"
 path = "tests/literal_sdk_object_credential.rs"

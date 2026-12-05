@@ -27,6 +27,7 @@ use api_bones::connect::Idempotency;
 use api_bones_batch::{Credential, CredentialAsk, CredentialSource, Identity};
 use api_bones_rt::{Instant, sleep};
 use api_bones_sdk::__private::HostInterface;
+use api_bones_sdk::HostUnavailable;
 use api_bones_sdk::call::{AbortFlag, CALL_BUDGET, CallEnv, Store, StoreScope};
 use api_bones_sdk::{CANCELED, Error};
 use api_bones_transport::HttpTransport;
@@ -626,8 +627,15 @@ fn a_client_identity_without_its_members_as_text_binds_no_server() {
         "{}",
         "{ chainPem: 'c', keyPem: 'k' }",
         "{ chainPem: 'c', keyPem: 1, trustPem: 't' }",
-        "{ chainPem: 'c', keyPem: 'k', trustPem: 't', peerSpiffeId: 7 }",
+        "{ chainPem: 'c', keyPem: 'k', trustPem: 't', peerSpiffeIds: 7 }",
+        "{ chainPem: 'c', keyPem: 'k', trustPem: 't', peerSpiffeIds: 'spiffe://a' }",
+        "{ chainPem: 'c', keyPem: 'k', trustPem: 't', peerSpiffeIds: [7] }",
+        "{ chainPem: 'c', keyPem: 'k', trustPem: 't', peerSpiffeIds: ['spiffe://a', null] }",
+        "{ chainPem: 'c', keyPem: 'k', trustPem: 't', peerSpiffeIds: new Array(1) }",
         "{ get chainPem() { throw new Error('no') }, keyPem: 'k', trustPem: 't' }",
+        "{ chainPem: 'c', keyPem: 'k', trustPem: 't', peerSpiffeId: 'spiffe://a' }",
+        "{ chainPem: 'c', keyPem: 'k', trustPem: 't', peerSpiffeIds: ['spiffe://a'], serverName: 'a' }",
+        "{ chainPem: 'c', keyPem: 'k', trustPem: 't', [Symbol('pin')]: 'spiffe://a' }",
     ] {
         let refused = identity_refusal(stated).expect(stated);
         assert!(
@@ -640,7 +648,7 @@ fn a_client_identity_without_its_members_as_text_binds_no_server() {
 #[wasm_bindgen_test]
 fn a_client_identity_of_unusable_pem_is_refused_without_repeating_it() {
     let refused = identity_refusal(
-        "{ chainPem: 'secret-chain', keyPem: 'secret-key', trustPem: 'secret-trust', peerSpiffeId: null }",
+        "{ chainPem: 'secret-chain', keyPem: 'secret-key', trustPem: 'secret-trust', peerSpiffeIds: null }",
     )
     .expect("refused");
     assert!(
@@ -766,6 +774,53 @@ fn a_host_interface_answers_what_its_method_returns() {
     ));
 }
 
+/// What the interface `source`, a JavaScript expression, answers a method
+/// that may refuse.
+fn tried(source: &str) -> Result<bool, HostUnavailable> {
+    let claims = Function::new_no_args(&format!("return {source};"))
+        .call0(&JsValue::NULL)
+        .expect("host");
+    HostInterface::new(claims).try_ask_bool("claim", &[JsValue::from_str("w1")])
+}
+
+#[wasm_bindgen_test]
+fn a_fallible_host_interface_answers_the_boolean_its_method_returns() {
+    assert_eq!(tried("{ claim: (id) => id === 'w1' }"), Ok(true));
+    assert_eq!(tried("{ claim: () => false }"), Ok(false));
+}
+
+#[wasm_bindgen_test]
+fn a_fallible_host_interface_that_cannot_answer_is_unavailable() {
+    for host in [
+        "{ claim: () => { throw new Error('secret'); } }",
+        "{ claim: () => Promise.reject(new Error('secret')) }",
+        "{ claim: () => Promise.resolve(true) }",
+        "{ claim: () => 'true' }",
+        "{ claim: () => 1 }",
+        "{ claim: () => undefined }",
+        "{ claim: () => ({ get then() { throw new Error('secret'); } }) }",
+        "{}",
+        "null",
+    ] {
+        assert_eq!(tried(host), Err(HostUnavailable), "{host}");
+    }
+}
+
+#[wasm_bindgen_test]
+fn a_thenable_a_host_interface_returns_is_handled_by_both_asks() {
+    let source = "(() => { const claims = { handled: 0, claim: () => ({ then: (a, b) => { \
+                  if (typeof a === 'function' && typeof b === 'function') claims.handled += 1; \
+                  } }) }; return claims; })()";
+    let claims = Function::new_no_args(&format!("return {source};"))
+        .call0(&JsValue::NULL)
+        .expect("host");
+    let asked = HostInterface::new(claims.clone());
+    assert!(!asked.ask_bool("claim", &[]));
+    assert_eq!(asked.try_ask_bool("claim", &[]), Err(HostUnavailable));
+    let handled = Reflect::get(&claims, &JsValue::from_str("handled")).expect("count");
+    assert_eq!(handled.as_f64(), Some(2.0));
+}
+
 #[wasm_bindgen_test]
 fn a_host_interface_receives_its_arguments_exactly_and_in_order() {
     let claims = Function::new_no_args(
@@ -819,5 +874,94 @@ fn a_host_interface_is_no_when_its_method_cannot_be_asked() {
         "{ claim: () => { throw new Error('refused') } }",
     ] {
         assert!(!claimed(source), "{source}");
+    }
+}
+
+/// The host interface the JavaScript expression `source` builds, and the
+/// object itself.
+fn sourced(source: &str) -> (HostInterface, JsValue) {
+    let held = Function::new_no_args(&format!("return {source};"))
+        .call0(&JsValue::NULL)
+        .expect("host");
+    (HostInterface::new(held.clone()), held)
+}
+
+/// What the interface `source` answers `read` of `w1`.
+async fn read(source: &str) -> Result<Vec<u8>, HostUnavailable> {
+    sourced(source)
+        .0
+        .ask_bytes("read", &[JsValue::from_str("w1")])
+        .await
+}
+
+#[wasm_bindgen_test]
+async fn a_bytes_host_interface_answers_bytes_at_once_or_later() {
+    for host in [
+        "{ read: (id) => id === 'w1' ? new Uint8Array([7, 9]) : null }",
+        "{ read: async () => new Uint8Array([7, 9]) }",
+        "{ read: () => ({ then: (resolve) => resolve(new Uint8Array([7, 9])) }) }",
+        "new (class { held = new Uint8Array([7, 9]); read() { return this.held; } })()",
+        "{ read: () => new (class extends Uint8Array {})([7, 9]) }",
+    ] {
+        assert_eq!(read(host).await, Ok(vec![7, 9]), "{host}");
+    }
+}
+
+#[wasm_bindgen_test]
+async fn a_bytes_host_interface_that_cannot_answer_is_unavailable() {
+    for host in [
+        "{ read: () => { throw new Error('secret'); } }",
+        "{ read: () => Promise.reject(new Error('secret')) }",
+        "{ read: () => Promise.resolve('secret') }",
+        "{ read: async () => [7, 9] }",
+        "{ read: () => 'secret' }",
+        "{ read: () => new Uint8Array([7]).buffer }",
+        "{ read: () => new Uint8ClampedArray([7]) }",
+        "{ read: () => Object.create(Uint8Array.prototype) }",
+        "{ read: () => undefined }",
+        "{ read: () => ({ get then() { throw new Error('secret'); } }) }",
+        "{ read: () => ({ then: () => { throw new Error('secret'); } }) }",
+        "{ get read() { throw new Error('secret'); } }",
+        "{ read: true }",
+        "{}",
+        "null",
+    ] {
+        assert_eq!(read(host).await, Err(HostUnavailable), "{host}");
+    }
+}
+
+#[wasm_bindgen_test]
+async fn a_dropped_bytes_ask_aborts_the_signal_its_host_was_passed_last() {
+    let (asked, held) = sourced(
+        "(() => { const held = { read: (id, signal, ...rest) => { held.signal = signal; \
+         held.shape = id === 'w1' && rest.length === 0; return new Promise(() => {}); } }; \
+         return held; })()",
+    );
+    let ask = asked.ask_bytes("read", &[JsValue::from_str("w1")]);
+    drop(futures_util::future::select(ask, Box::pin(sleep(Duration::from_millis(5)))).await);
+    assert_eq!(member(&held, "shape").as_bool(), Some(true));
+    assert_eq!(
+        member(&member(&held, "signal"), "aborted").as_bool(),
+        Some(true)
+    );
+}
+
+#[wasm_bindgen_test]
+async fn a_settled_bytes_ask_never_aborts_its_signal() {
+    for answer in [
+        "return new Uint8Array();",
+        "return Promise.reject(new Error('secret'));",
+        "throw new Error('secret');",
+    ] {
+        let (asked, held) = sourced(&format!(
+            "(() => {{ const held = {{ read: (signal) => {{ held.signal = signal; {answer} }} }}; \
+             return held; }})()"
+        ));
+        drop(asked.ask_bytes("read", &[]).await);
+        assert_eq!(
+            member(&member(&held, "signal"), "aborted").as_bool(),
+            Some(false),
+            "{answer}"
+        );
     }
 }

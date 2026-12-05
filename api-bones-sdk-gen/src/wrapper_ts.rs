@@ -16,9 +16,9 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, anyhow, bail, ensure};
 use api_bones_sdk_model::{
-    Client, Export, HandleKind, HostArg, HostInterface, HostMethod, Input, L2Methods, Model, Param,
-    Return, Shape, SpecL2Methods, Wire, Wrapper, credential_class_name, export_name, l2_methods,
-    typescript_name,
+    Client, Export, HandleKind, HostAnswer, HostArg, HostInterface, HostMethod, Input, L2Methods,
+    Model, Param, Return, Shape, SpecL2Methods, Wire, Wrapper, credential_class_name, export_name,
+    l2_methods, typescript_name,
 };
 use prost_reflect::{FieldDescriptor, Kind, MessageDescriptor};
 
@@ -399,7 +399,7 @@ fn tsconfig(objects: bool) -> String {
 /// The `bones.sdk.v1` boundary version this generator's output speaks. The
 /// core refuses a wrapper stamped for another one; a test pins it to the core's
 /// `BOUNDARY`.
-pub(crate) const WRAPPER_BOUNDARY: u32 = 1;
+pub(crate) const WRAPPER_BOUNDARY: u32 = 2;
 
 /// The directory of the protobuf-es output inside [`SOURCE_DIR`]; the imports
 /// of every message point into it.
@@ -1183,7 +1183,7 @@ fn host_method_ts(
             oneof.name()
         ));
     }
-    let params = method
+    let mut params = method
         .params
         .iter()
         .zip(&fields)
@@ -1198,8 +1198,22 @@ fn host_method_ts(
             Ok(format!("{name}: {ty}"))
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
+    let (doc, answer) = match method.answer {
+        HostAnswer::Bool => ("", "boolean"),
+        HostAnswer::Fallible => (
+            "  /** Throw, or return a promise that rejects, when you cannot answer; the export then fails `SERVICE_UNAVAILABLE` with none of it. */\n",
+            "boolean | Promise<never>",
+        ),
+        HostAnswer::Bytes => {
+            params.push("signal: AbortSignal".to_owned());
+            (
+                "  /** Answer the bytes or a promise of them; throw or reject when you cannot answer: the export then fails `SERVICE_UNAVAILABLE` with none of it. `signal` aborts when the SDK stops waiting. */\n",
+                "Uint8Array | Promise<Uint8Array>",
+            )
+        }
+    };
     Ok(format!(
-        "  {}({}): boolean;\n",
+        "{doc}  {}({}): {answer};\n",
         typescript_name(&method.name),
         params.join(", ")
     ))
@@ -1216,8 +1230,14 @@ fn host_interface_ts(contract: &Contract, host: &HostInterface) -> anyhow::Resul
     for method in &host.methods {
         members.push_str(&host_method_ts(contract, &host.name, method)?);
     }
+    let bytes = |method: &&HostMethod| method.answer == HostAnswer::Bytes;
+    let asked = match host.methods.iter().filter(bytes).count() {
+        0 => " It is asked synchronously, and only the boolean `true` is a yes.",
+        answering if answering == host.methods.len() => "",
+        _ => " A boolean method is asked synchronously, and only the boolean `true` is a yes.",
+    };
     Ok(format!(
-        "/** Implemented by the caller. It is asked synchronously, and only the boolean `true` is a yes. */\nexport interface {} {{\n{members}}}\n",
+        "/** Implemented by the caller.{asked} */\nexport interface {} {{\n{members}}}\n",
         host.name
     ))
 }
@@ -3048,6 +3068,62 @@ impl Widgets {
         assert!(index.contains("Claims"), "{index}");
     }
 
+    #[test]
+    fn a_host_method_answering_bytes_is_passed_a_signal_and_its_interface_may_be_retained() {
+        let source = HOSTED
+            .replace(
+                "pub trait Claims {",
+                "pub trait Claims: MaybeSend + MaybeSync {",
+            )
+            .replace("-> bool;", "-> HostBytes<'_>;")
+            .replace("claims: &dyn Claims", "claims: Arc<dyn Claims>");
+        let mut files = generated(&source, &hosted_proto(CLAIM_ARGS)).expect("generated");
+        let interface = "/** Implemented by the caller. */\nexport interface Claims {\n  /** Answer the bytes or a promise of them; throw or reject when you cannot answer: the export then fails `SERVICE_UNAVAILABLE` with none of it. `signal` aborts when the SDK stops waiting. */\n  claimIt(id: string, at: bigint, live: boolean, tag: Uint8Array, signal: AbortSignal): Uint8Array | Promise<Uint8Array>;\n}\n";
+        for file in ["src/generated/client.ts", "api-surface.d.ts"] {
+            let text = files.remove(file).expect(file);
+            assert!(text.contains(interface), "{file}: {text}");
+            assert!(
+                text.contains("take(claims: Claims, id: string): boolean"),
+                "{file}: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_host_interface_mixing_bool_and_bytes_methods_says_which_is_synchronous() {
+        let source = HOSTED
+            .replace(
+                "pub trait Claims {",
+                "pub trait Claims: MaybeSend + MaybeSync {",
+            )
+            .replace(
+                "-> bool;",
+                "-> HostBytes<'_>;\n    #[export(sync, args = generated::t::v1::LiveArgs)]\n    fn is_live(&self, id: &str) -> bool;",
+            )
+            .replace("claims: &dyn Claims", "claims: Arc<dyn Claims>");
+        let proto = format!(
+            "{}message LiveArgs {{ string id = 1; }}\n",
+            hosted_proto(CLAIM_ARGS)
+        );
+        let mut files = generated(&source, &proto).expect("generated");
+        let interface = "/** Implemented by the caller. A boolean method is asked synchronously, and only the boolean `true` is a yes. */\nexport interface Claims {\n  /** Answer the bytes or a promise of them; throw or reject when you cannot answer: the export then fails `SERVICE_UNAVAILABLE` with none of it. `signal` aborts when the SDK stops waiting. */\n  claimIt(id: string, at: bigint, live: boolean, tag: Uint8Array, signal: AbortSignal): Uint8Array | Promise<Uint8Array>;\n  isLive(id: string): boolean;\n}\n";
+        for file in ["src/generated/client.ts", "api-surface.d.ts"] {
+            let text = files.remove(file).expect(file);
+            assert!(text.contains(interface), "{file}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_host_method_that_may_refuse_is_documented_and_may_return_a_rejection() {
+        let source = HOSTED.replace("-> bool;", "-> Result<bool, HostUnavailable>;");
+        let mut files = generated(&source, &hosted_proto(CLAIM_ARGS)).expect("generated");
+        let interface = "export interface Claims {\n  /** Throw, or return a promise that rejects, when you cannot answer; the export then fails `SERVICE_UNAVAILABLE` with none of it. */\n  claimIt(id: string, at: bigint, live: boolean, tag: Uint8Array): boolean | Promise<never>;\n}\n";
+        for file in ["src/generated/client.ts", "api-surface.d.ts"] {
+            let text = files.remove(file).expect(file);
+            assert!(text.contains(interface), "{file}: {text}");
+        }
+    }
+
     const PICK: &str = r#"
 #[client(surface = "s", proto = generated::t::v1)]
 impl Widgets {
@@ -3830,8 +3906,8 @@ impl Items {
     }
 
     #[test]
-    fn the_wrapper_speaks_boundary_one() {
-        assert_eq!(WRAPPER_BOUNDARY, 1);
+    fn the_wrapper_speaks_boundary_two() {
+        assert_eq!(WRAPPER_BOUNDARY, 2);
     }
 
     #[test]

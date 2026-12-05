@@ -36,6 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Emitter::new("acme-edge", "contract.v1.EdgeError", "EDGE_ERROR_"),
         ],
     )?;
+    api_bones_i18n::build::emit_error_catalogs("catalogs");
     println!("cargo:rerun-if-env-changed=BREFWIZ_CODEGEN_INPUTS_SHA");
     println!("cargo:rerun-if-changed=build.rs");
     Ok(())

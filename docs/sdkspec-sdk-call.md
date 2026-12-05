@@ -156,6 +156,44 @@ architecture or QA verdict.
   `conftest.py`) and 0bf3f2ac (`tests/sdk-call/go/boundary_test.go`,
   `host_test.go`, `steps_test.go` `TestMain`, `provider_test.go`, wrapper-go
   `client.go` `guardedHost` l.22-71).
+- Amendment A5: sdk-architect lock of 2026-12-04, a fallible host-interface
+  method (C4, C14, C16, K9, A5 checklist), read at api-bones@5fe4b274
+  (feat-ts-peer-set, PR #373): `api-bones-sdk-model/src/model.rs`
+  (`HostMethod` l.235-244, `host_method` l.462-530, the `bool` refusal l.498,
+  `Export::ffi_unsupported` l.224-232), `api-bones-sdk-macros/src/wasm.rs`
+  (`host_adapter` l.392), `api-bones-sdk/src/call/host.rs`
+  (`HostInterface::ask_bool` l.95-103), `api-bones-sdk-gen/src/wrapper_ts.rs`
+  (`host_method_ts` l.1163-1210, `host_interface_ts` l.1214),
+  `wrapper_common.rs` (`refuse_host_interfaces` l.346, called by
+  `wrapper_kotlin.rs` l.800 and `wrapper_swift.rs` l.1579),
+  `api-bones-sdk-macros/src/{proxy.rs l.349 l.404,uniffi.rs l.115}` (FFI
+  exports filtered by `ffi_unsupported`), `tests/l2/src/lib.rs`
+  (`WidgetClaims` l.534-539, `claim_widget` l.604-613),
+  `tests/sdk-call/features/sdk_host_interface{,_fault}.feature`,
+  `SPEC.md` blob 878f47c7 (`sdk-host-interface` l.734,
+  `sdk-host-interface-fault` l.742, `internal_behavior_owners` l.894-904), and
+  ci-workflows origin/main `ci-scripts/check-feature-closure.py`
+  (`_package_root_owner`, `_unowned_sdk_implementation_message`). Requested
+  by the api-bones epic #242 owner. It adds no `sdk-call` scenario or cell and
+  leaves the `sdk-call` stanza and its `l2_methods` byte-identical.
+- Amendment A6: sdk-architect lock of 2026-12-04, a host-interface method
+  answering bytes, asynchronously allowed, and a retained (owned) host
+  parameter (C4, C14, C16, K10, A6 checklist), read at api-bones@cbb667d9
+  (feat-ts-peer-set, PR #373): `api-bones-sdk/src/call/host.rs`
+  (`HostInterface::try_ask_bool` l.143, `ReadSignal` l.172,
+  `HostCredential` l.200-243), `api-bones-batch/src/key.rs`
+  (`CredentialFuture`/`CredentialSource` l.346-358), `api-bones-rt/src/lib.rs`
+  (`MaybeSend`/`MaybeSync`/`BoxFuture` l.105-139),
+  `api-bones-sdk-model/src/model.rs` (`HostAnswer` l.235, `declared_hosts`
+  l.417, `host_interface` l.443, `host_answer` l.471, `host_method` l.505),
+  `api-bones-sdk-model/src/ty.rs` (`Env::host_ref` l.291),
+  `api-bones-sdk-macros/src/wasm.rs` (`host_adapter` l.393, `adapters`
+  l.846), `api-bones-sdk-gen/src/wrapper_ts.rs` (`host_method_ts` l.1163),
+  `SPEC.md` blob fa6a39e1 (`sdk-host-interface` l.742,
+  `sdk-host-interface-fault` l.752). Requested for quorumauth #3631
+  (`TierZeroAuthorityTrust.fromLiveBundle(domain, source)`, principal-engineer
+  RESOLVER DESIGN d, 2026-12-04). It adds no surface, target, `sdk-call`
+  scenario or cell.
 
 ## SDKSpec
 
@@ -164,6 +202,22 @@ Open questions: 0 for the 630 cells (Q1 decided, C15); owed to the S91+
 re-lock (#329): K1-K8, the Result-returning `FfiHost` hooks FFI
 change (#330), the custody D2 Rust fix (#328) and the custody D1 Swift check
 (#327; Kotlin guard merged #331) (C15, C16), none a cell of this lock.
+Open questions for A5: 0. A5 re-pin: the lock stays valid at the A5
+implementing commit when its `SPEC.md` differs from blob 878f47c7 only in
+the `sdk-host-interface`, `sdk-host-interface-fault` stanzas and the
+`sdk_wrapper_package.feature` `internal_behavior_owners` entry the A5
+checklist names, and from blob a453667a only in those, the
+`sdk-client-identity{,-fault}` stanzas and the `sdk_wasm_integrity.feature`
+owner entry of #373; the `sdk-call` stanza (l.446 at a453667a) and its
+`l2_methods` stay byte-identical. Any other difference needs a re-pin.
+Open questions for A6: 0 (async spelling: boxed-future alias; retention:
+`Arc<dyn T>` over `MaybeSend + MaybeSync`; cancellation: abort on drop, no
+SDK timeout; TS answer rules: C4 A6). A6 re-pin: the lock stays valid at the
+A6 implementing commit when its `SPEC.md` differs from blob
+fa6a39e1a4882e9d273bd861cdbdbbae22bb07e1 (cbb667d9) only in the
+`sdk-host-interface` and `sdk-host-interface-fault` comment lines and the
+`sdk_wrapper_package.feature` owner entry the A6 checklist names; targets,
+packages and the `sdk-call` stanza byte-identical.
 SPEC revision: the #338 commit (feat/runtime-list-pages, parent 78734986,
 rc); `SPEC.md` blob a453667a66b76fbace55381d64c2956549792fdf
 (`git hash-object SPEC.md` at apply time). It is the A3 blob
@@ -414,6 +468,98 @@ process survives each, and no text of what the host raised reaches an error,
 a span report or the process output (C15); the SDK never alters the process
 panic hook (C16). Per-call credential over a shared
 transport is #319.
+
+Host-interface methods (A5). A `#[client(host)]` trait method answers either
+`bool` or `Result<bool, HostUnavailable>`, or from A6 `HostBytes<'_>`;
+nothing else is accepted (C14).
+`api_bones_sdk::HostUnavailable` is a public unit struct (`pub struct
+HostUnavailable;`, no `#[non_exhaustive]`, so a host writes the literal),
+no field, no `source()`: its `Display` is
+the fixed "the host could not answer", its `Debug` is `HostUnavailable`, and
+it is `Clone + Copy + Eq + std::error::Error`. Nothing a host raised is ever
+stored in it, so no host text can reach an error, a span report or the
+process output through it. `impl From<HostUnavailable> for
+api_bones_sdk::Error` answers `SERVICE_UNAVAILABLE` (Connect `unavailable`)
+with that fixed text and no detail, built like `unanswered()`
+(`api-bones-batch/src/item_error.rs` l.91) but with its own constant, so an
+export writes `host.method(..)?` and a caller sees the C4 fixed refusal.
+The SDK writes no span event, log line or console output about a host ask.
+Per target, a fallible method:
+- Rust: the implementer returns `Err(HostUnavailable)`; a panic is not a
+  failure form (C16 rust row).
+- TypeScript: the generated member type is `boolean | Promise<never>`. The
+  wasm adapter answers `Ok(b)` only for a JavaScript boolean `b`; it answers
+  `Err(HostUnavailable)` when the host value is not an object, the member is
+  missing or not a function, the call throws (any value), or the answer is
+  anything else. A thenable answer (a rejecting promise included) is
+  `Err(HostUnavailable)` at once, and before returning the adapter calls its
+  `then` with two no-op handlers, inside the same catch, so a rejection is
+  handled and Node or the browser reports no unhandled rejection; a `then`
+  that throws is also `Err`. Neither the thrown value nor the rejection reason
+  is read, converted to text or kept.
+- Kotlin, Swift, Python, Go, Dart: no binding today (host interfaces are
+  `FfiUnsupported::HostInterface`; the Kotlin and Swift generators refuse
+  them; neither is a declared target of `sdk-host-interface`). The change that
+  binds them declares the target and maps a fallible method through its C16
+  guard: the guard's catch (Kotlin `Throwable`, Swift any thrown error, Python
+  `BaseException`, Go `recover()` and a returned `error`; Dart through the
+  Kotlin or Swift host) answers `Err(HostUnavailable)` and reads no text; a
+  `From<UnexpectedUniFFICallbackError> for HostUnavailable` drops the
+  callback's text. The uniffi error crossing is a flat error enum with one
+  fieldless variant; it carries no message.
+
+A `bool` method is unchanged on every target: a host that cannot answer reads
+`false` (`ask_bool`, `sdk_host_interface_fault.feature`), and the generated
+TypeScript member stays `boolean`.
+
+Host-interface bytes and retention (A6). Existing mechanisms do not serve a
+per-object, retained source of bytes: `CredentialSource`/`CredentialFuture`
+is the session's caller credential, decoded as a `CredentialAnswer` into
+headers, one per session, and reusing it for other bytes would conflate the
+caller's credential with unrelated data; `cookieJar.load()` is sync,
+session-wide and holds a browser session; `clientIdentity` is text. A6
+therefore adds one answer form and one parameter form, reusing the
+`CredentialFuture` pattern and `ReadSignal`:
+- Answer form. `api_bones_sdk::HostBytes<'a>` is
+  `api_bones_rt::BoxFuture<'a, Result<Vec<u8>, HostUnavailable>>` (`Send`
+  natively, not on `wasm32`). A host method returning `HostBytes<'_>` is
+  still a plain `fn` with `#[export(sync)]` (the Rust method does not
+  await; what it returns may), takes `&self` and the A5 argument kinds, and
+  its future borrows `self` only. Every other A5 rule stands. No timeout,
+  retry or single-flight is the SDK's: the Layer 2 that asks bounds the ask
+  by dropping its future under its own budget (an `api_bones_rt` timer) and
+  decides any retry; dropping before it settles aborts the host's work.
+- Parameter form. An export may take a host interface owned, `Arc<dyn T>`,
+  besides the borrowed `&dyn T`; it may keep it and ask it on any later call
+  (retention). Only a trait declaring exactly the supertraits `MaybeSend +
+  MaybeSync` (re-exported from `api_bones_sdk`; blanket on `wasm32`, so a
+  browser value still implements it) may be taken owned, so a native
+  retainer stays `Send + Sync`; every other supertrait stays refused. On
+  TypeScript the retained host object is held, not copied, members looked
+  up on each ask, until the object that retains it is freed.
+- Rust: the implementer answers `Ok(bytes)` or `Err(HostUnavailable)`; a
+  panic is not a failure form (C16 rust row).
+- TypeScript: the generated member is `name(..args, signal: AbortSignal):
+  Uint8Array | Promise<Uint8Array>;` with the JSDoc "Answer the bytes or a
+  promise of them; throw or reject when you cannot answer: the export then
+  fails `SERVICE_UNAVAILABLE` with none of it. `signal` aborts when the SDK
+  stops waiting." A parameter named `signal` is refused (C14). The adapter
+  answers `Ok` only for a `Uint8Array` (subclasses included; bytes copied),
+  returned or resolved; a thenable is awaited through `Promise.resolve`, so
+  a `then` that throws rejects. It answers `Err(HostUnavailable)` when the
+  host value is not an object, the member is missing or not a function, the
+  call throws (any value), a promise rejects, or the answer, returned or
+  resolved, is anything else. Neither the thrown value, the rejection reason
+  nor a non-bytes answer is read, converted to text or kept, and no
+  rejection is reported unhandled. The `signal` is aborted when the future
+  is dropped before it settled, never after. No size cap in the adapter:
+  the bytes are data the Layer 2 decodes under its own bound.
+- Bytes are data, never text: a Layer 2 that cannot use them fails with its
+  own fixed error and never quotes, echoes or logs them; the SDK writes no
+  span event, log line or console output about the ask.
+- Kotlin, Swift, Python, Go, Dart: as A5, no binding; an export taking
+  either host form stays `FfiUnsupported::HostInterface`, so a surface
+  carrying it declares Rust and TypeScript only.
 
 Dart: no Dart API takes or returns a credential, key, token or refresh
 material (#251 AC-D2). The `FfiHost` is a Kotlin/Swift object the app's
@@ -850,7 +996,17 @@ Kotlin, Python or Go wrapper lacks its generated host guard on every hook
 the S91+ re-lock, custody D1); from the S91+ re-lock change on, a
 not-applicable-by-construction cell's signature golden (C15, Q1) differs; from
 the S91+ re-lock change on, a K scenario lacks its `host.fault` op (C15). Lane
-integrity follows #318.
+integrity follows #318. From A5 on, generation and expansion are refused (a
+compile error of the model, never a fallback to `bool`) for a
+`#[client(host)]` method answering anything but `bool` or
+`Result<bool, HostUnavailable>` (another error type, `Result<String, _>`,
+`Option<bool>`), from A6 also `HostBytes<'_>`, with A6 refusals: a
+`HostBytes` method parameter named `signal`, a host trait supertrait other
+than exactly `MaybeSend + MaybeSync`, an `Arc<dyn T>` parameter of a `T`
+without them, a sync `Vec<u8>` answer; and every FFI wrapper generator keeps refusing a host
+interface (`refuse_host_interfaces`) until the change that declares that
+target binds it with its C16 mapping (C4). An async export with no endpoint is
+refused unless declared `local`.
 
 ### C15. Evidence and gate interpretation
 
@@ -1082,6 +1238,35 @@ it (K2, K5-K8) TypeScript a synchronous `throw`, Kotlin
 (Android) or Swift (iOS) host kit. S60 and S61 stay as they are (no secret;
 `SERVICE_UNAVAILABLE` and 0 request(s) already asserted on all seven).
 
+K9, the host-method hook (A5). Unlike K1-K8 it is not an `sdk-call` scenario
+and not owed to the S91+ re-lock: it ships with A5 in the contract of the
+surface that owns host interfaces, `tests/sdk-call/features/sdk_host_interface.feature`
+(targets rust and typescript, each running every scenario), and gains a cell
+per FFI target only in the change that binds host interfaces there (C4). The
+test service's `WidgetClaims` gains `fn unclaim(&self, widget_id: &str) ->
+Result<bool, HostUnavailable>` (args `contract.sdk.v1.UnclaimArgs { string
+widget_id = 1; }`) and `WidgetsClient` the export `unclaim_widget(&self,
+claims: &dyn WidgetClaims, widget_id: String) -> Result<bool, Error>`,
+surface `sdk-host-interface` (args `UnclaimWidgetArgs { string widget_id =
+1; }`), body `Ok(claims.unclaim(&widget_id)?)`; nothing is sent.
+
+| K | Given (secret in what fails) | Then, every target |
+|---|---|---|
+| K9 | the caller's widget claims cannot answer an unclaim, failing in the target's form with a secret the step minted at run time | the unclaim of the widget "w1" is refused `SERVICE_UNAVAILABLE` with the fixed text "the host could not answer"; the claims were asked to unclaim once, about the widget "w1"; the secret is in no rendering of the error (the C15 list for the target), in no span report the host received and in no process output captured for the scenario; the process survived |
+
+Failure form of K9: Rust `Err(HostUnavailable)` (the claims value holds the
+secret in a field the step reads back, so only the type keeps it out);
+TypeScript a synchronous `throw new Error(secret)`. The other TypeScript forms
+are TypeScript-only and go to `sdk_host_interface_fault.feature` as one
+Scenario Outline, "Claims that cannot answer an unclaim refuse it", whose
+examples are: a thrown non-`Error` (the secret string), a returned promise
+that rejects with an `Error(secret)`, a returned promise of true, the string
+true, the number 1, claims lacking the unclaim member, and null in place of
+the claims; each Then is K9's, and the rejection example also asserts the
+lane saw no unhandled-rejection report. Beside them, two happy scenarios in
+`sdk_host_interface.feature` (both targets): claims that answer true to an
+unclaim release it, claims that answer false do not, each asked once.
+
 The calls of K1 and K4 fail every `CredentialSource` read site of the SDK
 through the error channel, each on each path out of it, one call per pair:
 `call/identity.rs` l.283 out at `call/run.rs` l.190 (K1 call 1) and at
@@ -1222,6 +1407,17 @@ caller sees it, and maps it to the C4 outcome of that method:
 | typescript | the `js_sys::Function::call0/2` calls of `call/host.rs` and `JsSink` (`span.rs`) catch the throw | every host function the session exposes |
 | rust | none: a panic in a `CredentialSource`, `SpanSink` or notify closure unwinds its caller, not contained; the FFI `guarded` (`api-bones-sdk-ffi/src/host.rs`, `catch_unwind`) is today's backstop for every `FfiHost`, a foreign one included: uniffi turns an exception of an unguarded foreign host (Python until #298) in the four non-credential hooks into a Rust panic, which `guarded` catches only after the default panic hook printed it (custody D1) | `Err` of a `CredentialSource` only |
 
+Host-interface methods (A5) recover at the same points: TypeScript at the
+wasm adapter `__Host<Trait>` (`api-bones-sdk-macros/src/wasm.rs`
+`host_adapter`) through `HostInterface::ask_bool` (a `bool` method, `false`)
+or its fallible sibling (`Err(HostUnavailable)`), both in
+`api-bones-sdk/src/call/host.rs`, a thenable's rejection handled there; Rust
+none (`Err` only); each FFI target, once it binds host interfaces, its row's
+generated guard on every host-interface method, mapped as C4 locks. No
+recovery point reads, formats or keeps what the host raised. A `HostBytes`
+method (A6) recovers at the same adapter through `HostInterface::ask_bytes`
+(`Err(HostUnavailable)`, a rejection handled there); Rust none.
+
 The SDK never installs, replaces or alters the process panic hook: it is
 global state the app owns, so the SDK neither silences nor scrubs it (uniffi
 formats the text before the SDK sees it). A leak is stopped at its source by
@@ -1269,6 +1465,148 @@ process output of a foreign lane (custody D1 is invisible to them), a Rust nativ
 source's text at any of the five read sites (custody D2), or any per-target
 rendering. Those are K1-K8 on every target (C15); custody D2 is K1 and K4,
 whose calls fail each read site on each path out of it.
+
+### A5 implementation checklist
+
+For the PrincipalEngineer's ImplementationSpec and the dev change, all in the
+one #373 commit; this lock writes no code.
+
+1. `api-bones-sdk-model/src/model.rs`: `HostMethod` (l.235) gains `answer:
+   HostAnswer` (`Bool` | `Fallible`); `host_method` (l.498) accepts `bool` and
+   `Result<bool, HostUnavailable>` (last path segment `HostUnavailable`, any
+   prefix) and refuses the rest with "a host interface method returns `bool`
+   or `Result<bool, HostUnavailable>`"; units beside l.1721-1722 for both
+   accepted forms and the refused ones (C14). Doc comments l.235 and l.425.
+2. `api-bones-sdk/src`: `HostUnavailable` (unit struct, fixed `Display`,
+   `std::error::Error`, `From<HostUnavailable> for Error`, own constant text)
+   re-exported from `lib.rs`; `call/host.rs` `HostInterface` gains the
+   fallible ask beside `ask_bool` (l.95), with the thenable rule (C4);
+   `ask_bool`: same answers; a returned rejection is swallowed (leak fix). Units: wasm tests in `tests/call_wasm.rs` for throw,
+   rejection (handled), non-boolean, missing member, non-object.
+3. `api-bones-sdk-macros/src/wasm.rs` `host_adapter` (l.392): a `Fallible`
+   method calls the fallible ask; its binding check (`const _: fn(.., &dyn
+   T) -> bool`) becomes `-> Result<bool, HostUnavailable>` for it. `client.rs`
+   / `proxy.rs` need no change while `ffi_unsupported` filters host exports.
+4. `api-bones-sdk-gen/src/wrapper_ts.rs` `host_method_ts` (l.1163): a
+   `Fallible` member renders `name(..): boolean | Promise<never>;` with a
+   one-line JSDoc ("Throw, or return a promise that rejects, when you cannot
+   answer; the export then fails `SERVICE_UNAVAILABLE` with none of it.");
+   a `Bool` member and `host_interface_ts` text unchanged. Goldens under
+   `api-bones-sdk-gen/tests/fixtures/wrapper-ts/` and the test service's
+   generated `client.ts`/`types.ts` regenerated, not hand-edited.
+5. Other targets: `wrapper_kotlin.rs` l.800, `wrapper_swift.rs` l.1579 keep
+   `refuse_host_interfaces`; `Export::ffi_unsupported` (model.rs l.224) keeps
+   filtering; no Python, Go or Dart generator change. No FFI binding in A5.
+6. Test service: `tests/l2/proto/contract/sdk/v1/widgets.proto` gains
+   `UnclaimArgs` and `UnclaimWidgetArgs`; `tests/l2/src/lib.rs` gains
+   `WidgetClaims::unclaim` and `unclaim_widget` (K9), its unit test beside
+   l.1049 implementing `unclaim`; regenerate `LaneDispatch.ts`
+   (`api_bones__WidgetsClient__unclaim_widget` → `sdk-host-interface`).
+7. Features and steps (feature-closure law: each surface whose package or
+   owned path changes amends a scenario of its own contract in this diff, and
+   every declared target runs every scenario):
+   - `tests/sdk-call/features/sdk_host_interface.feature`: the two unclaim
+     happy scenarios and K9 (`@state:happy`, `@state:error`); steps in
+     `tests/sdk-call/rust/tests/literal_sdk_host_interface.rs` and
+     `tests/sdk-call/typescript/steps/sdk_host_interface.ts`.
+   - `tests/sdk-call/features/sdk_host_interface_fault.feature`: the
+     TypeScript Scenario Outline (K9's other forms); steps in
+     `sdk_host_interface.ts` only (Rust is not a target). Its existing
+     `bool` scenarios stay byte-identical.
+   - `tests/internal-bdd/tests/features/sdk_wrapper_package.feature`: one
+     `@state:error` scenario, "A host interface method answering another
+     error type is refused", beside l.74; step in
+     `tests/internal-bdd/tests/sdk_wrapper_package.rs` (l.254 fixture shape).
+   - `cucumber.cjs` and `tests/sdk-call/rust/src/corpus.rs` (l.610-616)
+     need no change: both features are already listed and held per target.
+8. `SPEC.md` (re-pin rule above): `sdk-host-interface` rust packages become
+   `[api-bones-test-service-l2, api-bones-sdk]` (the #373
+   `sdk-client-identity` precedent; both surfaces amend scenarios in this
+   diff, so `_package_root_owner` files the shared `api-bones-sdk` under
+   both); its comment and `sdk-host-interface-fault`'s name the fallible form
+   and that FFI targets stay undeclared; `api-bones-sdk-model/src/model.rs`
+   joins the `sdk_wrapper_package.feature` owner entry (l.894-904) beside
+   `l2.rs`. No new surface, target or `l2_methods` entry; `sdk-call`
+   untouched.
+9. Gates: `dbg fmt`, then CI (feature closure, ts and rust lanes, coverage).
+   Reviews: tester (K9 per target), security (custody: no host text in
+   error, span or output; rejection handled).
+
+### A6 implementation checklist
+
+For the PrincipalEngineer's ImplementationSpec and the dev change, in the
+one #373 commit; this lock writes no code. Line numbers are at cbb667d9.
+
+1. `api-bones-sdk/src`: `HostBytes<'a>` alias (C4 A6) and re-exports of
+   `api_bones_rt::{MaybeSend, MaybeSync}` from `lib.rs`; `call/host.rs`
+   `HostInterface` gains `ask_bytes(&self, method, args) -> HostBytes<'_>`
+   beside `try_ask_bool` (l.143), with the C4 A6 answer rules; `ReadSignal`
+   (l.172) is reused, not copied. Units in `tests/call_wasm.rs`: `Uint8Array`
+   answered at once, a promise resolving bytes, throw, rejection (handled),
+   resolved non-bytes, non-bytes returned, missing member, non-object, a
+   throwing `then`, signal aborted on drop and not aborted after settling.
+2. `api-bones-sdk-model`: `HostAnswer::Bytes`; `host_answer` (model.rs
+   l.471) accepts `HostBytes<'_>` / `HostBytes<'a>` (last segment, exactly
+   one lifetime argument); the refusal text becomes "a host interface method
+   returns `bool`, `Result<bool, HostUnavailable>` or `HostBytes<'_>`"; a
+   `Bytes` method with a parameter named `signal` is refused. `host_interface`
+   (l.443) accepts exactly the supertraits `MaybeSend + MaybeSync` (last
+   segments, both or none; `HostInterface` records `retainable: bool`) and
+   refuses every other supertrait as today. `ty.rs` gains `Env::host_owned`
+   (`Arc<dyn T>`, last segment `Arc`, one bound); `Param::host_name` and
+   `declared_hosts` (l.417) read either form; an owned param of a trait
+   without `retainable` is refused ("a retained host interface declares
+   `MaybeSend + MaybeSync`"). `ffi_unsupported` unchanged. Units beside
+   l.1721 for each accepted and refused form.
+2b. `api-bones-sdk-model`/`-macros`: `#[export(local)]` marks an async export
+   that sends nothing; listed with its call kind and `endpoints: []`; an
+   unmarked async export with no entry and a listed local export both fail.
+3. `api-bones-sdk-macros/src/wasm.rs`: `host_adapter` (l.393) maps `Bytes`
+   to `ask_bytes` and its binding check to `-> HostBytes<'_>`; `adapters`
+   (l.846) wraps an owned param in `::std::sync::Arc::new(..)` and passes it
+   by value. `proxy.rs`, `client.rs`, `uniffi.rs` unchanged (filtered).
+4. `api-bones-sdk-gen/src/wrapper_ts.rs` `host_method_ts` (l.1163): a
+   `Bytes` member renders its parameters plus `signal: AbortSignal` and
+   `Uint8Array | Promise<Uint8Array>`, with the one-line JSDoc of C4 A6; an
+   owned host param renders the interface name like `&dyn T`. Goldens
+   (l.3062 block) and the test service's generated files regenerated.
+5. Other targets: Kotlin and Swift keep `refuse_host_interfaces`; no Python,
+   Go or Dart change; no FFI binding.
+6. Test service `tests/l2`: `widgets.proto` gains the args messages; a
+   `#[client(host)] trait WidgetLabels: MaybeSend + MaybeSync { fn
+   label(&self, widget_id: &str) -> HostBytes<'_>; }`; an export
+   `watch_labels(&self, labels: Arc<dyn WidgetLabels>)` (surface
+   `sdk-host-interface`) answering a `#[client(object)]` `LabelWatch` that
+   retains it; `LabelWatch::read(widget_id)` asks once per call and answers
+   the bytes or `SERVICE_UNAVAILABLE` (`?` on `HostUnavailable`);
+   `LabelWatch::read_within(widget_id, millis)` drops the ask after `millis`
+   (`api_bones_rt` timer) and answers `DEADLINE_EXCEEDED`. Unit test
+   implementing `WidgetLabels` natively. Regenerate `LaneDispatch.ts`.
+7. Features and steps (feature-closure law, every declared target runs every
+   scenario):
+   - `sdk_host_interface.feature` (rust + typescript): K10 happy — bytes
+     answered at once; bytes answered later; the retained source is asked
+     again on the next read and its new bytes are answered; K10 error — a
+     source that cannot answer refuses `SERVICE_UNAVAILABLE` with the fixed
+     text and nothing of the host; a source still pending past the bound
+     answers `DEADLINE_EXCEEDED`. Steps in
+     `tests/sdk-call/rust/tests/literal_sdk_host_interface.rs` and
+     `tests/sdk-call/typescript/steps/sdk_host_interface.ts`.
+   - `sdk_host_interface_fault.feature` (typescript): an Outline over throw,
+     rejection, resolved non-bytes, returned string, missing member, null
+     host — each `SERVICE_UNAVAILABLE`, no host text in error, span or
+     process output, no unhandled rejection; and the lapsed bounded read
+     whose host observes `signal.aborted`. Existing scenarios byte-identical.
+   - `tests/internal-bdd/tests/features/sdk_wrapper_package.feature`: one
+     `@state:error` scenario, "A retained host interface without
+     MaybeSend and MaybeSync is refused".
+8. `SPEC.md` (A6 re-pin rule): the `sdk-host-interface` and
+   `sdk-host-interface-fault` comments name the bytes answer and retention;
+   targets and packages unchanged; no new surface, target or `l2_methods`
+   entry; `sdk-call` untouched.
+9. Gates: `dbg fmt`, then CI. Reviews: tester (K10 per target), security
+   (no host text crosses; rejection handled; signal aborted on drop;
+   retained host freed with its object).
 
 ### Resolved contradictions
 
@@ -1338,6 +1676,10 @@ whose calls fail each read site on each path out of it.
   from the wrapper emitters (C5). The C1 and C5 behaviour of every scenario is
   unchanged. Body: C15 (program, golden, fixture bin and native host kit,
   evidence).
+- R10. A6 async read against the `NoEndpoint` guard (an async export no
+  `l2_methods` entry lists is refused, and `LabelWatch::read` and
+  `read_within` send nothing): resolved by the `#[export(local)]` marker (A6
+  checklist, item 2b).
 
 ### Parity matrix
 

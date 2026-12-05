@@ -5,7 +5,7 @@ import { BonesError } from "./errors.js";
 import type { JsSpanSink } from "./spans.js";
 
 /** The boundary version this runtime speaks; a core built for another version refuses to construct a client. */
-export const RUNTIME_BOUNDARY = 1;
+export const RUNTIME_BOUNDARY = 2;
 
 /** What the host reads about the caller before every send. */
 export interface Credential {
@@ -95,8 +95,8 @@ export interface SdkClientIdentity {
   readonly keyPem: string;
   /** The closed PEM CA set the server's certificate is verified against. */
   readonly trustPem: string;
-  /** The one SPIFFE ID the server must present; without it the server's name is verified. */
-  readonly peerSpiffeId?: string;
+  /** The SPIFFE IDs one of which the server must present; absent or empty, the server's name is verified. */
+  readonly peerSpiffeIds?: readonly string[];
 }
 
 let entryJar: (() => SdkCookieJar) | undefined;

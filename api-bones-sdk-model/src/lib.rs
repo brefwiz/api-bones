@@ -24,8 +24,8 @@ pub mod ty;
 pub use attrs::{ClientArgs, ErrorArgs, ErrorVariantArgs, ExportArgs};
 pub use l2::{L2Error, L2Kind, L2Method, L2Methods, L2ReadError, SpecL2Methods, l2_methods};
 pub use model::{
-    ArgKind, Client, ErrorField, ErrorType, ErrorVariant, Export, FfiUnsupported, HostArg,
-    HostInterface, HostMethod, Input, Model, Param, Shape, host_interface,
+    ArgKind, Client, ErrorField, ErrorType, ErrorVariant, Export, FfiUnsupported, HostAnswer,
+    HostArg, HostInterface, HostMethod, Input, Model, Param, Shape, host_interface,
 };
 pub use names::{
     NameError, credential_class_name, export_name, gate_features, json_name, python_name,

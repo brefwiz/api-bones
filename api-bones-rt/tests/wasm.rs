@@ -7,12 +7,18 @@
 #![cfg(target_arch = "wasm32")]
 
 use std::cell::Cell;
+use std::future::Future;
+use std::pin::pin;
 use std::rc::Rc;
+use std::task::{Context, Poll, Waker};
 use std::time::{Duration, UNIX_EPOCH};
 
 use api_bones_rt::{
-    Elapsed, Instant, fill_random, sleep, sleep_until, spawn, system_now, timeout, yield_now,
+    Elapsed, Instant, background_sleep, fill_random, sleep, sleep_until, spawn, system_now,
+    timeout, yield_now,
 };
+use js_sys::Function;
+use wasm_bindgen::JsValue;
 use wasm_bindgen_test::wasm_bindgen_test;
 
 /// Sets its flag when dropped, so a test can see a task's future dropped.
@@ -166,4 +172,61 @@ fn fill_random_fills_the_buffer_with_fresh_bytes() {
     fill_random(&mut second).unwrap();
     assert_ne!(first, [0u8; 32]);
     assert_ne!(first, second);
+}
+
+/// Polls `wait` once with `setTimeout` replaced by `body`, a JavaScript
+/// function body of `(real, callback, ms)`, then restores the host's own and
+/// drops `wait`. Nothing yields in between, so no other test sees the stand-in.
+/// Answers `hasRef()` of the timer the stand-in made, or the timer itself when
+/// it is not an object.
+fn first_poll_with_set_timeout(body: &str, wait: impl Future<Output = ()>) -> JsValue {
+    let install = Function::new_with_args(
+        "body",
+        "const real = globalThis.setTimeout; \
+         const make = new Function('real', 'callback', 'ms', body); \
+         let timer; \
+         globalThis.setTimeout = (callback, ms) => (timer = make(real, callback, ms)); \
+         return () => { \
+           globalThis.setTimeout = real; \
+           return typeof timer === 'object' ? timer.hasRef() : timer; \
+         };",
+    );
+    let restore: Function = install
+        .call1(&JsValue::NULL, &JsValue::from_str(body))
+        .expect("the stand-in installs")
+        .into();
+    let mut wait = pin!(wait);
+    let polled = wait.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+    let observed = restore.call0(&JsValue::NULL).expect("setTimeout restores");
+    assert_eq!(polled, Poll::Pending);
+    observed
+}
+
+#[wasm_bindgen_test]
+fn a_sleep_keeps_the_process_alive_and_a_background_sleep_does_not() {
+    let host = "return real(callback, ms);";
+    let hour = Duration::from_secs(3600);
+    let held = first_poll_with_set_timeout(host, sleep(hour));
+    assert_eq!(held.as_bool(), Some(true));
+    let released = first_poll_with_set_timeout(host, background_sleep(hour));
+    assert_eq!(released.as_bool(), Some(false));
+}
+
+#[wasm_bindgen_test]
+fn a_background_sleep_accepts_a_timer_with_nothing_to_unref() {
+    let id = first_poll_with_set_timeout("return 7;", background_sleep(Duration::from_secs(1)));
+    assert_eq!(id.as_f64(), Some(7.0));
+}
+
+#[wasm_bindgen_test]
+async fn a_background_sleep_completes_after_its_duration() {
+    let started = Instant::now();
+    // The deadline of `timeout` is what holds the process open here.
+    let done = timeout(
+        Duration::from_secs(5),
+        background_sleep(Duration::from_millis(30)),
+    )
+    .await;
+    assert_eq!(done, Ok(()));
+    assert!(started.elapsed() >= Duration::from_millis(25));
 }

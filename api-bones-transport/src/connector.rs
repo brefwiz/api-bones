@@ -17,7 +17,7 @@ use connectrpc::rustls::client::danger::{
 use connectrpc::rustls::crypto::{
     CryptoProvider, WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature,
 };
-use connectrpc::rustls::pki_types::{CertificateDer, ServerName, TrustAnchor, UnixTime};
+use connectrpc::rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use connectrpc::rustls::{
     CertificateError, ClientConfig, DigitallySignedStruct, OtherError, SignatureScheme,
 };
@@ -26,9 +26,11 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
-use crate::anchor::{self, ServerAnchor};
+use crate::anchor::{self, LiveAnchor, ServerAnchor};
 use crate::client_identity::{ClientIdentity, ClientIdentityError};
 use crate::identity::{self, Refusal};
+use crate::path;
+use crate::policy::Policed;
 
 /// What an HTTP/2 connection runs over.
 pub(crate) trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
@@ -178,6 +180,8 @@ pub(crate) struct Connector {
     anchor: Option<Arc<ServerAnchor>>,
     /// What an anchored dial presents of its own, when anything.
     identity: Option<ClientIdentity>,
+    /// What an anchored dial further requires of its peer, when anything.
+    policed: Option<Policed>,
     tcp: Duration,
     establishment: Duration,
 }
@@ -194,6 +198,7 @@ impl Connector {
             tls: tls.map(TlsConnector::from),
             anchor: None,
             identity: None,
+            policed: None,
             tcp,
             establishment,
         }
@@ -211,6 +216,7 @@ impl Connector {
             tls: None,
             anchor: Some(anchor),
             identity: None,
+            policed: None,
             tcp,
             establishment,
         }
@@ -267,7 +273,11 @@ impl Connector {
         // An anchor with no live certificate refuses the call before any socket
         // is opened, so the peer never sees a connection it cannot serve.
         let tls = match &self.anchor {
-            Some(anchor) => Some(anchored_tls(anchor, self.identity.as_ref())?),
+            Some(anchor) => Some(anchored_tls(
+                anchor,
+                self.identity.as_ref(),
+                self.policed.as_ref(),
+            )?),
             None => self.tls.clone(),
         };
         let tcp = self
@@ -283,7 +293,11 @@ impl Connector {
             .run(Phase::Tls, tls.connect(name, tcp))
             .await
             .map_err(|e| {
-                if self.anchor.is_some() && is_identity_refusal(&e) {
+                if let Some(refusal) = policy_refusal(&e) {
+                    refusal
+                        .into_error("the peer was refused by the caller's peer policy")
+                        .with_source(e)
+                } else if self.anchor.is_some() && is_identity_refusal(&e) {
                     Refusal::PeerIdentityRefused
                         .into_error("the peer did not present the expected identity")
                         .with_source(e)
@@ -372,6 +386,12 @@ impl Connector {
         self.identity = Some(identity);
         self
     }
+
+    /// The same anchored connector requiring `policed` of its peer too.
+    pub(crate) fn policed(mut self, policed: Policed) -> Self {
+        self.policed = Some(policed);
+        self
+    }
 }
 
 /// Refuses a destination an anchored peer never reaches.
@@ -392,10 +412,12 @@ fn refuse_destination(ip: std::net::IpAddr) -> Result<(), ConnectError> {
 fn anchored_tls(
     anchor: &ServerAnchor,
     identity: Option<&ClientIdentity>,
+    policed: Option<&Policed>,
 ) -> Result<TlsConnector, ConnectError> {
     let provider = Arc::new(connectrpc::rustls::crypto::aws_lc_rs::default_provider());
     let mut verifier = anchored_verifier(anchor, &provider)?;
     verifier.peers = identity.map_or_else(Arc::default, |identity| Arc::clone(identity.peers()));
+    verifier.policed = policed.cloned();
     let unusable = |detail: &str| Refusal::UnusableAnchor.into_error(detail);
     let builder = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
@@ -418,72 +440,47 @@ fn anchored_verifier(
     anchor: &ServerAnchor,
     provider: &CryptoProvider,
 ) -> Result<AnchoredVerifier, ConnectError> {
-    let unusable = |detail: &str| Refusal::UnusableAnchor.into_error(detail);
     let live = anchor
         .live_chain(anchor::now_unix())
         .map_err(anchor::AnchorError::into_error)?;
-    let mut roots = Vec::with_capacity(live.roots.len());
-    let mut path_lens = Vec::with_capacity(live.roots.len());
-    for root in live.roots {
-        let der = CertificateDer::from(root.der);
-        let trust_anchor = webpki::anchor_from_trusted_cert(&der)
-            .map_err(|_| unusable("a certificate of the anchor is not a trust anchor"))?
-            .to_owned();
-        roots.push(trust_anchor);
-        path_lens.push(root.path_len);
+    for root in &live.roots {
+        webpki::anchor_from_trusted_cert(&CertificateDer::from(root.der.as_slice())).map_err(
+            |_| {
+                Refusal::UnusableAnchor
+                    .into_error("a certificate of the anchor is not a trust anchor")
+            },
+        )?;
     }
     Ok(AnchoredVerifier {
-        roots,
-        path_lens,
-        intermediates: live
-            .intermediates
-            .into_iter()
-            .map(|der| CertificateDer::from(der.to_vec()))
-            .collect(),
+        live,
         algorithms: provider.signature_verification_algorithms,
         peers: Arc::default(),
+        policed: None,
     })
 }
 
 /// webpki verification against the anchor's self-signed roots, with the
 /// anchor's intermediates available to complete the path. Every path element
 /// is checked by webpki, so a name constraint of a root binds the chain and an
-/// intermediate alone never ends a path. A root's own `pathLenConstraint` is
-/// not in the trust anchor webpki keeps (name, key and name constraints), so
-/// the verifier enforces it on each candidate path.
-#[derive(Debug)]
+/// intermediate alone never ends a path. The proof is [`path::prove`].
 struct AnchoredVerifier {
-    roots: Vec<TrustAnchor<'static>>,
-    /// The `pathLenConstraint` of the root at the same index of `roots`.
-    path_lens: Vec<Option<u32>>,
-    intermediates: Vec<CertificateDer<'static>>,
+    live: LiveAnchor,
     algorithms: WebPkiSupportedAlgorithms,
     /// The SPIFFE IDs one of which the leaf must present in place of a name of
     /// the host; empty when the host is what it must name.
     peers: Arc<BTreeSet<String>>,
+    /// A policy the verified chain must pass too. With one, and no `peers`,
+    /// the policy's accepted SPIFFE IDs stand in place of the host name.
+    policed: Option<Policed>,
 }
 
-impl AnchoredVerifier {
-    /// Refuses a path that holds more intermediates than its root allows.
-    fn within_root_path_len(&self, path: &webpki::VerifiedPath<'_>) -> Result<(), webpki::Error> {
-        let reached = path.anchor();
-        let limit = self
-            .roots
-            .iter()
-            .zip(&self.path_lens)
-            .find(|(root, _)| *root == reached)
-            .map_or(Some(0), |(_, limit)| *limit);
-        admits_path_len(limit, path.intermediate_certificates().count())
-    }
-}
-
-/// Whether a root limited to `limit` intermediates admits a path of `held`.
-fn admits_path_len(limit: Option<u32>, held: usize) -> Result<(), webpki::Error> {
-    match limit {
-        Some(limit) if usize::try_from(limit).is_ok_and(|limit| held > limit) => {
-            Err(webpki::Error::PathLenConstraintViolated)
-        }
-        _ => Ok(()),
+impl std::fmt::Debug for AnchoredVerifier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AnchoredVerifier")
+            .field("roots", &self.live.roots.len())
+            .field("peers", &self.peers)
+            .field("policed", &self.policed)
+            .finish_non_exhaustive()
     }
 }
 
@@ -513,6 +510,33 @@ impl std::fmt::Display for PeerNotNamed {
 
 impl std::error::Error for PeerNotNamed {}
 
+/// A peer the caller's policy refused.
+#[derive(Debug)]
+struct PolicyRefused(Refusal);
+
+impl std::fmt::Display for PolicyRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0.code())
+    }
+}
+
+impl std::error::Error for PolicyRefused {}
+
+/// The refusal of a handshake the caller's policy failed.
+fn policy_refusal(error: &std::io::Error) -> Option<Refusal> {
+    match error
+        .get_ref()?
+        .downcast_ref::<connectrpc::rustls::Error>()?
+    {
+        connectrpc::rustls::Error::InvalidCertificate(CertificateError::Other(OtherError(
+            cause,
+        ))) => cause
+            .downcast_ref::<PolicyRefused>()
+            .map(|refused| refused.0),
+        _ => None,
+    }
+}
+
 /// Whether a handshake failed because the peer is not the expected one.
 fn is_identity_refusal(error: &std::io::Error) -> bool {
     error
@@ -537,27 +561,27 @@ impl ServerCertVerifier for AnchoredVerifier {
         _ocsp_response: &[u8],
         now: UnixTime,
     ) -> Result<ServerCertVerified, connectrpc::rustls::Error> {
-        let cert = webpki::EndEntityCert::try_from(end_entity).map_err(certificate_refusal)?;
-        let mut path = intermediates.to_vec();
-        path.extend(self.intermediates.iter().cloned());
-        cert.verify_for_usage(
-            self.algorithms.all,
-            &self.roots,
-            &path,
-            now,
-            webpki::KeyUsage::server_auth(),
-            None,
-            Some(&|verified: &webpki::VerifiedPath<'_>| self.within_root_path_len(verified)),
-        )
-        .map_err(certificate_refusal)?;
-        if self.peers.is_empty() {
-            cert.verify_is_valid_for_subject_name(server_name)
+        let presented: Vec<Vec<u8>> = std::iter::once(end_entity)
+            .chain(intermediates)
+            .map(|der| der.to_vec())
+            .collect();
+        let chain = path::prove(&presented, &self.live, now, self.algorithms.all)
+            .map_err(|unproven| certificate_refusal(unproven.0))?;
+        if !self.peers.is_empty() {
+            identity::admits_any(&[end_entity.to_vec()], &self.peers)
+                .map_err(|_| certificate_error(PeerNotNamed))?;
+        } else if self.policed.is_none() {
+            webpki::EndEntityCert::try_from(end_entity)
+                .map_err(certificate_refusal)?
+                .verify_is_valid_for_subject_name(server_name)
                 .map_err(|_| {
                     connectrpc::rustls::Error::InvalidCertificate(CertificateError::NotValidForName)
                 })?;
-        } else {
-            identity::admits_any(&[end_entity.to_vec()], &self.peers)
-                .map_err(|_| certificate_error(PeerNotNamed))?;
+        }
+        if let Some(policed) = &self.policed {
+            policed
+                .admit(&chain)
+                .map_err(|refusal| certificate_error(PolicyRefused(refusal)))?;
         }
         Ok(ServerCertVerified::assertion())
     }
@@ -596,6 +620,8 @@ fn is_certificate_refusal(error: &std::io::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
+
+    use crate::path::admits_path_len;
 
     use connectrpc::rustls::RootCertStore;
     use connectrpc::rustls::crypto::aws_lc_rs::default_provider;
@@ -706,6 +732,112 @@ mod tests {
         verify(&verifier, &workload_under(&root, "spiffe://prod/c"), &[]).expect("any id");
         verify(&verifier, &leaf_under(&root), &[]).expect("no id");
         verify(&verifier, &leaf_under(&other), &[]).expect_err("another anchor");
+    }
+
+    /// A policy accepting `id` that records each chain it is asked to admit.
+    struct Recording {
+        id: &'static str,
+        chains: Arc<Mutex<Vec<Vec<Vec<u8>>>>>,
+    }
+
+    impl crate::policy::PeerPolicy for Recording {
+        fn accepted(&self, _own: Option<&str>) -> Result<BTreeSet<String>, Refusal> {
+            Ok(BTreeSet::from([self.id.to_owned()]))
+        }
+
+        fn admit_chain(&self, chain: &[Vec<u8>]) -> Result<(), Refusal> {
+            self.chains.lock().expect("chains").push(chain.to_vec());
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_policy_sees_only_a_verified_chain_leaf_first_up_to_its_root() {
+        let root = authority("root", None, None);
+        let mid = authority("mid", None, Some(&root));
+        let chains = Arc::new(Mutex::new(Vec::new()));
+        let mut verifier = verifier_over(&[&root]);
+        verifier.policed = Some(Policed::new(
+            Arc::new(Recording {
+                id: "spiffe://prod/a",
+                chains: Arc::clone(&chains),
+            }),
+            None,
+        ));
+
+        let stranger = authority("stranger", None, None);
+        let unvouched = workload_under(&stranger, "spiffe://prod/a");
+        verify(&verifier, &unvouched, &[]).expect_err("another anchor");
+        assert!(chains.lock().expect("chains").is_empty());
+
+        let leaf = workload_under(&mid, "spiffe://prod/a");
+        verify(&verifier, &leaf, &[mid.cert.der().clone()]).expect("admitted");
+        let accepted: Vec<_> = [&leaf, mid.cert.der(), root.cert.der()]
+            .map(|der| der.to_vec())
+            .into();
+        assert_eq!(*chains.lock().expect("chains"), [accepted]);
+    }
+
+    #[test]
+    fn the_verifier_and_the_pure_algorithms_prove_the_same_chain() {
+        use crate::path::fixtures::{INSIDE, OUTSIDE, Scoped, Tree};
+
+        let provider = default_provider();
+        let now = UnixTime::now();
+        for algorithm in [&rcgen::PKCS_ED25519, &rcgen::PKCS_ECDSA_P256_SHA256] {
+            let honest = Tree::new(algorithm);
+            let expired = Tree::with(algorithm, None, true);
+            let limited = Tree::with(algorithm, Some(0), false);
+            let (decoy, mid, root) = (
+                honest.decoy.der(),
+                honest.intermediate.der(),
+                honest.root.der(),
+            );
+            let mut cases = vec![
+                (
+                    &honest,
+                    vec![honest.leaf(OUTSIDE), decoy.clone(), mid.clone()],
+                ),
+                (&honest, vec![honest.leaf(INSIDE), decoy.clone(), mid, root]),
+                (&honest, vec![honest.leaf(OUTSIDE), decoy]),
+                (
+                    &expired,
+                    vec![expired.leaf(INSIDE), expired.intermediate.der()],
+                ),
+                (
+                    &limited,
+                    vec![limited.leaf(INSIDE), limited.intermediate.der()],
+                ),
+            ];
+            cases.extend(honest.forgeries().map(|presented| (&honest, presented)));
+            for (tree, presented) in cases {
+                let anchor =
+                    ServerAnchor::from_pem(tree.root.cert.pem().as_bytes()).expect("anchor");
+                let mut verifier = anchored_verifier(&anchor, &provider).expect("verifier");
+                let scoped = Scoped::shared();
+                verifier.policed = Some(Policed::new(
+                    Arc::clone(&scoped) as Arc<dyn crate::policy::PeerPolicy>,
+                    None,
+                ));
+                let pure = path::prove(&presented, &verifier.live, now, path::pure_algs()).ok();
+                let ders: Vec<CertificateDer<'_>> = presented
+                    .iter()
+                    .map(|der| CertificateDer::from(der.as_slice()))
+                    .collect();
+                let native = verifier.verify_server_cert(
+                    &ders[0],
+                    &ders[1..],
+                    &ServerName::IpAddress(PEER.into()),
+                    &[],
+                    now,
+                );
+                assert_eq!(scoped.chains(), Vec::from_iter(pure.clone()));
+                let admitted = pure.is_some_and(|chain| {
+                    crate::policy::PeerPolicy::admit_chain(&*Scoped::shared(), &chain).is_ok()
+                });
+                assert_eq!(native.is_ok(), admitted);
+            }
+        }
     }
 
     #[test]
