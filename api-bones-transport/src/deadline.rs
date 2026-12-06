@@ -74,7 +74,8 @@ pub(crate) fn bound(
 
 /// Runs the request's exchange up to the response head for at most
 /// `remaining`, as [`bound`] answered it; dropping `attempt` stops the
-/// request. `None` waits as long as `attempt` takes.
+/// request. `None` waits as long as `attempt` takes. `expired` finishes the
+/// refusal of an attempt dropped for the deadline.
 ///
 /// This bounds one transport exchange only. The call helper bounds the whole
 /// call, retries included.
@@ -86,14 +87,15 @@ pub(crate) fn bound(
 pub(crate) async fn within<T>(
     remaining: Option<Duration>,
     attempt: impl Future<Output = Result<T, ConnectError>>,
+    expired: impl FnOnce(ConnectError) -> ConnectError,
 ) -> Result<T, ConnectError> {
     let Some(remaining) = remaining else {
         return attempt.await;
     };
     rt::timeout(remaining, attempt).await.unwrap_or_else(|_| {
-        Err(ConnectError::deadline_exceeded(
+        Err(expired(ConnectError::deadline_exceeded(
             "the call's deadline passed before the response arrived",
-        ))
+        )))
     })
 }
 
@@ -371,33 +373,38 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn an_exchange_without_a_time_limit_runs_to_its_answer() {
-        let answer = within(None, async {
+        let slow = async {
             tokio::time::sleep(Duration::from_secs(3600)).await;
             Ok(7)
-        })
-        .await;
+        };
+        let answer = within(None, slow, std::convert::identity).await;
         assert_eq!(answer.expect("answered"), 7);
     }
 
     #[tokio::test(start_paused = true)]
     async fn an_exchange_that_answers_in_time_keeps_its_answer() {
-        let answered = within(Some(Duration::from_millis(100)), async { Ok(1) }).await;
+        let limit = Some(Duration::from_millis(100));
+        let answered = within(limit, async { Ok(1) }, std::convert::identity).await;
         assert_eq!(answered.expect("answered"), 1);
-        let refused = within(Some(Duration::from_millis(100)), async {
-            Err::<(), _>(ConnectError::not_found("nothing here"))
-        })
-        .await
-        .expect_err("refused");
+        let missing = async { Err::<(), _>(ConnectError::not_found("nothing here")) };
+        let refused = within(limit, missing, std::convert::identity)
+            .await
+            .expect_err("refused");
         assert_eq!(refused.code, connectrpc::ErrorCode::NotFound);
     }
 
     #[tokio::test(start_paused = true)]
     async fn an_exchange_still_waiting_at_the_deadline_is_deadline_exceeded() {
         let started = tokio::time::Instant::now();
-        let refusal = within(Some(Duration::from_millis(100)), async {
+        let unanswered = async {
             std::future::pending::<()>().await;
             Ok(())
-        })
+        };
+        let refusal = within(
+            Some(Duration::from_millis(100)),
+            unanswered,
+            std::convert::identity,
+        )
         .await
         .expect_err("the deadline passed");
         assert_eq!(refusal.code, connectrpc::ErrorCode::DeadlineExceeded);

@@ -161,6 +161,8 @@ class SdkCallServer {
   readonly kinds = new Map<string, string>();
   /** How long the server takes to answer each widget, in milliseconds. */
   widgetDelayMs = 0;
+  answerBaggage: string | undefined;
+  redirectTo: string | undefined;
   /** The widgets `GetWidget` refuses ahead of serving them, by widget id. */
   readonly refusedWidgets = new Map<string, WidgetRefusal>();
   /** The pages of parts each widget has, by widget id; the cursor `cN` names page `N`. */
@@ -225,6 +227,8 @@ class SdkCallServer {
     this.widgets.clear();
     this.kinds.clear();
     this.widgetDelayMs = 0;
+    this.answerBaggage = undefined;
+    this.redirectTo = undefined;
     this.refusedWidgets.clear();
     this.parts.clear();
     this.pages = [];
@@ -273,6 +277,8 @@ class SdkCallServer {
     for (const [id, name] of Object.entries(patch.widgets ?? {})) this.widgets.set(id, name);
     for (const [id, kind] of Object.entries(patch.kinds ?? {})) this.kinds.set(id, kind);
     if (patch.widgetDelayMs !== undefined) this.widgetDelayMs = patch.widgetDelayMs;
+    if (patch.answerBaggage !== undefined) this.answerBaggage = patch.answerBaggage;
+    if (patch.redirectTo !== undefined) this.redirectTo = patch.redirectTo;
     for (const [id, refusal] of Object.entries(patch.refusedWidgets ?? {})) {
       if (refusal === null) {
         this.refusedWidgets.delete(id);
@@ -324,6 +330,7 @@ class SdkCallServer {
     }
     this.seen.push({
       traceparent: requestHeader.get("traceparent") ?? "",
+      baggage: requestHeader.get("baggage") ?? undefined,
       authorization: requestHeader.get("authorization") ?? "",
       timeoutMs: Number(requestHeader.get("connect-timeout-ms") ?? 0) || 0,
       listCache: requestHeader.get("bones-list-cache") ?? "",
@@ -485,6 +492,12 @@ class SdkCallServer {
         return;
       }
       for (const [name, value] of Object.entries(responseHeaders(request.headers.origin))) response.setHeader(name, value);
+      if (this.answerBaggage !== undefined) response.setHeader("baggage", this.answerBaggage);
+      if (this.redirectTo !== undefined) {
+        response.writeHead(307, { location: `${this.redirectTo}${request.url}` });
+        response.end();
+        return;
+      }
       if (this.garble && request.url?.startsWith("/contract.v1.NumbersService/")) {
         response.writeHead(200, { "content-type": request.headers["content-type"] ?? "application/proto" });
         response.end(Buffer.from([0xff, 0xff, 0xff]));

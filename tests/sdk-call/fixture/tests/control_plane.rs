@@ -330,3 +330,66 @@ async fn tokenless_call_with_no_open_scenario_is_not_found() {
     assert_eq!(status, 404);
     assert_eq!(body["ok"], false);
 }
+
+async fn run_op(http: &Http, base: &str, token: &str, op: Value) -> Value {
+    let url = format!("{base}/op");
+    send(
+        http,
+        Method::POST,
+        &url,
+        Some(json!({"token": token, "op": op})),
+    )
+    .await
+    .1
+}
+
+#[tokio::test]
+async fn a_widget_answer_carries_the_scripted_baggage() {
+    let (http, base) = serve().await;
+    let token = begin(&http, &base).await;
+    for op in [
+        json!({"op": "widget", "id": "w1", "name": "Anvil"}),
+        json!({"op": "answer_baggage", "baggage": "userId=alice"}),
+    ] {
+        assert_eq!(run_op(&http, &base, &token, op).await, json!({"ok": true}));
+    }
+    let url = format!("{base}/{token}/contract.v1.WidgetsService/GetWidget");
+    let request = Request::post(url)
+        .header("content-type", "application/json")
+        .body(Full::new(Bytes::from(json!({"id": "w1"}).to_string())))
+        .unwrap();
+    let response = http.request(request).await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["baggage"], "userId=alice");
+}
+
+#[tokio::test]
+async fn a_redirected_call_names_the_second_server_which_counts_connections() {
+    let (http, base) = serve().await;
+    let token = begin(&http, &base).await;
+    let unstarted = run_op(&http, &base, &token, json!({"op": "second_count", "eq": 0})).await;
+    assert_eq!(unstarted["ok"], false);
+    let redirect = json!({"op": "redirect_to_second"});
+    assert_eq!(
+        run_op(&http, &base, &token, redirect).await,
+        json!({"ok": true})
+    );
+
+    let path = "/contract.v1.WidgetsService/GetWidget";
+    let request = Request::post(format!("{base}/{token}{path}"))
+        .body(Full::new(Bytes::new()))
+        .unwrap();
+    let response = http.request(request).await.unwrap();
+    assert_eq!(response.status(), 307);
+    let location = response.headers()["location"].to_str().unwrap();
+    let second = location.strip_suffix(path).unwrap();
+    let none = json!({"op": "second_count", "eq": 0});
+    assert_eq!(
+        run_op(&http, &base, &token, none.clone()).await,
+        json!({"ok": true})
+    );
+
+    let _connection =
+        std::net::TcpStream::connect(second.strip_prefix("http://").unwrap()).unwrap();
+    assert_eq!(run_op(&http, &base, &token, none).await["ok"], false);
+}

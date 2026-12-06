@@ -295,9 +295,12 @@ pub(super) fn checked<T: MaybeSend + 'static>(
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    use api_bones_transport::{PeerPin, PeerPolicy};
+
     use super::*;
     use crate::boundary::session_ended_bytes;
     use crate::call::Notify;
+    use crate::call::peers::tests::presentation;
     use crate::call::signals::{SessionSignals, SignalHost};
     use api_bones_batch::{Identity, RefreshFlights, Refreshed};
     use api_bones_rt::BoxFuture;
@@ -557,6 +560,15 @@ mod tests {
         }
     }
 
+    /// A shared source handed to an env as its own.
+    struct DynSource(Arc<dyn CredentialSource>);
+
+    impl CredentialSource for DynSource {
+        fn current(&self, ask: CredentialAsk) -> CredentialFuture<'_> {
+            self.0.current(ask)
+        }
+    }
+
     fn token(n: usize) -> Credential {
         who("a", &[("authorization", &format!("Bearer {n}"))])
     }
@@ -757,6 +769,22 @@ mod tests {
         }
     }
 
+    /// `env` replays what it walked until the signals `host` made for it hear
+    /// the session end.
+    async fn an_end_drops_the_cached_pages(env: &CallEnv, host: &Joined) {
+        walked(env).await;
+        assert!(
+            walked(env).await.iter().all(|page| page.from_cache),
+            "the walk left a slot to replay from"
+        );
+        let signals = Arc::clone(&host.0.lock().expect("joined")[0]);
+        signals.received(&session_ended_bytes(1));
+        assert!(
+            walked(env).await.iter().all(|page| !page.from_cache),
+            "the ended session's pages are gone"
+        );
+    }
+
     /// Binds `env` twice to one server and walks both: each replays its own
     /// pages, and neither replays the other's.
     async fn caches_apart(env: &CallEnv) {
@@ -771,29 +799,6 @@ mod tests {
         CallEnv::new(source(token(1))).with_revision_cache(api_bones_page::RevisionCache::default())
     }
 
-    fn presentation() -> api_bones_transport::ClientPresentation {
-        use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
-        let issued = |ca: bool| {
-            let key = KeyPair::generate().expect("key");
-            let mut params =
-                CertificateParams::new(vec!["client.test".to_owned()]).expect("params");
-            if ca {
-                params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-            }
-            let certificate = params.self_signed(&key).expect("certificate");
-            (certificate.pem(), key.serialize_pem())
-        };
-        let (trust, _) = issued(true);
-        let (chain, key) = issued(false);
-        api_bones_transport::ClientPresentation::from_pem(
-            trust.as_bytes(),
-            chain.as_bytes(),
-            key.into_bytes(),
-            &[],
-        )
-        .expect("usable")
-    }
-
     fn authority() -> String {
         use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
         let key = KeyPair::generate().expect("key");
@@ -802,16 +807,23 @@ mod tests {
         params.self_signed(&key).expect("certificate").pem()
     }
 
+    fn pinned(ids: &[&str]) -> Arc<dyn PeerPolicy> {
+        let ids = ids.iter().map(|&id| id.to_owned()).collect();
+        Arc::new(PeerPin::new(Arc::new(ids)).expect("SPIFFE IDs"))
+    }
+
     #[test]
     fn trusting_replaces_the_anchor_and_the_expected_peers_and_keeps_the_identity() {
-        let env = CallEnv::anonymous().presenting(presentation());
+        let env = CallEnv::anonymous().presenting(presentation(&["spiffe://prod/expected"]));
         let held = |env: &CallEnv| env.admitted().expect("usable").expect("presented");
-        let ids = |ids: &[&str]| ids.iter().map(|&id| id.to_owned()).collect::<Vec<_>>();
         let first = env
-            .trusting(&authority(), &ids(&["spiffe://prod/old"]))
+            .trusting(&authority(), pinned(&["spiffe://prod/old"]))
             .expect("trusted");
         let second = first
-            .trusting(&authority(), &ids(&["spiffe://prod/b", "spiffe://prod/a"]))
+            .trusting(
+                &authority(),
+                pinned(&["spiffe://prod/b", "spiffe://prod/a"]),
+            )
             .expect("trusted again");
         let (before, after) = (held(&first), held(&second));
         assert_ne!(
@@ -824,25 +836,65 @@ mod tests {
         };
         let chain = |text: &str| text.split(", peers").next().map(str::to_owned);
         assert_eq!(chain(&shown(&held(&env))), chain(&shown(&after)));
-        assert!(!shown(&after).contains("spiffe://prod/old"));
-        assert!(shown(&after).contains(r#"{"spiffe://prod/a", "spiffe://prod/b"}"#));
+        assert!(after.identity().peers().is_empty());
+        let accepted = after.policy().expect("policed").accepted(None);
+        assert_eq!(
+            accepted.expect("a set").into_iter().collect::<Vec<_>>(),
+            ["spiffe://prod/a", "spiffe://prod/b"]
+        );
+    }
+
+    async fn bearer(env: &CallEnv) -> Vec<(String, Vec<u8>)> {
+        let read = env.credentials.current(CredentialAsk::default()).await;
+        read.expect("read").headers
+    }
+
+    #[tokio::test]
+    async fn new_credentials_keep_the_presentation_and_policy_and_nothing_of_the_old_source() {
+        let policy = pinned(&["spiffe://prod/a"]);
+        let (_, old) = cached_env()
+            .presenting(presentation(&[]))
+            .trusting(&authority(), Arc::clone(&policy))
+            .expect("trusted")
+            .at("https://widgets.example")
+            .expect("bound");
+        walked(&old).await;
+        let new = old.clone().with_credentials(source(token(2)));
+        let held = |env: &CallEnv| env.admitted().expect("usable").expect("presented");
+        let (before, after) = (held(&old), held(&new));
+        assert!(Arc::ptr_eq(after.policy().expect("policed"), &policy));
+        assert_eq!(before.anchor().fingerprint(), after.anchor().fingerprint());
+        assert_eq!(bearer(&new).await, token(2).headers);
+        assert_eq!(bearer(&old).await, token(1).headers);
+        assert!(walked(&new).await.iter().all(|page| !page.from_cache));
+    }
+
+    #[tokio::test]
+    async fn an_unbound_env_with_new_credentials_never_returns_to_the_old_source() {
+        let new = cached_env().with_credentials(source(token(2)));
+        let rebound = new
+            .clone()
+            .with_revision_cache(api_bones_page::RevisionCache::default());
+        for env in [new, rebound] {
+            assert_eq!(bearer(&env).await, token(2).headers);
+        }
     }
 
     #[test]
-    fn trusting_refuses_an_env_without_an_identity_a_bad_anchor_and_a_bad_peer() {
+    fn trusting_refuses_an_env_without_an_identity_and_a_bad_anchor() {
+        let policy = || pinned(&["spiffe://prod/a"]);
         let refused = CallEnv::anonymous()
-            .trusting(&authority(), &[])
+            .trusting(&authority(), policy())
             .expect_err("no identity");
         assert_eq!(refused.code, crate::NO_CLIENT_IDENTITY);
         assert_eq!(refused.connect_code.as_wire(), "failed_precondition");
-        let env = CallEnv::anonymous().presenting(presentation());
+        let env = CallEnv::anonymous().presenting(presentation(&[]));
         let unusable = CallEnv::anonymous()
             .stating_presentation(Err(ConnectError::invalid_argument("unusable")));
         for refused in [
-            env.trusting("", &[]),
-            env.trusting("not a certificate", &[]),
-            env.trusting(&authority(), &["https://a".to_owned()]),
-            unusable.trusting(&authority(), &[]),
+            env.trusting("", policy()),
+            env.trusting("not a certificate", policy()),
+            unusable.trusting(&authority(), policy()),
         ] {
             let refused = refused.expect_err("unusable");
             assert_eq!(refused.connect_code.as_wire(), "invalid_argument");
@@ -857,7 +909,7 @@ mod tests {
 
     #[tokio::test]
     async fn envs_presenting_a_client_identity_share_no_cached_pages() {
-        caches_apart(&cached_env().presenting(presentation())).await;
+        caches_apart(&cached_env().presenting(presentation(&[]))).await;
     }
 
     /// Binds a cached env once and applies `set` to two clones of it: the
@@ -886,7 +938,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_client_identity_set_after_binding_shares_no_cached_pages() {
-        caches_apart_when_set_after_binding(|env| env.presenting(presentation())).await;
+        caches_apart_when_set_after_binding(|env| env.presenting(presentation(&[]))).await;
     }
 
     #[tokio::test]
@@ -894,7 +946,7 @@ mod tests {
         let shared = api_bones_page::RevisionCache::default();
         for env in [
             cached_env().with_cookie_jar(Some(jar())),
-            cached_env().presenting(presentation()),
+            cached_env().presenting(presentation(&[])),
         ] {
             let bound = env.at("https://widgets.example").expect("bound").1;
             let one = bound.clone().with_revision_cache(shared.clone());
@@ -909,7 +961,7 @@ mod tests {
         let bound = |url: &str| CallEnv::anonymous().at(url).expect("bound").1;
         let elsewhere = bound("https://other.example").with_cookie_jar(Some(jar()));
         assert!(elsewhere.admitted().is_err());
-        let insecure = bound("http://widgets.example").presenting(presentation());
+        let insecure = bound("http://widgets.example").presenting(presentation(&[]));
         assert!(insecure.admitted().is_err());
         let admitted = bound("https://widgets.example").with_cookie_jar(Some(jar()));
         assert!(admitted.admitted().is_ok());
@@ -917,7 +969,7 @@ mod tests {
 
     #[test]
     fn a_client_identity_admits_only_an_https_server_and_replaces_the_workload_identity() {
-        let env = CallEnv::anonymous().presenting(presentation());
+        let env = CallEnv::anonymous().presenting(presentation(&[]));
         assert!(
             env.at("https://billing.prod.svc.cluster.local:8443")
                 .is_ok()
@@ -950,17 +1002,71 @@ mod tests {
             .at("http://widgets.example")
             .expect("a URI")
             .1;
-        walked(&env).await;
-        assert!(
-            walked(&env).await.iter().all(|page| page.from_cache),
-            "the walk left a slot to replay from"
-        );
-        let signals = Arc::clone(&host.0.lock().expect("joined")[0]);
-        signals.received(&session_ended_bytes(1));
-        assert!(
-            walked(&env).await.iter().all(|page| !page.from_cache),
-            "the ended session's pages are gone"
-        );
+        an_end_drops_the_cached_pages(&env, &host).await;
+    }
+
+    #[tokio::test]
+    async fn an_end_signalled_after_the_source_was_replaced_drops_the_pages_cached_since() {
+        let host = Joined::default();
+        let env = cached_env()
+            .with_signals(Arc::new(host.clone()))
+            .at("http://widgets.example")
+            .expect("a URI")
+            .1
+            .with_credentials(source(token(2)));
+        an_end_drops_the_cached_pages(&env, &host).await;
+    }
+
+    /// One call through `env` of a server that refuses the first token and
+    /// answers the `authorization` any later one carried.
+    async fn answered_past_the_first_token(env: CallEnv) -> Result<Vec<u8>, crate::Error> {
+        env.call("acme.v1.Widgets", "GetWidget")
+            .unary(
+                api_bones::connect::Idempotency::NoSideEffects,
+                |attempt| async move {
+                    let sent = attempt
+                        .headers()
+                        .iter()
+                        .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+                        .map(|(_, value)| value.clone())
+                        .unwrap_or_default();
+                    if sent == b"Bearer 1" {
+                        Err(ConnectError::unauthenticated("expired"))
+                    } else {
+                        Ok(sent)
+                    }
+                },
+            )
+            .await
+    }
+
+    #[tokio::test]
+    async fn a_replaced_source_is_refreshed_apart_from_a_flight_the_old_env_holds_open() {
+        let old = Lab::new(token(1), Ok(token(2)));
+        old.gate.store(false, Ordering::SeqCst);
+        let env = CallEnv::new(DynSource(old.source()))
+            .at("http://widgets.example")
+            .expect("a URI")
+            .1;
+        let mut held = Box::pin(answered_past_the_first_token(env.clone()));
+        while old.refreshed() == 0 {
+            assert!(poll_once(&mut held).is_pending());
+            tokio::task::yield_now().await;
+        }
+        let new = Lab::new(token(1), Ok(token(3)));
+        let replaced = env.with_credentials(DynSource(new.source()));
+        let answer = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            answered_past_the_first_token(replaced),
+        )
+        .await
+        .expect("no wait on the old env's flight")
+        .expect("renewed");
+        assert_eq!(answer, b"Bearer 3");
+        assert_eq!((old.refreshed(), new.refreshed()), (1, 1));
+        assert!(poll_once(&mut held).is_pending(), "the old flight is open");
+        old.gate.store(true, Ordering::SeqCst);
+        assert_eq!(held.await.expect("renewed"), b"Bearer 2");
     }
 
     #[tokio::test]

@@ -15,9 +15,10 @@
 //! [`HttpTransport::anchored`] (the caller's anchor is the only trust) or
 //! [`HttpTransport::presenting`] (the same, presenting a client certificate).
 //! [`HttpTransport::anchored_with`] and [`HttpTransport::presenting_with`] add
-//! a [`PeerPolicy`], which admits the server by the SPIFFE IDs it accepts in
-//! place of a name of the URL host and then checks the verified chain. The
-//! anchor and destination rules run first: a policy only refuses.
+//! a [`PeerPolicy`], whose `admits` decides on the server's one SPIFFE ID (by
+//! default, membership in the set it accepts) in place of a name of the URL
+//! host, and which then checks the verified chain. The anchor and destination
+//! rules run first: a policy only refuses.
 //!
 //! Three behaviours hold on every constructor.
 //!
@@ -146,18 +147,37 @@ mod pool;
 #[cfg(not(target_arch = "wasm32"))]
 mod replay;
 #[cfg(not(target_arch = "wasm32"))]
+mod socket;
+#[cfg(not(target_arch = "wasm32"))]
 mod transport;
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
+mod wire;
 
 use std::time::Duration;
 
+// Outside `identity`, which a browser build without `node-exchange` lacks,
+// while every build has to name this refusal.
+mod peer_set {
+    /// A request pinned to a set of peers that cannot be verified: no trust
+    /// root of the set, or a transport that does not honor it.
+    pub const PEER_SET_UNANCHORED: &str = "PEER_SET_UNANCHORED";
+}
+/// The refusal codes a browser build names; it runs no workload identity policy.
+#[cfg(all(target_arch = "wasm32", not(feature = "node-exchange")))]
+pub mod identity {
+    pub use crate::peer_set::PEER_SET_UNANCHORED;
+}
+
 #[cfg(not(target_arch = "wasm32"))]
-pub use body::ResponseBody;
+pub use body::{ResponseBody, ResponseBodyError};
 #[cfg(not(target_arch = "wasm32"))]
 pub use classify::{NeverRan, failed_to_connect, never_ran, reach_of};
+#[cfg(feature = "testkit")]
+pub use client_identity::ClientIdentityPem;
 #[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
 pub use client_identity::{
     ClientIdentity, ClientIdentityError, ClientPresentation, MAX_CLIENT_CHAIN_CERTIFICATES,
-    MAX_CLIENT_PEM,
+    MAX_CLIENT_PEM, PeerPin,
 };
 #[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
 pub use cookies::{CookieJar, JarContents, JarHolder, SessionCookie};
@@ -168,6 +188,19 @@ pub use fetch::{FetchBody, HttpTransport, forget_session_csrf};
 pub use policy::PeerPolicy;
 #[cfg(not(target_arch = "wasm32"))]
 pub use transport::HttpTransport;
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
+pub use wire::{
+    PresentedIdentity, TlsVersion, WireErrorCode, WireFacts, WireRecorder, WireStage,
+    stream_was_reset, wire_facts,
+};
+#[cfg(feature = "testkit")]
+pub use zeroize::Zeroizing;
+
+/// Marks a request nobody waits for, such as a watch kept for the life of the
+/// process, as a request extension. Under Node its connection does not keep
+/// the process alive; no other host reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Background;
 
 /// Whether a request for `uri` takes the session-bearing path, on which a
 /// browser sends its cookies: every path but one under a `public` first
@@ -181,7 +214,9 @@ pub fn takes_session_path(uri: &http::Uri) -> bool {
 pub(crate) const CSRF_HEADER: &str = "x-csrf-token";
 
 /// The headers that identify the caller. A public request and a request to an
-/// anchored peer carry none, on every lane.
+/// anchored peer carry none of the request's own, on every lane. A request
+/// pinned to a peer set sends one of them, `authorization`, and only with the
+/// value its `PeerPin` carries; on the public lane it sends none.
 const IDENTIFYING: [&str; 4] = [
     "authorization",
     "brefwiz-relayed-credential",

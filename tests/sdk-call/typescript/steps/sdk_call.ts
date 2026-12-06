@@ -13,6 +13,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { createServer as createTcpServer, type AddressInfo, type Server as TcpServer } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { inspect } from "node:util";
 import { setFlagsFromString } from "node:v8";
@@ -29,7 +30,7 @@ import type { LabelWatch } from "@brefwiz/api-bones-test-service-sdk";
 
 import { Provider } from "./provider_process.ts";
 import type { CallerChange } from "./provider_process.ts";
-import { AmbientContextManager, beginScenario, describe, endScenario, installTracer, joinNumbers, numbersIn, pause, recording, settle } from "./lane_support.ts";
+import { AmbientContextManager, beginScenario, carryBaggage, carryNoBaggage, describe, endScenario, installTracer, joinNumbers, numbersIn, pause, recording, settle } from "./lane_support.ts";
 import type { CatalogPackage, CatalogsHeld, Sdk, Settled } from "./lane_support.ts";
 import type { Label, View } from "./object_support.ts";
 import { partPagesOf, readFirstPage, refusalOf, shared, startServer, stopServer } from "./shared_steps.ts";
@@ -223,10 +224,14 @@ export class SdkCallWorld extends World {
     return this.answers(subject, this.caller.org, this.caller.authorization);
   }
 
+  /** A header the credential source answers beside its own. */
+  credentialHeader: string | undefined;
+
   /** A fresh credential object, so a host never sees one it answered before mutated in place. */
   private answers(subject: string, org: string, authorization: string): Credential {
-    this.answered = { subject, org, headers: { authorization, "x-sdk-call-scenario": this.token } };
-    return { subject, org, headers: { authorization, "x-sdk-call-scenario": this.token } };
+    const extra: Record<string, string> = this.credentialHeader === undefined ? {} : { [this.credentialHeader]: "from-the-credential" };
+    this.answered = { subject, org, headers: { authorization, "x-sdk-call-scenario": this.token, ...extra } };
+    return { subject, org, headers: { authorization, "x-sdk-call-scenario": this.token, ...extra } };
   }
 
   /**
@@ -256,7 +261,29 @@ Before({ tags: "@sdk-call" }, async function (this: SdkCallWorld, { pickle }) {
   provider.onCallerChange = (change) => this.adopt(change);
 });
 
+/** The server a redirect points at, and the connections made to it. */
+let secondServer: { server: TcpServer; connections: number } | undefined;
+
+Given("the server redirects to a second server", async function (this: SdkCallWorld) {
+  const server = createTcpServer((socket) => {
+    second.connections += 1;
+    socket.destroy();
+  });
+  const second = { server, connections: 0 };
+  secondServer = second;
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await this.provider.configure({ redirectTo: `http://127.0.0.1:${(server.address() as AddressInfo).port}` });
+});
+
+/** A request needs a connection, so a server no one connected to saw none. */
+Then("the second server saw {int} request\\(s)", function (count: number) {
+  assert.ok(secondServer, "a Given started the second server");
+  assert.equal(secondServer.connections, count);
+});
+
 After({ tags: "@sdk-call" }, async function (this: SdkCallWorld) {
+  secondServer?.server.close();
+  secondServer = undefined;
   await this.walk?.return?.().catch(() => undefined);
   await this.watch?.return?.().catch(() => undefined);
   provider.onCallerChange = undefined;
@@ -356,6 +383,14 @@ Given("the caller is inside the trace {string} at the span {string}", function (
   this.trace = trace.setSpanContext(ROOT_CONTEXT, { traceId, spanId, traceFlags: 1, isRemote: true });
 });
 
+Given("the server answers with the baggage {string}", async function (this: SdkCallWorld, baggage: string) {
+  await this.provider.configure({ answerBaggage: baggage });
+});
+
+Given("the caller carries the baggage {string}", function (this: SdkCallWorld, text: string) {
+  carryBaggage(text);
+});
+
 Given("the caller's identity changes to {string} before the first send", function (this: SdkCallWorld, subject: string) {
   this.changeBeforeSend = subject;
 });
@@ -378,6 +413,10 @@ Given("the caller's credential source cannot answer", function (this: SdkCallWor
 /** A source that rejects and one that cannot answer are one failure to the core: it answers nothing. */
 Given("the caller's credential source rejects", function (this: SdkCallWorld) {
   this.sourceBroken = true;
+});
+
+Given("the credential source answers a credential with the header {string}", function (this: SdkCallWorld, header: string) {
+  this.credentialHeader = header;
 });
 
 Given("the caller's credential source answers after {int} ms", function (this: SdkCallWorld, millis: number) {
@@ -511,6 +550,11 @@ async function getWidget(world: SdkCallWorld, id: string): Promise<void> {
 
 When("the caller gets the widget {string} through the SDK", async function (this: SdkCallWorld, id: string) {
   await getWidget(this, id);
+});
+
+Given("the caller got the widget {string} once", async function (this: SdkCallWorld, id: string) {
+  await getWidget(this, id);
+  assert.equal(this.refusal, undefined, `the first call succeeds: ${String(this.refusal)}`);
 });
 
 When("the caller gets the widget {string} through the SDK in {int} concurrent calls", async function (this: SdkCallWorld, id: string, calls: number) {
@@ -780,6 +824,20 @@ Given("the caller has opened a list of the numbers inside that trace through the
   } finally {
     ambient.enter(outer);
   }
+});
+
+Given("the caller has opened a list of the numbers inside that baggage through the SDK", async function (this: SdkCallWorld) {
+  const sdk = this.opened ?? (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize }));
+  this.opened = sdk;
+  this.list = sdk.numbersClient.list();
+});
+
+When("the caller walks the opened list by pages outside that baggage", async function (this: SdkCallWorld) {
+  assert.ok(this.list, "a Given opened the list");
+  carryNoBaggage();
+  const walked = await walkNumbers(this.list.pages());
+  this.pagesRead = [...this.pagesRead, ...walked.pages];
+  this.refusal = walked.refusal ?? this.refusal;
 });
 
 When("the caller walks the opened list by pages outside that trace", async function (this: SdkCallWorld) {
@@ -1270,6 +1328,16 @@ async function seenRequests(world: SdkCallWorld) {
   return seen;
 }
 
+Then("every request the server saw carried the baggage {string}", async function (this: SdkCallWorld, expected: string) {
+  const seen = await seenRequests(this);
+  for (const request of seen) assert.equal(request.baggage, expected);
+});
+
+Then("every request the server saw carried no baggage", async function (this: SdkCallWorld) {
+  const seen = await seenRequests(this);
+  for (const request of seen) assert.equal(request.baggage, undefined);
+});
+
 Then("every request the server saw carried a valid traceparent", async function (this: SdkCallWorld) {
   for (const request of await seenRequests(this)) assert.ok(isTraceparent(request.traceparent), `not a traceparent: ${request.traceparent}`);
 });
@@ -1342,6 +1410,13 @@ Then("the tracer recorded {int} client spans named {string} under the span of th
   const clients = spans.started.filter((span) => span.kind === SpanKind.CLIENT && span.name === name);
   assert.equal(clients.length, count, `client spans: ${spans.started.map((span) => span.name)}`);
   for (const span of clients) assert.equal(parentOf(span), this.walkSpan.spanContext().spanId, `the span ${span.name} is not under the walk`);
+});
+
+/** Neither a key nor a value of the baggage appears anywhere in a span. */
+Then("no span the tracer started names the baggage {string}", function (baggage: string) {
+  assert.ok(spans.started.length > 0, "the tracer started no span");
+  const recorded = renderedSpans();
+  for (const part of baggage.split(/[,=;]/)) assert.ok(!recorded.includes(part), `${part} is in ${recorded}`);
 });
 
 Then("every span the tracer recorded ended", function () {
@@ -1475,6 +1550,10 @@ Then("the echoed fields are the eight the caller sent", function (this: SdkCallW
   assert.equal(this.echoed.note, "kept");
   assert.equal(this.echoed.limit, -3);
   assert.equal(this.echoed.serial, 9007199254740993n);
+  // `note` is declared `debug_redact`: it reads as sent and prints redacted.
+  for (const out of [JSON.stringify(this.echoed), inspect(this.echoed)]) {
+    assert.ok(out.includes("[redacted]") && !out.includes("kept"), out);
+  }
 });
 
 Then("the static answer is {int}", function (this: SdkCallWorld, expected: number) {

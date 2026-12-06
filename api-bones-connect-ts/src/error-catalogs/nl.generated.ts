@@ -48,7 +48,17 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.validation.length.title": "Lengte is niet toegestaan.",
   "bones.validation.format.title": "Indeling is ongeldig.",
   "bones.validation.email.title": "Voer een geldig e-mailadres in.",
+  "bones.errors.INSECURE_IN_FLEET.title": "Onbeveiligde verbinding geweigerd",
+  "bones.errors.INSECURE_IN_FLEET.description": "Deze dienst maakt deel uit van de vloot en is alleen via https bereikbaar.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "Workload-identiteit niet beschikbaar",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "Deze host heeft geen workload-identiteit, dus kan de dienst niet worden aangeroepen.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "Workload-identiteit onbruikbaar",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "De workload-identiteit van deze aanroeper noemt geen dienst, dus kan deze de vloot niet aanroepen.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "Dienstidentiteit geweigerd",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "De dienst die antwoordde, is niet de dienst die is aangeroepen, dus is de aanroep gestopt.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "Clientidentiteit ontbreekt",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "Deze aanroeper heeft geen clientidentiteit om te tonen en kan daarom geen verbinding maken met een andere server."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Deze aanroeper heeft geen clientidentiteit om te tonen en kan daarom geen verbinding maken met een andere server.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "Dienstcertificaat geweigerd",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "De certificaatketen van de dienst die antwoordde, doorstond de controles van de aanroeper niet, dus is de aanroep gestopt."
 };
 export default catalog;

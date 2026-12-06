@@ -5,6 +5,17 @@
   "package": "@brefwiz/api-bones-test-service-sdk",
   "methods": [
     {
+      "export": "api_bones__EventsClient__background_watch",
+      "type": "EventsClient",
+      "rust": "background_watch",
+      "typescript": "backgroundWatch",
+      "surface": "sdk-node-transport",
+      "kind": "stream",
+      "endpoints": [
+        "contract.v1.EventsService/Watch"
+      ]
+    },
+    {
       "export": "api_bones__EventsClient__watch",
       "type": "EventsClient",
       "rust": "watch",
@@ -90,11 +101,29 @@
       ]
     },
     {
+      "export": "api_bones__PinnedCredential__repin",
+      "type": "PinnedCredential",
+      "rust": "repin",
+      "typescript": "repin",
+      "surface": "sdk-credential-peers",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
       "export": "api_bones__SessionClient__hold_credential",
       "type": "SessionClient",
       "rust": "hold_credential",
       "typescript": "holdCredential",
       "surface": "sdk-object-credential",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
+      "export": "api_bones__SessionClient__hold_pinned_credential",
+      "type": "SessionClient",
+      "rust": "hold_pinned_credential",
+      "typescript": "holdPinnedCredential",
+      "surface": "sdk-credential-peers",
       "kind": "sync",
       "endpoints": []
     },

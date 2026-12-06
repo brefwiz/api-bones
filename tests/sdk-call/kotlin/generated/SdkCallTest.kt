@@ -12,7 +12,7 @@ class SdkCallTest {
     companion object {
         @JvmStatic
         @BeforeClass
-        fun pin() = SdkCallKit.pin("5cc920731d5e9318a67215eb708519982670e75c29097af88460871da3af331e", "bf4ad2ef0eef7c1b159a8bf3614756c34d53526ea4a77d5cf70e51343e87d1aa")
+        fun pin() = SdkCallKit.pin("4fb60c778780e735edaa120549054c35ae04d8627489f615337f70ade40345e9", "926de4e592bfbf8519db3c712a9efcdb237c8f637215764702face81ab5a7da5")
     }
 
     @Test
@@ -4578,5 +4578,669 @@ class SdkCallTest {
         op(OpRef(step = 5, stepText = "the caller received the pages \"1,2|3\"", index = 7, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o2", "[[1,2],[3]]") }
         fixture(OpRef(step = 6, stepText = "the server saw 2 request(s)", index = 8, op = "fixture", kind = "fixture"), "{\"eq\":2,\"op\":\"count\"}")
         fixture(OpRef(step = 7, stepText = "every request the server saw carried a traceparent in the trace \"0af7651916cd43dd8448eb211c80319c\" under a span other than \"b7ad6b7169203331\"", index = 9, op = "fixture", kind = "fixture"), "{\"not_span\":\"b7ad6b7169203331\",\"op\":\"traceparent_in\",\"trace\":\"0af7651916cd43dd8448eb211c80319c\"}")
+    }
+
+    @Test
+    fun every_kind_of_call_carries_the_caller_s_baggage_the_widgets_server_has_the_widget_w2_named_bolt_the_caller_gets_the_widget_w1_through_the_sdk_the_response_is_the_widget_w1_named_anvil() = SdkCallKit.scenario(
+        title = "Every kind of call carries the caller's baggage [the widgets server has the widget \"w2\" named \"Bolt\", the caller gets the widget \"w1\" through the SDK, the response is the widget \"w1\" named \"Anvil\"]",
+        slug = "every_kind_of_call_carries_the_caller_s_baggage_the_widgets_server_has_the_widget_w2_named_bolt_the_caller_gets_the_widget_w1_through_the_sdk_the_response_is_the_widget_w1_named_anvil",
+        opsExpected = 8,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        fixture(OpRef(step = 1, stepText = "the widgets server has the widget \"w2\" named \"Bolt\"", index = 1, op = "fixture", kind = "fixture"), "{\"id\":\"w2\",\"name\":\"Bolt\",\"op\":\"widget\"}")
+        op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        op(OpRef(step = 3, stepText = "the caller carries the baggage \"userId=alice,isProduction=false\"", index = 3, op = "host.baggage", kind = "host")) { Unit }
+        val r_o1Opened = op(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2 = op(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the SDK", index = 5, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
+            val started = System.nanoTime()
+            val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1", trace = CallTrace(baggage = "userId=alice,isProduction=false")) } }
+            out.took(started)
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            t
+        }
+        op(OpRef(step = 5, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 6, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
+        fixture(OpRef(step = 6, stepText = "every request the server saw carried the baggage \"userId=alice,isProduction=false\"", index = 7, op = "fixture", kind = "fixture"), "{\"eq\":\"userId=alice,isProduction=false\",\"op\":\"baggage\"}")
+    }
+
+    @Test
+    fun every_kind_of_call_carries_the_caller_s_baggage_the_numbers_server_has_the_pages_1_2_3_the_caller_walks_the_numbers_list_by_pages_through_the_sdk_the_caller_received_the_pages_1_2_3() = SdkCallKit.scenario(
+        title = "Every kind of call carries the caller's baggage [the numbers server has the pages \"1,2|3\", the caller walks the numbers list by pages through the SDK, the caller received the pages \"1,2|3\"]",
+        slug = "every_kind_of_call_carries_the_caller_s_baggage_the_numbers_server_has_the_pages_1_2_3_the_caller_walks_the_numbers_list_by_pages_through_the_sdk_the_caller_received_the_pages_1_2_3",
+        opsExpected = 10,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        fixture(OpRef(step = 1, stepText = "the numbers server has the pages \"1,2|3\"", index = 1, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3]]}")
+        op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        op(OpRef(step = 3, stepText = "the caller carries the baggage \"userId=alice,isProduction=false\"", index = 3, op = "host.baggage", kind = "host")) { Unit }
+        val r_o1Opened = op(OpRef(step = 4, stepText = "the caller walks the numbers list by pages through the SDK", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 4, stepText = "the caller walks the numbers list by pages through the SDK", index = 5, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list(trace = CallTrace(baggage = "userId=alice,isProduction=false")) }
+            t.value?.let { out.handle(it) }
+            out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o2 by Held(r_o2Opened)
+        val r_o3 = op(OpRef(step = 4, stepText = "the caller walks the numbers list by pages through the SDK", index = 6, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
+            val started = System.nanoTime()
+            val t = taken { r_o2.span }
+            out.took(started)
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            t
+        }
+        val r_o4 = op(OpRef(step = 4, stepText = "the caller walks the numbers list by pages through the SDK", index = 7, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
+            val pages = mutableListOf<Any?>()
+            val items = mutableListOf<Any?>()
+            val started = System.nanoTime()
+            val t = taken {
+                r_o2.pages().collect { page ->
+                    val items0 = page.items.map { Projector.item(it, "value") }
+                    val room = items0.size
+                    items.addAll(items0.take(room))
+                    if (items0.size <= room) pages.add(Projector.pageOf(page.items, page.hasNext, page.fromCache, page.revision != null, "value")) }
+            }
+            out.took(started)
+            val over = t.refusal == null
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2")
+            t
+        }
+        op(OpRef(step = 5, stepText = "the caller received the pages \"1,2|3\"", index = 8, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o2", "[[1,2],[3]]") }
+        fixture(OpRef(step = 6, stepText = "every request the server saw carried the baggage \"userId=alice,isProduction=false\"", index = 9, op = "fixture", kind = "fixture"), "{\"eq\":\"userId=alice,isProduction=false\",\"op\":\"baggage\"}")
+    }
+
+    @Test
+    fun every_kind_of_call_carries_the_caller_s_baggage_the_widget_w1_has_the_parts_p1_p2_the_caller_lists_the_parts_of_the_widget_w1_through_the_sdk_the_caller_received_the_part_pages_p1_p2() = SdkCallKit.scenario(
+        title = "Every kind of call carries the caller's baggage [the widget \"w1\" has the parts \"p1|p2\", the caller lists the parts of the widget \"w1\" through the SDK, the caller received the part pages \"p1|p2\"]",
+        slug = "every_kind_of_call_carries_the_caller_s_baggage_the_widget_w1_has_the_parts_p1_p2_the_caller_lists_the_parts_of_the_widget_w1_through_the_sdk_the_caller_received_the_part_pages_p1_p2",
+        opsExpected = 10,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        fixture(OpRef(step = 1, stepText = "the widget \"w1\" has the parts \"p1|p2\"", index = 1, op = "fixture", kind = "fixture"), "{\"op\":\"parts\",\"pages\":[[\"p1\"],[\"p2\"]],\"widget\":\"w1\"}")
+        op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        op(OpRef(step = 3, stepText = "the caller carries the baggage \"userId=alice,isProduction=false\"", index = 3, op = "host.baggage", kind = "host")) { Unit }
+        val r_o1Opened = op(OpRef(step = 4, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 4, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 5, op = "list.open", kind = "sdk", member = "listWidgetParts", idiom = "list")) {
+            val t = taken { r_o1.widgetsClient.listWidgetParts(widgetId = "w1", trace = CallTrace(baggage = "userId=alice,isProduction=false")) }
+            t.value?.let { out.handle(it) }
+            out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o2 by Held(r_o2Opened)
+        val r_o3 = op(OpRef(step = 4, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 6, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
+            val started = System.nanoTime()
+            val t = taken { r_o2.span }
+            out.took(started)
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            t
+        }
+        val r_o4 = op(OpRef(step = 4, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 7, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
+            val pages = mutableListOf<Any?>()
+            val items = mutableListOf<Any?>()
+            val started = System.nanoTime()
+            val t = taken {
+                r_o2.pages().collect { page ->
+                    val items0 = page.items.map { Projector.item(it, "name") }
+                    val room = items0.size
+                    items.addAll(items0.take(room))
+                    if (items0.size <= room) pages.add(Projector.pageOf(page.items, page.hasNext, page.fromCache, page.revision != null, "name")) }
+            }
+            out.took(started)
+            val over = t.refusal == null
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[\"p1\",\"p2\"],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[\"p1\"],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[\"p2\"],\"revision\":true}],\"refusal\":null}", "o2")
+            t
+        }
+        op(OpRef(step = 5, stepText = "the caller received the part pages \"p1|p2\"", index = 8, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o2", "[[\"p1\"],[\"p2\"]]") }
+        fixture(OpRef(step = 6, stepText = "every request the server saw carried the baggage \"userId=alice,isProduction=false\"", index = 9, op = "fixture", kind = "fixture"), "{\"eq\":\"userId=alice,isProduction=false\",\"op\":\"baggage\"}")
+    }
+
+    @Test
+    fun every_kind_of_call_carries_the_caller_s_baggage_the_widgets_server_has_the_widget_w2_named_bolt_the_caller_gets_the_widgets_w1_w2_through_the_sdk_the_batch_delivered_the_widgets_w1_anvil_w2_bolt_in_request_order() = SdkCallKit.scenario(
+        title = "Every kind of call carries the caller's baggage [the widgets server has the widget \"w2\" named \"Bolt\", the caller gets the widgets \"w1,w2\" through the SDK, the batch delivered the widgets \"w1=Anvil,w2=Bolt\" in request order]",
+        slug = "every_kind_of_call_carries_the_caller_s_baggage_the_widgets_server_has_the_widget_w2_named_bolt_the_caller_gets_the_widgets_w1_w2_through_the_sdk_the_batch_delivered_the_widgets_w1_anvil_w2_bolt_in_request_order",
+        opsExpected = 9,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        fixture(OpRef(step = 1, stepText = "the widgets server has the widget \"w2\" named \"Bolt\"", index = 1, op = "fixture", kind = "fixture"), "{\"id\":\"w2\",\"name\":\"Bolt\",\"op\":\"widget\"}")
+        op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        op(OpRef(step = 3, stepText = "the caller carries the baggage \"userId=alice,isProduction=false\"", index = 3, op = "host.baggage", kind = "host")) { Unit }
+        val r_o1Opened = op(OpRef(step = 4, stepText = "the caller gets the widgets \"w1,w2\" through the SDK", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 4, stepText = "the caller gets the widgets \"w1,w2\" through the SDK", index = 5, op = "batch.open", kind = "sdk", member = "batchGetWidgets")) {
+            val t = taken { r_o1.widgetsClient.batchGetWidgets(listOf("w1", "w2"), trace = CallTrace(baggage = "userId=alice,isProduction=false")) }
+            t.value?.let { out.handle(it) }
+            out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o2 by Held(r_o2Opened)
+        val r_o3 = op(OpRef(step = 4, stepText = "the caller gets the widgets \"w1,w2\" through the SDK", index = 6, op = "batch.read", kind = "sdk", member = "BatchItem.Found(item)", idiom = "batch")) {
+            val started = System.nanoTime()
+            val t = taken { r_o2.toList().flatten() }
+            out.took(started)
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.values(it.map { item -> Projector.value((item as BatchItem.Found).item) }) }, "{\"kind\":\"values\",\"of\":[{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w2\",\"kind\":\"\",\"name\":\"Bolt\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}]}", "o2")
+            t
+        }
+        op(OpRef(step = 5, stepText = "the batch delivered the widgets \"w1=Anvil,w2=Bolt\" in request order", index = 7, op = "expect.batch", kind = "expect", member = "BatchItem.Found(item)")) { Judge.batch(out, "o3", "[{\"id\":\"w1\",\"name\":\"Anvil\"},{\"id\":\"w2\",\"name\":\"Bolt\"}]", true) }
+        fixture(OpRef(step = 6, stepText = "every request the server saw carried the baggage \"userId=alice,isProduction=false\"", index = 8, op = "fixture", kind = "fixture"), "{\"eq\":\"userId=alice,isProduction=false\",\"op\":\"baggage\"}")
+    }
+
+    @Test
+    fun every_kind_of_call_carries_the_caller_s_baggage_the_events_server_streams_2_ticks_the_caller_watches_the_events_through_the_sdk_the_caller_received_the_ticks_0_1() = SdkCallKit.scenario(
+        title = "Every kind of call carries the caller's baggage [the events server streams 2 ticks, the caller watches the events through the SDK, the caller received the ticks \"0,1\"]",
+        slug = "every_kind_of_call_carries_the_caller_s_baggage_the_events_server_streams_2_ticks_the_caller_watches_the_events_through_the_sdk_the_caller_received_the_ticks_0_1",
+        opsExpected = 9,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        fixture(OpRef(step = 1, stepText = "the events server streams 2 ticks", index = 1, op = "fixture", kind = "fixture"), "{\"count\":2,\"op\":\"ticks\"}")
+        op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        op(OpRef(step = 3, stepText = "the caller carries the baggage \"userId=alice,isProduction=false\"", index = 3, op = "host.baggage", kind = "host")) { Unit }
+        val r_o1Opened = op(OpRef(step = 4, stepText = "the caller watches the events through the SDK", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 4, stepText = "the caller watches the events through the SDK", index = 5, op = "watch.open", kind = "sdk", member = "watch")) {
+            val t = taken { r_o1.eventsClient.watch(2u, trace = CallTrace(baggage = "userId=alice,isProduction=false")) }
+            t.value?.let { out.handle(it) }
+            out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o2 by Held(r_o2Opened)
+        val r_o3 = op(OpRef(step = 4, stepText = "the caller watches the events through the SDK", index = 6, op = "watch.collect", kind = "sdk", idiom = "stream")) {
+            val ticks = mutableListOf<Any?>()
+            val started = System.nanoTime()
+            val t = taken { out.stream("o2") { r_o2.pullIn(out.scope) }.collect { tick -> ticks.add(Projector.tick(tick)) } }
+            out.took(started)
+            out.record("o3", Projector.ticks(ticks, t.refusal, listOf<String>()), "{\"kind\":\"ticks\",\"refusal\":null,\"ticks\":[0,1]}", "o2")
+            t
+        }
+        op(OpRef(step = 5, stepText = "the caller received the ticks \"0,1\"", index = 7, op = "expect.ticks", kind = "expect")) { Judge.ticks(out, "o2", "[0,1]") }
+        fixture(OpRef(step = 6, stepText = "every request the server saw carried the baggage \"userId=alice,isProduction=false\"", index = 8, op = "fixture", kind = "fixture"), "{\"eq\":\"userId=alice,isProduction=false\",\"op\":\"baggage\"}")
+    }
+
+    @Test
+    fun a_call_with_no_baggage_sends_none() = SdkCallKit.scenario(
+        title = "A call with no baggage sends none",
+        slug = "a_call_with_no_baggage_sends_none",
+        opsExpected = 6,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller gets the widget \"w1\" through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2 = op(OpRef(step = 2, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
+            val started = System.nanoTime()
+            val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
+            out.took(started)
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            t
+        }
+        op(OpRef(step = 3, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 4, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
+        fixture(OpRef(step = 4, stepText = "every request the server saw carried no baggage", index = 5, op = "fixture", kind = "fixture"), "{\"op\":\"no_baggage\"}")
+    }
+
+    @Test
+    fun baggage_travels_on_a_call_that_starts_a_new_trace() = SdkCallKit.scenario(
+        title = "Baggage travels on a call that starts a new trace",
+        slug = "baggage_travels_on_a_call_that_starts_a_new_trace",
+        opsExpected = 8,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        op(OpRef(step = 2, stepText = "the caller carries the baggage \"userId=alice,isProduction=false\"", index = 2, op = "host.baggage", kind = "host")) { Unit }
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
+            val started = System.nanoTime()
+            val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1", trace = CallTrace(baggage = "userId=alice,isProduction=false")) } }
+            out.took(started)
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            t
+        }
+        op(OpRef(step = 4, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 5, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
+        fixture(OpRef(step = 5, stepText = "every request the server saw carried a valid traceparent", index = 6, op = "fixture", kind = "fixture"), "{\"op\":\"traceparent_valid\"}")
+        fixture(OpRef(step = 6, stepText = "every request the server saw carried the baggage \"userId=alice,isProduction=false\"", index = 7, op = "fixture", kind = "fixture"), "{\"eq\":\"userId=alice,isProduction=false\",\"op\":\"baggage\"}")
+    }
+
+    @Test
+    fun a_malformed_baggage_entry_is_dropped_whole_and_the_call_succeeds() = SdkCallKit.scenario(
+        title = "A malformed baggage entry is dropped whole and the call succeeds",
+        slug = "a_malformed_baggage_entry_is_dropped_whole_and_the_call_succeeds",
+        opsExpected = 7,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        op(OpRef(step = 2, stepText = "the caller carries the baggage \"good=1,bad key=2,also=3;p=1,x=%zz,emoji=é\"", index = 2, op = "host.baggage", kind = "host")) { Unit }
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
+            val started = System.nanoTime()
+            val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1", trace = CallTrace(baggage = "good=1,bad key=2,also=3;p=1,x=%zz,emoji=é")) } }
+            out.took(started)
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            t
+        }
+        op(OpRef(step = 4, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 5, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
+        fixture(OpRef(step = 5, stepText = "every request the server saw carried the baggage \"good=1,also=3;p=1\"", index = 6, op = "fixture", kind = "fixture"), "{\"eq\":\"good=1,also=3;p=1\",\"op\":\"baggage\"}")
+    }
+
+    @Test
+    fun baggage_entries_past_the_64th_are_dropped() = SdkCallKit.scenario(
+        title = "Baggage entries past the 64th are dropped",
+        slug = "baggage_entries_past_the_64th_are_dropped",
+        opsExpected = 7,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        op(OpRef(step = 2, stepText = "the caller carries the baggage \"k1=1,k2=2,k3=3,k4=4,k5=5,k6=6,k7=7,k8=8,k9=9,k10=10,k11=11,k12=12,k13=13,k14=14,k15=15,k16=16,k17=17,k18=18,k19=19,k20=20,k21=21,k22=22,k23=23,k24=24,k25=25,k26=26,k27=27,k28=28,k29=29,k30=30,k31=31,k32=32,k33=33,k34=34,k35=35,k36=36,k37=37,k38=38,k39=39,k40=40,k41=41,k42=42,k43=43,k44=44,k45=45,k46=46,k47=47,k48=48,k49=49,k50=50,k51=51,k52=52,k53=53,k54=54,k55=55,k56=56,k57=57,k58=58,k59=59,k60=60,k61=61,k62=62,k63=63,k64=64,k65=65\"", index = 2, op = "host.baggage", kind = "host")) { Unit }
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
+            val started = System.nanoTime()
+            val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1", trace = CallTrace(baggage = "k1=1,k2=2,k3=3,k4=4,k5=5,k6=6,k7=7,k8=8,k9=9,k10=10,k11=11,k12=12,k13=13,k14=14,k15=15,k16=16,k17=17,k18=18,k19=19,k20=20,k21=21,k22=22,k23=23,k24=24,k25=25,k26=26,k27=27,k28=28,k29=29,k30=30,k31=31,k32=32,k33=33,k34=34,k35=35,k36=36,k37=37,k38=38,k39=39,k40=40,k41=41,k42=42,k43=43,k44=44,k45=45,k46=46,k47=47,k48=48,k49=49,k50=50,k51=51,k52=52,k53=53,k54=54,k55=55,k56=56,k57=57,k58=58,k59=59,k60=60,k61=61,k62=62,k63=63,k64=64,k65=65")) } }
+            out.took(started)
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            t
+        }
+        op(OpRef(step = 4, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 5, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
+        fixture(OpRef(step = 5, stepText = "every request the server saw carried the baggage \"k1=1,k2=2,k3=3,k4=4,k5=5,k6=6,k7=7,k8=8,k9=9,k10=10,k11=11,k12=12,k13=13,k14=14,k15=15,k16=16,k17=17,k18=18,k19=19,k20=20,k21=21,k22=22,k23=23,k24=24,k25=25,k26=26,k27=27,k28=28,k29=29,k30=30,k31=31,k32=32,k33=33,k34=34,k35=35,k36=36,k37=37,k38=38,k39=39,k40=40,k41=41,k42=42,k43=43,k44=44,k45=45,k46=46,k47=47,k48=48,k49=49,k50=50,k51=51,k52=52,k53=53,k54=54,k55=55,k56=56,k57=57,k58=58,k59=59,k60=60,k61=61,k62=62,k63=63,k64=64\"", index = 6, op = "fixture", kind = "fixture"), "{\"eq\":\"k1=1,k2=2,k3=3,k4=4,k5=5,k6=6,k7=7,k8=8,k9=9,k10=10,k11=11,k12=12,k13=13,k14=14,k15=15,k16=16,k17=17,k18=18,k19=19,k20=20,k21=21,k22=22,k23=23,k24=24,k25=25,k26=26,k27=27,k28=28,k29=29,k30=30,k31=31,k32=32,k33=33,k34=34,k35=35,k36=36,k37=37,k38=38,k39=39,k40=40,k41=41,k42=42,k43=43,k44=44,k45=45,k46=46,k47=47,k48=48,k49=49,k50=50,k51=51,k52=52,k53=53,k54=54,k55=55,k56=56,k57=57,k58=58,k59=59,k60=60,k61=61,k62=62,k63=63,k64=64\",\"op\":\"baggage\"}")
+    }
+
+    @Test
+    fun a_baggage_entry_that_would_pass_8192_bytes_is_dropped_whole_and_a_later_one_that_fits_is_kept() = SdkCallKit.scenario(
+        title = "A baggage entry that would pass 8192 bytes is dropped whole and a later one that fits is kept",
+        slug = "a_baggage_entry_that_would_pass_8192_bytes_is_dropped_whole_and_a_later_one_that_fits_is_kept",
+        opsExpected = 7,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        op(OpRef(step = 2, stepText = "the caller carries the baggage \"a=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,b=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,c=1\"", index = 2, op = "host.baggage", kind = "host")) { Unit }
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
+            val started = System.nanoTime()
+            val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1", trace = CallTrace(baggage = "a=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,b=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,c=1")) } }
+            out.took(started)
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            t
+        }
+        op(OpRef(step = 4, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 5, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
+        fixture(OpRef(step = 5, stepText = "every request the server saw carried the baggage \"a=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,c=1\"", index = 6, op = "fixture", kind = "fixture"), "{\"eq\":\"a=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,c=1\",\"op\":\"baggage\"}")
+    }
+
+    @Test
+    fun a_duplicated_baggage_key_is_sent_twice_in_order() = SdkCallKit.scenario(
+        title = "A duplicated baggage key is sent twice, in order",
+        slug = "a_duplicated_baggage_key_is_sent_twice_in_order",
+        opsExpected = 7,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        op(OpRef(step = 2, stepText = "the caller carries the baggage \"k=1,k=2\"", index = 2, op = "host.baggage", kind = "host")) { Unit }
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
+            val started = System.nanoTime()
+            val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1", trace = CallTrace(baggage = "k=1,k=2")) } }
+            out.took(started)
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            t
+        }
+        op(OpRef(step = 4, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 5, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
+        fixture(OpRef(step = 5, stepText = "every request the server saw carried the baggage \"k=1,k=2\"", index = 6, op = "fixture", kind = "fixture"), "{\"eq\":\"k=1,k=2\",\"op\":\"baggage\"}")
+    }
+
+    @Test
+    fun every_page_of_a_list_opened_inside_a_caller_s_baggage_carries_it_when_walked_outside() = SdkCallKit.scenario(
+        title = "Every page of a list opened inside a caller's baggage carries it when walked outside",
+        slug = "every_page_of_a_list_opened_inside_a_caller_s_baggage_carries_it_when_walked_outside",
+        opsExpected = 11,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3]]}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        op(OpRef(step = 2, stepText = "the caller carries the baggage \"userId=alice,isProduction=false\"", index = 2, op = "host.baggage", kind = "host")) { Unit }
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers inside that baggage through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers inside that baggage through the SDK", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list(trace = CallTrace(baggage = "userId=alice,isProduction=false")) }
+            t.value?.let { out.handle(it) }
+            out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o2 by Held(r_o2Opened)
+        val r_o3 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers inside that baggage through the SDK", index = 5, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
+            val started = System.nanoTime()
+            val t = taken { r_o2.span }
+            out.took(started)
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            t
+        }
+        op(OpRef(step = 4, stepText = "the caller walks the opened list by pages outside that baggage", index = 6, op = "host.baggage", kind = "host")) { Unit }
+        val r_o4 = op(OpRef(step = 4, stepText = "the caller walks the opened list by pages outside that baggage", index = 7, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
+            val pages = mutableListOf<Any?>()
+            val items = mutableListOf<Any?>()
+            val started = System.nanoTime()
+            val t = taken {
+                r_o2.pages().collect { page ->
+                    val items0 = page.items.map { Projector.item(it, "value") }
+                    val room = items0.size
+                    items.addAll(items0.take(room))
+                    if (items0.size <= room) pages.add(Projector.pageOf(page.items, page.hasNext, page.fromCache, page.revision != null, "value")) }
+            }
+            out.took(started)
+            val over = t.refusal == null
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2")
+            t
+        }
+        op(OpRef(step = 5, stepText = "the caller received the pages \"1,2|3\"", index = 8, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o2", "[[1,2],[3]]") }
+        fixture(OpRef(step = 6, stepText = "the server saw 2 request(s)", index = 9, op = "fixture", kind = "fixture"), "{\"eq\":2,\"op\":\"count\"}")
+        fixture(OpRef(step = 7, stepText = "every request the server saw carried the baggage \"userId=alice,isProduction=false\"", index = 10, op = "fixture", kind = "fixture"), "{\"eq\":\"userId=alice,isProduction=false\",\"op\":\"baggage\"}")
+    }
+
+    @Test
+    fun a_retried_send_carries_the_same_baggage() = SdkCallKit.scenario(
+        title = "A retried send carries the same baggage",
+        slug = "a_retried_send_carries_the_same_baggage",
+        opsExpected = 9,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        fixture(OpRef(step = 2, stepText = "the widgets server refuses the first 1 requests as unavailable", index = 2, op = "fixture", kind = "fixture"), "{\"first\":1,\"kind\":\"unavailable\",\"op\":\"refuse\",\"service\":\"widgets\"}")
+        op(OpRef(step = 3, stepText = "the caller carries the baggage \"userId=alice,isProduction=false\"", index = 3, op = "host.baggage", kind = "host")) { Unit }
+        val r_o1Opened = op(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2 = op(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the SDK", index = 5, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
+            val started = System.nanoTime()
+            val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1", trace = CallTrace(baggage = "userId=alice,isProduction=false")) } }
+            out.took(started)
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            t
+        }
+        op(OpRef(step = 5, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 6, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
+        fixture(OpRef(step = 6, stepText = "the server saw 2 request(s)", index = 7, op = "fixture", kind = "fixture"), "{\"eq\":2,\"op\":\"count\"}")
+        fixture(OpRef(step = 7, stepText = "every request the server saw carried the baggage \"userId=alice,isProduction=false\"", index = 8, op = "fixture", kind = "fixture"), "{\"eq\":\"userId=alice,isProduction=false\",\"op\":\"baggage\"}")
+    }
+
+    @Test
+    fun a_credential_that_names_a_trace_header_is_refused_before_any_send_traceparent() = SdkCallKit.scenario(
+        title = "A credential that names a trace header is refused before any send [traceparent]",
+        slug = "a_credential_that_names_a_trace_header_is_refused_before_any_send_traceparent",
+        opsExpected = 7,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        op(OpRef(step = 2, stepText = "the credential source answers a credential with the header \"traceparent\"", index = 2, op = "host.source", kind = "host")) { host.source("answers_with_header", 0L, "", "", header = "traceparent") }
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
+            val started = System.nanoTime()
+            val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
+            out.took(started)
+            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"The resource has changed since you loaded it. Please refresh and try again.\",\"text\":\"Out of date\"},\"fr\":{\"hint\":\"La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.\",\"text\":\"Données obsolètes\"}},\"message\":\"the credential carries a trace header\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}")
+            t
+        }
+        op(OpRef(step = 4, stepText = "the call is refused with the code \"PRECONDITION_FAILED\" from the emitter \"\" with the platform code \"PRECONDITION_FAILED\" and the Connect code \"failed_precondition\"", index = 5, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"emitter\":\"\",\"platform\":\"PRECONDITION_FAILED\"}") }
+        fixture(OpRef(step = 5, stepText = "the server saw 0 request(s)", index = 6, op = "fixture", kind = "fixture"), "{\"eq\":0,\"op\":\"count\"}")
+    }
+
+    @Test
+    fun a_credential_that_names_a_trace_header_is_refused_before_any_send_tracestate() = SdkCallKit.scenario(
+        title = "A credential that names a trace header is refused before any send [tracestate]",
+        slug = "a_credential_that_names_a_trace_header_is_refused_before_any_send_tracestate",
+        opsExpected = 7,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        op(OpRef(step = 2, stepText = "the credential source answers a credential with the header \"tracestate\"", index = 2, op = "host.source", kind = "host")) { host.source("answers_with_header", 0L, "", "", header = "tracestate") }
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
+            val started = System.nanoTime()
+            val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
+            out.took(started)
+            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"The resource has changed since you loaded it. Please refresh and try again.\",\"text\":\"Out of date\"},\"fr\":{\"hint\":\"La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.\",\"text\":\"Données obsolètes\"}},\"message\":\"the credential carries a trace header\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}")
+            t
+        }
+        op(OpRef(step = 4, stepText = "the call is refused with the code \"PRECONDITION_FAILED\" from the emitter \"\" with the platform code \"PRECONDITION_FAILED\" and the Connect code \"failed_precondition\"", index = 5, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"emitter\":\"\",\"platform\":\"PRECONDITION_FAILED\"}") }
+        fixture(OpRef(step = 5, stepText = "the server saw 0 request(s)", index = 6, op = "fixture", kind = "fixture"), "{\"eq\":0,\"op\":\"count\"}")
+    }
+
+    @Test
+    fun a_credential_that_names_a_trace_header_is_refused_before_any_send_baggage() = SdkCallKit.scenario(
+        title = "A credential that names a trace header is refused before any send [baggage]",
+        slug = "a_credential_that_names_a_trace_header_is_refused_before_any_send_baggage",
+        opsExpected = 7,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        op(OpRef(step = 2, stepText = "the credential source answers a credential with the header \"baggage\"", index = 2, op = "host.source", kind = "host")) { host.source("answers_with_header", 0L, "", "", header = "baggage") }
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
+            val started = System.nanoTime()
+            val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
+            out.took(started)
+            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"The resource has changed since you loaded it. Please refresh and try again.\",\"text\":\"Out of date\"},\"fr\":{\"hint\":\"La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.\",\"text\":\"Données obsolètes\"}},\"message\":\"the credential carries a trace header\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}")
+            t
+        }
+        op(OpRef(step = 4, stepText = "the call is refused with the code \"PRECONDITION_FAILED\" from the emitter \"\" with the platform code \"PRECONDITION_FAILED\" and the Connect code \"failed_precondition\"", index = 5, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"emitter\":\"\",\"platform\":\"PRECONDITION_FAILED\"}") }
+        fixture(OpRef(step = 5, stepText = "the server saw 0 request(s)", index = 6, op = "fixture", kind = "fixture"), "{\"eq\":0,\"op\":\"count\"}")
+    }
+
+    @Test
+    fun a_credential_that_names_a_trace_header_is_refused_before_any_send_baggage_2() = SdkCallKit.scenario(
+        title = "A credential that names a trace header is refused before any send [Baggage]",
+        slug = "a_credential_that_names_a_trace_header_is_refused_before_any_send_baggage_2",
+        opsExpected = 7,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        op(OpRef(step = 2, stepText = "the credential source answers a credential with the header \"Baggage\"", index = 2, op = "host.source", kind = "host")) { host.source("answers_with_header", 0L, "", "", header = "Baggage") }
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
+            val started = System.nanoTime()
+            val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
+            out.took(started)
+            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"The resource has changed since you loaded it. Please refresh and try again.\",\"text\":\"Out of date\"},\"fr\":{\"hint\":\"La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.\",\"text\":\"Données obsolètes\"}},\"message\":\"the credential carries a trace header\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}")
+            t
+        }
+        op(OpRef(step = 4, stepText = "the call is refused with the code \"PRECONDITION_FAILED\" from the emitter \"\" with the platform code \"PRECONDITION_FAILED\" and the Connect code \"failed_precondition\"", index = 5, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"emitter\":\"\",\"platform\":\"PRECONDITION_FAILED\"}") }
+        fixture(OpRef(step = 5, stepText = "the server saw 0 request(s)", index = 6, op = "fixture", kind = "fixture"), "{\"eq\":0,\"op\":\"count\"}")
+    }
+
+    @Test
+    fun baggage_a_server_answers_with_is_never_sent_on_the_next_call() = SdkCallKit.scenario(
+        title = "Baggage a server answers with is never sent on the next call",
+        slug = "baggage_a_server_answers_with_is_never_sent_on_the_next_call",
+        opsExpected = 10,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        fixture(OpRef(step = 2, stepText = "the server answers with the baggage \"leak=1\"", index = 2, op = "fixture", kind = "fixture"), "{\"baggage\":\"leak=1\",\"op\":\"answer_baggage\"}")
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller got the widget \"w1\" once", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2 = op(OpRef(step = 3, stepText = "the caller got the widget \"w1\" once", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
+            val started = System.nanoTime()
+            val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
+            out.took(started)
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            t
+        }
+        op(OpRef(step = 3, stepText = "the caller got the widget \"w1\" once", index = 5, op = "expect.no_error", kind = "expect")) { Judge.noError(out, "o2") }
+        val r_o3 = op(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the SDK", index = 6, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
+            val started = System.nanoTime()
+            val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
+            out.took(started)
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            t
+        }
+        op(OpRef(step = 5, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 7, op = "expect.value", kind = "expect")) { Judge.value(out, "o3", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
+        fixture(OpRef(step = 6, stepText = "the server saw 2 request(s)", index = 8, op = "fixture", kind = "fixture"), "{\"eq\":2,\"op\":\"count\"}")
+        fixture(OpRef(step = 7, stepText = "every request the server saw carried no baggage", index = 9, op = "fixture", kind = "fixture"), "{\"op\":\"no_baggage\"}")
+    }
+
+    @Test
+    fun baggage_never_reaches_the_spans_the_tracer_records() = SdkCallKit.scenario(
+        title = "Baggage never reaches the spans the tracer records",
+        slug = "baggage_never_reaches_the_spans_the_tracer_records",
+        opsExpected = 8,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        op(OpRef(step = 2, stepText = "the caller carries the baggage \"tenant-secret-key=tenant-secret-value\"", index = 2, op = "host.baggage", kind = "host")) { Unit }
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
+            val started = System.nanoTime()
+            val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1", trace = CallTrace(baggage = "tenant-secret-key=tenant-secret-value")) } }
+            out.took(started)
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            t
+        }
+        op(OpRef(step = 4, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 5, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
+        op(OpRef(step = 5, stepText = "the tracer started 1 client span named \"contract.v1.WidgetsService/GetWidget\"", index = 6, op = "expect.tracer", kind = "expect", idiom = "host.span_end")) { Judge.tracer(out, host.spans(), "[{\"count\":1,\"name\":\"contract.v1.WidgetsService/GetWidget\"}]", null, null) }
+        op(OpRef(step = 6, stepText = "no span the tracer started names the baggage \"tenant-secret-key=tenant-secret-value\"", index = 7, op = "expect.spans_omit", kind = "expect", idiom = "host.span_end")) { Judge.spansOmit(host.spanTexts(), "tenant-secret-key=tenant-secret-value") }
+    }
+
+    @Test
+    fun a_redirect_never_carries_the_baggage_to_another_origin() = SdkCallKit.scenario(
+        title = "A redirect never carries the baggage to another origin",
+        slug = "a_redirect_never_carries_the_baggage_to_another_origin",
+        opsExpected = 8,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        fixture(OpRef(step = 2, stepText = "the server redirects to a second server", index = 2, op = "fixture", kind = "fixture"), "{\"op\":\"redirect_to_second\"}")
+        op(OpRef(step = 3, stepText = "the caller carries the baggage \"userId=alice,isProduction=false\"", index = 3, op = "host.baggage", kind = "host")) { Unit }
+        val r_o1Opened = op(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2 = op(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the SDK", index = 5, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
+            val started = System.nanoTime()
+            val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1", trace = CallTrace(baggage = "userId=alice,isProduction=false")) } }
+            out.took(started)
+            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"INTERNAL_SERVER_ERROR\",\"connect\":\"unknown\",\"formatted\":{\"en\":{\"hint\":\"Something went wrong on our end. Please try again later.\",\"text\":\"Server error\"},\"fr\":{\"hint\":\"Une erreur s'est produite de notre côté. Veuillez réessayer ultérieurement.\",\"text\":\"Erreur serveur\"}},\"message\":\"HTTP error 307: \",\"platform\":\"INTERNAL_SERVER_ERROR\",\"retryable\":false}}")
+            t
+        }
+        op(OpRef(step = 5, stepText = "the call is refused with the code \"INTERNAL_SERVER_ERROR\" from the emitter \"\" with the platform code \"INTERNAL_SERVER_ERROR\" and the Connect code \"unknown\"", index = 6, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"code\":\"INTERNAL_SERVER_ERROR\",\"connect\":\"unknown\",\"emitter\":\"\",\"platform\":\"INTERNAL_SERVER_ERROR\"}") }
+        fixture(OpRef(step = 6, stepText = "the second server saw 0 request(s)", index = 7, op = "fixture", kind = "fixture"), "{\"eq\":0,\"op\":\"second_count\"}")
     }
 }

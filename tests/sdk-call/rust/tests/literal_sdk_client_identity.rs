@@ -4,68 +4,24 @@
 //! certificate, against servers that require one. Every certificate is
 //! made when its scenario runs.
 
+#[path = "support/mtls.rs"]
+mod mtls;
+
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::IpAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use api_bones_batch::{Credential, CredentialAsk, Identity};
 use api_bones_sdk::Error;
 use api_bones_sdk::call::CallEnv;
-use api_bones_sdk_call_fixture::mutual::serve_named;
 use api_bones_test_service_l2::SessionClient;
 use api_bones_transport::ClientPresentation;
 use brefwiz_cucumber_steps::TwoPass;
 use connectrpc::ConnectError;
-use connectrpc::rustls::crypto::aws_lc_rs::default_provider;
-use connectrpc::rustls::pki_types::PrivatePkcs8KeyDer;
-use connectrpc::rustls::server::WebPkiClientVerifier;
-use connectrpc::rustls::{RootCertStore, ServerConfig};
 use cucumber::{World, given, then, when};
-use rcgen::{
-    BasicConstraints, Certificate, CertificateParams, DnType, ExtendedKeyUsagePurpose, IsCa,
-    KeyPair, KeyUsagePurpose, SanType,
-};
-use tokio::net::TcpListener;
-use tokio_rustls::TlsAcceptor;
-
-/// A certificate authority of one scenario.
-struct Authority {
-    cert: Certificate,
-    key: KeyPair,
-}
-
-impl Authority {
-    fn new(name: &str) -> Self {
-        let key = KeyPair::generate().expect("an authority key");
-        let mut params = CertificateParams::new(Vec::new()).expect("authority params");
-        params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-        params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
-        params.distinguished_name.push(DnType::CommonName, name);
-        let cert = params.self_signed(&key).expect("an authority");
-        Self { cert, key }
-    }
-
-    /// A leaf of `usage` named `names`, and its key.
-    fn leaf(
-        &self,
-        common_name: &str,
-        names: Vec<SanType>,
-        usage: ExtendedKeyUsagePurpose,
-    ) -> (Certificate, KeyPair) {
-        let key = KeyPair::generate().expect("a leaf key");
-        let mut params = CertificateParams::new(Vec::new()).expect("leaf params");
-        params
-            .distinguished_name
-            .push(DnType::CommonName, common_name);
-        params.subject_alt_names = names;
-        params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
-        params.extended_key_usages = vec![usage];
-        let cert = params
-            .signed_by(&key, &self.cert, &self.key)
-            .expect("a leaf");
-        (cert, key)
-    }
-}
+use http::HeaderMap;
+use mtls::{Authority, Network};
+use rcgen::{ExtendedKeyUsagePurpose, KeyPair};
 
 /// What one request reached a server with.
 struct Seen {
@@ -73,22 +29,24 @@ struct Seen {
     credential_header: bool,
 }
 
-/// A server that requires a client certificate.
-struct Server {
-    authority: String,
-    seen: Arc<Mutex<Vec<Seen>>>,
-    task: tokio::task::JoinHandle<()>,
+/// What a server counted: its TCP connections and the requests on them.
+#[derive(Default)]
+struct Log {
+    connections: AtomicUsize,
+    requests: Mutex<Vec<Seen>>,
 }
+
+type Server = mtls::Server<Arc<Log>>;
 
 impl Server {
     fn seen<T>(&self, read: impl FnOnce(&[Seen]) -> T) -> T {
-        read(&self.seen.lock().unwrap_or_else(PoisonError::into_inner))
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        self.task.abort();
+        read(
+            &self
+                .log
+                .requests
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
     }
 }
 
@@ -103,8 +61,7 @@ struct Caller {
 
 #[derive(Default, World)]
 struct IdentityWorld {
-    authorities: BTreeMap<String, Authority>,
-    servers: BTreeMap<String, Server>,
+    network: Network<Arc<Log>>,
     callers: BTreeMap<String, Caller>,
     /// What the last `WhoAmI` through the SDK was answered.
     answer: Option<Result<String, Error>>,
@@ -120,16 +77,6 @@ impl std::fmt::Debug for IdentityWorld {
     }
 }
 
-/// The address of the interface the default route leaves by: a certificate is
-/// presented only to a destination that may be dialed, which loopback is not.
-fn routable_ip() -> IpAddr {
-    let probe = std::net::UdpSocket::bind("0.0.0.0:0").expect("a udp socket");
-    probe
-        .connect("192.0.2.1:9")
-        .expect("a route to a public address");
-    probe.local_addr().expect("a local address").ip()
-}
-
 /// What the caller makes of one session.
 struct Holds<'a> {
     authority: &'a str,
@@ -139,18 +86,6 @@ struct Holds<'a> {
 }
 
 impl IdentityWorld {
-    fn authority(&self, name: &str) -> &Authority {
-        self.authorities
-            .get(name)
-            .unwrap_or_else(|| panic!("the contract names no authority {name:?}"))
-    }
-
-    fn server(&self, name: &str) -> &Server {
-        self.servers
-            .get(name)
-            .unwrap_or_else(|| panic!("the contract names no server {name:?}"))
-    }
-
     fn caller(&self, name: &str) -> &Caller {
         self.callers
             .get(name)
@@ -159,14 +94,14 @@ impl IdentityWorld {
 
     /// Opens a session of `name` over a new certificate, as `holds` says.
     fn admit(&mut self, name: &str, holds: &Holds<'_>) {
-        let (leaf, key) = self.authority(holds.authority).leaf(
+        let (leaf, key) = self.network.authority(holds.authority).leaf(
             name,
             Vec::new(),
             ExtendedKeyUsagePurpose::ClientAuth,
         );
-        let trust = holds
-            .trust
-            .map_or_else(String::new, |trust| self.authority(trust).cert.pem());
+        let trust = holds.trust.map_or_else(String::new, |trust| {
+            self.network.authority(trust).cert.pem()
+        });
         let key = if holds.own_key {
             key.serialize_pem()
         } else {
@@ -188,76 +123,34 @@ impl IdentityWorld {
     }
 
     async fn serve(&mut self, name: String, issuer: &str, callers: &str, id: Option<&str>) {
-        let ip = routable_ip();
-        let mut names = vec![SanType::IpAddress(ip)];
-        if let Some(id) = id {
-            names.push(SanType::URI(id.try_into().expect("an IA5 identity")));
-        }
-        let (leaf, key) =
-            self.authority(issuer)
-                .leaf(&name, names, ExtendedKeyUsagePurpose::ServerAuth);
-        let mut roots = RootCertStore::empty();
-        roots
-            .add(self.authority(callers).cert.der().clone())
-            .expect("a root");
-        let provider = Arc::new(default_provider());
-        let verifier =
-            WebPkiClientVerifier::builder_with_provider(Arc::new(roots), Arc::clone(&provider))
-                .build()
-                .expect("a client verifier");
-        let mut config = ServerConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .expect("protocol versions")
-            .with_client_cert_verifier(verifier)
-            .with_single_cert(
-                vec![leaf.der().clone()],
-                PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
-            )
-            .expect("a server config");
-        config.alpn_protocols = vec![b"h2".to_vec()];
-        let acceptor = TlsAcceptor::from(Arc::new(config));
-        let listener = TcpListener::bind((ip, 0)).await.expect("binds");
-        let authority = listener.local_addr().expect("an address").to_string();
-        let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
-        let log = Arc::clone(&seen);
-        let served = name.clone();
-        let task = tokio::spawn(async move {
-            while let Ok((tcp, _)) = listener.accept().await {
-                let acceptor = acceptor.clone();
-                let (log, served) = (Arc::clone(&log), served.clone());
-                tokio::spawn(async move {
-                    let Ok(tls) = acceptor.accept(tcp).await else {
-                        return;
-                    };
-                    let leaf = tls
-                        .get_ref()
-                        .1
-                        .peer_certificates()
-                        .and_then(<[_]>::first)
-                        .map(|leaf| leaf.to_vec())
-                        .expect("a handshake with a client certificate");
-                    serve_named(tls, served, move |headers| {
-                        log.lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .push(Seen {
-                                leaf: leaf.clone(),
-                                credential_header: headers
-                                    .contains_key(http::header::AUTHORIZATION)
-                                    || headers.contains_key(http::header::COOKIE),
-                            });
-                    })
-                    .await;
-                });
-            }
-        });
-        self.servers.insert(
-            name,
-            Server {
-                authority,
-                seen,
-                task,
+        let counted: Arc<Log> = Arc::default();
+        let accepting = Arc::clone(&counted);
+        let log = Arc::clone(&counted);
+        let server = Server::serve(
+            &name,
+            self.network.authority(issuer),
+            self.network.authority(callers),
+            id,
+            counted,
+            move || {
+                accepting.connections.fetch_add(1, Ordering::SeqCst);
             },
-        );
+            move |leaf| {
+                let log = Arc::clone(&log);
+                move |headers: &HeaderMap| {
+                    log.requests
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(Seen {
+                            leaf: leaf.clone(),
+                            credential_header: headers.contains_key(http::header::AUTHORIZATION)
+                                || headers.contains_key(http::header::COOKIE),
+                        });
+                }
+            },
+        )
+        .await;
+        self.network.servers.insert(name, server);
     }
 }
 
@@ -265,7 +158,7 @@ impl IdentityWorld {
 async fn the_authorities(world: &mut IdentityWorld, first: String, second: String, third: String) {
     for name in [first, second, third] {
         let authority = Authority::new(&name);
-        world.authorities.insert(name, authority);
+        world.network.authorities.insert(name, authority);
     }
 }
 
@@ -410,7 +303,7 @@ async fn asks_in_the_clear(world: &mut IdentityWorld, caller: String, server: St
 /// `caller` asks `server` over `scheme` who they are, and the world keeps the
 /// answer.
 async fn ask(world: &mut IdentityWorld, scheme: &str, caller: &str, server: &str) {
-    let base = format!("{scheme}://{}", world.server(server).authority);
+    let base = format!("{scheme}://{}", world.network.server(server).authority);
     let answer = match world.caller(caller).session.clone() {
         Err(error) => Err(error.into()),
         Ok(presentation) => match SessionClient::new(&base, offering_credentials(presentation)) {
@@ -479,6 +372,7 @@ async fn quotes_no_pem(world: &mut IdentityWorld, name: String) {
 #[then(expr = "the server {string} saw the certificate of {string} on its last request")]
 async fn saw_the_certificate(world: &mut IdentityWorld, server: String, caller: String) {
     let last = world
+        .network
         .server(&server)
         .seen(|seen| seen.last().map(|request| request.leaf.clone()));
     assert_eq!(last.as_ref(), Some(&world.caller(&caller).leaf));
@@ -486,7 +380,7 @@ async fn saw_the_certificate(world: &mut IdentityWorld, server: String, caller: 
 
 #[then(expr = "the server {string} saw no authorization or cookie header")]
 async fn saw_no_credential_header(world: &mut IdentityWorld, server: String) {
-    world.server(&server).seen(|seen| {
+    world.network.server(&server).seen(|seen| {
         assert!(!seen.is_empty());
         assert!(seen.iter().all(|request| !request.credential_header));
     });
@@ -494,12 +388,18 @@ async fn saw_no_credential_header(world: &mut IdentityWorld, server: String) {
 
 #[then(expr = "the server {string} saw {int} requests")]
 async fn saw_requests(world: &mut IdentityWorld, server: String, count: usize) {
-    assert_eq!(world.server(&server).seen(<[Seen]>::len), count);
+    assert_eq!(world.network.server(&server).seen(<[Seen]>::len), count);
+}
+
+#[then(expr = "the server {string} accepted {int} connection(s)")]
+async fn accepted_connections(world: &mut IdentityWorld, server: String, count: usize) {
+    let log = &world.network.server(&server).log;
+    assert_eq!(log.connections.load(Ordering::SeqCst), count);
 }
 
 #[then(expr = "the server {string} saw {int} different certificates")]
 async fn saw_certificates(world: &mut IdentityWorld, server: String, count: usize) {
-    let leaves = world.server(&server).seen(|seen| {
+    let leaves = world.network.server(&server).seen(|seen| {
         seen.iter()
             .map(|request| request.leaf.clone())
             .collect::<BTreeSet<_>>()

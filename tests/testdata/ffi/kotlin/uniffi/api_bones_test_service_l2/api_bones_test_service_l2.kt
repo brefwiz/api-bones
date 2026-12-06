@@ -660,6 +660,8 @@ internal object IntegrityCheckingUniffiLib {
     }
     external fun uniffi_api_bones_test_service_l2_checksum_func_api_bones_digits_doubled(
     ): Int
+    external fun uniffi_api_bones_test_service_l2_checksum_func_api_bones_eventsclient_background_watch(
+    ): Int
     external fun uniffi_api_bones_test_service_l2_checksum_func_api_bones_eventsclient_watch(
     ): Int
     external fun uniffi_api_bones_test_service_l2_checksum_func_api_bones_heldcredential_subject(
@@ -783,6 +785,8 @@ external fun uniffi_api_bones_test_service_l2_fn_constructor_widgetsclientffi_ne
 ): Long
 external fun uniffi_api_bones_test_service_l2_fn_func_api_bones_digits_doubled(`args`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+external fun uniffi_api_bones_test_service_l2_fn_func_api_bones_eventsclient_background_watch(`client`: Long,`args`: RustBuffer.ByValue,`ctx`: RustBufferFfiCallCtx.ByValue,
+): Long
 external fun uniffi_api_bones_test_service_l2_fn_func_api_bones_eventsclient_watch(`client`: Long,`args`: RustBuffer.ByValue,`ctx`: RustBufferFfiCallCtx.ByValue,
 ): Long
 external fun uniffi_api_bones_test_service_l2_fn_func_api_bones_heldcredential_subject(`client`: Long,`args`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -957,6 +961,9 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_digits_doubled() != 37189) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_eventsclient_background_watch() != 14345) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_eventsclient_watch() != 11893) {
@@ -3307,6 +3314,21 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
     )
     }
     
+
+    @Throws(FfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+     suspend fun `apiBonesEventsclientBackgroundWatch`(`client`: EventsClientFfi, `args`: kotlin.ByteArray, `ctx`: FfiCallCtx) : FfiHandle {
+        return uniffiRustCallAsync(
+        UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_eventsclient_background_watch(FfiConverterTypeEventsClientFfi.lower(`client`),FfiConverterByteArray.lower(`args`),FfiConverterTypeFfiCallCtx.lower(`ctx`),),
+        { future, callback, continuation -> UniffiLib.ffi_api_bones_test_service_l2_rust_future_poll_u64(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_api_bones_test_service_l2_rust_future_complete_u64(future, continuation) },
+        { future -> UniffiLib.ffi_api_bones_test_service_l2_rust_future_free_u64(future) },
+        // lift function
+        { FfiConverterTypeFfiHandle.lift(it) },
+        // Error FFI converter
+        FfiExceptionExternalErrorHandler,
+    )
+    }
 
     @Throws(FfiException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")

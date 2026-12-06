@@ -5,7 +5,8 @@
 //! `bones.sdk.v1.CallError` message it crosses as into its own error class.
 //! The fields are `code`, `emitter`, `platform`, the Connect code, `message`,
 //! `args` and, when present, the page detail (a list that failed part-way),
-//! the wait a refusal named and the field violations it carried.
+//! the wait a refusal named, the field violations it carried and the socket
+//! facts of the attempt that failed.
 //!
 //! A refusal the Layer 2 core makes itself carries the emitter `bones` and no
 //! catalog key of its own, so a host renders the text of its platform code.
@@ -18,6 +19,7 @@ use api_bones::connect::{
     ConnectCode, ErrorArg, ValidationFailureDetail, error_info, violations_of,
 };
 use api_bones_page::{PageError, PageErrorKind, reason};
+use api_bones_transport::{WireFacts, wire_facts};
 use buffa_types::google::protobuf::Timestamp;
 use connectrpc::ConnectError;
 
@@ -46,6 +48,35 @@ pub(crate) fn is_sdk_refusal(error: &ConnectError) -> bool {
     error
         .source_arc()
         .is_some_and(|cause| cause.downcast_ref::<SdkRefusal>().is_some())
+}
+
+/// The socket facts the SDK read from a send's own record, for an error that
+/// carries none. The type is private to the crate, so only the SDK states them.
+#[derive(Debug)]
+struct SdkWire(WireFacts);
+
+impl fmt::Display for SdkWire {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("socket facts of the attempt")
+    }
+}
+
+impl std::error::Error for SdkWire {}
+
+/// `error` carrying `facts`. It replaces the error's source, so it is for an
+/// error that has none to keep.
+pub(crate) fn with_sdk_wire(error: ConnectError, facts: WireFacts) -> ConnectError {
+    error.with_source(SdkWire(facts))
+}
+
+/// The socket facts of `error`: the transport's own, else the ones the SDK
+/// attached.
+fn wire_of(error: &ConnectError) -> Option<WireFacts> {
+    wire_facts(error).cloned().or_else(|| {
+        error
+            .source_arc()
+            .and_then(|cause| cause.downcast_ref::<SdkWire>().map(|wire| wire.0.clone()))
+    })
 }
 
 /// The emitter of a refusal the Layer 2 core makes itself.
@@ -80,6 +111,8 @@ pub const WORKLOAD_IDENTITY_UNAVAILABLE: &str =
 pub const UNUSABLE_PEER_IDENTITY: &str = api_bones_transport::identity::UNUSABLE_PEER_IDENTITY;
 /// The server did not present the identity of the peer the call is for.
 pub const PEER_IDENTITY_REFUSED: &str = api_bones_transport::identity::PEER_IDENTITY_REFUSED;
+/// The caller's peer policy refused the server's verified chain.
+pub const PEER_CHAIN_REFUSED: &str = api_bones_transport::identity::PEER_CHAIN_REFUSED;
 /// An in-fleet call over a scheme other than `https`.
 pub const INSECURE_IN_FLEET: &str = api_bones_transport::identity::INSECURE_IN_FLEET;
 /// An anchored peer presented a chain its anchor does not vouch for, or one that
@@ -226,8 +259,8 @@ pub struct Error {
     /// `details`, so a `Result` carrying an `Error` stays small.
     pub args: Box<BTreeMap<String, Arg>>,
     /// The rarely present members, read through [`Error::page`],
-    /// [`Error::retry_after`] and [`Error::violations`]; one box keeps a
-    /// `Result` carrying an `Error` small.
+    /// [`Error::retry_after`], [`Error::violations`] and [`Error::wire`]; one
+    /// box keeps a `Result` carrying an `Error` small.
     details: Option<Box<Details>>,
 }
 
@@ -240,6 +273,8 @@ struct Details {
     retry_after: Option<Duration>,
     /// The field violations the refusal carried, in detail order.
     violations: Vec<ValidationFailureDetail>,
+    /// The socket facts of the failed attempt.
+    wire: Option<WireFacts>,
 }
 
 impl Error {
@@ -371,7 +406,6 @@ impl Error {
     }
 
     /// The env has no client identity to present to another server.
-    #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
     pub(crate) fn no_client_identity() -> Self {
         Self::local_mapped(
             ConnectCode::FailedPrecondition,
@@ -475,11 +509,30 @@ impl Error {
             .map_or(&[], |details| details.violations.as_slice())
     }
 
+    /// The socket facts of the failed attempt. Absent for a server-answered
+    /// error, for a refusal made before any dial, and always in a browser,
+    /// whose `fetch` exposes no socket.
+    #[must_use]
+    pub fn wire(&self) -> Option<&WireFacts> {
+        self.details
+            .as_ref()
+            .and_then(|details| details.wire.as_ref())
+    }
+
     /// The same error, carrying the violations of a refusal.
     #[must_use]
     pub(crate) fn with_violations(mut self, violations: Vec<ValidationFailureDetail>) -> Self {
         if !violations.is_empty() {
             self.details.get_or_insert_with(Box::default).violations = violations;
+        }
+        self
+    }
+
+    /// The same error, carrying the socket facts of the failed attempt.
+    #[must_use]
+    pub(crate) fn with_wire(mut self, wire: Option<WireFacts>) -> Self {
+        if let Some(wire) = wire {
+            self.details.get_or_insert_with(Box::default).wire = Some(wire);
         }
         self
     }
@@ -542,6 +595,7 @@ impl From<ConnectError> for Error {
         let platform = platform_of_connect(connect_code);
         let retry_after = named_wait(&error);
         let violations = violations_of(&error);
+        let wire = wire_of(&error);
         let (code, emitter, args) = match error_info(&error) {
             Some(info) => (
                 if info.code.is_empty() {
@@ -566,7 +620,8 @@ impl From<ConnectError> for Error {
             args: Box::new(args),
             details: None,
         }
-        .with_violations(violations);
+        .with_violations(violations)
+        .with_wire(wire);
         match retry_after {
             Some(wait) => failure.with_retry_after(wait),
             None => failure,
@@ -617,6 +672,30 @@ mod tests {
         assert!(!is_sdk_refusal(
             &ConnectError::failed_precondition("x").with_source(std::fmt::Error)
         ));
+    }
+
+    #[test]
+    fn the_socket_facts_the_sdk_attached_are_read_and_kept_on_a_page() {
+        let facts = WireFacts {
+            remote: None,
+            stage: api_bones_transport::WireStage::TcpConnect,
+            tls_version: None,
+            alpn: None,
+            bytes_written: None,
+            bytes_read: None,
+            error_code: api_bones_transport::WireErrorCode::Canceled,
+            presented: None,
+        };
+        let carried = with_sdk_wire(ConnectError::canceled("gone"), facts.clone());
+        assert_eq!(Error::from(carried.clone()).wire(), Some(&facts));
+        let paged = Error::from(carried).on_page(PageKind::Rpc, 1, 2);
+        assert_eq!(paged.wire(), Some(&facts));
+        for bare in [
+            ConnectError::canceled("gone"),
+            ConnectError::canceled("gone").with_source(std::fmt::Error),
+        ] {
+            assert_eq!(Error::from(bare).wire(), None);
+        }
     }
 
     fn throttle(retry_after: &str) -> ConnectError {

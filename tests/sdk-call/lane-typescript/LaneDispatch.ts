@@ -12,7 +12,7 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import type { DescMessage, MessageShape } from "@bufbuild/protobuf";
 import * as wkt from "@bufbuild/protobuf/wkt";
-import { INVALID_SPAN_CONTEXT, ROOT_CONTEXT, SpanKind, SpanStatusCode, context, propagation, trace } from "@opentelemetry/api";
+import { INVALID_SPAN_CONTEXT, ROOT_CONTEXT, SpanKind, SpanStatusCode, context, createContextKey, propagation, trace } from "@opentelemetry/api";
 import type {
   Attributes,
   Context,
@@ -22,11 +22,14 @@ import type {
   SpanContext,
   SpanOptions,
   SpanStatus,
+  TextMapGetter,
+  TextMapPropagator,
+  TextMapSetter,
   TimeInput,
   Tracer,
   TracerProvider,
 } from "@opentelemetry/api";
-import { W3CTraceContextPropagator } from "@opentelemetry/core";
+import { CompositePropagator, W3CTraceContextPropagator } from "@opentelemetry/core";
 import { mapCallError } from "@brefwiz/api-bones-sdk-runtime";
 import type { BatchItem, ListCall, Page, SdkSession } from "@brefwiz/api-bones-sdk-runtime";
 import type * as Pkg from "@brefwiz/api-bones-test-service-sdk";
@@ -36,6 +39,7 @@ import { freshInstance } from "@brefwiz/fresh-instance";
 import {
   BatchChunkSchema,
   CallErrorSchema,
+  CookieJarStateSchema,
   CredentialAnswerSchema,
   FormatResultSchema,
   FormatResult_FormattedSchema,
@@ -60,6 +64,7 @@ import {
   HandleOp_Kind,
   HelloSchema,
   HostCallSchema,
+  InterfaceCallSchema,
   ItemSchema,
   OpenedClientSchema,
   OpenedSdkSchema,
@@ -68,10 +73,11 @@ import {
   UnitSchema,
   UnsupportedSchema,
 } from "./pb/bones/sdk/testkit/v1/lane_pb.js";
-import type { Call, Catalog, ChildFrame, Command, Gc, HandleOp, HostAnswer, HostCall, Open, Report } from "./pb/bones/sdk/testkit/v1/lane_pb.js";
+import type { Call, Catalog, ChildFrame, Command, Gc, HandleOp, HostAnswer, HostCall, Open, Report, Testkit } from "./pb/bones/sdk/testkit/v1/lane_pb.js";
 
 /** Every export the dispatch below calls, with the surface that names it; the harness refuses a run that leaves out an export of a surface it executes or carries one `l2-methods.json` does not list. */
 const EXPORTS: readonly (readonly [string, string])[] = [
+  ["api_bones__EventsClient__background_watch", "sdk-node-transport"],
   ["api_bones__EventsClient__watch", "sdk-call"],
   ["api_bones__HeldCredential__subject", "sdk-object-credential"],
   ["api_bones__LabelWatch__read", "sdk-host-interface"],
@@ -81,7 +87,9 @@ const EXPORTS: readonly (readonly [string, string])[] = [
   ["api_bones__NumbersClient__clamp", "sdk-call"],
   ["api_bones__NumbersClient__echo_fields", "sdk-call"],
   ["api_bones__NumbersClient__list", "sdk-call"],
+  ["api_bones__PinnedCredential__repin", "sdk-credential-peers"],
   ["api_bones__SessionClient__hold_credential", "sdk-object-credential"],
+  ["api_bones__SessionClient__hold_pinned_credential", "sdk-credential-peers"],
   ["api_bones__SessionClient__open_session", "sdk-browser-host"],
   ["api_bones__SessionClient__who_am_i", "sdk-browser-host"],
   ["api_bones__WidgetView__kind_is", "sdk-object"],
@@ -144,6 +152,16 @@ const OVERFLOW = 3;
 type Outcome = Report["outcome"];
 type Answer = HostAnswer["answer"];
 type Ask = HostCall["ask"];
+/**
+ * Asks one method of a host interface the parent implements, by its Rust name
+ * and its encoded arguments. `now` blocks this thread for the answer; `later`
+ * answers by message, so a bound the wrapper keeps fires while the parent still
+ * holds the ask, and abandons the ask when `signal` aborts.
+ */
+interface AskInterface {
+  now(method: string, args: Uint8Array): boolean | Uint8Array;
+  later(method: string, args: Uint8Array, signal: AbortSignal): Promise<Uint8Array>;
+}
 
 /** The module instance of the wrapper the lane drives: a fresh one per run and per reset, so no instance carries the catalogs or revisions of an earlier scenario. */
 let W: typeof Pkg;
@@ -338,7 +356,8 @@ class Bridge {
     const frame = fromBinary(ChildFrameSchema, this.#body.slice(0, length));
     Atomics.compareExchange(this.#control, 0, ANSWERED, WAITING);
     if (frame.frame.case !== "hostAnswer") return this.fault("the slot holds a frame that is not a host answer");
-    if (frame.frame.value.answer.case === "error") return this.fault(frame.frame.value.answer.value.message);
+    // A host interface that refuses fails its method; any other refusal is a fault of the lane.
+    if (frame.frame.value.answer.case === "error" && ask.case !== "interfaceCall") return this.fault(frame.frame.value.answer.value.message);
     return frame.frame.value.answer;
   }
 
@@ -541,12 +560,49 @@ class Feed<T> implements Entry {
   }
 }
 
+/** The `cookieJar` of a client that holds one: every read and write is the harness's jar's, and nothing of it is kept here. */
+function jarOf(bridge: Bridge, host: bigint): SdkSession["cookieJar"] {
+  const read = (): Uint8Array | undefined => {
+    const answer = bridge.askNow(host, { case: "jarLoad", value: create(UnitSchema) });
+    return answer.case === "jarState" ? answer.value : undefined;
+  };
+  if (read() === undefined) return undefined;
+  const load = (): Uint8Array => read() ?? bridge.fault("the harness no longer holds the cookie jar");
+  const state = () => fromBinary(CookieJarStateSchema, load());
+  return {
+    store: {
+      load,
+      store: (bytes) => void bridge.askNow(host, { case: "jarStore", value: bytes }),
+    },
+    get origin() {
+      const { origin } = state();
+      return origin === "" ? undefined : origin;
+    },
+    cookies: () => state().cookies.map(({ name, value }) => ({ name, value })),
+  };
+}
+
+/** The `clientIdentity` of a client that presents one. It holds a private key: nothing here prints it or puts it in a report. */
+async function identityOf(bridge: Bridge, host: bigint): Promise<SdkSession["clientIdentity"]> {
+  const answer = await bridge.ask(host, { case: "clientIdentity", value: create(UnitSchema) });
+  if (answer.case !== "clientIdentity") return undefined;
+  const { chainPem, keyPem, trustPem, peerSpiffeIds } = answer.value;
+  const text = new TextDecoder().decode(keyPem);
+  keyPem.fill(0);
+  const peers = peerSpiffeIds.length === 0 ? {} : { peerSpiffeIds: [...peerSpiffeIds] };
+  return { chainPem, keyPem: text, trustPem, ...peers };
+}
+
 /** The wrapper's `SdkSession`, forwarding each ask of the wrapper to the harness unchanged. */
 async function sessionOf(bridge: Bridge, host: bigint): Promise<SdkSession> {
   const anonymous = await bridge.ask(host, { case: "anonymous", value: create(UnitSchema) });
   const onUnauthenticated = (): void => void bridge.askNow(host, { case: "unauthenticated", value: create(UnitSchema) });
-  if (anonymous.case === "anonymous" && anonymous.value) return { credential: "anonymous", onUnauthenticated };
+  const cookieJar = jarOf(bridge, host);
+  const clientIdentity = await identityOf(bridge, host);
+  const held = { ...(cookieJar === undefined ? {} : { cookieJar }), ...(clientIdentity === undefined ? {} : { clientIdentity }) };
+  if (anonymous.case === "anonymous" && anonymous.value) return { ...held, credential: "anonymous", onUnauthenticated };
   return {
+    ...held,
     onUnauthenticated,
     credential: async ({ refresh, signal }) => {
       const answer = await bridge.ask(host, { case: "credential", value: create(CredentialAskSchema, { refresh }) }, signal);
@@ -717,6 +773,23 @@ async function importedChunks(): Promise<Record<string, number>> {
   return counts;
 }
 
+import { BinaryWriter, WireType } from "@bufbuild/protobuf/wire";
+
+/** The `WidgetClaims` the parent implements. */
+function hostWidgetClaims(ask: AskInterface): Pkg.WidgetClaims {
+  return {
+    claim: (a0, a1) => ask.now("claim", new BinaryWriter().tag(1, WireType.LengthDelimited).string(a0).tag(2, WireType.Varint).int64(a1).finish()) as ReturnType<Pkg.WidgetClaims["claim"]>,
+    unclaim: (a0) => ask.now("unclaim", new BinaryWriter().tag(1, WireType.LengthDelimited).string(a0).finish()) as ReturnType<Pkg.WidgetClaims["unclaim"]>,
+  };
+}
+
+/** The `WidgetLabels` the parent implements. */
+function hostWidgetLabels(ask: AskInterface): Pkg.WidgetLabels {
+  return {
+    label: (a0, signal) => ask.later("label", new BinaryWriter().tag(1, WireType.LengthDelimited).string(a0).finish(), signal) as ReturnType<Pkg.WidgetLabels["label"]>,
+  };
+}
+
 class Lane {
   readonly #bridge: Bridge;
   readonly #clients = new Map<bigint, { client: unknown; host: bigint }>();
@@ -775,6 +848,21 @@ class Lane {
     const found = id === undefined || !this.#objects.has(id) ? undefined : this.#clients.get(id);
     if (found === undefined) throw new Unsupported(`object argument ${index}`);
     return found.client as T;
+  }
+
+  /** The host interface a call takes as its `index`th, asked of the parent under the id the command carries. */
+  hi<T>(c: Call, index: number, over: (ask: AskInterface) => T): T {
+    const host = c.hosts[index];
+    if (host === undefined) throw new Unsupported(`host argument ${index}`);
+    const answered = (answer: Answer): boolean | Uint8Array => {
+      if (answer.case === "held" || answer.case === "bytes") return answer.value;
+      throw new Error(answer.case === "error" ? answer.value.message : "the host could not answer");
+    };
+    const asked = (method: string, args: Uint8Array): Ask => ({ case: "interfaceCall", value: create(InterfaceCallSchema, { method, args }) });
+    return over({
+      now: (method, args) => answered(this.#bridge.askNow(host, asked(method, args))),
+      later: async (method, args, signal) => answered(await this.#bridge.ask(host, asked(method, args), signal)) as Uint8Array,
+    });
   }
 
   /** Lets go of every object the lane holds without releasing it, so the collection that follows frees them. */
@@ -877,6 +965,17 @@ class Lane {
       case "api_bones__WidgetsClient__draft": {
         return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: this.cl<Pkg.WidgetsClient>(c).draft() })));
       }
+      case "api_bones__WidgetsClient__claim_widget": {
+        const a = fromBinary(W.ClaimWidgetArgsSchema, c.args);
+        return ok(toBinary(wkt.BoolValueSchema, create(wkt.BoolValueSchema, { value: this.cl<Pkg.WidgetsClient>(c).claimWidget(this.hi(c, 0, hostWidgetClaims), a.widgetId) })));
+      }
+      case "api_bones__WidgetsClient__unclaim_widget": {
+        const a = fromBinary(W.UnclaimWidgetArgsSchema, c.args);
+        return ok(toBinary(wkt.BoolValueSchema, create(wkt.BoolValueSchema, { value: this.cl<Pkg.WidgetsClient>(c).unclaimWidget(this.hi(c, 0, hostWidgetClaims), a.widgetId) })));
+      }
+      case "api_bones__WidgetsClient__watch_labels": {
+        return this.object(c, this.cl<Pkg.WidgetsClient>(c).watchLabels(this.hi(c, 0, hostWidgetLabels)));
+      }
       case "api_bones__WidgetsClient__open_view": {
         const a = fromBinary(W.OpenViewArgsSchema, c.args);
         return this.object(c, await this.cl<Pkg.WidgetsClient>(c).openView(a.id, { signal }));
@@ -923,12 +1022,25 @@ class Lane {
         const a = fromBinary(W.WatchArgsSchema, c.args);
         return this.stream(c, this.cl<Pkg.EventsClient>(c).watch(a.ticks), W.TickSchema);
       }
+      case "api_bones__EventsClient__background_watch": {
+        const a = fromBinary(W.WatchArgsSchema, c.args);
+        return this.stream(c, this.cl<Pkg.EventsClient>(c).backgroundWatch(a.ticks), W.TickSchema);
+      }
       case "api_bones__HeldCredential__subject": {
         return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: this.cl<Pkg.HeldCredential>(c).subject() })));
+      }
+      case "api_bones__PinnedCredential__repin": {
+        const a = fromBinary(W.RepinArgsSchema, c.args);
+        this.cl<Pkg.PinnedCredential>(c).repin(a.peers);
+        return unit();
       }
       case "api_bones__SessionClient__hold_credential": {
         const a = fromBinary(W.HoldCredentialArgsSchema, c.args);
         return this.object(c, this.cl<Pkg.SessionClient>(c).holdCredential(a.subject, a.org));
+      }
+      case "api_bones__SessionClient__hold_pinned_credential": {
+        const a = fromBinary(W.HoldPinnedCredentialArgsSchema, c.args);
+        return this.object(c, this.cl<Pkg.SessionClient>(c).holdPinnedCredential(a.subject, a.org, a.peers));
       }
       case "api_bones__SessionClient__open_session": {
         return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: await this.cl<Pkg.SessionClient>(c).openSession({ signal }) })));
@@ -945,10 +1057,13 @@ class Lane {
     }
   }
 
-  /** A call runs inside the trace its context names; one without a trace runs under the root context. */
+  /** A call runs inside the trace and baggage its context names; one with neither runs under the root context. */
   async call(c: Call, signal: AbortSignal): Promise<Outcome> {
     const ctx = c.ctx;
-    const parent = ctx === undefined || ctx.traceparent === "" ? ROOT_CONTEXT : propagation.extract(ROOT_CONTEXT, { traceparent: ctx.traceparent, tracestate: ctx.tracestate });
+    const traced = ctx === undefined ? ROOT_CONTEXT : propagation.extract(ROOT_CONTEXT, {
+      ...(ctx.traceparent === "" ? {} : { traceparent: ctx.traceparent, tracestate: ctx.tracestate }),
+    });
+    const parent = ctx === undefined || ctx.baggage === "" ? traced : traced.setValue(RAW_BAGGAGE, ctx.baggage);
     const host = this.#clients.get(c.client)?.host ?? 0n;
     return hostScope.run(host, () => context.with(parent, () => this.#arms(c, signal)));
   }
@@ -971,6 +1086,10 @@ class Lane {
       return unit();
     }
     if (object instanceof W.HeldCredential) {
+      object.free();
+      return unit();
+    }
+    if (object instanceof W.PinnedCredential) {
       object.free();
       return unit();
     }
@@ -1018,6 +1137,21 @@ class Lane {
   async reset(): Promise<Outcome> {
     await renewInstance();
     return unit();
+  }
+
+  /** Runs a `__testkit_` export of the module built for the lane on the object `o.object` this lane keeps, with the object's core handle and `o.args`; answered with the bytes it returns. */
+  async testkit(o: Testkit): Promise<Outcome> {
+    const found = this.#objects.has(o.object) ? this.#clients.get(o.object) : undefined;
+    if (found === undefined) return unsupported(`testkit object ${o.object}`);
+    if (!/^__testkit_[a-z0-9_]+$/.test(o.export)) return unsupported(`testkit export ${o.export}`);
+    const glue = (await W.init()) as unknown as Record<string, unknown>;
+    const run = glue[o.export];
+    const handles = (globalThis as unknown as Record<symbol, WeakMap<object, Uint8Array> | undefined>)[Symbol.for("@brefwiz/api-bones-sdk/object-handles")];
+    const handle = handles?.get(found.client as object);
+    if (typeof run !== "function") return unsupported(`testkit export ${o.export}`);
+    if (handle === undefined) return unsupported(`testkit object ${o.object}`);
+    const value = await (run as (handle: Uint8Array, args: Uint8Array) => Uint8Array | Promise<Uint8Array>)(handle, o.args);
+    return { case: "ok", value };
   }
 
   /** An error-catalog operation, run by the wrapper's own formatter: the parent never formats for this lane. */
@@ -1075,6 +1209,8 @@ class Lane {
           return await this.reset();
         case "catalog":
           return await this.catalog(command.op.value);
+        case "testkit":
+          return await this.testkit(command.op.value);
         default:
           return unsupported(`command ${String(command.op.case)}`);
       }
@@ -1088,6 +1224,25 @@ class Lane {
   }
 }
 
+/** The caller's `baggage` text, kept exactly as the call context named it. */
+const RAW_BAGGAGE = createContextKey("api-bones.raw-baggage");
+
+/** Writes the context's raw `baggage` text unchanged: no re-encoding, no dropped or merged entries. */
+class VerbatimBaggagePropagator implements TextMapPropagator {
+  inject(ctx: Context, carrier: unknown, setter: TextMapSetter): void {
+    const text = ctx.getValue(RAW_BAGGAGE);
+    if (typeof text === "string" && text !== "") setter.set(carrier, "baggage", text);
+  }
+
+  extract(ctx: Context, _carrier: unknown, _getter: TextMapGetter): Context {
+    return ctx;
+  }
+
+  fields(): string[] {
+    return ["baggage"];
+  }
+}
+
 async function main(): Promise<void> {
   const socketPath = process.env["BREFWIZ_LANE_SOCKET"];
   if (socketPath === undefined || socketPath === "") throw new Error("BREFWIZ_LANE_SOCKET is not set");
@@ -1095,7 +1250,7 @@ async function main(): Promise<void> {
   if (collect === undefined) throw new Error("the lane runs under node --expose-gc");
 
   context.setGlobalContextManager(new Ambient());
-  propagation.setGlobalPropagator(new W3CTraceContextPropagator());
+  propagation.setGlobalPropagator(new CompositePropagator({ propagators: [new W3CTraceContextPropagator(), new VerbatimBaggagePropagator()] }));
 
   let lane: Lane | undefined;
   const bridge = new Bridge(socketPath, (command) => {

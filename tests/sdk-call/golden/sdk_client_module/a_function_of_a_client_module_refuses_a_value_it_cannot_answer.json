@@ -2,7 +2,7 @@
   "schema": "bones.sdk.golden.v1",
   "recorded_by": "direct",
   "program_sha256": "9d6d3342a8f9b522233c5cfd888cfb7a1853230f79176e32516488b671f70ff0",
-  "fixture_sha256": "af083a527863cc86c84b9b460fe580867207946ebffe30f86bcd61d9572f7626",
+  "fixture_sha256": "0d46e23b7ce1c9df3903dcdfcb7da3709486740836969d0fab482ec845aa0456",
   "feature": "sdk_client_module",
   "line": 15,
   "title": "A function of a client module refuses a value it cannot answer",

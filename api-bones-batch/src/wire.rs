@@ -186,6 +186,7 @@ impl Wire {
             .await?
         {
             Refreshed::Replay(credential) => {
+                self.unpinned()?;
                 lease.renew(credential);
                 send(lease).await
             }
@@ -232,12 +233,24 @@ impl Wire {
 
     /// The credential the source holds now. A source that cannot answer ends
     /// the call as the fixed `unavailable` refusal; only a credential for a
-    /// different caller reads as a changed identity.
+    /// different caller reads as a changed identity, and a source that
+    /// declares peers is refused.
     pub(crate) async fn read(&self) -> Result<Credential, ConnectError> {
-        self.credentials
+        let credential = self
+            .credentials
             .current(CredentialAsk::default())
             .await
-            .map_err(|_| item_error::unanswered())
+            .map_err(|_| item_error::unanswered())?;
+        self.unpinned()?;
+        Ok(credential)
+    }
+
+    /// Refuses a source that declares peers, which this wire cannot verify.
+    fn unpinned(&self) -> Result<(), ConnectError> {
+        match self.credentials.peers() {
+            Some(_) => Err(item_error::peer_set_unanchored()),
+            None => Ok(()),
+        }
     }
 
     /// Send one batch request under a wire slot. The credential is re-read and
@@ -831,5 +844,69 @@ mod tests {
         assert_eq!(run_one(&wire, &batch).await.expect("served"), 7);
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
         assert_eq!(refreshes.load(Ordering::SeqCst), 0);
+    }
+
+    /// A source that starts declaring peers once `pinned` is set; its renewal
+    /// answers a newer token and sets it.
+    struct Flipping {
+        pinned: Arc<AtomicBool>,
+    }
+
+    impl CredentialSource for Flipping {
+        fn current(&self, ask: CredentialAsk) -> crate::key::CredentialFuture<'_> {
+            if ask.refresh {
+                self.pinned.store(true, Ordering::SeqCst);
+            }
+            let token = if self.pinned.load(Ordering::SeqCst) {
+                2
+            } else {
+                1
+            };
+            Box::pin(std::future::ready(Ok(bearer("a", token))))
+        }
+
+        fn peers(&self) -> Option<std::collections::BTreeSet<String>> {
+            self.pinned
+                .load(Ordering::SeqCst)
+                .then(std::collections::BTreeSet::new)
+        }
+    }
+
+    fn flipping() -> (Arc<AtomicBool>, Wire) {
+        let pinned = Arc::new(AtomicBool::new(false));
+        let source = Flipping {
+            pinned: pinned.clone(),
+        };
+        (pinned, Wire::new(Arc::new(source), None))
+    }
+
+    fn assert_unanchored(refusal: &ConnectError) {
+        assert_eq!(refusal.code, ErrorCode::FailedPrecondition);
+        let info = api_bones::connect::error_info(refusal).expect("coded");
+        assert_eq!(
+            info.code,
+            api_bones_transport::identity::PEER_SET_UNANCHORED
+        );
+        assert!(!format!("{refusal:?}").contains("Bearer"));
+    }
+
+    #[tokio::test]
+    async fn a_source_that_starts_declaring_peers_sends_nothing_more() {
+        let (pinned, wire) = flipping();
+        let (attempts, batch) = refuses(0);
+        assert_eq!(run_one(&wire, &batch).await.expect("unpinned"), 7);
+        pinned.store(true, Ordering::SeqCst);
+        let refusal = run_one(&wire, &batch).await.expect_err("pinned");
+        assert_unanchored(&refusal);
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_renewal_that_starts_declaring_peers_is_not_replayed() {
+        let (_, wire) = flipping();
+        let (attempts, batch) = refuses(1);
+        let refusal = run_one(&wire, &batch).await.expect_err("pinned");
+        assert_unanchored(&refusal);
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
     }
 }

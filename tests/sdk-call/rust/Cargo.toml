@@ -84,6 +84,11 @@ path = "tests/literal_sdk_cookie_jar.rs"
 harness = false
 
 [[test]]
+name = "sdk_credential_peers"
+path = "tests/literal_sdk_credential_peers.rs"
+harness = false
+
+[[test]]
 name = "sdk_error_catalogs"
 path = "tests/literal_sdk_error_catalogs.rs"
 harness = false

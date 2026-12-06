@@ -1409,10 +1409,24 @@ impl AnchoredPeer {
                         if log.close_after_call.load(Ordering::SeqCst) {
                             signal.notify_one();
                         }
-                        async {
-                            Ok::<_, std::convert::Infallible>(Response::new(
-                                http_body_util::Full::new(bytes::Bytes::from_static(b"ok")),
-                            ))
+                        // A unary call of a generated client is answered with
+                        // an empty message.
+                        let message = request
+                            .headers()
+                            .get(http::header::CONTENT_TYPE)
+                            .filter(|kind| *kind == "application/proto")
+                            .cloned();
+                        async move {
+                            let body: &[u8] = if message.is_some() { b"" } else { b"ok" };
+                            let mut response = Response::new(http_body_util::Full::new(
+                                bytes::Bytes::from_static(body),
+                            ));
+                            if let Some(kind) = message {
+                                response
+                                    .headers_mut()
+                                    .insert(http::header::CONTENT_TYPE, kind);
+                            }
+                            Ok::<_, std::convert::Infallible>(response)
                         }
                     });
                     let connection = hyper::server::conn::http2::Builder::new(
@@ -1448,8 +1462,12 @@ pub struct AnchoredPeerWorld {
     pub identities: HashMap<String, api_bones_transport::ClientIdentity>,
     pub peers: HashMap<String, AnchoredPeer>,
     pub transport: Option<api_bones_transport::HttpTransport>,
+    /// The environment of the scenario's generated client.
+    pub env: Option<api_bones_sdk::call::CallEnv>,
     pub built: Option<Result<(), ConnectError>>,
     pub outcomes: Vec<Result<u16, ConnectError>>,
+    /// The refusal of a generated call that never reached its client.
+    pub unsent: Option<api_bones_sdk::Error>,
     /// How often the scenario's peer policy was asked for its accepted set.
     pub policy_asked: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     /// The issuing intermediate of a peer and the decoy presented beside it.
@@ -1516,3 +1534,30 @@ pub struct StateCatalogWorld {
 }
 
 brefwiz_cucumber_steps::refusal_ledger!(StateCatalogWorld, refusals);
+
+/// The fault peer of a socket-facts scenario, the transport that calls it and
+/// how the call ended.
+#[derive(Default, cucumber::World)]
+pub struct WireFactsWorld {
+    pub pki: Option<api_bones_wasm_test_server::fault::Pki>,
+    pub peer: Option<api_bones_wasm_test_server::fault::FaultPeer>,
+    pub addr: Option<std::net::SocketAddr>,
+    pub base_url: String,
+    pub transport: Option<api_bones_transport::HttpTransport>,
+    pub stream: Option<api_bones_sdk::Stream<()>>,
+    pub outcome: Option<Result<(), api_bones_sdk::Error>>,
+    /// The facts a scenario states outright.
+    pub given: Option<api_bones_transport::WireFacts>,
+    /// The log line rendered from `given`.
+    pub line: Option<String>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
+}
+
+brefwiz_cucumber_steps::refusal_ledger!(WireFactsWorld, refusals);
+
+impl std::fmt::Debug for WireFactsWorld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WireFactsWorld").finish_non_exhaustive()
+    }
+}

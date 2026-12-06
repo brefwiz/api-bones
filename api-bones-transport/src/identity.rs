@@ -13,7 +13,7 @@
 
 use std::collections::BTreeSet;
 
-use api_bones::connect::{ErrorInfo, with_error_info};
+use api_bones::connect::{ErrorInfo, LocalPeerRefusal, with_error_info};
 use connectrpc::ConnectError;
 use x509_parser::extensions::GeneralName;
 use x509_parser::prelude::{FromDer, X509Certificate};
@@ -26,6 +26,8 @@ pub const WORKLOAD_IDENTITY_UNAVAILABLE: &str = "WORKLOAD_IDENTITY_UNAVAILABLE";
 pub const UNUSABLE_PEER_IDENTITY: &str = "UNUSABLE_PEER_IDENTITY";
 /// The server did not present the peer's identity.
 pub const PEER_IDENTITY_REFUSED: &str = "PEER_IDENTITY_REFUSED";
+/// The caller's peer policy refused the server's verified chain.
+pub const PEER_CHAIN_REFUSED: &str = "PEER_CHAIN_REFUSED";
 /// An in-fleet URL that is not `https:`.
 pub const INSECURE_IN_FLEET: &str = "INSECURE_IN_FLEET";
 /// The anchored peer presented a chain the anchor does not vouch for, or one that
@@ -37,6 +39,9 @@ pub const INSECURE_ANCHORED_PEER: &str = "INSECURE_ANCHORED_PEER";
 pub const UNUSABLE_ANCHOR: &str = "UNUSABLE_ANCHOR";
 /// An anchored peer resolved or connected to a destination that is never dialed.
 pub const PEER_DESTINATION_REFUSED: &str = "PEER_DESTINATION_REFUSED";
+pub use crate::peer_set::PEER_SET_UNANCHORED;
+/// A request pinned to a set of peers other than the set an identity expects.
+pub const PEER_SET_CONFLICT: &str = "PEER_SET_CONFLICT";
 
 /// Why a connection was refused before or while it was made. None of these
 /// falls back to another lane.
@@ -48,6 +53,9 @@ pub enum Refusal {
     UnusablePeerIdentity,
     /// The presented chain does not name the expected peer.
     PeerIdentityRefused,
+    /// A peer policy refused the verified chain; the detail says why, and is
+    /// the error's cause.
+    PeerChainRefused(&'static str),
     /// In-fleet over a scheme other than `https`.
     InsecureInFleet,
     /// An anchored peer's chain is not vouched for by its anchor or does not name the host.
@@ -59,6 +67,11 @@ pub enum Refusal {
     /// A destination the transport never dials: an anchored peer's address, or
     /// a URL outside the fleet on a transport with an ambient peer policy.
     PeerDestinationRefused,
+    /// A pinned peer set with no root to verify it, or on a path that does not
+    /// honor it.
+    PeerSetUnanchored,
+    /// A pinned peer set other than the one an identity expects.
+    PeerSetConflict,
 }
 
 impl Refusal {
@@ -69,32 +82,90 @@ impl Refusal {
             Self::WorkloadIdentityUnavailable => WORKLOAD_IDENTITY_UNAVAILABLE,
             Self::UnusablePeerIdentity => UNUSABLE_PEER_IDENTITY,
             Self::PeerIdentityRefused => PEER_IDENTITY_REFUSED,
+            Self::PeerChainRefused(_) => PEER_CHAIN_REFUSED,
             Self::InsecureInFleet => INSECURE_IN_FLEET,
             Self::PeerAnchorRefused => PEER_ANCHOR_REFUSED,
             Self::InsecureAnchoredPeer => INSECURE_ANCHORED_PEER,
             Self::UnusableAnchor => UNUSABLE_ANCHOR,
             Self::PeerDestinationRefused => PEER_DESTINATION_REFUSED,
+            Self::PeerSetUnanchored => PEER_SET_UNANCHORED,
+            Self::PeerSetConflict => PEER_SET_CONFLICT,
         }
     }
 
     /// The refusal as the Connect error a call surfaces: `unavailable` for an
-    /// absent identity or a refused peer, `failed_precondition` otherwise.
+    /// absent identity or a refused peer, `invalid_argument` for a conflicting
+    /// peer set, `failed_precondition` otherwise.
     #[must_use]
     pub fn into_error(self, detail: &str) -> ConnectError {
-        let message = format!("{}: {detail}", self.code());
+        let message = match self {
+            Self::PeerChainRefused(rule) => format!("{}: {detail}: {rule}", self.code()),
+            _ => format!("{}: {detail}", self.code()),
+        };
         let error = match self {
             Self::WorkloadIdentityUnavailable
             | Self::PeerIdentityRefused
+            | Self::PeerChainRefused(_)
             | Self::PeerAnchorRefused => ConnectError::unavailable(message),
             Self::UnusablePeerIdentity
             | Self::InsecureInFleet
             | Self::InsecureAnchoredPeer
             | Self::UnusableAnchor
-            | Self::PeerDestinationRefused => ConnectError::failed_precondition(message),
+            | Self::PeerDestinationRefused
+            | Self::PeerSetUnanchored => ConnectError::failed_precondition(message),
+            Self::PeerSetConflict => ConnectError::invalid_argument(message),
         };
         let mut info = ErrorInfo::from_code(self.code());
         EMITTER.clone_into(&mut info.emitter);
-        with_error_info(error, &info)
+        let error = with_error_info(error, &info);
+        match self {
+            Self::PeerChainRefused(rule) => error.with_source(ChainRefusal {
+                detail: rule,
+                refusal: LocalPeerRefusal::new(),
+            }),
+            Self::PeerIdentityRefused | Self::PeerAnchorRefused => {
+                error.with_source(LocalPeerRefusal::new())
+            }
+            _ => error,
+        }
+    }
+
+    /// [`into_error`](Self::into_error) for a refusal the handshake raised,
+    /// keeping `cause` in the `source()` chain.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn caused_by(self, detail: &str, cause: std::io::Error) -> ConnectError {
+        let error = self.into_error(detail);
+        match self {
+            Self::PeerChainRefused(rule) => error.with_source(ChainRefusal {
+                detail: rule,
+                refusal: LocalPeerRefusal::caused_by(cause),
+            }),
+            Self::PeerIdentityRefused | Self::PeerAnchorRefused => {
+                error.with_source(LocalPeerRefusal::caused_by(cause))
+            }
+            _ => error.with_source(cause),
+        }
+    }
+}
+
+/// Why a peer policy refused a chain, in the cause chain of the refusal.
+#[derive(Debug)]
+struct ChainRefusal {
+    detail: &'static str,
+    /// Marks the refusal as this client's, over what the handshake raised
+    /// where the core made it.
+    refusal: LocalPeerRefusal,
+}
+
+impl std::fmt::Display for ChainRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.detail)
+    }
+}
+
+impl std::error::Error for ChainRefusal {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.refusal)
     }
 }
 
@@ -155,6 +226,19 @@ pub fn peer_spiffe_id(own: &str, label: &str) -> Result<String, Refusal> {
 /// several URI SANs, one that differs from `expected`, or a leaf whose
 /// basicConstraints are malformed or say `CA:TRUE`.
 pub fn admits(chain: &[Vec<u8>], expected: &str) -> Result<(), Refusal> {
+    (presented_uri(chain)? == expected)
+        .then_some(())
+        .ok_or(Refusal::PeerIdentityRefused)
+}
+
+/// The one URI SAN of the leaf of a presented chain (leaf first, DER).
+///
+/// # Errors
+///
+/// [`Refusal::PeerIdentityRefused`] for an empty or unparsable chain, no URI
+/// SAN, several URI SANs, or a leaf whose basicConstraints are malformed or say
+/// `CA:TRUE`.
+pub(crate) fn presented_uri(chain: &[Vec<u8>]) -> Result<String, Refusal> {
     let leaf = chain.first().ok_or(Refusal::PeerIdentityRefused)?;
     let (_, cert) = X509Certificate::from_der(leaf).map_err(|_| Refusal::PeerIdentityRefused)?;
     let san = cert
@@ -169,14 +253,14 @@ pub fn admits(chain: &[Vec<u8>], expected: &str) -> Result<(), Refusal> {
             GeneralName::URI(uri) => Some(*uri),
             _ => None,
         });
-    if !matches!((uris.next(), uris.next()), (Some(uri), None) if uri == expected) {
+    let (Some(uri), None) = (uris.next(), uris.next()) else {
         return Err(Refusal::PeerIdentityRefused);
-    }
+    };
     // A leaf may say CA:FALSE or say nothing; CA:TRUE or a malformed
     // extension is refused.
     cert.basic_constraints()
         .is_ok_and(|constraints| constraints.is_none_or(|found| !found.value.ca))
-        .then_some(())
+        .then(|| uri.to_owned())
         .ok_or(Refusal::PeerIdentityRefused)
 }
 
@@ -237,6 +321,18 @@ pub fn profile_of(scheme: &str, host: &str) -> Result<Profile, Refusal> {
         }),
         None => Ok(Profile::Public),
     }
+}
+
+/// Whether a call under Node goes through the host exchange: one `bound` to an
+/// anchor, a client identity, a pinned peer set or an ambient peer policy, one
+/// to a workload of the fleet, and one whose scheme is not `http` or `https`,
+/// which the exchange refuses. Every other call goes to the host's global
+/// `fetch`.
+#[must_use]
+pub fn takes_node_exchange(bound: bool, scheme: &str, host: &str) -> bool {
+    bound
+        || !matches!(scheme, "http" | "https")
+        || !matches!(profile_of(scheme, host), Ok(Profile::Public))
 }
 
 /// The path of the unix socket a `SPIFFE_ENDPOINT_SOCKET` value names
@@ -682,8 +778,62 @@ mod tests {
     }
 
     #[test]
+    fn a_chain_refusal_carries_its_detail_as_the_cause() {
+        let error = Refusal::PeerChainRefused("the issuer is revoked").into_error("refused");
+        assert_eq!(error.code, connectrpc::ErrorCode::Unavailable);
+        let info = api_bones::connect::error_info(&error).expect("typed");
+        assert_eq!(info.code, PEER_CHAIN_REFUSED);
+        assert_eq!(
+            error.message.as_deref(),
+            Some("PEER_CHAIN_REFUSED: refused: the issuer is revoked")
+        );
+        let cause = std::error::Error::source(&error).expect("a cause");
+        assert_eq!(cause.to_string(), "the issuer is revoked");
+        let refusal = cause.source().expect("the refusal");
+        assert!(refusal.is::<LocalPeerRefusal>());
+        assert!(refusal.source().is_none());
+    }
+
+    #[test]
+    fn identity_and_anchor_refusals_are_local_peer_refusals() {
+        for refusal in [Refusal::PeerIdentityRefused, Refusal::PeerAnchorRefused] {
+            let error = refusal.into_error("refused");
+            assert!(
+                api_bones::connect::is_local_peer_refusal(&error),
+                "{}",
+                refusal.code()
+            );
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_handshake_refusal_keeps_its_cause() {
+        for (refusal, local) in [
+            (Refusal::PeerChainRefused("the issuer is revoked"), true),
+            (Refusal::PeerIdentityRefused, true),
+            (Refusal::PeerAnchorRefused, true),
+            (Refusal::UnusableAnchor, false),
+        ] {
+            let code = refusal.code();
+            let error = refusal.caused_by("refused", std::io::Error::other("handshake alert"));
+            assert_eq!(
+                api_bones::connect::is_local_peer_refusal(&error),
+                local,
+                "{code}"
+            );
+            let mut chain =
+                std::iter::successors(std::error::Error::source(&error), |link| (*link).source());
+            assert!(
+                chain.any(|link| link.to_string() == "handshake alert"),
+                "{code}"
+            );
+        }
+    }
+
+    #[test]
     fn refusals_carry_their_code_emitter_and_connect_class() {
-        use connectrpc::ErrorCode::{FailedPrecondition, Unavailable};
+        use connectrpc::ErrorCode::{FailedPrecondition, InvalidArgument, Unavailable};
         for (refusal, code, class) in [
             (
                 Refusal::WorkloadIdentityUnavailable,
@@ -717,6 +867,12 @@ mod tests {
                 PEER_DESTINATION_REFUSED,
                 FailedPrecondition,
             ),
+            (
+                Refusal::PeerSetUnanchored,
+                PEER_SET_UNANCHORED,
+                FailedPrecondition,
+            ),
+            (Refusal::PeerSetConflict, PEER_SET_CONFLICT, InvalidArgument),
         ] {
             assert_eq!(refusal.code(), code);
             let error = refusal.into_error("detail");
@@ -805,6 +961,32 @@ mod tests {
         assert!(!shown.contains("SECRET-KEY-MATERIAL"));
         assert!(shown.contains("<redacted>"));
         assert!(shown.contains("spiffe://prod/svc/bff"));
+    }
+
+    #[test]
+    fn node_calls_split_by_identity() {
+        for (bound, scheme, host, exchange) in [
+            (false, "https", "api.example.com", false),
+            (false, "http", "api.example.com", false),
+            (false, "http", "127.0.0.1", false),
+            (false, "https", "[::1]", false),
+            (false, "https", "billing", true),
+            (false, "https", "localhost", false),
+            (false, "", "api.example.com", true),
+            (false, "ftp", "api.example.com", true),
+            (false, "https", "billing.prod.svc", true),
+            (false, "https", "Billing.Prod.SVC.Cluster.Local", true),
+            // Taken by the exchange, which refuses it.
+            (false, "http", "billing.prod.svc", true),
+            (true, "https", "api.example.com", true),
+            (true, "http", "127.0.0.1", true),
+        ] {
+            assert_eq!(
+                takes_node_exchange(bound, scheme, host),
+                exchange,
+                "bound={bound} {scheme}://{host}"
+            );
+        }
     }
 
     #[test]

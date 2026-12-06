@@ -54,14 +54,18 @@ const EXPORTS: [&str; 18] = [
 ];
 
 /// The exports of the surface this backend never calls: the session pair and
-/// the browser-host members run only in the browser lane; the credential object
-/// and the host interface surfaces are not carried over the FFI.
+/// the browser-host members run only in the browser lane; the credential
+/// objects, held or pinned, and the host interface surfaces are not carried over
+/// the FFI, and the background watch is the Node transport's.
 #[cfg(test)]
-const UNCALLED: [&str; 12] = [
+const UNCALLED: [&str; 15] = [
+    "api_bones__EventsClient__background_watch",
     "api_bones__HeldCredential__subject",
     "api_bones__LabelWatch__read",
     "api_bones__LabelWatch__read_within",
+    "api_bones__PinnedCredential__repin",
     "api_bones__SessionClient__hold_credential",
+    "api_bones__SessionClient__hold_pinned_credential",
     "api_bones__SessionClient__open_session",
     "api_bones__SessionClient__who_am_i",
     "api_bones__WidgetsClient__claim_widget",
@@ -336,7 +340,7 @@ impl FfiBackend {
                 let (outcome, refused_with) = Box::pin(get_widget_kept(
                     sdk.widgets,
                     args::get_widget(args),
-                    ctx(trace.map(str::to_owned), None),
+                    ctx(&self.host, trace.map(str::to_owned), None),
                 ))
                 .await;
                 if let Some(bytes) = refused_with {
@@ -360,7 +364,7 @@ impl FfiBackend {
         match Box::pin(l2::api_bones_widgetsclient_remember_widget(
             sdk.widgets,
             args,
-            ctx(None, None),
+            ctx(&self.host, None, None),
         ))
         .await
         {
@@ -399,7 +403,7 @@ impl FfiBackend {
                 tokio::spawn(get_widget(
                     sdk.widgets.clone(),
                     args::get_widget(args),
-                    FfiCallCtx::default(),
+                    ctx(&self.host, None, None),
                 ))
             })
             .collect();
@@ -468,7 +472,7 @@ impl FfiBackend {
             Ok(sdk) => sdk,
             Err(outcome) => return *outcome,
         };
-        let ctx = ctx(trace.clone(), *prefetch);
+        let ctx = ctx(&self.host, trace.clone(), *prefetch);
         let (opened, item) = match (client, method.as_str()) {
             (Client::Numbers, "list") => (
                 l2::api_bones_numbersclient_list(sdk.numbers, args::list_numbers(page_size), ctx),
@@ -570,7 +574,7 @@ impl FfiBackend {
         match l2::api_bones_widgetsclient_batch_get_widgets(
             sdk.widgets,
             args::batch_get_widgets(ids),
-            FfiCallCtx::default(),
+            ctx(&self.host, None, None),
         ) {
             Ok(handle) => self.keep(id, Held::Items(handle)),
             Err(error) => refused(failed(error)),
@@ -613,7 +617,7 @@ impl FfiBackend {
         match Box::pin(l2::api_bones_eventsclient_watch(
             sdk.events,
             args::watch(ticks),
-            FfiCallCtx::default(),
+            ctx(&self.host, None, None),
         ))
         .await
         {
@@ -812,7 +816,7 @@ impl FfiBackend {
         let opened = Box::pin(l2::api_bones_widgetsclient_open_view(
             sdk.widgets,
             args::open_view(args),
-            ctx(trace.map(str::to_owned), None),
+            ctx(&self.host, trace.map(str::to_owned), None),
         ))
         .await;
         self.kept(id, opened, Held::View)
@@ -848,7 +852,7 @@ impl FfiBackend {
                 let reloaded = Box::pin(l2::api_bones_widgetview_reload(
                     view,
                     Vec::new(),
-                    ctx(None, None),
+                    ctx(&self.host, None, None),
                 ))
                 .await;
                 self.kept(id, reloaded, Held::View)
@@ -926,6 +930,7 @@ impl FfiBackend {
             }
             Op::HostAnonymous => self.host.anonymous_caller(),
             Op::HostSource { mode } => self.host.source(mode),
+            Op::HostBaggage { text } => self.host.set_baggage(text.as_deref()),
             Op::HostTracer { records } => self.host.tracer(*records),
             Op::HostForget => self.host.forget(),
             _ => {}
@@ -934,10 +939,12 @@ impl FfiBackend {
     }
 }
 
-/// The context of a call: the caller's trace and the fetch-ahead of a list.
-fn ctx(traceparent: Option<String>, prefetch: Option<u8>) -> FfiCallCtx {
+/// The context of a call: the caller's trace and baggage, and the fetch-ahead
+/// of a list.
+fn ctx(host: &host::SharedHost, traceparent: Option<String>, prefetch: Option<u8>) -> FfiCallCtx {
     FfiCallCtx {
         traceparent,
+        baggage: host.baggage(),
         prefetch,
         ..FfiCallCtx::default()
     }
@@ -1079,6 +1086,7 @@ impl Backend for FfiBackend {
             | Op::FleetBare
             | Op::HostBare
             | Op::HostSource { .. }
+            | Op::HostBaggage { .. }
             | Op::HostTracer { .. }
             | Op::HostForget => self.host_op(op),
             Op::ObjectOpen { .. }
@@ -1097,6 +1105,10 @@ impl Backend for FfiBackend {
 
     async fn spans(&self) -> Vec<SpanRecord> {
         self.host.spans()
+    }
+
+    async fn span_texts(&self) -> Vec<String> {
+        self.host.span_texts()
     }
 
     async fn surface(&self, member: &str, kind: &str) -> Result<(), String> {

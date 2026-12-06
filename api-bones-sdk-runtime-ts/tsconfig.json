@@ -10,6 +10,7 @@
     "skipLibCheck": true,
     "lib": [
       "ES2021",
+      "ES2022.Error",
       "ES2023.Intl",
       "DOM",
       "DOM.Iterable"

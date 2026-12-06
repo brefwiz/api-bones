@@ -475,7 +475,7 @@ object Judge {
         check("code", "code", refusal["code"])
         check("platform", "platform", refusal["platform"])
         check("connect", "connect", refusal["connect"])
-        check("emitter", "emitter", refusal["emitter"])
+        check("emitter", "emitter", refusal["emitter"] ?: "")
         check("kind", "kind", refusal["page_kind"])
         check("pages", "pages", refusal["delivered_pages"])
         check("items", "items", refusal["delivered_items"])
@@ -545,6 +545,14 @@ object Judge {
                 }
             }
         }
+    }
+
+    /** No span names a key or a value of `baggage`, and there is a span to judge. */
+    fun spansOmit(texts: List<String>, baggage: String) {
+        if (texts.isEmpty()) throw AssertionError("the tracer started no span")
+        val recorded = texts.joinToString("\n")
+        val named = baggage.split(',', '=', ';').firstOrNull { recorded.contains(it) }
+        if (named != null) throw AssertionError("${Json.quote(named)} is in $recorded")
     }
 
     /** The member exists on a handle of the scenario or on a type its methods return, as a suspend or a plain method. */

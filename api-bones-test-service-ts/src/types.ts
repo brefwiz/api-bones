@@ -3,6 +3,8 @@
 /** What one request carried. */
 export interface Seen {
   traceparent: string;
+  /** The `baggage` header; absent when the request carried none. */
+  baggage?: string;
   /** The `authorization` header; empty when the request carried none. */
   authorization: string;
   timeoutMs: number;
@@ -51,6 +53,10 @@ export interface Patch {
   kinds?: Record<string, string>;
   /** How long the server takes to answer each widget, in milliseconds. */
   widgetDelayMs?: number;
+  /** The `baggage` header every answer carries. */
+  answerBaggage?: string;
+  /** The origin every request is redirected to with a `307`. */
+  redirectTo?: string;
   /** The widgets `GetWidget` refuses, by widget id; a `null` forgets the refusal of that widget. */
   refusedWidgets?: Record<string, WidgetRefusal | null>;
   parts?: Record<string, string[][]>;

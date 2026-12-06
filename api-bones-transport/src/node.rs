@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
-//! The Node half of [`HttpTransport::fetch`](crate::HttpTransport::fetch): every
-//! request goes through the host exchange the runtime's `node` entry installs,
-//! and Rust decides everything that is policy.
+//! The Node half of [`HttpTransport::fetch`](crate::HttpTransport::fetch): a
+//! request that [takes the exchange](crate::identity::takes_node_exchange) goes
+//! through the host exchange the runtime's `node` entry installs, and Rust
+//! decides everything that is policy. Every other request is the host's
+//! `fetch`'s.
 //!
 //! The host keeps the sockets (`node:http2`) and nothing else. Rust reads
 //! `process.env.SPIFFE_ENDPOINT_SOCKET`, speaks the SPIFFE Workload API over the
@@ -31,6 +33,21 @@
 //!   signal: AbortSignal;
 //!   peerAdmissible: ((chain: Uint8Array[]) => string | undefined) | null;
 //!   destinationAdmissible: ((address: string) => string | undefined) | null;
+//!   recordWire: ((wire: ExchangeWire) => void) | null;
+//!   peers: string[] | null;           // the pinned peer set, sorted
+//!   background: boolean;              // never keeps the process alive
+//! };
+//!
+//! type ExchangeWire = {
+//!   stage: string;                    // a `WireStage` name
+//!   remoteAddress?: string;           // IP literal, no brackets
+//!   remotePort?: number;              // present exactly with `remoteAddress`
+//!   tlsVersion?: "TLSv1.2" | "TLSv1.3";
+//!   alpn?: string;
+//!   bytesWritten?: number;
+//!   bytesRead?: number;
+//!   h2Code?: number;                  // the RST_STREAM or GOAWAY error code
+//!   streamReset?: true;               // neither a GOAWAY nor this client reset the stream
 //! };
 //!
 //! type ExchangeResponse = {
@@ -39,8 +56,9 @@
 //!   body: ReadableStream<Uint8Array>;
 //! };
 //!
-//! // A property of the exchange function.
+//! // Properties of the exchange function.
 //! type Release = (owner: string) => void;
+//! type KeysPeers = true;
 //! ```
 //!
 //! - `tcp.tls === null` is plaintext HTTP/2 (h2c) and happens only for a public
@@ -68,6 +86,15 @@
 //!   it finished. It is called when the last holder of a transport with a
 //!   [`PeerPolicy`] (its clones and calls awaiting a response head) is dropped.
 //!   An exchange without the property keeps those sessions.
+//! - **`peers` and `keysPeers`.** `peers` is non-null only for a pinned call:
+//!   the SPIFFE IDs one of which the peer must present. The runtime keeps a
+//!   session per peer set and states so with `exchange.keysPeers === true`; a
+//!   pinned call on an exchange without it is refused with
+//!   `PEER_SET_UNANCHORED`.
+//! - **`background`.** True for the Workload API stream and for a request
+//!   carrying [`Background`](crate::Background): the runtime never references
+//!   its session for it, and a session it shares with another call stays
+//!   referenced while that call holds it.
 //! - **`destinationAdmissible`.** Present (non-null) only for an anchored call
 //!   (`tls.ca` is the anchor; `cert` and `key` are the caller's own identity,
 //!   or both null). The exchange resolves
@@ -127,6 +154,19 @@
 //! - `name === "AbortError"` or `"TimeoutError"`: `canceled`;
 //! - anything else: `unavailable` with the error's `message`.
 //!
+//! **Socket facts.** The rejection, and the error of a failed response body
+//! stream, carry `wire: ExchangeWire` once a dial started or a session was
+//! picked. The host passes Node's `code` and the HTTP/2 code as raised; Rust
+//! names the failure and adds the certificate it set as `tls.cert`. An unknown
+//! `stage` or a malformed field drops `wire` whole.
+//!
+//! An exchange this side abandons raises no error in time to be read, so a
+//! call that wants its facts passes `recordWire`. The host calls it
+//! synchronously, before it tears the stream down: from the `signal`'s `abort`
+//! listener with the stage reached, and from the body source's `cancel()` with
+//! `after_response_head` or `reused_after_response_head`. It does not call it
+//! once the exchange ended, and never throws from it.
+//!
 //! **A cookie jar.** A request carrying a `CookieJar` is sent as the session
 //! the jar holds (see `cookies.rs`): the cookie, origin and CSRF headers are
 //! plain entries of `headers`, and each `set-cookie` of a response is its own
@@ -157,14 +197,15 @@
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
+use std::net::{IpAddr, SocketAddr};
 use std::rc::Rc;
+use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use bytes::Bytes;
 use connectrpc::ConnectError;
-use http::{HeaderMap, Method, Response, StatusCode, Uri};
+use http::{HeaderMap, Response, StatusCode, Uri};
 use http_body_util::BodyExt as _;
 use js_sys::{Array, Function, Object, Promise, Reflect, Symbol, Uint8Array};
 use pki_types::UnixTime;
@@ -173,15 +214,18 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{AbortSignal, ReadableStream};
+use x509_parser::pem::parse_x509_pem;
 
 use crate::anchor::{self, ServerAnchor};
-use crate::client_identity::ClientIdentity;
+use crate::client_identity::{ClientIdentity, PeerPin};
 use crate::cookies::Visit;
 use crate::deadline;
-use crate::fetch::{AbortOnDrop, Anchoring, FetchBody, header_of, js_error};
+use crate::fetch::{AbortOnDrop, Anchoring, FetchBody, Outgoing, header_of, js_error};
 use crate::identity::{self, Profile, Refusal, Svid};
 use crate::path::{self, Unproven};
-use crate::policy::{PeerPolicy, Policed};
+use crate::policy::{PeerPolicy, Pinning, Policed};
+use crate::wire::Carried;
+use crate::{PresentedIdentity, TlsVersion, WireErrorCode, WireFacts, WireRecorder, WireStage};
 
 /// The slot the runtime's `node` entry installs the exchange in.
 const EXCHANGE_SLOT: &str = "brefwiz.api-bones.node-exchange";
@@ -317,17 +361,38 @@ impl PeerCheck {
     /// The check of a policy, in place of the in-fleet rule. The policy is
     /// shown the chain proven to `bundle`, the trust bundle of the identity.
     fn policed(policed: Policed, bundle: &str) -> Self {
-        let anchor = ServerAnchor::from_pem(bundle.as_bytes());
-        Self::checking(
+        Self::proving(
             "an identity the caller's peer policy admits".to_owned(),
-            move |chain| {
-                let anchor = anchor.as_ref().map_err(|_| Refused {
-                    refusal: Refusal::UnusableAnchor,
-                    detail: Some("the trust bundle of the identity is not a usable anchor"),
-                })?;
-                Ok(policed.admit(&proven(chain, anchor)?)?)
-            },
+            policed,
+            bundle,
         )
+    }
+
+    /// The check of a pinned set, in place of the in-fleet rule: the chain is
+    /// proven to the bundle of `svid` as for a policy, the leaf is one of the
+    /// set's, and `policy`, when there is one, admits it too.
+    fn pinned(pin: &PeerPin, policy: Option<Arc<dyn PeerPolicy>>, svid: &Svid) -> Self {
+        let ids: Vec<&str> = pin.ids().iter().map(String::as_str).collect();
+        let pinning = Pinning {
+            pin: pin.clone(),
+            policy,
+        };
+        Self::proving(
+            ids.join(" or "),
+            Policed::new(Arc::new(pinning), Some(svid.spiffe_id.clone())),
+            &svid.bundle_pem,
+        )
+    }
+
+    fn proving(expected: String, policed: Policed, bundle: &str) -> Self {
+        let anchor = ServerAnchor::from_pem(bundle.as_bytes());
+        Self::checking(expected, move |chain| {
+            let anchor = anchor.as_ref().map_err(|_| Refused {
+                refusal: Refusal::UnusableAnchor,
+                detail: Some("the trust bundle of the identity is not a usable anchor"),
+            })?;
+            Ok(policed.admit(&proven(chain, anchor)?)?)
+        })
     }
 
     /// The check that admits what `rule` admits of the `Uint8Array[]` of DER
@@ -442,8 +507,8 @@ impl AnchoredPeer {
                 } else if policy.is_none() {
                     anchor::admits_host(leaf_of(der), &want).is_ok()
                 } else {
-                    // The policy's accepted SPIFFE IDs, asked next, stand in
-                    // place of the host name.
+                    // The policy's `admits`, asked next, stands in place of
+                    // the host name.
                     true
                 }
             });
@@ -472,10 +537,14 @@ impl AnchoredPeer {
             if let Err(refused) = policed.admit(&chain) {
                 let (count, _) = by_policy.get();
                 by_policy.set((count.saturating_add(1), Some(refused)));
-                text(&format!(
+                let stated = format!(
                     "{}: the peer was refused by the caller's peer policy",
                     refused.code()
-                ))
+                );
+                text(&match refused {
+                    Refusal::PeerChainRefused(rule) => format!("{stated}: {rule}"),
+                    _ => stated,
+                })
             } else {
                 JsValue::UNDEFINED
             }
@@ -538,6 +607,10 @@ impl Policing {
         }
     }
 
+    pub(crate) fn policed(&self) -> &Policed {
+        &self.policed
+    }
+
     /// The exchange owner of these calls, under the module's `owner`.
     fn owner(&self, owner: &str) -> String {
         policed_owner(owner, self.id)
@@ -595,7 +668,13 @@ pub(crate) struct Ambient {
     id: u64,
     /// The check of the newest identity called with, and its generation.
     check: SendWrapper<RefCell<Option<(u32, Rc<PeerCheck>)>>>,
+    /// The same, for each pinned set called with.
+    pinned: SendWrapper<RefCell<PinnedChecks>>,
 }
+
+/// The newest check of each pinned set, and the identity generation it was
+/// built for.
+type PinnedChecks = HashMap<Arc<BTreeSet<String>>, (u32, Rc<PeerCheck>)>;
 
 impl Ambient {
     pub(crate) fn new(policy: Arc<dyn PeerPolicy>) -> Self {
@@ -603,6 +682,7 @@ impl Ambient {
             policy,
             id: next_policy_id(),
             check: SendWrapper::new(RefCell::default()),
+            pinned: SendWrapper::new(RefCell::default()),
         }
     }
 
@@ -624,6 +704,24 @@ impl Ambient {
             &identity.svid.bundle_pem,
         ));
         *held = Some((identity.generation, Rc::clone(&check)));
+        check
+    }
+
+    /// The check of a peer that must pass this policy and be one of `pin`.
+    fn pinned_check_for(&self, identity: &Identity, pin: &PeerPin) -> Rc<PeerCheck> {
+        let mut held = self.pinned.borrow_mut();
+        match held.get(pin.ids()) {
+            Some((generation, check)) if *generation == identity.generation => {
+                return Rc::clone(check);
+            }
+            _ => {}
+        }
+        let policy = Some(Arc::clone(&self.policy));
+        let check = Rc::new(PeerCheck::pinned(pin, policy, &identity.svid));
+        held.insert(
+            Arc::clone(pin.ids()),
+            (identity.generation, Rc::clone(&check)),
+        );
         check
     }
 }
@@ -689,9 +787,19 @@ struct Identity {
     generation: u32,
     svid: Svid,
     peers: RefCell<HashMap<String, Rc<PeerCheck>>>,
+    pinned: RefCell<HashMap<Arc<BTreeSet<String>>, Rc<PeerCheck>>>,
 }
 
 impl Identity {
+    fn pinned_check_for(&self, pin: &PeerPin) -> Rc<PeerCheck> {
+        let mut pinned = self.pinned.borrow_mut();
+        Rc::clone(
+            pinned
+                .entry(Arc::clone(pin.ids()))
+                .or_insert_with(|| Rc::new(PeerCheck::pinned(pin, None, &self.svid))),
+        )
+    }
+
     fn check_for(&self, peer: &str) -> Rc<PeerCheck> {
         let mut peers = self.peers.borrow_mut();
         Rc::clone(
@@ -853,6 +961,7 @@ impl Workload {
             generation,
             svid,
             peers: RefCell::default(),
+            pinned: RefCell::default(),
         }));
     }
 }
@@ -885,6 +994,145 @@ fn take_svids(pending: &mut Vec<u8>) -> Result<Vec<Svid>, String> {
     Ok(svids)
 }
 
+/// `object[key]` as `read` takes it: `Some(None)` when the key is absent,
+/// `None` when `read` refuses its value.
+fn field<T>(
+    object: &JsValue,
+    key: &str,
+    read: impl FnOnce(&JsValue) -> Option<T>,
+) -> Option<Option<T>> {
+    let value = Reflect::get(object, &text(key)).ok()?;
+    if value.is_undefined() {
+        return Some(None);
+    }
+    read(&value).map(Some)
+}
+
+/// A JS number that is a whole number of `T`.
+fn whole<T: FromStr>(value: &JsValue) -> Option<T> {
+    value.as_f64()?.to_string().parse().ok()
+}
+
+/// What a host's `ExchangeWire` states, and the HTTP/2 code beside it; `None`
+/// for an unknown stage or a malformed field, so no partial record passes.
+fn reported(wire: &JsValue) -> Option<(WireFacts, Option<u32>)> {
+    let stage = field(wire, "stage", JsValue::as_string)??;
+    let address = field(wire, "remoteAddress", |value: &JsValue| {
+        value.as_string()?.parse::<IpAddr>().ok()
+    })?;
+    let remote = match (address, field(wire, "remotePort", whole::<u16>)?) {
+        (Some(address), Some(port)) => Some(SocketAddr::new(address, port)),
+        (None, None) => None,
+        _ => return None,
+    };
+    let facts = WireFacts {
+        remote,
+        stage: WireStage::from_name(&stage)?,
+        tls_version: field(wire, "tlsVersion", |value: &JsValue| {
+            value.as_string()?.parse::<TlsVersion>().ok()
+        })?,
+        alpn: field(wire, "alpn", JsValue::as_string)?,
+        bytes_written: field(wire, "bytesWritten", whole::<u64>)?,
+        bytes_read: field(wire, "bytesRead", whole::<u64>)?,
+        error_code: WireErrorCode::Other,
+        presented: None,
+    };
+    Some((facts, field(wire, "h2Code", whole::<u32>)?))
+}
+
+/// What a handshake sending the first certificate of `pem` presents.
+fn leaf_presented(pem: &str) -> Option<PresentedIdentity> {
+    let (_, block) = parse_x509_pem(pem.as_bytes()).ok()?;
+    crate::wire::presented(&block.contents)
+}
+
+/// What this side adds to the socket facts a host states of one call.
+#[derive(Clone)]
+pub(crate) struct Reporting {
+    /// The PEM the call set as `tls.cert`, read only when a failure states it.
+    cert: Option<Rc<str>>,
+}
+
+impl Reporting {
+    /// The facts of the host's `wire`, with the code `named` gives them.
+    fn facts(
+        &self,
+        wire: &JsValue,
+        named: impl FnOnce(WireStage, Option<u32>) -> WireErrorCode,
+    ) -> Option<WireFacts> {
+        let (mut facts, h2_code) = reported(wire)?;
+        facts.error_code = named(facts.stage, h2_code);
+        // No certificate is sent before the handshake.
+        if !matches!(facts.stage, WireStage::Dns | WireStage::TcpConnect) {
+            facts.presented = self.cert.as_deref().and_then(leaf_presented);
+        }
+        Some(facts)
+    }
+
+    /// `failure`, made of the host's `error`, carrying the facts of
+    /// `error.wire`. `refused` is the code of a refusal this side made.
+    pub(crate) fn attach(
+        &self,
+        failure: ConnectError,
+        error: &JsValue,
+        refused: Option<WireErrorCode>,
+    ) -> ConnectError {
+        let Some(wire) = lookup(error, &["wire"]) else {
+            return failure;
+        };
+        let string = |key: &str| lookup(error, &[key]).and_then(|value| value.as_string());
+        let aborted = matches!(
+            string("name").as_deref(),
+            Some("AbortError" | "TimeoutError")
+        );
+        let code = string("code");
+        let facts = self.facts(&wire, |stage, h2_code| {
+            WireErrorCode::of_exchange(stage, aborted, refused, code.as_deref(), h2_code)
+        });
+        let stream_reset = lookup(&wire, &["streamReset"]).and_then(|value| value.as_bool());
+        match facts {
+            Some(facts) => Carried::of_stream(failure, facts, stream_reset == Some(true)),
+            None => failure,
+        }
+    }
+}
+
+/// The `recordWire` of one attempt: the host calls it as this side abandons the
+/// exchange, and its first well-formed record is kept.
+struct Sink {
+    listening: Rc<Cell<bool>>,
+    closure: Closure<dyn Fn(JsValue)>,
+}
+
+impl Sink {
+    fn new(recorder: WireRecorder, reporting: Reporting) -> Self {
+        let listening = Rc::new(Cell::new(true));
+        let open = Rc::clone(&listening);
+        let closure = Closure::<dyn Fn(JsValue)>::new(move |wire: JsValue| {
+            if !open.get() {
+                return;
+            }
+            if let Some(facts) = reporting.facts(&wire, |_, _| WireErrorCode::Canceled) {
+                open.set(false);
+                recorder.record(facts);
+            }
+        });
+        Self { listening, closure }
+    }
+
+    fn function(&self) -> &JsValue {
+        self.closure.as_ref()
+    }
+
+    /// Runs `discard`, which ends a response the call does not deliver, and
+    /// records nothing of it.
+    fn unheard(&self, discard: impl FnOnce()) {
+        let open = self.listening.replace(false);
+        discard();
+        self.listening.set(open);
+    }
+}
+
 /// One call to the exchange.
 struct Call<'a> {
     connect: Object,
@@ -897,6 +1145,11 @@ struct Call<'a> {
     signal: &'a AbortSignal,
     check: Option<&'a PeerCheck>,
     anchored: Option<&'a AnchoredPeer>,
+    record: Option<&'a JsValue>,
+    /// The pinned set, which keys the host's connections.
+    peers: Option<&'a PeerPin>,
+    /// Nobody waits for the call: the host's connection is not held for it.
+    background: bool,
 }
 
 impl Call<'_> {
@@ -922,6 +1175,18 @@ impl Call<'_> {
                 self.anchored
                     .map_or(JsValue::NULL, |peer| peer.destination.as_ref().clone()),
             ),
+            ("recordWire", self.record.cloned().unwrap_or(JsValue::NULL)),
+            (
+                "peers",
+                self.peers.map_or(JsValue::NULL, |pin| {
+                    pin.ids()
+                        .iter()
+                        .map(|id| text(id))
+                        .collect::<Array>()
+                        .into()
+                }),
+            ),
+            ("background", JsValue::from_bool(self.background)),
         ])
     }
 
@@ -951,6 +1216,9 @@ async fn open_stream(owner: &str, path: &str, signal: &AbortSignal) -> Result<Fe
         signal,
         check: None,
         anchored: None,
+        record: None,
+        peers: None,
+        background: true,
     };
     let head = call
         .send(&exchange)
@@ -1025,17 +1293,32 @@ impl Target {
     }
 }
 
+/// Whether the installed exchange states that it keeps a session per peer set.
+fn keys_peers(exchange: &Function) -> bool {
+    Reflect::get(exchange, &text("keysPeers"))
+        .ok()
+        .and_then(|value| value.as_bool())
+        == Some(true)
+}
+
 /// Sends a request through the host exchange and returns the response head and
 /// its body stream.
 pub(crate) async fn send(
     anchoring: Option<&Anchoring>,
     ambient: Option<&Ambient>,
-    method: &Method,
-    uri: &Uri,
-    headers: &HeaderMap,
-    payload: &Bytes,
+    pin: Option<&PeerPin>,
+    outgoing: &Outgoing,
     mut visit: Option<Visit>,
+    recorder: Option<WireRecorder>,
 ) -> Result<Response<FetchBody>, ConnectError> {
+    let Outgoing {
+        method,
+        uri,
+        headers,
+        payload,
+        background,
+        ..
+    } = outgoing;
     let anchor = anchoring.map(|pinned| &*pinned.anchor);
     let presented = anchoring.and_then(|pinned| pinned.identity.as_ref());
     let policing = anchoring.and_then(|pinned| pinned.policing.as_deref());
@@ -1072,6 +1355,26 @@ pub(crate) async fn send(
         return Err(Refusal::PeerDestinationRefused
             .into_error(&format!("{} is not a workload of the fleet", target.host)));
     }
+    // A request with no anchor has the bundle of the workload identity as its
+    // only root, which no host outside the fleet is verified against.
+    let unanchored = || {
+        Refusal::PeerSetUnanchored.into_error(&format!(
+            "{} is not a workload of the fleet and the request presents no client identity",
+            target.host
+        ))
+    };
+    let in_fleet = match (anchor, profile) {
+        (Some(_), _) => None,
+        (None, Profile::InFleet { label }) => Some(label),
+        (None, Profile::Public) => return Err(unanchored()),
+    };
+    // An exchange that does not key its sessions by the pinned set could serve
+    // this request on a session admitted for another set.
+    if pin.is_some() && !keys_peers(&exchange) {
+        return Err(Refusal::PeerSetUnanchored.into_error(
+            "the installed exchange does not keep a session per peer set: upgrade the SDK runtime",
+        ));
+    }
     let anchored = anchor.map(|anchor| {
         let peer = anchored_peer(&target, anchor, presented, policing);
         (peer, anchor)
@@ -1082,61 +1385,79 @@ pub(crate) async fn send(
             let ca = anchor
                 .live_pem(anchor::now_unix())
                 .map_err(anchor::AnchorError::into_error)?;
-            let (cert, key) = presented.map_or((JsValue::NULL, JsValue::NULL), |presented| {
-                (text(&presented.chain_pem()), text(&presented.key_pem()))
-            });
+            let chain: Option<Rc<str>> = presented.map(|presented| presented.chain_pem().into());
+            let (cert, key) = presented
+                .zip(chain.as_deref())
+                .map_or((JsValue::NULL, JsValue::NULL), |(presented, chain)| {
+                    (text(chain), text(&presented.key_pem()))
+                });
             let tls = object(&[("ca", text(&ca)), ("cert", cert), ("key", key)]);
             Some((
                 target.connect(tls.into()),
                 peer.generation,
                 Rc::clone(peer) as Rc<dyn Any>,
+                chain,
             ))
         }
         None => None,
     };
 
-    let (connect, generation, check, held): (_, _, Option<Rc<PeerCheck>>, Option<Rc<dyn Any>>) =
-        match (anchored_connect, profile) {
-            (Some((connect, generation, held)), _) => (connect, generation, None, Some(held)),
-            (None, Profile::Public) => {
-                let tls = if target.scheme == "https" {
-                    JsValue::from(object(&[
-                        ("ca", JsValue::NULL),
-                        ("cert", JsValue::NULL),
-                        ("key", JsValue::NULL),
-                    ]))
-                } else {
-                    JsValue::NULL
-                };
-                (target.connect(tls), 0, None, None)
-            }
-            (None, Profile::InFleet { label }) => {
-                let identity = current_identity(&target.host).await?;
-                let check = match ambient {
-                    Some(ambient) => ambient.check_for(&identity),
-                    None => {
-                        let peer = identity::peer_spiffe_id(&identity.svid.spiffe_id, &label)
-                            .map_err(|refusal| refusal.into_error(&identity.svid.spiffe_id))?;
-                        identity.check_for(&peer)
+    // The last of these is the PEM set as `tls.cert`.
+    let (connect, generation, check, held, cert): (
+        _,
+        _,
+        Option<Rc<PeerCheck>>,
+        Option<Rc<dyn Any>>,
+        Option<Rc<str>>,
+    ) = match (anchored_connect, in_fleet) {
+        (Some((connect, generation, held, chain)), _) => {
+            (connect, generation, None, Some(held), chain)
+        }
+        (None, None) => return Err(unanchored()),
+        (None, Some(label)) => {
+            let identity = current_identity(&target.host).await?;
+            let check = match (pin, ambient) {
+                (Some(pin), ambient) => {
+                    // No federation: refused before the peer is dialed.
+                    if !pin.within_trust_domain_of(&identity.svid.spiffe_id) {
+                        return Err(Refusal::PeerSetUnanchored.into_error(
+                            "a pinned peer is outside the trust domain of the workload identity",
+                        ));
                     }
-                };
-                let tls = object(&[
-                    ("ca", text(&identity.svid.bundle_pem)),
-                    ("cert", text(&identity.svid.cert_pem)),
-                    ("key", text(&identity.svid.key_pem)),
-                ]);
-                let generation = identity.generation;
-                // The body keeps the check's closure as long as the identity.
-                let held = Rc::new((identity, Rc::clone(&check)));
-                (
-                    target.connect(tls.into()),
-                    generation,
-                    Some(check),
-                    Some(held as Rc<dyn Any>),
-                )
-            }
-        };
+                    ambient.map_or_else(
+                        || identity.pinned_check_for(pin),
+                        |ambient| ambient.pinned_check_for(&identity, pin),
+                    )
+                }
+                (None, Some(ambient)) => ambient.check_for(&identity),
+                (None, None) => {
+                    let peer = identity::peer_spiffe_id(&identity.svid.spiffe_id, &label)
+                        .map_err(|refusal| refusal.into_error(&identity.svid.spiffe_id))?;
+                    identity.check_for(&peer)
+                }
+            };
+            let tls = object(&[
+                ("ca", text(&identity.svid.bundle_pem)),
+                ("cert", text(&identity.svid.cert_pem)),
+                ("key", text(&identity.svid.key_pem)),
+            ]);
+            let generation = identity.generation;
+            let cert = Some(Rc::from(identity.svid.cert_pem.as_str()));
+            // The body keeps the check's closure as long as the identity.
+            let held = Rc::new((identity, Rc::clone(&check)));
+            (
+                target.connect(tls.into()),
+                generation,
+                Some(check),
+                Some(held as Rc<dyn Any>),
+                cert,
+            )
+        }
+    };
 
+    let reporting = Reporting { cert };
+    // Declared before the guard, so it is alive when the guard's abort calls it.
+    let sink = recorder.map(|recorder| Sink::new(recorder, reporting.clone()));
     let guard = AbortOnDrop::new()?;
     let signal = guard.controller.signal();
     let path = uri
@@ -1153,6 +1474,9 @@ pub(crate) async fn send(
         signal: &signal,
         check: check.as_deref(),
         anchored: anchored.as_ref().map(|(peer, _)| &**peer),
+        record: sink.as_ref().map(Sink::function),
+        peers: pin,
+        background: *background,
     };
     let refusals_before = check.as_ref().map_or(0, |check| check.refusals.get());
     let anchored_before = anchored.as_ref().map_or((0, 0, 0), |(peer, _)| {
@@ -1162,9 +1486,12 @@ pub(crate) async fn send(
             peer.policy_refused.get().0,
         )
     });
-    let failed = |error: JsValue| match &anchored {
-        Some((peer, _)) => anchored_error(&error, peer, anchored_before),
-        None => exchange_error(&error, check.as_deref(), refusals_before),
+    let failed = |error: JsValue| {
+        let (failure, refused) = match &anchored {
+            Some((peer, _)) => anchored_error(&error, peer, anchored_before),
+            None => exchange_error(&error, check.as_deref(), refusals_before),
+        };
+        reporting.attach(failure, &error, refused)
     };
     // The request's one replay, taken by a send that never ran or by a refusal
     // that handed the session a new CSRF token.
@@ -1175,24 +1502,28 @@ pub(crate) async fn send(
             if keep(visit.as_ref(), &head) {
                 Ok(head)
             } else {
-                return Ok(answered(guard, head, held));
+                return Ok(answered(guard, head, held, sink, reporting.clone()));
             }
         }
         Err(error) if never_ran(&error) => Err(error),
         Err(error) => return Err(failed(error)),
     };
     let Some(again) = replay_headers(headers, sent) else {
-        return first
-            .map(|head| answered(guard, head, held))
-            .map_err(failed);
+        return match first {
+            Ok(head) => Ok(answered(guard, head, held, sink, reporting.clone())),
+            Err(error) => Err(failed(error)),
+        };
     };
     if let Ok((_, _, Some(refused))) = &first {
-        release(refused);
+        match &sink {
+            Some(sink) => sink.unheard(|| release(refused)),
+            None => release(refused),
+        }
     }
     call.headers = pairs_of(&stated(&again, &mut visit));
     let head = parse_head(&call.send(&exchange).await.map_err(failed)?)?;
     keep(visit.as_ref(), &head);
-    Ok(answered(guard, head, held))
+    Ok(answered(guard, head, held, sink, reporting))
 }
 
 /// A response head as the host answered it.
@@ -1222,14 +1553,19 @@ fn release(body: &ReadableStream) {
 }
 
 /// The response the codec layer reads, holding what its connection needs until
-/// the body is done with.
-fn answered(guard: AbortOnDrop, head: Head, held: Option<Rc<dyn Any>>) -> Response<FetchBody> {
+/// the body is done with. The body keeps `sink` for its own cancellation.
+fn answered(
+    guard: AbortOnDrop,
+    head: Head,
+    held: Option<Rc<dyn Any>>,
+    sink: Option<Sink>,
+    reporting: Reporting,
+) -> Response<FetchBody> {
     guard.disarm();
     let (status, headers, body) = head;
-    let mut body = FetchBody::new(body);
-    if let Some(held) = held {
-        body = body.holding(held);
-    }
+    let body = FetchBody::new(body)
+        .reporting(reporting)
+        .holding(Rc::new((held, sink)));
     let mut answer = Response::new(body);
     *answer.status_mut() = status;
     *answer.headers_mut() = headers;
@@ -1256,7 +1592,10 @@ fn never_ran(error: &JsValue) -> bool {
 
 /// The headers to replay a request with, its timeout stating what is left of
 /// the budget it stated when it was `sent`; `None` when nothing is left.
-fn replay_headers(headers: &HeaderMap, sent: api_bones_rt::Instant) -> Option<HeaderMap> {
+pub(crate) fn replay_headers(
+    headers: &HeaderMap,
+    sent: api_bones_rt::Instant,
+) -> Option<HeaderMap> {
     let mut again = headers.clone();
     let Some(budget) = deadline::timeout(headers) else {
         return Some(again);
@@ -1268,14 +1607,15 @@ fn replay_headers(headers: &HeaderMap, sent: api_bones_rt::Instant) -> Option<He
 
 /// The Connect error of a rejected exchange: a refused peer when the call was
 /// in-fleet and the host's rejection is the peer check's or a chain
-/// verification failure, otherwise what the host raised.
+/// verification failure, otherwise what the host raised. A refusal comes with
+/// the code the socket facts state for it.
 fn exchange_error(
     error: &JsValue,
     check: Option<&PeerCheck>,
     refusals_before: u32,
-) -> ConnectError {
+) -> (ConnectError, Option<WireErrorCode>) {
     let Some(check) = check else {
-        return js_error(error);
+        return (js_error(error), None);
     };
     let code = lookup(error, &["code"]).and_then(|value| value.as_string());
     let refused = if check.refusals.get() > refusals_before {
@@ -1286,33 +1626,45 @@ fn exchange_error(
     {
         Refused::from(Refusal::PeerIdentityRefused)
     } else {
-        return js_error(error);
+        return (js_error(error), None);
     };
-    refused.refusal.into_error(&refused.stated(&check.expected))
+    (
+        refused.refusal.into_error(&refused.stated(&check.expected)),
+        Some(WireErrorCode::CertificateRefused),
+    )
 }
 
 /// The Connect error of a rejected anchored exchange: a refused destination
 /// when the destination check refused, the policy's own refusal when the
 /// policy refused, a refused peer when the chain check
 /// refused or the host's rejection is a chain verification failure, otherwise
-/// what the host raised.
-fn anchored_error(error: &JsValue, peer: &AnchoredPeer, before: (u32, u32, u32)) -> ConnectError {
+/// what the host raised. A refusal comes with the code the socket facts state
+/// for it.
+fn anchored_error(
+    error: &JsValue,
+    peer: &AnchoredPeer,
+    before: (u32, u32, u32),
+) -> (ConnectError, Option<WireErrorCode>) {
+    let unadmitted = |refusal: ConnectError| (refusal, Some(WireErrorCode::CertificateRefused));
     let code = lookup(error, &["code"]).and_then(|value| value.as_string());
     if peer.destination_refusals.get() > before.1
         || code.as_deref() == Some(identity::PEER_DESTINATION_REFUSED)
     {
-        return Refusal::PeerDestinationRefused
+        let refusal = Refusal::PeerDestinationRefused
             .into_error("the peer is at an address that is never dialed");
+        return (refusal, Some(WireErrorCode::Other));
     }
     let (count, refused) = peer.policy_refused.get();
     if let Some(refused) = refused.filter(|_| count > before.2) {
-        return refused.into_error("the peer was refused by the caller's peer policy");
+        return unadmitted(refused.into_error("the peer was refused by the caller's peer policy"));
     }
     if peer.expects_identity && peer.chain_refusals.get() > before.0 {
-        return Refusal::PeerIdentityRefused.into_error(
-            peer.unproven
-                .get()
-                .unwrap_or("the peer did not present the expected identity"),
+        return unadmitted(
+            Refusal::PeerIdentityRefused.into_error(
+                peer.unproven
+                    .get()
+                    .unwrap_or("the peer did not present the expected identity"),
+            ),
         );
     }
     if peer.chain_refusals.get() > before.0
@@ -1320,8 +1672,10 @@ fn anchored_error(error: &JsValue, peer: &AnchoredPeer, before: (u32, u32, u32))
             .as_deref()
             .is_some_and(identity::is_verification_failure)
     {
-        return Refusal::PeerAnchorRefused
-            .into_error("the anchor does not vouch for the peer's chain under this host");
+        return unadmitted(
+            Refusal::PeerAnchorRefused
+                .into_error("the anchor does not vouch for the peer's chain under this host"),
+        );
     }
-    js_error(error)
+    (js_error(error), None)
 }

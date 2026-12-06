@@ -364,6 +364,11 @@ sdk_surfaces:
   # IDs the caller accepts for its own ID and a check of the verified chain; it
   # only refuses (docs/sdkspec-sdk-client-identity.md A2). `ambient_with` is
   # Node-only and covered by unit tests until a surface reaches it.
+  # A generated client states the same policy through its `CallEnv`:
+  # `CallEnv::trusting` re-anchors an env that holds a client identity, and
+  # `ClientPresentation::policed` states it on a presentation. Under either the
+  # policy admits the server in place of a name of the URL host, and
+  # `CallEnv::with_credentials` replaces the credential source and keeps it.
   connect-anchored-peer:
     contract: tests/features/connect_anchored_peer.feature
     targets:
@@ -530,6 +535,11 @@ sdk_surfaces:
   # and those of other surfaces (the wrapper snapshot is compared per endpoint);
   # an export is still attributed only to the surface it names. This one names
   # no `owns:` because it is a library with no image.
+  # It also carries the caller's W3C baggage (see "Baggage pass-through"):
+  # on FfiCallCtx, which the Kotlin and Swift CallTrace fill. The Python, Go
+  # and Dart members are locked, implemented by the wrapper-python,
+  # wrapper-go and Dart generators. Kotlin, Swift, Dart, Python and Go are
+  # not targets of this surface.
   sdk-call:
     contract: tests/sdk-call/features/sdk_call.feature
     l2_methods:
@@ -546,17 +556,19 @@ sdk_surfaces:
         rust: [batch_get_widgets]
         typescript: [batchGetWidgets]
       contract.v1.EventsService/Watch:
-        rust: [watch]
-        typescript: [watch]
+        rust: [watch, background_watch]
+        typescript: [watch, backgroundWatch]
     targets:
       rust:
         delivery: package
-        packages: [api-bones-test-service-l2]
+        packages: [api-bones-test-service-l2, api-bones-sdk, api-bones]
       typescript:
         delivery: package
-        packages: ["@brefwiz/api-bones-test-service-sdk"]
+        packages: ["@brefwiz/api-bones-test-service-sdk", "@brefwiz/api-bones-sdk-runtime"]
   # Rust callers use api-bones-sdk directly; the runtime is the TypeScript face
-  # alone, so this surface is TS alone.
+  # alone, so this surface is TS alone. It speaks SDK boundary 3, and its Node
+  # exchange keys each session by the pinned peer set, and a background request
+  # never holds the process.
   sdk-runtime:
     contract: tests/features/sdk_runtime.feature
     targets:
@@ -589,6 +601,10 @@ sdk_surfaces:
   # this surface is TS alone.
   sdk-node-transport:
     contract: tests/sdk-wasm/features/sdk_node_transport.feature
+    l2_methods:
+      contract.v1.EventsService/Watch:
+        rust: [watch, background_watch]
+        typescript: [watch, backgroundWatch]
     targets:
       typescript:
         delivery: package
@@ -723,6 +739,13 @@ sdk_surfaces:
     targets:
       rust: {delivery: package, packages: [api-bones-test-service-l2]}
       typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
+  # a credential object's peer set pins the server; Kotlin, Swift, Dart, Python,
+  # Go are not targets
+  sdk-credential-peers:
+    contract: tests/sdk-call/features/sdk_credential_peers.feature
+    targets:
+      rust: {delivery: package, packages: [api-bones-test-service-l2, api-bones-sdk]}
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
   # A function of a client module answers on every target: Rust calls the
   # module, TypeScript the package's top-level export, and the lane twin
   # `<module>_proxy` crosses to the installed lane. Kotlin, Swift, Dart, Python
@@ -764,6 +787,16 @@ sdk_surfaces:
     targets:
       rust: {delivery: package, packages: [api-bones-test-service-l2]}
       typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
+  # FFI errors carry no wire facts until a surface declares an FFI target.
+  connect-wire-facts:
+    contract: tests/features/connect_wire_facts.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones-transport, api-bones-sdk]
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-sdk-runtime"]
 internal_behavior_owners:
   # The sdk-call lane harness (testkit, lane runner, Rust reference steps) is
   # test infrastructure; no declared sdk_surface exposes it. From the contract's
@@ -888,8 +921,8 @@ internal_behavior_owners:
   - paths: [api-bones-protos/src/lib.rs, api-bones-automation/src/batch_of.rs, api-bones-automation/src/nested_write_of.rs, api-bones-automation/src/method_shape.rs]
     feature: tests/internal-bdd/tests/features/proto_vocabulary.feature
   # The wasm load check and the boundary stamps of a generated TypeScript
-  # wrapper and of its runtime, each held against the core's (`BOUNDARY`), fault
-  # only when the built artifact is altered (a flipped module byte, another
+  # wrapper and of its runtime, each held against the core's (`BOUNDARY`, 3),
+  # fault only when the built artifact is altered (a flipped module byte, another
   # boundary version in the wrapper's init or handed as the runtime's stamp).
   # Those faults change the artifact itself, so no SDK call can produce them;
   # the proof alters a copy of the built package and opens it. The provenance a
@@ -1061,24 +1094,59 @@ How a field of an args message becomes a parameter, in every generated wrapper:
 
 ## Core primitives for Layer 2 authors
 
-These two are building blocks of a Layer 2 surface, not customer surfaces of
-their own: neither adds an export, and no `sdk_surfaces` entry maps them.
+These are building blocks of a Layer 2 surface, not customer surfaces of
+their own: none adds an export, and no `sdk_surfaces` entry maps them.
 
-- `CallEnv::trusting`, in the WebAssembly core: re-anchors an env that holds a
-  client identity, keeping that identity under another closed CA set. The
-  server's leaf must present any one of the given SPIFFE IDs; with an empty list
-  it must name the URL host. Proof:
-  `api-bones-sdk/src/call/identity.rs`
-  (`trusting_replaces_the_anchor_and_the_expected_peers_and_keeps_the_identity`,
-  `trusting_refuses_an_env_without_an_identity_a_bad_anchor_and_a_bad_peer`) and
-  `api-bones-sdk/tests/call_wasm.rs`
-  (`a_trusting_env_hands_the_node_exchange_the_new_anchor_and_the_same_certificate`,
-  `a_host_that_is_a_browser_refuses_trusting`).
 - `ClientIdentity::expecting_peers`: replaces the set of SPIFFE IDs of which the
   server's leaf must present one. Proof:
   `api-bones-transport/src/client_identity.rs`
   (`only_a_spiffe_id_names_an_expected_peer`,
   `a_new_peer_set_clears_what_was_expected_before`).
+
+## Baggage pass-through
+
+A customer surface, mapped under `sdk-call` in `sdk_surfaces`: callers reach it
+as `CallCtx.baggage`, `api_bones::baggage`, the active OpenTelemetry context
+(TypeScript) and the generated Kotlin and Swift `CallTrace.baggage`, which
+reach the core as `FfiCallCtx.baggage`. The Python, Go and Dart members are
+locked, implemented by the wrapper-python, wrapper-go and Dart generators.
+
+Every call carries the caller's W3C `baggage`, captured with its traceparent
+when the call starts. The core alone parses and bounds it to 64 entries and
+8192 bytes. A malformed or over-limit entry is dropped whole, never truncated,
+and never fails a call. The header goes only to the client's base URL, and no
+lane follows a redirect. It is never read from a credential (a credential
+naming `traceparent`, `tracestate` or `baggage` is refused), never copied from
+a response, never recorded on a span, and debug output names its keys only.
+Servers built on api-bones never use baggage for authorization, principal, org
+or tenant choice. Proof: `src/baggage.rs` and
+`api-bones-sdk/src/call/attempt.rs`
+(`new_refuses_a_credential_that_names_a_trace_header`);
+`tests/sdk-call/features/sdk_call.feature` baggage scenarios on the rust lane
+(gate-e2e-0), the typescript lane (gate-e2e-2) and, over
+FFI, the `ffi` lane (`ci-e2e-ffi-lane` in gate-e2e-1, the Rust dispatcher over
+the uniffi exports, `tests/sdk-call/lane/src/ffi_dispatch.rs`);
+`api-bones-sdk-ffi/src/ctx.rs` (`FfiCallCtx` debug names keys only) and the
+generator tests `a_call_trace_carries_baggage_and_prints_its_keys_only` and
+`a_call_trace_carries_baggage_and_describes_its_keys_only` for the text form.
+Swift: `tests/swift/GeneratedListSmokeTest.swift` (`ci-swift-sdk-smoke`) calls
+`getWidget` under `CallTrace(baggage:)` and reads back the bounded header the
+test service saw.
+
+## Node call routing
+
+Under Node, `HttpTransport` sends a request through the host exchange when it
+is bound to an anchor, a client identity or presentation, a pinned peer set or
+an ambient peer policy, or when its URL names a workload of the fleet. Every
+other request goes to the host's global `fetch`, so `setGlobalDispatcher`,
+`NODE_USE_ENV_PROXY` and `fetch` mocks apply to it. A request of the first kind
+never reaches `fetch` or the application's dispatcher.
+
+On the `fetch` path a cookie jar states the `origin`, `cookie` and CSRF headers
+itself, reads cookies with `Headers.getSetCookie()` and replays a refusal that
+hands over a new token once; the page's CSRF tokens are neither sent nor
+learned for that request. A failure carries no socket facts, a redirect is
+`unknown`, and the request is spoken as the host's `fetch` speaks it.
 
 ## Coverage
 

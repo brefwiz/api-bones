@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
+use api_bones_sdk::lane::{self, ClientIdentityPem, HostReply, Zeroizing};
 use api_bones_sdk_ffi::{FfiError, FfiHost as _};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::UnixListener;
@@ -31,10 +32,12 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
+use crate::census::{self, Subject};
 use crate::harness::LaneHarness;
-use crate::host::LaneHost;
+use crate::host::{Kept, LaneHost};
 use crate::program::sha256_hex;
 use crate::pump::Core;
+use crate::step;
 use crate::wire::{self, pb};
 
 /// The environment variable that names the socket the child connects to.
@@ -286,7 +289,7 @@ async fn read_frames(mut half: OwnedReadHalf, events: UnboundedSender<Event>) {
 /// shuts the write half so the child sees the end of the stream.
 async fn write_frames(
     mut half: OwnedWriteHalf,
-    mut frames: UnboundedReceiver<Vec<u8>>,
+    mut frames: UnboundedReceiver<Zeroizing<Vec<u8>>>,
     events: UnboundedSender<Event>,
     mut stop: oneshot::Receiver<()>,
 ) {
@@ -319,7 +322,7 @@ async fn wait_until(at: Option<Instant>) {
 async fn pump(
     core: Arc<Core>,
     first: Vec<u8>,
-    frames: UnboundedSender<Vec<u8>>,
+    frames: UnboundedSender<Zeroizing<Vec<u8>>>,
     ledger: Arc<Ledger>,
 ) {
     let pull = wire::encode_report(&pb::Report {
@@ -335,11 +338,31 @@ async fn pump(
                 locked(&ledger.owed).insert(command.id);
             }
         }
-        if frames.send(wire::command_frame(&bytes)).is_err() {
+        if frames
+            .send(Zeroizing::new(wire::command_frame(&bytes)))
+            .is_err()
+        {
             return;
         }
         next = core.next(&pull).await;
     }
+}
+
+/// The wire form of what a client presents.
+fn identity_of(stated: ClientIdentityPem) -> pb::ClientIdentity {
+    pb::ClientIdentity {
+        chain_pem: stated.chain_pem,
+        key_pem: stated.key_pem.as_bytes().to_vec(),
+        trust_pem: stated.trust_pem,
+        peer_spiffe_ids: stated.peer_spiffe_ids,
+        ..pb::ClientIdentity::default()
+    }
+}
+
+/// The answer that carries the failure of a host call.
+fn failed(error: FfiError) -> pb::host_answer::Answer {
+    let FfiError::Call { bytes } = error;
+    pb::host_answer::Answer::Error(Box::new(wire::decode_failure(&bytes).unwrap_or_default()))
 }
 
 /// The answer of `host` to `ask`.
@@ -349,9 +372,19 @@ fn serve(host: &LaneHost, ask: pb::host_call::Ask) -> pb::host_answer::Answer {
     match ask {
         Ask::Credential(ask) => match host.credential(ask.refresh) {
             Ok(answer) => Answer::Credential(answer),
-            Err(FfiError::Call { bytes }) => {
-                Answer::Error(Box::new(wire::decode_failure(&bytes).unwrap_or_default()))
-            }
+            Err(error) => failed(error),
+        },
+        Ask::ClientIdentity(_) => match host.client_identity() {
+            None => Answer::Done(Box::default()),
+            Some(Ok(stated)) => Answer::ClientIdentity(Box::new(identity_of(stated))),
+            Some(Err(error)) => failed(error),
+        },
+        Ask::JarLoad(_) => host
+            .jar_load()
+            .map_or_else(|| Answer::Done(Box::default()), Answer::JarState),
+        Ask::JarStore(state) => match host.jar_store(&state) {
+            Ok(()) => Answer::Done(Box::default()),
+            Err(error) => failed(error),
         },
         Ask::Anonymous(_) => Answer::Anonymous(host.anonymous()),
         Ask::Unauthenticated(_) => {
@@ -363,12 +396,31 @@ fn serve(host: &LaneHost, ask: pb::host_call::Ask) -> pb::host_answer::Answer {
             host.span_end(end);
             Answer::Done(Box::default())
         }
+        Ask::InterfaceCall(_) => failed(FfiError::from(api_bones_sdk::Error::internal(
+            "a client's host is no host interface",
+        ))),
     }
 }
 
-/// The delimited frame that answers `call` with `answer`.
-fn answer_frame(call: u64, answer: pb::host_answer::Answer) -> Vec<u8> {
-    wire::encode_frame(&pb::ChildFrame {
+/// The answer of the host interface `kept` to `call`.
+async fn serve_interface(kept: Kept, call: pb::InterfaceCall) -> pb::host_answer::Answer {
+    use pb::host_answer::Answer;
+    let reply = match kept {
+        Kept::Live(slot) => slot.ask(&call.method, call.args).await,
+        Kept::Ended => Err(lane::host_ended()),
+    };
+    match reply {
+        Ok(HostReply::Held(held)) => Answer::Held(held),
+        Ok(HostReply::Unavailable) => Answer::Unavailable(Box::default()),
+        Ok(HostReply::Bytes(bytes)) => Answer::Bytes(bytes),
+        Err(error) => failed(FfiError::from(error)),
+    }
+}
+
+/// The delimited frame that answers `call` with `answer`. The frame and the
+/// private key it may carry are wiped when dropped.
+fn answer_frame(call: u64, answer: pb::host_answer::Answer) -> Zeroizing<Vec<u8>> {
+    let mut frame = pb::ChildFrame {
         frame: Some(pb::child_frame::Frame::HostAnswer(Box::new(
             pb::HostAnswer {
                 call,
@@ -377,7 +429,14 @@ fn answer_frame(call: u64, answer: pb::host_answer::Answer) -> Vec<u8> {
             },
         ))),
         ..pb::ChildFrame::default()
-    })
+    };
+    let bytes = Zeroizing::new(wire::encode_frame(&frame));
+    if let Some(pb::child_frame::Frame::HostAnswer(answered)) = &mut frame.frame
+        && let Some(pb::host_answer::Answer::ClientIdentity(identity)) = &mut answered.answer
+    {
+        drop(Zeroizing::new(std::mem::take(&mut identity.key_pem)));
+    }
+    bytes
 }
 
 /// The state of one run's loop.
@@ -385,7 +444,7 @@ struct Session {
     core: Arc<Core>,
     sha: String,
     ledger: Arc<Ledger>,
-    frames: UnboundedSender<Vec<u8>>,
+    frames: UnboundedSender<Zeroizing<Vec<u8>>>,
     events: UnboundedSender<Event>,
     calls: HashSet<u64>,
     pump: Option<JoinHandle<()>>,
@@ -471,6 +530,24 @@ impl Session {
                 call.call
             ));
         }
+        if let Some(pb::host_call::Ask::InterfaceCall(asked)) = &call.ask {
+            let kept = self.core.interfaces().get(call.host).ok_or_else(|| {
+                format!(
+                    "host call {} names host interface {}, which no call registered",
+                    call.call, call.host
+                )
+            })?;
+            if let Kept::Live(slot) = &kept {
+                let idiom = interface_idiom(slot.is_retained());
+                census::record(&step::current(), self.core.name(), Subject::Idiom(idiom)).report();
+            }
+            let asked = pb::InterfaceCall::clone(asked);
+            let runtime = tokio::runtime::Handle::current();
+            self.answer(call.call, move || {
+                runtime.block_on(serve_interface(kept, asked))
+            });
+            return Ok(());
+        }
         let host = self.core.host(call.host).ok_or_else(|| {
             format!(
                 "host call {} names host {}, which no open registered",
@@ -480,9 +557,15 @@ impl Session {
         let ask = call
             .ask
             .ok_or_else(|| format!("host call {} asks nothing", call.call))?;
-        let (id, frames, events) = (call.call, self.frames.clone(), self.events.clone());
+        self.answer(call.call, move || serve(&host, ask));
+        Ok(())
+    }
+
+    /// Sends what `serve` answers to the host call `id`.
+    fn answer(&self, id: u64, serve: impl FnOnce() -> pb::host_answer::Answer + Send + 'static) {
+        let (frames, events) = (self.frames.clone(), self.events.clone());
         tokio::spawn(async move {
-            match tokio::task::spawn_blocking(move || serve(&host, ask)).await {
+            match tokio::task::spawn_blocking(serve).await {
                 Ok(answer) => {
                     let _ = frames.send(answer_frame(id, answer));
                 }
@@ -491,7 +574,6 @@ impl Session {
                 }
             }
         });
-        Ok(())
     }
 }
 
@@ -603,15 +685,32 @@ async fn drive(
     }
 }
 
+/// The idiom the census counts for asking a host interface, by whether the SDK
+/// retains it after its call.
+fn interface_idiom(retained: bool) -> &'static str {
+    if retained {
+        census::RETAINED_INTERFACE
+    } else {
+        census::BORROWED_INTERFACE
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
+    use api_bones_sdk::lane::HostSlot;
     use tokio::net::UnixStream;
 
     use super::*;
     use crate::census::IDIOMS;
     use crate::pump::fixtures::{contract, gc, hello};
+
+    #[test]
+    fn asking_an_interface_counts_the_idiom_of_its_lifetime() {
+        assert_eq!(interface_idiom(false), census::BORROWED_INTERFACE);
+        assert_eq!(interface_idiom(true), census::RETAINED_INTERFACE);
+    }
 
     /// The sha256 the fixture hello reports.
     const SHA: &str = "abc";
@@ -872,7 +971,12 @@ mod tests {
         let kept = |id| reported(id, pb::report::Outcome::Kept(1));
         let pull = reported(0, pb::report::Outcome::Pull(Box::default()));
         let nobody = reported(99, pb::report::Outcome::Unit(Box::default()));
+        let interface = pb::host_call::Ask::InterfaceCall(Box::default());
         let cases = [
+            (
+                vec![good_hello(), asked(1, 77, interface)],
+                "names host interface 77, which no call registered",
+            ),
             (vec![command], "only the parent sends commands"),
             (vec![answer], "only the parent answers"),
             (vec![pb::ChildFrame::default()], "carries no message"),
@@ -1016,6 +1120,26 @@ mod tests {
         assert!(why.contains("asks nothing"), "{why}");
     }
 
+    #[test]
+    fn a_client_key_shows_in_no_debug_output_and_crosses_in_its_frame() {
+        let marker = "not-a-real-key";
+        let identity = identity_of(ClientIdentityPem {
+            chain_pem: String::new(),
+            key_pem: Zeroizing::new(marker.to_owned()),
+            trust_pem: String::new(),
+            peer_spiffe_ids: Vec::new(),
+        });
+        let answer = pb::host_answer::Answer::ClientIdentity(Box::new(identity));
+        let shown = format!("{answer:?}");
+        let bytes = marker.as_bytes();
+        assert!(
+            !shown.contains(marker) && !shown.contains(&format!("{bytes:?}")),
+            "{shown}"
+        );
+        let frame = answer_frame(1, answer);
+        assert!(frame.windows(bytes.len()).any(|window| window == bytes));
+    }
+
     #[tokio::test]
     async fn every_host_call_is_answered_from_the_host_of_its_client() {
         use pb::host_answer::Answer;
@@ -1035,12 +1159,15 @@ mod tests {
             Ask::Unauthenticated(Box::default()),
             Ask::SpanStart(Vec::new()),
             Ask::SpanEnd(Vec::new()),
+            Ask::JarLoad(Box::default()),
+            Ask::JarStore(Vec::new()),
+            Ask::ClientIdentity(Box::default()),
         ];
         for (call, ask) in (1_u64..).zip(asks) {
             peer.send(&asked(call, host, ask)).await;
         }
         let mut answers = std::collections::BTreeMap::new();
-        for _ in 0..5 {
+        for _ in 0..8 {
             let Some(pb::child_frame::Frame::HostAnswer(answer)) = peer.read().await.frame else {
                 panic!("not a host answer");
             };
@@ -1051,6 +1178,57 @@ mod tests {
         assert!(matches!(answers[&3], Some(Answer::Done(_))));
         assert!(matches!(answers[&4], Some(Answer::SpanStarted(_))));
         assert!(matches!(answers[&5], Some(Answer::Done(_))));
+        assert!(matches!(answers[&6], Some(Answer::Done(_))));
+        assert!(matches!(answers[&7], Some(Answer::Error(_))));
+        assert!(matches!(answers[&8], Some(Answer::Done(_))));
+        assert_eq!(rig.finish(&mut peer, 0).await, Ok(0));
+    }
+
+    struct Bytes;
+
+    impl lane::HostDispatch for Bytes {
+        fn dispatch<'a>(&'a self, method: &'a str, args: &'a [u8]) -> lane::HostReplying<'a> {
+            Box::pin(async move {
+                Ok(match method {
+                    "held" => HostReply::Held(true),
+                    "unavailable" => HostReply::Unavailable,
+                    _ => HostReply::Bytes(args.to_vec()),
+                })
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_host_interface_is_answered_until_it_ends_and_refused_after() {
+        use pb::host_answer::Answer;
+        let mut rig = Rig::waiting();
+        let id = rig
+            .core
+            .register_interface(HostSlot::retained(Arc::new(Bytes)));
+        let mut peer = rig.peer().await;
+        peer.send(&good_hello()).await;
+        let ask = |method: &str| {
+            pb::host_call::Ask::InterfaceCall(Box::new(pb::InterfaceCall {
+                method: method.to_owned(),
+                args: vec![7],
+                ..pb::InterfaceCall::default()
+            }))
+        };
+        let mut answers = Vec::new();
+        for (call, method) in (1_u64..).zip(["held", "unavailable", "bytes", "held"]) {
+            if call == 4 {
+                rig.core.interfaces().end(id);
+            }
+            peer.send(&asked(call, id, ask(method))).await;
+            let Some(pb::child_frame::Frame::HostAnswer(answer)) = peer.read().await.frame else {
+                panic!("not a host answer");
+            };
+            answers.push(answer.answer);
+        }
+        assert!(matches!(answers[0], Some(Answer::Held(true))));
+        assert!(matches!(answers[1], Some(Answer::Unavailable(_))));
+        assert!(matches!(&answers[2], Some(Answer::Bytes(bytes)) if bytes == &[7]));
+        assert!(matches!(answers[3], Some(Answer::Error(_))));
         assert_eq!(rig.finish(&mut peer, 0).await, Ok(0));
     }
 

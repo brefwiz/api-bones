@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! `#[client]`: the impl whose `#[export]` methods are the Layer 2 surface.
 
+use api_bones_sdk_model::attrs::ClientArgs;
 use api_bones_sdk_model::{Client, Model, Return, Shape};
 use proc_macro2::{TokenStream, TokenTree};
 use quote::{ToTokens, quote};
@@ -125,7 +126,7 @@ fn object_type(service: &str, args: TokenStream, item: &ItemStruct) -> syn::Resu
     }
     let ty = &item.ident;
     let name = ty.to_string();
-    let ffi = uniffi::object_type(ty);
+    let ffi = (!marker.ffi_off).then(|| uniffi::object_type(ty));
     let proxy = proxy::object(ty);
     let credential = if marker.credential {
         let class = wasm::credential_class(service, ty)?;
@@ -160,10 +161,17 @@ fn generate(
     }
     if let Item::Trait(item) = item {
         let host = api_bones_sdk_model::host_interface(item, &client_attribute(args))?;
-        return Ok((wasm::host_adapter(item, &host)?, TokenStream::new()));
+        let mut out = wasm::host_adapter(item, &host)?;
+        out.extend(proxy::host_dispatcher(item, &host)?);
+        return Ok((out, TokenStream::new()));
     }
-    let client = read(args, item)?;
-    let members = members(item);
+    let client = read(args.clone(), item)?;
+    let mut members = members(item);
+    if ClientArgs::parse(args)?.ffi_off {
+        for member in &mut members {
+            member.ffi = false;
+        }
+    }
     argument_counts(&client, &members)?;
     let checks = checks(&client, &members);
     let (exports, inside) = match item {
@@ -217,9 +225,11 @@ fn members(item: &Item) -> Vec<Member> {
             .iter()
             .flat_map(|(_, items)| items)
             .filter_map(|member| match member {
-                Item::Fn(function) if marked(&function.attrs) => Some(Member::of_fn(&function.sig)),
+                Item::Fn(function) if marked(&function.attrs) => {
+                    Some(Member::of_fn(&function.sig).marked_by(&function.attrs))
+                }
                 Item::Const(constant) if marked(&constant.attrs) => {
-                    Some(Member::of_const(&constant.ident, &constant.ty))
+                    Some(Member::of_const(&constant.ident, &constant.ty).marked_by(&constant.attrs))
                 }
                 _ => None,
             })
@@ -696,6 +706,8 @@ mod tests {
             text.contains("object_credential(__object?,refresh)"),
             "{text}"
         );
+        assert!(text.contains("js_name=\"peers\""), "{text}");
+        assert!(text.contains("object_peers(&*__object)"), "{text}");
         syn::parse2::<syn::File>(run(quote!(object, credential), "pub struct Held;"))
             .expect("a file");
     }

@@ -7,10 +7,14 @@
 //! [`CookieJar`](crate::CookieJar) is sent as the session the jar holds. One
 //! carrying a [`ClientPresentation`](crate::ClientPresentation) is sent over
 //! the connections that present its certificate; an anchored transport refuses
-//! one naming another anchor or identity.
+//! one naming another anchor or identity. One carrying a
+//! [`PeerPin`](crate::PeerPin) is sent only over a presentation's connections
+//! that admit the pinned set, and refused without one. Its `authorization` is
+//! the value the pin carries and no other.
 
+use std::collections::{BTreeSet, HashMap};
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use connectrpc::ConnectError;
@@ -23,13 +27,15 @@ use http::{Request, Response, Uri};
 
 use crate::anchor::{self, ServerAnchor};
 use crate::body::ResponseBody;
-use crate::client_identity::{ClientIdentity, ClientPresentation};
+use crate::client_identity::{ClientIdentity, ClientPresentation, PeerPin};
 use crate::conn::Lifecycle;
 use crate::connector::Connector;
 use crate::cookies::Visit;
+use crate::identity::Refusal;
 use crate::policy::{PeerPolicy, Policed};
 use crate::pool::Pool;
-use crate::{FLEET_CONNECT_BOUND, deadline, driver, replay};
+use crate::socket::{Probe, Unfinished};
+use crate::{FLEET_CONNECT_BOUND, WireRecorder, deadline, driver, replay};
 
 /// The fleet's Connect client transport: HTTP/2 only, one connection per
 /// peer, a request that never ran replayed once, connections driven by the
@@ -40,8 +46,41 @@ use crate::{FLEET_CONNECT_BOUND, deadline, driver, replay};
 pub struct HttpTransport {
     mode: Mode,
     pool: Arc<Pool>,
-    /// The trust and identity an anchored transport keeps to.
-    anchoring: Option<Arc<(Arc<ServerAnchor>, Option<ClientIdentity>)>>,
+    /// What an anchored transport keeps to.
+    anchoring: Option<Arc<Anchoring>>,
+}
+
+/// The trust, identity and peer policy of an anchored transport.
+struct Anchoring {
+    anchor: Arc<ServerAnchor>,
+    identity: Option<ClientIdentity>,
+    policed: Option<Policed>,
+    /// The transports of the same three for each pinned set asked for, each
+    /// with connections of its own.
+    pinned: Mutex<HashMap<Arc<BTreeSet<String>>, HttpTransport>>,
+}
+
+impl Anchoring {
+    /// The transport that requires `pin` on top of what this one requires.
+    fn pinned_to(&self, pin: &PeerPin) -> Result<HttpTransport, ConnectError> {
+        let Some(identity) = &self.identity else {
+            return Err(
+                Refusal::PeerSetUnanchored.into_error("the transport presents no client identity")
+            );
+        };
+        let identity = pin.expected_of(identity)?;
+        let mut pinned = self.pinned.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(pinned
+            .entry(Arc::clone(pin.ids()))
+            .or_insert_with(|| {
+                HttpTransport::anchored_over(
+                    Arc::clone(&self.anchor),
+                    Some(identity),
+                    self.policed.clone(),
+                )
+            })
+            .clone())
+    }
 }
 
 impl HttpTransport {
@@ -109,16 +148,15 @@ impl HttpTransport {
     /// construction, cannot start its threads.
     #[must_use]
     pub fn anchored(anchor: &ServerAnchor) -> Self {
-        let (tcp, establishment) = Mode::Anchored.bounds();
-        let anchor = Arc::new(anchor.clone());
-        let connector = Connector::anchored(Arc::clone(&anchor), tcp, establishment);
-        Self::over_anchor(connector, anchor, None)
+        Self::anchored_over(Arc::new(anchor.clone()), None, None)
     }
 
     /// [`anchored`](Self::anchored), presenting `identity` as the client
     /// certificate. Everything else is as there: the anchor is the only trust,
-    /// identifying headers and cookie jars are never sent, and the destination
-    /// is checked. An identity that [expects a
+    /// the request's identifying headers and cookie jars are never sent, and
+    /// the destination is checked. A request carrying a
+    /// [`PeerPin`](crate::PeerPin) sends as `authorization` the value the pin
+    /// carries, if any, taken from nowhere else. An identity that [expects a
     /// peer](crate::ClientIdentity::expecting_peer) admits the server by that
     /// SPIFFE ID in place of a name of the URL host. No ambient workload
     /// identity is read. Rotation is a new transport from the new identity.
@@ -129,11 +167,7 @@ impl HttpTransport {
     /// construction, cannot start its threads.
     #[must_use]
     pub fn presenting(anchor: &ServerAnchor, identity: &ClientIdentity) -> Self {
-        let (tcp, establishment) = Mode::Anchored.bounds();
-        let anchor = Arc::new(anchor.clone());
-        let connector = Connector::anchored(Arc::clone(&anchor), tcp, establishment)
-            .presenting(identity.clone());
-        Self::over_anchor(connector, anchor, Some(identity.clone()))
+        Self::anchored_over(Arc::new(anchor.clone()), Some(identity.clone()), None)
     }
 
     /// [`anchored`](Self::anchored), admitting a server by `policy` in place
@@ -148,17 +182,15 @@ impl HttpTransport {
     /// construction, cannot start its threads.
     #[must_use]
     pub fn anchored_with(anchor: &ServerAnchor, policy: Arc<dyn PeerPolicy>) -> Self {
-        let (tcp, establishment) = Mode::Anchored.bounds();
-        let anchor = Arc::new(anchor.clone());
-        let connector = Connector::anchored(Arc::clone(&anchor), tcp, establishment)
-            .policed(Policed::new(policy, None));
-        Self::over_anchor(connector, anchor, None)
+        let policed = Policed::new(policy, None);
+        Self::anchored_over(Arc::new(anchor.clone()), None, Some(policed))
     }
 
     /// [`presenting`](Self::presenting), requiring `policy` of the server as
     /// [`anchored_with`](Self::anchored_with) does, with the SPIFFE ID of
     /// `identity`'s leaf as the caller's own. SPIFFE IDs `identity` expects
-    /// are required as well.
+    /// are required as well. Headers are sent as [`presenting`](Self::presenting)
+    /// sends them: a pinned request's `authorization` comes from its pin alone.
     ///
     /// # Panics
     ///
@@ -170,23 +202,37 @@ impl HttpTransport {
         identity: &ClientIdentity,
         policy: Arc<dyn PeerPolicy>,
     ) -> Self {
-        let (tcp, establishment) = Mode::Anchored.bounds();
-        let anchor = Arc::new(anchor.clone());
-        let connector = Connector::anchored(Arc::clone(&anchor), tcp, establishment)
-            .presenting(identity.clone())
-            .policed(Policed::new(policy, identity.spiffe_id()));
-        Self::over_anchor(connector, anchor, Some(identity.clone()))
+        let policed = Policed::new(policy, identity.spiffe_id());
+        Self::anchored_over(
+            Arc::new(anchor.clone()),
+            Some(identity.clone()),
+            Some(policed),
+        )
     }
 
-    fn over_anchor(
-        connector: Connector,
+    /// The one anchored constructor every public one funnels into.
+    fn anchored_over(
         anchor: Arc<ServerAnchor>,
         identity: Option<ClientIdentity>,
+        policed: Option<Policed>,
     ) -> Self {
         driver::handle();
+        let (tcp, establishment) = Mode::Anchored.bounds();
+        let mut connector = Connector::anchored(Arc::clone(&anchor), tcp, establishment);
+        if let Some(identity) = &identity {
+            connector = connector.presenting(identity.clone());
+        }
+        if let Some(policed) = &policed {
+            connector = connector.policed(policed.clone());
+        }
         Self {
             mode: Mode::Anchored,
-            anchoring: Some(Arc::new((anchor, identity))),
+            anchoring: Some(Arc::new(Anchoring {
+                anchor,
+                identity,
+                policed,
+                pinned: Mutex::default(),
+            })),
             pool: Arc::new(Pool::new(connector, Mode::Anchored.lifecycle())),
         }
     }
@@ -235,14 +281,36 @@ impl ClientTransport for HttpTransport {
         // An anchored transport keeps to its own anchor and identity and
         // refuses a request presenting others; any other hands a presenting
         // request on whole, so it never leaves without the certificate.
+        let pin = request.extensions().get::<PeerPin>();
         if let Some(presented) = request.extensions().get::<ClientPresentation>() {
             let Some(own) = &self.anchoring else {
                 let presenting = presented.transport().clone();
                 return presenting.send(request);
             };
-            if let Err(refusal) = presented.agrees_with(&own.0, own.1.as_ref()) {
+            if let Err(refusal) = presented.agrees_with(
+                &own.anchor,
+                own.identity.as_ref(),
+                own.policed.as_ref(),
+                pin,
+            ) {
                 return Box::pin(std::future::ready(Err(refusal)));
             }
+            // An identity that expects no peer admits the server by host name,
+            // which a pinned request never accepts.
+            let by_host_name = own
+                .identity
+                .as_ref()
+                .is_some_and(|identity| identity.peers().is_empty());
+            if let Some(pin) = pin.filter(|_| by_host_name) {
+                return match own.pinned_to(pin) {
+                    Ok(pinned) => pinned.send(request),
+                    Err(refusal) => Box::pin(std::future::ready(Err(refusal))),
+                };
+            }
+        } else if pin.is_some() {
+            return Box::pin(std::future::ready(Err(Refusal::PeerSetUnanchored.into_error(
+                "the request is pinned to a peer set and presents no client identity to root it",
+            ))));
         }
         if let Some(refusal) = self.mode.refuse(request.uri()) {
             return Box::pin(std::future::ready(Err(refusal)));
@@ -250,6 +318,18 @@ impl ClientTransport for HttpTransport {
         let (mut head, body) = request.into_parts();
         if self.mode == Mode::Anchored {
             crate::strip_identifying(&mut head.headers);
+            // Past the checks above, a pinned request is on an anchored send.
+            // Its pin is the only source of `authorization`, and the public
+            // lane sends none.
+            if let Some(value) = head
+                .extensions
+                .get::<PeerPin>()
+                .and_then(PeerPin::carried)
+                .filter(|_| crate::takes_session_path(&head.uri))
+            {
+                head.headers
+                    .insert(http::header::AUTHORIZATION, value.clone());
+            }
         }
         let remaining = match deadline::bound(&mut head.headers, &head.extensions) {
             Ok(remaining) => remaining,
@@ -257,11 +337,27 @@ impl ClientTransport for HttpTransport {
         };
         let anchored = self.mode == Mode::Anchored;
         let visit = Visit::of(&head.extensions, &head.method, &head.uri, anchored);
+        let recorder = head.extensions.get::<WireRecorder>().cloned();
         let request = Request::from_parts(head, body);
-        Box::pin(deadline::within(
-            remaining,
-            replay::send(Arc::clone(&self.pool), request, visit),
-        ))
+        // The deadline and the caller drop the attempt, so what it rode is
+        // kept outside it.
+        let probe = Probe::default();
+        let unfinished = Unfinished::new(probe.clone(), recorder);
+        let sent = replay::send(Arc::clone(&self.pool), request, visit, probe.clone());
+        let sent = deadline::within(remaining, sent, move |refusal| probe.attach(refusal));
+        Box::pin(async move {
+            let unfinished = unfinished;
+            let outcome = sent.await;
+            let recorder = unfinished.finished();
+            outcome.map(|mut response| {
+                // Only the response the caller gets: one replayed away is not
+                // its attempt.
+                if let Some(recorder) = recorder {
+                    response.body_mut().record_in(recorder);
+                }
+                response
+            })
+        })
     }
 }
 

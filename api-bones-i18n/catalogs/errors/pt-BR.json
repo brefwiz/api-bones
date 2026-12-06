@@ -46,6 +46,16 @@
   "bones.validation.length.title": "O comprimento não é permitido.",
   "bones.validation.format.title": "O formato não é válido.",
   "bones.validation.email.title": "Digite um endereço de e-mail válido.",
+  "bones.errors.INSECURE_IN_FLEET.title": "Conexão não segura recusada",
+  "bones.errors.INSECURE_IN_FLEET.description": "Este serviço faz parte da frota e só é acessado por https.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "Identidade de carga de trabalho indisponível",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "Este host não tem identidade de carga de trabalho, por isso o serviço não pode ser chamado.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "Identidade de carga de trabalho inutilizável",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "A identidade de carga de trabalho deste chamador não nomeia nenhum serviço, por isso ele não pode chamar a frota.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "Identidade do serviço recusada",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "O serviço que respondeu não é o que foi chamado, por isso a chamada foi interrompida.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "Identidade de cliente ausente",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "Este chamador não tem identidade de cliente para apresentar, por isso não pode se conectar a outro servidor."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Este chamador não tem identidade de cliente para apresentar, por isso não pode se conectar a outro servidor.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "Certificado do serviço recusado",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "A cadeia de certificados do serviço que respondeu não passou nas verificações de quem chamou, por isso a chamada foi interrompida."
 }

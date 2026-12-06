@@ -9,8 +9,10 @@
 //! and return are declared in the protos under `proto/`, and the macros read
 //! them by their full path.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use api_bones::connect::Idempotency;
 use api_bones_batch::{Credential, CredentialAsk, CredentialFuture, CredentialSource, Identity};
@@ -871,6 +873,23 @@ impl EventsClient {
             .await;
         opened.unwrap_or_else(refused)
     }
+
+    /// [`watch`](Self::watch) as a call nobody waits for: under Node its
+    /// connection does not keep the process alive.
+    #[export(surface = "sdk-node-transport", args = generated::contract::sdk::v1::WatchArgs)]
+    pub async fn background_watch(&self, ticks: u32) -> Stream<generated::contract::v1::Tick> {
+        let config = self.0.config.clone();
+        let opened = self
+            .0
+            .env
+            .call(EVENTS, "Watch")
+            .in_background()
+            .stream(Idempotency::NoSideEffects, move |attempt| {
+                watch_open(config.clone(), ticks, attempt)
+            })
+            .await;
+        opened.unwrap_or_else(refused)
+    }
 }
 
 /// A credential the core asks before each send: a bearer token of one caller,
@@ -892,19 +911,63 @@ impl HeldCredential {
     }
 }
 
+/// The bearer `subject` holds in `org` at renewal `tag`.
+fn bearer_credential(subject: &str, org: &str, tag: u32) -> CredentialFuture<'static> {
+    let token = format!("Bearer bones:{subject}:{org}:{tag}");
+    let credential = Credential {
+        identity: Identity {
+            subject: subject.to_owned(),
+            org: org.to_owned(),
+        },
+        headers: vec![("authorization".to_owned(), token.into_bytes())],
+    };
+    Box::pin(std::future::ready(Ok(credential)))
+}
+
 impl CredentialSource for HeldCredential {
     fn current(&self, ask: CredentialAsk) -> CredentialFuture<'_> {
         let step = u32::from(ask.refresh);
         let tag = self.renewals.fetch_add(step, Ordering::SeqCst) + step;
-        let token = format!("Bearer bones:{}:{}:{tag}", self.subject, self.org);
-        let credential = Credential {
-            identity: Identity {
-                subject: self.subject.clone(),
-                org: self.org.clone(),
-            },
-            headers: vec![("authorization".to_owned(), token.into_bytes())],
-        };
-        Box::pin(std::future::ready(Ok(credential)))
+        bearer_credential(&self.subject, &self.org, tag)
+    }
+}
+
+/// A credential that names the SPIFFE IDs a server it is sent to must present
+/// one of. Clones share one set.
+#[client(object, credential, ffi = false)]
+#[derive(Clone)]
+pub struct PinnedCredential {
+    subject: String,
+    org: String,
+    peers: Arc<Mutex<BTreeSet<String>>>,
+}
+
+#[client(
+    object,
+    surface = "sdk-credential-peers",
+    proto = generated::contract::sdk::v1,
+    ffi = false
+)]
+impl PinnedCredential {
+    /// Names `peers` in place of the set named so far.
+    #[export(sync)]
+    pub fn repin(&self, peers: Vec<String>) {
+        *self.peers.lock().unwrap_or_else(PoisonError::into_inner) = peers.into_iter().collect();
+    }
+}
+
+impl CredentialSource for PinnedCredential {
+    fn current(&self, _ask: CredentialAsk) -> CredentialFuture<'_> {
+        bearer_credential(&self.subject, &self.org, 0)
+    }
+
+    fn peers(&self) -> Option<BTreeSet<String>> {
+        Some(
+            self.peers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone(),
+        )
     }
 }
 
@@ -959,6 +1022,23 @@ impl SessionClient {
             subject,
             org,
             renewals: AtomicU32::new(0),
+        }
+    }
+
+    /// A credential of `subject` in `org` that is sent only to a server
+    /// presenting one of `peers`.
+    #[export(sync, surface = "sdk-credential-peers", ffi = false)]
+    #[must_use]
+    pub fn hold_pinned_credential(
+        &self,
+        subject: String,
+        org: String,
+        peers: Vec<String>,
+    ) -> PinnedCredential {
+        PinnedCredential {
+            subject,
+            org,
+            peers: Arc::new(Mutex::new(peers.into_iter().collect())),
         }
     }
 

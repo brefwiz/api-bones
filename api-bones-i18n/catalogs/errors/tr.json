@@ -46,6 +46,16 @@
   "bones.validation.length.title": "Uzunluğa izin verilmiyor.",
   "bones.validation.format.title": "Biçim geçerli değil.",
   "bones.validation.email.title": "Geçerli bir e-posta adresi girin.",
+  "bones.errors.INSECURE_IN_FLEET.title": "Güvenli olmayan bağlantı reddedildi",
+  "bones.errors.INSECURE_IN_FLEET.description": "Bu hizmet filonun bir parçasıdır ve ona yalnızca https üzerinden erişilir.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "İş yükü kimliği kullanılamıyor",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "Bu ana makinenin iş yükü kimliği yok, bu nedenle hizmet çağrılamaz.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "İş yükü kimliği kullanıma uygun değil",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "Bu çağıranın iş yükü kimliği hiçbir hizmet adı belirtmiyor, bu nedenle filoyu çağıramaz.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "Hizmet kimliği reddedildi",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "Yanıt veren hizmet, çağrılan hizmet değil, bu nedenle çağrı durduruldu.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "İstemci kimliği eksik",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "Bu çağıranın sunabileceği bir istemci kimliği yok, bu nedenle başka bir sunucuya bağlanamaz."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Bu çağıranın sunabileceği bir istemci kimliği yok, bu nedenle başka bir sunucuya bağlanamaz.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "Hizmet sertifikası reddedildi",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "Yanıt veren hizmetin sertifika zinciri çağıranın denetimlerinden geçemedi, bu nedenle çağrı durduruldu."
 }

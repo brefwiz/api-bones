@@ -29,7 +29,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file bones/sdk/v1/boundary.proto.
  */
 export const file_bones_sdk_v1_boundary: GenFile = /*@__PURE__*/
-  fileDesc("Chtib25lcy9zZGsvdjEvYm91bmRhcnkucHJvdG8SDGJvbmVzLnNkay52MSLfAgoJQ2FsbEVycm9yEgwKBGNvZGUYASABKAkSDwoHZW1pdHRlchgCIAEoCRIQCghwbGF0Zm9ybRgDIAEoCRIUCgxjb25uZWN0X2NvZGUYBCABKAkSDwoHbWVzc2FnZRgFIAEoCRIvCgRhcmdzGAYgAygLMiEuYm9uZXMuc2RrLnYxLkNhbGxFcnJvci5BcmdzRW50cnkSJwoEcGFnZRgHIAEoCzIZLmJvbmVzLnNkay52MS5QYWdlRmFpbHVyZRIuCgtyZXRyeV9hZnRlchgIIAEoCzIZLmdvb2dsZS5wcm90b2J1Zi5EdXJhdGlvbhIvCgp2aW9sYXRpb25zGAkgAygLMhsuYm9uZXMudjEuVmFsaWRhdGlvbkZhaWx1cmUaPwoJQXJnc0VudHJ5EgsKA2tleRgBIAEoCRIhCgV2YWx1ZRgCIAEoCzISLmJvbmVzLnYxLkVycm9yQXJnOgI4ASLrAQoLUGFnZUZhaWx1cmUSLAoEa2luZBgBIAEoDjIeLmJvbmVzLnNkay52MS5QYWdlRmFpbHVyZS5LaW5kEhcKD2RlbGl2ZXJlZF9wYWdlcxgCIAEoDRIXCg9kZWxpdmVyZWRfaXRlbXMYAyABKAQifAoES2luZBIUChBLSU5EX1VOU1BFQ0lGSUVEEAASFwoTS0lORF9DVVJTT1JfSU5WQUxJRBABEhcKE0tJTkRfQ1VSU09SX0VYUElSRUQQAhIeChpLSU5EX0NVUlNPUl9RVUVSWV9NSVNNQVRDSBADEgwKCEtJTkRfUlBDEAQibQoEUGFnZRINCgVpdGVtcxgBIAMoDBIQCghyZXZpc2lvbhgCIAEoCRISCgpmcm9tX2NhY2hlGAMgASgIEhAKCGhhc19uZXh0GAQgASgIEh4KBXRvdGFsGAUgASgLMg8uYm9uZXMudjEuVG90YWwiOAoKQmF0Y2hDaHVuaxIqCgdyZXN1bHRzGAEgAygLMhkuYm9uZXMuc2RrLnYxLkJhdGNoUmVzdWx0IlIKC0JhdGNoUmVzdWx0Eg4KBGl0ZW0YASABKAxIABIoCgVlcnJvchgCIAEoCzIXLmJvbmVzLnNkay52MS5DYWxsRXJyb3JIAEIJCgdvdXRjb21lIpIBCgpDcmVkZW50aWFsEg8KB3N1YmplY3QYASABKAkSCwoDb3JnGAIgASgJEjYKB2hlYWRlcnMYAyADKAsyJS5ib25lcy5zZGsudjEuQ3JlZGVudGlhbC5IZWFkZXJzRW50cnkaLgoMSGVhZGVyc0VudHJ5EgsKA2tleRgBIAEoCRINCgV2YWx1ZRgCIAEoCToCOAEiXQoQQ3JlZGVudGlhbEFuc3dlchIuCgpjcmVkZW50aWFsGAEgASgLMhguYm9uZXMuc2RrLnYxLkNyZWRlbnRpYWxIAEIICgZhbnN3ZXJKBAgCEANSCXVuY2hhbmdlZCKNAwoJU3BhblN0YXJ0EgwKBG5hbWUYASABKAkSLgoKc3RhcnRfdGltZRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASKgoEa2luZBgDIAEoDjIcLmJvbmVzLnNkay52MS5TcGFuU3RhcnQuS2luZBITCgZwYXJlbnQYBCABKAlIAIgBARIXCgp0cmFjZXN0YXRlGAUgASgJSAGIAQESOwoKYXR0cmlidXRlcxgGIAMoCzInLmJvbmVzLnNkay52MS5TcGFuU3RhcnQuQXR0cmlidXRlc0VudHJ5Gk8KD0F0dHJpYnV0ZXNFbnRyeRILCgNrZXkYASABKAkSKwoFdmFsdWUYAiABKAsyHC5ib25lcy5zZGsudjEuQXR0cmlidXRlVmFsdWU6AjgBIkAKBEtpbmQSFAoQS0lORF9VTlNQRUNJRklFRBAAEg8KC0tJTkRfQ0xJRU5UEAESEQoNS0lORF9JTlRFUk5BTBACQgkKB19wYXJlbnRCDQoLX3RyYWNlc3RhdGUiNQoLU3BhblN0YXJ0ZWQSEwoLdHJhY2VwYXJlbnQYASABKAkSEQoJcmVjb3JkaW5nGAIgASgIIvkCCgdTcGFuRW5kEhMKC3RyYWNlcGFyZW50GAEgASgJEiwKCGVuZF90aW1lGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIsCgZzdGF0dXMYAyABKA4yHC5ib25lcy5zZGsudjEuU3BhbkVuZC5TdGF0dXMSEgoFZXJyb3IYBCABKAlIAIgBARI5CgphdHRyaWJ1dGVzGAUgAygLMiUuYm9uZXMuc2RrLnYxLlNwYW5FbmQuQXR0cmlidXRlc0VudHJ5Gk8KD0F0dHJpYnV0ZXNFbnRyeRILCgNrZXkYASABKAkSKwoFdmFsdWUYAiABKAsyHC5ib25lcy5zZGsudjEuQXR0cmlidXRlVmFsdWU6AjgBIlMKBlN0YXR1cxIWChJTVEFUVVNfVU5TUEVDSUZJRUQQABINCglTVEFUVVNfT0sQARIQCgxTVEFUVVNfRVJST1IQAhIQCgxTVEFUVVNfVU5TRVQQA0IICgZfZXJyb3IiXgoOQXR0cmlidXRlVmFsdWUSEAoGc3RyaW5nGAEgASgJSAASDwoFaW50NjQYAiABKANIABIQCgZkb3VibGUYAyABKAFIABIOCgRib29sGAQgASgISABCBwoFdmFsdWUiPAoJQnVpbGRJbmZvEgwKBG5hbWUYASABKAkSDwoHdmVyc2lvbhgCIAEoCRIQCghib3VuZGFyeRgDIAEoDSKjAQoMRm9ybWF0UmVzdWx0EjkKCWZvcm1hdHRlZBgBIAEoCzIkLmJvbmVzLnNkay52MS5Gb3JtYXRSZXN1bHQuRm9ybWF0dGVkSAASFgoMcmVmdXNlZF9ydWxlGAIgASgJSAAaNQoJRm9ybWF0dGVkEgwKBHRleHQYASABKAkSEQoEaGludBgCIAEoCUgAiAEBQgcKBV9oaW50QgkKB291dGNvbWUidQoKSG9zdFNpZ25hbBI+Cg1zZXNzaW9uX2VuZGVkGAEgASgLMiUuYm9uZXMuc2RrLnYxLkhvc3RTaWduYWwuU2Vzc2lvbkVuZGVkSAAaHQoMU2Vzc2lvbkVuZGVkEg0KBWVwb2NoGAEgASgEQggKBnNpZ25hbCKlAQoOQ29va2llSmFyU3RhdGUSDgoGb3JpZ2luGAEgASgJEjQKB2Nvb2tpZXMYAiADKAsyIy5ib25lcy5zZGsudjEuQ29va2llSmFyU3RhdGUuQ29va2llEhcKCmNzcmZfdG9rZW4YAyABKAlIAIgBARolCgZDb29raWUSDAoEbmFtZRgBIAEoCRINCgV2YWx1ZRgCIAEoCUINCgtfY3NyZl90b2tlbmIGcHJvdG8z", [file_bones_v1_errors, file_bones_v1_pagination, file_google_protobuf_duration, file_google_protobuf_timestamp]);
+  fileDesc("Chtib25lcy9zZGsvdjEvYm91bmRhcnkucHJvdG8SDGJvbmVzLnNkay52MSKGAwoJQ2FsbEVycm9yEgwKBGNvZGUYASABKAkSDwoHZW1pdHRlchgCIAEoCRIQCghwbGF0Zm9ybRgDIAEoCRIUCgxjb25uZWN0X2NvZGUYBCABKAkSDwoHbWVzc2FnZRgFIAEoCRIvCgRhcmdzGAYgAygLMiEuYm9uZXMuc2RrLnYxLkNhbGxFcnJvci5BcmdzRW50cnkSJwoEcGFnZRgHIAEoCzIZLmJvbmVzLnNkay52MS5QYWdlRmFpbHVyZRIuCgtyZXRyeV9hZnRlchgIIAEoCzIZLmdvb2dsZS5wcm90b2J1Zi5EdXJhdGlvbhIvCgp2aW9sYXRpb25zGAkgAygLMhsuYm9uZXMudjEuVmFsaWRhdGlvbkZhaWx1cmUSJQoEd2lyZRgKIAEoCzIXLmJvbmVzLnNkay52MS5XaXJlRmFjdHMaPwoJQXJnc0VudHJ5EgsKA2tleRgBIAEoCRIhCgV2YWx1ZRgCIAEoCzISLmJvbmVzLnYxLkVycm9yQXJnOgI4ASKEDQoJV2lyZUZhY3RzEhsKDnJlbW90ZV9hZGRyZXNzGAEgASgJSACIAQESGAoLcmVtb3RlX3BvcnQYAiABKA1IAYgBARIsCgVzdGFnZRgDIAEoDjIdLmJvbmVzLnNkay52MS5XaXJlRmFjdHMuU3RhZ2USGAoLdGxzX3ZlcnNpb24YBCABKAlIAogBARIRCgRhbHBuGAUgASgJSAOIAQESGgoNYnl0ZXNfd3JpdHRlbhgGIAEoBEgEiAEBEhcKCmJ5dGVzX3JlYWQYByABKARIBYgBARI1CgplcnJvcl9jb2RlGAggASgOMiEuYm9uZXMuc2RrLnYxLldpcmVGYWN0cy5FcnJvckNvZGUSMgoJcHJlc2VudGVkGAkgASgLMh8uYm9uZXMuc2RrLnYxLlByZXNlbnRlZElkZW50aXR5Iq4CCgVTdGFnZRIVChFTVEFHRV9VTlNQRUNJRklFRBAAEg0KCVNUQUdFX0ROUxABEhUKEVNUQUdFX1RDUF9DT05ORUNUEAISFwoTU1RBR0VfVExTX0hBTkRTSEFLRRADEh4KGlNUQUdFX0JFRk9SRV9SRVFVRVNUX1dSSVRFEAQSHQoZU1RBR0VfQUZURVJfUkVRVUVTVF9XUklURRAFEh0KGVNUQUdFX0FGVEVSX1JFU1BPTlNFX0hFQUQQBhIlCiFTVEFHRV9SRVVTRURfQkVGT1JFX1JFUVVFU1RfV1JJVEUQBxIkCiBTVEFHRV9SRVVTRURfQUZURVJfUkVRVUVTVF9XUklURRAIEiQKIFNUQUdFX1JFVVNFRF9BRlRFUl9SRVNQT05TRV9IRUFEEAkitgcKCUVycm9yQ29kZRIaChZFUlJPUl9DT0RFX1VOU1BFQ0lGSUVEEAASHwobRVJST1JfQ09ERV9DT05ORUNUSU9OX1JFU0VUEAESIQodRVJST1JfQ09ERV9DT05ORUNUSU9OX1JFRlVTRUQQAhIhCh1FUlJPUl9DT0RFX0NPTk5FQ1RJT05fQUJPUlRFRBADEhoKFkVSUk9SX0NPREVfQlJPS0VOX1BJUEUQBBIYChRFUlJPUl9DT0RFX1RJTUVEX09VVBAFEh0KGUVSUk9SX0NPREVfVU5FWFBFQ1RFRF9FT0YQBhIfChtFUlJPUl9DT0RFX0hPU1RfVU5SRUFDSEFCTEUQBxIiCh5FUlJPUl9DT0RFX05FVFdPUktfVU5SRUFDSEFCTEUQCBIiCh5FUlJPUl9DT0RFX0FERFJFU1NfVU5BVkFJTEFCTEUQCRIZChVFUlJPUl9DT0RFX0ROU19GQUlMRUQQChIYChRFUlJPUl9DT0RFX1RMU19BTEVSVBALEiIKHkVSUk9SX0NPREVfQ0VSVElGSUNBVEVfUkVGVVNFRBAMEhcKE0VSUk9SX0NPREVfQ0FOQ0VMRUQQDRIaChZFUlJPUl9DT0RFX0gyX05PX0VSUk9SEA4SIAocRVJST1JfQ09ERV9IMl9QUk9UT0NPTF9FUlJPUhAPEiAKHEVSUk9SX0NPREVfSDJfSU5URVJOQUxfRVJST1IQEBIkCiBFUlJPUl9DT0RFX0gyX0ZMT1dfQ09OVFJPTF9FUlJPUhAREiIKHkVSUk9SX0NPREVfSDJfU0VUVElOR1NfVElNRU9VVBASEh8KG0VSUk9SX0NPREVfSDJfU1RSRUFNX0NMT1NFRBATEiIKHkVSUk9SX0NPREVfSDJfRlJBTUVfU0laRV9FUlJPUhAUEiAKHEVSUk9SX0NPREVfSDJfUkVGVVNFRF9TVFJFQU0QFRIYChRFUlJPUl9DT0RFX0gyX0NBTkNFTBAWEiMKH0VSUk9SX0NPREVfSDJfQ09NUFJFU1NJT05fRVJST1IQFxIfChtFUlJPUl9DT0RFX0gyX0NPTk5FQ1RfRVJST1IQGBIjCh9FUlJPUl9DT0RFX0gyX0VOSEFOQ0VfWU9VUl9DQUxNEBkSJQohRVJST1JfQ09ERV9IMl9JTkFERVFVQVRFX1NFQ1VSSVRZEBoSIwofRVJST1JfQ09ERV9IMl9IVFRQXzFfMV9SRVFVSVJFRBAbEhQKEEVSUk9SX0NPREVfT1RIRVIQHEIRCg9fcmVtb3RlX2FkZHJlc3NCDgoMX3JlbW90ZV9wb3J0Qg4KDF90bHNfdmVyc2lvbkIHCgVfYWxwbkIQCg5fYnl0ZXNfd3JpdHRlbkINCgtfYnl0ZXNfcmVhZCJ9ChFQcmVzZW50ZWRJZGVudGl0eRIWCglzcGlmZmVfaWQYASABKAlIAIgBARITCgtsZWFmX3NoYTI1NhgCIAEoCRItCglub3RfYWZ0ZXIYAyABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wQgwKCl9zcGlmZmVfaWQi6wEKC1BhZ2VGYWlsdXJlEiwKBGtpbmQYASABKA4yHi5ib25lcy5zZGsudjEuUGFnZUZhaWx1cmUuS2luZBIXCg9kZWxpdmVyZWRfcGFnZXMYAiABKA0SFwoPZGVsaXZlcmVkX2l0ZW1zGAMgASgEInwKBEtpbmQSFAoQS0lORF9VTlNQRUNJRklFRBAAEhcKE0tJTkRfQ1VSU09SX0lOVkFMSUQQARIXChNLSU5EX0NVUlNPUl9FWFBJUkVEEAISHgoaS0lORF9DVVJTT1JfUVVFUllfTUlTTUFUQ0gQAxIMCghLSU5EX1JQQxAEIm0KBFBhZ2USDQoFaXRlbXMYASADKAwSEAoIcmV2aXNpb24YAiABKAkSEgoKZnJvbV9jYWNoZRgDIAEoCBIQCghoYXNfbmV4dBgEIAEoCBIeCgV0b3RhbBgFIAEoCzIPLmJvbmVzLnYxLlRvdGFsIjgKCkJhdGNoQ2h1bmsSKgoHcmVzdWx0cxgBIAMoCzIZLmJvbmVzLnNkay52MS5CYXRjaFJlc3VsdCJSCgtCYXRjaFJlc3VsdBIOCgRpdGVtGAEgASgMSAASKAoFZXJyb3IYAiABKAsyFy5ib25lcy5zZGsudjEuQ2FsbEVycm9ySABCCQoHb3V0Y29tZSKSAQoKQ3JlZGVudGlhbBIPCgdzdWJqZWN0GAEgASgJEgsKA29yZxgCIAEoCRI2CgdoZWFkZXJzGAMgAygLMiUuYm9uZXMuc2RrLnYxLkNyZWRlbnRpYWwuSGVhZGVyc0VudHJ5Gi4KDEhlYWRlcnNFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBIl0KEENyZWRlbnRpYWxBbnN3ZXISLgoKY3JlZGVudGlhbBgBIAEoCzIYLmJvbmVzLnNkay52MS5DcmVkZW50aWFsSABCCAoGYW5zd2VySgQIAhADUgl1bmNoYW5nZWQiNwoPQ3JlZGVudGlhbFBlZXJzEhAKCGRlY2xhcmVkGAEgASgIEhIKCnNwaWZmZV9pZHMYAiADKAkijQMKCVNwYW5TdGFydBIMCgRuYW1lGAEgASgJEi4KCnN0YXJ0X3RpbWUYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEioKBGtpbmQYAyABKA4yHC5ib25lcy5zZGsudjEuU3BhblN0YXJ0LktpbmQSEwoGcGFyZW50GAQgASgJSACIAQESFwoKdHJhY2VzdGF0ZRgFIAEoCUgBiAEBEjsKCmF0dHJpYnV0ZXMYBiADKAsyJy5ib25lcy5zZGsudjEuU3BhblN0YXJ0LkF0dHJpYnV0ZXNFbnRyeRpPCg9BdHRyaWJ1dGVzRW50cnkSCwoDa2V5GAEgASgJEisKBXZhbHVlGAIgASgLMhwuYm9uZXMuc2RrLnYxLkF0dHJpYnV0ZVZhbHVlOgI4ASJACgRLaW5kEhQKEEtJTkRfVU5TUEVDSUZJRUQQABIPCgtLSU5EX0NMSUVOVBABEhEKDUtJTkRfSU5URVJOQUwQAkIJCgdfcGFyZW50Qg0KC190cmFjZXN0YXRlIjUKC1NwYW5TdGFydGVkEhMKC3RyYWNlcGFyZW50GAEgASgJEhEKCXJlY29yZGluZxgCIAEoCCL5AgoHU3BhbkVuZBITCgt0cmFjZXBhcmVudBgBIAEoCRIsCghlbmRfdGltZRgCIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXASLAoGc3RhdHVzGAMgASgOMhwuYm9uZXMuc2RrLnYxLlNwYW5FbmQuU3RhdHVzEhIKBWVycm9yGAQgASgJSACIAQESOQoKYXR0cmlidXRlcxgFIAMoCzIlLmJvbmVzLnNkay52MS5TcGFuRW5kLkF0dHJpYnV0ZXNFbnRyeRpPCg9BdHRyaWJ1dGVzRW50cnkSCwoDa2V5GAEgASgJEisKBXZhbHVlGAIgASgLMhwuYm9uZXMuc2RrLnYxLkF0dHJpYnV0ZVZhbHVlOgI4ASJTCgZTdGF0dXMSFgoSU1RBVFVTX1VOU1BFQ0lGSUVEEAASDQoJU1RBVFVTX09LEAESEAoMU1RBVFVTX0VSUk9SEAISEAoMU1RBVFVTX1VOU0VUEANCCAoGX2Vycm9yIl4KDkF0dHJpYnV0ZVZhbHVlEhAKBnN0cmluZxgBIAEoCUgAEg8KBWludDY0GAIgASgDSAASEAoGZG91YmxlGAMgASgBSAASDgoEYm9vbBgEIAEoCEgAQgcKBXZhbHVlIjwKCUJ1aWxkSW5mbxIMCgRuYW1lGAEgASgJEg8KB3ZlcnNpb24YAiABKAkSEAoIYm91bmRhcnkYAyABKA0iowEKDEZvcm1hdFJlc3VsdBI5Cglmb3JtYXR0ZWQYASABKAsyJC5ib25lcy5zZGsudjEuRm9ybWF0UmVzdWx0LkZvcm1hdHRlZEgAEhYKDHJlZnVzZWRfcnVsZRgCIAEoCUgAGjUKCUZvcm1hdHRlZBIMCgR0ZXh0GAEgASgJEhEKBGhpbnQYAiABKAlIAIgBAUIHCgVfaGludEIJCgdvdXRjb21lInUKCkhvc3RTaWduYWwSPgoNc2Vzc2lvbl9lbmRlZBgBIAEoCzIlLmJvbmVzLnNkay52MS5Ib3N0U2lnbmFsLlNlc3Npb25FbmRlZEgAGh0KDFNlc3Npb25FbmRlZBINCgVlcG9jaBgBIAEoBEIICgZzaWduYWwipQEKDkNvb2tpZUphclN0YXRlEg4KBm9yaWdpbhgBIAEoCRI0Cgdjb29raWVzGAIgAygLMiMuYm9uZXMuc2RrLnYxLkNvb2tpZUphclN0YXRlLkNvb2tpZRIXCgpjc3JmX3Rva2VuGAMgASgJSACIAQEaJQoGQ29va2llEgwKBG5hbWUYASABKAkSDQoFdmFsdWUYAiABKAlCDQoLX2NzcmZfdG9rZW5iBnByb3RvMw", [file_bones_v1_errors, file_bones_v1_pagination, file_google_protobuf_duration, file_google_protobuf_timestamp]);
 
 /**
  * A failed call. It is the only value an export rejects with, and the only
@@ -102,6 +102,14 @@ export type CallError = Message<"bones.sdk.v1.CallError"> & {
    * @generated from field: repeated bones.v1.ValidationFailure violations = 9;
    */
   violations: ValidationFailure[];
+
+  /**
+   * The socket facts of the failed attempt; absent when none were recorded,
+   * as for a server-answered error or a refusal made before any dial.
+   *
+   * @generated from field: bones.sdk.v1.WireFacts wire = 10;
+   */
+  wire?: WireFacts | undefined;
 };
 
 /**
@@ -110,6 +118,329 @@ export type CallError = Message<"bones.sdk.v1.CallError"> & {
  */
 export const CallErrorSchema: GenMessage<CallError> = /*@__PURE__*/
   messageDesc(file_bones_sdk_v1_boundary, 0);
+
+/**
+ * The socket facts of one failed attempt.
+ *
+ * @generated from message bones.sdk.v1.WireFacts
+ */
+export type WireFacts = Message<"bones.sdk.v1.WireFacts"> & {
+  /**
+   * The peer's IP literal, without brackets; set together with remote_port.
+   *
+   * @generated from field: optional string remote_address = 1;
+   */
+  remoteAddress?: string | undefined;
+
+  /**
+   * @generated from field: optional uint32 remote_port = 2;
+   */
+  remotePort?: number | undefined;
+
+  /**
+   * @generated from field: bones.sdk.v1.WireFacts.Stage stage = 3;
+   */
+  stage: WireFacts_Stage;
+
+  /**
+   * `TLSv1.2` or `TLSv1.3`, once the handshake completed.
+   *
+   * @generated from field: optional string tls_version = 4;
+   */
+  tlsVersion?: string | undefined;
+
+  /**
+   * The negotiated ALPN protocol.
+   *
+   * @generated from field: optional string alpn = 5;
+   */
+  alpn?: string | undefined;
+
+  /**
+   * The connection socket's cumulative totals at the failure, once connected.
+   *
+   * @generated from field: optional uint64 bytes_written = 6;
+   */
+  bytesWritten?: bigint | undefined;
+
+  /**
+   * @generated from field: optional uint64 bytes_read = 7;
+   */
+  bytesRead?: bigint | undefined;
+
+  /**
+   * What failed.
+   *
+   * @generated from field: bones.sdk.v1.WireFacts.ErrorCode error_code = 8;
+   */
+  errorCode: WireFacts_ErrorCode;
+
+  /**
+   * The client certificate the handshake sent.
+   *
+   * @generated from field: bones.sdk.v1.PresentedIdentity presented = 9;
+   */
+  presented?: PresentedIdentity | undefined;
+};
+
+/**
+ * Describes the message bones.sdk.v1.WireFacts.
+ * Use `create(WireFactsSchema)` to create a new message.
+ */
+export const WireFactsSchema: GenMessage<WireFacts> = /*@__PURE__*/
+  messageDesc(file_bones_sdk_v1_boundary, 1);
+
+/**
+ * How far the attempt got. REUSED: the connection existed before it.
+ *
+ * @generated from enum bones.sdk.v1.WireFacts.Stage
+ */
+export enum WireFacts_Stage {
+  /**
+   * @generated from enum value: STAGE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: STAGE_DNS = 1;
+   */
+  DNS = 1,
+
+  /**
+   * @generated from enum value: STAGE_TCP_CONNECT = 2;
+   */
+  TCP_CONNECT = 2,
+
+  /**
+   * @generated from enum value: STAGE_TLS_HANDSHAKE = 3;
+   */
+  TLS_HANDSHAKE = 3,
+
+  /**
+   * @generated from enum value: STAGE_BEFORE_REQUEST_WRITE = 4;
+   */
+  BEFORE_REQUEST_WRITE = 4,
+
+  /**
+   * @generated from enum value: STAGE_AFTER_REQUEST_WRITE = 5;
+   */
+  AFTER_REQUEST_WRITE = 5,
+
+  /**
+   * @generated from enum value: STAGE_AFTER_RESPONSE_HEAD = 6;
+   */
+  AFTER_RESPONSE_HEAD = 6,
+
+  /**
+   * @generated from enum value: STAGE_REUSED_BEFORE_REQUEST_WRITE = 7;
+   */
+  REUSED_BEFORE_REQUEST_WRITE = 7,
+
+  /**
+   * @generated from enum value: STAGE_REUSED_AFTER_REQUEST_WRITE = 8;
+   */
+  REUSED_AFTER_REQUEST_WRITE = 8,
+
+  /**
+   * @generated from enum value: STAGE_REUSED_AFTER_RESPONSE_HEAD = 9;
+   */
+  REUSED_AFTER_RESPONSE_HEAD = 9,
+}
+
+/**
+ * Describes the enum bones.sdk.v1.WireFacts.Stage.
+ */
+export const WireFacts_StageSchema: GenEnum<WireFacts_Stage> = /*@__PURE__*/
+  enumDesc(file_bones_sdk_v1_boundary, 1, 0);
+
+/**
+ * @generated from enum bones.sdk.v1.WireFacts.ErrorCode
+ */
+export enum WireFacts_ErrorCode {
+  /**
+   * @generated from enum value: ERROR_CODE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: ERROR_CODE_CONNECTION_RESET = 1;
+   */
+  CONNECTION_RESET = 1,
+
+  /**
+   * @generated from enum value: ERROR_CODE_CONNECTION_REFUSED = 2;
+   */
+  CONNECTION_REFUSED = 2,
+
+  /**
+   * @generated from enum value: ERROR_CODE_CONNECTION_ABORTED = 3;
+   */
+  CONNECTION_ABORTED = 3,
+
+  /**
+   * @generated from enum value: ERROR_CODE_BROKEN_PIPE = 4;
+   */
+  BROKEN_PIPE = 4,
+
+  /**
+   * @generated from enum value: ERROR_CODE_TIMED_OUT = 5;
+   */
+  TIMED_OUT = 5,
+
+  /**
+   * @generated from enum value: ERROR_CODE_UNEXPECTED_EOF = 6;
+   */
+  UNEXPECTED_EOF = 6,
+
+  /**
+   * @generated from enum value: ERROR_CODE_HOST_UNREACHABLE = 7;
+   */
+  HOST_UNREACHABLE = 7,
+
+  /**
+   * @generated from enum value: ERROR_CODE_NETWORK_UNREACHABLE = 8;
+   */
+  NETWORK_UNREACHABLE = 8,
+
+  /**
+   * @generated from enum value: ERROR_CODE_ADDRESS_UNAVAILABLE = 9;
+   */
+  ADDRESS_UNAVAILABLE = 9,
+
+  /**
+   * @generated from enum value: ERROR_CODE_DNS_FAILED = 10;
+   */
+  DNS_FAILED = 10,
+
+  /**
+   * @generated from enum value: ERROR_CODE_TLS_ALERT = 11;
+   */
+  TLS_ALERT = 11,
+
+  /**
+   * @generated from enum value: ERROR_CODE_CERTIFICATE_REFUSED = 12;
+   */
+  CERTIFICATE_REFUSED = 12,
+
+  /**
+   * @generated from enum value: ERROR_CODE_CANCELED = 13;
+   */
+  CANCELED = 13,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_NO_ERROR = 14;
+   */
+  H2_NO_ERROR = 14,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_PROTOCOL_ERROR = 15;
+   */
+  H2_PROTOCOL_ERROR = 15,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_INTERNAL_ERROR = 16;
+   */
+  H2_INTERNAL_ERROR = 16,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_FLOW_CONTROL_ERROR = 17;
+   */
+  H2_FLOW_CONTROL_ERROR = 17,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_SETTINGS_TIMEOUT = 18;
+   */
+  H2_SETTINGS_TIMEOUT = 18,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_STREAM_CLOSED = 19;
+   */
+  H2_STREAM_CLOSED = 19,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_FRAME_SIZE_ERROR = 20;
+   */
+  H2_FRAME_SIZE_ERROR = 20,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_REFUSED_STREAM = 21;
+   */
+  H2_REFUSED_STREAM = 21,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_CANCEL = 22;
+   */
+  H2_CANCEL = 22,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_COMPRESSION_ERROR = 23;
+   */
+  H2_COMPRESSION_ERROR = 23,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_CONNECT_ERROR = 24;
+   */
+  H2_CONNECT_ERROR = 24,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_ENHANCE_YOUR_CALM = 25;
+   */
+  H2_ENHANCE_YOUR_CALM = 25,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_INADEQUATE_SECURITY = 26;
+   */
+  H2_INADEQUATE_SECURITY = 26,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_HTTP_1_1_REQUIRED = 27;
+   */
+  H2_HTTP_1_1_REQUIRED = 27,
+
+  /**
+   * @generated from enum value: ERROR_CODE_OTHER = 28;
+   */
+  OTHER = 28,
+}
+
+/**
+ * Describes the enum bones.sdk.v1.WireFacts.ErrorCode.
+ */
+export const WireFacts_ErrorCodeSchema: GenEnum<WireFacts_ErrorCode> = /*@__PURE__*/
+  enumDesc(file_bones_sdk_v1_boundary, 1, 1);
+
+/**
+ * @generated from message bones.sdk.v1.PresentedIdentity
+ */
+export type PresentedIdentity = Message<"bones.sdk.v1.PresentedIdentity"> & {
+  /**
+   * The leaf's `spiffe://` URI subjectAltName.
+   *
+   * @generated from field: optional string spiffe_id = 1;
+   */
+  spiffeId?: string | undefined;
+
+  /**
+   * SHA-256 of the leaf DER, 64 lowercase hex characters.
+   *
+   * @generated from field: string leaf_sha256 = 2;
+   */
+  leafSha256: string;
+
+  /**
+   * When the leaf expires.
+   *
+   * @generated from field: google.protobuf.Timestamp not_after = 3;
+   */
+  notAfter?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message bones.sdk.v1.PresentedIdentity.
+ * Use `create(PresentedIdentitySchema)` to create a new message.
+ */
+export const PresentedIdentitySchema: GenMessage<PresentedIdentity> = /*@__PURE__*/
+  messageDesc(file_bones_sdk_v1_boundary, 2);
 
 /**
  * What a list had delivered when it failed, and why it stopped.
@@ -142,7 +473,7 @@ export type PageFailure = Message<"bones.sdk.v1.PageFailure"> & {
  * Use `create(PageFailureSchema)` to create a new message.
  */
 export const PageFailureSchema: GenMessage<PageFailure> = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 1);
+  messageDesc(file_bones_sdk_v1_boundary, 3);
 
 /**
  * @generated from enum bones.sdk.v1.PageFailure.Kind
@@ -178,7 +509,7 @@ export enum PageFailure_Kind {
  * Describes the enum bones.sdk.v1.PageFailure.Kind.
  */
 export const PageFailure_KindSchema: GenEnum<PageFailure_Kind> = /*@__PURE__*/
-  enumDesc(file_bones_sdk_v1_boundary, 1, 0);
+  enumDesc(file_bones_sdk_v1_boundary, 3, 0);
 
 /**
  * One page of a list. Each item is the encoded item message; a repeated bytes
@@ -221,7 +552,7 @@ export type Page = Message<"bones.sdk.v1.Page"> & {
  * Use `create(PageSchema)` to create a new message.
  */
 export const PageSchema: GenMessage<Page> = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 2);
+  messageDesc(file_bones_sdk_v1_boundary, 4);
 
 /**
  * One chunk of a batch: one outcome per requested id, in request order.
@@ -240,7 +571,7 @@ export type BatchChunk = Message<"bones.sdk.v1.BatchChunk"> & {
  * Use `create(BatchChunkSchema)` to create a new message.
  */
 export const BatchChunkSchema: GenMessage<BatchChunk> = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 3);
+  messageDesc(file_bones_sdk_v1_boundary, 5);
 
 /**
  * @generated from message bones.sdk.v1.BatchResult
@@ -271,7 +602,7 @@ export type BatchResult = Message<"bones.sdk.v1.BatchResult"> & {
  * Use `create(BatchResultSchema)` to create a new message.
  */
 export const BatchResultSchema: GenMessage<BatchResult> = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 4);
+  messageDesc(file_bones_sdk_v1_boundary, 6);
 
 /**
  * The caller's credential, read by the core before every send.
@@ -302,7 +633,7 @@ export type Credential = Message<"bones.sdk.v1.Credential"> & {
  * Use `create(CredentialSchema)` to create a new message.
  */
 export const CredentialSchema: GenMessage<Credential> = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 5);
+  messageDesc(file_bones_sdk_v1_boundary, 7);
 
 /**
  * What a host answers when the core asks for its credential.
@@ -327,7 +658,32 @@ export type CredentialAnswer = Message<"bones.sdk.v1.CredentialAnswer"> & {
  * Use `create(CredentialAnswerSchema)` to create a new message.
  */
 export const CredentialAnswerSchema: GenMessage<CredentialAnswer> = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 6);
+  messageDesc(file_bones_sdk_v1_boundary, 8);
+
+/**
+ * What a host answers when the core asks which peers its credential names:
+ * `declared` tells a set, empty included, from a credential that names none.
+ *
+ * @generated from message bones.sdk.v1.CredentialPeers
+ */
+export type CredentialPeers = Message<"bones.sdk.v1.CredentialPeers"> & {
+  /**
+   * @generated from field: bool declared = 1;
+   */
+  declared: boolean;
+
+  /**
+   * @generated from field: repeated string spiffe_ids = 2;
+   */
+  spiffeIds: string[];
+};
+
+/**
+ * Describes the message bones.sdk.v1.CredentialPeers.
+ * Use `create(CredentialPeersSchema)` to create a new message.
+ */
+export const CredentialPeersSchema: GenMessage<CredentialPeers> = /*@__PURE__*/
+  messageDesc(file_bones_sdk_v1_boundary, 9);
 
 /**
  * What the core reports when it opens a span.
@@ -377,7 +733,7 @@ export type SpanStart = Message<"bones.sdk.v1.SpanStart"> & {
  * Use `create(SpanStartSchema)` to create a new message.
  */
 export const SpanStartSchema: GenMessage<SpanStart> = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 7);
+  messageDesc(file_bones_sdk_v1_boundary, 10);
 
 /**
  * @generated from enum bones.sdk.v1.SpanStart.Kind
@@ -403,7 +759,7 @@ export enum SpanStart_Kind {
  * Describes the enum bones.sdk.v1.SpanStart.Kind.
  */
 export const SpanStart_KindSchema: GenEnum<SpanStart_Kind> = /*@__PURE__*/
-  enumDesc(file_bones_sdk_v1_boundary, 7, 0);
+  enumDesc(file_bones_sdk_v1_boundary, 10, 0);
 
 /**
  * What the host answers when a span starts.
@@ -431,7 +787,7 @@ export type SpanStarted = Message<"bones.sdk.v1.SpanStarted"> & {
  * Use `create(SpanStartedSchema)` to create a new message.
  */
 export const SpanStartedSchema: GenMessage<SpanStarted> = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 8);
+  messageDesc(file_bones_sdk_v1_boundary, 11);
 
 /**
  * What the core reports when it ends a span the sink started.
@@ -476,7 +832,7 @@ export type SpanEnd = Message<"bones.sdk.v1.SpanEnd"> & {
  * Use `create(SpanEndSchema)` to create a new message.
  */
 export const SpanEndSchema: GenMessage<SpanEnd> = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 9);
+  messageDesc(file_bones_sdk_v1_boundary, 12);
 
 /**
  * @generated from enum bones.sdk.v1.SpanEnd.Status
@@ -509,7 +865,7 @@ export enum SpanEnd_Status {
  * Describes the enum bones.sdk.v1.SpanEnd.Status.
  */
 export const SpanEnd_StatusSchema: GenEnum<SpanEnd_Status> = /*@__PURE__*/
-  enumDesc(file_bones_sdk_v1_boundary, 9, 0);
+  enumDesc(file_bones_sdk_v1_boundary, 12, 0);
 
 /**
  * @generated from message bones.sdk.v1.AttributeValue
@@ -550,7 +906,7 @@ export type AttributeValue = Message<"bones.sdk.v1.AttributeValue"> & {
  * Use `create(AttributeValueSchema)` to create a new message.
  */
 export const AttributeValueSchema: GenMessage<AttributeValue> = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 10);
+  messageDesc(file_bones_sdk_v1_boundary, 13);
 
 /**
  * The identity of a built core, and the boundary version it speaks.
@@ -582,7 +938,7 @@ export type BuildInfo = Message<"bones.sdk.v1.BuildInfo"> & {
  * Use `create(BuildInfoSchema)` to create a new message.
  */
 export const BuildInfoSchema: GenMessage<BuildInfo> = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 11);
+  messageDesc(file_bones_sdk_v1_boundary, 14);
 
 /**
  * An error's message in a host's locale: the text, or the rule that refused to
@@ -614,7 +970,7 @@ export type FormatResult = Message<"bones.sdk.v1.FormatResult"> & {
  * Use `create(FormatResultSchema)` to create a new message.
  */
 export const FormatResultSchema: GenMessage<FormatResult> = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 12);
+  messageDesc(file_bones_sdk_v1_boundary, 15);
 
 /**
  * @generated from message bones.sdk.v1.FormatResult.Formatted
@@ -636,7 +992,7 @@ export type FormatResult_Formatted = Message<"bones.sdk.v1.FormatResult.Formatte
  * Use `create(FormatResult_FormattedSchema)` to create a new message.
  */
 export const FormatResult_FormattedSchema: GenMessage<FormatResult_Formatted> = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 12, 0);
+  messageDesc(file_bones_sdk_v1_boundary, 15, 0);
 
 /**
  * What one SDK instance broadcasts to the other instances of its service
@@ -662,7 +1018,7 @@ export type HostSignal = Message<"bones.sdk.v1.HostSignal"> & {
  * Use `create(HostSignalSchema)` to create a new message.
  */
 export const HostSignalSchema: GenMessage<HostSignal> = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 13);
+  messageDesc(file_bones_sdk_v1_boundary, 16);
 
 /**
  * @generated from message bones.sdk.v1.HostSignal.SessionEnded
@@ -682,7 +1038,7 @@ export type HostSignal_SessionEnded = Message<"bones.sdk.v1.HostSignal.SessionEn
  * Use `create(HostSignal_SessionEndedSchema)` to create a new message.
  */
 export const HostSignal_SessionEndedSchema: GenMessage<HostSignal_SessionEnded> = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 13, 0);
+  messageDesc(file_bones_sdk_v1_boundary, 16, 0);
 
 /**
  * The browser session a host that is not a browser holds for the core, as the
@@ -715,7 +1071,7 @@ export type CookieJarState = Message<"bones.sdk.v1.CookieJarState"> & {
  * Use `create(CookieJarStateSchema)` to create a new message.
  */
 export const CookieJarStateSchema: GenMessage<CookieJarState> = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 14);
+  messageDesc(file_bones_sdk_v1_boundary, 17);
 
 /**
  * @generated from message bones.sdk.v1.CookieJarState.Cookie
@@ -737,5 +1093,5 @@ export type CookieJarState_Cookie = Message<"bones.sdk.v1.CookieJarState.Cookie"
  * Use `create(CookieJarState_CookieSchema)` to create a new message.
  */
 export const CookieJarState_CookieSchema: GenMessage<CookieJarState_Cookie> = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 14, 0);
+  messageDesc(file_bones_sdk_v1_boundary, 17, 0);
 

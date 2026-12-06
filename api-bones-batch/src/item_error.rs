@@ -3,6 +3,7 @@
 //! errors the runtime raises itself.
 
 use api_bones::connect::{ErrorInfo, ValidationFailureDetail, with_error_info};
+use api_bones_transport::identity::PEER_SET_UNANCHORED;
 use connectrpc::{ConnectError, ErrorCode};
 
 /// `ErrorInfo.code` of a whole-call refusal for too many items.
@@ -81,6 +82,20 @@ pub(crate) fn identity_changed() -> ConnectError {
     coded(
         ConnectError::unauthenticated("the caller identity changed before the batch was sent"),
         BATCH_IDENTITY_CHANGED,
+    )
+}
+
+/// The refusal of a credential source that declares peers: a batched client
+/// has no way to verify them on its wire.
+pub(crate) fn peer_set_unanchored() -> ConnectError {
+    let mut info = ErrorInfo::from_code(PEER_SET_UNANCHORED);
+    "bones".clone_into(&mut info.emitter);
+    with_error_info(
+        ConnectError::failed_precondition(format!(
+            "{PEER_SET_UNANCHORED}: a batched client cannot verify a credential's peers; \
+             call it through the generated SDK session"
+        )),
+        &info,
     )
 }
 

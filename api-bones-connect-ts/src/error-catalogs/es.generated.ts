@@ -48,7 +48,17 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.validation.length.title": "La longitud no está permitida.",
   "bones.validation.format.title": "El formato no es válido.",
   "bones.validation.email.title": "Introduce una dirección de correo electrónico válida.",
+  "bones.errors.INSECURE_IN_FLEET.title": "Conexión no segura rechazada",
+  "bones.errors.INSECURE_IN_FLEET.description": "Este servicio forma parte de la flota y solo se accede a él por https.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "Identidad de carga de trabajo no disponible",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "Este host no tiene identidad de carga de trabajo, por lo que no se puede llamar al servicio.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "Identidad de carga de trabajo inutilizable",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "La identidad de carga de trabajo de quien llama no nombra ningún servicio, por lo que no puede llamar a la flota.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "Identidad del servicio rechazada",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "El servicio que respondió no es el que se llamó, por lo que se detuvo la llamada.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "Falta la identidad de cliente",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "Quien llama no tiene ninguna identidad de cliente que presentar, por lo que no puede conectarse a otro servidor."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Quien llama no tiene ninguna identidad de cliente que presentar, por lo que no puede conectarse a otro servidor.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "Certificado del servicio rechazado",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "La cadena de certificados del servicio que respondió no superó las comprobaciones de quien llama, por lo que se detuvo la llamada."
 };
 export default catalog;

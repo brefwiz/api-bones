@@ -48,7 +48,17 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.validation.length.title": "Lungimea nu este permisă.",
   "bones.validation.format.title": "Formatul nu este valid.",
   "bones.validation.email.title": "Introduceți o adresă de e-mail validă.",
+  "bones.errors.INSECURE_IN_FLEET.title": "Conexiunea nesecurizată a fost refuzată",
+  "bones.errors.INSECURE_IN_FLEET.description": "Acest serviciu face parte din flotă și este accesibil numai prin https.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "Identitatea sarcinii de lucru nu este disponibilă",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "Această gazdă nu are o identitate a sarcinii de lucru, așa că serviciul nu poate fi apelat.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "Identitatea sarcinii de lucru nu poate fi folosită",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "Identitatea sarcinii de lucru a acestui apelant nu numește niciun serviciu, așa că el nu poate apela flota.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "Identitatea serviciului a fost refuzată",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "Serviciul care a răspuns nu este cel care a fost apelat, așa că apelul a fost oprit.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "Lipsește identitatea de client",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "Acest apelant nu are o identitate de client de prezentat, așa că nu se poate conecta la alt server."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Acest apelant nu are o identitate de client de prezentat, așa că nu se poate conecta la alt server.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "Certificatul serviciului a fost refuzat",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "Lanțul de certificate al serviciului care a răspuns nu a trecut verificările apelantului, așa că apelul a fost oprit."
 };
 export default catalog;

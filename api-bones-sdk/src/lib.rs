@@ -21,6 +21,7 @@
 #[doc(hidden)]
 #[path = "private.rs"]
 pub mod __private;
+mod baggage;
 mod boundary;
 pub mod call;
 mod ctx;
@@ -40,7 +41,7 @@ mod test_pages;
 /// or runtime stamps the version it was built for, and the core refuses to
 /// construct a client for another (`SDK_BOUNDARY_MISMATCH`). Bumped on any
 /// change a stale wrapper could misread.
-pub const BOUNDARY: u32 = 2;
+pub const BOUNDARY: u32 = 3;
 
 /// What a host interface method that answers bytes returns: the bytes, or
 /// [`HostUnavailable`]. The future borrows the implementer only. The SDK puts
@@ -56,12 +57,16 @@ pub use error::{
     Arg, CALL_BUDGET_ELAPSED, CANCELED, EMITTER, Error, HANDLE_BUSY, HANDLE_FOREIGN,
     HANDLE_RELEASED, HOST_CAPABILITY_UNAVAILABLE, HostUnavailable, IDENTITY_CHANGED,
     INSECURE_ANCHORED_PEER, INSECURE_IN_FLEET, NO_CLIENT_IDENTITY, PEER_ANCHOR_REFUSED,
-    PEER_DESTINATION_REFUSED, PEER_IDENTITY_REFUSED, PageDetail, PageKind, READ_STARTED,
-    SDK_BOUNDARY_MISMATCH, UNUSABLE_ANCHOR, UNUSABLE_PEER_IDENTITY, WORKLOAD_IDENTITY_UNAVAILABLE,
-    platform_of_connect,
+    PEER_CHAIN_REFUSED, PEER_DESTINATION_REFUSED, PEER_IDENTITY_REFUSED, PageDetail, PageKind,
+    READ_STARTED, SDK_BOUNDARY_MISMATCH, UNUSABLE_ANCHOR, UNUSABLE_PEER_IDENTITY,
+    WORKLOAD_IDENTITY_UNAVAILABLE, platform_of_connect,
 };
 pub use handle::{Batch, Handle, ListCall, Stream};
 pub use object::ObjectType;
+/// `object::<T>(handle)`: the object behind a handle, for a `__testkit_`
+/// export of a test module.
+#[cfg(feature = "testkit")]
+pub use object::testkit_object as object;
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 pub use span::JsSink;
 pub use span::{

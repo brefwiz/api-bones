@@ -46,6 +46,16 @@
   "bones.validation.length.title": "Дължината не е позволена.",
   "bones.validation.format.title": "Форматът не е валиден.",
   "bones.validation.email.title": "Въведете валиден имейл адрес.",
+  "bones.errors.INSECURE_IN_FLEET.title": "Несигурната връзка е отхвърлена",
+  "bones.errors.INSECURE_IN_FLEET.description": "Тази услуга е част от флота и до нея се достига само по https.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "Самоличността на работното натоварване не е налична",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "Този хост няма самоличност на работно натоварване, затова услугата не може да бъде извикана.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "Самоличността на работното натоварване е неизползваема",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "Самоличността на работното натоварване на извикващия не посочва услуга, затова той не може да извиква флота.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "Самоличността на услугата е отхвърлена",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "Отговорилата услуга не е тази, която беше извикана, затова извикването беше спряно.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "Липсва клиентска самоличност",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "Извикващият няма клиентска самоличност, която да представи, затова не може да се свърже с друг сървър."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Извикващият няма клиентска самоличност, която да представи, затова не може да се свърже с друг сървър.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "Сертификатът на услугата е отхвърлен",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "Веригата от сертификати на отговорилата услуга не премина проверките на извикващия, затова извикването беше спряно."
 }

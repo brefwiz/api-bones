@@ -29,6 +29,9 @@ pub struct ClientArgs {
     /// as a bare `host`; it has no surface, so [`ClientArgs::surface`] is
     /// empty.
     pub host: bool,
+    /// `ffi = false`, only beside `object`: no export of the impl has a native
+    /// binding.
+    pub ffi_off: bool,
 }
 
 /// The arguments of `#[export]`, `#[export(sync)]`, `#[export(local)]`,
@@ -45,6 +48,8 @@ pub struct ExportArgs {
     /// the `<PascalMethod>Args` of the impl's `proto` module: the request
     /// message of the RPC when the parameters equal it.
     pub args: Option<String>,
+    /// `ffi = false`: the export has no native binding.
+    pub ffi_off: bool,
 }
 
 /// The arguments of `#[error(emitter = "...")]` on an error type.
@@ -109,6 +114,22 @@ fn string_arg(meta: &ParseNestedMeta<'_>, slot: &mut Option<String>) -> syn::Res
     Ok(())
 }
 
+/// Reads `ffi = false` into `off`, refusing a repeat and any other value.
+fn ffi_arg(meta: &ParseNestedMeta<'_>, off: &mut bool) -> syn::Result<()> {
+    if *off {
+        return Err(meta.error("this argument is given twice"));
+    }
+    let value = meta.value()?.parse::<syn::LitBool>()?;
+    if value.value {
+        return Err(syn::Error::new_spanned(
+            value,
+            "write `ffi = false` or nothing: the native binding is the default",
+        ));
+    }
+    *off = true;
+    Ok(())
+}
+
 fn require(slot: Option<String>, attr: &str, arg: &str) -> syn::Result<String> {
     slot.ok_or_else(|| {
         syn::Error::new(
@@ -126,10 +147,12 @@ pub struct ObjectMarker {
     /// The object answers credential asks: its type is a `CredentialSource`,
     /// and a host may hand it to a session as the credential.
     pub credential: bool,
+    /// `ffi = false`: the type has no native binding object.
+    pub ffi_off: bool,
 }
 
-/// Reads `#[client(object)]` or `#[client(object, credential)]`, the marker of
-/// a stateful object type.
+/// Reads `#[client(object)]`, with `credential` and `ffi = false` optional:
+/// the marker of a stateful object type.
 ///
 /// # Errors
 ///
@@ -143,14 +166,18 @@ pub fn is_object_marker(attr: &Attribute) -> syn::Result<ObjectMarker> {
     }
     let mut marker = ObjectMarker::default();
     syn::meta::parser(|meta| {
+        if meta.path.is_ident("ffi") {
+            return ffi_arg(&meta, &mut marker.ffi_off);
+        }
         let slot = if meta.path.is_ident("object") {
             &mut marker.object
         } else if meta.path.is_ident("credential") {
             &mut marker.credential
         } else {
-            return Err(
-                meta.error("a `#[client(object)]` type takes no other argument than `credential`")
-            );
+            return Err(meta.error(
+                "a `#[client(object)]` type takes no other argument than `credential` and \
+                 `ffi = false`",
+            ));
         };
         if *slot {
             return Err(meta.error("this argument is given twice"));
@@ -183,15 +210,18 @@ pub fn is_host_marker(attr: &Attribute) -> syn::Result<ClientArgs> {
 }
 
 impl ClientArgs {
-    /// Reads `surface = "..."`, `proto = <module path>` and one of `object` or
-    /// `host`.
+    /// Reads `surface = "..."`, `proto = <module path>`, one of `object` or
+    /// `host` and, beside `object`, `ffi = false`.
     ///
     /// # Errors
     ///
-    /// A [`syn::Error`] for an unknown, repeated or missing argument.
+    /// A [`syn::Error`] for an unknown, repeated or missing argument, or
+    /// `ffi = false` without `object`.
     pub fn parse(args: TokenStream) -> syn::Result<Self> {
         let mut surface = None;
         let mut proto = None;
+        let mut ffi_off = false;
+        let span = args.clone();
         let mut object = false;
         let mut host = false;
         syn::meta::parser(|meta| {
@@ -211,13 +241,21 @@ impl ClientArgs {
                 string_arg(&meta, &mut surface)
             } else if meta.path.is_ident("proto") {
                 path_arg(&meta, &mut proto)
+            } else if meta.path.is_ident("ffi") {
+                ffi_arg(&meta, &mut ffi_off)
             } else {
                 Err(meta.error(
-                    "unknown argument, expected `surface = \"...\"`, `proto = <module path>`, `object` or `host`",
+                    "unknown argument, expected `surface = \"...\"`, `proto = <module path>`, `object`, `host` or `ffi = false`",
                 ))
             }
         })
         .parse2(args)?;
+        if ffi_off && !object {
+            return Err(syn::Error::new_spanned(
+                span,
+                "`ffi = false` goes on `#[client(object, ...)]` or on an `#[export]`",
+            ));
+        }
         let surface = match (host, surface) {
             (false, surface) => require(surface, "client", "surface")?,
             (true, None) if !object => String::new(),
@@ -234,13 +272,14 @@ impl ClientArgs {
             proto,
             object,
             host,
+            ffi_off,
         })
     }
 }
 
 impl ExportArgs {
-    /// Reads `sync`, `local`, `surface = "..."` and `args = <message path>`,
-    /// all optional.
+    /// Reads `sync`, `local`, `surface = "..."`, `args = <message path>` and
+    /// `ffi = false`, all optional.
     ///
     /// # Errors
     ///
@@ -268,9 +307,11 @@ impl ExportArgs {
                 string_arg(&meta, &mut surface)
             } else if meta.path.is_ident("args") {
                 path_arg(&meta, &mut args_path)
+            } else if meta.path.is_ident("ffi") {
+                ffi_arg(&meta, &mut parsed.ffi_off)
             } else {
                 Err(meta.error(
-                    "unknown argument, expected `sync`, `local`, `surface = \"...\"` or `args = <message path>`",
+                    "unknown argument, expected `sync`, `local`, `surface = \"...\"`, `args = <message path>` or `ffi = false`",
                 ))
             }
         })
@@ -489,6 +530,40 @@ mod tests {
         ] {
             assert!(is_object_marker(&attr(text)).is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn ffi_false_is_read_on_an_export_an_object_and_its_impl() {
+        assert!(!ExportArgs::parse(stream("sync")).expect("on").ffi_off);
+        let export = ExportArgs::parse(stream("sync, ffi = false")).expect("export");
+        assert!(export.sync && export.ffi_off);
+        let marker = is_object_marker(&attr("#[client(object, ffi = false)]")).expect("marker");
+        assert!(marker.object && marker.ffi_off && !marker.credential);
+        let on_impl =
+            ClientArgs::parse(stream("object, surface = \"s\", ffi = false")).expect("impl");
+        assert!(on_impl.object && on_impl.ffi_off);
+    }
+
+    #[test]
+    fn ffi_takes_only_false_once_and_a_client_impl_only_beside_object() {
+        for (args, message) in [
+            ("ffi = true", "write `ffi = false` or nothing"),
+            ("ffi = false, ffi = false", "given twice"),
+        ] {
+            let refused = ExportArgs::parse(stream(args)).expect_err(args).to_string();
+            assert!(refused.contains(message), "{refused}");
+        }
+        for args in ["ffi", "ffi = \"false\""] {
+            assert!(ExportArgs::parse(stream(args)).is_err(), "{args}");
+        }
+        assert!(is_object_marker(&attr("#[client(object, ffi = true)]")).is_err());
+        let plain = ClientArgs::parse(stream("surface = \"s\", ffi = false"))
+            .expect_err("not an object")
+            .to_string();
+        assert!(
+            plain.contains("goes on `#[client(object, ...)]`"),
+            "{plain}"
+        );
     }
 
     #[test]

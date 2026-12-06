@@ -813,7 +813,7 @@ pub fn idiom_of(op: &Op) -> Option<&'static str> {
         Op::CatalogLoad { .. } => "catalog.load",
         Op::HostTracer { .. } => "host.span_start",
         Op::ExpectHost { told: Some(_), .. } => "host.unauthenticated",
-        Op::ExpectTracer { .. } => "host.span_end",
+        Op::ExpectTracer { .. } | Op::ExpectSpansOmit { .. } => "host.span_end",
         Op::ExpectError { check, .. } if check.says.is_some() => "error.format",
         Op::ExpectError { .. } => "error.class",
         Op::ExpectCache { .. } => "cache",

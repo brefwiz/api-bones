@@ -1100,20 +1100,42 @@ public enum BatchItem<Item: Sendable>: Sendable {
     case failed(@ERROR@)
 }
 
-/// The caller's W3C trace context a call continues; `nil` starts a new trace.
-public struct CallTrace: Sendable {
-    public let traceparent: String
+/// The caller's W3C trace context and baggage a call carries; with no `traceparent` the call starts a new trace.
+/// Its descriptions and mirror name the baggage keys only.
+public struct CallTrace: Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    public let traceparent: String?
     public let tracestate: String?
+    public let baggage: String?
 
-    public init(traceparent: String, tracestate: String? = nil) {
+    public init(traceparent: String? = nil, tracestate: String? = nil, baggage: String? = nil) {
         self.traceparent = traceparent
         self.tracestate = tracestate
+        self.baggage = baggage
+    }
+
+    public var description: String {
+        "CallTrace(traceparent: \(String(describing: traceparent)), tracestate: \(String(describing: tracestate)), baggage: \(ffiBaggageKeys(baggage: baggage)))"
+    }
+
+    public var debugDescription: String { description }
+
+    public var customMirror: Mirror {
+        Mirror(
+            self,
+            children: [
+                "traceparent": traceparent as Any,
+                "tracestate": tracestate as Any,
+                "baggage": ffiBaggageKeys(baggage: baggage),
+            ],
+            displayStyle: .struct)
     }
 }
 
 /// What a call tells the core: its trace and, for a list, the pages fetched ahead.
 func callCtx(trace: CallTrace?, prefetch: UInt8? = nil) -> FfiCallCtx {
-    FfiCallCtx(traceparent: trace?.traceparent, tracestate: trace?.tracestate, prefetch: prefetch)
+    FfiCallCtx(
+        traceparent: trace?.traceparent, tracestate: trace?.tracestate, baggage: trace?.baggage,
+        prefetch: prefetch)
 }
 
 /// One walk of a list: its pages in order, read one at a time or as a sequence.
@@ -1424,6 +1446,7 @@ fn declarations(model: &Model, service: &str) -> anyhow::Result<Vec<Declaration>
             false,
             false,
         ),
+        Declaration::function("ffiBaggageKeys", &["baggage"], false, false),
     ];
     let mut handle = false;
     let mut list = false;
@@ -2028,6 +2051,7 @@ impl NumbersClient {
             "protocol FfiHost",
             "enum FfiError",
             "func formatError(error:locale:timeZone:)",
+            "func ffiBaggageKeys(baggage:)",
             "class WidgetsFfi",
             "func svcWidgetsGetWidget(client:args:ctx:) async throws",
         ] {
@@ -2037,7 +2061,7 @@ impl NumbersClient {
 
     #[test]
     fn bindings_that_declare_every_call_pass() {
-        let text = "protocol FfiHost\nenum FfiError\nfunc formatError(error: Data, locale: String, timeZone: String?) -> Data {\nclass WidgetsFfi:\nfunc svcWidgetsGetWidget(client: WidgetsFfi, args: Data, ctx: FfiCallCtx) async throws -> Data {\n";
+        let text = "protocol FfiHost\nenum FfiError\nfunc formatError(error: Data, locale: String, timeZone: String?) -> Data {\nfunc ffiBaggageKeys(baggage: String?) -> [String] {\nclass WidgetsFfi:\nfunc svcWidgetsGetWidget(client: WidgetsFfi, args: Data, ctx: FfiCallCtx) async throws -> Data {\n";
         check_bindings(&model(), "svc", &files(text)).expect("declared");
     }
 
@@ -2062,7 +2086,7 @@ impl NumbersClient {
 
     #[test]
     fn bindings_whose_function_takes_other_labels_are_refused() {
-        let text = "protocol FfiHost\nenum FfiError\nfunc formatError(error: Data, locale: String, timeZone: String?) -> Data {\nclass WidgetsFfi:\nfunc svcWidgetsGetWidget(client: WidgetsFfi, req: Data) async throws -> Data {\n";
+        let text = "protocol FfiHost\nenum FfiError\nfunc formatError(error: Data, locale: String, timeZone: String?) -> Data {\nfunc ffiBaggageKeys(baggage: String?) -> [String] {\nclass WidgetsFfi:\nfunc svcWidgetsGetWidget(client: WidgetsFfi, req: Data) async throws -> Data {\n";
         let error = check_bindings(&model(), "svc", &files(text)).expect_err("refused");
         assert!(
             error
@@ -2494,5 +2518,45 @@ impl NumbersClient {
             refused.to_string(),
             "the client `Page` takes a name the package declares"
         );
+    }
+
+    #[test]
+    fn a_call_trace_carries_baggage_and_describes_its_keys_only() {
+        for part in [
+            "public struct CallTrace: Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {",
+            "public init(traceparent: String? = nil, tracestate: String? = nil, baggage: String? = nil) {",
+            "baggage: trace?.baggage,",
+            "baggage: \\(ffiBaggageKeys(baggage: baggage)))\"",
+            "public var debugDescription: String { description }",
+            "\"baggage\": ffiBaggageKeys(baggage: baggage),",
+        ] {
+            assert!(PAGES_SWIFT.contains(part), "{part}");
+        }
+        assert!(!PAGES_SWIFT.contains("\\(baggage)"));
+        assert!(!PAGES_SWIFT.contains("split(separator:"));
+    }
+
+    #[test]
+    fn no_emitted_source_prints_the_native_call_context() {
+        let client = include_str!(
+            "../tests/fixtures/wrapper-swift/golden/Sources/ApiBonesTestService/ApiBonesClient.swift"
+        );
+        let pages = include_str!(
+            "../tests/fixtures/wrapper-swift/golden/Sources/ApiBonesTestService/Pages.swift"
+        );
+        for line in client.lines().chain(pages.lines()) {
+            if line.contains("FfiCallCtx") {
+                assert!(
+                    line.starts_with("func callCtx(") || line.trim() == "FfiCallCtx(",
+                    "{line}"
+                );
+            }
+            if line.contains("callCtx(") && !line.starts_with("func callCtx(") {
+                assert!(line.contains("ctx: callCtx("), "{line}");
+                for printer in ["\\(", "print", "NSLog", "os_log", "describing"] {
+                    assert!(!line.contains(printer), "{line}");
+                }
+            }
+        }
     }
 }

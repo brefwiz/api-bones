@@ -245,9 +245,8 @@ pub(crate) fn object_type(ty: &str) -> &str {
 /// client with methods, `call` runs one export, and `sdk` builds the whole SDK
 /// from the clients opened. An object type is never opened; its exports, and
 /// the exports that make or take an object, have call arms like any other. An
-/// export with a host interface parameter has none: a lane command carries no
-/// value the program implements, so its feature runs in each language's
-/// literal steps.
+/// export with a host interface parameter has one only where `carries_hosts`:
+/// the dispatch of that lane implements the interface by asking its parent.
 ///
 /// # Errors
 ///
@@ -256,6 +255,7 @@ pub(crate) fn object_type(ty: &str) -> &str {
 pub(crate) fn client_arms(
     model: &Model,
     methods: &Methods,
+    carries_hosts: bool,
     open: impl Fn(&Client) -> anyhow::Result<String>,
     call: impl Fn(&Client, &Export) -> anyhow::Result<String>,
     sdk: impl FnOnce(&[&Client]) -> String,
@@ -271,7 +271,7 @@ pub(crate) fn client_arms(
             opened.push(client);
         }
         for export in &client.exports {
-            if export.input.params().iter().any(|param| param.host) {
+            if !carries_hosts && export.input.params().iter().any(|param| param.host) {
                 continue;
             }
             calls.push_str(&call(client, export)?);
@@ -626,6 +626,7 @@ mod tests {
         let (opens, calls) = client_arms(
             &model,
             &methods,
+            false,
             |client| {
                 opened.borrow_mut().push(client.ty.clone());
                 Ok(format!("open {};", client.ty))
@@ -647,7 +648,7 @@ mod tests {
     }
 
     #[test]
-    fn an_export_that_takes_a_host_interface_has_no_call_arm() {
+    fn an_export_that_takes_a_host_interface_has_a_call_arm_only_where_hosts_are_carried() {
         let model = Model::from_source(
             r#"
             #[client(host, proto = pb)]
@@ -672,15 +673,20 @@ mod tests {
                 })
                 .to_vec(),
         };
-        let (_, calls) = client_arms(
-            &model,
-            &methods,
-            |_| Ok(String::new()),
-            |client, export| Ok(format!("call {}.{};", client.ty, export.method)),
-            |_| String::new(),
-        )
-        .expect("arms");
-        assert_eq!(calls, "call C.label;");
+        let calls = |carries_hosts| {
+            client_arms(
+                &model,
+                &methods,
+                carries_hosts,
+                |_| Ok(String::new()),
+                |client, export| Ok(format!("call {}.{};", client.ty, export.method)),
+                |_| String::new(),
+            )
+            .expect("arms")
+            .1
+        };
+        assert_eq!(calls(false), "call C.label;");
+        assert_eq!(calls(true), "call C.label;call C.take;");
     }
 
     fn facet_of(client: &str, method: &str) -> Option<&'static str> {

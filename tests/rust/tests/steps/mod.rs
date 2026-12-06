@@ -36,6 +36,7 @@ mod stream_keepalive;
 mod stream_rotation;
 mod support;
 mod tracing_fields;
+mod wire_facts;
 
 use crate::world::RetryWorld;
 use connectrpc::{ConnectError, ErrorCode};

@@ -16,7 +16,7 @@
 
 use std::future::Future as _;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -36,8 +36,10 @@ use tokio::time::Instant;
 use crate::body::{self, ResponseBody};
 use crate::classify::{Origin, TransportError};
 use crate::connector::{Dial, Io};
+use crate::socket::Socket;
 use crate::{
-    CONNECTION_AGE_CAP, KEEPALIVE_INTERVAL, KEEPALIVE_TIMEOUT, POOL_IDLE_TIMEOUT, driver, peer,
+    CONNECTION_AGE_CAP, KEEPALIVE_INTERVAL, KEEPALIVE_TIMEOUT, POOL_IDLE_TIMEOUT, WireStage,
+    driver, peer,
 };
 
 /// Connection-level flow-control window, the size hyper's client uses.
@@ -112,6 +114,9 @@ pub(crate) struct Conn {
     /// Wakes the idle watcher when the connection is flagged closed or its
     /// last request ends.
     changed: Notify,
+    /// What the connection's socket has done; empty for a stream no dial of
+    /// this crate's connector opened.
+    socket: OnceLock<Socket>,
 }
 
 struct Activity {
@@ -145,6 +150,7 @@ impl Conn {
                 idle_since: Some(Instant::now()),
             }),
             changed: Notify::new(),
+            socket: OnceLock::new(),
         })
     }
 
@@ -155,11 +161,12 @@ impl Conn {
         uri: &Uri,
         runtime: &Handle,
         lifecycle: Lifecycle,
+        socket: Socket,
     ) -> Result<Arc<Self>, TransportError> {
         let (dial, uri) = (Arc::clone(dial), uri.clone());
         let (hand_over, received) = oneshot::channel();
         drop(runtime.spawn(async move {
-            let dialed = start(dial.as_ref(), &uri, lifecycle).await;
+            let dialed = start(dial.as_ref(), &uri, lifecycle, socket).await;
             // The caller was cancelled while the dial ran: nobody will use
             // the connection, so it closes at once rather than idling out.
             if let Err(Ok(orphan)) = hand_over.send(dialed) {
@@ -169,6 +176,11 @@ impl Conn {
         received
             .await
             .map_err(|_dropped| TransportError::connect("the dial task ended without a result"))?
+    }
+
+    /// Whether the connection was already open at `instant`.
+    pub(crate) fn open_since_before(&self, instant: Instant) -> bool {
+        self.opened < instant
     }
 
     /// How long the connection has been open.
@@ -312,24 +324,50 @@ impl Conn {
         self.changed.notify_one();
     }
 
-    /// Sends `parts` and `body` on a new stream of this connection.
+    /// The record of what the connection's socket has done.
+    pub(crate) fn socket(&self) -> Socket {
+        self.socket.get().cloned().unwrap_or_default()
+    }
+
+    /// Sends `parts` and `body` on a new stream of this connection. `written`
+    /// turns true once the request has ended.
     pub(crate) async fn send(
         self: &Arc<Self>,
         mut parts: Parts,
         body: ClientBody,
+        written: &Arc<AtomicBool>,
     ) -> Result<Response<ResponseBody>, TransportError> {
         strip_connection_headers(&mut parts.headers);
         let end_of_stream = body.is_end_stream();
+        let socket = self.socket();
         let (reply, stream, flight) = self
             .open(Request::from_parts(parts, ()), end_of_stream)
-            .await?;
-        if !end_of_stream {
-            drop(driver::handle().spawn(body::pump(body, stream)));
-        }
-        let response = reply
             .await
-            .map_err(|error| TransportError::request(Origin::OwnStream, error))?;
-        Ok(response.map(|received| ResponseBody::new(received, flight)))
+            .map_err(|failure| {
+                let h2 = std::error::Error::source(&failure)
+                    .and_then(|source| source.downcast_ref::<h2::Error>());
+                let facts = socket.stream_failure(WireStage::BeforeRequestWrite, h2);
+                failure.with_wire(facts)
+            })?;
+        written.store(end_of_stream, Ordering::SeqCst);
+        if !end_of_stream {
+            let written = Arc::clone(written);
+            drop(driver::handle().spawn(async move {
+                if body::pump(body, stream).await {
+                    written.store(true, Ordering::SeqCst);
+                }
+            }));
+        }
+        let response = reply.await.map_err(|error| {
+            let stage = if written.load(Ordering::SeqCst) {
+                WireStage::AfterRequestWrite
+            } else {
+                WireStage::BeforeRequestWrite
+            };
+            let facts = socket.stream_failure(stage, Some(&error));
+            TransportError::request(Origin::OwnStream, error).with_wire(facts)
+        })?;
+        Ok(response.map(|received| ResponseBody::new(received, flight, socket)))
     }
 
     /// Waits for the right to open a stream and opens it. An error is the
@@ -488,9 +526,24 @@ async fn start(
     dial: &dyn Dial,
     uri: &Uri,
     lifecycle: Lifecycle,
+    socket: Socket,
 ) -> Result<Arc<Conn>, TransportError> {
-    let io = dial.connect(uri).await.map_err(TransportError::connect)?;
-    let (conn, _supervisor) = adopt(io, peer::name(uri), lifecycle).await?;
+    let failed = |failure: TransportError| {
+        let cause = std::error::Error::source(&failure);
+        match cause.and_then(|cause| socket.dial_failure(cause)) {
+            Some(facts) => failure.with_wire(facts),
+            None => failure,
+        }
+    };
+    let io = dial
+        .connect(uri, &socket)
+        .await
+        .map_err(|error| failed(TransportError::connect(error)))?;
+    let (conn, _supervisor) = adopt(io, peer::name(uri), lifecycle)
+        .await
+        .map_err(failed)?;
+    // Set once, on a connection no caller has seen yet.
+    let _ = conn.socket.set(socket);
     Ok(conn)
 }
 
@@ -672,7 +725,7 @@ mod tests {
 
     async fn use_once(conn: &Arc<Conn>) {
         let (parts, body) = call();
-        let response = conn.send(parts, body).await.expect("sent");
+        let response = conn.send(parts, body, &Arc::default()).await.expect("sent");
         response.into_body().collect().await.expect("response body");
     }
 
@@ -697,11 +750,38 @@ mod tests {
 
         let (parts, body) = call();
         let refused = conn
-            .send(parts, body)
+            .send(parts, body, &Arc::default())
             .await
             .map(|_| ())
             .expect_err("closed");
         assert_eq!(refused.never_ran(), Some(NeverRan::Unsent));
+    }
+
+    #[tokio::test]
+    async fn a_response_body_dropped_before_its_end_fills_its_recorder() {
+        let (client_io, server_io) = duplex(1 << 20);
+        tokio::spawn(async move {
+            let mut server = h2::server::handshake(server_io)
+                .await
+                .expect("server handshake");
+            let mut open = Vec::new();
+            while let Some(Ok((_request, mut respond))) = server.accept().await {
+                open.push(respond.send_response(Response::new(()), false));
+            }
+        });
+        let (conn, _supervisor) = adopt(erase(client_io), "test".to_owned(), Lifecycle::IdleClose)
+            .await
+            .expect("adopt");
+        let recorder = crate::WireRecorder::default();
+        let (parts, body) = call();
+        let mut response = conn.send(parts, body, &Arc::default()).await.expect("sent");
+        response.body_mut().record_in(recorder.clone());
+        assert_eq!(recorder.take(), None);
+
+        drop(response);
+        let facts = recorder.take().expect("facts");
+        assert_eq!(facts.stage, WireStage::AfterResponseHead);
+        assert_eq!(facts.error_code, crate::WireErrorCode::Canceled);
     }
 
     #[tokio::test(start_paused = true)]
@@ -715,7 +795,7 @@ mod tests {
             let conn = Arc::clone(&conn);
             tokio::spawn(async move {
                 let (parts, body) = call();
-                conn.send(parts, body).await.map(|_| ())
+                conn.send(parts, body, &Arc::default()).await.map(|_| ())
             })
         };
 

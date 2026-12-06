@@ -12,7 +12,7 @@ class CanaryTest {
     companion object {
         @JvmStatic
         @BeforeClass
-        fun pin() = SdkCallKit.pin("5cc920731d5e9318a67215eb708519982670e75c29097af88460871da3af331e", "bf4ad2ef0eef7c1b159a8bf3614756c34d53526ea4a77d5cf70e51343e87d1aa")
+        fun pin() = SdkCallKit.pin("4fb60c778780e735edaa120549054c35ae04d8627489f615337f70ade40345e9", "926de4e592bfbf8519db3c712a9efcdb237c8f637215764702face81ab5a7da5")
     }
 
     @Test
@@ -694,6 +694,36 @@ class CanaryTest {
         op(OpRef(step = 3, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 4, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
         op(OpRef(step = 4, stepText = "the tracer started 1 client span named \"contract.v1.WidgetsService/GetWidget\"", index = 5, op = "expect.tracer", kind = "expect", idiom = "host.span_end")) { Judge.tracer(out, host.spans(), "[{\"count\":1,\"name\":\"contract.v1.WidgetsService/GetWidget\"}]", null, null) }
         canary(OpRef(step = 5, stepText = "the tracer started 2 client spans named \"contract.v1.WidgetsService/GetWidget\"", index = 6, op = "expect.tracer", kind = "expect", idiom = "host.span_end")) { Judge.tracer(out, host.spans(), "[{\"count\":2,\"name\":\"contract.v1.WidgetsService/GetWidget\"}]", null, null) }
+    }
+
+    @Test
+    fun what_the_spans_of_a_tracer_omit_can_be_refuted() = SdkCallKit.scenario(
+        title = "What the spans of a tracer omit can be refuted",
+        slug = "what_the_spans_of_a_tracer_omit_can_be_refuted",
+        opsExpected = 9, designated = 8,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        op(OpRef(step = 2, stepText = "the caller carries the baggage \"tenant-secret-key=tenant-secret-value\"", index = 2, op = "host.baggage", kind = "host")) { Unit }
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
+            val started = System.nanoTime()
+            val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1", trace = CallTrace(baggage = "tenant-secret-key=tenant-secret-value")) } }
+            out.took(started)
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            t
+        }
+        op(OpRef(step = 4, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 5, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
+        op(OpRef(step = 5, stepText = "the tracer started 1 client span named \"contract.v1.WidgetsService/GetWidget\"", index = 6, op = "expect.tracer", kind = "expect", idiom = "host.span_end")) { Judge.tracer(out, host.spans(), "[{\"count\":1,\"name\":\"contract.v1.WidgetsService/GetWidget\"}]", null, null) }
+        op(OpRef(step = 6, stepText = "no span the tracer started names the baggage \"tenant-secret-key=tenant-secret-value\"", index = 7, op = "expect.spans_omit", kind = "expect", idiom = "host.span_end")) { Judge.spansOmit(host.spanTexts(), "tenant-secret-key=tenant-secret-value") }
+        canary(OpRef(step = 7, stepText = "no span the tracer started names the baggage \"contract.v1.WidgetsService/GetWidget\"", index = 8, op = "expect.spans_omit", kind = "expect", idiom = "host.span_end")) { Judge.spansOmit(host.spanTexts(), "contract.v1.WidgetsService/GetWidget") }
     }
 
     @Test

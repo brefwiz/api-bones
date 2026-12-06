@@ -2,16 +2,19 @@
 @library @sdk-call @node-transport @ts-sdk-only
 Feature: The SDK under Node reaches the fleet with its workload identity and the public net without it
 
-  Under Node the SDK's wasm core sends every request through a host exchange
-  that holds the sockets while the core decides the policy. A URL that names a
+  Under Node the SDK's wasm core sends a call that needs an identity or a trust
+  of its own through a host exchange that holds the sockets while the core
+  decides the policy; every other call goes to the host's global `fetch`, with
+  the dispatcher and the proxy the application configured. A URL that names a
   workload of the fleet (a single DNS label, or one ending in `.svc` or
   `.svc.cluster.local`) is called over https with the caller's workload
   identity, or not at all: no call to the fleet falls back to the public net.
   Any other URL is called with the host's default roots and never presents a
-  client certificate. Aborting a call resets its stream with CANCEL. The SDK
-  never holds its host process: a response body the caller dropped unread, or
-  a session left idle after the last call, does not keep the process from
-  exiting.
+  client certificate. Aborting a call the exchange carries resets its stream
+  with CANCEL; aborting a public call closes its request. The SDK never holds
+  its host process: a response body the caller dropped unread, a session left
+  idle after the last call, or a watch made in the background does not keep the
+  process from exiting.
 
   @state:error
   Scenario: A call to the fleet over plain http is refused before it is sent
@@ -100,6 +103,14 @@ Feature: The SDK under Node reaches the fleet with its workload identity and the
     And the call is refused by the emitter ""
     And the refusal says "getRandomValues"
 
+  @state:error
+  Scenario: A public call whose connection is refused carries no socket facts
+    Given the caller is anonymous
+    And the SDK is opened at a public https address nothing listens on
+    When the caller gets the widget "w1" through the SDK
+    Then the call is refused with the Connect code "unavailable"
+    And the refusal carries no socket facts
+
   @state:happy
   Scenario: A call to the public net presents no client certificate
     Given the caller is anonymous
@@ -109,14 +120,34 @@ Feature: The SDK under Node reaches the fleet with its workload identity and the
     And the peer saw no client certificate
     And the call is refused with the Connect code "unimplemented"
 
+  @state:error
+  Scenario: A CSRF token one public call is handed goes with no later caller's call
+    Given the caller is anonymous
+    And a public peer that refuses every request and hands it a new CSRF token
+    And a first caller's call was refused and handed a CSRF token
+    When a second caller gets the widget "w1" through the SDK
+    Then the peer served 2 requests
+    And the peer saw no CSRF token
+    And the call is refused with the Connect code "permission_denied"
+
   @state:happy
   Scenario: Aborting a call resets its stream with CANCEL
     Given the caller is anonymous
-    And a public peer that never answers
+    And a peer that never answers and takes the caller's client identity
     And the caller has opened a list of the numbers through the SDK
     And a read of the first page of the list from that peer is pending
     When the caller cancels the list
     Then the peer saw its stream reset with CANCEL
+    And the abandoned read gives no page
+
+  @state:happy
+  Scenario: Aborting a public call closes its request before the response ends
+    Given the caller is anonymous
+    And a public HTTP/1.1 peer that never answers
+    And the caller has opened a list of the numbers through the SDK
+    And a read of the first page of the list from that peer is pending
+    When the caller cancels the list
+    Then the peer saw its request closed before the response ended
     And the abandoned read gives no page
 
   @state:happy
@@ -138,3 +169,63 @@ Feature: The SDK under Node reaches the fleet with its workload identity and the
     Then the peer served 1 request
     And the call is refused with the Connect code "unimplemented"
     And the SDK holds no handle that keeps the host process alive
+
+  @state:happy
+  Scenario: A Node process whose only open work is a background watch exits
+    Given a peer that takes the caller's client identity and sends one tick of a watch it never ends
+    When a Node process presenting that identity is left with only a background watch open
+    Then the process received the tick 1
+    And the process exited on its own
+    And the peer was served 1 HTTP/2 stream over the exchange
+
+  @state:happy
+  Scenario: A public call goes through the application's global dispatcher
+    Given the caller is anonymous
+    And a public peer behind a forwarding proxy that answers every request with 404 and two cookies
+    And the application sets a proxy agent as its global dispatcher
+    When the caller gets the widget "w1" through the SDK
+    Then the proxy forwarded the calls to the peer
+    And the peer served 1 request
+    And the call is refused with the Connect code "unimplemented"
+
+  @state:happy
+  Scenario: A public call honours NODE_USE_ENV_PROXY
+    Given the caller is anonymous
+    And a public peer behind a forwarding proxy that answers every request with 404 and two cookies
+    When a Node process started with NODE_USE_ENV_PROXY naming the proxy gets the widget "w1" through the SDK
+    Then the proxy forwarded the calls to the peer
+    And the peer served 1 request
+    And the call is refused with the Connect code "unimplemented"
+
+  @state:happy
+  Scenario: A call that presents a client identity never reaches the application's global dispatcher
+    Given the caller is anonymous
+    And a public peer behind a forwarding proxy that answers every request with 404 and two cookies
+    And the application sets a proxy agent as its global dispatcher
+    And a peer that never answers and takes the caller's client identity
+    And the caller has opened a list of the numbers through the SDK
+    And a read of the first page of the list from that peer is pending
+    When the caller cancels the list
+    Then the peer was served 1 HTTP/2 stream over the exchange
+    And the proxy forwarded 0 requests
+    And the abandoned read gives no page
+
+  @state:happy
+  Scenario: A cookie jar is the session of a call made with the host's fetch
+    Given the caller is anonymous
+    And a public peer behind a forwarding proxy that answers every request with 404 and two cookies
+    And the application sets a proxy agent as its global dispatcher
+    And the SDK is opened for the peer behind the proxy with a cookie jar
+    And the caller got the widget "w1" once
+    When the caller gets the widget "w1" through the SDK
+    Then the proxy forwarded the calls to the peer
+    And the peer saw the second request carry both cookies
+
+  @state:error
+  Scenario: A call with a cookie jar that the peer drops unanswered is not sent again over the host's fetch
+    Given the caller is anonymous
+    And a public peer that drops every request unanswered, opened with a cookie jar
+    When the caller tries to open a session through the SDK
+    Then the call is refused with the Connect code "unavailable"
+    And the peer served 1 request
+    And the request the peer saw was sent over the jar

@@ -46,6 +46,16 @@
   "bones.validation.length.title": "האורך אינו מותר.",
   "bones.validation.format.title": "הפורמט אינו תקין.",
   "bones.validation.email.title": "הזינו כתובת אימייל תקינה.",
+  "bones.errors.INSECURE_IN_FLEET.title": "חיבור לא מאובטח נדחה",
+  "bones.errors.INSECURE_IN_FLEET.description": "השירות הזה הוא חלק מהצי, והגישה אליו היא ב-https בלבד.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "זהות עומס העבודה אינה זמינה",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "למארח הזה אין זהות עומס עבודה, ולכן אי אפשר לקרוא לשירות.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "אי אפשר להשתמש בזהות עומס העבודה",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "זהות עומס העבודה של הקורא הזה אינה מציינת שם של שירות, ולכן הוא לא יכול לקרוא לצי.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "זהות השירות נדחתה",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "השירות שענה אינו השירות שאליו בוצעה הקריאה, ולכן הקריאה נעצרה.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "זהות לקוח חסרה",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "לקורא הזה אין זהות לקוח להציג, ולכן הוא לא יכול להתחבר לשרת אחר."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "לקורא הזה אין זהות לקוח להציג, ולכן הוא לא יכול להתחבר לשרת אחר.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "אישור השירות נדחה",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "שרשרת האישורים של השירות שענה לא עברה את בדיקות הקורא, ולכן הקריאה נעצרה."
 }

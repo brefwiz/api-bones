@@ -16,7 +16,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-use crate::compile::{CompileError, Compiled, compile_feature, parse_feature, slug};
+use crate::compile::{CompileError, Compiled, compile_feature, parse_feature};
 use crate::golden::{Golden, GoldenStep};
 use crate::program::{Op, ScenarioProgram};
 
@@ -59,6 +59,8 @@ pub enum Form {
     Host,
     /// `expect.tracer`.
     Tracer,
+    /// `expect.spans_omit`.
+    SpansOmit,
     /// `expect.cache`.
     Cache,
     /// `expect.surface`.
@@ -66,7 +68,7 @@ pub enum Form {
 }
 
 /// Every form, in the order of the canary program.
-pub const ALL: [Form; 17] = [
+pub const ALL: [Form; 18] = [
     Form::Value,
     Form::Values,
     Form::Static,
@@ -82,6 +84,7 @@ pub const ALL: [Form; 17] = [
     Form::Span,
     Form::Host,
     Form::Tracer,
+    Form::SpansOmit,
     Form::Cache,
     Form::Surface,
 ];
@@ -127,6 +130,7 @@ impl Form {
             Self::Span => "expect.span",
             Self::Host => "expect.host",
             Self::Tracer => "expect.tracer",
+            Self::SpansOmit => "expect.spans_omit",
             Self::Cache => "expect.cache",
             Self::Surface => "expect.surface",
         }
@@ -151,6 +155,7 @@ impl Form {
             Self::Span => "The span of a list can be refuted",
             Self::Host => "What the host was told can be refuted",
             Self::Tracer => "The spans of a tracer can be refuted",
+            Self::SpansOmit => "What the spans of a tracer omit can be refuted",
             Self::Cache => "What the revision cache holds can be refuted",
             Self::Surface => "The kind of a member of the surface can be refuted",
         }
@@ -230,6 +235,11 @@ impl Form {
                 r#"the tracer started 1 client span named "contract.v1.WidgetsService/GetWidget""#,
                 r#"the tracer started 2 client spans named "contract.v1.WidgetsService/GetWidget""#,
             ),
+            Self::SpansOmit => (
+                "baggage_never_reaches_the_spans_the_tracer_records",
+                r#"no span the tracer started names the baggage "tenant-secret-key=tenant-secret-value""#,
+                r#"no span the tracer started names the baggage "contract.v1.WidgetsService/GetWidget""#,
+            ),
             Self::Cache => (
                 "a_credential_refused_as_unauthenticated_is_refreshed_once_and_the_call_replayed",
                 "the revision cache still holds the numbers list",
@@ -270,7 +280,7 @@ pub fn text(source: &str) -> Result<String, CompileError> {
         let row = row(form);
         let scenario = scenarios
             .iter()
-            .find(|parsed| slug(&parsed.title) == row.source)
+            .find(|parsed| parsed.slug == row.source)
             .ok_or_else(|| {
                 CompileError::Build(format!("{form:?}: no scenario `{}`", row.source))
             })?;

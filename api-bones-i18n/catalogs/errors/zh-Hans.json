@@ -46,6 +46,16 @@
   "bones.validation.length.title": "长度不被允许。",
   "bones.validation.format.title": "格式无效。",
   "bones.validation.email.title": "请输入有效的电子邮件地址。",
+  "bones.errors.INSECURE_IN_FLEET.title": "不安全的连接被拒绝",
+  "bones.errors.INSECURE_IN_FLEET.description": "此服务属于服务集群，只能通过 https 访问。",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "工作负载身份不可用",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "此主机没有工作负载身份，因此无法调用该服务。",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "工作负载身份无法使用",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "此调用方的工作负载身份未指明任何服务，因此无法调用服务集群。",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "服务身份被拒绝",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "应答的服务并非所调用的服务，因此调用已停止。",
   "bones.errors.NO_CLIENT_IDENTITY.title": "缺少客户端身份",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "此调用方没有可出示的客户端身份，因此无法连接到其他服务器。"
+  "bones.errors.NO_CLIENT_IDENTITY.description": "此调用方没有可出示的客户端身份，因此无法连接到其他服务器。",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "服务证书被拒绝",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "应答服务的证书链未通过调用方的检查，因此调用已停止。"
 }

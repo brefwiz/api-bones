@@ -6,6 +6,7 @@ import uniffi.api_bones_sdk_ffi.FfiCallCtx
 import uniffi.api_bones_sdk_ffi.FfiException
 import uniffi.api_bones_sdk_ffi.FfiHandle
 import uniffi.api_bones_sdk_ffi.FfiListCall
+import uniffi.api_bones_sdk_ffi.ffiBaggageKeys
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.transform
@@ -26,8 +27,16 @@ sealed class BatchItem<out T> {
     class Failed(val call: bones.sdk.v1.Boundary.CallError) : BatchItem<Nothing>()
 }
 
-/** The caller's W3C trace context a call continues; null starts a new trace. */
-data class CallTrace(val traceparent: String, val tracestate: String? = null)
+/**
+ * The caller's W3C trace context and baggage a call carries; with no traceparent the call starts a new trace.
+ * Its text form names the baggage keys only.
+ */
+data class CallTrace(val traceparent: String? = null, val tracestate: String? = null, val baggage: String? = null) {
+    override fun toString(): String {
+        val keys = ffiBaggageKeys(baggage).joinToString(", ", "[", "]") { "\"$it\"" }
+        return "CallTrace(traceparent=$traceparent, tracestate=$tracestate, baggage: $keys)"
+    }
+}
 
 /** The pages a list fetches ahead, at most 255. */
 private fun ahead(pages: UInt): UByte = minOf(pages, 255u).toUByte()
@@ -37,6 +46,7 @@ internal fun callCtx(trace: CallTrace?, prefetch: UInt? = null): FfiCallCtx =
     FfiCallCtx(
         traceparent = trace?.traceparent,
         tracestate = trace?.tracestate,
+        baggage = trace?.baggage,
         prefetch = prefetch?.let(::ahead),
     )
 

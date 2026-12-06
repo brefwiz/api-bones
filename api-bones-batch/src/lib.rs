@@ -173,11 +173,17 @@ impl<C> Batched<C> {
     ///
     /// # Errors
     /// Refuses ambient credentials, invalid descriptors, and batch RPCs that
-    /// do not declare `NO_SIDE_EFFECTS`.
+    /// do not declare `NO_SIDE_EFFECTS`. Refuses with `PEER_SET_UNANCHORED`
+    /// (`failed_precondition`) a source whose
+    /// [`peers`](CredentialSource::peers) is `Some`, empty set included: a
+    /// batched client cannot verify them.
     pub fn new(inner: C, source: impl CredentialSource) -> Result<Self, connectrpc::ConnectError>
     where
         C: CredentialNeutralClient,
     {
+        if source.peers().is_some() {
+            return Err(item_error::peer_set_unanchored());
+        }
         let headers = inner.batch_client_config().default_headers();
         if headers.contains_key("authorization")
             || headers.contains_key("brefwiz-relayed-credential")
@@ -332,6 +338,82 @@ mod tests {
             async { 7 }
         }
         assert_eq!(answer().await, 7);
+    }
+
+    struct Pinned(std::collections::BTreeSet<String>);
+
+    impl CredentialSource for Pinned {
+        fn current(&self, _: CredentialAsk) -> CredentialFuture<'_> {
+            panic!("a refused source is never read")
+        }
+
+        fn peers(&self) -> Option<std::collections::BTreeSet<String>> {
+            Some(self.0.clone())
+        }
+    }
+
+    /// A client that must not be looked at.
+    struct Untouched;
+
+    impl CredentialNeutralClient for Untouched {
+        fn batch_client_config(&self) -> &connectrpc::client::ClientConfig {
+            panic!("the inner client is never called")
+        }
+        fn batch_client_descriptor(&self) -> &[u8] {
+            panic!("the inner client is never called")
+        }
+        fn batch_client_service(&self) -> &str {
+            panic!("the inner client is never called")
+        }
+    }
+
+    /// A client whose empty descriptor lacks its service.
+    struct Undescribed(connectrpc::client::ClientConfig);
+
+    impl CredentialNeutralClient for Undescribed {
+        fn batch_client_config(&self) -> &connectrpc::client::ClientConfig {
+            &self.0
+        }
+        fn batch_client_descriptor(&self) -> &[u8] {
+            &[]
+        }
+        fn batch_client_service(&self) -> &'static str {
+            "p.S"
+        }
+    }
+
+    #[test]
+    fn a_source_that_declares_peers_is_refused_before_the_client_is_touched() {
+        let one = ["spiffe://example.org/svc/widgets".to_owned()];
+        for peers in [one.into_iter().collect(), std::collections::BTreeSet::new()] {
+            let refusal = Batched::new(Untouched, Pinned(peers))
+                .err()
+                .expect("refused");
+            assert_eq!(refusal.code, connectrpc::ErrorCode::FailedPrecondition);
+            let info = api_bones::connect::error_info(&refusal).expect("coded");
+            assert_eq!(
+                info.code,
+                api_bones_transport::identity::PEER_SET_UNANCHORED
+            );
+        }
+    }
+
+    #[test]
+    fn a_source_that_declares_no_peers_reaches_descriptor_validation() {
+        let client = || {
+            Undescribed(connectrpc::client::ClientConfig::new(
+                "http://127.0.0.1:1".parse().expect("a loopback uri"),
+            ))
+        };
+        let closure =
+            |_: CredentialAsk| async { Ok::<_, connectrpc::ConnectError>(Credential::default()) };
+        for refusal in [
+            Batched::new(client(), closure).err(),
+            Batched::new(client(), Anonymous).err(),
+        ] {
+            let refusal = refusal.expect("an empty descriptor");
+            assert_eq!(refusal.code, connectrpc::ErrorCode::InvalidArgument);
+        }
     }
 
     #[test]

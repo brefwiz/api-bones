@@ -27,12 +27,14 @@ pub const SKIP_TAGS: [&str; 3] = ["wip", "skip", "ignore"];
 /// client-identity, cookie-jar, error-violation and host-interface contracts,
 /// whose stateful handles and caller-implemented interfaces each lane drives through its own
 /// literal steps (the Rust lane through its cucumber targets, the TypeScript
-/// lane through `tests/sdk-call/typescript`). No program is compiled for them, no
+/// lane through `tests/sdk-call/typescript`, and for `sdk_host_interface` also
+/// through the Rust cucumber target over its wire). No program is compiled for them, no
 /// golden is recorded and no generator plans them.
-pub const LITERAL_STEP_FEATURES: [&str; 9] = [
+pub const LITERAL_STEP_FEATURES: [&str; 10] = [
     "sdk_client_identity",
     "sdk_client_identity_fault",
     "sdk_cookie_jar",
+    "sdk_credential_peers",
     "sdk_error_violations",
     "sdk_host_interface",
     "sdk_host_interface_fault",
@@ -254,10 +256,34 @@ impl Regs {
 pub struct Parsed {
     /// The title.
     pub title: String,
+    /// The [`slug`] of the title, numbered where rows of one outline collide.
+    pub slug: String,
     /// The line of the `Scenario:` keyword, one-based.
     pub line: usize,
     /// `(keyword, text)` of each step.
     pub steps: Vec<(String, String)>,
+}
+
+/// The cells of an `Examples:` table line. As in Gherkin, `\|` is a pipe
+/// within a cell, `\\` a backslash and `\n` a line break; any other backslash
+/// is kept as written.
+fn table_cells(line: &str) -> Vec<String> {
+    let mut cells = Vec::new();
+    let mut cell = String::new();
+    let mut chars = line.chars().skip(1);
+    while let Some(c) = chars.next() {
+        match c {
+            '|' => cells.push(std::mem::take(&mut cell).trim().to_owned()),
+            '\\' => match chars.next() {
+                Some('n') => cell.push('\n'),
+                Some(escaped @ ('|' | '\\')) => cell.push(escaped),
+                Some(other) => cell.extend(['\\', other]),
+                None => cell.push('\\'),
+            },
+            c => cell.push(c),
+        }
+    }
+    cells
 }
 
 /// The scenarios of a feature file: its tags, comments and prose are skipped.
@@ -290,6 +316,7 @@ pub fn parse_feature(text: &str) -> Vec<Parsed> {
             in_background = false;
             scenarios.push(Parsed {
                 title: title.trim().to_owned(),
+                slug: slug(title),
                 line: index + 1,
                 steps: Vec::new(),
             });
@@ -314,11 +341,7 @@ pub fn parse_feature(text: &str) -> Vec<Parsed> {
             continue;
         }
         if in_examples && line.starts_with('|') {
-            let cells: Vec<String> = line
-                .trim_matches('|')
-                .split('|')
-                .map(|cell| cell.trim().to_owned())
-                .collect();
+            let cells = table_cells(line);
             if let Some((header, rows)) = tables.get_mut(&(scenarios.len() - 1)) {
                 if header.is_empty() {
                     *header = cells;
@@ -345,6 +368,7 @@ pub fn parse_feature(text: &str) -> Vec<Parsed> {
             expanded.push(scenario);
             continue;
         };
+        let mut taken = BTreeMap::new();
         for row in rows {
             let fill = |text: &str| {
                 header
@@ -354,8 +378,10 @@ pub fn parse_feature(text: &str) -> Vec<Parsed> {
                         text.replace(&format!("<{name}>"), cell)
                     })
             };
+            let title = format!("{} [{}]", scenario.title, row.join(", "));
             expanded.push(Parsed {
-                title: format!("{} [{}]", scenario.title, row.join(", ")),
+                slug: row_slug(&title, &mut taken),
+                title,
                 line: scenario.line,
                 steps: scenario
                     .steps
@@ -602,6 +628,22 @@ pub fn slug(title: &str) -> String {
         .join("_")
 }
 
+/// The slug of an outline row's `title`. A row whose title differs from an
+/// earlier row's only in what [`slug`] drops takes the next free number, so no
+/// two such rows share a golden file, on any filesystem. Rows of one title keep
+/// one slug and stay refused as duplicates.
+fn row_slug(title: &str, taken: &mut BTreeMap<String, String>) -> String {
+    let plain = slug(title);
+    let mut name = plain.clone();
+    let mut next = 2;
+    while taken.get(&name).is_some_and(|held| held != title) {
+        name = format!("{plain}_{next}");
+        next += 1;
+    }
+    taken.insert(name.clone(), title.to_owned());
+    name
+}
+
 /// The result of compiling a feature.
 #[derive(Debug)]
 pub struct Compiled {
@@ -654,7 +696,7 @@ pub fn compile_feature(feature: &str, text: &str) -> Result<Compiled, CompileErr
             rows_used.push(index);
         }
         scenarios.push(ScenarioProgram {
-            slug: slug(&parsed.title),
+            slug: parsed.slug,
             title: parsed.title,
             line: parsed.line,
             steps,
@@ -696,12 +738,16 @@ fn allowed(kind: Kind, op: &Op) -> bool {
         | (Kind::Host, OpKind::Host)
         | (Kind::Sdk, OpKind::Sdk | OpKind::Expect) => true,
         (Kind::Host, OpKind::Expect) => {
-            matches!(op, Op::ExpectHost { .. } | Op::ExpectTracer { .. })
+            matches!(
+                op,
+                Op::ExpectHost { .. } | Op::ExpectTracer { .. } | Op::ExpectSpansOmit { .. }
+            )
         }
         (Kind::Sdk, OpKind::Fixture) => is_forget(op),
         (Kind::Sdk, OpKind::Host) => matches!(
             op,
             Op::HostForget
+                | Op::HostBaggage { text: None }
                 | Op::HostCaller { .. }
                 | Op::BrowserTab { .. }
                 | Op::BrowserIn { .. }
@@ -725,6 +771,9 @@ const OBSERVATIONS: &[&str] = &[
     "budget_shrinks",
     "traceparent_valid",
     "traceparent_in",
+    "baggage",
+    "no_baggage",
+    "second_count",
     "credential",
     "credentials",
     "anonymous",
@@ -738,7 +787,7 @@ fn observes(op: &Op) -> bool {
         Op::Fixture { json } => json["op"]
             .as_str()
             .is_some_and(|name| OBSERVATIONS.contains(&name)),
-        Op::ExpectHost { .. } | Op::ExpectTracer { .. } => true,
+        Op::ExpectHost { .. } | Op::ExpectTracer { .. } | Op::ExpectSpansOmit { .. } => true,
         _ => false,
     }
 }
@@ -840,6 +889,15 @@ mod tests {
             ]
         );
         assert_eq!(slug("A part-cursor, the 1st!"), "a_part_cursor_the_1st");
+    }
+
+    #[test]
+    fn outline_rows_that_would_share_a_golden_are_numbered() {
+        let parsed = parse_feature(
+            "Scenario Outline: o\n  When <v>\n  Examples:\n    | v   |\n    | bag |\n    | Bag |\n    | BAG |\n    | Bag |\n    | box |\n",
+        );
+        let slugs: Vec<&str> = parsed.iter().map(|row| row.slug.as_str()).collect();
+        assert_eq!(slugs, ["o_bag", "o_bag_2", "o_bag_3", "o_bag_2", "o_box"]);
     }
 
     #[test]
@@ -1068,7 +1126,7 @@ mod tests {
     #[test]
     fn the_sdk_call_feature_compiles_and_validates() {
         let compiled = compile_feature("sdk_call", SDK_CALL).expect("every step has a row");
-        assert_eq!(compiled.program.scenarios.len(), 92);
+        assert_eq!(compiled.program.scenarios.len(), 112);
         let problems = validate_feature(&compiled);
         assert!(problems.is_empty(), "{problems:#?}");
     }
@@ -1352,6 +1410,17 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(error, CompileError::Build(why) if why.contains("refused")));
+    }
+
+    #[test]
+    fn an_examples_cell_holds_an_escaped_pipe_and_backslash() {
+        let parsed = parse_feature(
+            "Scenario Outline: o\n  Given the pages \"<pages>\" and \"<rest>\"\n  Examples:\n    | pages    | rest      |\n    | 1,2\\|3   | a\\\\b\\nc\\d |\n",
+        );
+        assert_eq!(
+            parsed[0].steps[0].1,
+            "the pages \"1,2|3\" and \"a\\b\nc\\d\""
+        );
     }
 
     #[test]

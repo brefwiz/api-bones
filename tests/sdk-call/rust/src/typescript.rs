@@ -7,6 +7,10 @@
 //! (the features directory) and `SDK_LANE_TAGS` narrow the run. The lane runs
 //! the features whose scope names TypeScript, and carries every export of the
 //! surfaces those features belong to.
+//!
+//! A literal step target runs the same way through [`run_surface`]: its
+//! contract is its one surface, and its scenarios are its own cucumber steps,
+//! calling through the test service's lane proxies.
 
 use std::ffi::OsString;
 use std::process::Command;
@@ -62,8 +66,38 @@ fn steps(features: String, tags: String) -> RunFuture {
     Box::pin(async move { run.await.unwrap_or(false) })
 }
 
+/// The contract of a literal step target: the exports of `surface` alone.
+fn surface_contract(surface: &str) -> Result<Contract, String> {
+    Contract::from_methods(METHODS)?.executing([surface])
+}
+
+/// The literal steps `steps` over the feature file `features`, on a thread of
+/// their own as [`steps`] runs the corpus.
+fn literal<F>(features: String, steps: fn(String) -> F) -> RunFuture
+where
+    F: Future<Output = bool> + 'static,
+{
+    let run =
+        tokio::task::spawn_blocking(move || on_big_stack(Kind::Direct, move || steps(features)));
+    Box::pin(async move { run.await.unwrap_or(false) })
+}
+
 /// Runs the lane against `dispatch` and returns the exit code of the run.
 async fn start(dispatch: Option<OsString>, features: String, tags: String) -> i32 {
+    let contract = contract(&features);
+    let runner = |RunConfig { features, tags }| self::steps(features, tags);
+    launch(dispatch, contract, runner, features, tags).await
+}
+
+/// Runs the lane of `contract`, whose scenarios `runner` runs, against
+/// `dispatch` and returns the exit code of the run.
+async fn launch(
+    dispatch: Option<OsString>,
+    contract: Result<Contract, String>,
+    runner: impl Fn(RunConfig) -> RunFuture + Send + Sync + 'static,
+    features: String,
+    tags: String,
+) -> i32 {
     let node = match node(dispatch) {
         Ok(node) => node,
         Err(why) => {
@@ -71,16 +105,14 @@ async fn start(dispatch: Option<OsString>, features: String, tags: String) -> i3
             return 2;
         }
     };
-    let contract = match contract(&features) {
+    let contract = match contract {
         Ok(contract) => contract,
         Err(why) => {
             eprintln!("{why}");
             return 2;
         }
     };
-    let _ = register_runner(Runner::new(contract, |RunConfig { features, tags }| {
-        steps(features, tags)
-    }));
+    let _ = register_runner(Runner::new(contract, runner));
     match LaneHarness::new(wire::encode_config(&features, &tags)) {
         Ok(harness) => child::run(&harness, node).await,
         Err(error) => {
@@ -96,6 +128,24 @@ pub(crate) async fn run() -> i32 {
     let features = std::env::var("SDK_LANE_FEATURES").unwrap_or_else(|_| contract_features());
     let tags = std::env::var("SDK_LANE_TAGS").unwrap_or_default();
     start(std::env::var_os("SDK_LANE_NODE_DISPATCH"), features, tags).await
+}
+
+/// Runs the literal steps `steps` of the feature file `features` through the
+/// lane held to `surface` alone, and returns the exit code of the run. Every
+/// scenario of the file runs: no tag expression narrows it.
+pub(crate) async fn run_surface<F>(surface: &str, features: String, steps: fn(String) -> F) -> i32
+where
+    F: Future<Output = bool> + 'static,
+{
+    let runner = move |RunConfig { features, .. }| literal(features, steps);
+    launch(
+        std::env::var_os("SDK_LANE_NODE_DISPATCH"),
+        surface_contract(surface),
+        runner,
+        features,
+        String::new(),
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -143,6 +193,34 @@ mod tests {
         );
         let named = contract(&format!("{}/sdk_call.feature", contract_features()));
         assert_eq!(named.expect("a contract"), held);
+    }
+
+    #[test]
+    fn the_contract_of_a_surface_requires_and_owes_what_it_alone_exercises() {
+        let held = surface_contract("sdk-host-interface").expect("a contract");
+        assert_eq!(
+            held.required(),
+            [
+                "api_bones__LabelWatch__read",
+                "api_bones__LabelWatch__read_within",
+                "api_bones__WidgetsClient__claim_widget",
+                "api_bones__WidgetsClient__unclaim_widget",
+                "api_bones__WidgetsClient__watch_labels",
+            ]
+        );
+        assert_eq!(
+            held.owed_idioms(),
+            api_bones_sdk_testkit::census::HOST_INTERFACE_IDIOMS
+        );
+    }
+
+    #[tokio::test]
+    async fn the_literal_steps_give_the_verdict_of_the_run() {
+        async fn named(features: String) -> bool {
+            features == "yes"
+        }
+        assert!(literal("yes".to_owned(), named).await);
+        assert!(!literal("no".to_owned(), named).await);
     }
 
     #[test]

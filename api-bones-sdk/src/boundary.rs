@@ -8,12 +8,18 @@
 //! messages are generated at build time from the protos `api-bones-protos`
 //! ships; this module is the only place that names them.
 
-use std::time::Duration;
+use std::net::SocketAddr;
+use std::time::{Duration, SystemTime};
 
 use api_bones::connect::ValidationFailureDetail;
 use api_bones_page::{Page, Total, TotalKind};
-#[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+#[cfg(any(
+    test,
+    feature = "testkit",
+    all(feature = "wasm", target_arch = "wasm32")
+))]
 use api_bones_transport::JarContents;
+use api_bones_transport::{PresentedIdentity, WireErrorCode, WireFacts, WireStage};
 use buffa::Message as _;
 use buffa_types::google::protobuf::{Duration as ProtoDuration, Timestamp};
 
@@ -39,7 +45,7 @@ mod generated {
     connectrpc::include_generated!();
 }
 
-use generated::bones::sdk::v1 as pb;
+pub(crate) use generated::bones::sdk::v1 as pb;
 use generated::bones::v1 as bones;
 
 fn arg(arg: &Arg) -> bones::ErrorArg {
@@ -85,7 +91,11 @@ pub(crate) fn session_ended_read(bytes: &[u8]) -> Option<u64> {
 }
 
 /// The bytes of the `bones.sdk.v1.CookieJarState` of a jar bound to `origin`.
-#[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+#[cfg(any(
+    test,
+    feature = "testkit",
+    all(feature = "wasm", target_arch = "wasm32")
+))]
 pub(crate) fn jar_state_bytes(origin: &str, held: &JarContents) -> Vec<u8> {
     let cookies = held
         .cookies
@@ -107,7 +117,11 @@ pub(crate) fn jar_state_bytes(origin: &str, held: &JarContents) -> Vec<u8> {
 
 /// The origin and contents `bytes` hold; `None` when they are not a
 /// `bones.sdk.v1.CookieJarState`.
-#[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+#[cfg(any(
+    test,
+    feature = "testkit",
+    all(feature = "wasm", target_arch = "wasm32")
+))]
 pub(crate) fn jar_state_read(bytes: &[u8]) -> Option<(String, JarContents)> {
     let state = pb::CookieJarState::decode_from_slice(bytes).ok()?;
     let held = JarContents {
@@ -155,6 +169,180 @@ fn violation_of(wire: &bones::ValidationFailure) -> Option<ValidationFailureDeta
     ValidationFailureDetail::decode(&wire.encode_to_vec())
 }
 
+fn wire_stage(stage: WireStage) -> pb::wire_facts::Stage {
+    use pb::wire_facts::Stage;
+    match stage {
+        WireStage::Dns => Stage::STAGE_DNS,
+        WireStage::TcpConnect => Stage::STAGE_TCP_CONNECT,
+        WireStage::TlsHandshake => Stage::STAGE_TLS_HANDSHAKE,
+        WireStage::BeforeRequestWrite => Stage::STAGE_BEFORE_REQUEST_WRITE,
+        WireStage::AfterRequestWrite => Stage::STAGE_AFTER_REQUEST_WRITE,
+        WireStage::AfterResponseHead => Stage::STAGE_AFTER_RESPONSE_HEAD,
+        WireStage::ReusedBeforeRequestWrite => Stage::STAGE_REUSED_BEFORE_REQUEST_WRITE,
+        WireStage::ReusedAfterRequestWrite => Stage::STAGE_REUSED_AFTER_REQUEST_WRITE,
+        WireStage::ReusedAfterResponseHead => Stage::STAGE_REUSED_AFTER_RESPONSE_HEAD,
+    }
+}
+
+/// The stage `stage` names; `None` for one this core does not know.
+fn wire_stage_of(stage: buffa::EnumValue<pb::wire_facts::Stage>) -> Option<WireStage> {
+    use pb::wire_facts::Stage;
+    match stage.as_known()? {
+        Stage::STAGE_DNS => Some(WireStage::Dns),
+        Stage::STAGE_TCP_CONNECT => Some(WireStage::TcpConnect),
+        Stage::STAGE_TLS_HANDSHAKE => Some(WireStage::TlsHandshake),
+        Stage::STAGE_BEFORE_REQUEST_WRITE => Some(WireStage::BeforeRequestWrite),
+        Stage::STAGE_AFTER_REQUEST_WRITE => Some(WireStage::AfterRequestWrite),
+        Stage::STAGE_AFTER_RESPONSE_HEAD => Some(WireStage::AfterResponseHead),
+        Stage::STAGE_REUSED_BEFORE_REQUEST_WRITE => Some(WireStage::ReusedBeforeRequestWrite),
+        Stage::STAGE_REUSED_AFTER_REQUEST_WRITE => Some(WireStage::ReusedAfterRequestWrite),
+        Stage::STAGE_REUSED_AFTER_RESPONSE_HEAD => Some(WireStage::ReusedAfterResponseHead),
+        Stage::STAGE_UNSPECIFIED => None,
+    }
+}
+
+fn wire_error_code(code: WireErrorCode) -> pb::wire_facts::ErrorCode {
+    use pb::wire_facts::ErrorCode;
+    match code {
+        WireErrorCode::ConnectionReset => ErrorCode::ERROR_CODE_CONNECTION_RESET,
+        WireErrorCode::ConnectionRefused => ErrorCode::ERROR_CODE_CONNECTION_REFUSED,
+        WireErrorCode::ConnectionAborted => ErrorCode::ERROR_CODE_CONNECTION_ABORTED,
+        WireErrorCode::BrokenPipe => ErrorCode::ERROR_CODE_BROKEN_PIPE,
+        WireErrorCode::TimedOut => ErrorCode::ERROR_CODE_TIMED_OUT,
+        WireErrorCode::UnexpectedEof => ErrorCode::ERROR_CODE_UNEXPECTED_EOF,
+        WireErrorCode::HostUnreachable => ErrorCode::ERROR_CODE_HOST_UNREACHABLE,
+        WireErrorCode::NetworkUnreachable => ErrorCode::ERROR_CODE_NETWORK_UNREACHABLE,
+        WireErrorCode::AddressUnavailable => ErrorCode::ERROR_CODE_ADDRESS_UNAVAILABLE,
+        WireErrorCode::DnsFailed => ErrorCode::ERROR_CODE_DNS_FAILED,
+        WireErrorCode::TlsAlert => ErrorCode::ERROR_CODE_TLS_ALERT,
+        WireErrorCode::CertificateRefused => ErrorCode::ERROR_CODE_CERTIFICATE_REFUSED,
+        WireErrorCode::Canceled => ErrorCode::ERROR_CODE_CANCELED,
+        WireErrorCode::H2NoError => ErrorCode::ERROR_CODE_H2_NO_ERROR,
+        WireErrorCode::H2ProtocolError => ErrorCode::ERROR_CODE_H2_PROTOCOL_ERROR,
+        WireErrorCode::H2InternalError => ErrorCode::ERROR_CODE_H2_INTERNAL_ERROR,
+        WireErrorCode::H2FlowControlError => ErrorCode::ERROR_CODE_H2_FLOW_CONTROL_ERROR,
+        WireErrorCode::H2SettingsTimeout => ErrorCode::ERROR_CODE_H2_SETTINGS_TIMEOUT,
+        WireErrorCode::H2StreamClosed => ErrorCode::ERROR_CODE_H2_STREAM_CLOSED,
+        WireErrorCode::H2FrameSizeError => ErrorCode::ERROR_CODE_H2_FRAME_SIZE_ERROR,
+        WireErrorCode::H2RefusedStream => ErrorCode::ERROR_CODE_H2_REFUSED_STREAM,
+        WireErrorCode::H2Cancel => ErrorCode::ERROR_CODE_H2_CANCEL,
+        WireErrorCode::H2CompressionError => ErrorCode::ERROR_CODE_H2_COMPRESSION_ERROR,
+        WireErrorCode::H2ConnectError => ErrorCode::ERROR_CODE_H2_CONNECT_ERROR,
+        WireErrorCode::H2EnhanceYourCalm => ErrorCode::ERROR_CODE_H2_ENHANCE_YOUR_CALM,
+        WireErrorCode::H2InadequateSecurity => ErrorCode::ERROR_CODE_H2_INADEQUATE_SECURITY,
+        WireErrorCode::H2Http11Required => ErrorCode::ERROR_CODE_H2_HTTP_1_1_REQUIRED,
+        WireErrorCode::Other => ErrorCode::ERROR_CODE_OTHER,
+    }
+}
+
+/// The code `code` names; `None` for the unspecified one and for one this core
+/// does not know.
+fn wire_error_code_of(code: buffa::EnumValue<pb::wire_facts::ErrorCode>) -> Option<WireErrorCode> {
+    use pb::wire_facts::ErrorCode;
+    match code.as_known()? {
+        ErrorCode::ERROR_CODE_CONNECTION_RESET => Some(WireErrorCode::ConnectionReset),
+        ErrorCode::ERROR_CODE_CONNECTION_REFUSED => Some(WireErrorCode::ConnectionRefused),
+        ErrorCode::ERROR_CODE_CONNECTION_ABORTED => Some(WireErrorCode::ConnectionAborted),
+        ErrorCode::ERROR_CODE_BROKEN_PIPE => Some(WireErrorCode::BrokenPipe),
+        ErrorCode::ERROR_CODE_TIMED_OUT => Some(WireErrorCode::TimedOut),
+        ErrorCode::ERROR_CODE_UNEXPECTED_EOF => Some(WireErrorCode::UnexpectedEof),
+        ErrorCode::ERROR_CODE_HOST_UNREACHABLE => Some(WireErrorCode::HostUnreachable),
+        ErrorCode::ERROR_CODE_NETWORK_UNREACHABLE => Some(WireErrorCode::NetworkUnreachable),
+        ErrorCode::ERROR_CODE_ADDRESS_UNAVAILABLE => Some(WireErrorCode::AddressUnavailable),
+        ErrorCode::ERROR_CODE_DNS_FAILED => Some(WireErrorCode::DnsFailed),
+        ErrorCode::ERROR_CODE_TLS_ALERT => Some(WireErrorCode::TlsAlert),
+        ErrorCode::ERROR_CODE_CERTIFICATE_REFUSED => Some(WireErrorCode::CertificateRefused),
+        ErrorCode::ERROR_CODE_CANCELED => Some(WireErrorCode::Canceled),
+        ErrorCode::ERROR_CODE_H2_NO_ERROR => Some(WireErrorCode::H2NoError),
+        ErrorCode::ERROR_CODE_H2_PROTOCOL_ERROR => Some(WireErrorCode::H2ProtocolError),
+        ErrorCode::ERROR_CODE_H2_INTERNAL_ERROR => Some(WireErrorCode::H2InternalError),
+        ErrorCode::ERROR_CODE_H2_FLOW_CONTROL_ERROR => Some(WireErrorCode::H2FlowControlError),
+        ErrorCode::ERROR_CODE_H2_SETTINGS_TIMEOUT => Some(WireErrorCode::H2SettingsTimeout),
+        ErrorCode::ERROR_CODE_H2_STREAM_CLOSED => Some(WireErrorCode::H2StreamClosed),
+        ErrorCode::ERROR_CODE_H2_FRAME_SIZE_ERROR => Some(WireErrorCode::H2FrameSizeError),
+        ErrorCode::ERROR_CODE_H2_REFUSED_STREAM => Some(WireErrorCode::H2RefusedStream),
+        ErrorCode::ERROR_CODE_H2_CANCEL => Some(WireErrorCode::H2Cancel),
+        ErrorCode::ERROR_CODE_H2_COMPRESSION_ERROR => Some(WireErrorCode::H2CompressionError),
+        ErrorCode::ERROR_CODE_H2_CONNECT_ERROR => Some(WireErrorCode::H2ConnectError),
+        ErrorCode::ERROR_CODE_H2_ENHANCE_YOUR_CALM => Some(WireErrorCode::H2EnhanceYourCalm),
+        ErrorCode::ERROR_CODE_H2_INADEQUATE_SECURITY => Some(WireErrorCode::H2InadequateSecurity),
+        ErrorCode::ERROR_CODE_H2_HTTP_1_1_REQUIRED => Some(WireErrorCode::H2Http11Required),
+        ErrorCode::ERROR_CODE_OTHER => Some(WireErrorCode::Other),
+        ErrorCode::ERROR_CODE_UNSPECIFIED => None,
+    }
+}
+
+fn socket_facts(facts: &WireFacts) -> pb::WireFacts {
+    pb::WireFacts {
+        remote_address: facts.remote.map(|remote| remote.ip().to_string()),
+        remote_port: facts.remote.map(|remote| u32::from(remote.port())),
+        stage: wire_stage(facts.stage).into(),
+        tls_version: facts.tls_version.map(|v| v.as_str().to_owned()),
+        alpn: facts.alpn.clone(),
+        bytes_written: facts.bytes_written,
+        bytes_read: facts.bytes_read,
+        error_code: wire_error_code(facts.error_code).into(),
+        presented: facts
+            .presented
+            .as_ref()
+            .map(|identity| pb::PresentedIdentity {
+                spiffe_id: identity.spiffe_id.clone(),
+                leaf_sha256: identity.leaf_sha256.clone(),
+                not_after: Timestamp::from(identity.not_after).into(),
+                ..pb::PresentedIdentity::default()
+            })
+            .into(),
+        ..pb::WireFacts::default()
+    }
+}
+
+/// The facts `wire` holds; `None` when a member is unknown or malformed, so
+/// partial facts are never handed on.
+fn socket_facts_of(wire: &pb::WireFacts) -> Option<WireFacts> {
+    let remote = match (&wire.remote_address, wire.remote_port) {
+        (Some(address), Some(port)) => Some(SocketAddr::new(
+            address.parse().ok()?,
+            u16::try_from(port).ok()?,
+        )),
+        (None, None) => None,
+        _ => return None,
+    };
+    let presented = match wire.presented.as_option() {
+        Some(identity) => Some(presented_of(identity)?),
+        None => None,
+    };
+    Some(WireFacts {
+        remote,
+        stage: wire_stage_of(wire.stage)?,
+        tls_version: wire
+            .tls_version
+            .as_deref()
+            .map(str::parse)
+            .transpose()
+            .ok()?,
+        alpn: wire.alpn.clone(),
+        bytes_written: wire.bytes_written,
+        bytes_read: wire.bytes_read,
+        error_code: wire_error_code_of(wire.error_code)?,
+        presented,
+    })
+}
+
+/// The identity `wire` names; `None` without a fingerprint of 64 lowercase hex
+/// characters and an expiry.
+fn presented_of(wire: &pb::PresentedIdentity) -> Option<PresentedIdentity> {
+    let fingerprint = &wire.leaf_sha256;
+    let hex = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+    if fingerprint.len() != 64 || !fingerprint.bytes().all(hex) {
+        return None;
+    }
+    Some(PresentedIdentity {
+        spiffe_id: wire.spiffe_id.clone(),
+        leaf_sha256: fingerprint.clone(),
+        not_after: SystemTime::try_from(wire.not_after.as_option()?.clone()).ok()?,
+    })
+}
+
 fn call_error(error: &Error) -> pb::CallError {
     pb::CallError {
         code: error.code.clone(),
@@ -178,6 +366,7 @@ fn call_error(error: &Error) -> pb::CallError {
             .into(),
         retry_after: error.retry_after().map(ProtoDuration::from).into(),
         violations: error.violations().iter().filter_map(violation).collect(),
+        wire: error.wire().map(socket_facts).into(),
         ..pb::CallError::default()
     }
 }
@@ -189,10 +378,19 @@ pub fn encode_call_error(error: &Error) -> Vec<u8> {
     call_error(error).encode_to_vec()
 }
 
+/// [`encode_call_error`] for a boundary that hands its host no socket facts:
+/// nothing of the failed attempt's connection crosses.
+#[must_use]
+pub fn encode_unaddressed_call_error(error: &Error) -> Vec<u8> {
+    let mut message = call_error(error);
+    message.wire = None.into();
+    message.encode_to_vec()
+}
+
 /// The error a `bones.sdk.v1.CallError` carries: the identity and arguments a
 /// message is rendered from, the page a failed list had reached, the wait a
-/// throttle named and the violations of a refusal. The inverse of
-/// [`encode_call_error`].
+/// throttle named, the violations of a refusal and the socket facts of the
+/// failed attempt. The inverse of [`encode_call_error`].
 ///
 /// # Errors
 /// `invalid_argument` when `bytes` is not the encoding of a `CallError`.
@@ -244,7 +442,9 @@ fn error_of(wire: &pb::CallError) -> Error {
     {
         error = error.with_retry_after(wait);
     }
-    error.with_violations(wire.violations.iter().filter_map(violation_of).collect())
+    error
+        .with_violations(wire.violations.iter().filter_map(violation_of).collect())
+        .with_wire(wire.wire.as_option().and_then(socket_facts_of))
 }
 
 fn total(total: Total) -> bones::Total {
@@ -739,6 +939,170 @@ mod tests {
         let plain = Error::local(ConnectCode::NotFound, "GONE", "NOT_FOUND", "x");
         let back = decode_call_error(&encode_call_error(&plain)).expect("decodes");
         assert_eq!(back.violations(), []);
+    }
+
+    fn every_fact(stage: WireStage, remote: &str) -> WireFacts {
+        WireFacts {
+            remote: Some(remote.parse().expect("an address")),
+            stage,
+            tls_version: Some("TLSv1.3".parse().expect("a version")),
+            alpn: Some("h2".to_owned()),
+            bytes_written: Some(7),
+            bytes_read: Some(0),
+            error_code: WireErrorCode::ConnectionReset,
+            presented: Some(PresentedIdentity {
+                spiffe_id: Some("spiffe://brefwiz.test/svc/caller".to_owned()),
+                leaf_sha256: "0a".repeat(32),
+                not_after: UNIX_EPOCH + Duration::new(1_900_000_000, 0),
+            }),
+        }
+    }
+
+    fn failed_with(facts: WireFacts) -> Error {
+        Error::local(ConnectCode::Unavailable, "GONE", "SERVICE_UNAVAILABLE", "x")
+            .with_wire(Some(facts))
+    }
+
+    #[test]
+    fn a_call_error_keeps_the_socket_facts_of_every_stage() {
+        for stage in [
+            WireStage::Dns,
+            WireStage::TcpConnect,
+            WireStage::TlsHandshake,
+            WireStage::BeforeRequestWrite,
+            WireStage::AfterRequestWrite,
+            WireStage::AfterResponseHead,
+            WireStage::ReusedBeforeRequestWrite,
+            WireStage::ReusedAfterRequestWrite,
+            WireStage::ReusedAfterResponseHead,
+        ] {
+            let error = failed_with(every_fact(stage, "192.0.2.7:443"));
+            let back = decode_call_error(&encode_call_error(&error)).expect("decodes");
+            assert_eq!(back.wire(), error.wire(), "{stage:?}");
+        }
+        let bare = WireFacts {
+            remote: None,
+            tls_version: None,
+            alpn: None,
+            bytes_written: None,
+            bytes_read: None,
+            presented: None,
+            ..every_fact(WireStage::Dns, "192.0.2.7:443")
+        };
+        let back = decode_call_error(&encode_call_error(&failed_with(bare.clone())));
+        assert_eq!(back.expect("decodes").wire(), Some(&bare));
+    }
+
+    #[test]
+    fn an_ipv6_peer_crosses_without_brackets_and_a_leaf_without_a_spiffe_id() {
+        let mut facts = every_fact(WireStage::TlsHandshake, "[2001:db8::7]:8443");
+        facts.presented.as_mut().expect("presented").spiffe_id = None;
+        let error = failed_with(facts);
+        let wire: pb::CallError = decode(&encode_call_error(&error));
+        let sent = wire.wire.as_option().expect("the facts cross");
+        assert_eq!(sent.remote_address.as_deref(), Some("2001:db8::7"));
+        assert_eq!(sent.remote_port, Some(8443));
+        let back = decode_call_error(&wire.encode_to_vec()).expect("decodes");
+        assert_eq!(back.wire(), error.wire());
+    }
+
+    #[test]
+    fn an_unaddressed_call_error_carries_no_socket_facts() {
+        let error = failed_with(every_fact(WireStage::TcpConnect, "192.0.2.10:8443"));
+        let bytes = encode_unaddressed_call_error(&error);
+        let wire: pb::CallError = decode(&bytes);
+        assert!(wire.wire.as_option().is_none());
+        let back = decode_call_error(&bytes).expect("decodes");
+        assert_eq!(back.wire(), None);
+        assert_eq!(back.code, error.code);
+
+        let bare = Error::canceled();
+        assert_eq!(
+            encode_unaddressed_call_error(&bare),
+            encode_call_error(&bare)
+        );
+    }
+
+    #[test]
+    fn the_error_code_vocabulary_of_the_proto_is_the_cores() {
+        use buffa::Enumeration as _;
+        let mut codes = std::collections::HashSet::new();
+        for proto in (1..).map_while(pb::wire_facts::ErrorCode::from_i32) {
+            let code = wire_error_code_of(proto.into())
+                .unwrap_or_else(|| panic!("{}", proto.proto_name()));
+            assert_eq!(wire_error_code(code), proto);
+            let name = proto.proto_name().trim_start_matches("ERROR_CODE_");
+            assert_eq!(code.as_str(), name.to_ascii_lowercase());
+            assert!(codes.insert(code.as_str()), "{code:?}");
+        }
+        assert_eq!(codes.len(), 28);
+        let unspecified = pb::wire_facts::ErrorCode::ERROR_CODE_UNSPECIFIED;
+        assert_eq!(wire_error_code_of(unspecified.into()), None);
+    }
+
+    #[test]
+    fn facts_with_one_unreadable_member_are_dropped_whole() {
+        let error = failed_with(every_fact(WireStage::Dns, "192.0.2.7:443"));
+        let sent = socket_facts(error.wire().expect("facts"));
+        let identity = sent.presented.as_option().expect("presented").clone();
+        let with_identity = |identity: pb::PresentedIdentity| pb::WireFacts {
+            presented: identity.into(),
+            ..sent.clone()
+        };
+        let unreadable = [
+            pb::WireFacts {
+                stage: pb::wire_facts::Stage::STAGE_UNSPECIFIED.into(),
+                ..sent.clone()
+            },
+            pb::WireFacts {
+                stage: buffa::EnumValue::Unknown(99),
+                ..sent.clone()
+            },
+            pb::WireFacts {
+                error_code: pb::wire_facts::ErrorCode::ERROR_CODE_UNSPECIFIED.into(),
+                ..sent.clone()
+            },
+            pb::WireFacts {
+                error_code: buffa::EnumValue::Unknown(99),
+                ..sent.clone()
+            },
+            pb::WireFacts {
+                tls_version: Some("TLSv1.1".to_owned()),
+                ..sent.clone()
+            },
+            pb::WireFacts {
+                remote_port: None,
+                ..sent.clone()
+            },
+            pb::WireFacts {
+                remote_address: None,
+                ..sent.clone()
+            },
+            pb::WireFacts {
+                remote_address: Some("peer.test".to_owned()),
+                ..sent.clone()
+            },
+            pb::WireFacts {
+                remote_port: Some(65_536),
+                ..sent.clone()
+            },
+            with_identity(pb::PresentedIdentity {
+                leaf_sha256: "0a".repeat(31),
+                ..identity.clone()
+            }),
+            with_identity(pb::PresentedIdentity {
+                leaf_sha256: "0A".repeat(32),
+                ..identity.clone()
+            }),
+            with_identity(pb::PresentedIdentity {
+                not_after: MessageField::none(),
+                ..identity.clone()
+            }),
+        ];
+        for facts in unreadable {
+            assert_eq!(socket_facts_of(&facts), None, "{facts:?}");
+        }
+        assert_eq!(socket_facts_of(&sent).as_ref(), error.wire());
     }
 
     #[test]

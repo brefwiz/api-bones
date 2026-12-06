@@ -25,6 +25,7 @@ macro_rules! canaries {
             span => Span,
             host => Host,
             tracer => Tracer,
+            spans_omit => SpansOmit,
             cache => Cache,
             surface => Surface,
         );

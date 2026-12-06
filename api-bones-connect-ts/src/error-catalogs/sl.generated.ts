@@ -48,7 +48,17 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.validation.length.title": "Dolžina ni dovoljena.",
   "bones.validation.format.title": "Oblika ni veljavna.",
   "bones.validation.email.title": "Vnesite veljaven e-poštni naslov.",
+  "bones.errors.INSECURE_IN_FLEET.title": "Nezavarovana povezava je zavrnjena",
+  "bones.errors.INSECURE_IN_FLEET.description": "Ta storitev je del flote in je dosegljiva samo prek protokola https.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "Identiteta delovne obremenitve ni na voljo",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "Ta gostitelj nima identitete delovne obremenitve, zato storitve ni mogoče klicati.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "Identiteta delovne obremenitve je neuporabna",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "Identiteta delovne obremenitve tega klicatelja ne imenuje nobene storitve, zato ne more klicati flote.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "Identiteta storitve je zavrnjena",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "Storitev, ki je odgovorila, ni tista, ki je bila klicana, zato je bil klic ustavljen.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "Identiteta odjemalca manjka",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "Ta klicatelj nima identitete odjemalca, ki bi jo predložil, zato se ne more povezati z drugim strežnikom."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Ta klicatelj nima identitete odjemalca, ki bi jo predložil, zato se ne more povezati z drugim strežnikom.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "Potrdilo storitve je zavrnjeno",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "Veriga potrdil storitve, ki je odgovorila, ni prestala preverjanj klicatelja, zato je bil klic ustavljen."
 };
 export default catalog;

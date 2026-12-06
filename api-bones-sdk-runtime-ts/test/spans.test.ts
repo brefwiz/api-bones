@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { ROOT_CONTEXT, SpanKind, SpanStatusCode, context, createTraceState, propagation, trace } from "@opentelemetry/api";
 import { AsyncLocalStorageContextManager } from "@opentelemetry/context-async-hooks";
-import { W3CTraceContextPropagator } from "@opentelemetry/core";
+import { CompositePropagator, W3CBaggagePropagator, W3CTraceContextPropagator } from "@opentelemetry/core";
 import { AlwaysOffSampler, BasicTracerProvider, InMemorySpanExporter, SimpleSpanProcessor } from "@opentelemetry/sdk-trace-base";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
@@ -50,6 +50,49 @@ describe("callCtx", () => {
   it("carries the caller's abort signal and omits what is absent", () => {
     const abort = new AbortController();
     expect(callCtx(abort.signal)).toEqual({ signal: abort.signal });
+  });
+
+  it("fills baggage from what the propagator injects", () => {
+    const active = propagation.setBaggage(ROOT_CONTEXT, propagation.createBaggage({ userId: { value: "alice" } }));
+    propagation.disable();
+    propagation.setGlobalPropagator(
+      new CompositePropagator({ propagators: [new W3CTraceContextPropagator(), new W3CBaggagePropagator()] }),
+    );
+    try {
+      expect(context.with(active, () => callCtx())).toEqual({ baggage: "userId=alice" });
+    } finally {
+      propagation.disable();
+      propagation.setGlobalPropagator(new W3CTraceContextPropagator());
+    }
+  });
+
+  it("hands over the baggage propagator's own text for entries it re-encodes", () => {
+    const active = propagation.setBaggage(
+      ROOT_CONTEXT,
+      propagation.createBaggage({ emoji: { value: "é" }, "bad key": { value: "2" } }),
+    );
+    const own: Record<string, string> = {};
+    new W3CBaggagePropagator().inject(active, own, {
+      set: (carrier, key, value) => {
+        (carrier as Record<string, string>)[key] = value as string;
+      },
+    });
+    propagation.disable();
+    propagation.setGlobalPropagator(
+      new CompositePropagator({ propagators: [new W3CTraceContextPropagator(), new W3CBaggagePropagator()] }),
+    );
+    try {
+      expect(own["baggage"]).toBeDefined();
+      expect(context.with(active, () => callCtx().baggage)).toBe(own["baggage"]);
+    } finally {
+      propagation.disable();
+      propagation.setGlobalPropagator(new W3CTraceContextPropagator());
+    }
+  });
+
+  it("leaves baggage out when the propagator writes none", () => {
+    const active = propagation.setBaggage(ROOT_CONTEXT, propagation.createBaggage({ userId: { value: "alice" } }));
+    expect(context.with(active, () => callCtx())).toEqual({});
   });
 });
 

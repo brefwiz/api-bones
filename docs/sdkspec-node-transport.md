@@ -196,6 +196,7 @@ only, so browser bundles never see `node:http2`):
   sessions once the calls on them finished.
 - Abort resets the stream with CANCEL. A dropped body or an idle session holds
   no handle that keeps the host process alive.
+- Who reset a stream is only stated where the Node lane can know it.
 - Rust speaks the SPIFFE Workload API itself over the Unix form (gRPC frames,
   prost messages, `SPIFFE_ENDPOINT_SOCKET` through `process.env`), keeps the
   X509-SVID stream open and bumps `generation` on each update. In-flight calls

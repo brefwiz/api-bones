@@ -18,12 +18,13 @@ export interface CallCtx {
   signal?: AbortSignal;
   traceparent?: string;
   tracestate?: string;
+  baggage?: string;
 }
 
 /**
- * The call context for the active JavaScript trace: the W3C trace fields the
- * registered propagator writes for `context.active()`, plus the caller's abort
- * signal. Only the host can see the active context.
+ * The call context for the active JavaScript trace: the W3C trace fields and
+ * baggage the registered propagator writes for `context.active()`, plus the
+ * caller's abort signal. Only the host can see the active context.
  */
 export function callCtx(signal?: AbortSignal): CallCtx {
   const carrier: Record<string, string> = {};
@@ -32,6 +33,7 @@ export function callCtx(signal?: AbortSignal): CallCtx {
   if (signal !== undefined) ctx.signal = signal;
   if (carrier["traceparent"] !== undefined) ctx.traceparent = carrier["traceparent"];
   if (carrier["tracestate"] !== undefined) ctx.tracestate = carrier["tracestate"];
+  if (carrier["baggage"] !== undefined) ctx.baggage = carrier["baggage"];
   return ctx;
 }
 

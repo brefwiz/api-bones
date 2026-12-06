@@ -48,7 +48,17 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.validation.length.title": "Długość jest niedozwolona.",
   "bones.validation.format.title": "Format jest nieprawidłowy.",
   "bones.validation.email.title": "Wpisz prawidłowy adres e-mail.",
+  "bones.errors.INSECURE_IN_FLEET.title": "Odrzucono niezabezpieczone połączenie",
+  "bones.errors.INSECURE_IN_FLEET.description": "Ta usługa należy do floty i jest dostępna wyłącznie przez https.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "Tożsamość obciążenia jest niedostępna",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "Ten host nie ma tożsamości obciążenia, więc nie można wywołać usługi.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "Nie można użyć tożsamości obciążenia",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "Tożsamość obciążenia tego wywołującego nie wskazuje żadnej usługi, więc nie może on wywoływać floty.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "Odrzucono tożsamość usługi",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "Usługa, która odpowiedziała, nie jest tą, którą wywołano, dlatego wywołanie zostało zatrzymane.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "Brak tożsamości klienta",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "Ten wywołujący nie ma tożsamości klienta, którą mógłby przedstawić, więc nie może połączyć się z innym serwerem."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Ten wywołujący nie ma tożsamości klienta, którą mógłby przedstawić, więc nie może połączyć się z innym serwerem.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "Odrzucono certyfikat usługi",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "Łańcuch certyfikatów usługi, która odpowiedziała, nie przeszedł kontroli wywołującego, dlatego wywołanie zostało zatrzymane."
 };
 export default catalog;

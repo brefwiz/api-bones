@@ -123,7 +123,7 @@ pub(crate) fn declared_oneof(field: &FieldDescriptor) -> Option<OneofDescriptor>
 }
 
 /// `name` as protoc spells it in lower camel case.
-fn proto_camel(name: &str) -> String {
+pub(crate) fn proto_camel(name: &str) -> String {
     let mut out = String::new();
     let mut raise = false;
     for c in name.chars() {
@@ -727,6 +727,35 @@ mod tests {
                 .to_string();
             assert!(refused.contains("`Held`"), "{refused}");
             assert!(refused.contains(language), "{refused}");
+        }
+    }
+
+    #[test]
+    fn kotlin_and_swift_refuse_a_credential_object_that_names_its_peers() {
+        let model = api_bones_sdk_model::Model::from_source(
+            r#"
+            #[client(object, credential)]
+            pub struct Pinned;
+            impl CredentialSource for Pinned {
+                fn peers(&self) -> Option<BTreeSet<String>> {
+                    Some(["spiffe://td/svc/a".to_owned()].into())
+                }
+            }
+            "#,
+        )
+        .expect("a model");
+        for language in ["Kotlin", "Swift"] {
+            let refused = super::refuse_credential_objects(&model, language)
+                .expect_err("refused")
+                .to_string();
+            assert_eq!(
+                refused,
+                format!(
+                    "`Pinned` is a `#[client(object, credential)]` type, and the {language} \
+                     wrapper does not generate a credential object: {language} is not a declared \
+                     target of it"
+                )
+            );
         }
     }
 

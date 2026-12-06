@@ -215,8 +215,10 @@ dependencies = [
  "api-bones-page",
  "api-bones-protos",
  "api-bones-rt",
+ "api-bones-sdk",
  "api-bones-stream",
  "api-bones-transport",
+ "api-bones-wasm-test-server",
  "brefwiz-cucumber-steps",
  "buffa",
  "buffa-types",
@@ -431,6 +433,7 @@ dependencies = [
  "connectrpc-build",
  "futures-util",
  "http",
+ "http-body",
  "http-body-util",
  "js-sys",
  "protox",
@@ -775,9 +778,12 @@ dependencies = [
  "connectrpc",
  "connectrpc-build",
  "futures-util",
+ "h2",
  "http",
  "protox",
+ "rcgen",
  "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]

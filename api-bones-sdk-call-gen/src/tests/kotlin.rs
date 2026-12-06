@@ -340,14 +340,27 @@ fn reading(
     ]
 }
 
-fn trace_arg(p: &Planned, traceparent: &str) -> anyhow::Result<String> {
-    Ok(format!(
-        "{} = {}({} = {})",
+/// The trace argument of a call: the caller's trace and the baggage the caller
+/// is inside, when the call has either.
+fn trace_arg(p: &Planned, traceparent: Option<&str>) -> anyhow::Result<Option<String>> {
+    let mut fields = Vec::new();
+    for (row, value) in [
+        ("trace.traceparent", traceparent),
+        ("trace.baggage", p.baggage.as_deref()),
+    ] {
+        if let Some(value) = value {
+            fields.push(format!("{} = {}", p.row(row)?, kotlin_string(value)));
+        }
+    }
+    if fields.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(format!(
+        "{} = {}({})",
         p.row("arg.trace")?,
         p.row("trace.type")?,
-        p.row("trace.traceparent")?,
-        kotlin_string(traceparent)
-    ))
+        fields.join(", ")
+    )))
 }
 
 fn call_expr(
@@ -357,9 +370,7 @@ fn call_expr(
     trace: Option<&str>,
 ) -> anyhow::Result<String> {
     let mut arguments = named(model, run)?;
-    if let Some(traceparent) = trace {
-        arguments.push(trace_arg(p, traceparent)?);
-    }
+    arguments.extend(trace_arg(p, trace)?);
     Ok(format!(
         "{}.{}.{}({})",
         var(run.sdk),
@@ -683,17 +694,22 @@ impl Syntax for Kotlin {
             Op::HostAnonymous => "host.anonymousCaller()".into(),
             // The lane's host is the bare `FfiHost` the members file names:
             // nothing to arrange, so the statement only records that the op ran.
-            // The host with no store is the same bare `FfiHost`.
-            Op::FleetBare | Op::HostBare => "Unit".into(),
+            // The host with no store is the same bare `FfiHost`. Each call under
+            // the baggage passes it, so that op has nothing to arrange either.
+            Op::FleetBare | Op::HostBare | Op::HostBaggage { .. } => "Unit".into(),
             Op::HostSource { mode } => {
                 let source = SourceCall::of(mode);
                 let (subject, org) = source.identity.unwrap_or_default();
                 format!(
-                    "host.source({}, {}L, {}, {})",
+                    "host.source({}, {}L, {}, {}{})",
                     kotlin_string(source.name),
                     source.delay_ms.unwrap_or_default(),
                     kotlin_string(subject),
-                    kotlin_string(org)
+                    kotlin_string(org),
+                    source.header.map_or_else(String::new, |name| format!(
+                        ", header = {}",
+                        kotlin_string(name)
+                    ))
                 )
             }
             Op::HostTrace { trace, span } => {
@@ -793,9 +809,7 @@ impl Syntax for Kotlin {
             if let Some(n) = paging.prefetch {
                 arguments.push(format!("{} = {n}u", p.row("arg.prefetch")?));
             }
-            if let Some(traceparent) = run.trace {
-                arguments.push(trace_arg(p, traceparent)?);
-            }
+            arguments.extend(trace_arg(p, run.trace)?);
             let expr = format!(
                 "{}.{}.{}({})",
                 var(run.sdk),
@@ -808,21 +822,26 @@ impl Syntax for Kotlin {
     }
 
     fn batch_open_expr(p: &Planned, sdk: &str, ids: &Value) -> anyhow::Result<String> {
+        let mut arguments = vec![literal(ids)?];
+        arguments.extend(trace_arg(p, None)?);
         Ok(format!(
             "{}.{}.{}({})",
             var(sdk),
             p.row("client.widgets")?,
             p.row("batch.batch_get_widgets")?,
-            literal(ids)?
+            arguments.join(", ")
         ))
     }
 
     fn watch_open_expr(p: &Planned, sdk: &str, ticks: u32) -> anyhow::Result<String> {
+        let mut arguments = vec![format!("{ticks}u")];
+        arguments.extend(trace_arg(p, None)?);
         Ok(format!(
-            "{}.{}.{}({ticks}u)",
+            "{}.{}.{}({})",
             var(sdk),
             p.row("client.events")?,
-            p.row("watch.watch")?
+            p.row("watch.watch")?,
+            arguments.join(", ")
         ))
     }
 
@@ -1759,6 +1778,67 @@ mod host_capability_tests {
     #[test]
     fn the_host_with_no_store_arranges_nothing() {
         assert_eq!(Kotlin::host_call(&Op::HostBare).as_deref(), Some("Unit"));
+    }
+
+    #[test]
+    fn the_host_takes_and_leaves_its_baggage() {
+        for text in [Some("tier=gold"), None] {
+            let op = Op::HostBaggage {
+                text: text.map(str::to_owned),
+            };
+            assert_eq!(Kotlin::host_call(&op).as_deref(), Some("Unit"));
+        }
+    }
+
+    #[test]
+    fn a_call_under_baggage_passes_it_with_its_trace() {
+        let mut p = remember(&[
+            ("arg.trace", "trace"),
+            ("trace.type", "CallTrace"),
+            ("trace.traceparent", "traceparent"),
+            ("trace.baggage", "baggage"),
+        ]);
+        assert_eq!(trace_arg(&p, None).unwrap(), None);
+        p.baggage = Some("tier=gold".into());
+        assert_eq!(
+            trace_arg(&p, None).unwrap().as_deref(),
+            Some("trace = CallTrace(baggage = \"tier=gold\")")
+        );
+        assert_eq!(
+            trace_arg(&p, Some("00-a-b-01")).unwrap().as_deref(),
+            Some("trace = CallTrace(traceparent = \"00-a-b-01\", baggage = \"tier=gold\")")
+        );
+    }
+
+    #[test]
+    fn a_batch_and_a_watch_opened_under_baggage_pass_it_with_their_trace() {
+        let mut p = remember(&[
+            ("client.widgets", "widgetsClient"),
+            ("batch.batch_get_widgets", "batchGetWidgets"),
+            ("client.events", "eventsClient"),
+            ("watch.watch", "watch"),
+            ("arg.trace", "trace"),
+            ("trace.type", "CallTrace"),
+            ("trace.baggage", "baggage"),
+        ]);
+        assert_eq!(
+            Kotlin::batch_open_expr(&p, "o1", &json!(["w1"])).unwrap(),
+            "r_o1.widgetsClient.batchGetWidgets(listOf(\"w1\"))"
+        );
+        assert_eq!(
+            Kotlin::watch_open_expr(&p, "o1", 2).unwrap(),
+            "r_o1.eventsClient.watch(2u)"
+        );
+        p.baggage = Some("tier=gold".into());
+        let carried = "trace = CallTrace(baggage = \"tier=gold\")";
+        assert_eq!(
+            Kotlin::batch_open_expr(&p, "o1", &json!(["w1"])).unwrap(),
+            format!("r_o1.widgetsClient.batchGetWidgets(listOf(\"w1\"), {carried})")
+        );
+        assert_eq!(
+            Kotlin::watch_open_expr(&p, "o1", 2).unwrap(),
+            format!("r_o1.eventsClient.watch(2u, {carried})")
+        );
     }
 
     #[test]

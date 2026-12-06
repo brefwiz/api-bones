@@ -1981,6 +1981,10 @@ mod tests {
                 "#[client(surface = \"s\")] impl C { #[export] async fn f(&self, t: &dyn Gone) -> Result<(), Error> {} }",
                 "crosses only a synchronous export",
             ),
+            (
+                "#[client(surface = \"s\")] impl C { #[export] async fn f(&self, t: Arc<dyn Labels>) -> Result<(), Error> {} }",
+                "crosses only a synchronous export",
+            ),
         ] {
             let message = refused(source);
             assert!(message.contains(why), "{source}: {message}");

@@ -7,9 +7,10 @@
 
 import assert from "node:assert/strict";
 
-import { Given, Then, When } from "@cucumber/cucumber";
+import { After, Before, Given, Then, When } from "@cucumber/cucumber";
 import { cookieJar } from "@brefwiz/api-bones-sdk-runtime";
 import { apiBonesSdk } from "@brefwiz/api-bones-test-service-sdk";
+import { Agent, getGlobalDispatcher, Pool, setGlobalDispatcher, type Dispatcher } from "undici";
 
 import { numbersIn } from "./lane_support.ts";
 import type { SdkCallWorld } from "./sdk_call.ts";
@@ -39,6 +40,32 @@ function admit(world: SdkCallWorld, name: string): void {
 function sessionOver(jar: Jar): Parameters<typeof apiBonesSdk>[0] {
   return { credential: "anonymous", onUnauthenticated: () => {}, cookieJar: jar };
 }
+
+let replaced: { global: Dispatcher; installed: Agent } | undefined;
+
+/**
+ * Under each scenario of this feature the application's global dispatcher
+ * speaks cleartext HTTP/2 to the lane's server, on which a stream can be
+ * refused unprocessed; the server's control endpoint stays on HTTP/1.1.
+ */
+Before({ tags: "@sdk-call" }, function (this: SdkCallWorld, { pickle }) {
+  if (!pickle.uri.endsWith("sdk_cookie_jar.feature")) return;
+  const served = new URL(this.provider.url).origin;
+  // `useH2c` reaches a pool's connector only through its `connect` options.
+  const installed = new Agent({
+    factory: (origin, options) => new Pool(origin, { ...(options as Pool.Options), connect: { useH2c: new URL(origin).origin === served } as Pool.Options["connect"] }),
+  });
+  replaced = { global: getGlobalDispatcher(), installed };
+  setGlobalDispatcher(installed);
+});
+
+After({ tags: "@sdk-call" }, async function () {
+  if (replaced === undefined) return;
+  const { global, installed } = replaced;
+  replaced = undefined;
+  setGlobalDispatcher(global);
+  await installed.destroy();
+});
 
 Given("the caller {string} holds a cookie jar of their own", function (this: SdkCallWorld, name: string) {
   admit(this, name);

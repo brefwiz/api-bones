@@ -121,9 +121,13 @@ private fun hello(): Wire.Report.Builder =
             .addAllIdioms(IDIOMS),
     )
 
-/** The trace a command continues; a command without one starts a new trace. */
+/** The trace and baggage a command carries; a command with neither starts a new trace without baggage. */
 private fun trace(c: Wire.CallCtx): CallTrace? =
-    if (c.traceparent.isEmpty()) null else CallTrace(c.traceparent, c.tracestate.ifEmpty { null })
+    if (c.traceparent.isEmpty() && c.baggage.isEmpty()) {
+        null
+    } else {
+        CallTrace(c.traceparent.ifEmpty { null }, c.tracestate.ifEmpty { null }, c.baggage.ifEmpty { null })
+    }
 
 /** The prefetch a list command asks for; a command without one leaves the choice to the wrapper. */
 private fun prefetch(c: Wire.CallCtx): UInt? = if (c.hasPrefetch()) c.prefetch.toUInt() else null
@@ -376,6 +380,7 @@ private class Lane(private val h: LaneHarness, private val scope: CoroutineScope
                 Wire.Command.OpCase.GC -> gc(cmd.gc)
                 Wire.Command.OpCase.RESET -> unit()
                 Wire.Command.OpCase.GUARD -> unsupported("guard")
+                Wire.Command.OpCase.TESTKIT -> unsupported("testkit")
                 else -> unsupported("command ${cmd.opCase}")
             }
         } catch (e: ApiBonesError) {

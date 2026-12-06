@@ -12,7 +12,7 @@ use std::sync::Arc;
 use api_bones_sdk::__private::decode_call_error;
 use api_bones_sdk::Error;
 use api_bones_sdk::call::CallEnv;
-use api_bones_sdk::lane::{CallCtx, CatalogOp, GuardRequest, HandleOp, Lane, LaneValue};
+use api_bones_sdk::lane::{CallCtx, CatalogOp, GuardRequest, HandleOp, HostSlot, Lane, LaneValue};
 use async_trait::async_trait;
 use buffa::Message as _;
 use tokio::runtime::Handle;
@@ -348,6 +348,7 @@ fn wire_ctx(ctx: &CallCtx) -> pb::CallCtx {
     pb::CallCtx {
         traceparent: ctx.traceparent.clone().unwrap_or_default(),
         tracestate: ctx.tracestate.clone().unwrap_or_default(),
+        baggage: ctx.baggage.clone().unwrap_or_default(),
         prefetch: ctx.prefetch.map(u32::from),
         ..pb::CallCtx::default()
     }
@@ -413,18 +414,53 @@ impl Lane for ForeignLane {
         objects: Vec<u64>,
         ctx: CallCtx,
     ) -> LaneValue {
+        self.call_hosts(client, export, args, objects, Vec::new(), ctx)
+            .await
+    }
+
+    async fn call_hosts(
+        &self,
+        client: u64,
+        export: &'static str,
+        args: Vec<u8>,
+        objects: Vec<u64>,
+        hosts: Vec<HostSlot>,
+        ctx: CallCtx,
+    ) -> LaneValue {
         let shape = self.core.contract().shape(export);
         let tickets = self.record(call_subjects(export, shape));
+        let hosts: Vec<(u64, bool)> = hosts
+            .into_iter()
+            .map(|slot| {
+                let retained = slot.is_retained();
+                (self.core.register_interface(slot), retained)
+            })
+            .collect();
         let op = pb::command::Op::Call(Box::new(pb::Call {
             client,
             export: export.to_owned(),
             args,
             ctx: Some(wire_ctx(&ctx)).into(),
             objects,
+            hosts: hosts.iter().map(|(id, _)| *id).collect(),
             ..pb::Call::default()
         }));
         let (outcome, tickets) = self.abandonable(op, tickets).await;
-        self.value(outcome, shape, tickets)
+        let value = self.value(outcome, shape, tickets);
+        let failed = matches!(value, LaneValue::Error(_) | LaneValue::Unsupported(_));
+        let owner = match &value {
+            LaneValue::Handle(object) => *object,
+            _ => client,
+        };
+        let interfaces = self.core.interfaces();
+        for (id, retained) in hosts {
+            if retained && !failed {
+                interfaces.keep(id, owner);
+            } else {
+                interfaces.end(id);
+            }
+        }
+        value
     }
 
     async fn handle(&self, handle: u64, op: HandleOp) -> LaneValue {
@@ -532,6 +568,20 @@ impl Lane for ForeignLane {
             .await;
         self.value(outcome, None, tickets)
     }
+
+    /// Left out of the census: a `__testkit_` export is a seam of the test, not
+    /// an export under test.
+    async fn testkit(&self, object: u64, export: &'static str, args: Vec<u8>) -> LaneValue {
+        let outcome = self
+            .exchange(pb::command::Op::Testkit(Box::new(pb::Testkit {
+                export: export.to_owned(),
+                object,
+                args,
+                ..pb::Testkit::default()
+            })))
+            .await;
+        self.value(outcome, None, Vec::new())
+    }
 }
 
 #[cfg(test)]
@@ -615,6 +665,7 @@ mod tests {
         CallCtx {
             traceparent: Some("00-trace".to_owned()),
             tracestate: Some("k=v".to_owned()),
+            baggage: Some("user=ada".to_owned()),
             prefetch: Some(2),
         }
     }
@@ -788,6 +839,7 @@ mod tests {
         assert_eq!(sent.traceparent, "00-trace");
         assert_eq!(sent.tracestate, "k=v");
         assert_eq!(sent.prefetch, Some(2));
+        assert_eq!(sent.baggage, "user=ada");
         assert_eq!(wire_ctx(&CallCtx::default()).prefetch, None);
     }
 
@@ -802,6 +854,37 @@ mod tests {
         let after = census::global().count();
         assert_eq!(after.commands - before.commands, 2);
         assert_eq!(after.reported - before.reported, 2);
+    }
+
+    #[tokio::test]
+    async fn a_testkit_export_crosses_whole_and_a_refusal_comes_back() {
+        let core = Core::new(contract());
+        let seen = foreign(&core, |sent| match &sent.op {
+            Some(pb::command::Op::Testkit(run)) if run.object == 12 => {
+                pb::report::Outcome::Ok(vec![4])
+            }
+            _ => pb::report::Outcome::Unsupported(Box::new(pb::Unsupported {
+                idiom: "testkit object 13".to_owned(),
+                ..pb::Unsupported::default()
+            })),
+        });
+        let lane = lane_over(&core);
+        assert_eq!(
+            lane.testkit(12, "__testkit_peek", vec![1]).await,
+            LaneValue::Ok(vec![4])
+        );
+        assert_eq!(
+            lane.testkit(13, "__testkit_peek", Vec::new()).await,
+            LaneValue::Unsupported("testkit object 13".to_owned())
+        );
+        let seen = seen.lock().expect("lock");
+        let Some(pb::command::Op::Testkit(run)) = &seen[0].op else {
+            panic!("not a testkit command");
+        };
+        assert_eq!(
+            (run.export.as_str(), run.object, run.args.as_slice()),
+            ("__testkit_peek", 12, &[1][..])
+        );
     }
 
     #[tokio::test]
@@ -1003,6 +1086,20 @@ mod tests {
         assert_eq!(lane.gc().await, LaneValue::Unit);
     }
 
+    use crate::host::Kept;
+
+    struct Held;
+
+    impl api_bones_sdk::lane::HostDispatch for Held {
+        fn dispatch<'a>(
+            &'a self,
+            _method: &'a str,
+            _args: &'a [u8],
+        ) -> api_bones_sdk::lane::HostReplying<'a> {
+            Box::pin(async { Ok(api_bones_sdk::lane::HostReply::Held(true)) })
+        }
+    }
+
     #[tokio::test]
     async fn a_call_that_takes_objects_names_them_and_an_object_returned_is_a_kept_id() {
         let core = Core::new(contract());
@@ -1018,6 +1115,79 @@ mod tests {
         };
         assert_eq!(call.objects, [51, 52]);
         assert_eq!(call.args, [9]);
+    }
+
+    #[tokio::test]
+    async fn a_call_names_its_host_interfaces_and_keeps_only_the_retained_ones() {
+        let core = Core::new(contract());
+        let seen = foreign(&core, |_| pb::report::Outcome::Ok(Vec::new()));
+        let lane = lane_over(&core);
+        let hosts = vec![
+            HostSlot::retained(Arc::new(Held)),
+            HostSlot::retained(Arc::new(Held)),
+        ];
+        lane.call_hosts(7, "a__get", Vec::new(), Vec::new(), hosts, ctx())
+            .await;
+        let named = {
+            let seen = seen.lock().expect("lock");
+            let Some(pb::command::Op::Call(call)) = &seen[0].op else {
+                panic!("not a call");
+            };
+            call.hosts.clone()
+        };
+        assert_eq!(named.len(), 2);
+        assert_ne!(named[0], named[1]);
+        for id in &named {
+            assert!(matches!(core.interfaces().get(*id), Some(Kept::Live(_))));
+        }
+        core.forget_handle(7);
+        for id in &named {
+            assert!(matches!(core.interfaces().get(*id), Some(Kept::Ended)));
+        }
+    }
+
+    /// The host interface ids of the call `seen` holds first.
+    fn named_hosts(seen: &Mutex<Vec<pb::Command>>) -> Vec<u64> {
+        let seen = seen.lock().expect("lock");
+        let Some(pb::command::Op::Call(call)) = &seen[0].op else {
+            panic!("not a call");
+        };
+        call.hosts.clone()
+    }
+
+    #[tokio::test]
+    async fn a_call_that_fails_ends_even_its_retained_hosts() {
+        let core = Core::new(contract());
+        let seen = foreign(&core, |_| failed(&Error::invalid_argument("bad")));
+        let hosts = vec![HostSlot::retained(Arc::new(Held))];
+        let value = lane_over(&core)
+            .call_hosts(7, "a__get", Vec::new(), Vec::new(), hosts, ctx())
+            .await;
+        assert!(matches!(value, LaneValue::Error(_)), "{value:?}");
+        let named = named_hosts(&seen);
+        assert_eq!(named.len(), 1);
+        assert!(matches!(core.interfaces().get(named[0]), Some(Kept::Ended)));
+    }
+
+    #[tokio::test]
+    async fn a_borrowed_host_ends_with_its_successful_call() {
+        use api_bones_sdk::lane::{Host, Remote};
+        let core = Core::new(contract());
+        let seen = foreign(&core, |_| pb::report::Outcome::Ok(Vec::new()));
+        let remote = Remote::opened(lane_over(&core), "a", 7, CallEnv::anonymous());
+        let host = Held;
+        let value = remote
+            .call_hosts(
+                "a__get",
+                Vec::new(),
+                Vec::new(),
+                vec![Host::Borrowed(&host)],
+            )
+            .await;
+        assert_eq!(value, LaneValue::Ok(Vec::new()));
+        let named = named_hosts(&seen);
+        assert_eq!(named.len(), 1);
+        assert!(matches!(core.interfaces().get(named[0]), Some(Kept::Ended)));
     }
 
     #[tokio::test]

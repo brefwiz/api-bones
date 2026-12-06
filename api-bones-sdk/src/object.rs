@@ -170,6 +170,17 @@ pub fn get<T: Any>(handle: &[u8]) -> Result<Arc<T>, Error> {
     with_table(|table| table.get::<T>(handle))?
 }
 
+/// The object of type `T` behind `handle`, for a `__testkit_` export of a test
+/// module; see [`Table::get`].
+///
+/// # Errors
+///
+/// As [`Table::get`].
+#[cfg(feature = "testkit")]
+pub fn testkit_object<T: Any>(handle: &[u8]) -> Result<Arc<T>, Error> {
+    get(handle)
+}
+
 /// Frees `handle`; see [`Table::free`].
 ///
 /// # Errors
@@ -241,6 +252,18 @@ mod tests {
         let never = handle_of(7, 99, 0);
         assert_eq!(
             table.get::<Widget>(&never).expect_err("never issued").code,
+            crate::HANDLE_RELEASED
+        );
+    }
+
+    #[cfg(feature = "testkit")]
+    #[test]
+    fn the_testkit_resolver_reaches_a_live_object_and_refuses_an_unknown_one() {
+        let handle = put(Arc::new(Widget(6))).expect("put");
+        assert_eq!(crate::object::<Widget>(&handle).expect("alive").0, 6);
+        free(&handle).expect("free");
+        assert_eq!(
+            crate::object::<Widget>(&handle).expect_err("freed").code,
             crate::HANDLE_RELEASED
         );
     }

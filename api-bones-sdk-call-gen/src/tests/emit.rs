@@ -698,11 +698,18 @@ pub(super) struct SourceCall<'a> {
     pub delay_ms: Option<u64>,
     /// The subject and the org it turns to.
     pub identity: Option<(&'a str, &'a str)>,
+    /// The header it answers beside its credential.
+    pub header: Option<&'a str>,
 }
 
 impl<'a> SourceCall<'a> {
     pub(super) fn of(mode: &'a SourceMode) -> Self {
+        let header = match mode {
+            SourceMode::AnswersWithHeader { name } => Some(name.as_str()),
+            _ => None,
+        };
         let (name, delay_ms, identity) = match mode {
+            SourceMode::AnswersWithHeader { .. } => ("answers_with_header", None, None),
             SourceMode::AnswersAfter { ms } => ("answers_after", Some(*ms), None),
             SourceMode::Rejects => ("rejects", None, None),
             SourceMode::CannotAnswer => ("cannot_answer", None, None),
@@ -721,6 +728,7 @@ impl<'a> SourceCall<'a> {
             name,
             delay_ms,
             identity,
+            header,
         }
     }
 }
@@ -1212,6 +1220,10 @@ fn expectation<S: Syntax>(p: &Planned) -> anyhow::Result<Option<Judged>> {
                 json_string(&spans)
             ))
         }
+        Op::ExpectSpansOmit { baggage } => Judged::Call(format!(
+            "Judge.spansOmit({host}.spanTexts(), {})",
+            S::string(baggage)
+        )),
         Op::ExpectSurface { member, kind } => Judged::Call(format!(
             "Judge.surface({}, {}, {}, {}, {})",
             S::string(p.row(&surface_row(p)?)?),
@@ -1337,6 +1349,7 @@ pub(super) mod testing {
             declared: declared.map(Into::into),
             item: None,
             spawned: None,
+            baggage: None,
         }
     }
 
@@ -1562,6 +1575,28 @@ pub(super) mod testing {
             );
             assert!(!statement.contains("catalog_title"), "{statement}");
         }
+    }
+
+    #[test]
+    fn an_omitted_baggage_is_judged_against_what_the_tracer_was_handed() {
+        use super::super::ts::TypeScript;
+
+        let p = planned(
+            Op::ExpectSpansOmit {
+                baggage: "tier=gold".into(),
+            },
+            None,
+            &[],
+            None,
+        );
+        let Some(super::Judged::Call(statement)) = super::expectation::<TypeScript>(&p).unwrap()
+        else {
+            panic!("an omitted baggage is an expectation");
+        };
+        contains_all(
+            &statement,
+            &["Judge.spansOmit(sc.host.spanTexts(), ", "tier=gold"],
+        );
     }
 
     #[test]

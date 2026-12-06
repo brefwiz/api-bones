@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it } from "vitest";
-import { BonesError, PageError, isCursorRejected } from "../src/index.js";
+import { BonesError, PageError, isCursorRejected, wireFactsLine } from "../src/index.js";
 
 const init = { code: "CURSOR_EXPIRED", emitter: "example", platform: "BAD_REQUEST", connectCode: "invalid_argument", message: "cursor expired" };
 
@@ -31,5 +31,22 @@ describe("BonesError", () => {
   it("carries the wait a refusal named, and null when it named none", () => {
     expect(new BonesError(init).retryAfterMs).toBeNull();
     expect(new BonesError({ ...init, retryAfterMs: 1500 }).retryAfterMs).toBe(1500);
+  });
+});
+
+describe("wireFactsLine", () => {
+  it("prints every fact in the Rust order, an IPv6 remote bracketed and the expiry to the second", () => {
+    const presented = { spiffeId: "spiffe://td/svc/a", leafSha256: "ab".repeat(32), notAfter: new Date(Date.UTC(2026, 0, 2, 3, 4, 5, 900)) };
+    expect(
+      wireFactsLine({ remoteAddress: "::1", remotePort: 443, stage: "after_request_write", tlsVersion: "TLSv1.3", alpn: "h2", bytesWritten: 10, bytesRead: 0, errorCode: "canceled", presented }),
+    ).toBe(
+      `remote=[::1]:443 stage=after_request_write tls_version=TLSv1.3 alpn=h2 bytes_written=10 bytes_read=0 error_code=canceled spiffe_id=spiffe://td/svc/a leaf_sha256=${"ab".repeat(32)} not_after=2026-01-02T03:04:05Z`,
+    );
+  });
+
+  it("prints unknown for every missing value", () => {
+    expect(wireFactsLine({ stage: "dns", errorCode: "dns_failed" })).toBe(
+      "remote=unknown stage=dns tls_version=unknown alpn=unknown bytes_written=unknown bytes_read=unknown error_code=dns_failed spiffe_id=unknown leaf_sha256=unknown not_after=unknown",
+    );
   });
 });

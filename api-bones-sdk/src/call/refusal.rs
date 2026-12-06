@@ -13,7 +13,7 @@ use connectrpc::ConnectError;
 
 use crate::error::{CALL_BUDGET_ELAPSED, CANCELED, EMITTER, IDENTITY_CHANGED};
 
-fn refusal(code: &str, error: ConnectError) -> ConnectError {
+pub(super) fn refusal(code: &str, error: ConnectError) -> ConnectError {
     let mut info = ErrorInfo::from_code(code);
     EMITTER.clone_into(&mut info.emitter);
     with_error_info(error, &info)

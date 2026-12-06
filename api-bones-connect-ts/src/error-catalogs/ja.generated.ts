@@ -48,7 +48,17 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.validation.length.title": "長さが許可されていません。",
   "bones.validation.format.title": "形式が正しくありません。",
   "bones.validation.email.title": "有効なメールアドレスを入力してください。",
+  "bones.errors.INSECURE_IN_FLEET.title": "安全でない接続が拒否されました",
+  "bones.errors.INSECURE_IN_FLEET.description": "このサービスはフリートの一部であり、https でのみアクセスできます。",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "ワークロード ID を利用できません",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "このホストにはワークロード ID がないため、サービスを呼び出せません。",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "ワークロード ID を使用できません",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "この呼び出し元のワークロード ID はどのサービスも指定していないため、フリートを呼び出せません。",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "サービス ID が拒否されました",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "応答したサービスが呼び出し先のサービスではないため、呼び出しを中止しました。",
   "bones.errors.NO_CLIENT_IDENTITY.title": "クライアント ID がありません",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "この呼び出し元には提示できるクライアント ID がないため、別のサーバーには接続できません。"
+  "bones.errors.NO_CLIENT_IDENTITY.description": "この呼び出し元には提示できるクライアント ID がないため、別のサーバーには接続できません。",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "サービス証明書が拒否されました",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "応答したサービスの証明書チェーンが呼び出し元の検査に合格しなかったため、呼び出しを中止しました。"
 };
 export default catalog;

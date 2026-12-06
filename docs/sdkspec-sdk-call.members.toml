@@ -35,7 +35,8 @@
 #           `proposed` + `gap`. No emitter reads `proposed`; meeting an owed
 #           row, or a missing row, for an op it must render is red
 #           (`unsupported`, C14). There is no skip or allow list.
-# Every row is locked by SDKSpec amendment A3 (epic #242; D4 Dart formatError
+# `trace.baggage` and the `trace.*` signatures are locked by amendment A7
+# (PR #375, C1 baggage). Every other row is locked by SDKSpec amendment A3 (epic #242; D4 Dart formatError
 # over Pigeon, C12); the Python and Go rows read the merged A2 text (#332) of
 # C1, C5 and C12 and the A3 additions there. No row is owed in this lock:
 # custody K1-K8 (`host.fault`, #329/#330) is the S91+ re-lock and has no row.
@@ -172,12 +173,17 @@ src = "C1"
 
 [kotlin."trace.type"]
 member = "CallTrace"
-sig = "data class CallTrace(val traceparent: String, val tracestate: String? = null)"
+sig = "data class CallTrace(val traceparent: String? = null, val tracestate: String? = null, val baggage: String? = null)"
+src = "C1"
+
+[kotlin."trace.baggage"]
+member = "baggage"
+sig = "val baggage: String? = null"
 src = "C1"
 
 [kotlin."trace.traceparent"]
 member = "traceparent"
-sig = "data class CallTrace(val traceparent: String"
+sig = "data class CallTrace(val traceparent: String? = null"
 src = "C1"
 
 [kotlin."trace.tracestate"]
@@ -730,17 +736,22 @@ src = "C1"
 
 [swift."trace.type"]
 member = "CallTrace"
-sig = "(Swift `struct CallTrace: Sendable` with the same two fields)"
+sig = "(Swift `struct CallTrace: Sendable` with the same three fields"
 src = "C1"
 
 [swift."trace.traceparent"]
 member = "traceparent"
-sig = "data class CallTrace(val traceparent: String"
+sig = "init(traceparent: String? = nil"
 src = "C1"
 
 [swift."trace.tracestate"]
 member = "tracestate"
-sig = "val tracestate: String? = null"
+sig = "tracestate: String? = nil"
+src = "C1"
+
+[swift."trace.baggage"]
+member = "baggage"
+sig = "baggage: String? = nil"
 src = "C1"
 
 [swift."list_call.next"]
@@ -1027,6 +1038,11 @@ member = "none: no Dart trace value"
 sig = "Dart takes no trace argument: Dart traces on the native side (C9)."
 src = "C1"
 
+[dart."trace.baggage"]
+member = "baggage"
+sig = "none (C1, C9): carried by the native host CallTrace.baggage via Pigeon"
+src = "C1"
+
 [dart."list_call.next"]
 member = "next"
 sig = "`Future<Page<T>?> next()`"
@@ -1287,7 +1303,7 @@ src = "C1"
 
 [python."arg.trace"]
 member = "trace"
-sig = "`with trace(traceparent, tracestate=None):`"
+sig = "`with trace(traceparent=None, tracestate=None, baggage=None):`"
 src = "C1"
 
 [python."trace.type"]
@@ -1297,12 +1313,17 @@ src = "C1"
 
 [python."trace.traceparent"]
 member = "traceparent"
-sig = "`with trace(traceparent, tracestate=None):`"
+sig = "`with trace(traceparent=None, tracestate=None, baggage=None):`"
 src = "C1"
 
 [python."trace.tracestate"]
 member = "tracestate"
-sig = "`with trace(traceparent, tracestate=None):`"
+sig = "`with trace(traceparent=None, tracestate=None, baggage=None):`"
+src = "C1"
+
+[python."trace.baggage"]
+member = "baggage"
+sig = "`with trace(traceparent=None, tracestate=None, baggage=None):`"
 src = "C1"
 
 [python."list_call.next"]
@@ -1593,6 +1614,11 @@ src = "C1"
 [go."trace.tracestate"]
 member = "tracestate"
 sig = "`WithTrace(ctx, traceparent, tracestate string) context.Context`"
+src = "C1"
+
+[go."trace.baggage"]
+member = "WithBaggage"
+sig = "`WithBaggage(ctx, baggage string) context.Context`"
 src = "C1"
 
 [go."list_call.next"]

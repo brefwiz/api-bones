@@ -22,11 +22,62 @@
 //! predicates only tell it whether the failure looked like one that never ran.
 
 use connectrpc::{ConnectError, ErrorCode};
+use core::fmt;
 use core::time::Duration;
+use std::error::Error;
 use std::time::SystemTime;
 
 use super::Idempotency;
 use crate::retry::{RetryAfter, RetryPolicy};
+
+/// A peer refusal this client raised itself, in the `source()` chain of the
+/// failure it surfaces.
+///
+/// The client's own verdict on a peer does not change by asking again, so
+/// such a failure is never replayed although its code is `unavailable`. The
+/// marker never travels on the wire: a server cannot set it.
+#[derive(Debug, Default)]
+pub struct LocalPeerRefusal {
+    cause: Option<Box<dyn Error + Send + Sync>>,
+}
+
+impl LocalPeerRefusal {
+    /// A refusal with nothing beneath it.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A refusal that keeps `cause` as its own `source()`.
+    #[must_use]
+    pub fn caused_by(cause: impl Into<Box<dyn Error + Send + Sync>>) -> Self {
+        Self {
+            cause: Some(cause.into()),
+        }
+    }
+}
+
+impl fmt::Display for LocalPeerRefusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("this client refused the peer")
+    }
+}
+
+impl Error for LocalPeerRefusal {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        self.cause
+            .as_deref()
+            .map(|cause| cause as &(dyn Error + 'static))
+    }
+}
+
+/// Whether this client refused the peer itself: a [`LocalPeerRefusal`] is in
+/// the `source()` chain of `error`.
+#[must_use]
+pub fn is_local_peer_refusal(error: &ConnectError) -> bool {
+    std::iter::successors(Error::source(error), |link| (*link).source())
+        .any(<dyn Error + 'static>::is::<LocalPeerRefusal>)
+}
 
 /// Repeats permitted after an idempotent read's first attempt.
 ///
@@ -60,7 +111,8 @@ const BACKOFF_BASE: Duration = Duration::from_millis(50);
 ///
 /// - a throttle (`ResourceExhausted` that names a `retry-after`) while the
 ///   attempt count is below three, whatever the method's idempotency, and
-/// - an `Unavailable` while the attempt count is below `retries`.
+/// - an `Unavailable` while the attempt count is below `retries`, unless it is
+///   a [`LocalPeerRefusal`].
 ///
 /// Each wait is the server's retry-after (none for `Unavailable`) plus a
 /// jittered exponential backoff from [`RetryPolicy::next_delay_jittered`],
@@ -110,7 +162,9 @@ where
         let eligible = if server_wait.is_some() {
             attempt < THROTTLE_RETRIES
         } else {
-            attempt < retries && is_unprompted_retryable(error.code)
+            attempt < retries
+                && is_unprompted_retryable(error.code)
+                && !is_local_peer_refusal(&error)
         };
         if !eligible {
             return Err(handed_back(error, server_wait));
@@ -242,9 +296,11 @@ pub fn is_connection_write_failure(error: &ConnectError) -> bool {
 /// safest replay there is; `Unavailable` can reach the client after the server
 /// accepted the call, which is why callers of non-idempotent RPCs must still
 /// decide for themselves (see the module note on the missing policy artifact).
+/// A [`LocalPeerRefusal`] is never replayable.
 #[must_use]
 pub fn is_replayable_transport_failure(error: &ConnectError) -> bool {
-    is_unprompted_retryable(error.code) || is_connection_write_failure(error)
+    (is_unprompted_retryable(error.code) && !is_local_peer_refusal(error))
+        || is_connection_write_failure(error)
 }
 
 /// Re-code a failure that never reached the server as `Unavailable`.
@@ -740,5 +796,40 @@ mod tests {
             ErrorCode::Unavailable,
             "connection refused",
         )));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_peer_this_client_refused_is_fetched_exactly_once() {
+        // The marker is found however deep it sits, as when the transport
+        // wraps the refusal to add the socket facts of its attempt.
+        let direct = ConnectError::unavailable("refused").with_source(LocalPeerRefusal::new());
+        let wrapped = ConnectError::unavailable("refused").with_source(direct.clone());
+        for refused in [direct, wrapped] {
+            assert!(!is_replayable_transport_failure(&refused));
+            let (result, calls, elapsed) = run(vec![Err(refused)], 2, None).await;
+            assert_eq!(result.expect_err("refused").code, ErrorCode::Unavailable);
+            assert_eq!(calls, 1);
+            assert_eq!(elapsed, Duration::ZERO);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_servers_claim_of_a_peer_refusal_is_still_retried() {
+        let mut info = crate::connect::ErrorInfo::from_code("PEER_IDENTITY_REFUSED");
+        "bones".clone_into(&mut info.emitter);
+        let claimed = crate::connect::with_error_info(ConnectError::unavailable("refused"), &info);
+        assert!(!is_local_peer_refusal(&claimed));
+        assert!(is_replayable_transport_failure(&claimed));
+        let (result, calls, _) = run(vec![Err(claimed), Ok(7)], 2, None).await;
+        assert_eq!(result.expect("answered"), 7);
+        assert_eq!(calls, 2);
+    }
+
+    #[test]
+    fn a_local_peer_refusal_keeps_its_cause() {
+        let refusal = LocalPeerRefusal::caused_by(std::io::Error::other("handshake"));
+        assert_eq!(refusal.to_string(), "this client refused the peer");
+        assert_eq!(refusal.source().expect("cause").to_string(), "handshake");
+        assert!(LocalPeerRefusal::new().source().is_none());
     }
 }

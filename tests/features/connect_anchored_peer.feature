@@ -223,6 +223,33 @@ Feature: Anchored peer
     Then the call is refused with "PEER_IDENTITY_REFUSED" as "unavailable"
     And the peer "the peer" handled no request
 
+  @state:happy
+  Scenario: A predicate peer policy serves a peer whose SPIFFE ID it admits
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for its address and the SPIFFE ID "spiffe://prod/o/7/svc/ledger" issued by the CA "root"
+    And an HTTP transport on the server anchor of the CAs "root" with a peer policy admitting SPIFFE IDs under "spiffe://prod/o/"
+    When the workload calls the peer "the peer"
+    Then every call succeeds
+
+  @state:error
+  Scenario: A predicate peer policy refuses a peer it does not admit though the URL host names it
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for its address and the SPIFFE ID "spiffe://prod/svc/ledger" issued by the CA "root"
+    And an HTTP transport on the server anchor of the CAs "root" with a peer policy admitting SPIFFE IDs under "spiffe://prod/o/"
+    When the workload calls the peer "the peer"
+    Then the call is refused with "PEER_IDENTITY_REFUSED" as "unavailable"
+    And the peer "the peer" handled no request
+
+  @state:error
+  Scenario: A predicate peer policy is never asked about a leaf with two SPIFFE IDs
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for its address and the two SPIFFE IDs "spiffe://prod/o/7/svc/ledger" and "spiffe://prod/o/7/svc/other" issued by the CA "root"
+    And an HTTP transport on the server anchor of the CAs "root" with a peer policy admitting SPIFFE IDs under "spiffe://prod/o/"
+    When the workload calls the peer "the peer"
+    Then the call is refused with "PEER_IDENTITY_REFUSED" as "unavailable"
+    And the peer policy was never asked
+    And the peer "the peer" handled no request
+
   @state:error
   Scenario: A peer policy accepting no SPIFFE ID refuses a peer that names the URL host
     Given the CA "root"
@@ -239,6 +266,17 @@ Feature: Anchored peer
     And an HTTP transport on the server anchor of the CAs "root" with a peer policy accepting "spiffe://prod/svc/ledger" that refuses the chain
     When the workload calls the peer "the peer"
     Then the call is refused with "UNUSABLE_ANCHOR" as "failed_precondition"
+    And the peer "the peer" handled no request
+
+  @state:error
+  Scenario: A peer policy states why it refuses the verified chain
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for its address and the SPIFFE ID "spiffe://prod/svc/ledger" issued by the CA "root"
+    And an HTTP transport on the server anchor of the CAs "root" with a peer policy accepting "spiffe://prod/svc/ledger" that refuses the chain because "the issuer is revoked"
+    When the workload calls the peer "the peer"
+    Then the call is refused with "PEER_CHAIN_REFUSED" as "unavailable"
+    And the cause of the refusal reads "the issuer is revoked"
+    And the refusal's message names "the issuer is revoked"
     And the peer "the peer" handled no request
 
   @state:error
@@ -270,3 +308,98 @@ Feature: Anchored peer
     When the workload calls the peer "the peer"
     Then every call succeeds
     And the peer policy was shown the issuing intermediate and no decoy
+
+  # "trusting" re-anchors an environment that already presents an identity;
+  # "policed" states the rule on the presentation the environment is given.
+  @state:happy
+  Scenario Outline: A client environment's peer policy serves a peer whose certificate does not name the URL host
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for the SPIFFE ID "spiffe://prod/svc/ledger" alone issued by the CA "root"
+    And the client identity "own"
+    And a "<way>" client environment of the client identity "own" on the CAs "root" with a peer policy accepting "spiffe://prod/svc/ledger"
+    When the workload gets a widget from the peer "the peer"
+    Then every call succeeds
+
+    Examples:
+      | way      |
+      | trusting |
+      | policed  |
+
+  @state:error
+  Scenario Outline: A client environment's peer policy refuses a SPIFFE ID it does not accept
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for the SPIFFE ID "spiffe://prod/svc/ledger" alone issued by the CA "root"
+    And the client identity "own"
+    And a "<way>" client environment of the client identity "own" on the CAs "root" with a peer policy accepting "spiffe://prod/svc/other"
+    When the workload gets a widget from the peer "the peer"
+    Then the call is refused with "PEER_IDENTITY_REFUSED" as "unavailable"
+    And the peer "the peer" handled no request
+
+    Examples:
+      | way      |
+      | trusting |
+      | policed  |
+
+  @state:error
+  Scenario Outline: A client environment's peer policy states why it refuses the verified chain
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for the SPIFFE ID "spiffe://prod/svc/ledger" alone issued by the CA "root"
+    And the client identity "own"
+    And a "<way>" client environment of the client identity "own" on the CAs "root" with a peer policy accepting "spiffe://prod/svc/ledger" that refuses the chain because "the issuer is revoked"
+    When the workload gets a widget from the peer "the peer"
+    Then the call is refused with "PEER_CHAIN_REFUSED" as "unavailable"
+    And the refusal's message names "the issuer is revoked"
+    And the peer "the peer" handled no request
+
+    Examples:
+      | way      |
+      | trusting |
+      | policed  |
+
+  @state:error
+  Scenario Outline: A client environment that replaced its credentials still refuses what its peer policy does not accept
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for the SPIFFE ID "spiffe://prod/svc/ledger" alone issued by the CA "root"
+    And the client identity "own"
+    And a "<way>" client environment of the client identity "own" on the CAs "root" with a peer policy accepting "spiffe://prod/svc/other"
+    And the client environment replaces its credentials
+    When the workload gets a widget from the peer "the peer"
+    Then the call is refused with "PEER_IDENTITY_REFUSED" as "unavailable"
+    And the peer "the peer" handled no request
+
+    Examples:
+      | way      |
+      | trusting |
+      | policed  |
+
+  @state:happy
+  Scenario Outline: A client environment that replaced its credentials sends the replacement's authorization to its declared peer
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for the SPIFFE ID "spiffe://prod/svc/ledger" alone issued by the CA "root"
+    And the client identity "own"
+    And a "<way>" client environment of the client identity "own" on the CAs "root" declaring the peer "spiffe://prod/svc/ledger" and writing the authorization "Bearer first-not-a-token"
+    And the client environment replaces its credentials with ones declaring the peer "spiffe://prod/svc/ledger" and writing the authorization "Bearer second-not-a-token"
+    When the workload gets a widget from the peer "the peer"
+    Then every call succeeds
+    And the peer "the peer" received the authorization "Bearer second-not-a-token" and no other
+
+    Examples:
+      | way      |
+      | trusting |
+      | policed  |
+
+  @state:error
+  Scenario Outline: A client environment refuses replacement credentials that declare another peer set
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for the SPIFFE ID "spiffe://prod/svc/ledger" alone issued by the CA "root"
+    And the client identity "own"
+    And a "<way>" client environment of the client identity "own" on the CAs "root" declaring the peer "spiffe://prod/svc/ledger" and writing the authorization "Bearer first-not-a-token"
+    And the client environment replaces its credentials with ones declaring the peer "spiffe://prod/svc/other" and writing the authorization "Bearer second-not-a-token"
+    When the workload gets a widget from the peer "the peer"
+    Then the call is refused before it is sent with "PEER_SET_CHANGED"
+    And the peer "the peer" handled no request
+
+    Examples:
+      | way      |
+      | trusting |
+      | policed  |

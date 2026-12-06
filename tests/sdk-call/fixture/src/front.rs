@@ -353,6 +353,13 @@ impl Front {
             target.push_str(query);
         }
         let mut uri = parts.uri.clone().into_parts();
+        let redirect = self
+            .registry
+            .get(token)
+            .and_then(|s| s.with(|s| s.second.as_ref().map(|second| second.redirect(&target))));
+        if let Some(redirect) = redirect {
+            return redirect.map(BodyExt::boxed_unsync);
+        }
         let Ok(path_and_query) = target.parse() else {
             return bad_request("the path of the call is not a path");
         };

@@ -119,6 +119,11 @@ pub struct PageInfo {
 pub trait PagedRequest: Clone + MaybeSend + 'static {
     /// Set the cursor (empty = first page) and the page-size hint.
     fn set_page(&mut self, cursor: &str, page_size: Option<u32>);
+
+    /// The cursor the request names, where its walk starts; empty = first page.
+    fn page_cursor(&self) -> &str {
+        <&str>::default()
+    }
 }
 
 /// A paged request that encodes itself for the revision cache key.
@@ -191,12 +196,14 @@ pub struct ListCall<Req, Resp: PagedResponse> {
     metadata_fetch: Option<MetadataFetch<Req, Resp>>,
     cache: Option<CacheBinding>,
     first_only: bool,
+    start: String,
 }
 
 impl<Req: PagedRequest, Resp: PagedResponse> ListCall<Req, Resp> {
     /// A call that fetches `request` through `fetch`. `idempotency` is the
     /// RPC's declared contract; only `NoSideEffects` and `Idempotent` fetches
-    /// are ever repeated.
+    /// are ever repeated. The walk starts at the request's
+    /// [`PagedRequest::page_cursor`], as [`ListCall::resume_at`] describes.
     #[must_use]
     pub fn new(
         method: &'static str,
@@ -204,7 +211,9 @@ impl<Req: PagedRequest, Resp: PagedResponse> ListCall<Req, Resp> {
         fetch: Fetch<Req, Resp>,
         request: Req,
     ) -> Self {
+        let start = request.page_cursor().to_owned();
         Self {
+            start,
             method,
             idempotency,
             fetch,
@@ -298,6 +307,15 @@ impl<Req: PagedRequest, Resp: PagedResponse> ListCall<Req, Resp> {
         self
     }
 
+    /// Start the walk at `cursor`, as a former page named it; empty = the
+    /// first page. A walk started at a non-empty cursor neither reads nor
+    /// writes the revision cache.
+    #[must_use]
+    pub fn resume_at(mut self, cursor: String) -> Self {
+        self.start = cursor;
+        self
+    }
+
     /// Replace the iteration options.
     #[must_use]
     pub fn options(mut self, options: PageOptions) -> Self {
@@ -356,7 +374,8 @@ impl<Req: PagedRequest, Resp: PagedResponse> ListCall<Req, Resp> {
     fn raw_pages(
         self,
     ) -> impl Stream<Item = Result<Page<Resp::Item>, PageError>> + MaybeSend + 'static {
-        let cache_enabled = self.first.is_none() && self.options.cache == CacheMode::Use;
+        let cache_enabled =
+            self.first.is_none() && self.start.is_empty() && self.options.cache == CacheMode::Use;
         let mut cache = self.cache;
         if let Some(binding) = &mut cache {
             let mut digest = Sha256::new();
@@ -374,7 +393,7 @@ impl<Req: PagedRequest, Resp: PagedResponse> ListCall<Req, Resp> {
             retries,
             options: self.options,
             pending: None,
-            cursor: Some(String::new()),
+            cursor: Some(self.start),
             first: self.first,
             pages: 0,
             items: 0,
@@ -872,6 +891,10 @@ mod tests {
     struct Cursor(String);
 
     impl PagedRequest for Cursor {
+        fn page_cursor(&self) -> &str {
+            &self.0
+        }
+
         fn set_page(&mut self, cursor: &str, _page_size: Option<u32>) {
             self.0 = cursor.to_owned();
         }
@@ -902,6 +925,69 @@ mod tests {
         fn encoded_len(_: &Self::Item) -> usize {
             1
         }
+    }
+
+    /// The cursor and revalidation revision of every fetch.
+    type Seen = Arc<std::sync::Mutex<Vec<(String, Option<String>)>>>;
+
+    fn recorded(
+        cache: &crate::RevisionCache,
+        request: &str,
+        seen: &Seen,
+    ) -> ListCall<Cursor, TwoPages> {
+        let seen = Arc::clone(seen);
+        let fetch: MetadataFetch<Cursor, TwoPages> = Arc::new(move |request, metadata| {
+            seen.lock()
+                .expect("recording")
+                .push((request.0.clone(), metadata.if_none_match));
+            Box::pin(async move {
+                Ok(ListResponse {
+                    body: TwoPages(request.0),
+                    not_modified: false,
+                })
+            })
+        });
+        ListCall::generated(
+            "/contract.v1.Numbers/List",
+            Idempotency::NoSideEffects,
+            fetch,
+            Cursor(request.to_owned()),
+            cache.clone(),
+            named("principal"),
+            &[],
+        )
+    }
+
+    async fn first_fetch(
+        call: ListCall<Cursor, TwoPages>,
+        seen: &Seen,
+    ) -> (String, Option<String>) {
+        seen.lock().expect("recording").clear();
+        let pages: Vec<_> = call.pages().collect().await;
+        assert!(pages.iter().all(Result::is_ok));
+        seen.lock().expect("recording")[0].clone()
+    }
+
+    #[tokio::test]
+    async fn a_resumed_walk_starts_at_its_cursor_and_leaves_the_cache_alone() {
+        let cache = crate::RevisionCache::default();
+        let seen = Seen::default();
+        let resumed = ("second".to_owned(), None);
+        let fresh = (String::new(), None);
+        let revalidating = (String::new(), Some("\"r1\"".to_owned()));
+
+        let named_by_request = recorded(&cache, "second", &seen);
+        assert_eq!(first_fetch(named_by_request, &seen).await, resumed);
+        let named_by_call = recorded(&cache, "", &seen).resume_at("second".to_owned());
+        assert_eq!(first_fetch(named_by_call, &seen).await, resumed);
+        // Neither resumed walk stored a chain.
+        let call = recorded(&cache, "", &seen).resume_at(String::new());
+        assert_eq!(first_fetch(call, &seen).await, fresh);
+        // The stored chain is not offered to a resumed walk.
+        let call = recorded(&cache, "", &seen).resume_at("second".to_owned());
+        assert_eq!(first_fetch(call, &seen).await, resumed);
+        let call = recorded(&cache, "", &seen);
+        assert_eq!(first_fetch(call, &seen).await, revalidating);
     }
 
     /// `TwoPages` whose every item encodes to the whole per-chain budget.

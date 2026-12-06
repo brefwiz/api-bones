@@ -161,7 +161,7 @@ fn the_snapshot_and_manifest_written_are_the_tracked_ones() {
     assert_eq!(written, tracked);
     assert_eq!(
         written["peerDependencies"]["@brefwiz/api-bones-sdk-runtime"],
-        ">=0.9.0"
+        ">=0.11.0"
     );
     assert!(written.get("private").is_none());
     let link = tracked_runtime
@@ -260,7 +260,7 @@ fn a_published_wrapper_without_the_runtime_publishes_to_its_tracked_registry() {
     );
     assert_eq!(
         manifest["peerDependencies"]["@brefwiz/api-bones-sdk-runtime"],
-        ">=0.9.0"
+        ">=0.11.0"
     );
     assert!(
         manifest["devDependencies"]

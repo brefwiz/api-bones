@@ -27,6 +27,7 @@ use crate::wrapper_common::{
     merge_option, object_params, object_type, option_fields, pascal, service_pascal,
 };
 use crate::wrapper_files::File;
+use crate::wrapper_redaction;
 
 /// The version every generated wrapper carries in its `package.json`,
 /// provenance and `sdkBuildInfo`. It is constant so a crate release never
@@ -205,7 +206,7 @@ pub(crate) const RUNTIME_PACKAGE: &str = "@brefwiz/api-bones-sdk-runtime";
 
 /// The lowest runtime release the emitted code runs against. Raised when the
 /// emitted code uses a runtime export a lower release lacks.
-pub(crate) const RUNTIME_FLOOR: &str = "0.9.0";
+pub(crate) const RUNTIME_FLOOR: &str = "0.11.0";
 
 /// The runtime dependency of the package written to `out`: a `file:` link to
 /// the runtime package next to the SPEC when `spec_dir` holds it, the floor
@@ -399,7 +400,7 @@ fn tsconfig(objects: bool) -> String {
 /// The `bones.sdk.v1` boundary version this generator's output speaks. The
 /// core refuses a wrapper stamped for another one; a test pins it to the core's
 /// `BOUNDARY`.
-pub(crate) const WRAPPER_BOUNDARY: u32 = 2;
+pub(crate) const WRAPPER_BOUNDARY: u32 = 3;
 
 /// The directory of the protobuf-es output inside [`SOURCE_DIR`]; the imports
 /// of every message point into it.
@@ -407,12 +408,13 @@ pub(crate) const PROTO_DIR: &str = "proto";
 
 /// Names a call option may not take: they are the per-call context every
 /// method already carries, or a local the generated body owns.
-const RESERVED: [&str; 8] = [
+const RESERVED: [&str; 9] = [
     "signal",
     "prefetch",
     "cache",
     "traceparent",
     "tracestate",
+    "baggage",
     "opts",
     "ctx",
     "request",
@@ -452,6 +454,8 @@ struct Imports {
     walked: BTreeSet<String>,
     /// A name two different protobuf types would both be imported as.
     ambiguous: Vec<String>,
+    /// The answered messages that hold a redacted field, by full name.
+    redacted: BTreeMap<String, MessageDescriptor>,
 }
 
 struct Imported {
@@ -524,6 +528,17 @@ impl Imports {
             false,
             true,
         )
+    }
+
+    /// Whether the answered `message` holds a redacted field; one that does is
+    /// recorded for the redaction table.
+    fn answered(&mut self, message: &MessageDescriptor) -> bool {
+        let holds = wrapper_redaction::holds_redacted(message);
+        if holds {
+            self.redacted
+                .insert(message.full_name().to_owned(), message.clone());
+        }
+        holds
     }
 
     /// Records every enum the fields of `message` reach: directly, through a
@@ -1025,8 +1040,12 @@ fn decoded(
     if matches!(wire, Wire::Empty) {
         return Ok(None);
     }
-    let name = imports.message(&contract.message(wire.full_name())?);
-    let read = format!("fromBinary({name}Schema, {bytes})");
+    let message = contract.message(wire.full_name())?;
+    let name = imports.message(&message);
+    let mut read = format!("fromBinary({name}Schema, {bytes})");
+    if imports.answered(&message) {
+        read = format!("sealRedacted(REDACTIONS, {read})");
+    }
     Ok(Some(match wire {
         Wire::Wrapper(wrapper) => match wrapper {
             Wrapper::Bool => ("boolean".to_owned(), format!("{read}.value")),
@@ -1049,13 +1068,16 @@ fn item_of(
     imports: &mut Imports,
     item: &Wire,
     at: &str,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<(String, bool)> {
     ensure!(
         matches!(item, Wire::Message(_)),
         "{at}: a list or batch yields a generated message, not `{}`",
         item.full_name()
     );
-    Ok(imports.message(&contract.message(item.full_name())?))
+    let message = contract.message(item.full_name())?;
+    let name = imports.message(&message);
+    let sealed = imports.answered(&message);
+    Ok((name, sealed))
 }
 
 /// The TypeScript type of the options `export` takes: its call options
@@ -1317,29 +1339,42 @@ fn method_ts(
     let at = format!("`{}`", export.method);
     let call = format!("{receiver}.{wasm_name}");
     let ctx = "const ctx = callCtx(opts?.signal);\n    ";
-    let tail = format!("{lead}request, ctx.traceparent, ctx.tracestate, ctx.signal{trail}");
+    let tail =
+        format!("{lead}request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal{trail}");
     let sync_args = format!("{lead}request{trail}");
     let guard = "    } catch (rejection) {\n      throw mapError(rejection);\n    }\n  }\n";
     let (ret, text) = match &export.ret {
         Return::Handle { kind, item } => {
-            let item_ty = item_of(contract, imports, item, &at)?;
+            let (item_ty, sealed) = item_of(contract, imports, item, &at)?;
+            let mut page = format!("decodePage(delivered, {item_ty}Schema)");
+            let mut one = format!("fromBinary({item_ty}Schema, bytes)");
+            let mut chunk = format!("decodeBatchChunk(bytes, {item_ty}Schema)");
+            if sealed {
+                page = format!(
+                    "{{\n        const page = {page};\n        page.items.forEach((item) => sealRedacted(REDACTIONS, item));\n        return page;\n      }}"
+                );
+                one = format!("sealRedacted(REDACTIONS, {one})");
+                chunk = format!(
+                    "{chunk}.map((outcome) => (\"ok\" in outcome ? {{ ok: sealRedacted(REDACTIONS, outcome.ok) }} : outcome))"
+                );
+            }
             match kind {
                 HandleKind::List => (
                     format!("ListCall<{item_ty}>"),
                     format!(
-                        "  {name}({params}): ListCall<{item_ty}> {{\n    {ctx}const request = {request};\n    return listCall<{item_ty}>({{\n      walk: {call}({tail}),\n      prefetch: opts?.prefetch,\n      decodePage: (delivered) => decodePage(delivered, {item_ty}Schema),\n      mapError,\n      sink,\n    }});\n  }}\n"
+                        "  {name}({params}): ListCall<{item_ty}> {{\n    {ctx}const request = {request};\n    return listCall<{item_ty}>({{\n      walk: {call}({tail}),\n      prefetch: opts?.prefetch,\n      decodePage: (delivered) => {page},\n      mapError,\n      sink,\n    }});\n  }}\n"
                     ),
                 ),
                 HandleKind::Stream => (
                     format!("AsyncIterable<{item_ty}>"),
                     format!(
-                        "  {name}({params}): AsyncIterable<{item_ty}> {{\n    {ctx}const request = {request};\n    return iterableOf<{item_ty}>(\n      () => {call}({tail}),\n      (bytes) => fromBinary({item_ty}Schema, bytes),\n      mapError,\n    );\n  }}\n"
+                        "  {name}({params}): AsyncIterable<{item_ty}> {{\n    {ctx}const request = {request};\n    return iterableOf<{item_ty}>(\n      () => {call}({tail}),\n      (bytes) => {one},\n      mapError,\n    );\n  }}\n"
                     ),
                 ),
                 HandleKind::Batch => (
                     format!("AsyncIterable<BatchItem<{item_ty}>[]>"),
                     format!(
-                        "  {name}({params}): AsyncIterable<BatchItem<{item_ty}>[]> {{\n    {ctx}const request = {request};\n    return iterableOf<BatchItem<{item_ty}>[]>(\n      () => {call}({tail}),\n      (bytes) => decodeBatchChunk(bytes, {item_ty}Schema),\n      mapError,\n    );\n  }}\n"
+                        "  {name}({params}): AsyncIterable<BatchItem<{item_ty}>[]> {{\n    {ctx}const request = {request};\n    return iterableOf<BatchItem<{item_ty}>[]>(\n      () => {call}({tail}),\n      (bytes) => {chunk},\n      mapError,\n    );\n  }}\n"
                     ),
                 ),
             }
@@ -1426,7 +1461,10 @@ const STATIC_DOC: &str =
 
 /// The identifiers `client.ts` and the entry of the package already use, which
 /// a static export cannot take.
-const TAKEN: [&str; 27] = [
+const TAKEN: [&str; 30] = [
+    "sealRedacted",
+    "Redactions",
+    "REDACTIONS",
     "init",
     "sdkBuildInfo",
     "loaded",
@@ -1503,9 +1541,9 @@ fn wasm_class(package: &Package, client: &Client) -> anyhow::Result<String> {
 /// The computed member name of a credential object's class.
 const CREDENTIAL_KEY: &str = "[credentialAnswer](";
 
-/// The import of the symbol [`CREDENTIAL_KEY`] names.
+/// The import of the symbols that name a credential object's members.
 const CREDENTIAL_IMPORT: &str =
-    "import { credentialAnswer } from \"@brefwiz/api-bones-sdk-runtime\";\n";
+    "import { credentialAnswer, credentialPeers } from \"@brefwiz/api-bones-sdk-runtime\";\n";
 
 /// The handle table every object class shares: the handle bytes the core
 /// answered, by object. The class holds nothing else and checks nothing; the
@@ -1522,17 +1560,18 @@ function handleOf(object: object): Uint8Array {
 }
 "#;
 
-/// The member through which the runtime asks a credential object for its
-/// answer, and its signature in the surface: the bytes of a
-/// `bones.sdk.v1.CredentialAnswer` the core computes with the glue class
-/// `class`. The symbol is the runtime's, so no name of the package is taken.
+/// The members through which the runtime asks a credential object for its
+/// answer and its peers, and their signatures in the surface: the bytes of a
+/// `bones.sdk.v1.CredentialAnswer` and of a `bones.sdk.v1.CredentialPeers` the
+/// core computes with the glue class `class`. The symbols are the runtime's, so
+/// no name of the package is taken.
 fn credential_member(class: &str) -> (String, &'static str) {
     let text = format!(
-        "\n  [credentialAnswer](refresh: boolean, signal: AbortSignal): Promise<Uint8Array> {{\n    return (loaded().{class}.answer(handleOf(this), refresh, signal) as Promise<Uint8Array>).catch((rejection: unknown) => {{\n      throw mapError(rejection);\n    }});\n  }}\n"
+        "\n  [credentialAnswer](refresh: boolean, signal: AbortSignal): Promise<Uint8Array> {{\n    return (loaded().{class}.answer(handleOf(this), refresh, signal) as Promise<Uint8Array>).catch((rejection: unknown) => {{\n      throw mapError(rejection);\n    }});\n  }}\n\n  [credentialPeers](): Uint8Array {{\n    try {{\n      return loaded().{class}.peers(handleOf(this)) as Uint8Array;\n    }} catch (rejection) {{\n      throw mapError(rejection);\n    }}\n  }}\n"
     );
     (
         text,
-        "  [credentialAnswer](refresh: boolean, signal: AbortSignal): Promise<Uint8Array>;\n",
+        "  [credentialAnswer](refresh: boolean, signal: AbortSignal): Promise<Uint8Array>;\n  [credentialPeers](): Uint8Array;\n",
     )
 }
 
@@ -1724,10 +1763,16 @@ fn client_ts(
     let entry_fn = format!(
         "\n/** Opens every client of the service as `session` says, all over one host; the base address is the page's own origin when omitted. */\nexport async function {entry}(session: SdkSession, opts?: {options_ty}): Promise<{sdk}> {{\n  const baseUrl = opts?.baseUrl ?? pageOrigin();\n  const wasm = await init();\n  try {{\n    const host = hostOf(session, sink);\n    return {{\n{construct}    }};\n  }} catch (rejection) {{\n    throw mapError(rejection);\n  }}\n}}\n"
     );
+    let redactions = wrapper_redaction::table(imports.redacted.values());
     let mut client = header(&package.license);
     client.push_str(
         "import { create, fromBinary, toBinary } from \"@bufbuild/protobuf\";\nimport {\n  callCtx,\n  decodeBatchChunk,\n  decodePage,\n  hostOf,\n  iterableOf,\n  JsSpanSink,\n  mapCallError,\n  pageOrigin,\n  RUNTIME_BOUNDARY,\n  type BatchItem,\n  type ListCall,\n  type SdkSession,\n} from \"@brefwiz/api-bones-sdk-runtime\";\n",
     );
+    if redactions.is_some() {
+        client.push_str(
+            "import { sealRedacted, type Redactions } from \"@brefwiz/api-bones-sdk-runtime\";\n",
+        );
+    }
     let init_names = if functions.is_empty() && objects.is_empty() {
         "init, WRAPPER_BOUNDARY"
     } else {
@@ -1744,6 +1789,7 @@ fn client_ts(
     client.push_str(
         "\nconst sink = new JsSpanSink();\n\nfunction mapError(rejection: unknown): unknown {\n  return mapCallError(rejection);\n}\n\n",
     );
+    client.push_str(redactions.as_deref().unwrap_or_default());
     client.push_str(&declarations);
     client.push_str(&options_decl);
     client.push('\n');
@@ -2764,7 +2810,7 @@ impl Widgets {
         let client = client();
         assert!(client.contains("const ctx = callCtx(opts?.signal);"));
         assert!(client.contains(
-            "await this.#wasm.svc__Widgets__get_widget(request, ctx.traceparent, ctx.tracestate, ctx.signal)"
+            "await this.#wasm.svc__Widgets__get_widget(request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal)"
         ));
         assert!(client.contains("throw mapError(rejection);"));
     }
@@ -2789,7 +2835,7 @@ impl Widgets {
         assert!(client.contains("async ping(opts?: CallOptions): Promise<void> {"));
         assert!(client.contains("toBinary(EmptySchema, create(EmptySchema))"));
         assert!(client.contains(
-            "      await this.#wasm.svc__Widgets__ping(request, ctx.traceparent, ctx.tracestate, ctx.signal);"
+            "      await this.#wasm.svc__Widgets__ping(request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);"
         ));
     }
 
@@ -2805,7 +2851,7 @@ impl Widgets {
             client.contains("create(ListNumbersArgsSchema, { limit, pageSize: opts?.pageSize })")
         );
         assert!(client.contains(
-            "walk: this.#wasm.svc__Widgets__list_numbers(request, ctx.traceparent, ctx.tracestate, ctx.signal),\n      prefetch: opts?.prefetch,\n      decodePage: "
+            "walk: this.#wasm.svc__Widgets__list_numbers(request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal),\n      prefetch: opts?.prefetch,\n      decodePage: "
         ));
         assert!(
             client.contains("decodePage: (delivered) => decodePage(delivered, t_v1_NumberSchema),")
@@ -2883,7 +2929,7 @@ impl Widgets {
             )
         );
         assert!(client.contains(
-            "const bytes = await this.#wasm.svc__Widgets__open_view(request, ctx.traceparent, ctx.tracestate, ctx.signal);\n      return new WidgetView(bytes);"
+            "const bytes = await this.#wasm.svc__Widgets__open_view(request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);\n      return new WidgetView(bytes);"
         ));
         assert!(client.contains("  label(): Label {"));
         assert!(client.contains(
@@ -2907,7 +2953,7 @@ impl Widgets {
             "loaded().svc__WidgetView.svc__WidgetView__kind_is(handleOf(this), request)"
         ));
         assert!(client.contains(
-            "await loaded().svc__WidgetView.svc__WidgetView__reload(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.signal)"
+            "await loaded().svc__WidgetView.svc__WidgetView__reload(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal)"
         ));
         assert!(client.contains("  async reload(opts?: CallOptions): Promise<WidgetView> {"));
     }
@@ -2937,6 +2983,14 @@ impl Widgets {
             client.contains(
                 "__WidgetView__api_bones_sdk_credential.answer(handleOf(this), refresh, signal)"
             ),
+            "{client}"
+        );
+        assert!(
+            client.contains("  [credentialPeers](): Uint8Array {"),
+            "{client}"
+        );
+        assert!(
+            client.contains("__WidgetView__api_bones_sdk_credential.peers(handleOf(this))"),
             "{client}"
         );
     }
@@ -3907,7 +3961,7 @@ impl Items {
 
     #[test]
     fn the_wrapper_speaks_boundary_two() {
-        assert_eq!(WRAPPER_BOUNDARY, 2);
+        assert_eq!(WRAPPER_BOUNDARY, 3);
     }
 
     #[test]
@@ -3980,7 +4034,7 @@ impl Widgets {
         );
         let message = refused(&source, PROTO);
         assert!(message.contains("parameter `signal`"), "{message}");
-        for name in ["prefetch", "cache", "traceparent", "tracestate"] {
+        for name in ["prefetch", "cache", "traceparent", "tracestate", "baggage"] {
             assert!(RESERVED.contains(&name), "{name}");
         }
     }

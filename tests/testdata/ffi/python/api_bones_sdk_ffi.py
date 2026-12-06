@@ -482,6 +482,8 @@ def _uniffi_check_contract_api_version(lib):
 def _uniffi_check_api_checksums(lib):
     if lib.uniffi_api_bones_sdk_ffi_checksum_func_api_bones_sdk_build_info() != 38064:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    if lib.uniffi_api_bones_sdk_ffi_checksum_func_ffi_baggage_keys() != 58012:
+        raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_sdk_ffi_checksum_method_ffihandle_cancel() != 7454:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_sdk_ffi_checksum_method_ffihandle_next() != 13950:
@@ -840,6 +842,11 @@ _UniffiLib.uniffi_api_bones_sdk_ffi_fn_func_api_bones_sdk_build_info.argtypes = 
     ctypes.POINTER(_UniffiRustCallStatus),
 )
 _UniffiLib.uniffi_api_bones_sdk_ffi_fn_func_api_bones_sdk_build_info.restype = _UniffiRustBuffer
+_UniffiLib.uniffi_api_bones_sdk_ffi_fn_func_ffi_baggage_keys.argtypes = (
+    _UniffiRustBuffer,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_api_bones_sdk_ffi_fn_func_ffi_baggage_keys.restype = _UniffiRustBuffer
 _UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffihandle_cancel.argtypes = (
     ctypes.c_uint64,
     ctypes.POINTER(_UniffiRustCallStatus),
@@ -917,6 +924,9 @@ _UniffiLib.ffi_api_bones_sdk_ffi_uniffi_contract_version.restype = ctypes.c_uint
 _UniffiLib.uniffi_api_bones_sdk_ffi_checksum_func_api_bones_sdk_build_info.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_sdk_ffi_checksum_func_api_bones_sdk_build_info.restype = ctypes.c_uint16
+_UniffiLib.uniffi_api_bones_sdk_ffi_checksum_func_ffi_baggage_keys.argtypes = (
+)
+_UniffiLib.uniffi_api_bones_sdk_ffi_checksum_func_ffi_baggage_keys.restype = ctypes.c_uint16
 _UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffihandle_cancel.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffihandle_cancel.restype = ctypes.c_uint16
@@ -1128,15 +1138,16 @@ class _UniffiFfiConverterOptionalUInt8(_UniffiConverterRustBuffer):
 @dataclass
 class FfiCallCtx:
     """
-    What a host says about one call: the trace fields it continues and, for a
-    list, the pages it reads ahead.
+    What a host says about one call: the trace fields it continues, the baggage
+    it carries and, for a list, the pages it reads ahead.
 
     The record belongs to the call, never to the client: two calls of one
     client carry their own trace fields. Every async export, list, batch and
-    stream accepts one; `FfiCallCtx::default()` is a call that starts a new trace
-    and leaves the prefetch to the Layer 2 method.
+    stream accepts one; `FfiCallCtx::default()` is a call that starts a new
+    trace, carries no baggage and leaves the prefetch to the Layer 2 method.
+    `Debug` names the baggage keys a call would send and shows no value.
 """
-    def __init__(self, *, traceparent:typing.Optional[str] = _DEFAULT, tracestate:typing.Optional[str] = _DEFAULT, prefetch:typing.Optional[int] = _DEFAULT):
+    def __init__(self, *, traceparent:typing.Optional[str] = _DEFAULT, tracestate:typing.Optional[str] = _DEFAULT, baggage:typing.Optional[str] = _DEFAULT, prefetch:typing.Optional[int] = _DEFAULT):
         if traceparent is _DEFAULT:
             self.traceparent = None
         else:
@@ -1145,6 +1156,10 @@ class FfiCallCtx:
             self.tracestate = None
         else:
             self.tracestate = tracestate
+        if baggage is _DEFAULT:
+            self.baggage = None
+        else:
+            self.baggage = baggage
         if prefetch is _DEFAULT:
             self.prefetch = None
         else:
@@ -1154,11 +1169,13 @@ class FfiCallCtx:
 
     
     def __str__(self):
-        return "FfiCallCtx(traceparent={}, tracestate={}, prefetch={})".format(self.traceparent, self.tracestate, self.prefetch)
+        return "FfiCallCtx(traceparent={}, tracestate={}, baggage={}, prefetch={})".format(self.traceparent, self.tracestate, self.baggage, self.prefetch)
     def __eq__(self, other):
         if self.traceparent != other.traceparent:
             return False
         if self.tracestate != other.tracestate:
+            return False
+        if self.baggage != other.baggage:
             return False
         if self.prefetch != other.prefetch:
             return False
@@ -1170,6 +1187,7 @@ class _UniffiFfiConverterTypeFfiCallCtx(_UniffiConverterRustBuffer):
         return FfiCallCtx(
             traceparent=_UniffiFfiConverterOptionalString.read(buf),
             tracestate=_UniffiFfiConverterOptionalString.read(buf),
+            baggage=_UniffiFfiConverterOptionalString.read(buf),
             prefetch=_UniffiFfiConverterOptionalUInt8.read(buf),
         )
 
@@ -1177,12 +1195,14 @@ class _UniffiFfiConverterTypeFfiCallCtx(_UniffiConverterRustBuffer):
     def check_lower(value):
         _UniffiFfiConverterOptionalString.check_lower(value.traceparent)
         _UniffiFfiConverterOptionalString.check_lower(value.tracestate)
+        _UniffiFfiConverterOptionalString.check_lower(value.baggage)
         _UniffiFfiConverterOptionalUInt8.check_lower(value.prefetch)
 
     @staticmethod
     def write(value, buf):
         _UniffiFfiConverterOptionalString.write(value.traceparent, buf)
         _UniffiFfiConverterOptionalString.write(value.tracestate, buf)
+        _UniffiFfiConverterOptionalString.write(value.baggage, buf)
         _UniffiFfiConverterOptionalUInt8.write(value.prefetch, buf)
 
 class _UniffiFfiConverterBytes(_UniffiConverterRustBuffer):
@@ -1215,9 +1235,9 @@ class _UniffiFfiConverterBytes(_UniffiConverterRustBuffer):
 # namespace.
 class FfiError(Exception):
     """
-    A failed call: the `bones.sdk.v1.CallError` bytes, the same value the
-    browser binding rejects with. The host decodes them, and renders text for a
-    person through the Layer 2 `format_error`, never from the diagnostic message.
+    A failed call: `bones.sdk.v1.CallError` bytes that carry no socket facts.
+    The host decodes them, and renders text for a person through the Layer 2
+    `format_error`, never from the diagnostic message.
 """
     pass
 
@@ -1225,9 +1245,9 @@ _UniffiTempFfiError = FfiError
 
 class FfiError:  # type: ignore
     """
-    A failed call: the `bones.sdk.v1.CallError` bytes, the same value the
-    browser binding rejects with. The host decodes them, and renders text for a
-    person through the Layer 2 `format_error`, never from the diagnostic message.
+    A failed call: `bones.sdk.v1.CallError` bytes that carry no socket facts.
+    The host decodes them, and renders text for a person through the Layer 2
+    `format_error`, never from the diagnostic message.
 """
     
     class Call(_UniffiTempFfiError):
@@ -2028,6 +2048,29 @@ class _UniffiFfiConverterTypeFfiListCall:
     @classmethod
     def write(cls, value: FfiListCall, buf: _UniffiRustBuffer):
         buf.write_u64(cls.lower(value))
+
+class _UniffiFfiConverterSequenceString(_UniffiConverterRustBuffer):
+    @classmethod
+    def check_lower(cls, value):
+        for item in value:
+            _UniffiFfiConverterString.check_lower(item)
+
+    @classmethod
+    def write(cls, value, buf):
+        items = len(value)
+        buf.write_i32(items)
+        for item in value:
+            _UniffiFfiConverterString.write(item, buf)
+
+    @classmethod
+    def read(cls, buf):
+        count = buf.read_i32()
+        if count < 0:
+            raise InternalError("Unexpected negative sequence length")
+
+        return [
+            _UniffiFfiConverterString.read(buf) for i in range(count)
+        ]
 def api_bones_sdk_build_info() -> bytes:
     """
     The `bones.sdk.v1.BuildInfo` bytes of this core, stamped with the boundary
@@ -2043,12 +2086,32 @@ def api_bones_sdk_build_info() -> bytes:
         *_uniffi_lowered_args,
     )
     return _uniffi_lift_return(_uniffi_ffi_result)
+def ffi_baggage_keys(baggage: typing.Optional[str]) -> typing.List[str]:
+    """
+    The key names of the `baggage` members a call carrying this text sends, in
+    header order: a member the core drops, for its grammar or for either limit,
+    is not named. Host printers of a trace show these and nothing else.
+"""
+    
+    _UniffiFfiConverterOptionalString.check_lower(baggage)
+    _uniffi_lowered_args = (
+        _UniffiFfiConverterOptionalString.lower(baggage),
+    )
+    _uniffi_lift_return = _UniffiFfiConverterSequenceString.lift
+    _uniffi_error_converter = None
+    _uniffi_ffi_result = _uniffi_rust_call_with_error(
+        _uniffi_error_converter,
+        _UniffiLib.uniffi_api_bones_sdk_ffi_fn_func_ffi_baggage_keys,
+        *_uniffi_lowered_args,
+    )
+    return _uniffi_lift_return(_uniffi_ffi_result)
 
 __all__ = [
     "InternalError",
     "FfiError",
     "FfiCallCtx",
     "api_bones_sdk_build_info",
+    "ffi_baggage_keys",
     "FfiHandle",
     "FfiHandleProtocol",
     "FfiHostImpl",

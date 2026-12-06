@@ -241,7 +241,7 @@ fn a_parameter_that_is_a_swift_keyword_is_refused() {
     let descriptor = descriptor_edited("keyword", |contract| {
         let numbers = contract.join("contract/sdk/v1/numbers.proto");
         let text = fs::read_to_string(&numbers).expect("the numbers proto");
-        let altered = text.replace("string note = 6;", "string class = 6;");
+        let altered = text.replace("string note = 6 ", "string class = 6 ");
         assert_ne!(text, altered, "the field was not found");
         fs::write(&numbers, altered).expect("an altered proto");
     });

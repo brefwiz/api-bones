@@ -319,6 +319,11 @@ pub enum SourceMode {
     },
     /// The session ends: it answers no credential until the caller signs in.
     SignOut,
+    /// Answers its credential with one more header of this name.
+    AnswersWithHeader {
+        /// The header name, as the source spells it.
+        name: String,
+    },
 }
 
 /// A fault the host kit injects at a hook; reserved for the custody cases.
@@ -871,6 +876,13 @@ pub enum Op {
         /// The span id, 16 hex digits.
         span: String,
     },
+    /// The baggage the caller's SDK calls carry from here on.
+    #[serde(rename = "host.baggage")]
+    HostBaggage {
+        /// The `baggage` text; absent when the caller leaves its baggage.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
     /// Whether the tracer records.
     #[serde(rename = "host.tracer")]
     HostTracer {
@@ -1044,6 +1056,13 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         carried: Option<bool>,
     },
+    /// No span the tracer recorded names a key or a value of this baggage,
+    /// and the tracer started at least one span.
+    #[serde(rename = "expect.spans_omit")]
+    ExpectSpansOmit {
+        /// The `baggage` text.
+        baggage: String,
+    },
     /// Opens a new list of the same call and judges what the cache replays.
     #[serde(rename = "expect.cache")]
     ExpectCache {
@@ -1179,6 +1198,7 @@ impl Op {
             | Op::BrowserExpect { .. }
             | Op::HostSource { .. }
             | Op::HostTrace { .. }
+            | Op::HostBaggage { .. }
             | Op::HostTracer { .. }
             | Op::HostForget
             | Op::HostFault { .. } => OpKind::Host,

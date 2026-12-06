@@ -43,6 +43,83 @@ message CallError {
   // The field violations a refusal carried, in detail order; empty when it
   // named none.
   repeated bones.v1.ValidationFailure violations = 9;
+  // The socket facts of the failed attempt; absent when none were recorded,
+  // as for a server-answered error or a refusal made before any dial.
+  WireFacts wire = 10;
+}
+
+// The socket facts of one failed attempt.
+message WireFacts {
+  // How far the attempt got. REUSED: the connection existed before it.
+  enum Stage {
+    STAGE_UNSPECIFIED = 0;
+    STAGE_DNS = 1;
+    STAGE_TCP_CONNECT = 2;
+    STAGE_TLS_HANDSHAKE = 3;
+    STAGE_BEFORE_REQUEST_WRITE = 4;
+    STAGE_AFTER_REQUEST_WRITE = 5;
+    STAGE_AFTER_RESPONSE_HEAD = 6;
+    STAGE_REUSED_BEFORE_REQUEST_WRITE = 7;
+    STAGE_REUSED_AFTER_REQUEST_WRITE = 8;
+    STAGE_REUSED_AFTER_RESPONSE_HEAD = 9;
+  }
+
+  enum ErrorCode {
+    ERROR_CODE_UNSPECIFIED = 0;
+    ERROR_CODE_CONNECTION_RESET = 1;
+    ERROR_CODE_CONNECTION_REFUSED = 2;
+    ERROR_CODE_CONNECTION_ABORTED = 3;
+    ERROR_CODE_BROKEN_PIPE = 4;
+    ERROR_CODE_TIMED_OUT = 5;
+    ERROR_CODE_UNEXPECTED_EOF = 6;
+    ERROR_CODE_HOST_UNREACHABLE = 7;
+    ERROR_CODE_NETWORK_UNREACHABLE = 8;
+    ERROR_CODE_ADDRESS_UNAVAILABLE = 9;
+    ERROR_CODE_DNS_FAILED = 10;
+    ERROR_CODE_TLS_ALERT = 11;
+    ERROR_CODE_CERTIFICATE_REFUSED = 12;
+    ERROR_CODE_CANCELED = 13;
+    ERROR_CODE_H2_NO_ERROR = 14;
+    ERROR_CODE_H2_PROTOCOL_ERROR = 15;
+    ERROR_CODE_H2_INTERNAL_ERROR = 16;
+    ERROR_CODE_H2_FLOW_CONTROL_ERROR = 17;
+    ERROR_CODE_H2_SETTINGS_TIMEOUT = 18;
+    ERROR_CODE_H2_STREAM_CLOSED = 19;
+    ERROR_CODE_H2_FRAME_SIZE_ERROR = 20;
+    ERROR_CODE_H2_REFUSED_STREAM = 21;
+    ERROR_CODE_H2_CANCEL = 22;
+    ERROR_CODE_H2_COMPRESSION_ERROR = 23;
+    ERROR_CODE_H2_CONNECT_ERROR = 24;
+    ERROR_CODE_H2_ENHANCE_YOUR_CALM = 25;
+    ERROR_CODE_H2_INADEQUATE_SECURITY = 26;
+    ERROR_CODE_H2_HTTP_1_1_REQUIRED = 27;
+    ERROR_CODE_OTHER = 28;
+  }
+
+  // The peer's IP literal, without brackets; set together with remote_port.
+  optional string remote_address = 1;
+  optional uint32 remote_port = 2;
+  Stage stage = 3;
+  // `TLSv1.2` or `TLSv1.3`, once the handshake completed.
+  optional string tls_version = 4;
+  // The negotiated ALPN protocol.
+  optional string alpn = 5;
+  // The connection socket's cumulative totals at the failure, once connected.
+  optional uint64 bytes_written = 6;
+  optional uint64 bytes_read = 7;
+  // What failed.
+  ErrorCode error_code = 8;
+  // The client certificate the handshake sent.
+  PresentedIdentity presented = 9;
+}
+
+message PresentedIdentity {
+  // The leaf's `spiffe://` URI subjectAltName.
+  optional string spiffe_id = 1;
+  // SHA-256 of the leaf DER, 64 lowercase hex characters.
+  string leaf_sha256 = 2;
+  // When the leaf expires.
+  google.protobuf.Timestamp not_after = 3;
 }
 
 // What a list had delivered when it failed, and why it stopped.
@@ -103,6 +180,13 @@ message CredentialAnswer {
   oneof answer {
     Credential credential = 1;
   }
+}
+
+// What a host answers when the core asks which peers its credential names:
+// `declared` tells a set, empty included, from a credential that names none.
+message CredentialPeers {
+  bool declared = 1;
+  repeated string spiffe_ids = 2;
 }
 
 // What the core reports when it opens a span.

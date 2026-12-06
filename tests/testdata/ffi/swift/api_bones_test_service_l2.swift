@@ -1446,6 +1446,20 @@ public func apiBonesDigitsDoubled(args: Data)throws  -> Data  {
     )
 })
 }
+public func apiBonesEventsclientBackgroundWatch(client: EventsClientFfi, args: Data, ctx: FfiCallCtx)async throws  -> FfiHandle  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_api_bones_test_service_l2_fn_func_api_bones_eventsclient_background_watch(FfiConverterTypeEventsClientFfi_lower(client),FfiConverterData.lower(args),FfiConverterTypeFfiCallCtx_lower(ctx)
+                )
+            },
+            pollFunc: ffi_api_bones_test_service_l2_rust_future_poll_u64,
+            completeFunc: ffi_api_bones_test_service_l2_rust_future_complete_u64,
+            freeFunc: ffi_api_bones_test_service_l2_rust_future_free_u64,
+            liftFunc: FfiConverterTypeFfiHandle_lift,
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
 public func apiBonesEventsclientWatch(client: EventsClientFfi, args: Data, ctx: FfiCallCtx)async throws  -> FfiHandle  {
     return
         try  await uniffiRustCallAsync(
@@ -1740,6 +1754,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.contractVersionMismatch
     }
     if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_digits_doubled() != 37189) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_eventsclient_background_watch() != 14345) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_eventsclient_watch() != 11893) {

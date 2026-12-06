@@ -17,29 +17,74 @@ use crate::identity::{self, Refusal};
 pub trait PeerPolicy: Send + Sync {
     /// The SPIFFE IDs one of which the peer must present, for a caller whose
     /// own SPIFFE ID is `own` (`None` when it presents none). An empty set
-    /// refuses every peer.
+    /// refuses every peer, unless [`admits`](Self::admits) is overridden.
     ///
     /// # Errors
     /// The [`Refusal`] the connection fails with.
     fn accepted(&self, own: Option<&str>) -> Result<BTreeSet<String>, Refusal>;
 
+    /// Whether `presented`, the one URI subjectAltName of a proven leaf that
+    /// is not a CA, is a peer this caller accepts. The default is membership in
+    /// [`accepted`](Self::accepted). A policy whose rule is no closed set
+    /// overrides it; the transport then decides by this answer alone.
+    ///
+    /// # Errors
+    /// The [`Refusal`] the connection fails with.
+    fn admits(&self, own: Option<&str>, presented: &str) -> Result<bool, Refusal> {
+        Ok(self.accepted(own)?.contains(presented))
+    }
+
     /// A further check of the verified chain (DER, leaf first), asked only for
-    /// a peer [`accepted`](Self::accepted) names.
+    /// a peer [`admits`](Self::admits) answers `true` for.
     ///
     /// # Errors
     /// The [`Refusal`] the connection fails with.
     fn admit_chain(&self, chain: &[Vec<u8>]) -> Result<(), Refusal>;
 }
 
-/// Admits a verified chain under `policy`: the one URI name of a non-CA leaf
-/// is one the policy accepts, and the policy admits the chain.
+/// Admits a verified chain under `policy`: the policy admits the one URI name
+/// of a non-CA leaf, then the chain. A leaf without exactly one such name
+/// never reaches the policy.
 pub(crate) fn admit(
     policy: &dyn PeerPolicy,
     own: Option<&str>,
     chain: &[Vec<u8>],
 ) -> Result<(), Refusal> {
-    identity::admits_any(chain, &policy.accepted(own)?)?;
+    let presented = identity::presented_uri(chain)?;
+    if !policy.admits(own, &presented)? {
+        return Err(Refusal::PeerIdentityRefused);
+    }
     policy.admit_chain(chain)
+}
+
+/// A pinned set required on top of the caller's own policy, when it has one:
+/// the peer passes both.
+#[cfg(target_arch = "wasm32")]
+pub(crate) struct Pinning {
+    pub(crate) pin: crate::PeerPin,
+    pub(crate) policy: Option<Arc<dyn PeerPolicy>>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl PeerPolicy for Pinning {
+    fn accepted(&self, _own: Option<&str>) -> Result<BTreeSet<String>, Refusal> {
+        Ok(self.pin.ids().as_ref().clone())
+    }
+
+    fn admits(&self, own: Option<&str>, presented: &str) -> Result<bool, Refusal> {
+        if !self.pin.ids().contains(presented) {
+            return Ok(false);
+        }
+        self.policy
+            .as_ref()
+            .map_or(Ok(true), |policy| policy.admits(own, presented))
+    }
+
+    fn admit_chain(&self, chain: &[Vec<u8>]) -> Result<(), Refusal> {
+        self.policy
+            .as_ref()
+            .map_or(Ok(()), |policy| policy.admit_chain(chain))
+    }
 }
 
 /// A policy and the SPIFFE ID its transport presents.
@@ -52,6 +97,11 @@ pub(crate) struct Policed {
 impl Policed {
     pub(crate) fn new(policy: Arc<dyn PeerPolicy>, own: Option<String>) -> Self {
         Self { policy, own }
+    }
+
+    /// Whether this is `policy` itself.
+    pub(crate) fn enforces(&self, policy: &Arc<dyn PeerPolicy>) -> bool {
+        std::ptr::addr_eq(Arc::as_ptr(&self.policy), Arc::as_ptr(policy))
     }
 
     pub(crate) fn admit(&self, chain: &[Vec<u8>]) -> Result<(), Refusal> {
@@ -69,7 +119,9 @@ impl std::fmt::Debug for Policed {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
-    use rcgen::{CertificateParams, Ia5String, KeyPair, SanType};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use rcgen::{BasicConstraints, CertificateParams, Ia5String, IsCa, KeyPair, SanType};
 
     use super::*;
 
@@ -93,12 +145,17 @@ mod tests {
     }
 
     fn leaf(uris: &[&str]) -> Vec<Vec<u8>> {
+        certificate(uris, IsCa::NoCa)
+    }
+
+    fn certificate(uris: &[&str], is_ca: IsCa) -> Vec<Vec<u8>> {
         let key = KeyPair::generate().expect("key");
         let mut params = CertificateParams::default();
         params.subject_alt_names = uris
             .iter()
             .map(|&uri| SanType::URI(Ia5String::try_from(uri).expect("ia5")))
             .collect();
+        params.is_ca = is_ca;
         vec![
             params
                 .self_signed(&key)
@@ -132,6 +189,56 @@ mod tests {
         );
         let two = leaf(&[PEER, "spiffe://prod/svc/other"]);
         assert_eq!(verdict(Ok(vec![PEER]), Ok(()), &two), refused);
+    }
+
+    /// Admits any SPIFFE ID under a prefix and names no closed set.
+    #[derive(Default)]
+    struct Under {
+        asked: AtomicUsize,
+    }
+
+    impl PeerPolicy for Under {
+        fn accepted(&self, _own: Option<&str>) -> Result<BTreeSet<String>, Refusal> {
+            Ok(BTreeSet::new())
+        }
+
+        fn admits(&self, _own: Option<&str>, presented: &str) -> Result<bool, Refusal> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            Ok(presented.starts_with("spiffe://prod/svc/"))
+        }
+
+        fn admit_chain(&self, _chain: &[Vec<u8>]) -> Result<(), Refusal> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_predicate_decides_in_place_of_the_set() {
+        let policy = Under::default();
+        assert_eq!(admit(&policy, None, &leaf(&[PEER])), Ok(()));
+        assert_eq!(
+            admit(&policy, None, &leaf(&["spiffe://other/svc/origin"])),
+            Err(Refusal::PeerIdentityRefused)
+        );
+        assert_eq!(policy.asked.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_predicate_is_never_asked_about_an_unfit_leaf() {
+        let policy = Under::default();
+        let unfit = [
+            Vec::new(),
+            leaf(&[]),
+            leaf(&[PEER, "spiffe://prod/svc/other"]),
+            certificate(&[PEER], IsCa::Ca(BasicConstraints::Unconstrained)),
+        ];
+        for chain in unfit {
+            assert_eq!(
+                admit(&policy, None, &chain),
+                Err(Refusal::PeerIdentityRefused)
+            );
+        }
+        assert_eq!(policy.asked.load(Ordering::SeqCst), 0);
     }
 
     #[test]

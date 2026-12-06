@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tokio::sync::Notify;
 
+use crate::redirect::Second;
+
 /// The longest any blocking operation of the fixture waits.
 pub const BOUND: Duration = Duration::from_secs(10);
 
@@ -101,6 +103,9 @@ pub struct Seen {
     /// The `authorization` header; empty when the request carried none.
     pub authorization: String,
     pub traceparent: String,
+    /// The `baggage` header; absent when the request carried none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub baggage: Option<String>,
     /// The `connect-timeout-ms` header; zero when the request stated none.
     pub timeout_ms: u64,
     /// The page size a list request asked for; zero for any other request or
@@ -148,6 +153,10 @@ pub(crate) struct State {
     pub kinds: HashMap<String, String>,
     /// How long `GetWidget` takes to answer, in milliseconds.
     pub widget_delay_ms: u64,
+    /// The `baggage` header every widget answer carries.
+    pub answer_baggage: Option<String>,
+    /// The server every call is redirected to.
+    pub second: Option<Second>,
     /// The pages the numbers server serves; the cursor `cN` names page `N`.
     pub pages: Vec<Vec<u32>>,
     /// The pages of parts each widget has; the cursor `cN` names page `N`.
@@ -226,6 +235,7 @@ pub struct Arrival<'a> {
     pub method: &'a str,
     pub authorization: String,
     pub traceparent: String,
+    pub baggage: Option<String>,
     pub timeout_ms: u64,
     pub page_size: u32,
     pub first_page: bool,
@@ -321,6 +331,8 @@ impl Scenario {
                 refused_widgets: HashMap::new(),
                 kinds: HashMap::new(),
                 widget_delay_ms: 0,
+                answer_baggage: None,
+                second: None,
                 pages: Vec::new(),
                 parts: HashMap::new(),
                 page_delay_ms: 0,
@@ -405,6 +417,7 @@ impl Scenario {
             method: arrival.method.to_owned(),
             authorization: arrival.authorization.clone(),
             traceparent: arrival.traceparent.clone(),
+            baggage: arrival.baggage.clone(),
             timeout_ms: arrival.timeout_ms,
             page_size: arrival.page_size,
             first_page: arrival.first_page,

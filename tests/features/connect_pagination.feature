@@ -36,6 +36,25 @@ Feature: Paginated lists
     And the server saw the cursors ",c2,c4"
     And the stream ended without an error
 
+  Scenario: A walk resumed at a cursor starts at that page and is not cached
+    Given a list of pages "1,2" "3,4" "5"
+    And the current stored list revision is remembered as "r1"
+    And the generated list client uses a revision cache
+    When the consumer reads every item resumed at the cursor "c2"
+    Then the consumer receives items "3,4,5"
+    And the server saw the cursors "c2,c4"
+    And the stream ended without an error
+    And the revision cache is empty
+
+  Scenario: A refused resumed walk ends with its error and does not restart
+    Given a list of pages "1,2" "3,4" "5"
+    And the owner transfers the stored widget to "bob"
+    When the consumer reads every item through the platform list call from a request naming the cursor "c2"
+    Then the stream ended with an error after 0 pages and 0 items
+    And the error is an RPC failure with code "permission_denied"
+    And the server saw the cursors "c2"
+    And the stored widget owner is "bob"
+
   Scenario: The pages keep their boundaries and their revision
     Given a list of pages "1,2" "3,4" "5"
     And the current stored list revision is remembered as "r1.abc"

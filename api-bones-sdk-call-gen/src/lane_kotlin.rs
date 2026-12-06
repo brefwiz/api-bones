@@ -73,6 +73,7 @@ fn render(
     let (open, calls) = client_arms(
         model,
         methods,
+        false,
         |client| open_arm(contract, &service, client),
         |client, export| {
             gated_arm(
@@ -1149,7 +1150,7 @@ mod tests {
             "Wire.HandleOp.Kind.KIND_FIRST_PAGE -> if (entry is Walk<*>) item(entry.firstPage()) else unsupported(\"first page\")",
             "suspend fun firstPage(): ByteArray = call.firstPage().encode()",
             "override suspend fun drop() = call.close()",
-            "CallTrace(c.traceparent, c.tracestate.ifEmpty { null })",
+            "CallTrace(c.traceparent.ifEmpty { null }, c.tracestate.ifEmpty { null }, c.baggage.ifEmpty { null })",
             "if (c.hasPrefetch()) c.prefetch.toUInt() else null",
         ] {
             assert!(text.contains(line), "{line}");

@@ -446,6 +446,7 @@ impl ActiveSpan {
         CallCtx {
             traceparent: Some(self.traceparent()),
             tracestate: self.tracestate.clone(),
+            baggage: None,
             prefetch: None,
         }
     }
@@ -715,6 +716,7 @@ mod tests {
         CallCtx {
             traceparent: traceparent.map(str::to_owned),
             tracestate: tracestate.map(str::to_owned),
+            baggage: None,
             prefetch: None,
         }
     }
@@ -987,6 +989,31 @@ mod tests {
         assert!(Traceparent::parse(&span.traceparent()).is_some());
         span.end(SpanStatus::Ok);
         assert_eq!(sink.ends.lock().unwrap()[0].traceparent, "");
+    }
+
+    #[test]
+    fn baggage_adds_nothing_to_what_a_span_records() {
+        let sink = recorder(SpanStarted::recording(HOST));
+        let tracer = Tracer::new(sink.clone());
+        let parent = call_ctx(Some(PARENT), Some("k=v"));
+        let carrying = CallCtx {
+            baggage: Some("user=alice".to_owned()),
+            ..parent.clone()
+        };
+        let attributes = Attributes::from([("rpc.method".to_owned(), json!("Get"))]);
+        for ctx in [&parent, &carrying] {
+            tracer
+                .start("x", SpanKind::Client, ctx, attributes.clone())
+                .unwrap()
+                .end(SpanStatus::Ok);
+        }
+        let starts = sink.starts.lock().unwrap();
+        assert_eq!(starts[1].attributes, attributes);
+        assert_eq!(starts[1].attributes, starts[0].attributes);
+        assert_eq!(starts[1].parent, starts[0].parent);
+        assert_eq!(starts[1].tracestate, starts[0].tracestate);
+        let ends = sink.ends.lock().unwrap();
+        assert_eq!(ends[1].attributes, ends[0].attributes);
     }
 
     #[test]

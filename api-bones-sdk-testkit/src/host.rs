@@ -6,15 +6,15 @@
 //! call crosses from the wrapper back into Rust, and each is counted under
 //! the idiom it exercises.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::mpsc;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use api_bones_batch::{Credential, CredentialAsk};
 use api_bones_sdk::__private::serde_json::Value as JsonValue;
 use api_bones_sdk::call::Notify;
-use api_bones_sdk::lane::HostParts;
+use api_bones_sdk::lane::{self, HostParts, HostSlot};
 use api_bones_sdk::{Attributes, SpanEnd, SpanKind, SpanSink, SpanStart, SpanStarted, SpanStatus};
 use api_bones_sdk_ffi::{FfiError, FfiHost};
 use buffa::Message as _;
@@ -85,6 +85,92 @@ impl LaneHost {
                 ))
             })?
             .map_err(|error| FfiError::from(api_bones_sdk::Error::from(error)))
+    }
+
+    /// What the client presents; `None` when it presents no certificate of its
+    /// own.
+    pub(crate) fn client_identity(&self) -> Option<Result<lane::ClientIdentityPem, FfiError>> {
+        lane::client_identity(&self.parts).map(|stated| stated.map_err(FfiError::from))
+    }
+
+    /// The state of the client's cookie jar; `None` when it holds none.
+    pub(crate) fn jar_load(&self) -> Option<Vec<u8>> {
+        self.parts.cookie_jar.as_ref().map(lane::jar_state)
+    }
+
+    /// Holds `state` in the client's cookie jar.
+    pub(crate) fn jar_store(&self, state: &[u8]) -> Result<(), FfiError> {
+        let held = self
+            .parts
+            .cookie_jar
+            .as_ref()
+            .is_some_and(|jar| lane::hold_jar_state(jar, state));
+        held.then_some(()).ok_or_else(|| {
+            FfiError::from(api_bones_sdk::Error::internal(
+                "the host cannot hold the cookie jar state",
+            ))
+        })
+    }
+}
+
+/// The host interfaces the calls of a run took, by the id the foreign side
+/// asks them under. An ended one stays known, so a late ask is refused rather
+/// than taken for an id no call registered.
+#[derive(Default)]
+pub(crate) struct Interfaces(Mutex<HashMap<u64, Interface>>);
+
+/// What a registered host interface is now.
+pub(crate) enum Kept {
+    Live(Arc<HostSlot>),
+    Ended,
+}
+
+struct Interface {
+    /// The handle or client whose release ends a retained host.
+    owner: Option<u64>,
+    slot: Option<Arc<HostSlot>>,
+}
+
+impl Interfaces {
+    fn all(&self) -> std::sync::MutexGuard<'_, HashMap<u64, Interface>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn register(&self, id: u64, slot: HostSlot) {
+        let interface = Interface {
+            owner: None,
+            slot: Some(Arc::new(slot)),
+        };
+        self.all().insert(id, interface);
+    }
+
+    /// The host under `id`; `None` when no call registered it.
+    pub(crate) fn get(&self, id: u64) -> Option<Kept> {
+        self.all()
+            .get(&id)
+            .map(|interface| interface.slot.clone().map_or(Kept::Ended, Kept::Live))
+    }
+
+    /// Keeps the host `id` until `owner` is released.
+    pub(crate) fn keep(&self, id: u64, owner: u64) {
+        if let Some(interface) = self.all().get_mut(&id) {
+            interface.owner = Some(owner);
+        }
+    }
+
+    pub(crate) fn end(&self, id: u64) {
+        if let Some(interface) = self.all().get_mut(&id) {
+            interface.slot = None;
+        }
+    }
+
+    /// Ends the hosts kept until `owner` was released.
+    pub(crate) fn release(&self, owner: u64) {
+        for interface in self.all().values_mut() {
+            if interface.owner == Some(owner) {
+                interface.slot = None;
+            }
+        }
     }
 }
 
@@ -354,6 +440,30 @@ mod tests {
             panic!("answered");
         };
         assert!(decode_call_error(&bytes).is_ok());
+    }
+
+    struct Held;
+
+    impl lane::HostDispatch for Held {
+        fn dispatch<'a>(&'a self, _method: &'a str, _args: &'a [u8]) -> lane::HostReplying<'a> {
+            Box::pin(async { Ok(lane::HostReply::Held(true)) })
+        }
+    }
+
+    #[test]
+    fn a_host_interface_is_known_after_it_ended_and_ends_with_its_owner() {
+        let interfaces = Interfaces::default();
+        assert!(interfaces.get(1).is_none());
+        for id in 1..=3 {
+            interfaces.register(id, HostSlot::retained(Arc::new(Held)));
+        }
+        interfaces.keep(1, 40);
+        interfaces.keep(2, 41);
+        interfaces.release(40);
+        assert!(matches!(interfaces.get(1), Some(Kept::Ended)));
+        assert!(matches!(interfaces.get(2), Some(Kept::Live(_))));
+        interfaces.end(3);
+        assert!(matches!(interfaces.get(3), Some(Kept::Ended)));
     }
 
     #[test]

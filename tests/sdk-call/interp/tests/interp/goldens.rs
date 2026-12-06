@@ -64,7 +64,7 @@ async fn replay(kind: Kind, slug: &str, want: &Golden) {
 
 fn replay_chunk(kind: Kind, chunk: usize) {
     let all = goldens();
-    assert_eq!(all.len(), 92, "the corpus holds 92 goldens");
+    assert_eq!(all.len(), 112, "the corpus holds 112 goldens");
     let size = all.len().div_ceil(CHUNKS);
     let mine: Vec<_> = all.into_iter().skip(chunk * size).take(size).collect();
     on_big_stack(move || async move {

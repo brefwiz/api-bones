@@ -108,7 +108,8 @@ sdk-call-record: ## Write every generated suite, the generator snapshots and the
 	@mkdir -p target && rm -f target/sdk-gen-snapshots.tar.gz target/sdk-gen-wrapper-goldens.tar.gz
 	@set -u; status=0; \
 	$(MAKE) --no-print-directory sdk-call-record-generated || status=1; \
-	SDK_GEN_UPDATE_FIXTURES=1 cargo test --locked --no-fail-fast -p api-bones-sdk-call-gen --test golden tests_kotlin::the_generated_suite_is_the_snapshot && SDK_GEN_UPDATE_FIXTURES=1 cargo test --locked --no-fail-fast -p api-bones-sdk-call-gen --test golden tests_ts::the_generated_suite_is_the_snapshot || status=1; \
+	SDK_GEN_UPDATE_FIXTURES=1 cargo test --locked --no-fail-fast -p api-bones-sdk-call-gen --test golden tests_kotlin::the_generated_suite_is_the_snapshot || status=1; \
+	SDK_GEN_UPDATE_FIXTURES=1 cargo test --locked --no-fail-fast -p api-bones-sdk-call-gen --test golden tests_ts::the_generated_suite_is_the_snapshot || status=1; \
 	snapshots=""; \
 	for tree in $(SDK_GEN_SNAPSHOTS); do \
 		if [ -d $(SDK_GEN_FIXTURES)/$$tree ]; then snapshots="$$snapshots $$tree"; fi; \

@@ -57,6 +57,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.errors.PEER_IDENTITY_REFUSED.title": "Service identity refused",
   "bones.errors.PEER_IDENTITY_REFUSED.description": "The service that answered is not the one that was called, so the call was stopped.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "Client identity missing",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "This caller has no client identity to present, so it cannot connect to another server."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "This caller has no client identity to present, so it cannot connect to another server.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "Service certificate refused",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "The certificate chain of the service that answered did not pass this caller's checks, so the call was stopped."
 };
 export default catalog;

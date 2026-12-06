@@ -7,7 +7,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use api_bones::connect::Idempotency;
+use api_bones_batch::{Credential, CredentialAsk, CredentialFuture, CredentialSource, Identity};
+use api_bones_contract_rust::{GetWidgetRequest, WidgetsServiceClient};
 use api_bones_rt::Instant;
+use api_bones_sdk::call::CallEnv;
 use api_bones_transport::anchor::{AnchorError, ServerAnchor};
 use api_bones_transport::identity::Refusal;
 use api_bones_transport::{
@@ -347,6 +351,60 @@ fn policy(
 }
 
 #[given(
+    expr = "a peer {string} presenting a certificate for its address and the two SPIFFE IDs {string} and {string} issued by the CA {string}"
+)]
+async fn given_two_spiffe_peer(
+    world: &mut AnchoredPeerWorld,
+    name: String,
+    first: String,
+    second: String,
+    issuer: String,
+) {
+    let ip = routable_ip();
+    let names = vec![
+        SanType::IpAddress(ip),
+        SanType::URI(first.as_str().try_into().expect("uri name")),
+        SanType::URI(second.as_str().try_into().expect("uri name")),
+    ];
+    start_peer(world, name, &ip.to_string(), &issuer, names, Vec::new()).await;
+}
+
+/// A peer policy admitting by prefix, naming no closed set.
+struct PrefixPolicy {
+    prefix: String,
+    asked: Arc<AtomicUsize>,
+}
+
+impl PeerPolicy for PrefixPolicy {
+    fn accepted(&self, _own: Option<&str>) -> Result<BTreeSet<String>, Refusal> {
+        Ok(BTreeSet::new())
+    }
+
+    fn admits(&self, _own: Option<&str>, presented: &str) -> Result<bool, Refusal> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        Ok(presented.starts_with(&self.prefix))
+    }
+
+    fn admit_chain(&self, _chain: &[Vec<u8>]) -> Result<(), Refusal> {
+        Ok(())
+    }
+}
+
+#[given(
+    expr = "an HTTP transport on the server anchor of the CAs {string} with a peer policy admitting SPIFFE IDs under {string}"
+)]
+fn given_predicate_policed(world: &mut AnchoredPeerWorld, cas: String, prefix: String) {
+    let rule = Arc::new(PrefixPolicy {
+        prefix,
+        asked: Arc::clone(&world.policy_asked),
+    });
+    world.transport = Some(HttpTransport::anchored_with(
+        &server_anchor(world, &cas),
+        rule,
+    ));
+}
+
+#[given(
     expr = "an HTTP transport on the server anchor of the CAs {string} with a peer policy accepting {string}"
 )]
 fn given_policed(world: &mut AnchoredPeerWorld, cas: String, accepted: String) {
@@ -373,6 +431,28 @@ fn given_policed_empty(world: &mut AnchoredPeerWorld, cas: String) {
 )]
 fn given_policed_chain_refusal(world: &mut AnchoredPeerWorld, cas: String, accepted: String) {
     let stated = policy(world, Some(accepted), Err(Refusal::UnusableAnchor));
+    world.transport = Some(HttpTransport::anchored_with(
+        &server_anchor(world, &cas),
+        stated,
+    ));
+}
+
+#[given(
+    expr = "an HTTP transport on the server anchor of the CAs {string} with a peer policy accepting {string} that refuses the chain because {string}"
+)]
+fn given_policed_chain_refusal_because(
+    world: &mut AnchoredPeerWorld,
+    cas: String,
+    accepted: String,
+    detail: String,
+) {
+    // A refusal's detail is static text; a scenario states it once.
+    let detail: &'static str = detail.leak();
+    let stated = policy(
+        world,
+        Some(accepted),
+        Err(Refusal::PeerChainRefused(detail)),
+    );
     world.transport = Some(HttpTransport::anchored_with(
         &server_anchor(world, &cas),
         stated,
@@ -671,7 +751,11 @@ async fn when_call_with_credentials(world: &mut AnchoredPeerWorld, name: String)
 
 #[then("every call succeeds")]
 fn then_succeeds(world: &mut AnchoredPeerWorld) {
-    assert!(!world.outcomes.is_empty(), "no call was made");
+    assert!(
+        !world.outcomes.is_empty(),
+        "no call was made: {:?}",
+        world.unsent
+    );
     for outcome in &world.outcomes {
         assert_eq!(
             outcome.as_ref().expect("the call must succeed"),
@@ -679,6 +763,18 @@ fn then_succeeds(world: &mut AnchoredPeerWorld) {
             "{outcome:?}"
         );
     }
+}
+
+#[then(expr = "the cause of the refusal reads {string}")]
+fn then_cause_reads(world: &mut AnchoredPeerWorld, detail: String) {
+    let error = world
+        .outcomes
+        .first()
+        .expect("one call was made")
+        .as_ref()
+        .expect_err("the call must be refused");
+    let cause = std::error::Error::source(error).expect("a cause");
+    assert_eq!(cause.to_string(), detail, "{error:?}");
 }
 
 #[then(expr = "the call is refused with {string} as {string}")]
@@ -774,4 +870,236 @@ fn then_anchor_refused(world: &mut AnchoredPeerWorld) {
 fn then_anchor_accepted(world: &mut AnchoredPeerWorld) {
     let built = world.built.as_ref().expect("no anchor was built");
     assert!(built.is_ok(), "{built:?}");
+}
+
+#[given(
+    expr = "a peer {string} presenting a certificate for the SPIFFE ID {string} alone issued by the CA {string}"
+)]
+async fn given_unnamed_peer(
+    world: &mut AnchoredPeerWorld,
+    name: String,
+    spiffe_id: String,
+    issuer: String,
+) {
+    let ip = routable_ip();
+    let names = vec![SanType::URI(
+        spiffe_id.as_str().try_into().expect("uri name"),
+    )];
+    start_peer(world, name, &ip.to_string(), &issuer, names, Vec::new()).await;
+}
+
+/// A source declaring one peer and writing one `authorization`.
+struct Declaring {
+    peer: String,
+    authorization: String,
+}
+
+impl CredentialSource for Declaring {
+    fn current(&self, _ask: CredentialAsk) -> CredentialFuture<'_> {
+        let headers = vec![(
+            "authorization".to_owned(),
+            self.authorization.clone().into_bytes(),
+        )];
+        Box::pin(std::future::ready(Ok(Credential {
+            identity: Identity {
+                subject: "declaring".to_owned(),
+                org: "org".to_owned(),
+            },
+            headers,
+        })))
+    }
+
+    fn peers(&self) -> Option<BTreeSet<String>> {
+        Some(BTreeSet::from([self.peer.clone()]))
+    }
+}
+
+/// `base` as a client presenting the identity `own` to the CAs `cas` under
+/// `rule`; `how` names what states the rule.
+fn client_environment(
+    world: &AnchoredPeerWorld,
+    base: CallEnv,
+    how: &str,
+    own: &str,
+    cas: &str,
+    rule: Arc<StatedPolicy>,
+) -> CallEnv {
+    let own = identity(world, own);
+    match how {
+        "trusting" => {
+            // The anchor `trusting` replaces vouches for no peer here.
+            let before = ca_named("before", None, None, None);
+            let before = ServerAnchor::from_pem(before.cert.pem().as_bytes()).expect("anchor");
+            base.presenting(ClientPresentation::new(&before, own))
+                .trusting(&anchor_pem(world, cas), rule)
+                .expect("an environment holding a client identity is re-anchored")
+        }
+        "policed" => {
+            base.presenting(ClientPresentation::new(&server_anchor(world, cas), own).policed(rule))
+        }
+        other => panic!("the contract names no way to state a peer policy {other:?}"),
+    }
+}
+
+#[given(
+    expr = "a {string} client environment of the client identity {string} on the CAs {string} with a peer policy accepting {string}"
+)]
+fn given_environment(
+    world: &mut AnchoredPeerWorld,
+    how: String,
+    own: String,
+    cas: String,
+    accepted: String,
+) {
+    let rule = policy(world, Some(accepted), Ok(()));
+    let base = CallEnv::anonymous();
+    world.env = Some(client_environment(world, base, &how, &own, &cas, rule));
+}
+
+#[given(
+    expr = "a {string} client environment of the client identity {string} on the CAs {string} with a peer policy accepting {string} that refuses the chain because {string}"
+)]
+fn given_environment_chain_refusal(
+    world: &mut AnchoredPeerWorld,
+    how: String,
+    own: String,
+    cas: String,
+    accepted: String,
+    detail: String,
+) {
+    // A refusal's detail is static text; a scenario states it once.
+    let detail: &'static str = detail.leak();
+    let rule = policy(
+        world,
+        Some(accepted),
+        Err(Refusal::PeerChainRefused(detail)),
+    );
+    let base = CallEnv::anonymous();
+    world.env = Some(client_environment(world, base, &how, &own, &cas, rule));
+}
+
+#[given("the client environment replaces its credentials")]
+fn given_replaced_credentials(world: &mut AnchoredPeerWorld) {
+    let env = world.env.take().expect("no client environment given");
+    world.env = Some(env.with_credentials(|_: CredentialAsk| async {
+        Ok::<_, ConnectError>(Credential {
+            identity: Identity {
+                subject: "replacement".to_owned(),
+                org: "org".to_owned(),
+            },
+            headers: Vec::new(),
+        })
+    }));
+}
+
+#[given(
+    expr = "a {string} client environment of the client identity {string} on the CAs {string} declaring the peer {string} and writing the authorization {string}"
+)]
+fn given_declaring_environment(
+    world: &mut AnchoredPeerWorld,
+    how: String,
+    own: String,
+    cas: String,
+    declared: String,
+    authorization: String,
+) {
+    let rule = policy(world, Some(declared.clone()), Ok(()));
+    let base = CallEnv::new(Declaring {
+        peer: declared,
+        authorization,
+    });
+    world.env = Some(client_environment(world, base, &how, &own, &cas, rule));
+}
+
+#[given(
+    expr = "the client environment replaces its credentials with ones declaring the peer {string} and writing the authorization {string}"
+)]
+fn given_declaring_replacement(
+    world: &mut AnchoredPeerWorld,
+    declared: String,
+    authorization: String,
+) {
+    let env = world.env.take().expect("no client environment given");
+    world.env = Some(env.with_credentials(Declaring {
+        peer: declared,
+        authorization,
+    }));
+}
+
+#[then(expr = "the peer {string} received the authorization {string} and no other")]
+fn then_authorization(world: &mut AnchoredPeerWorld, name: String, expected: String) {
+    let requests = peer(world, &name).log.requests.lock().expect("log");
+    assert_eq!(requests.len(), 1, "one request reached the peer");
+    let received: Vec<&[u8]> = requests[0]
+        .get_all(http::header::AUTHORIZATION)
+        .iter()
+        .map(http::HeaderValue::as_bytes)
+        .collect();
+    assert!(
+        received == [expected.as_bytes()],
+        "the peer received another authorization"
+    );
+}
+
+#[then(expr = "the call is refused before it is sent with {string}")]
+fn then_refused_unsent(world: &mut AnchoredPeerWorld, code: String) {
+    assert!(world.outcomes.is_empty(), "{:?}", world.outcomes);
+    let error = world.unsent.as_ref().expect("the call must be refused");
+    assert_eq!(
+        (error.code.as_str(), error.emitter.as_str()),
+        (code.as_str(), "bones"),
+        "{error:?}"
+    );
+}
+
+#[when(expr = "the workload gets a widget from the peer {string}")]
+async fn when_get_widget(world: &mut AnchoredPeerWorld, name: String) {
+    let url = format!("https://{}:{}", routable_ip(), peer(world, &name).port);
+    let env = world.env.as_ref().expect("no client environment given");
+    let (config, env) = env.at(&url).expect("an https peer is bound");
+    // The generated client's own error, which the shared assertions read.
+    let seen: Arc<Mutex<Option<ConnectError>>> = Arc::default();
+    let kept = Arc::clone(&seen);
+    let call = env.call("contract.v1.WidgetsService", "GetWidget").unary(
+        Idempotency::NonIdempotent,
+        move |attempt| {
+            let options = attempt.options();
+            let client =
+                WidgetsServiceClient::new(attempt.transport(HttpTransport::h2c()), config.clone());
+            let kept = Arc::clone(&kept);
+            async move {
+                client
+                    .get_widget_with_options(GetWidgetRequest::default(), options?)
+                    .await
+                    .map(drop)
+                    .inspect_err(|error| *kept.lock().expect("refusal") = Some(error.clone()))
+            }
+        },
+    );
+    let outcome = tokio::time::timeout(CALL_TIMEOUT, call)
+        .await
+        .expect("the call ends");
+    let seen = seen.lock().expect("refusal").take();
+    match (outcome, seen) {
+        (Ok(()), _) => world.outcomes = Vec::from([Ok(200)]),
+        (Err(_), Some(refusal)) => world.outcomes = Vec::from([Err(refusal)]),
+        (Err(unsent), None) => world.unsent = Some(unsent),
+    }
+}
+
+#[then(expr = "the refusal's message names {string}")]
+fn then_message_names(world: &mut AnchoredPeerWorld, rule: String) {
+    let error = world
+        .outcomes
+        .first()
+        .expect("one call was made")
+        .as_ref()
+        .expect_err("the call must be refused");
+    assert!(
+        error
+            .message
+            .as_deref()
+            .is_some_and(|message| message.ends_with(&format!(": {rule}"))),
+        "{error:?}"
+    );
 }

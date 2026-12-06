@@ -241,6 +241,14 @@ impl CookieJar {
         })
     }
 
+    /// Runs `change` on the contents the jar holds, as one step: how a test
+    /// lane reads and writes the jar for a client in another process. The
+    /// values are credentials.
+    #[cfg(feature = "testkit")]
+    pub fn update_contents(&self, change: &mut dyn FnMut(&mut JarContents)) {
+        self.held.update(change);
+    }
+
     fn read<T: Default>(&self, of: impl Fn(&JarContents) -> T) -> T {
         let mut found = T::default();
         self.held.update(&mut |held| found = of(held));

@@ -12,7 +12,7 @@ class SdkFleetIdentityTest {
     companion object {
         @JvmStatic
         @BeforeClass
-        fun pin() = SdkCallKit.pin("5cc920731d5e9318a67215eb708519982670e75c29097af88460871da3af331e", "bf4ad2ef0eef7c1b159a8bf3614756c34d53526ea4a77d5cf70e51343e87d1aa")
+        fun pin() = SdkCallKit.pin("4fb60c778780e735edaa120549054c35ae04d8627489f615337f70ade40345e9", "926de4e592bfbf8519db3c712a9efcdb237c8f637215764702face81ab5a7da5")
     }
 
     @Test
@@ -34,7 +34,7 @@ class SdkFleetIdentityTest {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"INSECURE_IN_FLEET\",\"connect\":\"failed_precondition\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"This service is part of the fleet and is reached over https only.\",\"text\":\"Insecure connection refused\"},\"fr\":{\"hint\":\"This service is part of the fleet and is reached over https only.\",\"text\":\"Insecure connection refused\"}},\"message\":\"INSECURE_IN_FLEET: billing.prod.svc is a workload of the fleet and needs https\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}")
+            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"INSECURE_IN_FLEET\",\"connect\":\"failed_precondition\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"This service is part of the fleet and is reached over https only.\",\"text\":\"Insecure connection refused\"},\"fr\":{\"hint\":\"Ce service fait partie de la flotte et n’est joignable qu’en https.\",\"text\":\"Connexion non sécurisée refusée\"}},\"message\":\"INSECURE_IN_FLEET: billing.prod.svc is a workload of the fleet and needs https\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}")
             t
         }
         op(OpRef(step = 3, stepText = "the call is refused with the code \"INSECURE_IN_FLEET\"", index = 3, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"code\":\"INSECURE_IN_FLEET\"}") }
@@ -62,7 +62,7 @@ class SdkFleetIdentityTest {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"WORKLOAD_IDENTITY_UNAVAILABLE\",\"connect\":\"unavailable\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"This host has no workload identity, so the service cannot be called.\",\"text\":\"Workload identity unavailable\"},\"fr\":{\"hint\":\"This host has no workload identity, so the service cannot be called.\",\"text\":\"Workload identity unavailable\"}},\"message\":\"WORKLOAD_IDENTITY_UNAVAILABLE: billing.prod.svc is a workload of the fleet and this host has no workload identity\",\"platform\":\"SERVICE_UNAVAILABLE\",\"retryable\":true}}")
+            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"WORKLOAD_IDENTITY_UNAVAILABLE\",\"connect\":\"unavailable\",\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"This host has no workload identity, so the service cannot be called.\",\"text\":\"Workload identity unavailable\"},\"fr\":{\"hint\":\"Cet hôte n’a aucune Workload Identity, le service ne peut donc pas être appelé.\",\"text\":\"Workload Identity indisponible\"}},\"message\":\"WORKLOAD_IDENTITY_UNAVAILABLE: billing.prod.svc is a workload of the fleet and this host has no workload identity\",\"platform\":\"SERVICE_UNAVAILABLE\",\"retryable\":true}}")
             t
         }
         op(OpRef(step = 4, stepText = "the call is refused with the code \"WORKLOAD_IDENTITY_UNAVAILABLE\"", index = 4, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"code\":\"WORKLOAD_IDENTITY_UNAVAILABLE\"}") }

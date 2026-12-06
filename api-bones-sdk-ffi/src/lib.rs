@@ -7,6 +7,7 @@
 //!
 //! - [`FfiHost`]: what a native app answers, the credential and the spans.
 //! - [`FfiCallCtx`]: the trace fields and list prefetch one call carries.
+//! - [`ffi_baggage_keys`]: the baggage keys a printed trace may name.
 //! - [`FfiHandle`]: a stream or batch the host reads with `next`.
 //! - [`FfiListCall`]: a list the host reads page by page, with its first page,
 //!   prefetch and span.
@@ -29,7 +30,7 @@ mod host;
 mod list;
 mod transport;
 
-pub use ctx::FfiCallCtx;
+pub use ctx::{FfiCallCtx, ffi_baggage_keys};
 pub use error::FfiError;
 pub use format::api_bones_sdk_build_info;
 pub use handle::FfiHandle;

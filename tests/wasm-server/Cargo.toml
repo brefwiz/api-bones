@@ -20,6 +20,10 @@ buffa = { version = "0.9", features = ["json"] }
 buffa-types = { version = "0.9", features = ["json"] }
 bytes = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+# The fault peer: a TLS HTTP/2 server that mints its certificates at start-up.
+h2 = "0.4"
+rcgen = "0.13"
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
 http = "1.4.2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "time", "io-util"] }
 

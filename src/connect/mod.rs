@@ -114,8 +114,9 @@ pub use retry_after::{
     with_retry_after,
 };
 pub use retry_eligibility::{
-    connection_failure_as_unavailable, fetch_with_retry, is_connection_write_failure,
-    is_replayable_transport_failure, is_unprompted_retryable, retries_for,
+    LocalPeerRefusal, connection_failure_as_unavailable, fetch_with_retry,
+    is_connection_write_failure, is_local_peer_refusal, is_replayable_transport_failure,
+    is_unprompted_retryable, retries_for,
 };
 pub use scoped::{CallCredential, ScopeCall, ScopedClient, TokenInjector};
 pub use stream_control::{

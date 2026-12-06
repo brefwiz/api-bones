@@ -3,6 +3,7 @@ import { constants as cryptoConstants, createHash } from "node:crypto";
 import * as dns from "node:dns";
 import * as http2 from "node:http2";
 import * as net from "node:net";
+import { Duplex } from "node:stream";
 import * as tls from "node:tls";
 
 // The host half of the Node transport of the wasm core: a byte pipe over
@@ -36,6 +37,28 @@ export type ExchangeConnect =
     }
   | { readonly unix: string };
 
+/**
+ * The socket facts the exchange states of one attempt: on a rejection and on a
+ * failed body stream's error as `wire`, and to `recordWire`. A member that is
+ * not known is left out; `remoteAddress` and `remotePort` come together.
+ */
+export interface ExchangeWire {
+  /** A `WireStage` name. */
+  readonly stage: string;
+  /** An IP literal without brackets. */
+  readonly remoteAddress?: string;
+  readonly remotePort?: number;
+  readonly tlsVersion?: "TLSv1.2" | "TLSv1.3";
+  readonly alpn?: string;
+  /** The connection's cumulative total, once TCP connected. */
+  readonly bytesWritten?: number;
+  readonly bytesRead?: number;
+  /** The RST_STREAM or GOAWAY error code. */
+  readonly h2Code?: number;
+  /** The stream closed with an error code that neither a GOAWAY nor this client's own close put there. */
+  readonly streamReset?: true;
+}
+
 /** One request the core hands to the exchange. */
 export interface ExchangeRequest {
   readonly connect: ExchangeConnect;
@@ -62,6 +85,22 @@ export interface ExchangeRequest {
    * before it connects. Such a call has a connect-time chain check only through `peerAdmissible`.
    */
   readonly destinationAdmissible: ((address: string) => string | undefined) | null;
+  /**
+   * Present for a call that wants the facts of an attempt the core abandons. The exchange calls it
+   * synchronously before it tears the stream down: from the `signal`'s abort listener, and from the
+   * body stream's `cancel()`. It is not called once the exchange ended.
+   */
+  readonly recordWire: ((wire: ExchangeWire) => void) | null;
+  /**
+   * Present for a pinned call: the SPIFFE IDs, sorted, one of which the peer must present. A session
+   * serves only requests that state the same set.
+   */
+  readonly peers: readonly string[] | null;
+  /**
+   * A call nobody waits for: it never holds its session open for the process. A session it shares
+   * with another call is still held while that call holds it.
+   */
+  readonly background: boolean;
 }
 
 /** What the exchange answers: the head, and the body bytes as the server sent them. */
@@ -77,6 +116,8 @@ export interface Exchange {
   (request: ExchangeRequest): Promise<ExchangeResponse>;
   /** The core asks for no more calls of `owner`: calls in flight finish, then its connections close. */
   release(owner: string): void;
+  /** States that a session is kept per `peers` set; the core refuses a pinned call without it. */
+  readonly keysPeers: true;
 }
 
 /** An exchange with its own session pool. */
@@ -94,13 +135,15 @@ interface Entry {
   readonly session: http2.ClientHttp2Session;
   /** Settles when the connection (including its TLS handshake) is usable. */
   readonly ready: Promise<void>;
+  /** What its socket states; null for the unix socket, which states nothing. */
+  readonly socket: SocketState | null;
   /** Calls that hold the session open for the process: connecting, or a stream read from. */
   active: number;
 }
 
 interface Group {
   readonly owner: string;
-  /** The newest generation seen on this (owner, connect). */
+  /** The newest generation seen on this (owner, connect, peers). */
   newest: number;
   readonly entries: Map<string, Entry>;
 }
@@ -109,10 +152,140 @@ function abortError(): DOMException {
   return new DOMException("the call was aborted", "AbortError");
 }
 
-/** Rejects with an AbortError when `signal` aborts first. */
-function until<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+/** How far a connection got, and what it learned on the way. */
+interface SocketState {
+  phase: "dns" | "tcp_connect" | "tls_handshake" | "connected";
+  remote?: { readonly remoteAddress: string; readonly remotePort: number };
+  tlsVersion?: "TLSv1.2" | "TLSv1.3";
+  alpn?: string;
+  /** The TCP socket whose bytes are counted. */
+  counters?: net.Socket;
+}
+
+function remoteOf(address: string | undefined, port: number | undefined): SocketState["remote"] {
+  // A zone names an interface of this host and is no part of the address.
+  const remoteAddress = address?.split("%")[0] ?? "";
+  return net.isIP(remoteAddress) === 0 || port === undefined ? undefined : { remoteAddress, remotePort: port };
+}
+
+/** The state of a connection to `host` before its socket exists. */
+function dialing(host: string, port: number): SocketState {
+  return net.isIP(host) === 0 ? { phase: "dns" } : { phase: "tcp_connect", remote: remoteOf(host, port) };
+}
+
+/** Follows the TCP connection of `tcp` into `state`; `secure` says a TLS handshake follows it. */
+function watchTcp(tcp: net.Socket, state: SocketState, port: number, secure: boolean): void {
+  state.counters = tcp;
+  const resolved = (address: string) => {
+    state.phase = "tcp_connect";
+    state.remote = remoteOf(address, port) ?? state.remote;
+  };
+  tcp.on("lookup", (error, address) => {
+    if (error === null && state.remote === undefined) resolved(address);
+  });
+  tcp.on("connectionAttempt", resolved);
+  tcp.once("connect", () => {
+    state.phase = secure ? "tls_handshake" : "connected";
+    state.remote = remoteOf(tcp.remoteAddress, tcp.remotePort) ?? state.remote;
+  });
+}
+
+/** Follows the handshake of `socket` into `state`. */
+function watchTls(socket: tls.TLSSocket, state: SocketState): void {
+  socket.once("secureConnect", () => {
+    const version = socket.getProtocol();
+    state.phase = "connected";
+    if (version === "TLSv1.2" || version === "TLSv1.3") state.tlsVersion = version;
+    if (typeof socket.alpnProtocol === "string") state.alpn = socket.alpnProtocol;
+  });
+}
+
+/** The byte stream TLS runs over, so that the counters stay those of `tcp` however the connection ends. */
+function carrier(tcp: net.Socket): Duplex {
+  const stream = new Duplex({
+    read: () => void tcp.resume(),
+    write: (chunk: Buffer, _encoding, done) => {
+      // The peer's end already ended `tcp`: the connection is closing and takes no more bytes.
+      if (tcp.writableEnded) return done();
+      tcp.write(chunk, (error) => done(error ? (tcp.errored ?? error) : null));
+    },
+    final: (done) => void tcp.end(() => done()),
+    destroy: (error, done) => {
+      tcp.destroy();
+      done(error);
+    },
+  });
+  tcp.on("data", (chunk: Buffer) => {
+    if (!stream.push(chunk)) tcp.pause();
+  });
+  tcp.once("end", () => stream.push(null));
+  tcp.on("error", (error) => stream.destroy(error));
+  tcp.once("close", () => {
+    // After an end the bytes still buffered are read first.
+    if (!tcp.readableEnded) stream.destroy();
+  });
+  return stream;
+}
+
+/** One call on one connection: what it adds to the connection's state. */
+interface Attempt {
+  readonly socket: SocketState | null;
+  /** The connection was established before this call picked it. */
+  readonly reused: boolean;
+  /** The request's END_STREAM was handed to the connection. */
+  sent: boolean;
+  /** The response head arrived. */
+  headed: boolean;
+}
+
+/** The facts of `attempt` as they stand now. */
+function wireOf(attempt: Attempt, h2Code?: number): ExchangeWire | undefined {
+  const state = attempt.socket;
+  if (state === null) return undefined;
+  const connected = state.phase === "connected";
+  const progress = attempt.headed ? "after_response_head" : attempt.sent ? "after_request_write" : "before_request_write";
+  const bytesWritten = state.counters?.bytesWritten;
+  const bytesRead = state.counters?.bytesRead;
+  // Bytes are counted from the moment TCP connected.
+  const counted = connected || state.phase === "tls_handshake";
+  return {
+    stage: connected ? `${attempt.reused ? "reused_" : ""}${progress}` : state.phase,
+    ...state.remote,
+    ...(state.tlsVersion === undefined ? {} : { tlsVersion: state.tlsVersion }),
+    ...(state.alpn === undefined ? {} : { alpn: state.alpn }),
+    ...(counted && Number.isSafeInteger(bytesWritten) ? { bytesWritten } : {}),
+    ...(counted && Number.isSafeInteger(bytesRead) ? { bytesRead } : {}),
+    ...(h2Code === undefined || h2Code === 0 ? {} : { h2Code }),
+  };
+}
+
+/**
+ * `reason` carrying `wire`. One connection error reaches every stream of its
+ * session, so a reason that already carries facts is copied, not overwritten.
+ */
+function stating(reason: unknown, wire: ExchangeWire | undefined): unknown {
+  if (wire === undefined || !(reason instanceof Error || reason instanceof DOMException)) return reason;
+  if (!("wire" in reason)) return Object.assign(reason, { wire });
+  const copy = new Error(reason.message, { cause: reason });
+  copy.name = reason.name;
+  const { code, neverRan } = reason as { code?: unknown; neverRan?: unknown };
+  return Object.assign(copy, { wire }, code === undefined ? {} : { code }, neverRan === undefined ? {} : { neverRan });
+}
+
+/** Hands the facts of an attempt the caller abandons to the core. */
+function record(request: ExchangeRequest, wire: ExchangeWire | undefined): void {
+  if (wire === undefined) return;
+  try {
+    request.recordWire?.(wire);
+  } catch {
+    // Recording never fails a call or keeps its stream from being torn down.
+  }
+}
+
+/** Rejects with an AbortError when `signal` aborts first, after `abandoned` stated it. */
+function until<T>(work: Promise<T>, signal: AbortSignal, abandoned: () => unknown): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(abortError());
+    const onAbort = () => reject(abandoned());
     signal.addEventListener("abort", onAbort, { once: true });
     work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
   });
@@ -180,7 +353,7 @@ function guardedLookup(admit: (address: string) => string | undefined): net.Look
 }
 
 /** The TLS socket of one connection. `hold` is the request's peer check, dropped as soon as the handshake ended. */
-function secureSocket(host: string, port: number, servername: string, material: TlsMaterial, hold: { admit: ExchangeRequest["peerAdmissible"] }, destination: ExchangeRequest["destinationAdmissible"]): tls.TLSSocket {
+function secureSocket(host: string, port: number, servername: string, material: TlsMaterial, hold: { admit: ExchangeRequest["peerAdmissible"] }, destination: ExchangeRequest["destinationAdmissible"], state: SocketState): tls.TLSSocket {
   const options: tls.ConnectionOptions = {
     host,
     port,
@@ -218,13 +391,34 @@ function secureSocket(host: string, port: number, servername: string, material: 
       return refused;
     }
   }
-  const socket = tls.connect(options);
+  const tcp = net.connect({ host, port, lookup: options.lookup });
+  watchTcp(tcp, state, port, true);
   if (destination !== null) {
-    socket.once("connect", () => {
-      const refusal = destination(socket.remoteAddress ?? "");
-      if (refusal !== undefined) socket.destroy(refusedDestination(refusal));
+    // Listens before TLS queues its first bytes, so a refused destination is sent none.
+    tcp.once("connect", () => {
+      const refusal = destination(tcp.remoteAddress ?? "");
+      if (refusal !== undefined) tcp.destroy(refusedDestination(refusal));
     });
   }
+  const socket = tls.connect({ ...options, socket: carrier(tcp) });
+  watchTls(socket, state);
+  // As a TCP socket: the end of the peer ends this side too.
+  socket.allowHalfOpen = false;
+  // A TLS socket over a stream holds no handle: the process is held by the TCP socket.
+  let held = true;
+  const keep = (want: boolean) => () => {
+    held = want;
+    if (want) tcp.ref();
+    else tcp.unref();
+    return socket;
+  };
+  socket.ref = keep(true);
+  socket.unref = keep(false);
+  // Each address the dial tries has a handle of its own, referenced until told otherwise.
+  tcp.once("connect", () => {
+    if (!held) tcp.unref();
+  });
+  socket.once("close", () => tcp.destroy());
   const release = () => {
     hold.admit = null;
   };
@@ -239,10 +433,13 @@ function secureSocket(host: string, port: number, servername: string, material: 
 
 /** The sessions a peer ended with a GOAWAY carrying an error: it says nothing about what ran. */
 const failedByPeer = new WeakSet<http2.ClientHttp2Session>();
+/** The sessions a GOAWAY reached, whatever its code. */
+const toldToGoAway = new WeakSet<http2.ClientHttp2Session>();
 
 function open(request: ExchangeRequest): Entry {
   const { connect } = request;
   let session: http2.ClientHttp2Session;
+  let state: SocketState | null = null;
   if ("unix" in connect) {
     const path = connect.unix;
     session = http2.connect("http://localhost", { createConnection: () => net.connect({ path }) });
@@ -253,10 +450,18 @@ function open(request: ExchangeRequest): Entry {
     const hold = { admit: request.peerAdmissible };
     // The connection factory outlives the handshake; it must not keep the whole request (and its peer check) reachable.
     const destination = request.destinationAdmissible;
+    const seen = dialing(host, port);
+    state = seen;
     session =
       material === null
-        ? http2.connect(authorityOf(host, port, false))
-        : http2.connect(authorityOf(host, port, true), { createConnection: () => secureSocket(host, port, servername, material, hold, destination) });
+        ? http2.connect(authorityOf(host, port, false), {
+            createConnection: () => {
+              const socket = net.connect({ host, port });
+              watchTcp(socket, seen, port, false);
+              return socket;
+            },
+          })
+        : http2.connect(authorityOf(host, port, true), { createConnection: () => secureSocket(host, port, servername, material, hold, destination, seen) });
   }
   const ready = new Promise<void>((resolve, reject) => {
     session.once("connect", () => resolve());
@@ -267,9 +472,10 @@ function open(request: ExchangeRequest): Entry {
   // Failures reach the calls through `ready` and their streams.
   session.on("error", () => undefined);
   session.on("goaway", (code: number) => {
+    toldToGoAway.add(session);
     if (code !== http2.constants.NGHTTP2_NO_ERROR) failedByPeer.add(session);
   });
-  return { generation: request.generation, session, ready, active: 0 };
+  return { generation: request.generation, session, ready, socket: state, active: 0 };
 }
 
 function outgoing(request: ExchangeRequest): http2.OutgoingHttpHeaders {
@@ -295,11 +501,15 @@ function incoming(head: http2.IncomingHttpHeaders): Array<[string, string]> {
  * the session is idle. A call holds the session while it connects and while its
  * body is being read; `hold(false)` lets go of it, `hold(true)` takes it again.
  * A session nobody holds is unreferenced at once: it stays pooled for the next
- * call and does not keep the process alive. The Workload API session is never held: it is read for
- * the life of the process and unreferenced when opened.
+ * call and does not keep the process alive. A background call never holds it. The Workload API
+ * session is never held: it is read for the life of the process and unreferenced when opened.
  */
 function retain(request: ExchangeRequest, entry: Entry): (held: boolean) => void {
-  if ("unix" in request.connect) return () => undefined;
+  if ("unix" in request.connect || request.background) {
+    // A session this call opened is still referenced; one another call holds stays so.
+    if (entry.active === 0 && !entry.session.destroyed) entry.session.unref();
+    return () => undefined;
+  }
   let held = false;
   const hold = (want: boolean) => {
     if (want === held) return;
@@ -336,24 +546,46 @@ function streamOn(session: http2.ClientHttp2Session, request: ExchangeRequest): 
 }
 
 /** Sends the request on `session` and answers once the head arrived; the body streams on. */
-function send(session: http2.ClientHttp2Session, request: ExchangeRequest, hold: (held: boolean) => void, done: () => void): Promise<ExchangeResponse> {
+function send(session: http2.ClientHttp2Session, request: ExchangeRequest, attempt: Attempt, hold: (held: boolean) => void, done: () => void): Promise<ExchangeResponse> {
   const { signal } = request;
   const stream = streamOn(session, request);
+  stream.once("finish", () => {
+    attempt.sent = true;
+  });
   if (request.body.byteLength > 0) stream.end(request.body);
 
   let rejectHead: (reason: unknown) => void = () => undefined;
   const head = new Promise<http2.IncomingHttpHeaders>((resolve, reject) => {
     rejectHead = reject;
-    stream.once("response", resolve);
+    stream.once("response", (headers) => {
+      attempt.headed = true;
+      resolve(headers);
+    });
   });
   let bodyOpen = true;
   let ended = false;
+  // The exchange ended, by its body's end or a failure: there is nothing left to abandon.
+  let over = false;
+  // This client gave the stream up, so the code it closes with is not the peer's.
+  let cancelled = false;
   let failBody: (reason: unknown) => void = () => undefined;
-  const fail = (reason: unknown) => {
+  const fail = (reason: unknown, wire = wireOf(attempt, stream.rstCode)) => {
+    over = true;
     // The peer refused the stream, or its clean GOAWAY excluded it.
     const refused = !failedByPeer.has(session) && stream.rstCode === http2.constants.NGHTTP2_REFUSED_STREAM;
-    rejectHead(refused ? neverRan(reason) : reason);
-    failBody(reason);
+    const reset = !cancelled && !session.destroyed && !toldToGoAway.has(session) && (stream.rstCode ?? 0) !== 0;
+    const stated = stating(reason, reset && wire !== undefined ? { ...wire, streamReset: true as const } : wire);
+    rejectHead(refused ? neverRan(stated) : stated);
+    failBody(stated);
+  };
+  /** Gives the stream up for the caller: its facts are read and recorded before it is torn down. */
+  const abandon = (): ExchangeWire | undefined => {
+    const wire = wireOf(attempt);
+    if (!over) record(request, wire);
+    over = true;
+    cancelled = true;
+    cancelStream(stream);
+    return wire;
   };
 
   const body = new ReadableStream<Uint8Array>(
@@ -381,6 +613,7 @@ function send(session: http2.ClientHttp2Session, request: ExchangeRequest, hold:
             return;
           }
           ended = true;
+          over = true;
           if (!bodyOpen) return;
           bodyOpen = false;
           controller.close();
@@ -392,18 +625,18 @@ function send(session: http2.ClientHttp2Session, request: ExchangeRequest, hold:
       },
       cancel() {
         bodyOpen = false;
-        cancelStream(stream);
+        abandon();
       },
     },
     { highWaterMark: 1 },
   );
 
   const onAbort = () => {
-    cancelStream(stream);
-    fail(abortError());
+    const wire = abandon();
+    fail(abortError(), wire);
   };
   signal.addEventListener("abort", onAbort, { once: true });
-  stream.on("error", fail);
+  stream.on("error", (error) => fail(error));
   stream.once("close", () => {
     signal.removeEventListener("abort", onAbort);
     if (!ended) fail(new Error(`the stream closed before it ended (code ${stream.rstCode ?? "none"})`));
@@ -419,15 +652,15 @@ export function createNodeExchange(): NodeExchange {
   const groups = new Map<string, Group>();
 
   /** The session that serves `request`, and whether the pool keeps it. */
-  function sessionFor(request: ExchangeRequest): { entry: Entry; pooled: boolean; forget: () => void } {
-    const key = JSON.stringify([request.owner, connectOf(request.connect, request.destinationAdmissible !== null)]);
+  function sessionFor(request: ExchangeRequest): { entry: Entry; pooled: boolean; reused: boolean; forget: () => void } {
+    const key = JSON.stringify([request.owner, connectOf(request.connect, request.destinationAdmissible !== null), request.peers]);
     let group = groups.get(key);
     if (group === undefined) {
       group = { owner: request.owner, newest: request.generation, entries: new Map() };
       groups.set(key, group);
     }
     // A request minted under an older generation than one already seen is served by a session of its own.
-    if (request.generation < group.newest) return { entry: open(request), pooled: false, forget: () => undefined };
+    if (request.generation < group.newest) return { entry: open(request), pooled: false, reused: false, forget: () => undefined };
     if (request.generation > group.newest) {
       group.newest = request.generation;
       for (const [name, older] of group.entries) {
@@ -443,13 +676,16 @@ export function createNodeExchange(): NodeExchange {
     const forgetting = (kept: Entry) => () => {
       if (entries.get(name) === kept) entries.delete(name);
     };
-    if (existing !== undefined && !existing.session.closed && !existing.session.destroyed) return { entry: existing, pooled: true, forget: forgetting(existing) };
+    if (existing !== undefined && !existing.session.closed && !existing.session.destroyed) {
+      // A call that joins a dial in progress reports the dial's own stages.
+      return { entry: existing, pooled: true, reused: existing.socket?.phase === "connected", forget: forgetting(existing) };
+    }
     const entry = open(request);
     entries.set(name, entry);
     const drop = forgetting(entry);
     entry.session.once("close", drop);
     entry.ready.catch(drop);
-    return { entry, pooled: true, forget: drop };
+    return { entry, pooled: true, reused: false, forget: drop };
   }
 
   function release(owner: string): void {
@@ -463,11 +699,16 @@ export function createNodeExchange(): NodeExchange {
 
   const call = async (request: ExchangeRequest): Promise<ExchangeResponse> => {
     if (request.signal.aborted) throw abortError();
-    const { entry, pooled, forget } = sessionFor(request);
+    const { entry, pooled, reused, forget } = sessionFor(request);
+    const attempt: Attempt = { socket: entry.socket, reused, sent: false, headed: false };
     const hold = retain(request, entry);
     try {
-      await until(entry.ready, request.signal);
-      return await send(entry.session, request, hold, () => {
+      await until(entry.ready, request.signal, () => {
+        const wire = wireOf(attempt);
+        record(request, wire);
+        return stating(abortError(), wire);
+      });
+      return await send(entry.session, request, attempt, hold, () => {
         hold(false);
         if (!pooled) entry.session.close();
       });
@@ -479,11 +720,12 @@ export function createNodeExchange(): NodeExchange {
         forget();
         entry.session.close();
       }
-      throw error;
+      // A failure of the stream already states its facts; one before the stream states them here.
+      throw error instanceof Error && "wire" in error ? error : stating(error, wireOf(attempt));
     }
   };
   // Frozen: what is installed in the slot, `release` included, cannot be replaced.
-  const exchange: Exchange = Object.freeze(Object.assign(call, { release }));
+  const exchange: Exchange = Object.freeze(Object.assign(call, { release, keysPeers: true as const }));
 
   return {
     exchange,

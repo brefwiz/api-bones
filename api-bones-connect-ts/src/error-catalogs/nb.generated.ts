@@ -48,7 +48,17 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.validation.length.title": "Lengden er ikke tillatt.",
   "bones.validation.format.title": "Formatet er ugyldig.",
   "bones.validation.email.title": "Skriv inn en gyldig e-postadresse.",
+  "bones.errors.INSECURE_IN_FLEET.title": "Usikker tilkobling ble avvist",
+  "bones.errors.INSECURE_IN_FLEET.description": "Denne tjenesten er en del av flåten og kan bare nås via https.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "Arbeidslastidentitet er ikke tilgjengelig",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "Denne verten har ingen arbeidslastidentitet, så tjenesten kan ikke kalles.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "Arbeidslastidentiteten kan ikke brukes",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "Arbeidslastidentiteten til denne kalleren angir ingen tjeneste, så kalleren kan ikke kalle flåten.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "Tjenestens identitet ble avvist",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "Tjenesten som svarte, er ikke den som ble kalt, så kallet ble stoppet.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "Klientidentitet mangler",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "Denne kalleren har ingen klientidentitet å legge frem og kan derfor ikke koble til en annen server."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Denne kalleren har ingen klientidentitet å legge frem og kan derfor ikke koble til en annen server.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "Tjenestens sertifikat ble avvist",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "Sertifikatkjeden til tjenesten som svarte, besto ikke kallerens kontroller, så kallet ble stoppet."
 };
 export default catalog;

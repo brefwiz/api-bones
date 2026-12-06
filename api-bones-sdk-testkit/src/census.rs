@@ -70,6 +70,18 @@ pub fn owed_idioms(catalogs: bool) -> Vec<&'static str> {
     owed
 }
 
+/// The idiom of the foreign side asking a host interface the caller
+/// implements, lent for the call that takes it.
+pub const BORROWED_INTERFACE: &str = "host.interface.borrowed";
+
+/// [`BORROWED_INTERFACE`] for an interface the SDK retains after its call.
+pub const RETAINED_INTERFACE: &str = "host.interface.retained";
+
+/// The idioms a lane held to the host-interface surface alone must carry, in
+/// place of [`IDIOMS`]: awaiting a call, and being asked back of an interface
+/// of each lifetime.
+pub const HOST_INTERFACE_IDIOMS: [&str; 3] = ["await", BORROWED_INTERFACE, RETAINED_INTERFACE];
+
 /// What the foreign side said about itself in its first report.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Provenance {

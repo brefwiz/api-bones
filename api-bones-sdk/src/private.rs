@@ -28,6 +28,13 @@ pub use api_bones_i18n::{
 pub use buffa::MessageName;
 pub use serde_json;
 
+/// The `bones.sdk.v1.CredentialPeers` bytes of the peers the credential object
+/// `source` declares.
+#[must_use]
+pub fn object_peers<T: api_bones_batch::CredentialSource>(source: &T) -> Vec<u8> {
+    crate::call::peers::encode(source.peers())
+}
+
 /// What the credential object `source` answers a host that asks it, as the
 /// bytes of a `bones.sdk.v1.CredentialAnswer`.
 ///
@@ -48,7 +55,7 @@ pub async fn object_credential<T: api_bones_batch::CredentialSource>(
 pub use crate::boundary::{
     credential_read, decode_batch_chunk, decode_call_error, decode_page, encode_batch_chunk,
     encode_build_info, encode_call_error, encode_format_refused, encode_format_text, encode_page,
-    span_end, span_start, span_started,
+    encode_unaddressed_call_error, span_end, span_start, span_started,
 };
 
 /// Decodes the message a host sent, refusing any field the message does not
@@ -285,11 +292,10 @@ mod browser {
     use std::task::{Context, Poll};
 
     use api_bones_rt::MaybeSend;
-    use futures_util::future::{Either, select};
     use futures_util::task::noop_waker_ref;
     use wasm_bindgen::JsValue;
 
-    use crate::call::AbortFlag;
+    use crate::call::{AbortFlag, offering};
     use crate::error::Error;
     use crate::handle::Handle;
 
@@ -459,20 +465,16 @@ mod browser {
 
     /// A promise that resolves to what `future` yields and rejects with the
     /// `bones.sdk.v1.CallError` bytes as a `Uint8Array`. An abort of `signal`
-    /// drops `future` and rejects with `canceled`.
+    /// rejects with `canceled`: the call `future` makes takes the abort and
+    /// states the socket facts of its send, and while no call holds it
+    /// `future` is dropped.
     pub fn promise(
         signal: Option<web_sys::AbortSignal>,
         future: impl Future<Output = Result<JsValue, Error>> + 'static,
     ) -> js_sys::Promise {
         let abort = AbortFlag::from_signal(signal.as_ref());
         wasm_bindgen_futures::future_to_promise(async move {
-            let future = relayed(future);
-            let outcome = {
-                match select(abort.aborted(), Box::pin(future)).await {
-                    Either::Left(_) => Err(Error::canceled()),
-                    Either::Right((outcome, _)) => outcome,
-                }
-            };
+            let outcome = offering(abort, relayed(future)).await;
             outcome.map_err(|error| {
                 js_sys::Uint8Array::from(crate::boundary::encode_call_error(&error).as_slice())
                     .into()
@@ -609,6 +611,7 @@ mod tests {
 
     #[test]
     fn a_boundary_version_other_than_the_cores_is_refused() {
+        assert_eq!(BOUNDARY, 3);
         assert!(check_boundary(BOUNDARY, BOUNDARY).is_ok());
         for (wrapper, runtime) in [(BOUNDARY + 1, BOUNDARY), (BOUNDARY, BOUNDARY + 1)] {
             let error = check_boundary(wrapper, runtime).expect_err("stale");

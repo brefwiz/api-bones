@@ -46,6 +46,16 @@
   "bones.validation.length.title": "Länge ist nicht zulässig.",
   "bones.validation.format.title": "Format ist ungültig.",
   "bones.validation.email.title": "Geben Sie eine gültige E-Mail-Adresse ein.",
+  "bones.errors.INSECURE_IN_FLEET.title": "Unsichere Verbindung abgelehnt",
+  "bones.errors.INSECURE_IN_FLEET.description": "Dieser Dienst gehört zur Flotte und ist ausschließlich über https erreichbar.",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.title": "Workload-Identität nicht verfügbar",
+  "bones.errors.WORKLOAD_IDENTITY_UNAVAILABLE.description": "Dieser Host hat keine Workload-Identität, daher kann der Dienst nicht aufgerufen werden.",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.title": "Workload-Identität unbrauchbar",
+  "bones.errors.UNUSABLE_PEER_IDENTITY.description": "Die Workload-Identität dieses Aufrufers benennt keinen Dienst, daher kann er die Flotte nicht aufrufen.",
+  "bones.errors.PEER_IDENTITY_REFUSED.title": "Dienstidentität abgelehnt",
+  "bones.errors.PEER_IDENTITY_REFUSED.description": "Der antwortende Dienst ist nicht der aufgerufene, daher wurde der Aufruf abgebrochen.",
   "bones.errors.NO_CLIENT_IDENTITY.title": "Client-Identität fehlt",
-  "bones.errors.NO_CLIENT_IDENTITY.description": "Dieser Aufrufer hat keine Client-Identität, die er vorweisen kann, und kann sich deshalb nicht mit einem anderen Server verbinden."
+  "bones.errors.NO_CLIENT_IDENTITY.description": "Dieser Aufrufer hat keine Client-Identität, die er vorweisen kann, und kann sich deshalb nicht mit einem anderen Server verbinden.",
+  "bones.errors.PEER_CHAIN_REFUSED.title": "Dienstzertifikat abgelehnt",
+  "bones.errors.PEER_CHAIN_REFUSED.description": "Die Zertifikatskette des antwortenden Dienstes hat die Prüfungen des Aufrufers nicht bestanden, daher wurde der Aufruf abgebrochen."
 }

@@ -5,17 +5,28 @@
  * The runtime is reached through its package entry alone. Every message the
  * Rust core hands it (`bones.sdk.v1.CallError`, `SpanStart`, `SpanEnd`) is
  * built here as protobuf bytes and read back from the bytes the runtime
- * answers: the runtime makes no network call.
+ * answers. The only network traffic is the Node exchange's, to a loopback
+ * server.
  */
 
 import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { createServer, type Http2Server, type ServerHttp2Session, type ServerHttp2Stream } from "node:http2";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { inspect } from "node:util";
 
-import { create, fromBinary, toBinary, type MessageInitShape } from "@bufbuild/protobuf";
-import { timestampFromMs } from "@bufbuild/protobuf/wkt";
+import { create, createFileRegistry, fromBinary, toBinary, type Message, type MessageInitShape } from "@bufbuild/protobuf";
+import {
+  FieldDescriptorProto_Label,
+  FieldDescriptorProto_Type,
+  FileDescriptorSetSchema,
+  file_google_protobuf_timestamp,
+  timestampFromMs,
+} from "@bufbuild/protobuf/wkt";
 import { FORMAT_LOCALES } from "@brefwiz/api-bones-i18n";
 import { After, Before, BeforeAll, Given, Then, When, World, type DataTable } from "@cucumber/cucumber";
 import { ROOT_CONTEXT, SpanStatusCode, context, createTraceState, propagation, trace } from "@opentelemetry/api";
@@ -36,15 +47,18 @@ import {
   lazyOnce,
   mapCallError,
   makeErrorFormatter,
+  sealRedacted,
   wasmInput,
   type CallCtx,
   type ErrorCatalog,
   type FormatErrorBinding,
   type FormattedError,
+  type Redactions,
   type SdkClientIdentity,
   type SdkHost,
   type SdkSession,
 } from "@brefwiz/api-bones-sdk-runtime";
+import { echoFields, init } from "@brefwiz/api-bones-test-service-sdk";
 import {
   CallErrorSchema,
   PageFailure_Kind,
@@ -137,8 +151,15 @@ interface RuntimeWorld extends World {
   exampleLocales?: string[];
   identitySession?: SdkSession;
   host?: SdkHost;
+  peerServer?: PeerServer;
+  watchStream?: ServerHttp2Stream;
+  watchEnd?: NodeJS.Timeout;
+  watchProcess?: WatchProcess;
   corpusLocales?: string[];
   catalogLocales?: string[];
+  claim?: Claim;
+  claimBytes?: Uint8Array;
+  echoed?: ReturnType<typeof echoFields>;
 }
 
 /** Names the runtime whose Intl data the expected texts were derived from, so a mismatch can be read against it. Diagnostic only. */
@@ -157,6 +178,9 @@ Before({ tags: "@sdk-runtime" }, function () {
 });
 
 After({ tags: "@sdk-runtime" }, async function (this: RuntimeWorld) {
+  this.watchProcess?.child.kill("SIGKILL");
+  clearTimeout(this.watchEnd);
+  if (this.peerServer !== undefined) await closePeerServer(this.peerServer);
   if (this.wasmDir !== undefined) await rm(this.wasmDir, { recursive: true, force: true });
   lane.reset();
   context.disable();
@@ -739,6 +763,229 @@ Then("the runtime boundary is {int}", function (this: RuntimeWorld, boundary: nu
   assert.equal(RUNTIME_BOUNDARY, boundary);
 });
 
+// --- exchange peer sets ---
+
+/** A loopback h2c server with the sessions it accepted and the requests it answered. */
+interface PeerServer {
+  server: Http2Server;
+  port: number;
+  sessions: ServerHttp2Session[];
+  requests: number;
+}
+
+/** The function the runtime installs for the core to send each request through. */
+type InstalledExchange = ((request: object) => Promise<{ status: number; body: ReadableStream<Uint8Array> }>) & {
+  keysPeers: unknown;
+  release(owner: string): void;
+};
+
+const PEER_OWNER = "sdk-runtime-peer-sets";
+
+/** The installed exchange, found in its global slot by the peer-set keying it declares. */
+function installedExchange(): InstalledExchange {
+  const slots = Object.getOwnPropertySymbols(globalThis).map((slot) => (globalThis as unknown as Record<symbol, unknown>)[slot]);
+  const found = slots.find((value): value is InstalledExchange => typeof value === "function" && "keysPeers" in value);
+  assert.ok(found !== undefined, "no exchange that keys sessions by peer set is installed");
+  return found;
+}
+
+async function closePeerServer({ server, sessions }: PeerServer): Promise<void> {
+  installedExchange().release(PEER_OWNER);
+  for (const session of sessions) session.destroy();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+}
+
+Given("a server that counts the sessions it accepts", async function (this: RuntimeWorld) {
+  const server = createServer();
+  const peerServer: PeerServer = { server, port: 0, sessions: [], requests: 0 };
+  server.on("session", (session) => peerServer.sessions.push(session));
+  server.on("stream", (stream) => {
+    peerServer.requests += 1;
+    stream.respond({ ":status": 200 });
+    stream.end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address !== null && typeof address === "object", "the server has no port");
+  peerServer.port = address.port;
+  this.peerServer = peerServer;
+});
+
+When(
+  "the installed exchange sends it requests of one owner pinned to {string}, then {string}, then {string}",
+  async function (this: RuntimeWorld, first: string, second: string, third: string) {
+    assert.ok(this.peerServer !== undefined, "no server given");
+    const { port } = this.peerServer;
+    const exchange = installedExchange();
+    for (const peer of [first, second, third]) {
+      const response = await exchange({
+        connect: { tcp: { host: "127.0.0.1", port, servername: "127.0.0.1", tls: null } },
+        owner: PEER_OWNER,
+        generation: 0,
+        method: "POST",
+        path: "/",
+        headers: [],
+        body: new Uint8Array(),
+        signal: new AbortController().signal,
+        peerAdmissible: null,
+        destinationAdmissible: null,
+        peers: [peer],
+        background: false,
+      });
+      assert.equal(response.status, 200);
+      await new Response(response.body).arrayBuffer();
+    }
+  },
+);
+
+Then("the server answered {int} requests over {int} sessions", function (this: RuntimeWorld, requests: number, sessions: number) {
+  assert.deepEqual(
+    { requests: this.peerServer?.requests, sessions: this.peerServer?.sessions.length },
+    { requests, sessions },
+  );
+});
+
+// --- background and foreground watches ---
+
+/** A Node process of its own reading a watch, and how it ended once it has. */
+interface WatchProcess {
+  child: ChildProcess;
+  exited: Promise<number | NodeJS.Signals | null>;
+  output: { stdout: string; stderr: string };
+}
+
+/** `promise`, or `late` once `millis` have passed. */
+async function within<T, L>(millis: number, promise: Promise<T>, late: L): Promise<T | L> {
+  const timer = new AbortController();
+  try {
+    return await Promise.race([promise, delay(millis, late, { signal: timer.signal })]);
+  } finally {
+    timer.abort();
+  }
+}
+
+/**
+ * Starts a Node process that reads the first message of a watch through the
+ * installed exchange and leaves the next read pending. An interval holds the
+ * process until that read is pending, so afterwards the watch is its only open
+ * work. Resolves once the process says so.
+ */
+async function readWatch(world: RuntimeWorld, background: boolean): Promise<void> {
+  assert.ok(world.peerServer !== undefined, "no server given");
+  const request = {
+    connect: { tcp: { host: "127.0.0.1", port: world.peerServer.port, servername: "127.0.0.1", tls: null } },
+    owner: PEER_OWNER,
+    generation: 0,
+    method: "POST",
+    path: "/",
+    headers: [],
+    peerAdmissible: null,
+    destinationAdmissible: null,
+    peers: [],
+    background,
+  };
+  const program = `
+    await import("@brefwiz/api-bones-sdk-runtime");
+    const exchange = Object.getOwnPropertySymbols(globalThis)
+      .map((slot) => globalThis[slot])
+      .find((value) => typeof value === "function" && "keysPeers" in value);
+    const hold = setInterval(() => {}, 1000);
+    const response = await exchange({ ...${JSON.stringify(request)}, body: new Uint8Array(), signal: new AbortController().signal });
+    const reader = response.body.getReader();
+    const first = await reader.read();
+    if (first.done) throw new Error("the watch ended before its first message");
+    void reader.read();
+    process.stdout.write("reading\\n");
+    clearInterval(hold);
+  `;
+  const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", program], {
+    cwd: fileURLToPath(new URL("..", import.meta.url)),
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const output = { stdout: "", stderr: "" };
+  const exited = new Promise<number | NodeJS.Signals | null>((resolve) => child.once("close", (code, signal) => resolve(code ?? signal)));
+  world.watchProcess = { child, exited, output };
+  const reading = new Promise<"reading">((resolve) => {
+    child.stdout.on("data", (chunk: Buffer) => {
+      output.stdout += chunk.toString();
+      if (output.stdout.includes("reading\n")) resolve("reading");
+    });
+  });
+  child.stderr.on("data", (chunk: Buffer) => (output.stderr += chunk.toString()));
+  const first = await within(30_000, Promise.race([reading, exited]), "silent");
+  assert.ok(output.stdout.includes("reading\n"), `the process never read the watch (${first}): ${output.stderr}`);
+}
+
+/** How long after its one message the ending server keeps a watch open. */
+const WATCH_ENDS_AFTER_MS = 3_000;
+
+/** A server that sends a watch one message, then ends it `endsAfter` milliseconds later, or never. */
+async function serveWatch(world: RuntimeWorld, endsAfter?: number): Promise<void> {
+  const server = createServer();
+  const peerServer: PeerServer = { server, port: 0, sessions: [], requests: 0 };
+  server.on("session", (session) => {
+    peerServer.sessions.push(session);
+    session.on("error", () => undefined);
+  });
+  server.on("stream", (stream) => {
+    peerServer.requests += 1;
+    world.watchStream = stream;
+    stream.on("error", () => undefined);
+    stream.respond({ ":status": 200 });
+    stream.write("first");
+    if (endsAfter !== undefined) world.watchEnd = setTimeout(() => stream.end(), endsAfter);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address !== null && typeof address === "object", "the server has no port");
+  peerServer.port = address.port;
+  world.peerServer = peerServer;
+}
+
+Given("a server that sends a watch one message and keeps it open", async function (this: RuntimeWorld) {
+  await serveWatch(this);
+});
+
+Given("a server that sends a watch one message and ends it 3 seconds later", async function (this: RuntimeWorld) {
+  await serveWatch(this, WATCH_ENDS_AFTER_MS);
+});
+
+/** Whether the server's own side ended the watch. Node also ends a stream whose reader went away, and marks it aborted. */
+function serverEndedWatch(world: RuntimeWorld): boolean {
+  assert.ok(world.watchStream !== undefined, "the server received no watch");
+  return world.watchStream.writableEnded && !world.watchStream.aborted;
+}
+
+When("a Node process is left reading a background watch of that server", { timeout: 40_000 }, async function (this: RuntimeWorld) {
+  await readWatch(this, true);
+});
+
+When("a Node process is left reading a foreground watch of that server", { timeout: 40_000 }, async function (this: RuntimeWorld) {
+  await readWatch(this, false);
+});
+
+Then("the Node process exits by itself while the server still keeps the watch open", { timeout: 15_000 }, async function (this: RuntimeWorld) {
+  assert.ok(this.watchProcess !== undefined, "no process is reading");
+  const ended = await within(10_000, this.watchProcess.exited, "still running");
+  assert.equal(ended, 0, `the process ended ${ended}: ${this.watchProcess.output.stderr}`);
+  assert.equal(this.peerServer?.requests, 1);
+  assert.equal(serverEndedWatch(this), false, "the server ended the watch");
+});
+
+Then("the Node process is still running while the server keeps the watch open", async function (this: RuntimeWorld) {
+  assert.ok(this.watchProcess !== undefined, "no process is reading");
+  const ended = await within(1_000, this.watchProcess.exited, "still running");
+  assert.equal(ended, "still running", `the process ended ${ended}: ${this.watchProcess.output.stderr}`);
+  assert.equal(this.watchStream?.writableEnded, false, "the server ended the watch");
+});
+
+Then("the Node process exits by itself after the server has ended the watch", { timeout: 15_000 }, async function (this: RuntimeWorld) {
+  assert.ok(this.watchProcess !== undefined, "no process is reading");
+  const ended = await within(10_000, this.watchProcess.exited, "still running");
+  assert.equal(ended, 0, `the process ended ${ended}: ${this.watchProcess.output.stderr}`);
+  assert.equal(serverEndedWatch(this), true, "the server never ended the watch");
+});
+
 // --- wasm loader input ---
 
 Given("a wasm module file on disk", async function (this: RuntimeWorld) {
@@ -758,3 +1005,142 @@ Then("the loader input is the bytes of the file", function (this: RuntimeWorld) 
   assert.ok(input instanceof Uint8Array, "the input is not bytes");
   assert.deepEqual(Array.from(input), Array.from(this.wasmBytes ?? []));
 });
+
+// --- redaction ---
+
+function claimField(name: string, number: number, type: FieldDescriptorProto_Type, typeName?: string) {
+  return { name, number, type, typeName, label: FieldDescriptorProto_Label.OPTIONAL };
+}
+
+/** A claim as a wrapper answers it: a bearer token, and a nested basis holding a digest. */
+const claimRegistry = createFileRegistry(
+  create(FileDescriptorSetSchema, {
+    file: [
+      file_google_protobuf_timestamp.proto,
+      {
+        name: "claim.proto",
+        package: "runtime.v1",
+        syntax: "proto3",
+        dependency: ["google/protobuf/timestamp.proto"],
+        messageType: [
+          { name: "Basis", field: [claimField("digest", 1, FieldDescriptorProto_Type.BYTES)] },
+          {
+            name: "Claim",
+            field: [
+              claimField("run_token", 1, FieldDescriptorProto_Type.STRING),
+              claimField("automation_id", 2, FieldDescriptorProto_Type.STRING),
+              claimField("basis", 3, FieldDescriptorProto_Type.MESSAGE, ".runtime.v1.Basis"),
+              claimField("uses", 4, FieldDescriptorProto_Type.UINT64),
+              claimField("expires", 5, FieldDescriptorProto_Type.MESSAGE, ".google.protobuf.Timestamp"),
+            ],
+          },
+        ],
+      },
+    ],
+  }),
+);
+
+const claimSchema = claimRegistry.getMessage("runtime.v1.Claim")!;
+
+/** The table a generated wrapper holds for the claim. */
+const claimRedactions: Redactions = {
+  "runtime.v1.Basis": { redacted: [{ name: "digest" }] },
+  "runtime.v1.Claim": { redacted: [{ name: "runToken" }], nested: [{ name: "basis" }] },
+};
+
+type Claim = Message & { runToken: string; automationId: string; basis: { digest: Uint8Array } };
+
+function bytesOf(list: string): Uint8Array {
+  return Uint8Array.from(list.split(",").map(Number));
+}
+
+function answeredClaim(world: RuntimeWorld): Claim {
+  assert.ok(world.claim !== undefined, "no claim answered");
+  return world.claim;
+}
+
+function printsOf(value: unknown): string[] {
+  return [JSON.stringify(value), inspect(value, { depth: null })];
+}
+
+Given(
+  "an answered claim with the run token {string}, the digest bytes {string} and the automation id {string}",
+  function (this: RuntimeWorld, runToken: string, digest: string, automationId: string) {
+    const sent = create(claimSchema, { runToken, automationId, basis: { digest: bytesOf(digest) } });
+    this.claimBytes = toBinary(claimSchema, sent);
+    this.claim = fromBinary(claimSchema, this.claimBytes) as Claim;
+  },
+);
+
+When("the answer is sealed with the redaction table of its type", function (this: RuntimeWorld) {
+  this.claim = sealRedacted(claimRedactions, answeredClaim(this));
+});
+
+Then("its JSON and its inspect output show {string} and {string}", function (this: RuntimeWorld, first: string, second: string) {
+  for (const out of printsOf(answeredClaim(this))) {
+    assert.ok(out.includes(first) && out.includes(second), out);
+  }
+});
+
+Then("neither output shows {string} or {string}", function (this: RuntimeWorld, first: string, second: string) {
+  for (const out of printsOf(answeredClaim(this))) {
+    assert.ok(!out.includes(first) && !out.includes(second), out);
+  }
+});
+
+Then(
+  "the JSON and the inspect output of its nested basis show {string} and neither shows {string}",
+  function (this: RuntimeWorld, shown: string, hidden: string) {
+    for (const out of printsOf(answeredClaim(this).basis)) {
+      assert.ok(out.includes(shown) && !out.includes(hidden), out);
+    }
+  },
+);
+
+When(
+  "the test service's generated wrapper echoes the name {string} with the note {string}",
+  async function (this: RuntimeWorld, name: string, note: string) {
+    await init();
+    this.echoed = echoFields(name, 7, true, 2.5, -42n, note, -3, 9007199254740993n);
+  },
+);
+
+Then(
+  "the echoed answer's JSON and inspect output show {string} and {string} and never {string}",
+  function (this: RuntimeWorld, first: string, second: string, hidden: string) {
+    assert.ok(this.echoed !== undefined, "nothing echoed");
+    for (const out of printsOf(this.echoed)) {
+      assert.ok(out.includes(first) && out.includes(second) && !out.includes(hidden), out);
+    }
+  },
+);
+
+Then("the caller still reads the echoed note {string}", function (this: RuntimeWorld, note: string) {
+  assert.equal(this.echoed?.note, note);
+});
+
+Then("the claim still reads the run token {string} and the digest bytes {string}", function (this: RuntimeWorld, runToken: string, digest: string) {
+  assert.equal(answeredClaim(this).runToken, runToken);
+  assert.deepEqual(Array.from(answeredClaim(this).basis.digest), Array.from(bytesOf(digest)));
+});
+
+Then("the claim encodes to the bytes it encoded to before it was sealed", function (this: RuntimeWorld) {
+  assert.deepEqual(toBinary(claimSchema, answeredClaim(this)), this.claimBytes);
+});
+
+Given(
+  "an answered claim carrying the use count {string} and expiring at {string} seconds",
+  function (this: RuntimeWorld, uses: string, seconds: string) {
+    const sent = create(claimSchema, { uses: BigInt(uses), expires: { seconds: BigInt(seconds) } });
+    this.claim = fromBinary(claimSchema, toBinary(claimSchema, sent)) as Claim;
+  },
+);
+
+Then(
+  "its JSON writes the use count {string} and the expiry seconds {string} as strings",
+  function (this: RuntimeWorld, uses: string, seconds: string) {
+    const written = JSON.parse(JSON.stringify(answeredClaim(this))) as { uses: unknown; expires: { seconds: unknown } };
+    assert.equal(written.uses, uses);
+    assert.equal(written.expires.seconds, seconds);
+  },
+);

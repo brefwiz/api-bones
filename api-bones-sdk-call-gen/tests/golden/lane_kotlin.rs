@@ -7,7 +7,7 @@
 use std::path::Path;
 
 use crate::common::descriptor;
-use crate::common::lane::{Lane, shared_lane_tests};
+use crate::common::lane::{HOST_TAKING, Lane, shared_lane_tests};
 
 const SURFACE: &str =
     include_str!("../../../api-bones-sdk-gen/tests/fixtures/wrapper-kotlin/api-surface.kt.txt");
@@ -25,6 +25,7 @@ fn lane() -> Lane {
         indent: "    ",
         listed: |export| format!("    \"{export}\" to \""),
         arms,
+        unarmed: &HOST_TAKING,
     }
 }
 

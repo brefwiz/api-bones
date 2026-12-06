@@ -18,7 +18,7 @@ use std::sync::{Arc, OnceLock};
 use api_bones_sdk::lane;
 use api_bones_sdk_ffi::FfiHost;
 
-use crate::census::{self, Census, owed_idioms};
+use crate::census::{self, Census};
 use crate::lane::ForeignLane;
 use crate::pump::{Contract, Core};
 use crate::wire;
@@ -209,7 +209,7 @@ fn conclude(core: &Core, census: &Census, passed: bool, evidence: Option<&Path>)
         eprintln!("the lane run ended: {why}");
         return 2;
     }
-    let owed = owed_idioms(core.contract().catalogs());
+    let owed = core.contract().owed_idioms();
     let census_green = match census.finish(&core.contract().required(), &owed, evidence) {
         Ok(summary) => {
             println!(
@@ -233,7 +233,7 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
-    use crate::census::{Provenance, Subject};
+    use crate::census::{Provenance, Subject, owed_idioms};
     use crate::host::LaneHost;
     use crate::pump::fixtures::{command, contract, good_hello, hello, pull};
     use crate::wire::pb;
@@ -407,6 +407,52 @@ mod tests {
             LaneHarness::start(&[], catalog_runner(), catalog_census(&[])).expect("starts");
         let hello = catalog_hello(true, owed_idioms(true));
         assert_eq!(exit_code(&harness, hello).await, 0);
+    }
+
+    /// The exit code of a lane held to the host-interface surface alone whose
+    /// census carries `idioms`.
+    async fn host_interface_exit_code(idioms: &[&'static str]) -> i32 {
+        let census = leaked();
+        census.set_provenance(Provenance {
+            lane: "typescript".to_owned(),
+            ..Provenance::default()
+        });
+        census
+            .record(
+                "a step",
+                "typescript",
+                Subject::Export("a__claim".to_owned()),
+            )
+            .report();
+        for &idiom in idioms {
+            census
+                .record("a step", "typescript", Subject::Idiom(idiom))
+                .report();
+        }
+        let surface = crate::pump::HOST_INTERFACE_SURFACE;
+        let contract =
+            crate::pump::Contract::surfaced([("a__claim", crate::pump::Shape::Await, surface)])
+                .executing([surface])
+                .expect("surfaces");
+        let runner = Runner::new(contract, |_| Box::pin(async { true }));
+        let harness = LaneHarness::start(&[], runner, census).expect("starts");
+        let hello = hello("typescript", &["a__claim"], &owed_idioms(false));
+        exit_code(&harness, hello).await
+    }
+
+    #[tokio::test]
+    async fn a_host_interface_lane_missing_a_host_idiom_makes_the_census_red() {
+        assert_eq!(
+            host_interface_exit_code(&census::HOST_INTERFACE_IDIOMS).await,
+            0
+        );
+        for missing in [census::BORROWED_INTERFACE, census::RETAINED_INTERFACE] {
+            let carried: Vec<_> = census::HOST_INTERFACE_IDIOMS
+                .into_iter()
+                .filter(|idiom| *idiom != missing)
+                .collect();
+            assert_eq!(host_interface_exit_code(&carried).await, 1, "{missing}");
+        }
     }
 
     #[tokio::test]

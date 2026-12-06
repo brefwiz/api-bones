@@ -9,4 +9,4 @@ installEntryCookieJar(() => cookieJar());
 
 export * from "./index.js";
 export { cookieJar };
-export type { Exchange, ExchangeConnect, ExchangeRequest, ExchangeResponse, NodeExchange, TlsMaterial } from "./node-exchange.js";
+export type { Exchange, ExchangeConnect, ExchangeRequest, ExchangeResponse, ExchangeWire, NodeExchange, TlsMaterial } from "./node-exchange.js";
