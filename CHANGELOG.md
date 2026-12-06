@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [34.0.1] - 2026-12-06
+
+### Other
+
+- *(connect-ts,i18n-ts)* keep what the eager path needs apart from what only lazy chunks load
+
 ## [34.0.0] - 2026-12-06
 
 ### Added
