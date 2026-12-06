@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [34.0.0] - 2026-12-06
+
+### Added
+
+- *(sdk)* [**breaking**] redaction, peer policy, pinned peers, baggage and Node call routing in the Rust core
+
 ## [33.0.1] - 2026-12-06
 
 ### Fixed

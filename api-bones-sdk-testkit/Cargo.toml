@@ -7,7 +7,7 @@
 # of an SDK crate.
 [package]
 name = "api-bones-sdk-testkit"
-version = "0.6.1"
+version = "0.7.0"
 edition = "2024"
 publish = ["brefwiz"]
 authors = ["Gregoire Salingue"]
@@ -42,9 +42,9 @@ lane = [
 ]
 
 [dependencies]
-api-bones-batch = { version = "0.19.1", path = "../api-bones-batch", registry = "brefwiz", optional = true }
-api-bones-sdk = { version = "0.14.1", path = "../api-bones-sdk", registry = "brefwiz", features = ["testkit"], optional = true }
-api-bones-sdk-ffi = { version = "0.9.1", path = "../api-bones-sdk-ffi", registry = "brefwiz", features = ["testkit"], optional = true }
+api-bones-batch = { version = "0.20.0", path = "../api-bones-batch", registry = "brefwiz", optional = true }
+api-bones-sdk = { version = "0.15.0", path = "../api-bones-sdk", registry = "brefwiz", features = ["testkit"], optional = true }
+api-bones-sdk-ffi = { version = "0.10.0", path = "../api-bones-sdk-ffi", registry = "brefwiz", features = ["testkit"], optional = true }
 async-trait = { version = "0.1", optional = true }
 buffa = { version = "0.9", optional = true }
 buffa-types = { version = "0.9", optional = true }
@@ -62,6 +62,6 @@ uniffi = { version = "0.31", features = ["tokio"], optional = true }
 tracing = "0.1.44"
 
 [build-dependencies]
-api-bones-protos = { version = "0.13.0", path = "../api-bones-protos", registry = "brefwiz", optional = true }
+api-bones-protos = { version = "0.14.0", path = "../api-bones-protos", registry = "brefwiz", optional = true }
 connectrpc-build = { version = "0.9", default-features = false, optional = true }
 protox = { version = "0.9", optional = true }
