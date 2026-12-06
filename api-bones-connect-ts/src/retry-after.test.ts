@@ -2,7 +2,8 @@
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, it } from "vitest";
 
-import { encodeErrorInfo, ERROR_INFO_TYPE } from "./error-info.js";
+import { encodeErrorInfo } from "./error-encode.js";
+import { ERROR_INFO_TYPE } from "./error-info.js";
 import {
   RETRY_INFO_TYPE,
   decodeRetryInfo,

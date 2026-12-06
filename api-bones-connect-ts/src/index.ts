@@ -24,17 +24,21 @@ export {
 } from "./backoff.js";
 
 export {
-  BonesError,
-  ERROR_INFO_TYPE,
-  MAX_ERROR_INFOS,
   ErrorArgError,
   MAX_ERROR_ARGS,
   MAX_ERROR_ARG_STRING_BYTES,
+  validateErrorArgs,
+  type ErrorArg,
+  type ErrorArgReason,
+  type ErrorArgRule,
+} from "./error-args.js";
+export { encodeErrorInfo, encodeValidationFailure } from "./error-encode.js";
+export {
+  BonesError,
+  ERROR_INFO_TYPE,
+  MAX_ERROR_INFOS,
   decodeErrorInfo,
   decodeValidationFailure,
-  encodeValidationFailure,
-  validateErrorArgs,
-  encodeErrorInfo,
   errorInfoOf,
   errorInfosOf,
   errorToken,
@@ -42,9 +46,6 @@ export {
   VALIDATION_FAILURE_TYPE,
   violationsOf,
   type CarriesErrorInfo,
-  type ErrorArg,
-  type ErrorArgReason,
-  type ErrorArgRule,
   type ErrorInfo,
   type ValidationFailureDetail,
 } from "./error-info.js";

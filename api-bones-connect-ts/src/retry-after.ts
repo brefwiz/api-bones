@@ -22,7 +22,8 @@
 
 import { Code, ConnectError } from "@connectrpc/connect";
 
-import { putLen, putVarint, wireFields } from "./wire.js";
+import { wireFields } from "./wire.js";
+import { putLen, putVarint } from "./wire-write.js";
 
 /** The fully-qualified protobuf name of the detail message. */
 export const RETRY_INFO_TYPE = "google.rpc.RetryInfo";

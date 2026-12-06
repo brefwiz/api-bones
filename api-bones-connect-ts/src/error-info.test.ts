@@ -6,21 +6,18 @@ import {
   BonesError,
   ERROR_INFO_TYPE,
   decodeErrorInfo,
-  encodeErrorInfo,
   errorInfoOf,
   errorInfosOf,
-  ErrorArgError,
-  MAX_ERROR_ARGS,
   MAX_ERROR_INFOS,
   decodeValidationFailure,
-  encodeValidationFailure,
   errorToken,
   messageWithToken,
   VALIDATION_FAILURE_TYPE,
   violationsOf,
-  type ErrorArg,
   type ErrorInfo,
 } from "./error-info.js";
+import { ErrorArgError, MAX_ERROR_ARGS, type ErrorArg } from "./error-args.js";
+import { encodeErrorInfo, encodeValidationFailure } from "./error-encode.js";
 
 const FULL: ErrorInfo = { code: "GRANT_MISSING", emitter: "payments" };
 

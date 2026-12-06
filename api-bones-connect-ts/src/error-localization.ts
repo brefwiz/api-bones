@@ -15,17 +15,15 @@ import { parse, TYPE, type MessageFormatElement } from "@formatjs/icu-messagefor
 import { IntlMessageFormat, type Formats } from "intl-messageformat";
 
 import BONES_EN from "./error-catalogs/en.generated.js";
+import { ErrorArgError, validateErrorArgs, type ErrorArg } from "./error-args.js";
 import {
   decodeValidationFailureKept,
-  ErrorArgError,
   errorInfoOf,
-  validateErrorArgs,
   VALIDATION_FAILURE_TYPE,
-  type ErrorArg,
   type ErrorInfo,
 } from "./error-info.js";
 
-export { ErrorArgError, type ErrorArgRule } from "./error-info.js";
+export { ErrorArgError, type ErrorArgRule } from "./error-args.js";
 export {
   canonicalTag,
   DEFAULT_LOCALE,

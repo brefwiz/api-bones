@@ -23,10 +23,12 @@ if (!catalogs[BASE]) throw new Error("catalogs/errors/en.json is missing");
 
 // The locale lists are the ones @brefwiz/api-bones-i18n negotiates over,
 // read from its source so embedding does not wait for that package's build.
-const registry = readFileSync(join(here, "..", "..", "api-bones-i18n-ts", "src", "locale.ts"), "utf8");
+const registry = ["locale.ts", "negotiate.ts"]
+  .map((file) => readFileSync(join(here, "..", "..", "api-bones-i18n-ts", "src", file), "utf8"))
+  .join("\n");
 const listOf = (name) => {
   const listed = new RegExp(`export const ${name}[^=]*=\\s*\\[([^\\]]*)\\]`).exec(registry);
-  if (!listed) throw new Error(`${name} not found in api-bones-i18n-ts/src/locale.ts`);
+  if (!listed) throw new Error(`${name} not found in api-bones-i18n-ts/src/locale.ts or negotiate.ts`);
   return [...listed[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
 };
 const shipped = [...listOf("PLATFORM_LOCALES"), ...listOf("KEPT_LOCALES")];
