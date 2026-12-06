@@ -1,31 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
- * Protobuf wire primitives: varint and length-delimited writers and a
- * field-by-field reader. A leaf module, so a bundle that only frames or
- * reads wire bytes carries neither the error decoders nor the localizer.
+ * Protobuf wire reader: a field-by-field decoder. A leaf module, so a bundle
+ * that only reads wire bytes carries none of the writers (`wire-write.ts`),
+ * the error encoders or the localizer.
  */
-
-/** Append `value` as an unsigned 64-bit varint. */
-export function putVarint(out: number[], value: bigint): void {
-  let rest = BigInt.asUintN(64, value);
-  while (rest > 0x7fn) {
-    out.push(Number(rest & 0x7fn) | 0x80);
-    rest >>= 7n;
-  }
-  out.push(Number(rest));
-}
-
-/** Append a length-delimited `field` carrying `payload`. */
-export function putLen(out: number[], field: number, payload: ArrayLike<number>): void {
-  out.push((field << 3) | 2);
-  putVarint(out, BigInt(payload.length));
-  for (let i = 0; i < payload.length; i++) out.push(payload[i]);
-}
-
-/** Append a string `field`; an empty string is omitted, as proto3 specifies. */
-export function putString(out: number[], field: number, value: string): void {
-  if (value !== "") putLen(out, field, new TextEncoder().encode(value));
-}
 
 function takeVarint(bytes: Uint8Array, at: number): [number, number] | undefined {
   let value = 0;

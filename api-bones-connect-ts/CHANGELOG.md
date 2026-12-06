@@ -11,6 +11,7 @@
 
 ### Changed
 
+- The error decoders no longer import the encoders: argument bounds live in their own module and the wire writers apart from the wire reader, and the argument-free `ErrorInfo` encoder a third module, so a client that only decodes errors carries none of them, and a page whose eager chunk stamps a batch error shares no module with the lazily loaded error renderer. The package exports are unchanged.
 - The platform error catalogs' loader table is fetched on the first non-English `loadErrorCatalog` instead of with the barrel, so only the English catalog is in a page's eager graph. `loadErrorCatalog` was already asynchronous; `localize` is unchanged.
 - `listCall` sends `bones-list-cache: 1` only when a revision cache is configured; without one the header is never sent, and a per-call `cache: "bypass"` never sends it.
 - **BREAKING** Require `@brefwiz/spiffe-client` `^0.46.0` and take the peer path rule from the caller: `clientTlsIdentityFor`, `workloadClientTlsIdentity`, `workloadPeerFor` and `workloadPeer` gain a required `pathRule: PeerPathRule` parameter, and an in-fleet `configureNodeConnectTransport` needs `pathRule` (a `pinnedPeer` carries its own). The caller injects the peer path rule; api-bones never defaults it. The identity `clientTlsIdentityFor` returns carries the SPIFFE client's server verification (`checkServerIdentity`, `rejectUnauthorized`, `allowPartialTrustChain`), so on both HTTP versions an in-fleet handshake refuses a server whose path the rule refuses or whose SPIFFE ID is outside the caller's trust domain.

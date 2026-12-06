@@ -3,7 +3,8 @@ import * as localePackage from "@brefwiz/api-bones-i18n";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, it, vi } from "vitest";
 
-import { encodeErrorInfo, encodeValidationFailure, ERROR_INFO_TYPE, VALIDATION_FAILURE_TYPE } from "./error-info.js";
+import { encodeErrorInfo, encodeValidationFailure } from "./error-encode.js";
+import { ERROR_INFO_TYPE, VALIDATION_FAILURE_TYPE } from "./error-info.js";
 import {
   errorArgs,
   ErrorArgError,

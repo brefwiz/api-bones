@@ -21,31 +21,8 @@
 
 import type { ConnectError } from "@connectrpc/connect";
 
-import {
-  ErrorArgError,
-  MAX_ERROR_ARGS,
-  MAX_ERROR_ARG_STRING_BYTES,
-  encodeErrorCode,
-  encodeErrorInfo,
-  putArgs,
-  validateErrorArgs,
-  type ErrorArg,
-  type ErrorArgReason,
-  type ErrorArgRule,
-} from "./error-encode.js";
-import { putString, wireFields, type WireValue } from "./wire.js";
-
-export {
-  ErrorArgError,
-  MAX_ERROR_ARGS,
-  MAX_ERROR_ARG_STRING_BYTES,
-  encodeErrorCode,
-  encodeErrorInfo,
-  validateErrorArgs,
-  type ErrorArg,
-  type ErrorArgReason,
-  type ErrorArgRule,
-};
+import { ErrorArgError, validateErrorArgs, type ErrorArg } from "./error-args.js";
+import { wireFields, type WireValue } from "./wire.js";
 
 /** The fully-qualified protobuf name of the detail message. */
 export const ERROR_INFO_TYPE = "bones.v1.ErrorInfo";
@@ -204,22 +181,6 @@ export interface ValidationFailureDetail {
   rule: string;
   /** Typed arguments of the message for `rule`, keyed by placeholder name. */
   args?: ReadonlyMap<string, ErrorArg>;
-}
-
-/**
- * Protobuf wire bytes of a validation failure.
- *
- * @throws {@link ErrorArgError} when the arguments break the bounds.
- */
-export function encodeValidationFailure(failure: ValidationFailureDetail): Uint8Array {
-  const args = failure.args ?? new Map<string, ErrorArg>();
-  validateErrorArgs(args);
-  const out: number[] = [];
-  putString(out, 1, failure.field);
-  putString(out, 2, failure.message);
-  putString(out, 3, failure.rule);
-  putArgs(out, 4, args);
-  return Uint8Array.from(out);
 }
 
 /**

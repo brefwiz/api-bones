@@ -26,7 +26,7 @@ function staticImports(file: string): string[] {
   return specifiers.map((specifier) => resolve(dirname(file), specifier.replace(/\.js$/, ".ts")));
 }
 
-function staticGraph(entry: string): string[] {
+function staticGraph(entry: string, root = src): string[] {
   const seen = new Set<string>();
   const pending = [entry];
   while (pending.length > 0) {
@@ -35,8 +35,10 @@ function staticGraph(entry: string): string[] {
     seen.add(file);
     pending.push(...staticImports(file));
   }
-  return [...seen].map((file) => relative(src, file)).sort();
+  return [...seen].map((file) => relative(root, file)).sort();
 }
+
+const i18nSrc = join(src, "..", "..", "api-bones-i18n-ts", "src");
 
 // The packages the built modules of an entry's graph load: the compiler's own
 // output, where an import used only as a type is already gone.
@@ -66,12 +68,38 @@ describe("static import graph", () => {
   });
 
   it("keeps the error decoders and renderer out of the batch and retry-after wire path", () => {
-    for (const entry of ["batch-primitives.ts", "retry-after.ts"]) {
+    for (const [entry, wire] of [["batch-primitives.ts", "wire-write.ts"], ["retry-after.ts", "wire.ts"]] as const) {
       const graph = staticGraph(join(src, entry));
-      expect(graph).toContain("wire.ts");
+      expect(graph).toContain(wire);
       expect(graph).not.toContain("error-info.ts");
       expect(graph).not.toContain("error-localization.ts");
     }
+  });
+
+  it("keeps the error encoders and wire writers out of the client decode path", () => {
+    for (const entry of ["error-info.ts", "error-localization.ts"]) {
+      const graph = staticGraph(join(src, entry));
+      expect(graph).toContain("error-args.ts");
+      expect(graph).toContain("wire.ts");
+      expect(graph).not.toContain("error-encode.ts");
+      expect(graph).not.toContain("wire-write.ts");
+    }
+  });
+
+  it("keeps the code-only encoder a leaf the decode path never shares", () => {
+    // `platform-client` reaches `batchError` and so `error-code-encode`; the
+    // error decoders and renderer reach the argument bounds and the wire reader.
+    // A bundler hoists a module both sides import into the eager chunk whole, so
+    // the two paths share only what neither can leave out.
+    expect(staticGraph(join(src, "error-code-encode.ts"))).toEqual(["error-code-encode.ts", "wire-write.ts"]);
+    expect(staticGraph(join(src, "batch-primitives.ts"))).toContain("error-code-encode.ts");
+    for (const entry of ["error-info.ts", "error-localization.ts"]) {
+      expect(staticGraph(join(src, entry))).not.toContain("error-code-encode.ts");
+    }
+  });
+
+  it("keeps the wire reader free of the writers and the argument bounds", () => {
+    expect(staticGraph(join(src, "wire.ts"))).toEqual(["wire.ts"]);
   });
 
   it("loads neither Connect nor protobuf to render an error", () => {
@@ -89,5 +117,12 @@ describe("static import graph", () => {
 
   it("walks the graph it claims to: the barrel reaches the retry entry", () => {
     expect(staticGraph(join(src, "index.ts"))).toContain("retry.ts");
+  });
+
+  it("keeps the platform locale registry free of negotiation", () => {
+    const graph = (entry: string) => staticGraph(join(i18nSrc, entry), i18nSrc);
+    expect(graph("locale.ts")).toEqual(["locale.ts"]);
+    expect(graph("negotiate.ts")).toEqual(["locale.ts", "negotiate.ts"]);
+    expect(graph("index.ts")).toEqual(["index.ts", "locale.ts", "negotiate.ts"]);
   });
 });
