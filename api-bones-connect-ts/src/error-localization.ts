@@ -4,10 +4,13 @@
  * the owner's catalog. Rendering is synchronous; non-`en` platform catalogs
  * load per locale through `loadErrorCatalog`. The Rust counterpart is the
  * `api-bones-i18n` crate and both answer `tests/features/error_localization.feature`.
+ *
+ * Nothing from Connect or protobuf is loaded at run time, so rendering an error
+ * costs a page no transport code: Connect is imported for its types only.
  */
 
 import { DEFAULT_LOCALE, FORMAT_LOCALES, negotiateLocale, UI_LOCALES } from "@brefwiz/api-bones-i18n";
-import { Code, ConnectError } from "@connectrpc/connect";
+import type { Code, ConnectError } from "@connectrpc/connect";
 import { parse, TYPE, type MessageFormatElement } from "@formatjs/icu-messageformat-parser";
 import { IntlMessageFormat, type Formats } from "intl-messageformat";
 
@@ -218,20 +221,37 @@ const PLATFORM_CODES: ReadonlyArray<readonly [string, number]> = [
   ["GATEWAY_TIMEOUT", 504],
 ];
 
+/** Keyed by the numeric value of Connect's `Code`. */
 const CONNECT_CODES: Readonly<Record<number, string>> = {
-  [Code.Unauthenticated]: "UNAUTHORIZED",
-  [Code.PermissionDenied]: "FORBIDDEN",
-  [Code.NotFound]: "RESOURCE_NOT_FOUND",
-  [Code.AlreadyExists]: "RESOURCE_ALREADY_EXISTS",
-  [Code.ResourceExhausted]: "RATE_LIMITED",
-  [Code.FailedPrecondition]: "PRECONDITION_FAILED",
-  [Code.InvalidArgument]: "VALIDATION_FAILED",
-  [Code.Unavailable]: "SERVICE_UNAVAILABLE",
-  [Code.DeadlineExceeded]: "GATEWAY_TIMEOUT",
-  [Code.Unimplemented]: "NOT_IMPLEMENTED",
-  [Code.Aborted]: "CONFLICT",
-  [Code.OutOfRange]: "UNPROCESSABLE_ENTITY",
+  [16 satisfies Code.Unauthenticated]: "UNAUTHORIZED",
+  [7 satisfies Code.PermissionDenied]: "FORBIDDEN",
+  [5 satisfies Code.NotFound]: "RESOURCE_NOT_FOUND",
+  [6 satisfies Code.AlreadyExists]: "RESOURCE_ALREADY_EXISTS",
+  [8 satisfies Code.ResourceExhausted]: "RATE_LIMITED",
+  [9 satisfies Code.FailedPrecondition]: "PRECONDITION_FAILED",
+  [3 satisfies Code.InvalidArgument]: "VALIDATION_FAILED",
+  [14 satisfies Code.Unavailable]: "SERVICE_UNAVAILABLE",
+  [4 satisfies Code.DeadlineExceeded]: "GATEWAY_TIMEOUT",
+  [12 satisfies Code.Unimplemented]: "NOT_IMPLEMENTED",
+  [10 satisfies Code.Aborted]: "CONFLICT",
+  [11 satisfies Code.OutOfRange]: "UNPROCESSABLE_ENTITY",
 };
+
+/**
+ * The structural test `ConnectError` applies to `instanceof`, so an error from
+ * any copy of Connect is recognised.
+ */
+function isConnectError(value: unknown): value is ConnectError {
+  if (!(value instanceof Error) || value.name !== "ConnectError") return false;
+  const error = value as Error & { code?: unknown; details?: unknown; rawMessage?: unknown };
+  return (
+    typeof error.code === "number" &&
+    Array.isArray(error.details) &&
+    typeof error.rawMessage === "string" &&
+    "metadata" in error &&
+    "cause" in error
+  );
+}
 
 function platformOfProblem(type: unknown, status: unknown): string {
   const slug = typeof type === "string" ? type.split(/[:/]/).pop() : undefined;
@@ -287,7 +307,7 @@ function isGeneratedFailure(value: unknown): value is GeneratedValidationFailure
 }
 
 function identityOf(error: Localizable): Identity {
-  if (error instanceof ConnectError) {
+  if (isConnectError(error)) {
     const platform = CONNECT_CODES[error.code] ?? "INTERNAL_SERVER_ERROR";
     const info = errorInfoOf(error);
     return info
@@ -308,7 +328,7 @@ function identityOf(error: Localizable): Identity {
 
 /** The validation failures of a refused call, in the order the error carries them. */
 export function violationsOf(error: ConnectError | ProblemJson): Violation[] {
-  if (error instanceof ConnectError) {
+  if (isConnectError(error)) {
     const found: Violation[] = [];
     for (const detail of error.details) {
       const { type, value } = detail as { type?: unknown; value?: unknown };

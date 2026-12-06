@@ -7,6 +7,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 const src = dirname(fileURLToPath(import.meta.url));
@@ -37,6 +38,21 @@ function staticGraph(entry: string): string[] {
   return [...seen].map((file) => relative(src, file)).sort();
 }
 
+// The packages the built modules of an entry's graph load: the compiler's own
+// output, where an import used only as a type is already gone.
+function builtPackageImports(entry: string): string[] {
+  const found = new Set<string>();
+  for (const file of staticGraph(entry)) {
+    const { outputText } = ts.transpileModule(readFileSync(join(src, file), "utf8"), {
+      compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020, removeComments: true },
+    });
+    for (const match of outputText.matchAll(/^\s*(?:import|export)\s+(?:[^;'"]*?\bfrom\s+)?["']([^."'][^"']*)["']/gm)) {
+      found.add(match[1]!);
+    }
+  }
+  return [...found].sort();
+}
+
 describe("static import graph", () => {
   it("keeps the retry entry free of the barrel", () => {
     expect(pkg.exports["./retry"]?.import).toBe("./dist/retry.js");
@@ -56,6 +72,14 @@ describe("static import graph", () => {
       expect(graph).not.toContain("error-info.ts");
       expect(graph).not.toContain("error-localization.ts");
     }
+  });
+
+  it("loads neither Connect nor protobuf to render an error", () => {
+    expect(builtPackageImports(join(src, "error-localization.ts"))).toEqual([
+      "@brefwiz/api-bones-i18n",
+      "@formatjs/icu-messageformat-parser",
+      "intl-messageformat",
+    ]);
   });
 
   it("keeps every catalog but English out of the barrel's eager graph", () => {

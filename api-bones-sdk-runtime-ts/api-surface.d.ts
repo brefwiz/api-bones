@@ -40,6 +40,10 @@ export declare function decodePage<Desc extends DescMessage>(delivered: Uint8Arr
  * reported as a failed precondition of that id.
  */
 export declare function decodeBatchChunk<Desc extends DescMessage>(bytes: Uint8Array, schema: Desc): BatchItem<MessageShape<Desc>>[];
+// ===== ./cookie-jar.d.ts =====
+import type { SdkCookieJar } from "./session.js";
+/** A holder whose inspection and serialisation show no value. */
+export declare function cookieJar(pageOrigin?: string): SdkCookieJar;
 // ===== ./errors.d.ts =====
 /**
  * The error model a generated wrapper raises. The Rust core sorts every
@@ -47,6 +51,17 @@ export declare function decodeBatchChunk<Desc extends DescMessage>(bytes: Uint8A
  */
 /** One typed argument of an error message, as the wrapper revives it. */
 export type ErrorArg = string | bigint | number | Date;
+/** One field violation of a refused request. */
+export interface Violation {
+    /** The JSON Pointer (RFC 6901) to the offending field; empty for the request as a whole. */
+    readonly field: string;
+    /** The diagnostic text, for logs. Clients render `formatError` instead. */
+    readonly message: string;
+    /** The machine-readable rule that failed, such as `min_length`; empty when it names none. */
+    readonly rule: string;
+    /** The arguments of the message for `rule`, keyed by placeholder name. */
+    readonly args: Readonly<Record<string, ErrorArg>>;
+}
 /** The fields the Rust core reports for a failed call. */
 export interface BonesErrorInit {
     /** The emitted error code, such as `GRANT_MISSING`. */
@@ -66,6 +81,8 @@ export interface BonesErrorInit {
      * `retry-after`; absent when it named none.
      */
     readonly retryAfterMs?: number;
+    /** The field violations the refusal carried, in detail order. */
+    readonly violations?: readonly Violation[];
 }
 /** A failed call. A generated wrapper extends it once per service. */
 export declare class BonesError extends Error {
@@ -77,6 +94,8 @@ export declare class BonesError extends Error {
     readonly args: Readonly<Record<string, ErrorArg>>;
     /** The wait the refusal named, in milliseconds; `null` when it named none. */
     readonly retryAfterMs: number | null;
+    /** The field violations the refusal carried, in detail order; empty when it carried none. */
+    readonly violations: readonly Violation[];
     constructor(init: BonesErrorInit);
 }
 /** Why a page of a list could not be delivered. */
@@ -98,7 +117,7 @@ export declare class PageError extends BonesError {
 /** Whether the server refused the list's position rather than the call itself. */
 export declare function isCursorRejected(error: unknown): boolean;
 // ===== ./format-error.d.ts =====
-import type { BonesError } from "./errors.js";
+import type { BonesError, Violation } from "./errors.js";
 /** What {@link FormatErrorBinding.resolve_error} answers: the patterns of the first catalog key that resolves, in the locale Rust negotiated. */
 export interface Resolved {
     readonly tag: string;
@@ -110,19 +129,21 @@ export interface Resolved {
     readonly hintPattern?: string;
     readonly args: Readonly<Record<string, unknown>>;
 }
-/** The identity fields of a refusal, the only input that crosses the binding. */
+/** The identity fields of a refusal or of one of its violations, the only input that crosses the binding. */
 export interface ResolveInput {
     readonly code: string;
     readonly emitter: string;
     readonly platform: string;
     readonly args: Readonly<Record<string, unknown>>;
+    /** Present exactly for a violation: the rule that failed, empty when it names none. */
+    readonly rule?: string;
 }
 /** The wasm export {@link makeErrorFormatter} binds to. It throws the string `locale_not_loaded` when the negotiated locale's chunk is not registered. */
 export interface FormatErrorBinding {
     resolve_error(error: ResolveInput, locale: string): Resolved;
 }
-/** What {@link formatError} reads of an error. */
-export type FormattableError = Pick<BonesError, "emitter" | "code" | "platform" | "args">;
+/** What {@link formatError} reads of an error, or one violation of it. */
+export type FormattableError = Pick<BonesError, "emitter" | "code" | "platform" | "args"> | Violation;
 /** What a caller may pin when formatting. */
 export interface FormatErrorOptions {
     /** The IANA time zone dates and times render in. Defaults to `UTC`. */
@@ -145,7 +166,7 @@ export interface FormattedError {
 export declare function makeErrorFormatter(binding: FormatErrorBinding): (error: FormattableError, locale: string, options?: FormatErrorOptions) => FormattedError;
 // ===== ./generated/bones/sdk/v1/boundary_pb.d.ts =====
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
-import type { ErrorArg } from "../../v1/errors_pb.js";
+import type { ErrorArg, ValidationFailure } from "../../v1/errors_pb.js";
 import type { Total } from "../../v1/pagination_pb.js";
 import type { Duration, Timestamp } from "@bufbuild/protobuf/wkt";
 import type { Message } from "@bufbuild/protobuf";
@@ -211,6 +232,13 @@ export type CallError = Message<"bones.sdk.v1.CallError"> & {
      * @generated from field: google.protobuf.Duration retry_after = 8;
      */
     retryAfter?: Duration | undefined;
+    /**
+     * The field violations a refusal carried, in detail order; empty when it
+     * named none.
+     *
+     * @generated from field: repeated bones.v1.ValidationFailure violations = 9;
+     */
+    violations: ValidationFailure[];
 };
 /**
  * Describes the message bones.sdk.v1.CallError.
@@ -727,6 +755,52 @@ export type HostSignal_SessionEnded = Message<"bones.sdk.v1.HostSignal.SessionEn
  * Use `create(HostSignal_SessionEndedSchema)` to create a new message.
  */
 export declare const HostSignal_SessionEndedSchema: GenMessage<HostSignal_SessionEnded>;
+/**
+ * The browser session a host that is not a browser holds for the core, as the
+ * bytes the core reads and writes through the host's `cookieJar`. Every value
+ * but a name and the origin is a credential.
+ *
+ * @generated from message bones.sdk.v1.CookieJarState
+ */
+export type CookieJarState = Message<"bones.sdk.v1.CookieJarState"> & {
+    /**
+     * The page origin of the session; empty until a client binds the jar.
+     *
+     * @generated from field: string origin = 1;
+     */
+    origin: string;
+    /**
+     * @generated from field: repeated bones.sdk.v1.CookieJarState.Cookie cookies = 2;
+     */
+    cookies: CookieJarState_Cookie[];
+    /**
+     * @generated from field: optional string csrf_token = 3;
+     */
+    csrfToken?: string | undefined;
+};
+/**
+ * Describes the message bones.sdk.v1.CookieJarState.
+ * Use `create(CookieJarStateSchema)` to create a new message.
+ */
+export declare const CookieJarStateSchema: GenMessage<CookieJarState>;
+/**
+ * @generated from message bones.sdk.v1.CookieJarState.Cookie
+ */
+export type CookieJarState_Cookie = Message<"bones.sdk.v1.CookieJarState.Cookie"> & {
+    /**
+     * @generated from field: string name = 1;
+     */
+    name: string;
+    /**
+     * @generated from field: string value = 2;
+     */
+    value: string;
+};
+/**
+ * Describes the message bones.sdk.v1.CookieJarState.Cookie.
+ * Use `create(CookieJarState_CookieSchema)` to create a new message.
+ */
+export declare const CookieJarState_CookieSchema: GenMessage<CookieJarState_Cookie>;
 // ===== ./generated/bones/v1/annotations_pb.d.ts =====
 import type { GenEnum, GenExtension, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { EnumValueOptions, FieldOptions, MessageOptions, MethodOptions, ServiceOptions } from "@bufbuild/protobuf/wkt";
@@ -1940,6 +2014,15 @@ export declare const format: GenExtension<FieldOptions, ValueFormat>;
  */
 export declare const references: GenExtension<FieldOptions, FieldReference>;
 /**
+ * The request-guard factory a guard package exports for this case of a
+ * requirement oneof. A requirement message annotates every case of the oneof
+ * or none. A string case hands its value to the factory; a bool case selects
+ * the factory when true.
+ *
+ * @generated from extension: string guard_factory = 5102383;
+ */
+export declare const guard_factory: GenExtension<FieldOptions, string>;
+/**
  * This enum value is output-only: the service reports it, but no request
  * may set it. A consumer that builds or validates a request, such as a
  * Terraform provider's schema or a conformance sampler, leaves it out of
@@ -2333,7 +2416,7 @@ export type OffsetPageResponse = Message<"bones.v1.OffsetPageResponse"> & {
  */
 export declare const OffsetPageResponseSchema: GenMessage<OffsetPageResponse>;
 // ===== ./index.d.ts =====
-export { BonesError, PageError, isCursorRejected, type BonesErrorInit, type ErrorArg, type PageDetail, type PageErrorKind } from "./errors.js";
+export { BonesError, PageError, isCursorRejected, type BonesErrorInit, type ErrorArg, type PageDetail, type PageErrorKind, type Violation } from "./errors.js";
 export type { ListCall, Page, PagedList, PageOptions, Total } from "./list-call.js";
 export { iterableOf, type ErrorMapper, type Handle } from "./iterable.js";
 export { FormatErrorOptionError, makeErrorFormatter, type FormatErrorBinding, type FormatErrorOptions, type FormattableError, type FormattedError, type ResolveInput, type Resolved } from "./format-error.js";
@@ -2498,7 +2581,9 @@ export declare function createNodeExchange(): NodeExchange;
  */
 export declare function installNodeExchange(): void;
 // ===== ./node.d.ts =====
+import { cookieJar } from "./cookie-jar.js";
 export * from "./index.js";
+export { cookieJar };
 export type { Exchange, ExchangeConnect, ExchangeRequest, ExchangeResponse, NodeExchange, TlsMaterial } from "./node-exchange.js";
 // ===== ./session.d.ts =====
 import type { JsSpanSink } from "./spans.js";
@@ -2517,8 +2602,14 @@ export interface CredentialAsk {
     /** Aborted when the call that waits for the answer ended before it arrived. */
     readonly signal: AbortSignal;
 }
-/** How a client authenticates: explicitly anonymous, or a credential answered whenever the core asks for it. */
-export type CredentialSource = "anonymous" | ((ask: CredentialAsk) => Promise<Credential>);
+/** The member of a credential object of an SDK, which only its generated class declares. Registered, so two copies of the runtime agree on it. */
+export declare const credentialAnswer: unique symbol;
+/** An object of an SDK whose Rust core answers credential asks: the bytes of a `bones.sdk.v1.CredentialAnswer`, renewed first when `refresh` is true. */
+export interface CredentialObject {
+    [credentialAnswer](refresh: boolean, signal: AbortSignal): Promise<Uint8Array>;
+}
+/** How a client authenticates: explicitly anonymous, a credential answered whenever the core asks for it, or a credential object of an SDK. */
+export type CredentialSource = "anonymous" | ((ask: CredentialAsk) => Promise<Credential>) | CredentialObject;
 /** A synchronous key/value store the host owns; the core decides every key and value. */
 export interface KeyValueStore {
     getItem(key: string): string | null;
@@ -2546,6 +2637,46 @@ export interface SdkHostIo {
     /** Default in a Window: `visibilitychange` to visible, `resume` and `pageshow`. Returns the unsubscribe. */
     readonly onResume?: ((listener: () => void) => () => void) | null;
 }
+/** The bytes of a session's cookie jar, as the core reads and writes them. Both members are synchronous. */
+export interface SdkJarStore {
+    load(): Uint8Array;
+    store(bytes: Uint8Array): void;
+}
+/**
+ * The cookies of a browser session held by a host that is not a browser, made
+ * by `cookieJar` of the Node entry. Every client of a session that names it
+ * calls as that one session, at the page origin of its base address.
+ */
+export interface SdkCookieJar {
+    /** What the core keeps the session in. Its bytes are credentials. */
+    readonly store: SdkJarStore;
+    /** The page origin of the session; undefined until it was named or a client bound it. */
+    readonly origin: string | undefined;
+    /** The cookies held, with their values, which are credentials: what a test's browser loads to act as this session. */
+    cookies(): ReadonlyArray<{
+        readonly name: string;
+        readonly value: string;
+    }>;
+}
+/**
+ * A certificate a host that is not a browser calls with. The core reads it,
+ * refuses what is unusable and presents it only to a server `trustPem` vouches
+ * for, in place of any other identity. A new certificate is a new session.
+ */
+export interface SdkClientIdentity {
+    /** The PEM certificates of the caller, leaf first. */
+    readonly chainPem: string;
+    /** The PEM private key of the leaf. It is a credential. */
+    readonly keyPem: string;
+    /** The closed PEM CA set the server's certificate is verified against. */
+    readonly trustPem: string;
+    /** The SPIFFE IDs one of which the server must present; absent or empty, the server's name is verified. */
+    readonly peerSpiffeIds?: readonly string[];
+}
+/** Installs the jar a {@link browserBffSession} of this entry holds. Only an entry that runs outside a browser calls it. */
+export declare function installEntryCookieJar(jar: () => SdkCookieJar): void;
+/** Makes {@link hostOf} refuse a session naming a cookie jar or a client identity. Only the browser entry calls it: a browser keeps its own cookies and certificates. */
+export declare function refuseNonBrowserMembers(): void;
 /** The raw I/O an entry of the runtime supplies where the session names none. */
 export type SdkHostIoDefaults = SdkHostIo;
 /** Installs the defaults of this entry. Only an entry that runs in a browser calls it. */
@@ -2560,7 +2691,19 @@ export interface SdkSession {
     readonly onUnauthenticated?: () => void;
     /** The host I/O of the core: stores, channel and resume signal. Omitted members take the entry's defaults. */
     readonly hostIo?: SdkHostIo;
+    /** The browser session this host calls as, outside a browser. A client refuses a base address that is not at the jar's page origin. */
+    readonly cookieJar?: SdkCookieJar;
+    /** The certificate this host calls with, outside a browser. A client refuses a base address that is not `https`. */
+    readonly clientIdentity?: SdkClientIdentity;
 }
+/** What a backend-for-frontend session takes besides its cookies. */
+export type BrowserBffSessionOptions = Pick<SdkSession, "onUnauthenticated" | "hostIo">;
+/**
+ * The session of a product served by its backend-for-frontend: no credential is
+ * presented, the session cookie authenticates. In a browser the browser keeps
+ * it and sends it; under Node each call of this holds a fresh cookie jar.
+ */
+export declare function browserBffSession(options?: BrowserBffSessionOptions): SdkSession;
 /** The object the Rust core calls back into: the credential, the unauthenticated notice and the span sink. */
 export interface SdkHost {
     readonly anonymous: boolean;
@@ -2574,6 +2717,10 @@ export interface SdkHost {
     readonly tabStore: KeyValueStore | null;
     readonly channel: ((name: string) => SdkChannel) | null;
     readonly onResume: ((listener: () => void) => () => void) | null;
+    /** The bytes of the session's cookie jar; `null` when it names none. */
+    readonly cookieJar: SdkJarStore | null;
+    /** The certificate the session calls with; `null` when it names none. */
+    readonly clientIdentity: SdkClientIdentity | null;
 }
 /**
  * The host object of one client built from `session`. It answers the core's
