@@ -30,7 +30,7 @@ pub const SKIP_TAGS: [&str; 3] = ["wip", "skip", "ignore"];
 /// lane through `tests/sdk-call/typescript`, and for `sdk_host_interface` also
 /// through the Rust cucumber target over its wire). No program is compiled for them, no
 /// golden is recorded and no generator plans them.
-pub const LITERAL_STEP_FEATURES: [&str; 10] = [
+pub const LITERAL_STEP_FEATURES: [&str; 11] = [
     "sdk_client_identity",
     "sdk_client_identity_fault",
     "sdk_cookie_jar",
@@ -40,6 +40,7 @@ pub const LITERAL_STEP_FEATURES: [&str; 10] = [
     "sdk_host_interface_fault",
     "sdk_object",
     "sdk_object_credential",
+    "sdk_object_hold",
     "sdk_object_release",
 ];
 
@@ -865,6 +866,8 @@ mod tests {
         include_str!("../../tests/sdk-call/features/sdk_fleet_identity.feature");
     const SDK_CLIENT_MODULE: &str =
         include_str!("../../tests/sdk-call/features/sdk_client_module.feature");
+    const SDK_OBJECT_HOLD: &str =
+        include_str!("../../tests/sdk-call/features/sdk_object_hold.feature");
     const SDK_OBJECT_RELEASE: &str =
         include_str!("../../tests/sdk-call/features/sdk_object_release.feature");
     const SDK_ERROR_CATALOGS: &str =
@@ -1159,10 +1162,11 @@ mod tests {
             compile_feature("sdk_browser_host", SDK_BROWSER_HOST),
             compile_feature("sdk_fleet_identity", SDK_FLEET_IDENTITY),
             compile_feature("sdk_client_module", SDK_CLIENT_MODULE),
+            compile_feature("sdk_object_hold", SDK_OBJECT_HOLD),
         ]
         .map(|compiled| compiled.expect("every step has a row"));
         assert_eq!(compiled[1].program.scenarios.len(), 8);
-        assert_eq!(compiled[2].program.scenarios.len(), 5);
+        assert_eq!(compiled[2].program.scenarios.len(), 6);
         // 6 plain scenarios and the 29 locales of the outline.
         assert_eq!(compiled[3].program.scenarios.len(), 35);
         // 4 plain scenarios and the 28 non-English locales of the outline.
@@ -1171,6 +1175,7 @@ mod tests {
         assert_eq!(compiled[6].program.scenarios.len(), 12);
         assert_eq!(compiled[7].program.scenarios.len(), 2);
         assert_eq!(compiled[8].program.scenarios.len(), 2);
+        assert_eq!(compiled[9].program.scenarios.len(), 3);
         let table = rows();
         let mut used = vec![false; table.len()];
         for one in &compiled {
@@ -1227,6 +1232,52 @@ mod tests {
             &ops[3..6],
             [Op::Spawn { run, .. }, Op::ObjectRelease { .. }, Op::Join { .. }]
                 if matches!(run.as_ref(), Op::ObjectCall { method, .. } if method == "reload")
+        ));
+    }
+
+    #[test]
+    fn a_watch_that_takes_a_view_streams_from_the_sdk_with_the_view_as_its_object() {
+        let ops = lowered(
+            "  Given the caller is anonymous\n  And the events server streams 3 ticks\n  And the caller has opened the view of the widget \"w1\" through the SDK\n  And the caller has opened a watch that takes the view through the SDK\n  When the caller reads the next tick of the watch\n",
+        );
+        assert!(matches!(
+            &ops[2..6],
+            [
+                Op::Open { id: sdk, .. },
+                Op::ObjectOpen { id: view, .. },
+                Op::ObjectStream { id, of, objects, method, .. },
+                Op::WatchNext { of: read, .. },
+            ] if of == sdk && objects == std::slice::from_ref(view) && method == "watch_view" && read == id
+        ));
+    }
+
+    #[test]
+    fn a_watch_of_a_view_is_read_by_the_watch_ops_and_closing_it_is_judged() {
+        let ops = lowered(
+            "  Given the caller is anonymous\n  And the events server streams 3 ticks\n  And the caller has opened the view of the widget \"w1\" through the SDK\n  And the caller has watched the view and left after 1 ticks\n  And the caller has opened a watch of the view through the SDK\n  When the caller closes the watches of the view\n  And the caller reads the next tick of the watch\n",
+        );
+        let names: Vec<String> = ops
+            .iter()
+            .map(|op| op.head().expect("an op serialises").op)
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "host.anonymous",
+                "fixture",
+                "open",
+                "object.open",
+                "object.stream",
+                "watch.collect",
+                "object.stream",
+                "object.call",
+                "expect.no_error",
+                "watch.next",
+            ]
+        );
+        assert!(matches!(
+            (&ops[6], &ops[9]),
+            (Op::ObjectStream { id, .. }, Op::WatchNext { of, .. }) if id == of
         ));
     }
 

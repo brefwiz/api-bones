@@ -1959,7 +1959,84 @@ fn object_rows() -> Vec<Row> {
     let mut rows = object_fixture_rows();
     rows.extend(object_view_rows());
     rows.extend(object_call_rows());
+    rows.extend(object_stream_rows());
     rows
+}
+
+/// Opens a watch of the view; it is the watch the later steps read.
+fn open_view_watch(r: &mut Regs, ops: &mut Vec<Op>) -> Result<OpId, CompileError> {
+    let of = first_view(r)?;
+    let id = r.fresh();
+    ops.push(Op::ObjectStream {
+        id: id.clone(),
+        of,
+        objects: Vec::new(),
+        method: "watch".into(),
+        args: json!({"ticks": r.ticks}),
+    });
+    r.watch = Some(id.clone());
+    Ok(id)
+}
+
+/// Opens a watch through the widgets client export that takes the view.
+fn open_watch_taking_view(_: &Captures, r: &mut Regs) -> Ops {
+    let view = first_view(r)?;
+    let mut ops = Vec::new();
+    let sdk = r.sdk(&mut ops);
+    let id = r.fresh();
+    ops.push(Op::ObjectStream {
+        id: id.clone(),
+        of: sdk,
+        objects: vec![view],
+        method: "watch_view".into(),
+        args: json!({"ticks": r.ticks}),
+    });
+    r.watch = Some(id);
+    Ok(ops)
+}
+
+fn object_stream_rows() -> Vec<Row> {
+    vec![
+        row!(
+            Sdk,
+            "the caller has opened a watch that takes the view through the SDK",
+            open_watch_taking_view
+        ),
+        row!(
+            Sdk,
+            "the caller has opened a watch of the view through the SDK",
+            |_, r| {
+                let mut ops = Vec::new();
+                open_view_watch(r, &mut ops)?;
+                Ok(ops)
+            }
+        ),
+        row!(
+            Sdk,
+            "the caller has watched the view and left after {int} ticks",
+            |c, r| {
+                let mut ops = Vec::new();
+                let of = open_view_watch(r, &mut ops)?;
+                let id = r.fresh();
+                r.place(
+                    &mut ops,
+                    Op::WatchCollect {
+                        id,
+                        of,
+                        leave_after: Some(c.n(0)?),
+                    },
+                )?;
+                Ok(ops)
+            }
+        ),
+        row!(Sdk, "the caller closes the watches of the view", |_, r| {
+            let mut ops = Vec::new();
+            let of = first_view(r)?;
+            let closed = object_call(r, &mut ops, of, "close_watches", json!({}))?;
+            ops.push(Op::ExpectNoError { of: closed });
+            Ok(ops)
+        }),
+    ]
 }
 
 fn object_fixture_rows() -> Vec<Row> {

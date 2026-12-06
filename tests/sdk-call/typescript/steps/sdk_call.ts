@@ -1249,10 +1249,9 @@ Then(
     const snapshot = JSON.parse(
       readFileSync(new URL("../../../../api-bones-test-service-sdk-ts/l2-methods.json", import.meta.url), "utf8"),
     ) as { methods: { rust: string; kind: string; surface: string }[] };
-    const listed = snapshot.methods.filter((m) => m.rust === method);
-    assert.equal(listed.length, 1, `${method} is listed once`);
+    const listed = snapshot.methods.filter((m) => m.rust === method && m.surface === surface);
+    assert.equal(listed.length, 1, `${method} is listed once in ${surface}`);
     assert.equal(listed[0].kind, kind);
-    assert.equal(listed[0].surface, surface);
   },
 );
 

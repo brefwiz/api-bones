@@ -221,7 +221,7 @@ mod tests {
                     .filter_map(|op| describe(op).idiom),
             );
         }
-        for stem in ["sdk_object", "sdk_object_release"] {
+        for stem in ["sdk_object", "sdk_object_hold", "sdk_object_release"] {
             assert!(LITERAL_STEP_FEATURES.contains(&stem), "{stem} is compiled");
             let text = std::fs::read_to_string(format!("{features}/{stem}.feature")).unwrap();
             let compiled = compile_feature(stem, &text).unwrap();

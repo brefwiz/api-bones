@@ -789,8 +789,13 @@ impl Shell<'_> {
         let raw = self.raw(&export);
         let (held, hosts): (Vec<_>, Vec<_>) = self.hosts().into_iter().unzip();
         let call = match &self.export.ret {
-            Return::Handle { .. } if !objects.is_empty() => {
-                return Err(named("an export that takes an object returns no handle"));
+            Return::Handle { kind, .. } if !objects.is_empty() && !kind.is_async() => {
+                return Err(named(
+                    "an export that takes an object returns no list or batch handle: it answers a message, a scalar, an object or a stream",
+                ));
+            }
+            Return::Handle { kind, .. } if kind.is_async() && !objects.is_empty() => {
+                quote!(__remote.open_objects(#export, __args, __objects, #decode).await)
             }
             Return::Handle { kind, .. } if kind.is_async() => {
                 quote!(__remote.open(#export, __args, #decode).await)
@@ -1523,7 +1528,32 @@ mod tests {
     }
 
     #[test]
-    fn an_export_that_takes_an_object_cannot_return_a_handle() {
+    fn an_export_that_takes_an_object_may_return_a_stream_and_no_other_handle() {
+        let source = concat!(
+            crate::common::widgets_client!(
+                r#"
+                #[export]
+                pub async fn parts(&self, view: &WidgetView) -> Stream<generated::contract::sdk::v1::Number> { body() }"#
+            ),
+            r#"
+            #[client(object)]
+            pub struct WidgetView;
+            "#
+        );
+        let text = flat(&built_from(source, |_| {}).expect("expanded"));
+        let parts = function(&text, "parts");
+        assert!(
+            parts.contains("let__objects=::std::vec![view.0.object_id()];"),
+            "{parts}"
+        );
+        assert!(
+            parts.contains("__remote.open_objects(\"api_bones__WidgetsClient__parts\",__args,__objects,::api_bones_sdk::__private::decode_strict::<generated::contract::sdk::v1::Number>).await"),
+            "{parts}"
+        );
+    }
+
+    #[test]
+    fn an_export_that_takes_an_object_cannot_return_a_list_or_a_batch() {
         let source = concat!(
             crate::common::widgets_client!(
                 r#"

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it } from "vitest";
-import { browserBffSession, hostOf, JsSpanSink } from "../src/browser.js";
-import { cookieJar } from "../src/cookie-jar.js";
+import { browserBffSession, cookieJar, hostOf, JsSpanSink } from "../src/browser.js";
 
 describe("the browser entry", () => {
   it("leaves the cookies of a backend-for-frontend session to the browser", () => {

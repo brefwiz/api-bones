@@ -632,6 +632,23 @@ pub enum Op {
         /// The method's arguments, by parameter name.
         args: Value,
     },
+    /// Calls a method of an object, or an export of a client that takes
+    /// objects, that opens a stream, which the watch ops then read.
+    #[serde(rename = "object.stream")]
+    ObjectStream {
+        /// The outcome: the watch.
+        id: OpId,
+        /// The object, or the SDK of an export that takes objects.
+        of: OpId,
+        /// The objects the export takes, in parameter order; none for a method
+        /// of an object.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        objects: Vec<OpId>,
+        /// The method, in snake case.
+        method: String,
+        /// The method's arguments, by parameter name.
+        args: Value,
+    },
     /// Calls a method of an object that returns a sub-object.
     #[serde(rename = "object.sub")]
     ObjectSub {
@@ -1168,6 +1185,7 @@ impl Op {
             | Op::WatchCollect { .. }
             | Op::ObjectOpen { .. }
             | Op::ObjectCall { .. }
+            | Op::ObjectStream { .. }
             | Op::ObjectSub { .. }
             | Op::ObjectPass { .. }
             | Op::ObjectRelease { .. }
@@ -1230,6 +1248,7 @@ impl Op {
             | Op::WatchCollect { id, .. }
             | Op::ObjectOpen { id, .. }
             | Op::ObjectCall { id, .. }
+            | Op::ObjectStream { id, .. }
             | Op::ObjectSub { id, .. }
             | Op::ObjectPass { id, .. }
             | Op::CatalogRender { id, .. }
@@ -1313,6 +1332,8 @@ impl Op {
                 Some("async_method")
             }
             Op::ObjectCall { .. } => Some("sync_method"),
+            Op::ObjectStream { objects, .. } if objects.is_empty() => Some("stream_method"),
+            Op::ObjectStream { .. } => Some("stream_pass"),
             Op::ObjectSub { .. } => Some("sub_object"),
             Op::ObjectPass { .. } => Some("pass"),
             Op::ObjectRelease { .. } => Some("release"),
@@ -1562,6 +1583,28 @@ mod tests {
                 Some("async_method"),
             ),
             (
+                Op::ObjectStream {
+                    id: "w1".into(),
+                    of: "v1".into(),
+                    objects: Vec::new(),
+                    method: "watch".into(),
+                    args: serde_json::json!({"ticks": 3}),
+                },
+                "object.stream",
+                Some("stream_method"),
+            ),
+            (
+                Op::ObjectStream {
+                    id: "w2".into(),
+                    of: "sdk".into(),
+                    objects: vec!["v1".into()],
+                    method: "watch_view".into(),
+                    args: serde_json::json!({"ticks": 3}),
+                },
+                "object.stream",
+                Some("stream_pass"),
+            ),
+            (
                 Op::ObjectSub {
                     id: "s1".into(),
                     of: "v1".into(),
@@ -1603,7 +1646,7 @@ mod tests {
         assert_eq!(Op::ObjectCollect.id(), None);
         assert_eq!(Op::ObjectRelease { of: "v1".into() }.id(), None);
         assert_eq!(object_ops()[1].0.id(), Some("c1"));
-        assert_eq!(object_ops()[4].0.id(), Some("p1"));
+        assert_eq!(object_ops()[6].0.id(), Some("p1"));
     }
 
     #[test]
@@ -1654,7 +1697,7 @@ mod tests {
 
     #[test]
     fn an_object_op_that_takes_several_objects_still_has_a_head() {
-        let (pass, ..) = object_ops().remove(4);
+        let (pass, ..) = object_ops().remove(6);
         let head = pass.head().unwrap();
         assert_eq!(head.op, "object.pass");
         assert_eq!(head.outcome(), Some("p1"));

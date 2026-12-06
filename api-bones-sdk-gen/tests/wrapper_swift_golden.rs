@@ -183,7 +183,14 @@ fn a_list_is_a_list_call_and_a_batch_or_a_stream_stays_a_sequence() {
     let client = read(&out, "Sources/ApiBonesTestService/ApiBonesClient.swift");
     assert_eq!(client.matches("-> ListCall<").count(), 2, "{client}");
     assert_eq!(client.matches("return ListCall(").count(), 2, "{client}");
-    assert_eq!(client.matches("return streamOf(").count(), 2, "{client}");
+    assert_eq!(client.matches("return streamOf(").count(), 4, "{client}");
+    for signature in [
+        "public func batchGetWidgets(ids: [String], trace: CallTrace? = nil) -> AsyncThrowingStream<[BatchItem<Contract_V1_Widget>], Error>",
+        "public func watchView(view: WidgetView, ticks: UInt32, trace: CallTrace? = nil) -> AsyncThrowingStream<Contract_V1_Tick, Error>",
+        "public func watch(ticks: UInt32, trace: CallTrace? = nil) -> AsyncThrowingStream<Contract_V1_Tick, Error>",
+    ] {
+        assert!(client.contains(signature), "{signature}");
+    }
     let pages = read(&out, "Sources/ApiBonesTestService/Pages.swift");
     for member in [
         "public var span: String?",

@@ -22,10 +22,13 @@ import uniffi.api_bones_test_service_l2.apiBonesWidgetsclientLiveViews
 import uniffi.api_bones_test_service_l2.apiBonesWidgetsclientOpenView
 import uniffi.api_bones_test_service_l2.apiBonesWidgetsclientRememberWidget
 import uniffi.api_bones_test_service_l2.apiBonesWidgetsclientSameWidget
+import uniffi.api_bones_test_service_l2.apiBonesWidgetsclientWatchView
+import uniffi.api_bones_test_service_l2.apiBonesWidgetviewCloseWatches
 import uniffi.api_bones_test_service_l2.apiBonesWidgetviewKindIs
 import uniffi.api_bones_test_service_l2.apiBonesWidgetviewLabel
 import uniffi.api_bones_test_service_l2.apiBonesWidgetviewName
 import uniffi.api_bones_test_service_l2.apiBonesWidgetviewReload
+import uniffi.api_bones_test_service_l2.apiBonesWidgetviewWatch
 import kotlinx.coroutines.flow.Flow
 
 /** What the entry takes besides the server's address and the host: the options of its clients. */
@@ -117,6 +120,13 @@ class WidgetsClient internal constructor(private val ffi: WidgetsClientFfi) {
         }
     }
 
+    fun watchView(view: WidgetView, ticks: UInt, trace: CallTrace? = null): Flow<contract.v1.Events.Tick> {
+        val builder = contract.sdk.v1.Events.WatchArgs.newBuilder()
+        builder.setTicks(ticks.toInt())
+        val request = builder.build().toByteArray()
+        return itemsOf({ try { apiBonesWidgetsclientWatchView(ffi, request, callCtx(trace), view.ffi) } catch (e: IllegalStateException) { throw releasedError() } }, { contract.v1.Events.Tick.parseFrom(it) })
+    }
+
     fun liveViews(): UInt {
         val request = com.google.protobuf.Empty.getDefaultInstance().toByteArray()
         try {
@@ -191,6 +201,24 @@ class WidgetView internal constructor(internal val ffi: WidgetViewFfi) : AutoClo
         val request = com.google.protobuf.Empty.getDefaultInstance().toByteArray()
         try {
             return WidgetView(apiBonesWidgetviewReload(ffi, request, callCtx(trace)))
+        } catch (e: FfiException) {
+            throw e.toError()
+        } catch (e: IllegalStateException) {
+            throw releasedError()
+        }
+    }
+
+    fun watch(ticks: UInt, trace: CallTrace? = null): Flow<contract.v1.Events.Tick> {
+        val builder = contract.sdk.v1.Events.WatchArgs.newBuilder()
+        builder.setTicks(ticks.toInt())
+        val request = builder.build().toByteArray()
+        return itemsOf({ try { apiBonesWidgetviewWatch(ffi, request, callCtx(trace)) } catch (e: IllegalStateException) { throw releasedError() } }, { contract.v1.Events.Tick.parseFrom(it) })
+    }
+
+    fun closeWatches() {
+        val request = com.google.protobuf.Empty.getDefaultInstance().toByteArray()
+        try {
+            apiBonesWidgetviewCloseWatches(ffi, request)
         } catch (e: FfiException) {
             throw e.toError()
         } catch (e: IllegalStateException) {

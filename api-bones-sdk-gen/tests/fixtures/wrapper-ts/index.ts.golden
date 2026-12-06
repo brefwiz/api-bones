@@ -3,7 +3,7 @@
 export { NumbersClient, WidgetsClient, LabelWatch, WidgetView, Label, EventsClient, HeldCredential, PinnedCredential, SessionClient, maxPageSize, clamp, echoFields, doubled, apiBonesSdk } from "./client.js";
 export type { WidgetClaims, WidgetLabels, ApiBonesSdkOptions, ApiBonesSdk } from "./client.js";
 export type { BatchItem, CallOptions, CredentialSource, ListOptions, SdkSession } from "./types.js";
-export { browserBffSession } from "@brefwiz/api-bones-sdk-runtime";
+export { browserBffSession, cookieJar } from "@brefwiz/api-bones-sdk-runtime";
 export type { WatchArgs } from "./proto/contract/sdk/v1/events_pb.js";
 export { WatchArgsSchema } from "./proto/contract/sdk/v1/events_pb.js";
 export type { ClampArgs, DoubledArgs, EightFields, ListNumbersArgs, Number as contract_sdk_v1_Number, NumbersOptions } from "./proto/contract/sdk/v1/numbers_pb.js";

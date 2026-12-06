@@ -15,6 +15,7 @@ class WidgetsClient {
     suspend fun rememberWidget(id: String, trace: CallTrace? = null): contract.v1.Widgets.Widget
     suspend fun openView(id: String, trace: CallTrace? = null): WidgetView
     fun sameWidget(a: WidgetView, b: WidgetView): Boolean
+    fun watchView(view: WidgetView, ticks: UInt, trace: CallTrace? = null): Flow<contract.v1.Events.Tick>
     fun liveViews(): UInt
     fun listWidgetParts(widgetId: String, pageSize: UInt? = null, prefetch: UInt? = null, trace: CallTrace? = null): ListCall<contract.sdk.v1.Widgets.WidgetPart>
     fun batchGetWidgets(ids: List<String>, trace: CallTrace? = null): Flow<List<BatchItem<contract.v1.Widgets.Widget>>>
@@ -25,6 +26,8 @@ class WidgetView : AutoCloseable {
     fun label(): Label
     fun kindIs(kind: String): Boolean
     suspend fun reload(trace: CallTrace? = null): WidgetView
+    fun watch(ticks: UInt, trace: CallTrace? = null): Flow<contract.v1.Events.Tick>
+    fun closeWatches()
 }
 class Label : AutoCloseable {
     override fun close()

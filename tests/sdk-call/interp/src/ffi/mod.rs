@@ -32,17 +32,19 @@ use host::SharedHost;
 use refusal::{refusal, refusal_of_error};
 
 /// Every export this backend calls; a surface member must be one of them.
-const EXPORTS: [&str; 18] = [
+const EXPORTS: [&str; 21] = [
     "api_bones__EventsClient__watch",
     "api_bones__Label__text",
     "api_bones__NumbersClient__MAX_PAGE_SIZE",
     "api_bones__NumbersClient__clamp",
     "api_bones__NumbersClient__echo_fields",
     "api_bones__NumbersClient__list",
+    "api_bones__WidgetView__close_watches",
     "api_bones__WidgetView__kind_is",
     "api_bones__WidgetView__label",
     "api_bones__WidgetView__name",
     "api_bones__WidgetView__reload",
+    "api_bones__WidgetView__watch",
     "api_bones__WidgetsClient__batch_get_widgets",
     "api_bones__WidgetsClient__get_widget",
     "api_bones__WidgetsClient__list_widget_parts",
@@ -50,6 +52,7 @@ const EXPORTS: [&str; 18] = [
     "api_bones__WidgetsClient__open_view",
     "api_bones__WidgetsClient__remember_widget",
     "api_bones__WidgetsClient__same_widget",
+    "api_bones__WidgetsClient__watch_view",
     "api_bones__digits__doubled",
 ];
 
@@ -155,6 +158,13 @@ fn local(code: &str, message: impl Into<String>) -> Refusal {
 
 fn refused(refusal: Refusal) -> Outcome {
     Outcome::Refused { refusal }
+}
+
+/// The `ticks` argument of a watch.
+fn ticks_of(args: &Value) -> Option<u32> {
+    args.get("ticks")
+        .and_then(Value::as_u64)
+        .and_then(|ticks| u32::try_from(ticks).ok())
 }
 
 fn unsupported(what: impl std::fmt::Display) -> Outcome {
@@ -768,12 +778,6 @@ impl FfiBackend {
                 };
                 self.object_open(id, sdk, &export).await
             }
-            Op::ObjectCall {
-                id,
-                of,
-                method,
-                args,
-            } => self.object_call(id, of, method, args).await,
             Op::ObjectSub { id, of, method } => self.object_sub(id, of, method),
             Op::ObjectPass {
                 id,
@@ -794,7 +798,11 @@ impl FfiBackend {
                     .retain(|_, held| !matches!(held, Held::View(_) | Held::Label(_)));
                 Outcome::Unit
             }
-            other => unsupported(format!("{other:?}, which is no object op")),
+            other => route_object_method!(
+                self,
+                other,
+                unsupported(format!("{other:?}, which is no object op"))
+            ),
         }
     }
 
@@ -857,10 +865,79 @@ impl FfiBackend {
                 .await;
                 self.kept(id, reloaded, Held::View)
             }
+            (Held::View(view), "close_watches") => {
+                match l2::api_bones_widgetview_close_watches(view, Vec::new()) {
+                    Ok(_) => Outcome::Unit,
+                    Err(error) => self.failed_call(id, error),
+                }
+            }
             (Held::Label(label), "text") => {
                 self.scalar(id, l2::api_bones_label_text(label, Vec::new()), as_text)
             }
             _ => unsupported(format!("`{method}` of the object `{of}`")),
+        }
+    }
+
+    /// Opens a stream through a method of a held object.
+    async fn object_stream(&self, id: &str, of: &str, method: &str, args: &Value) -> Outcome {
+        let held = match self.object(of) {
+            Ok(held) => held,
+            Err(outcome) => return *outcome,
+        };
+        let (Held::View(view), "watch") = (held, method) else {
+            return unsupported(format!("`{method}` is no stream of `{of}`"));
+        };
+        let Some(ticks) = ticks_of(args) else {
+            return unsupported(format!("a watch of `{of}` with no `ticks`"));
+        };
+        match Box::pin(l2::api_bones_widgetview_watch(
+            view,
+            args::watch(ticks),
+            ctx(&self.host, None, None),
+        ))
+        .await
+        {
+            Ok(handle) => self.keep(id, Held::Items(handle)),
+            Err(error) => self.failed_call(id, error),
+        }
+    }
+
+    /// Opens a stream through the widgets client export accepting a held view.
+    async fn pass_stream(
+        &self,
+        id: &str,
+        sdk: &str,
+        objects: &[OpId],
+        method: &str,
+        args: &Value,
+    ) -> Outcome {
+        let sdk = match self.sdk(sdk) {
+            Ok(sdk) => sdk,
+            Err(outcome) => return *outcome,
+        };
+        let [object] = objects else {
+            return unsupported("a stream of other than one object");
+        };
+        let held = match self.object(object) {
+            Ok(held) => held,
+            Err(outcome) => return *outcome,
+        };
+        let (Held::View(view), "watch_view") = (held, method) else {
+            return unsupported(format!("`{method}` is no stream taking `{object}`"));
+        };
+        let Some(ticks) = ticks_of(args) else {
+            return unsupported(format!("a watch taking `{object}` with no `ticks`"));
+        };
+        match Box::pin(l2::api_bones_widgetsclient_watch_view(
+            sdk.widgets,
+            args::watch(ticks),
+            ctx(&self.host, None, None),
+            view,
+        ))
+        .await
+        {
+            Ok(handle) => self.keep(id, Held::Items(handle)),
+            Err(error) => self.failed_call(id, error),
         }
     }
 
@@ -1089,12 +1166,7 @@ impl Backend for FfiBackend {
             | Op::HostBaggage { .. }
             | Op::HostTracer { .. }
             | Op::HostForget => self.host_op(op),
-            Op::ObjectOpen { .. }
-            | Op::ObjectCall { .. }
-            | Op::ObjectSub { .. }
-            | Op::ObjectPass { .. }
-            | Op::ObjectRelease { .. }
-            | Op::ObjectCollect => Box::pin(self.object_op(op)).await,
+            object_ops!() => Box::pin(self.object_op(op)).await,
             other => unsupported(format!("{other:?}")),
         }
     }
@@ -1408,6 +1480,9 @@ mod tests {
             "api_bones__WidgetsClient__open_view",
             "api_bones__WidgetsClient__same_widget",
             "api_bones__WidgetsClient__live_views",
+            "api_bones__WidgetView__watch",
+            "api_bones__WidgetView__close_watches",
+            "api_bones__WidgetsClient__watch_view",
         ] {
             assert!(EXPORTS.contains(&export), "`{export}` has no call");
             assert!(!UNCALLED.contains(&export), "`{export}` is also uncalled");

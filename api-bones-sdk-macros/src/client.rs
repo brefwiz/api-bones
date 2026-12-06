@@ -808,7 +808,54 @@ mod tests {
             quote!(object, surface = "s"),
             "impl W { #[export] fn l(&self) -> ListCall<generated::contract::v1::Number> { body() } }",
         ));
-        assert!(text.contains("anobjectexportsnohandle"), "{text}");
+        assert!(text.contains("exportsnolistorbatchhandle"), "{text}");
+    }
+
+    #[test]
+    fn a_stream_of_an_object_holds_the_object_and_not_the_client() {
+        let text = flat(&run(
+            quote!(object, surface = "s", proto = generated::contract::sdk::v1),
+            "impl W { #[export] async fn l(&self) -> Stream<generated::contract::sdk::v1::Number> { body() } }",
+        ));
+        assert!(!text.contains("compile_error"), "{text}");
+        assert!(
+            text.contains("pubfnl_js(__handle:"),
+            "the object's handle leads the shell: {text}"
+        );
+        assert!(
+            text.contains("let__resolved=(||->::core::result::Result<_,::api_bones_sdk::Error>{::core::result::Result::Ok((::api_bones_sdk::__private::object_get::<W>(&__handle.to_vec())?,))})();"),
+            "the object is resolved when the shell is called: {text}"
+        );
+        assert!(
+            text.contains("let__held:::std::boxed::Box<dyn::core::any::Any>=::std::boxed::Box::new(__resolved.as_ref().ok().cloned());"),
+            "{text}"
+        );
+        assert!(
+            text.contains("let(__object,)=__resolved?;let__client=&*__object;"),
+            "{text}"
+        );
+        assert!(text.contains("{inner:__lazy,_held:__held}"), "{text}");
+        assert!(
+            text.contains("_held:::std::rc::Rc<::core::cell::Cell<::core::option::Option<::std::boxed::Box<dyn::core::any::Any>>>>,"),
+            "{text}"
+        );
+        // The handle clones its own lazy stream to pull from it; no other
+        // `self.inner` may be cloned, as an object shell has no client.
+        assert_eq!(
+            text.matches("self.inner.clone()").count(),
+            text.matches("let__lazy=self.inner.clone();").count(),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_stream_of_a_client_holds_no_object() {
+        let text = flat(&run(
+            quote!(surface = "s", proto = generated::contract::sdk::v1),
+            "impl C { #[export] async fn l(&self) -> Stream<generated::contract::sdk::v1::Number> { body() } }",
+        ));
+        assert!(text.contains("let__client=self.inner.clone();"), "{text}");
+        assert!(!text.contains("_held"), "{text}");
     }
 
     #[test]

@@ -2,10 +2,10 @@
 //! The object steps of `../../features/sdk_object.feature`: the views, labels
 //! and exports of the test service's Layer 2 that return, take or belong to a
 //! stateful object. `sdk_object_release.feature` has no Rust target: a Rust
-//! caller cannot call an object it has dropped.
+//! caller cannot call an object it has dropped. Nor has
+//! `sdk_object_hold.feature`: Rust has no handle and no hold.
 
 use std::fmt;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use api_bones_sdk::Error;
@@ -20,7 +20,7 @@ pub struct Objects {
     client: Option<WidgetsClient>,
     /// The views the caller opened, in order; a view the caller let go of is
     /// removed.
-    views: Vec<Arc<WidgetView>>,
+    views: Vec<WidgetView>,
     label: Option<Label>,
     reloaded: Option<Result<WidgetView, Error>>,
 }
@@ -53,11 +53,6 @@ async fn given_widget_of_kind(world: &mut SdkCallWorld, id: String, name: String
     serve(world).await;
 }
 
-#[given(expr = "the widgets server takes {int} ms to answer each widget")]
-fn given_widget_delay(world: &mut SdkCallWorld, millis: u64) {
-    world.shared.widget_delay_ms.store(millis, Ordering::SeqCst);
-}
-
 #[given(expr = "the caller has opened the view of the widget {string} through the SDK")]
 #[given(expr = "the caller has opened a second view of the widget {string} through the SDK")]
 #[when(expr = "the caller opens the view of the widget {string} through the SDK")]
@@ -67,7 +62,7 @@ async fn open_view(world: &mut SdkCallWorld, id: String) {
     let widgets = client(world);
     let opened = widgets.open_view(id);
     match in_caller_trace(world, opened).await {
-        Ok(view) => world.objects.views.push(Arc::new(view)),
+        Ok(view) => world.objects.views.push(view),
         Err(error) => world.refusal = Some(error),
     }
 }
@@ -109,18 +104,46 @@ async fn reload(world: &mut SdkCallWorld) {
     world.objects.reloaded = Some(in_caller_trace(world, pending).await);
 }
 
-#[when("the caller reloads the view and lets go of it while the reload is pending")]
-async fn reload_and_let_go(world: &mut SdkCallWorld) {
-    // The task holds its own reference to the view until its reload answers.
+#[given("the caller has opened a watch of the view through the SDK")]
+async fn open_view_watch(world: &mut SdkCallWorld) {
+    let count = world.shared.ticks.load(Ordering::SeqCst);
     let view = world
         .objects
         .views
         .first()
+        .expect("a Given opened the view");
+    world.watch = Some(view.watch(count).await);
+}
+
+/// The ticks of the watch the caller leaves are not among those it received:
+/// the later steps judge the watch it opens next.
+#[given(expr = "the caller has watched the view and left after {int} ticks")]
+async fn watch_view_and_leave(world: &mut SdkCallWorld, count: usize) {
+    let total = world.shared.ticks.load(Ordering::SeqCst);
+    let view = world
+        .objects
+        .views
+        .first()
+        .expect("a Given opened the view");
+    let ticks = view.watch(total).await;
+    for _ in 0..count {
+        ticks
+            .next()
+            .await
+            .expect("a tick before the caller left")
+            .expect("the watch had a tick to give");
+    }
+    ticks.cancel();
+}
+
+#[when("the caller closes the watches of the view")]
+fn close_watches(world: &mut SdkCallWorld) {
+    world
+        .objects
+        .views
+        .first()
         .expect("a Given opened the view")
-        .clone();
-    let task = tokio::spawn(async move { view.reload().await });
-    world.objects.views.remove(0);
-    world.objects.reloaded = Some(task.await.expect("the reload task ran"));
+        .close_watches();
 }
 
 #[then(expr = "the server served {int} request\\(s\\) to GetWidget")]
@@ -159,7 +182,6 @@ fn view_not_kind(world: &mut SdkCallWorld, kind: String) {
 }
 
 #[then(expr = "the reloaded view is named {string}")]
-#[then(expr = "the reload answers a view named {string}")]
 fn reloaded_name(world: &mut SdkCallWorld, name: String) {
     let reloaded = world
         .objects

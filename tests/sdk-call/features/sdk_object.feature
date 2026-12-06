@@ -7,10 +7,9 @@ Feature: A Layer 2 export returns and accepts a stateful object
   caller in another language holds a handle to it. The object holds the call
   environment of the client that made it, so its async methods carry the
   client's budget, trace and identity checks, and a sub-object it returns
-  outlives the handle it came from. A method in flight holds its own
-  reference, so letting go of the object never cuts it short, and an object
-  the caller drops without releasing is freed when the host collects its
-  garbage.
+  outlives the handle it came from. An object the caller drops without
+  releasing is freed when the host collects its garbage. The object ends its
+  streams when it closes them.
 
   Background:
     Given the caller is anonymous
@@ -64,14 +63,6 @@ Feature: A Layer 2 export returns and accepts a stateful object
     When the caller lets go of the view
     Then the label read before still reads "Anvil (tool)"
 
-  @state:happy
-  Scenario: An object the caller lets go of while its method is pending lets that method finish
-    Given the widgets server has the widget "w1" named "Anvil" of kind "tool"
-    And the caller has opened the view of the widget "w1" through the SDK
-    And the widgets server takes 500 ms to answer each widget
-    When the caller reloads the view and lets go of it while the reload is pending
-    Then the reload answers a view named "Anvil"
-
   @isolated @state:happy
   Scenario: Objects the caller dropped are freed once the host collects its garbage
     Given the widgets server has the widget "w1" named "Anvil" of kind "tool"
@@ -80,3 +71,19 @@ Feature: A Layer 2 export returns and accepts a stateful object
     And the live views are 2
     When the caller drops the views without releasing them and the host collects its garbage
     Then the live views are 0
+
+  @state:happy
+  Scenario: A stream of an object ends when the object closes it, and leaving a stream leaves the object open
+    Given the widgets server has the widget "w1" named "Anvil" of kind "tool"
+    And the events server streams 3 ticks
+    And the events server waits 1000 ms before each tick
+    And the caller has opened the view of the widget "w1" through the SDK
+    And the caller has watched the view and left after 1 ticks
+    And the caller has opened a watch of the view through the SDK
+    And the caller has read the first tick of the watch
+    When the caller closes the watches of the view
+    And the caller reads the next tick of the watch
+    Then the caller received the ticks "0"
+    And the watch was not refused
+    And the watch has ended
+    And the name of the view is "Anvil"

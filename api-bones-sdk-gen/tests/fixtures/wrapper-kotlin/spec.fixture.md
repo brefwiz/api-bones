@@ -21,6 +21,16 @@ sdk_surfaces:
     l2_methods:
       contract.v1.WidgetsService/GetWidget:
         rust: [open_view, reload]
+      contract.v1.EventsService/Watch:
+        rust: [watch]
+    targets:
+      kotlin:
+        delivery: package
+        packages: [com.brefwiz.apibones.testservice]
+  sdk-object-hold:
+    l2_methods:
+      contract.v1.EventsService/Watch:
+        rust: [watch_view]
     targets:
       kotlin:
         delivery: package

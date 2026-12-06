@@ -206,7 +206,7 @@ pub(crate) const RUNTIME_PACKAGE: &str = "@brefwiz/api-bones-sdk-runtime";
 
 /// The lowest runtime release the emitted code runs against. Raised when the
 /// emitted code uses a runtime export a lower release lacks.
-pub(crate) const RUNTIME_FLOOR: &str = "0.11.0";
+pub(crate) const RUNTIME_FLOOR: &str = "0.12.0";
 
 /// The runtime dependency of the package written to `out`: a `file:` link to
 /// the runtime package next to the SPEC when `spec_dir` holds it, the floor
@@ -1293,8 +1293,15 @@ fn method_ts(
         );
     }
     ensure!(
-        objects.is_empty() || !matches!(export.ret, Return::Handle { .. }),
-        "`{}` takes an object and returns a handle: only a message, a scalar or an object answers a call that takes an object",
+        objects.is_empty()
+            || !matches!(
+                export.ret,
+                Return::Handle {
+                    kind: HandleKind::List | HandleKind::Batch,
+                    ..
+                }
+            ),
+        "`{}` takes an object and returns a list or a batch: only a message, a scalar, an object or a stream answers a call that takes an object",
         export.method
     );
     // What follows the request: the handle of each object, then each host
@@ -1461,7 +1468,7 @@ const STATIC_DOC: &str =
 
 /// The identifiers `client.ts` and the entry of the package already use, which
 /// a static export cannot take.
-const TAKEN: [&str; 30] = [
+const TAKEN: [&str; 31] = [
     "sealRedacted",
     "Redactions",
     "REDACTIONS",
@@ -1480,6 +1487,7 @@ const TAKEN: [&str; 30] = [
     "decodePage",
     "hostOf",
     "browserBffSession",
+    "cookieJar",
     "iterableOf",
     "JsSpanSink",
     "listCall",
@@ -1876,7 +1884,9 @@ fn index_ts(
     out.push_str(
         "export type { BatchItem, CallOptions, CredentialSource, ListOptions, SdkSession } from \"./types.js\";\n",
     );
-    out.push_str("export { browserBffSession } from \"@brefwiz/api-bones-sdk-runtime\";\n");
+    out.push_str(
+        "export { browserBffSession, cookieJar } from \"@brefwiz/api-bones-sdk-runtime\";\n",
+    );
     out.push_str(&rendered.imports.reexports());
     let mut tail = String::from(
         "export * from \"./errors.js\";\nexport { init, SdkNotInitializedError, sdkBuildInfo } from \"./init.js\";\n",
@@ -2938,6 +2948,49 @@ impl Widgets {
         assert!(client.contains("import { init, loaded, WRAPPER_BOUNDARY } from \"./init.js\";"));
     }
 
+    fn objects_with(methods: &str) -> anyhow::Result<BTreeMap<String, String>> {
+        let source = testkit::objects_source(
+            "    #[export(sync)]\n    pub fn live_views(&self) -> u32 { body() }\n",
+            &format!(
+                "    #[export]\n    pub async fn reload(&self) -> Result<WidgetView, Error> {{ body() }}\n{methods}"
+            ),
+        );
+        let proto = format!("{PROTO}\nmessage OpenViewArgs {{ string id = 1; }}\n");
+        generated(&source, &proto)
+    }
+
+    #[test]
+    fn a_stream_of_an_object_passes_the_objects_handle_when_it_opens_and_keeps_the_object() {
+        let client = objects_with(
+            "    #[export]\n    pub async fn watch(&self) -> Stream<generated::t::v1::Tick> { body() }\n",
+        )
+        .expect("generated")
+        .remove("src/generated/client.ts")
+        .expect("client");
+        assert!(
+            client.contains("  watch(opts?: CallOptions): AsyncIterable<Tick> {"),
+            "{client}"
+        );
+        assert!(
+            client.contains(
+                "() => loaded().svc__WidgetView.svc__WidgetView__watch(handleOf(this), request,"
+            ),
+            "{client}"
+        );
+    }
+
+    #[test]
+    fn a_list_that_takes_an_object_is_refused() {
+        let error = objects_with(
+            "    #[export]\n    pub fn parts(&self, other: &WidgetView) -> ListCall<generated::t::v1::Number> { body() }\n",
+        )
+        .expect_err("refused");
+        assert!(
+            format!("{error:#}").contains("only a message, a scalar, an object or a stream"),
+            "{error:#}"
+        );
+    }
+
     #[test]
     fn an_object_method_passes_its_own_handle_first_and_an_object_argument_after_the_request() {
         let client = objects("src/generated/client.ts");
@@ -3348,9 +3401,9 @@ mod text {
                 .contains("export { Widgets, limit, bounds, shout, svcSdk } from \"./client.js\";")
         );
         assert!(index.contains("SdkNotInitializedError"));
-        assert!(
-            index.contains("export { browserBffSession } from \"@brefwiz/api-bones-sdk-runtime\";")
-        );
+        assert!(index.contains(
+            "export { browserBffSession, cookieJar } from \"@brefwiz/api-bones-sdk-runtime\";"
+        ));
     }
 
     #[test]

@@ -35,10 +35,12 @@ private val EXPORTS: List<Pair<String, String>> = listOf(
     "api_bones__NumbersClient__clamp" to "sdk-call",
     "api_bones__NumbersClient__echo_fields" to "sdk-call",
     "api_bones__NumbersClient__list" to "sdk-call",
+    "api_bones__WidgetView__close_watches" to "sdk-object",
     "api_bones__WidgetView__kind_is" to "sdk-object",
     "api_bones__WidgetView__label" to "sdk-object",
     "api_bones__WidgetView__name" to "sdk-object",
     "api_bones__WidgetView__reload" to "sdk-object",
+    "api_bones__WidgetView__watch" to "sdk-object",
     "api_bones__WidgetsClient__batch_get_widgets" to "sdk-call",
     "api_bones__WidgetsClient__get_widget" to "sdk-call",
     "api_bones__WidgetsClient__list_widget_parts" to "sdk-call",
@@ -46,6 +48,7 @@ private val EXPORTS: List<Pair<String, String>> = listOf(
     "api_bones__WidgetsClient__open_view" to "sdk-object",
     "api_bones__WidgetsClient__remember_widget" to "sdk-host-capability",
     "api_bones__WidgetsClient__same_widget" to "sdk-object",
+    "api_bones__WidgetsClient__watch_view" to "sdk-object-hold",
 )
 
 /** The idioms the dispatch below carries; each is also a command the harness counts. */
@@ -316,6 +319,7 @@ private class Lane(private val h: LaneHarness, private val scope: CoroutineScope
         "api_bones__WidgetsClient__remember_widget" -> contract.sdk.v1.Widgets.RememberWidgetArgs.parseFrom(c.args).let { a -> ok(cl<WidgetsClient>(c).rememberWidget(a.id, trace = trace(c.ctx))) }
         "api_bones__WidgetsClient__open_view" -> contract.sdk.v1.Widgets.OpenViewArgs.parseFrom(c.args).let { a -> obj(cl<WidgetsClient>(c).openView(a.id, trace = trace(c.ctx))) }
         "api_bones__WidgetsClient__same_widget" -> ok(com.google.protobuf.BoolValue.of(cl<WidgetsClient>(c).sameWidget(ob<WidgetView>(c, 0), ob<WidgetView>(c, 1))))
+        "api_bones__WidgetsClient__watch_view" -> contract.sdk.v1.Events.WatchArgs.parseFrom(c.args).let { a -> handle(cl<WidgetsClient>(c).watchView(ob<WidgetView>(c, 0), a.ticks.toUInt(), trace = trace(c.ctx))) { it.toByteArray() } }
         "api_bones__WidgetsClient__live_views" -> ok(com.google.protobuf.UInt32Value.of(cl<WidgetsClient>(c).liveViews().toInt()))
         "api_bones__WidgetsClient__list_widget_parts" -> contract.sdk.v1.Widgets.ListWidgetPartsArgs.parseFrom(c.args).let { a -> walk(cl<WidgetsClient>(c).listWidgetParts(a.widgetId, if (a.hasPageSize()) a.pageSize.toUInt() else null, prefetch = prefetch(c.ctx), trace = trace(c.ctx))) }
         "api_bones__WidgetsClient__batch_get_widgets" -> contract.sdk.v1.Widgets.BatchGetWidgetsArgs.parseFrom(c.args).let { a -> handle(cl<WidgetsClient>(c).batchGetWidgets(a.idsList, trace = trace(c.ctx))) { chunk(it) } }
@@ -323,6 +327,8 @@ private class Lane(private val h: LaneHarness, private val scope: CoroutineScope
         "api_bones__WidgetView__label" -> obj(cl<WidgetView>(c).label())
         "api_bones__WidgetView__kind_is" -> contract.sdk.v1.Widgets.KindIsArgs.parseFrom(c.args).let { a -> ok(com.google.protobuf.BoolValue.of(cl<WidgetView>(c).kindIs(a.kind))) }
         "api_bones__WidgetView__reload" -> obj(cl<WidgetView>(c).reload())
+        "api_bones__WidgetView__watch" -> contract.sdk.v1.Events.WatchArgs.parseFrom(c.args).let { a -> handle(cl<WidgetView>(c).watch(a.ticks.toUInt())) { it.toByteArray() } }
+        "api_bones__WidgetView__close_watches" -> { cl<WidgetView>(c).closeWatches(); unit() }
         "api_bones__Label__text" -> ok(com.google.protobuf.StringValue.of(cl<Label>(c).text()))
         "api_bones__EventsClient__watch" -> contract.sdk.v1.Events.WatchArgs.parseFrom(c.args).let { a -> handle(cl<EventsClient>(c).watch(a.ticks.toUInt(), trace = trace(c.ctx))) { it.toByteArray() } }
         else -> unsupported("export ${c.export}")

@@ -8,8 +8,7 @@
 import assert from "node:assert/strict";
 
 import { After, Before, Given, Then, When } from "@cucumber/cucumber";
-import { cookieJar } from "@brefwiz/api-bones-sdk-runtime";
-import { apiBonesSdk } from "@brefwiz/api-bones-test-service-sdk";
+import { apiBonesSdk, cookieJar } from "@brefwiz/api-bones-test-service-sdk";
 import { Agent, getGlobalDispatcher, Pool, setGlobalDispatcher, type Dispatcher } from "undici";
 
 import { numbersIn } from "./lane_support.ts";
@@ -71,6 +70,11 @@ Given("the caller {string} holds a cookie jar of their own", function (this: Sdk
   admit(this, name);
 });
 
+// `cookieJar` is imported from the generated SDK package, not the runtime.
+Given("the caller {string} takes a cookie jar from the SDK package", function (this: SdkCallWorld, name: string) {
+  admit(this, name);
+});
+
 // The wrapper offers a host no page cache to share: each SDK holds its own.
 Given("the caller {string} holds a cookie jar of their own over a page cache the callers share", function (this: SdkCallWorld, name: string) {
   admit(this, name);
@@ -103,12 +107,16 @@ Then("the last request offered the server no page revision", async function (thi
   assert.equal((await this.provider.seen()).at(-1)?.ifNoneMatch, "");
 });
 
-When("{string} opens a session through the SDK", async function (this: SdkCallWorld, name: string) {
+async function opensASession(this: SdkCallWorld, name: string): Promise<void> {
   const sdk = await apiBonesSdk(sessionOver(jarOf(this, name)), { baseUrl: this.provider.url });
   const opened = await sdk.sessionClient.openSession();
   this.jarOpened.set(name, opened);
   this.answeredSession = opened;
-});
+}
+
+When("{string} opens a session through the SDK", opensASession);
+
+When("{string} opens a session through the SDK over the jar taken from the SDK package", opensASession);
 
 When("the server asks the next session request for a new CSRF token", async function (this: SdkCallWorld) {
   await this.provider.configure({ staleCsrf: 1 });

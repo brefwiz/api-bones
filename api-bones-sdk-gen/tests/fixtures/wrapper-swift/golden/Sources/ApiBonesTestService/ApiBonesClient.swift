@@ -155,6 +155,19 @@ public final class WidgetsClient: Sendable {
         }
     }
 
+    public func watchView(view: WidgetView, ticks: UInt32, trace: CallTrace? = nil) -> AsyncThrowingStream<Contract_V1_Tick, Error> {
+        let ffi = self.ffi
+        return streamOf(
+            open: {
+                var args = Contract_Sdk_V1_WatchArgs()
+                args.ticks = ticks
+                let request = try args.serializedData()
+                return try await apiBonesWidgetsclientWatchView(client: ffi, args: request, ctx: callCtx(trace: trace), objView: view.ffi)
+            },
+            decode: { bytes in try Contract_V1_Tick(serializedBytes: bytes) }
+        )
+    }
+
     public func liveViews() throws -> UInt32 {
         let request = try Google_Protobuf_Empty().serializedData()
         do {
@@ -237,6 +250,28 @@ public final class WidgetView: Sendable {
         do {
             let bytes = try await apiBonesWidgetviewReload(client: ffi, args: request, ctx: callCtx(trace: trace))
             return WidgetView(ffi: bytes)
+        } catch {
+            throw ApiBonesError.mapped(error)
+        }
+    }
+
+    public func watch(ticks: UInt32, trace: CallTrace? = nil) -> AsyncThrowingStream<Contract_V1_Tick, Error> {
+        let ffi = self.ffi
+        return streamOf(
+            open: {
+                var args = Contract_Sdk_V1_WatchArgs()
+                args.ticks = ticks
+                let request = try args.serializedData()
+                return try await apiBonesWidgetviewWatch(client: ffi, args: request, ctx: callCtx(trace: trace))
+            },
+            decode: { bytes in try Contract_V1_Tick(serializedBytes: bytes) }
+        )
+    }
+
+    public func closeWatches() throws {
+        let request = try Google_Protobuf_Empty().serializedData()
+        do {
+            _ = try apiBonesWidgetviewCloseWatches(client: ffi, args: request)
         } catch {
             throw ApiBonesError.mapped(error)
         }

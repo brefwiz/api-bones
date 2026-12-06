@@ -7,6 +7,49 @@
 //! and the expectations that need a channel (host, tracer, cache). A backend
 //! only runs the SDK and host ops it is handed and projects what came back.
 
+/// The pattern of every op on a stateful object.
+macro_rules! object_ops {
+    () => {
+        Op::ObjectOpen { .. }
+            | Op::ObjectCall { .. }
+            | Op::ObjectStream { .. }
+            | Op::ObjectSub { .. }
+            | Op::ObjectPass { .. }
+            | Op::ObjectRelease { .. }
+            | Op::ObjectCollect
+    };
+}
+
+/// Routes `ObjectCall` and `ObjectStream` to the backend's `object_call`,
+/// `object_stream` and `pass_stream`; any other op is `$otherwise`.
+macro_rules! route_object_method {
+    ($backend:expr, $op:expr, $otherwise:expr) => {
+        match $op {
+            Op::ObjectCall {
+                id,
+                of,
+                method,
+                args,
+            } => $backend.object_call(id, of, method, args).await,
+            Op::ObjectStream {
+                id,
+                of,
+                objects,
+                method,
+                args,
+            } if objects.is_empty() => $backend.object_stream(id, of, method, args).await,
+            Op::ObjectStream {
+                id,
+                of,
+                objects,
+                method,
+                args,
+            } => $backend.pass_stream(id, of, objects, method, args).await,
+            _ => $otherwise,
+        }
+    };
+}
+
 pub mod direct;
 pub mod ffi;
 mod formatted;

@@ -40,7 +40,9 @@
 //!   `cancel()` and `span()`. An abort of `signal` cancels a stream or batch
 //!   handle; a list takes it as below. For
 //!   a stream or a batch the call that opens the handle runs on the first
-//!   `next()`, and `span()` is undefined until the handle opened.
+//!   `next()`, and `span()` is undefined until the handle opened. A stream
+//!   that holds objects looks their handles up again at that first `next()`:
+//!   a released one fails the read, sends nothing and drops the held objects.
 //! - A list is opened at once and sends nothing until it is read, so every list
 //!   rule is the core's: its class forwards `next()`, `firstPage()`,
 //!   `setPrefetch(pages)`, `cancel()`, `leave()` (for the generated adapter
@@ -914,12 +916,25 @@ impl Shell<'_> {
     /// looks it up in the table of objects, in signature order.
     fn resolutions(&self) -> Vec<(Ident, TokenStream)> {
         let private = private();
+        self.borrowed()
+            .into_iter()
+            .map(|(name, handle, ty)| {
+                let lookup = quote!(#private::object_get::<#ty>(&#handle.to_vec())?);
+                (name, lookup)
+            })
+            .collect()
+    }
+
+    /// The receiver and each object parameter: the name it is bound to, the
+    /// shell parameter that carries its handle and its type.
+    fn borrowed(&self) -> Vec<(Ident, Ident, TokenStream)> {
         let mut out = Vec::new();
         if self.client.object && self.export.shape == Shape::Method {
             let ty = format_ident!("{}", self.client.ty);
             out.push((
                 format_ident!("__object"),
-                quote!(#private::object_get::<#ty>(&__handle.to_vec())?),
+                format_ident!("__handle"),
+                quote!(#ty),
             ));
         }
         for ((name, ty), _) in self
@@ -934,12 +949,39 @@ impl Shell<'_> {
                 continue;
             };
             let elem = &reference.elem;
-            out.push((
-                name.clone(),
-                quote!(#private::object_get::<#elem>(&#shell.to_vec())?),
-            ));
+            out.push((name.clone(), shell, quote!(#elem)));
         }
         out
+    }
+
+    /// The check a stream makes at its first read. The first part keeps the
+    /// bytes of every handle the export was given, when it is called; the
+    /// second opens the opening call, looks each up again and, for a released
+    /// one, drops the held clones and refuses.
+    fn first_read_check(&self) -> (TokenStream, TokenStream) {
+        let private = private();
+        let (handles, types): (Vec<_>, Vec<_>) = self
+            .borrowed()
+            .into_iter()
+            .map(|(_, handle, ty)| (handle, ty))
+            .unzip();
+        let bytes: Vec<Ident> = handles
+            .iter()
+            .map(|handle| format_ident!("{}_bytes", handle))
+            .collect();
+        let kept = quote!(#(let #bytes = #handles.to_vec();)*);
+        let check = quote! {
+            if let ::core::result::Result::Err(__error) =
+                (|| -> ::core::result::Result<(), ::api_bones_sdk::Error> {
+                    #(#private::object_get::<#types>(&#bytes)?;)*
+                    ::core::result::Result::Ok(())
+                })()
+            {
+                __release.take();
+                return ::core::result::Result::Err(__error);
+            }
+        };
+        (kept, check)
     }
 
     /// The statements that look the receiver and the object parameters up in
@@ -1104,12 +1146,14 @@ impl Shell<'_> {
         } = parts;
         let wasm_bindgen = method_attr();
         let private = private();
-        if self.client.object {
+        let objects = self.object_idents();
+        let holds_objects = self.client.object || !objects.is_empty();
+        if holds_objects && kind != HandleKind::Stream {
             return Err(named(
-                "an object exports no handle: it answers a message, a scalar or an object",
+                "an export of an object, or one that takes an object, exports no list or batch handle: it answers a message, a scalar, an object or a stream",
             ));
         }
-        let params = async_params(false, &[]);
+        let params = async_params(self.client.object, &objects);
         let item = self.handle_item(wire)?;
         let handle_items = self.handle_class(kind, &item, wire, js);
         let handle_ident = self.handle_ident();
@@ -1123,15 +1167,51 @@ impl Shell<'_> {
         } else {
             quote!(::core::result::Result::Ok(#call))
         };
-        let scoped = scoped(reads, &body);
+        if !holds_objects {
+            let scoped = scoped(reads, &body);
+            let shell = quote! {
+                #[#wasm_bindgen(js_name = #js)]
+                pub fn #shell(#params) -> #handle_ident {
+                    let __client = self.inner.clone();
+                    let __lazy = #private::Lazy::new(#scoped);
+                    let __cancel = __lazy.clone();
+                    #private::on_abort(&__signal, move || __cancel.cancel());
+                    #handle_ident { inner: __lazy }
+                }
+            };
+            return Ok((shell, handle_items));
+        }
+        // The objects are resolved when the shell is called, so a handle
+        // freed afterwards leaves them alive, and the stream keeps a clone of
+        // each for as long as it lives: it holds the object, not the client.
+        // The first read looks the handles up once more, so a stream whose
+        // object was released before it never opens.
+        let (resolved, bound) = self.resolved();
+        let (kept, check) = self.first_read_check();
+        let decode = self.decode()?;
+        let scoped = scoped(&quote!(#check #bound #decode), &body);
+        let slot = held_type();
+        let instance = if self.client.object {
+            TokenStream::new()
+        } else {
+            quote!(let __client = self.inner.clone();)
+        };
         let shell = quote! {
             #[#wasm_bindgen(js_name = #js)]
             pub fn #shell(#params) -> #handle_ident {
-                let __client = self.inner.clone();
+                #instance
+                #resolved
+                let __held: ::std::boxed::Box<dyn ::core::any::Any> =
+                    ::std::boxed::Box::new(__resolved.as_ref().ok().cloned());
+                let __held: #slot = ::std::rc::Rc::new(::core::cell::Cell::new(
+                    ::core::option::Option::Some(__held),
+                ));
+                let __release = ::std::rc::Rc::clone(&__held);
+                #kept
                 let __lazy = #private::Lazy::new(#scoped);
                 let __cancel = __lazy.clone();
                 #private::on_abort(&__signal, move || __cancel.cancel());
-                #handle_ident { inner: __lazy }
+                #handle_ident { inner: __lazy, _held: __held }
             }
         };
         Ok((shell, handle_items))
@@ -1212,11 +1292,18 @@ impl Shell<'_> {
                 #private::encode_batch_chunk(&__page, |__item| #each)
             },
         };
+        let held = (self.client.object || !self.object_idents().is_empty()).then(|| {
+            let slot = held_type();
+            quote! {
+                _held: #slot,
+            }
+        });
         quote! {
             #gate
             #struct_attr
             pub struct #ident {
                 inner: #private::Lazy<::api_bones_sdk::#kind_ident<#item>>,
+                #held
             }
 
             #gate
@@ -1255,6 +1342,14 @@ impl Shell<'_> {
                 }
             }
         }
+    }
+}
+
+/// The type of the slot a stream keeps its objects in, shared with the
+/// opening call so a refused first read empties it.
+fn held_type() -> TokenStream {
+    quote! {
+        ::std::rc::Rc<::core::cell::Cell<::core::option::Option<::std::boxed::Box<dyn ::core::any::Any>>>>
     }
 }
 
@@ -2034,6 +2129,36 @@ mod tests {
             text.contains("let__bytes:::std::vec::Vec<u8>={::api_bones_sdk::__private::encode_message(&__page)};"),
             "{text}"
         );
+    }
+
+    /// A stream checks its objects at the first read, before opening.
+    #[test]
+    fn a_stream_checks_its_objects_at_the_first_read_before_opening() {
+        let source = r#"
+            #[client(object)]
+            pub struct View;
+            #[client(object)]
+            pub struct Part;
+            #[client(object, surface = "s", proto = generated::contract::sdk::v1)]
+            impl View {
+                #[export]
+                pub async fn watch(&self, part: &Part) -> Stream<generated::contract::sdk::v1::Number> { body() }
+            }
+        "#;
+        let text = flat(&built_from(source, "svc").expect("expanded"));
+        assert!(
+            text.contains("let__release=::std::rc::Rc::clone(&__held);let__handle_bytes=__handle.to_vec();let__obj_part_bytes=__obj_part.to_vec();"),
+            "the handle bytes of the receiver and the parameter are kept: {text}"
+        );
+        let check = "iflet::core::result::Result::Err(__error)=(||->::core::result::Result<(),::api_bones_sdk::Error>{::api_bones_sdk::__private::object_get::<View>(&__handle_bytes)?;::api_bones_sdk::__private::object_get::<Part>(&__obj_part_bytes)?;::core::result::Result::Ok(())})(){__release.take();return::core::result::Result::Err(__error);}";
+        let checked = text.find(check).expect("the opening call checks");
+        let opened = text.find("__client.watch(").expect("the export is called");
+        assert!(checked < opened, "checked before opening: {text}");
+        assert!(
+            text.contains("pubfnnext_js(&self)"),
+            "a pending read leaves cancel() callable: {text}"
+        );
+        assert!(!text.contains("&mutself"), "{text}");
     }
 
     #[test]

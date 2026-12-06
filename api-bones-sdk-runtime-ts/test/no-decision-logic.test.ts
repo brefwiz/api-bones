@@ -11,7 +11,9 @@ const sourceDir = join(packageRoot, "src");
 
 /** Source text with comments removed: prose may name what the code must not do. */
 function code(file: string): string {
-  return readFileSync(join(sourceDir, file), "utf8").replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+  return readFileSync(join(sourceDir, file), "utf8")
+    .replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "")
+    .replace(/^export \{ cookieJar \} from "\.\/cookie-jar\.js";$/gm, "");
 }
 
 /**
@@ -32,6 +34,7 @@ const forbidden: Array<[string, RegExp, readonly string[]]> = [
   // The session answers the core's credential ask; whether, when and how often to ask is the core's.
   ["credentials", /credential|authorization|bearer/i, ["session.ts"]],
   // `cookie-jar.ts` keeps the bytes of a session's jar and decodes them; `node.ts` hands it out; `session.ts` names it on the host.
+  // The index's verbatim re-export of `cookieJar` is no decision.
   ["a cookie", /\bcookie/i, ["session.ts", "cookie-jar.ts", "node.ts"]],
   ["a deadline", /deadline|timeout|AbortSignal\.timeout/i, []],
 ];

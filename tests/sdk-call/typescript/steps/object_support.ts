@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
  * What the object contracts of both TypeScript lanes share and that imports no
- * Cucumber: the views one scenario holds, their release, the reload of one and
- * the server script that gives a widget its kind. The sdk-call lane's
+ * Cucumber: the views one scenario holds, their release, the reload of
+ * one, and the server script that gives a widget its kind. The sdk-call lane's
  * `sdk_object.ts` and the wasm lane's `sdk_object_wasm.ts` register the steps
  * that call these.
  */

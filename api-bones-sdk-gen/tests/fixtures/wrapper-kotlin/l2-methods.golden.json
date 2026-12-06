@@ -63,6 +63,15 @@
       ]
     },
     {
+      "export": "api_bones__WidgetView__close_watches",
+      "type": "WidgetView",
+      "rust": "close_watches",
+      "typescript": "closeWatches",
+      "surface": "sdk-object",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
       "export": "api_bones__WidgetView__kind_is",
       "type": "WidgetView",
       "rust": "kind_is",
@@ -98,6 +107,17 @@
       "kind": "unary",
       "endpoints": [
         "contract.v1.WidgetsService/GetWidget"
+      ]
+    },
+    {
+      "export": "api_bones__WidgetView__watch",
+      "type": "WidgetView",
+      "rust": "watch",
+      "typescript": "watch",
+      "surface": "sdk-object",
+      "kind": "stream",
+      "endpoints": [
+        "contract.v1.EventsService/Watch"
       ]
     },
     {
@@ -172,6 +192,17 @@
       "surface": "sdk-object",
       "kind": "sync",
       "endpoints": []
+    },
+    {
+      "export": "api_bones__WidgetsClient__watch_view",
+      "type": "WidgetsClient",
+      "rust": "watch_view",
+      "typescript": "watchView",
+      "surface": "sdk-object-hold",
+      "kind": "stream",
+      "endpoints": [
+        "contract.v1.EventsService/Watch"
+      ]
     }
   ]
 }

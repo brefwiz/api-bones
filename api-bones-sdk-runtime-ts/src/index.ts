@@ -8,4 +8,5 @@ export { mapCallError } from "./call-error.js";
 export * from "./codec.js";
 export { sealRedacted, type RedactedMessage, type RedactionMember, type Redactions } from "./redact.js";
 export * from "./session.js";
+export { cookieJar } from "./cookie-jar.js";
 export { lazyOnce, wasmInput } from "./loader.js";

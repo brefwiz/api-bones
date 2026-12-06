@@ -26,7 +26,8 @@ use api_bones_sdk_macros::{client, l2};
 use api_bones_transport::HttpTransport;
 use connectrpc::client::ClientConfig;
 use connectrpc::{ConnectError, ErrorCode};
-use futures_util::stream;
+use futures_util::future::{AbortHandle, Abortable};
+use futures_util::{StreamExt as _, stream};
 
 /// The service's own error catalogs as `(emitter, locale, json)` rows, from
 /// `catalogs/errors`; wasm32 builds carry the `en` row only.
@@ -660,6 +661,18 @@ impl WidgetsClient {
         a.widget.id == b.widget.id
     }
 
+    /// `ticks` ticks through this client, one per `next()`, until `view` closes
+    /// its watches. The generated binding keeps `view` alive while the stream
+    /// lives.
+    #[export(surface = "sdk-object-hold", args = generated::contract::sdk::v1::WatchArgs)]
+    pub async fn watch_view(
+        &self,
+        view: &WidgetView,
+        ticks: u32,
+    ) -> Stream<generated::contract::v1::Tick> {
+        watch_feed(&self.0, Arc::clone(&view.feed), ticks).await
+    }
+
     /// How many views are alive from this client.
     #[export(sync, surface = "sdk-object")]
     #[must_use]
@@ -710,17 +723,75 @@ const DRAFT_KEY: &str = "draft";
 
 /// One widget as a client's call answered it. The view keeps the call
 /// environment of the client that opened it, so its own calls run under the
-/// same budget, trace and identity checks.
+/// same budget, trace and identity checks. It counts as live until it is
+/// dropped.
 #[client(object)]
 pub struct WidgetView {
     conn: Conn,
     widget: Widget,
+    feed: Arc<Feed>,
+}
+
+/// The close of a view's watches, shared by the view and its streams. A stream
+/// holds the feed and never the view.
+#[derive(Default)]
+struct Feed(Mutex<Watches>);
+
+#[derive(Default)]
+struct Watches {
+    closed: bool,
+    open: Vec<AbortHandle>,
+}
+
+impl Feed {
+    /// A future that ends once the feed has closed, at once when it already
+    /// has.
+    fn closed(&self) -> impl Future<Output = ()> + use<> {
+        let (cut, registration) = AbortHandle::new_pair();
+        let mut watches = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if watches.closed {
+            cut.abort();
+        } else {
+            watches.open.push(cut);
+        }
+        let waiting = Abortable::new(std::future::pending::<()>(), registration);
+        async move {
+            let _aborted = waiting.await;
+        }
+    }
+
+    fn close(&self) {
+        let mut watches = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        watches.closed = true;
+        watches.open.drain(..).for_each(|cut| cut.abort());
+    }
+}
+
+/// `ticks` ticks over `conn`, one per `next()`, until `feed` closes. The stream
+/// holds no view: what keeps a watched view alive is the hold the generated
+/// binding takes of the object.
+async fn watch_feed(conn: &Conn, feed: Arc<Feed>, ticks: u32) -> Stream<Tick> {
+    let config = conn.config.clone();
+    let opened = conn
+        .env
+        .call(EVENTS, "Watch")
+        .stream(Idempotency::NoSideEffects, move |attempt| {
+            let upstream = watch_open(config.clone(), ticks, attempt);
+            let closed = feed.closed();
+            async move { Ok::<_, ConnectError>(upstream.await?.take_until(closed)) }
+        })
+        .await;
+    opened.unwrap_or_else(refused)
 }
 
 impl WidgetView {
     fn new(conn: Conn, widget: Widget) -> Self {
         conn.live_views.fetch_add(1, Ordering::SeqCst);
-        Self { conn, widget }
+        Self {
+            conn,
+            widget,
+            feed: Arc::default(),
+        }
     }
 }
 
@@ -798,6 +869,19 @@ impl WidgetView {
     pub async fn reload(&self) -> Result<WidgetView, Error> {
         let widget = self.conn.widget(self.widget.id.clone()).await?;
         Ok(WidgetView::new(self.conn.clone(), widget))
+    }
+
+    /// `ticks` ticks, one per `next()`, until the view closes its watches. The
+    /// generated binding keeps the view alive while the stream lives.
+    #[export(args = generated::contract::sdk::v1::WatchArgs)]
+    pub async fn watch(&self, ticks: u32) -> Stream<generated::contract::v1::Tick> {
+        watch_feed(&self.conn, Arc::clone(&self.feed), ticks).await
+    }
+
+    /// Ends every watch of the view, and every watch opened from it later.
+    #[export(sync)]
+    pub fn close_watches(&self) {
+        self.feed.close();
     }
 }
 
@@ -1170,6 +1254,34 @@ mod tests {
         assert_eq!(label.text(), "sprocket (gear)", "a label outlives its view");
         drop((second, twin));
         assert_eq!(widgets.live_views(), before);
+    }
+
+    #[test]
+    fn the_feed_a_stream_holds_does_not_keep_its_view_live() {
+        let widgets = WidgetsClient::new("http://localhost:8080", CallEnv::anonymous())
+            .expect("a URI opens the client");
+        let first = view(&widgets, "w1", "sprocket", "gear");
+        let held = Arc::clone(&first.feed);
+        drop(first);
+        assert_eq!(widgets.live_views(), 0);
+        assert!(
+            held.closed().now_or_never().is_none(),
+            "dropping closes nothing"
+        );
+    }
+
+    #[test]
+    fn closing_the_watches_of_a_view_ends_those_open_and_those_opened_later() {
+        let widgets = WidgetsClient::new("http://localhost:8080", CallEnv::anonymous())
+            .expect("a URI opens the client");
+        let watched = view(&widgets, "w1", "sprocket", "gear");
+        let mut open = Box::pin(watched.feed.closed());
+        assert!((&mut open).now_or_never().is_none());
+
+        watched.close_watches();
+
+        assert!(open.now_or_never().is_some());
+        assert!(watched.feed.closed().now_or_never().is_some());
     }
 
     /// Claims that give one answer and keep what they were asked.

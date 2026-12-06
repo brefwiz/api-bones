@@ -136,6 +136,13 @@ async fn holds_a_jar(world: &mut JarWorld, name: String) {
     world.admit(name, None).await;
 }
 
+/// In Rust the SDK package a consumer takes the jar from is api-bones-sdk
+/// (`api_bones_sdk::call::CookieJar`).
+#[given(expr = "the caller {string} takes a cookie jar from the SDK package")]
+async fn takes_a_jar_from_the_sdk_package(world: &mut JarWorld, name: String) {
+    world.admit(name, None).await;
+}
+
 #[given(
     expr = "the caller {string} holds a cookie jar of their own over a page cache the callers share"
 )]
@@ -206,6 +213,11 @@ async fn opens_a_session(world: &mut JarWorld, name: String) {
     let opened = world.session.as_ref().expect("an opening");
     let opened = opened.as_ref().expect("a session").clone();
     world.opened.insert(name, opened);
+}
+
+#[when(expr = "{string} opens a session through the SDK over the jar taken from the SDK package")]
+async fn opens_a_session_over_the_sdk_packages_jar(world: &mut JarWorld, name: String) {
+    opens_a_session(world, name).await;
 }
 
 #[when("the server asks the next session request for a new CSRF token")]
