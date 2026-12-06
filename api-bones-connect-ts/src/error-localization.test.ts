@@ -138,6 +138,62 @@ describe("localize", () => {
   });
 });
 
+describe("a Connect error without Connect loaded", () => {
+  // What another copy of Connect throws: its own class, the same shape.
+  class ForeignConnectError extends Error {
+    override name = "ConnectError";
+    readonly metadata = new Headers();
+    readonly details: unknown[] = [];
+    readonly cause = undefined;
+    readonly rawMessage: string;
+    readonly code: number;
+    constructor(rawMessage: string, code: number) {
+      super(rawMessage);
+      this.rawMessage = rawMessage;
+      this.code = code;
+    }
+  }
+
+  it("renders each Connect code as its platform code", () => {
+    const slugs: Array<[Code, string]> = [
+      [Code.Unauthenticated, "unauthorized"],
+      [Code.PermissionDenied, "forbidden"],
+      [Code.NotFound, "resource-not-found"],
+      [Code.AlreadyExists, "resource-already-exists"],
+      [Code.ResourceExhausted, "rate-limited"],
+      [Code.FailedPrecondition, "precondition-failed"],
+      [Code.InvalidArgument, "validation-failed"],
+      [Code.Unavailable, "service-unavailable"],
+      [Code.DeadlineExceeded, "gateway-timeout"],
+      [Code.Unimplemented, "not-implemented"],
+      [Code.Aborted, "conflict"],
+      [Code.OutOfRange, "unprocessable-entity"],
+      [Code.Internal, "internal-server-error"],
+    ];
+    for (const [code, slug] of slugs) {
+      const expected = localize({ type: `urn:api-bones:error:${slug}` }, "en");
+      expect(localize(new ConnectError("x", code), "en"), slug).toEqual(expected);
+      expect(localize(new ForeignConnectError("x", code) as never, "en"), slug).toEqual(expected);
+    }
+  });
+
+  it("reads the identity and violations of a second copy's error", () => {
+    const err = new ForeignConnectError("x", Code.InvalidArgument);
+    const info = encodeErrorInfo({ code: "NEEDS", emitter: "ut", args: errorArgs({ n: int(1234n) }) });
+    const failure = encodeValidationFailure({ field: "/n", message: "m", rule: "max", args: errorArgs({ max: int(10n) }) });
+    err.details.push({ type: ERROR_INFO_TYPE, value: info }, { type: VALIDATION_FAILURE_TYPE, value: failure });
+    expect(localize(err as never, "en").text).toBe("Need 1,234");
+    const [violation] = i18nViolationsOf(err as never);
+    expect(violation.field).toBe("/n");
+    expect(localize(violation, "en").text).toBe("Must be at most 10.");
+  });
+
+  it("does not take an error for a ConnectError on its name alone", () => {
+    const named = Object.assign(new Error("x"), { name: "ConnectError", code: Code.NotFound });
+    expect(localize(named as never, "en")).toEqual(localize({}, "en"));
+  });
+});
+
 describe("loadErrorCatalog", () => {
   const notFound = new ConnectError("x", Code.NotFound);
   const notLoaded = (fn: () => unknown) => {

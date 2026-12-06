@@ -22,6 +22,7 @@ Feature: The Connect package ships only what a page imports
     And the bundle is smaller than 16000 bytes
     And the browser transport still builds a callable transport
 
+  # Rendering reads an error object it is handed, so it needs no transport code.
   # Only English ships in the base module; each other platform locale is a
   # chunk loaded on demand, and the loader table that names them is not part of
   # the entry bundle, so the bundle stays under the size ceiling.
@@ -31,6 +32,7 @@ Feature: The Connect package ships only what a page imports
     Then the bundle carries the English platform error strings
     And the bundle carries no other UI locale's error strings
     And the bundle carries no catalog loader table
+    And the bundle imports nothing from Connect or protobuf
     And the bundle is smaller than 55627 bytes
     And the error renderer still renders English text
 

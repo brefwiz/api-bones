@@ -93,6 +93,10 @@ Then("the bundle carries none of the error decoders", function (this: TreeShakin
   }
 });
 
+Then("the bundle imports nothing from Connect or protobuf", function (this: TreeShakingWorld) {
+  assert.doesNotMatch(this.bundle?.code ?? "", /["']@(connectrpc|bufbuild)\//);
+});
+
 Then("the bundle is smaller than {int} bytes", function (this: TreeShakingWorld, ceiling: number) {
   const size = Buffer.byteLength(this.bundle?.code ?? "");
   assert.ok(size < ceiling, `the bundle is ${size} bytes, not under ${ceiling}`);
