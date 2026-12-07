@@ -3,6 +3,12 @@
 All notable changes to `api-bones-sdk-gen` are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [15.0.0] - 2026-12-07
+
+### Added
+
+- *(sdk-gen)* [**breaking**] list l2 methods by Type.method within one surface
+
 ## [14.0.0] - 2026-12-07
 
 ### Added

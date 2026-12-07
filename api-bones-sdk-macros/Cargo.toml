@@ -1,6 +1,6 @@
 [package]
 name = "api-bones-sdk-macros"
-version = "0.13.2"
+version = "0.14.0"
 publish = ["brefwiz"]
 edition = "2024"
 rust-version = "1.85"
@@ -21,7 +21,7 @@ path = "src/lib.rs"
 proc-macro = true
 
 [dependencies]
-api-bones-sdk-model = { version = "0.8.0", path = "../api-bones-sdk-model", registry = "brefwiz" }
+api-bones-sdk-model = { version = "0.9.0", path = "../api-bones-sdk-model", registry = "brefwiz" }
 proc-macro2 = "1"
 quote = "1"
 syn = { version = "2", features = ["full"] }

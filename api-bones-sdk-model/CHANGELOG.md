@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-07
+
+### Added
+
+- *(sdk-gen)* [**breaking**] list l2 methods by Type.method within one surface
+
 ## [0.8.0] - 2026-12-06
 
 ### Added
