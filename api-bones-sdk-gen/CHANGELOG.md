@@ -3,6 +3,12 @@
 All notable changes to `api-bones-sdk-gen` are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [14.0.0] - 2026-12-07
+
+### Added
+
+- *(sdk-macros)* [**breaking**] export streams from #[client(object)] impls
+
 ## [13.0.0] - 2026-12-06
 
 ### Added
