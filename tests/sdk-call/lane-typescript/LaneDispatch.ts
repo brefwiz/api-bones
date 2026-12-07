@@ -81,6 +81,7 @@ const EXPORTS: readonly (readonly [string, string])[] = [
   ["api_bones__EventsClient__watch", "sdk-call"],
   ["api_bones__HeldCredential__subject", "sdk-object-credential"],
   ["api_bones__LabelWatch__read", "sdk-host-interface"],
+  ["api_bones__LabelWatch__read_card", "sdk-host-interface"],
   ["api_bones__LabelWatch__read_within", "sdk-host-interface"],
   ["api_bones__Label__text", "sdk-object"],
   ["api_bones__NumbersClient__MAX_PAGE_SIZE", "sdk-call"],
@@ -790,6 +791,7 @@ function hostWidgetClaims(ask: AskInterface): Pkg.WidgetClaims {
 function hostWidgetLabels(ask: AskInterface): Pkg.WidgetLabels {
   return {
     label: (a0, signal) => ask.later("label", new BinaryWriter().tag(1, WireType.LengthDelimited).string(a0).finish(), signal) as ReturnType<Pkg.WidgetLabels["label"]>,
+    card: (a0, signal) => ask.later("card", new BinaryWriter().tag(1, WireType.LengthDelimited).string(a0).finish(), signal).then((bytes) => fromBinary(W.WidgetSchema, bytes as Uint8Array)) as ReturnType<Pkg.WidgetLabels["card"]>,
   };
 }
 
@@ -1008,6 +1010,10 @@ class Lane {
       case "api_bones__LabelWatch__read_within": {
         const a = fromBinary(W.ReadWithinArgsSchema, c.args);
         return ok(toBinary(wkt.BytesValueSchema, create(wkt.BytesValueSchema, { value: await this.cl<Pkg.LabelWatch>(c).readWithin(a.widgetId, a.millis, { signal }) })));
+      }
+      case "api_bones__LabelWatch__read_card": {
+        const a = fromBinary(W.ReadCardArgsSchema, c.args);
+        return ok(toBinary(W.WidgetSchema, await this.cl<Pkg.LabelWatch>(c).readCard(a.widgetId, { signal })));
       }
       case "api_bones__WidgetView__name": {
         return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: this.cl<Pkg.WidgetView>(c).name() })));

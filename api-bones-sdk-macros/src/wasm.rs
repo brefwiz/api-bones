@@ -472,13 +472,21 @@ pub(crate) fn host_adapter(item: &ItemTrait, host: &HostInterface) -> syn::Resul
                 quote!(#name)
             }
         });
-        let (ask, answer) = match method.answer {
+        let (ask, answer) = match &method.answer {
             HostAnswer::Bool => (quote!(ask_bool), quote!(bool)),
             HostAnswer::Fallible => (
                 quote!(try_ask_bool),
                 quote!(::core::result::Result<bool, ::api_bones_sdk::HostUnavailable>),
             ),
             HostAnswer::Bytes => (quote!(ask_bytes), quote!(::api_bones_sdk::HostBytes<'_>)),
+            HostAnswer::Message(message) => {
+                checks.extend(guard(&gate, message)?);
+                let message = message_path(message)?;
+                (
+                    quote!(ask_message),
+                    quote!(::api_bones_sdk::HostMessage<'_, #message>),
+                )
+            }
         };
         methods.push(quote! {
             #signature {

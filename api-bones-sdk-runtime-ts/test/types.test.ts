@@ -28,6 +28,7 @@ interface ConsumedPage<T> {
 interface ConsumedListCall<T> {
   pages(): AsyncIterable<ConsumedPage<T>>;
   items(): AsyncIterable<T>;
+  collectAll(): Promise<T[]>;
   firstPage(): Promise<ConsumedPage<T>>;
   withPrefetch(pages: 0 | 1): ConsumedListCall<T>;
   cancel(): void;

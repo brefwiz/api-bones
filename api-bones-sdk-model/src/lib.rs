@@ -19,6 +19,7 @@ pub mod attrs;
 pub mod l2;
 pub mod model;
 pub mod names;
+pub mod readers;
 pub mod ty;
 
 pub use attrs::{ClientArgs, ErrorArgs, ErrorVariantArgs, ExportArgs};

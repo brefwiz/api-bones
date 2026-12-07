@@ -489,6 +489,18 @@ impl Error {
         self.details.as_ref().and_then(|details| details.page)
     }
 
+    /// Whether the same call may be made again: the server was unavailable or
+    /// throttling. A `resource_exhausted` refusal waits
+    /// [`Error::retry_after`] first. This is separate from
+    /// `api_bones::connect::is_unprompted_retryable`.
+    #[must_use]
+    pub const fn retryable(&self) -> bool {
+        matches!(
+            self.connect_code,
+            ConnectCode::Unavailable | ConnectCode::ResourceExhausted
+        )
+    }
+
     /// The wait a `resource_exhausted` refusal named in its `retry-after`,
     /// whether the call handed it back because the wait was too long to sit
     /// out or because its attempts were spent.
@@ -685,6 +697,7 @@ mod tests {
             bytes_read: None,
             error_code: api_bones_transport::WireErrorCode::Canceled,
             presented: None,
+            certificate: None,
         };
         let carried = with_sdk_wire(ConnectError::canceled("gone"), facts.clone());
         assert_eq!(Error::from(carried.clone()).wire(), Some(&facts));
@@ -757,6 +770,33 @@ mod tests {
         let bare = Error::from(ConnectError::resource_exhausted("limit reached"));
         assert_eq!(bare.retry_after(), None);
         assert_eq!(Error::from(throttle("soon")).retry_after(), None);
+    }
+
+    #[test]
+    fn only_unavailable_and_resource_exhausted_are_retryable() {
+        use ConnectCode as C;
+        for (code, retryable) in [
+            (C::Canceled, false),
+            (C::Unknown, false),
+            (C::InvalidArgument, false),
+            (C::DeadlineExceeded, false),
+            (C::NotFound, false),
+            (C::AlreadyExists, false),
+            (C::PermissionDenied, false),
+            (C::ResourceExhausted, true),
+            (C::FailedPrecondition, false),
+            (C::Aborted, false),
+            (C::OutOfRange, false),
+            (C::Unimplemented, false),
+            (C::Internal, false),
+            (C::Unavailable, true),
+            (C::DataLoss, false),
+            (C::Unauthenticated, false),
+        ] {
+            let mut error = Error::internal("refused");
+            error.connect_code = code;
+            assert_eq!(error.retryable(), retryable, "{code:?}");
+        }
     }
 
     #[test]

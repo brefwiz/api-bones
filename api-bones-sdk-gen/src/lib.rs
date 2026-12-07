@@ -9,6 +9,7 @@ pub mod features;
 mod option_guard;
 mod size;
 pub mod wrapper_common;
+mod wrapper_errors;
 mod wrapper_files;
 pub mod wrapper_kotlin;
 mod wrapper_package;

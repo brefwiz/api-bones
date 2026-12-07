@@ -10,6 +10,10 @@ import uniffi.api_bones_test_service_l2.formatError as ffiFormatError
  * error code; the diagnostic message is for logs and is never shown to a person.
  */
 sealed class ApiBonesError(val call: bones.sdk.v1.Boundary.CallError) : Exception(call.code) {
+    /** Whether the same call may be made again: the server was unavailable or throttling. A `resource_exhausted` refusal waits `call.retryAfter` first. */
+    val retryable: Boolean
+        get() = call.connectCode == "unavailable" || call.connectCode == "resource_exhausted"
+
     /** A call that failed. */
     class Call(call: bones.sdk.v1.Boundary.CallError) : ApiBonesError(call)
 
@@ -36,6 +40,62 @@ internal fun releasedError(): ApiBonesError = ApiBonesError.Call(
         .setMessage("this object handle was released or never issued")
         .build(),
 )
+
+/** The codes `WidgetError` carries. */
+object WidgetErrorCodes {
+    const val WIDGET_LOCKED: String = "WIDGET_LOCKED"
+    const val WIDGET_EMBARGOED: String = "WIDGET_EMBARGOED"
+}
+
+/** The arguments of `WIDGET_LOCKED` of `WidgetError`. */
+data class WidgetErrorWidgetLockedArgs(val `holder`: String)
+
+/** The arguments `error` carries as `WIDGET_LOCKED`; null for another code or emitter, or an argument missing or of another kind. */
+fun widgetErrorWidgetLockedArgs(error: Throwable): WidgetErrorWidgetLockedArgs? {
+    val call = (error as? ApiBonesError)?.call ?: return null
+    if (call.code != "WIDGET_LOCKED" || call.emitter != "api-bones-test-service") return null
+    val a0 = call.argsMap["holder"]?.takeIf { it.hasString() }?.string ?: return null
+    return WidgetErrorWidgetLockedArgs(a0)
+}
+
+/** The arguments of `WIDGET_EMBARGOED` of `WidgetError`. */
+data class WidgetErrorWidgetEmbargoedArgs(val `until`: com.google.protobuf.Timestamp)
+
+/** The arguments `error` carries as `WIDGET_EMBARGOED`; null for another code or emitter, or an argument missing or of another kind. */
+fun widgetErrorWidgetEmbargoedArgs(error: Throwable): WidgetErrorWidgetEmbargoedArgs? {
+    val call = (error as? ApiBonesError)?.call ?: return null
+    if (call.code != "WIDGET_EMBARGOED" || call.emitter != "api-bones-test-service") return null
+    val a0 = call.argsMap["until"]?.takeIf { it.hasTimestamp() }?.timestamp ?: return null
+    return WidgetErrorWidgetEmbargoedArgs(a0)
+}
+
+/** The codes `StockError` carries. */
+object StockErrorCodes {
+    const val SHORT: String = "SHORT"
+    const val OVERLOADED: String = "OVERLOADED"
+}
+
+/** The arguments of `SHORT` of `StockError`. */
+data class StockErrorShortArgs(val `missingUnits`: Long)
+
+/** The arguments `error` carries as `SHORT`; null for another code or emitter, or an argument missing or of another kind. */
+fun stockErrorShortArgs(error: Throwable): StockErrorShortArgs? {
+    val call = (error as? ApiBonesError)?.call ?: return null
+    if (call.code != "SHORT" || call.emitter != "api-bones") return null
+    val a0 = call.argsMap["missing_units"]?.takeIf { it.hasInt64() }?.int64 ?: return null
+    return StockErrorShortArgs(a0)
+}
+
+/** The arguments of `OVERLOADED` of `StockError`. */
+data class StockErrorOverloadedArgs(val `excessKilos`: Double)
+
+/** The arguments `error` carries as `OVERLOADED`; null for another code or emitter, or an argument missing or of another kind. */
+fun stockErrorOverloadedArgs(error: Throwable): StockErrorOverloadedArgs? {
+    val call = (error as? ApiBonesError)?.call ?: return null
+    if (call.code != "OVERLOADED" || call.emitter != "api-bones") return null
+    val a0 = call.argsMap["excess_kilos"]?.takeIf { it.hasDouble() }?.double ?: return null
+    return StockErrorOverloadedArgs(a0)
+}
 
 /** An error rendered for a person, in the locale and time zone asked for. */
 data class FormattedError(val text: String, val hint: String?)

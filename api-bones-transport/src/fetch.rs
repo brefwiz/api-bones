@@ -87,6 +87,27 @@ pub(crate) struct Anchoring {
     pub(crate) anchor: std::sync::Arc<crate::anchor::ServerAnchor>,
     pub(crate) identity: Option<crate::ClientIdentity>,
     pub(crate) policing: Option<std::sync::Arc<crate::node::Policing>>,
+    /// Set by [`HttpTransport::bootstrap`] alone: a request that identifies
+    /// its caller is refused.
+    pub(crate) bootstrap: bool,
+    /// Set by `HttpTransport::presenting_each` alone: the identity is read
+    /// again for every request.
+    rotating: Option<IdentityRead>,
+}
+
+#[cfg(feature = "node-exchange")]
+type IdentityRead =
+    std::sync::Arc<SendWrapper<Box<dyn Fn() -> Result<crate::ClientIdentity, ConnectError>>>>;
+
+#[cfg(feature = "node-exchange")]
+impl Anchoring {
+    /// What the next request is anchored to and presents.
+    fn current(mut self) -> Result<Self, ConnectError> {
+        if let Some(read) = &self.rotating {
+            self.identity = Some((read)()?);
+        }
+        Ok(self)
+    }
 }
 
 impl HttpTransport {
@@ -137,6 +158,8 @@ impl HttpTransport {
                 anchor: std::sync::Arc::new(anchor.clone()),
                 identity: None,
                 policing: None,
+                bootstrap: false,
+                rotating: None,
             }),
             ambient: None,
         }
@@ -158,9 +181,36 @@ impl HttpTransport {
                 anchor: std::sync::Arc::new(anchor.clone()),
                 identity: Some(identity.clone()),
                 policing: None,
+                bootstrap: false,
+                rotating: None,
             }),
             ambient: None,
         }
+    }
+
+    /// [`presenting`](Self::presenting) whatever `read` answers when a request
+    /// is sent, so every connection the host opens presents the identity
+    /// current at that time: a changed identity is a new connection. A request
+    /// `read` refuses is not sent. The seam `CallEnv` builds on.
+    ///
+    /// # Errors
+    ///
+    /// `WORKLOAD_IDENTITY_UNAVAILABLE` on a host that is not Node.
+    #[cfg(feature = "node-exchange")]
+    #[doc(hidden)]
+    pub fn presenting_each(
+        anchor: &crate::anchor::ServerAnchor,
+        read: impl Fn() -> Result<crate::ClientIdentity, ConnectError> + 'static,
+    ) -> Result<Self, ConnectError> {
+        if !crate::node::is_node() {
+            return Err(crate::identity::Refusal::WorkloadIdentityUnavailable
+                .into_error("a browser presents its own certificates"));
+        }
+        let mut transport = Self::anchored(anchor);
+        if let Some(anchoring) = &mut transport.anchoring {
+            anchoring.rotating = Some(std::sync::Arc::new(SendWrapper::new(Box::new(read))));
+        }
+        Ok(transport)
     }
 
     /// [`anchored`](Self::anchored), admitting a server by `policy` in place
@@ -176,6 +226,26 @@ impl HttpTransport {
         policy: std::sync::Arc<dyn crate::PeerPolicy>,
     ) -> Self {
         Self::anchored(anchor).policed(crate::policy::Policed::new(policy, None))
+    }
+
+    /// Server-only TLS through the Node host exchange to the one peer a caller
+    /// without an identity yet has to reach, a workload of the fleet included:
+    /// its chain leads to `anchor` and its leaf presents exactly one URI
+    /// subjectAltName, equal to the SPIFFE ID `server_id`. That policy is
+    /// built in. Only `https` is dialed, a request carrying `authorization`, a
+    /// cookie, a relayed credential, a CSRF token, a cookie jar, a client
+    /// presentation or a pinned peer set is refused before it is sent, and the
+    /// transport and its clones share no connection with any other transport.
+    /// A browser refuses the call with `WORKLOAD_IDENTITY_UNAVAILABLE`.
+    #[cfg(feature = "node-exchange")]
+    #[must_use]
+    pub fn bootstrap(anchor: &crate::anchor::ServerAnchor, server_id: &str) -> Self {
+        let policy = std::sync::Arc::new(crate::policy::ExactPeer(server_id.to_owned()));
+        let mut transport = Self::anchored_with(anchor, policy);
+        if let Some(anchoring) = &mut transport.anchoring {
+            anchoring.bootstrap = true;
+        }
+        transport
     }
 
     /// [`presenting`](Self::presenting), requiring `policy` of the server as
@@ -227,9 +297,14 @@ impl ClientTransport for HttpTransport {
         &self,
         request: Request<ClientBody>,
     ) -> BoxFuture<'static, Result<Response<FetchBody>, ConnectError>> {
+        #[cfg(feature = "node-exchange")]
+        let anchoring = match self.anchoring.clone().map(Anchoring::current).transpose() {
+            Ok(anchoring) => anchoring,
+            Err(refusal) => return Box::pin(std::future::ready(Err(refusal))),
+        };
         Box::pin(SendWrapper::new(call(
             #[cfg(feature = "node-exchange")]
-            self.anchoring.clone(),
+            anchoring,
             #[cfg(feature = "node-exchange")]
             self.ambient.clone(),
             request,
@@ -317,6 +392,12 @@ async fn exchange(
     payload: Bytes,
 ) -> Result<Response<FetchBody>, ConnectError> {
     let lane = Lane::of(&head.uri);
+    #[cfg(feature = "node-exchange")]
+    if anchoring.as_ref().is_some_and(|own| own.bootstrap)
+        && let Some(refusal) = crate::identified_refusal(&head.headers, &head.extensions)
+    {
+        return Err(refusal);
+    }
     // A presentation would replace the workload identity and its policy.
     #[cfg(feature = "node-exchange")]
     if ambient.is_some() && head.extensions.get::<crate::ClientPresentation>().is_some() {
@@ -445,6 +526,12 @@ async fn exchange(
             return Err(ConnectError::failed_precondition(
                 "a browser keeps its own cookies: a cookie jar is for a host that is not one",
             ));
+        }
+        if anchoring.as_ref().is_some_and(|own| own.bootstrap) {
+            return Err(crate::identity::no_workload_identity(
+                outgoing.uri.host().unwrap_or_default(),
+            )
+            .with_source(api_bones::connect::LocalPeerRefusal::new()));
         }
         if anchoring.is_some_and(|pinned| pinned.identity.is_some()) {
             return Err(crate::client_identity::browser_refusal());
@@ -994,7 +1081,7 @@ impl Reading {
                 let failure = js_error(&error);
                 #[cfg(feature = "node-exchange")]
                 let failure = match &self.reporting {
-                    Some(reporting) => reporting.attach(failure, &error, None),
+                    Some(reporting) => reporting.attach(failure, &error, None, None),
                     None => failure,
                 };
                 return Poll::Ready(Some(Err(failure)));

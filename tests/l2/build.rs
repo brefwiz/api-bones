@@ -14,12 +14,15 @@ const SESSION: &str = "contract/v1/session.proto";
 const SDK_EVENTS: &str = "contract/sdk/v1/events.proto";
 const SDK_NUMBERS: &str = "contract/sdk/v1/numbers.proto";
 const SDK_WIDGETS: &str = "contract/sdk/v1/widgets.proto";
+const REFUSALS: &str = "api_bones/v1/refusals.proto";
 const PAGINATION: &str = "bones/v1/pagination.proto";
 const BATCH: &str = "bones/v1/batch.proto";
 const ERRORS: &str = "bones/v1/errors.proto";
 const ANNOTATIONS: &str = "bones/v1/annotations.proto";
 const CATALOGS: &str = "catalogs/errors";
 const EMITTER: &str = "api-bones-test-service";
+/// The `service` of `SPEC.md`: the emitter of the contract's error enums.
+const SERVICE: &str = "api-bones";
 
 fn main() {
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR is set by cargo"));
@@ -43,11 +46,15 @@ fn main() {
             SDK_EVENTS,
             SDK_NUMBERS,
             SDK_WIDGETS,
+            REFUSALS,
         ])
         .expect("compile the contract protos");
     let descriptor_set = out_dir.join("l2.fds");
-    std::fs::write(&descriptor_set, compiler.encode_file_descriptor_set())
-        .expect("write descriptor set");
+    let encoded = compiler.encode_file_descriptor_set();
+    std::fs::write(&descriptor_set, &encoded).expect("write descriptor set");
+    let readers = api_bones_sdk_model::readers::rust_error_readers(&encoded, SERVICE)
+        .expect("generate the contract error readers");
+    std::fs::write(out_dir.join("error_readers.rs"), readers).expect("write the error readers");
 
     connectrpc_build::Config::new()
         .files(&[

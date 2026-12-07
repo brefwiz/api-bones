@@ -307,6 +307,7 @@ fn build_table() -> Vec<Row> {
     t.extend(credential_source_rows());
     t.extend(host_and_tracer_rows());
     t.extend(call_rows());
+    t.extend(open_rows());
     t.extend(open_and_static_rows());
     t.extend(list_rows());
     t.extend(opened_list_rows());
@@ -315,7 +316,8 @@ fn build_table() -> Vec<Row> {
     t.extend(stream_rows());
     t.extend(expectation_rows());
     t.extend(walk_end_expectation_rows());
-    t.extend(span_and_surface_expectation_rows());
+    t.extend(span_and_refusal_expectation_rows());
+    t.extend(static_and_surface_expectation_rows());
     t.extend(cache_rows());
     t.extend(object_rows());
     t.extend(object_answer_rows());
@@ -436,6 +438,19 @@ fn cursor_and_stream_server_rows() -> Vec<Row> {
 
 fn observation_rows() -> Vec<Row> {
     vec![
+        row!(
+            Fixture,
+            "the other address accepted {int} connection\\(s\\)",
+            |c, _| Ok(vec![fx("alt_connections", json!({"eq": c.n::<u32>(0)?}))])
+        ),
+        row!(
+            Fixture,
+            "the server was asked for pages of {int} and then of {int}",
+            |c, _| Ok(vec![fx(
+                "page_sizes",
+                json!({"eq": [c.n::<u32>(0)?, c.n::<u32>(1)?]})
+            )])
+        ),
         row!(Fixture, "the server saw {int} request\\(s\\)", |c, _| {
             Ok(vec![fx("count", json!({"eq": c.n::<u32>(0)?}))])
         }),
@@ -813,6 +828,46 @@ fn got_widget(c: &Captures, r: &mut Regs) -> Ops {
     let of = Regs::need(&r.value, "the call")?;
     ops.push(Op::ExpectNoError { of });
     Ok(ops)
+}
+
+fn open_rows() -> Vec<Row> {
+    vec![
+        row!(
+            Sdk,
+            "the caller opens the SDK at another address of the server",
+            |_, r| {
+                let id = r.fresh();
+                r.opened = Some(id.clone());
+                Ok(vec![Op::Open {
+                    id,
+                    base: Base::Alt,
+                    default_page_size: None,
+                }])
+            }
+        ),
+        row!(
+            Sdk,
+            "the caller opens the SDK at another address of the server with the default page size {int}",
+            |c, r| {
+                let id = r.fresh();
+                r.opened = Some(id.clone());
+                Ok(vec![Op::Open {
+                    id,
+                    base: Base::Alt,
+                    default_page_size: Some(c.n(0)?),
+                }])
+            }
+        ),
+        row!(Sdk, "the caller opens the SDK", |_, r| {
+            let id = r.fresh();
+            r.opened = Some(id.clone());
+            Ok(vec![Op::Open {
+                id,
+                base: Base::Server,
+                default_page_size: None,
+            }])
+        }),
+    ]
 }
 
 fn call_rows() -> Vec<Row> {
@@ -1723,7 +1778,7 @@ fn walk_end_expectation_rows() -> Vec<Row> {
     ]
 }
 
-fn span_and_surface_expectation_rows() -> Vec<Row> {
+fn span_and_refusal_expectation_rows() -> Vec<Row> {
     vec![
         row!(Sdk, "the numbers list exposes no span", |_, r| {
             Ok(vec![Op::ExpectSpan {
@@ -1752,6 +1807,15 @@ fn span_and_surface_expectation_rows() -> Vec<Row> {
                 r,
                 ErrorExpect {
                     wait_ms: Some(c.n(0)?),
+                    ..ErrorExpect::default()
+                },
+            )
+        }),
+        row!(Sdk, "the refusal may be retried", |_c, r| {
+            refusal(
+                r,
+                ErrorExpect {
+                    retryable: Some(true),
                     ..ErrorExpect::default()
                 },
             )
@@ -1792,6 +1856,11 @@ fn span_and_surface_expectation_rows() -> Vec<Row> {
                 }
             )
         ),
+    ]
+}
+
+fn static_and_surface_expectation_rows() -> Vec<Row> {
+    vec![
         row!(Sdk, "the static answer is {int}", |c, r| {
             Ok(vec![Op::ExpectStatic {
                 of: Regs::need(&r.answer, "a static answer")?,
@@ -2474,6 +2543,15 @@ fn no_refusal(_: &Captures, r: &mut Regs) -> Ops {
 
 fn cache_rows() -> Vec<Row> {
     vec![
+        row!(
+            Sdk,
+            "a second SDK has filled the revision cache with the numbers list",
+            |_, r| {
+                let mut ops = Vec::new();
+                fill(r, &mut ops, Through::OwnSdk, numbers_call())?;
+                Ok(ops)
+            }
+        ),
         row!(Sdk, "the revision cache holds the numbers list", |_, r| {
             let mut ops = Vec::new();
             fill(r, &mut ops, Through::OwnSdk, numbers_call())?;

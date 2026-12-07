@@ -31,6 +31,8 @@ export interface Page<T> {
 export interface PagedList<T> {
   pages(): AsyncIterable<Page<T>>;
   items(): AsyncIterable<T>;
+  /** Every item of every page, in order; a failed page fails the whole read. */
+  collectAll(): Promise<T[]>;
   /** Reads the first page alone and ends its walk. */
   firstPage(): Promise<Page<T>>;
   /**

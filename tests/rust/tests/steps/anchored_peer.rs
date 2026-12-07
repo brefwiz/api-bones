@@ -16,7 +16,7 @@ use api_bones_sdk::call::{Attempt, CallEnv};
 use api_bones_transport::anchor::{AnchorError, ServerAnchor};
 use api_bones_transport::identity::Refusal;
 use api_bones_transport::{
-    ClientIdentity, ClientPresentation, Deadline, HttpTransport, PeerPolicy,
+    ClientIdentity, ClientPresentation, CookieJar, Deadline, HttpTransport, PeerPin, PeerPolicy,
 };
 use bytes::Bytes;
 use connectrpc::ConnectError;
@@ -799,6 +799,7 @@ fn then_refused(world: &mut AnchoredPeerWorld, code: String, class: String) {
     let expected = match class.as_str() {
         "unavailable" => connectrpc::ErrorCode::Unavailable,
         "failed_precondition" => connectrpc::ErrorCode::FailedPrecondition,
+        "invalid_argument" => connectrpc::ErrorCode::InvalidArgument,
         other => panic!("the contract names a class this step cannot map: {other}"),
     };
     assert_eq!(error.code, expected, "{error:?}");
@@ -1353,4 +1354,167 @@ async fn when_wire_widget(world: &mut AnchoredPeerWorld, name: String, scheme: S
         .await
         .expect("the call ends");
     world.outcomes = Vec::from([outcome.map(|_| 200)]);
+}
+
+#[given(
+    expr = "a fleet peer {string} presenting the SPIFFE IDs {string} issued by the CA {string}"
+)]
+async fn given_fleet_spiffe_peer(
+    world: &mut AnchoredPeerWorld,
+    name: String,
+    spiffe_ids: String,
+    issuer: String,
+) {
+    let names = spiffe_ids
+        .split(',')
+        .map(|id| SanType::URI(id.try_into().expect("uri name")))
+        .collect();
+    start_peer(world, name, "0.0.0.0", &issuer, names, Vec::new()).await;
+}
+
+#[given(expr = "a bootstrap transport for {string} on the server anchor of the CAs {string}")]
+fn given_bootstrap(world: &mut AnchoredPeerWorld, server_id: String, cas: String) {
+    world.transport = Some(HttpTransport::bootstrap(
+        &server_anchor(world, &cas),
+        &server_id,
+    ));
+}
+
+#[given(expr = "a call env presenting {string} on the CAs {string}")]
+fn given_presenting_env(world: &mut AnchoredPeerWorld, name: String, cas: String) {
+    let presented = ClientPresentation::new(&server_anchor(world, &cas), identity(world, &name));
+    world.env = Some(CallEnv::anonymous().presenting(presented));
+}
+
+#[given(expr = "a call env presenting {string} on the CAs {string} declaring the peer {string}")]
+fn given_declaring_presenting_env(
+    world: &mut AnchoredPeerWorld,
+    name: String,
+    cas: String,
+    declared: String,
+) {
+    let presented = ClientPresentation::new(&server_anchor(world, &cas), identity(world, &name));
+    let base = CallEnv::new(Declaring {
+        peer: declared,
+        authorization: String::from("unused"),
+    });
+    world.env = Some(base.presenting(presented));
+}
+
+#[when(
+    expr = "the call env's presenting transport pinned to {string} under the CAs {string} calls the fleet peer {string}"
+)]
+async fn when_call_env_transport(
+    world: &mut AnchoredPeerWorld,
+    server_id: String,
+    cas: String,
+    name: String,
+) {
+    let anchor = server_anchor(world, &cas);
+    let url = fleet_url(world, &name, "https");
+    let pinned = world
+        .env
+        .as_ref()
+        .expect("no call env given")
+        .presenting_transport(&anchor, &server_id);
+    match pinned {
+        Ok(transport) => {
+            world.transport = Some(transport);
+            send_once(world, post(&url)).await;
+        }
+        Err(refused) => world.outcomes = Vec::from([Err(refused)]),
+    }
+}
+
+/// Admits one SPIFFE ID, as the policy built into a bootstrap transport does.
+struct Only(String);
+
+impl PeerPolicy for Only {
+    fn accepted(&self, _own: Option<&str>) -> Result<BTreeSet<String>, Refusal> {
+        Ok(BTreeSet::from([self.0.clone()]))
+    }
+
+    fn admit_chain(&self, _chain: &[Vec<u8>]) -> Result<(), Refusal> {
+        Ok(())
+    }
+}
+
+#[given(
+    expr = "an HTTP transport admitting {string} by peer policy on the server anchor of the CAs {string}"
+)]
+fn given_exact_policy(world: &mut AnchoredPeerWorld, server_id: String, cas: String) {
+    world.transport = Some(HttpTransport::anchored_with(
+        &server_anchor(world, &cas),
+        Arc::new(Only(server_id)),
+    ));
+}
+
+fn fleet_url(world: &AnchoredPeerWorld, name: &str, scheme: &str) -> String {
+    format!(
+        "{scheme}://{}:{}/test.v1.Echo/Call",
+        fleet_host(),
+        peer(world, name).port
+    )
+}
+
+#[when(expr = "the workload calls the fleet peer {string} over {string}")]
+async fn when_call_fleet(world: &mut AnchoredPeerWorld, name: String, scheme: String) {
+    let url = fleet_url(world, &name, &scheme);
+    send_once(world, post(&url)).await;
+}
+
+#[when(expr = "the workload calls the fleet peer {string} carrying {string}")]
+async fn when_call_fleet_carrying(world: &mut AnchoredPeerWorld, name: String, carried: String) {
+    let url = fleet_url(world, &name, "https");
+    let request = identifying_request(world, &url, &carried);
+    send_once(world, request).await;
+}
+
+/// A request to `url` that identifies its caller by `carried`.
+fn identifying_request(world: &AnchoredPeerWorld, url: &str, carried: &str) -> Request<ClientBody> {
+    let mut request = post(url);
+    match carried {
+        "a cookie jar" => {
+            let origin = url.trim_end_matches("/test.v1.Echo/Call");
+            let jar = CookieJar::new(origin).expect("an https origin");
+            request.extensions_mut().insert(jar);
+        }
+        "a client presentation" => {
+            // The anchor of the request is irrelevant: it is never reached.
+            let anchor = server_anchor(world, "root");
+            let caller = identity(world, "the caller");
+            let presented = ClientPresentation::new(&anchor, caller);
+            request.extensions_mut().insert(presented);
+        }
+        "a pinned peer set" => {
+            let ids = BTreeSet::from(["spiffe://prod/ns/auth/svc/origin".to_owned()]);
+            let pin = PeerPin::new(Arc::new(ids)).expect("a peer set");
+            request.extensions_mut().insert(pin);
+        }
+        header => {
+            request.headers_mut().insert(
+                http::HeaderName::from_bytes(header.as_bytes()).expect("a header name"),
+                http::HeaderValue::from_static("opaque-test-value"),
+            );
+        }
+    }
+    request
+}
+
+#[then("the call is refused as the client's own verdict")]
+fn then_own_verdict(world: &mut AnchoredPeerWorld) {
+    assert_eq!(world.outcomes.len(), 1, "exactly one call was made");
+    let error = world
+        .outcomes
+        .first()
+        .expect("one call was made")
+        .as_ref()
+        .expect_err("the call must be refused");
+    assert_eq!(
+        error.code,
+        connectrpc::ErrorCode::FailedPrecondition,
+        "{error:?}"
+    );
+    let local = api_bones::connect::is_local_peer_refusal(error);
+    assert!(local, "{error:?}");
 }

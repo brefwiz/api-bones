@@ -3,14 +3,16 @@
 
 use api_bones_sdk_model::ArgKind;
 use api_bones_sdk_model::attrs::{ErrorArgs, ErrorVariantArgs, find, tokens};
+use api_bones_sdk_model::readers::{ReaderArg, reader};
 use proc_macro2::TokenStream;
 use quote::quote;
 use syn::{Fields, ItemEnum};
 
 use crate::common::{finish, without};
 
-/// The enum, kept as written, with `Display`, `std::error::Error` and the
-/// conversion into `api_bones_sdk::Error`.
+/// The enum, kept as written, with `Display`, `std::error::Error`, the
+/// conversion into `api_bones_sdk::Error` and, for each variant with fields,
+/// the typed reader of its arguments.
 pub(crate) fn expand(args: TokenStream, item: TokenStream) -> TokenStream {
     let mut parsed: ItemEnum = match syn::parse2(item) {
         Ok(parsed) => parsed,
@@ -36,6 +38,7 @@ fn impls(args: TokenStream, item: &ItemEnum) -> syn::Result<TokenStream> {
     let emitter = &args.emitter;
     let mut displays = Vec::new();
     let mut conversions = Vec::new();
+    let mut readers = Vec::new();
     for variant in &item.variants {
         let attr = find(&variant.attrs, "error").ok_or_else(|| {
             syn::Error::new_spanned(
@@ -45,6 +48,7 @@ fn impls(args: TokenStream, item: &ItemEnum) -> syn::Result<TokenStream> {
         })?;
         let ErrorVariantArgs { code, platform } = ErrorVariantArgs::parse(tokens(attr)?)?;
         let ident = &variant.ident;
+        let mut read = Vec::new();
         let (pattern, entries) = match &variant.fields {
             Fields::Unit => (quote!(#name::#ident), Vec::new()),
             Fields::Named(named) => {
@@ -55,8 +59,13 @@ fn impls(args: TokenStream, item: &ItemEnum) -> syn::Result<TokenStream> {
                     .iter()
                     .filter_map(|field| field.ident.as_ref().map(|ident| (ident, &field.ty)))
                 {
-                    argument(field, ty)?;
+                    let kind = argument(field, ty)?;
                     let key = field.to_string();
+                    read.push(ReaderArg {
+                        field: key.clone(),
+                        key: key.clone(),
+                        kind,
+                    });
                     entries.push(quote! {
                         (
                             ::std::string::ToString::to_string(#key),
@@ -74,6 +83,9 @@ fn impls(args: TokenStream, item: &ItemEnum) -> syn::Result<TokenStream> {
                 ));
             }
         };
+        if !read.is_empty() {
+            readers.push(reader(&item.vis, &name.to_string(), emitter, &code, &read));
+        }
         displays.push(quote!(#name::#ident { .. } => #code));
         conversions.push(quote! {
             #pattern => ::api_bones_sdk::Error::emitted(
@@ -89,6 +101,8 @@ fn impls(args: TokenStream, item: &ItemEnum) -> syn::Result<TokenStream> {
         });
     }
     Ok(quote! {
+        #(#readers)*
+
         impl ::core::fmt::Display for #name {
             fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
                 f.write_str(match *self { #(#displays,)* })
@@ -107,8 +121,8 @@ fn impls(args: TokenStream, item: &ItemEnum) -> syn::Result<TokenStream> {
 
 /// A field of an error variant becomes one entry of `args`, so it is a String,
 /// an i64, an f64 or a `SystemTime`.
-fn argument(field: &syn::Ident, ty: &syn::Type) -> syn::Result<()> {
-    ArgKind::of(ty).map(|_| ()).ok_or_else(|| {
+fn argument(field: &syn::Ident, ty: &syn::Type) -> syn::Result<ArgKind> {
+    ArgKind::of(ty).ok_or_else(|| {
         syn::Error::new_spanned(
             ty,
             format!("field `{field}`: an error argument is a String, i64, f64 or SystemTime"),
@@ -174,6 +188,20 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("WidgetError::Busy=>::api_bones_sdk::Error::emitted(\"widgets\",\"WIDGET_BUSY\",\"CONFLICT\""), "{text}");
+    }
+
+    #[test]
+    fn a_variant_with_fields_gets_a_typed_reader() {
+        let text = out(SAMPLE);
+        assert!(
+            text.contains("pubstructWidgetErrorWidgetGoneArgs{"),
+            "{text}"
+        );
+        assert!(
+            text.contains("error.code!=\"WIDGET_GONE\"||error.emitter!=\"widgets\""),
+            "{text}"
+        );
+        assert!(!text.contains("WidgetErrorWidgetBusyArgs"), "{text}");
     }
 
     #[test]

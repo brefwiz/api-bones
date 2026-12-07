@@ -17,7 +17,10 @@ use connectrpc::rustls::{ClientConfig, ProtocolVersion, SignatureScheme};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 
 use crate::wire::{Carried, presented};
-use crate::{PresentedIdentity, TlsVersion, WireErrorCode, WireFacts, WireRecorder, WireStage};
+use crate::{
+    CertificateFault, PresentedIdentity, TlsVersion, WireErrorCode, WireFacts, WireRecorder,
+    WireStage,
+};
 
 #[derive(Debug, Default)]
 struct State {
@@ -32,6 +35,8 @@ struct State {
     read: u64,
     /// The first failure the byte stream itself reported.
     failed: Option<WireErrorCode>,
+    /// The first certificate refusal seen on this connection.
+    certificate: Option<CertificateFault>,
 }
 
 /// The record of one connection, shared by everything that observes it.
@@ -82,6 +87,14 @@ impl Socket {
         Arc::new(config)
     }
 
+    /// The code of `error`, keeping the certificate fault it names.
+    fn io_code(&self, error: &io::Error) -> WireErrorCode {
+        if let Some(fault) = CertificateFault::from_io(error) {
+            self.state().certificate.get_or_insert(fault);
+        }
+        WireErrorCode::from_io(error)
+    }
+
     pub(crate) fn facts(&self, stage: WireStage, error_code: WireErrorCode) -> WireFacts {
         let observed = self.state();
         WireFacts {
@@ -93,6 +106,8 @@ impl Socket {
             bytes_read: observed.connected.then_some(observed.read),
             error_code,
             presented: observed.presented.clone(),
+            certificate: (error_code == WireErrorCode::CertificateRefused)
+                .then(|| observed.certificate.unwrap_or(CertificateFault::Other)),
         }
     }
 
@@ -121,7 +136,7 @@ impl Socket {
         let mut current = Some(error);
         while let Some(link) = current {
             if let Some(io) = link.downcast_ref::<io::Error>() {
-                code = Some(WireErrorCode::from_io(io));
+                code = Some(self.io_code(io));
                 break;
             }
             if link.is::<tokio::time::error::Elapsed>() {
@@ -142,7 +157,7 @@ impl Socket {
     fn h2_code(&self, error: &h2::Error) -> WireErrorCode {
         let noted = self.state().failed;
         if let Some(io) = error.get_io() {
-            noted.unwrap_or_else(|| WireErrorCode::from_io(io))
+            noted.unwrap_or_else(|| self.io_code(io))
         } else if let Some(reason) = error.reason() {
             WireErrorCode::from_h2_code(reason.into())
         } else {
@@ -312,10 +327,8 @@ impl<T> Tap<T> {
     fn note<V>(&self, polled: &Poll<io::Result<V>>) {
         if let Poll::Ready(Err(error)) = polled {
             if error.kind() != io::ErrorKind::Interrupted {
-                self.socket
-                    .state()
-                    .failed
-                    .get_or_insert_with(|| WireErrorCode::from_io(error));
+                let code = self.socket.io_code(error);
+                self.socket.state().failed.get_or_insert(code);
             }
         }
     }

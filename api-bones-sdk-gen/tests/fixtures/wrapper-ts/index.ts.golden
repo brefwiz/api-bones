@@ -8,8 +8,8 @@ export type { WatchArgs } from "./proto/contract/sdk/v1/events_pb.js";
 export { WatchArgsSchema } from "./proto/contract/sdk/v1/events_pb.js";
 export type { ClampArgs, DoubledArgs, EightFields, ListNumbersArgs, Number as contract_sdk_v1_Number, NumbersOptions } from "./proto/contract/sdk/v1/numbers_pb.js";
 export { ClampArgsSchema, DoubledArgsSchema, EightFieldsSchema, ListNumbersArgsSchema, NumberSchema as contract_sdk_v1_NumberSchema, NumbersOptionsSchema } from "./proto/contract/sdk/v1/numbers_pb.js";
-export type { BatchGetWidgetsArgs, ClaimWidgetArgs, GetWidgetArgs, HoldCredentialArgs, HoldPinnedCredentialArgs, KindIsArgs, ListWidgetPartsArgs, OpenViewArgs, ReadArgs, ReadWithinArgs, RecalledWidgetNameArgs, RememberDraftArgs, RememberWidgetArgs, RepinArgs, UnclaimWidgetArgs, WidgetPart } from "./proto/contract/sdk/v1/widgets_pb.js";
-export { BatchGetWidgetsArgsSchema, ClaimWidgetArgsSchema, GetWidgetArgsSchema, HoldCredentialArgsSchema, HoldPinnedCredentialArgsSchema, KindIsArgsSchema, ListWidgetPartsArgsSchema, OpenViewArgsSchema, ReadArgsSchema, ReadWithinArgsSchema, RecalledWidgetNameArgsSchema, RememberDraftArgsSchema, RememberWidgetArgsSchema, RepinArgsSchema, UnclaimWidgetArgsSchema, WidgetPartKind, WidgetPartSchema } from "./proto/contract/sdk/v1/widgets_pb.js";
+export type { BatchGetWidgetsArgs, ClaimWidgetArgs, GetWidgetArgs, HoldCredentialArgs, HoldPinnedCredentialArgs, KindIsArgs, ListWidgetPartsArgs, OpenViewArgs, ReadArgs, ReadCardArgs, ReadWithinArgs, RecalledWidgetNameArgs, RememberDraftArgs, RememberWidgetArgs, RepinArgs, UnclaimWidgetArgs, WidgetPart } from "./proto/contract/sdk/v1/widgets_pb.js";
+export { BatchGetWidgetsArgsSchema, ClaimWidgetArgsSchema, GetWidgetArgsSchema, HoldCredentialArgsSchema, HoldPinnedCredentialArgsSchema, KindIsArgsSchema, ListWidgetPartsArgsSchema, OpenViewArgsSchema, ReadArgsSchema, ReadCardArgsSchema, ReadWithinArgsSchema, RecalledWidgetNameArgsSchema, RememberDraftArgsSchema, RememberWidgetArgsSchema, RepinArgsSchema, UnclaimWidgetArgsSchema, WidgetPartKind, WidgetPartSchema } from "./proto/contract/sdk/v1/widgets_pb.js";
 export type { Tick } from "./proto/contract/v1/events_pb.js";
 export { TickSchema } from "./proto/contract/v1/events_pb.js";
 export type { Widget } from "./proto/contract/v1/widgets_pb.js";
@@ -21,6 +21,7 @@ export { BoolValueSchema, BytesValueSchema, StringValueSchema, UInt32ValueSchema
 export * as bonesV1 from "./ns/bones_v1.js";
 export * as contractSdkV1 from "./ns/contract_sdk_v1.js";
 export * as contractV1 from "./ns/contract_v1.js";
+export * as refusalsV1 from "./proto/api_bones/v1/refusals_pb.js";
 export * from "./errors.js";
 export { init, SdkNotInitializedError, sdkBuildInfo } from "./init.js";
 export { FormatErrorOptionError, formatError, loadErrorCatalog } from "./catalogs.js";

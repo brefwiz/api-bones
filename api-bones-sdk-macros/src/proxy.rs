@@ -80,7 +80,7 @@ fn dispatcher_ident(name: &Ident) -> Ident {
 }
 
 /// The `HostReply` of the method call `call` that answers as `answer`.
-fn host_reply(answer: HostAnswer, call: &TokenStream) -> TokenStream {
+fn host_reply(answer: &HostAnswer, call: &TokenStream) -> TokenStream {
     let reply = quote!(::api_bones_sdk::lane::HostReply);
     match answer {
         HostAnswer::Bool => quote!(#reply::Held(#call)),
@@ -96,6 +96,17 @@ fn host_reply(answer: HostAnswer, call: &TokenStream) -> TokenStream {
                 ::core::result::Result::Err(_) => #reply::Unavailable,
             }
         },
+        HostAnswer::Message(_) => {
+            let private = private();
+            quote! {
+                match #call.await {
+                    ::core::result::Result::Ok(__message) => {
+                        #reply::Bytes(#private::encode_message(&__message))
+                    }
+                    ::core::result::Result::Err(_) => #reply::Unavailable,
+                }
+            }
+        }
     }
 }
 
@@ -127,7 +138,7 @@ pub(crate) fn host_dispatcher(item: &ItemTrait, host: &HostInterface) -> syn::Re
                 quote!(#name)
             }
         });
-        let answer = host_reply(method.answer, &quote!(__host.#ident(#(#passed),*)));
+        let answer = host_reply(&method.answer, &quote!(__host.#ident(#(#passed),*)));
         arms.push(quote! {
             #wire => match #private::decode_strict::<#path>(__args) {
                 ::core::result::Result::Ok(#path { #(#names,)* .. }) => {
@@ -1312,6 +1323,8 @@ mod tests {
             fn knows(&self, tag: Vec<u8>) -> Result<bool, HostUnavailable>;
             #[export(sync)]
             fn proof(&self) -> HostBytes<'_>;
+            #[export(sync)]
+            fn anchors(&self) -> HostMessage<'_, pb::Anchors>;
         }
         #[client(surface = "s", proto = pb)]
         impl C {
@@ -1402,6 +1415,10 @@ mod tests {
         );
         assert!(
             text.contains("match__host.proof().await{::core::result::Result::Ok(__bytes)=>::api_bones_sdk::lane::HostReply::Bytes(__bytes),"),
+            "{text}"
+        );
+        assert!(
+            text.contains("match__host.anchors().await{::core::result::Result::Ok(__message)=>{::api_bones_sdk::lane::HostReply::Bytes(::api_bones_sdk::__private::encode_message(&__message))}::core::result::Result::Err(_)=>::api_bones_sdk::lane::HostReply::Unavailable,}"),
             "{text}"
         );
         assert!(text.contains("`Claims`hasnomethod"), "{text}");

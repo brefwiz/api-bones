@@ -20,6 +20,8 @@ const H2_PREFACE = "PRI ";
  * relayed, preface included, to a loopback HTTP/2 server of its own.
  */
 export class Listener {
+  /** The connections the listener accepted. */
+  accepted = 0;
   readonly #sockets = new Set<net.Socket>();
   readonly #h1: Server;
   readonly #h2: http2.Http2Server;
@@ -30,6 +32,7 @@ export class Listener {
     this.#h1 = createServer(handle as (request: IncomingMessage, response: ServerResponse) => void);
     this.#h2 = http2.createServer(handle as (request: http2.Http2ServerRequest, response: http2.Http2ServerResponse) => void);
     this.#server = net.createServer((socket) => {
+      this.accepted += 1;
       this.#sockets.add(socket);
       socket.once("close", () => this.#sockets.delete(socket));
       socket.on("error", () => undefined);

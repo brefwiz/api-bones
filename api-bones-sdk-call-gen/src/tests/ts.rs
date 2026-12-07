@@ -229,7 +229,7 @@ fn projection(globals: &Globals, classes: &[(&str, &str)]) -> String {
         "      code: error[\"code\"],".to_owned(),
         "      platform: error[\"platform\"],".to_owned(),
         "      connect,".to_owned(),
-        "      retryable: connect === \"unavailable\" || connect === \"resource_exhausted\",".to_owned(),
+        "      retryable: error[\"retryable\"],".to_owned(),
         "      message: (e as Error).message,".to_owned(),
         "    };".to_owned(),
         "    if (class_ === \"page\") {".to_owned(),
@@ -942,6 +942,16 @@ impl Syntax for TypeScript {
             "  return handle;".into(),
             "});".into(),
         ]
+    }
+
+    fn before_counted_open(lines: &mut Vec<String>) {
+        lines.splice(
+            1..1,
+            [
+                "  // undici reuses a keep-alive socket only one event-loop turn after the response completes.".to_owned(),
+                "  await new Promise<void>((resolve) => setImmediate(resolve));".to_owned(),
+            ],
+        );
     }
 
     fn surface_roots(_: &Planned) -> anyhow::Result<String> {

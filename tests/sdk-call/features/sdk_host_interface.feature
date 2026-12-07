@@ -4,8 +4,8 @@ Feature: An export asks an interface the caller implements
 
   An export borrows an interface of the caller's own program, asks it while the
   call runs and answers with what it said. Nothing is sent to a server. An
-  export may also retain an interface that answers bytes, and the object it
-  answers asks it again on each read.
+  export may also retain an interface that answers bytes or a message, and the
+  object it answers asks it again on each read.
 
   @state:happy
   Scenario: A claim the caller's claims take is claimed
@@ -79,4 +79,25 @@ Feature: An export asks an interface the caller implements
     Given the caller watches widget labels that stay pending
     When the caller reads the label of the widget "w1" within 20 milliseconds through the SDK
     Then the read is refused DEADLINE_EXCEEDED
+    And the labels were asked about the widget "w1" 1 time(s)
+
+  @state:happy
+  Scenario: A card the labels answer at once is read
+    Given the caller watches widget labels that answer "Anvil" at once
+    When the caller reads the card of the widget "w1" through the SDK
+    Then the card read is of the widget "w1", named "Anvil"
+    And the labels were asked about the widget "w1" 1 time(s)
+
+  @state:happy
+  Scenario: A card the labels answer later is read
+    Given the caller watches widget labels that answer "Anvil" after a delay
+    When the caller reads the card of the widget "w1" through the SDK
+    Then the card read is of the widget "w1", named "Anvil"
+    And the labels were asked about the widget "w1" 1 time(s)
+
+  @state:error
+  Scenario: Labels that cannot answer refuse the card read
+    Given the caller watches widget labels that cannot answer
+    When the caller reads the card of the widget "w1" through the SDK
+    Then the read is refused SERVICE_UNAVAILABLE with "the host could not answer"
     And the labels were asked about the widget "w1" 1 time(s)

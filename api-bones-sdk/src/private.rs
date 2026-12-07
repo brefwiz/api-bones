@@ -58,6 +58,22 @@ pub use crate::boundary::{
     encode_unaddressed_call_error, span_end, span_start, span_started,
 };
 
+/// The instant of a timestamp argument, for a typed reader; `None` for one
+/// `SystemTime` cannot hold.
+#[must_use]
+pub fn system_time(seconds: i64, nanos: i32) -> Option<SystemTime> {
+    let nanos = u32::try_from(nanos)
+        .ok()
+        .filter(|nanos| *nanos < 1_000_000_000)?;
+    let whole = Duration::from_secs(seconds.unsigned_abs());
+    let second = if seconds < 0 {
+        SystemTime::UNIX_EPOCH.checked_sub(whole)
+    } else {
+        SystemTime::UNIX_EPOCH.checked_add(whole)
+    };
+    second?.checked_add(Duration::from_nanos(nanos.into()))
+}
+
 /// Decodes the message a host sent, refusing any field the message does not
 /// declare.
 ///

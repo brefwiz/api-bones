@@ -493,6 +493,8 @@ def _uniffi_check_api_checksums(lib):
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read() != 25643:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read_card() != 11756:
+        raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read_within() != 65071:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_clamp() != 40332:
@@ -931,6 +933,12 @@ _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_labelwatch_read.ar
     api_bones_sdk_ffi._UniffiRustBuffer,
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_labelwatch_read.restype = ctypes.c_uint64
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_labelwatch_read_card.argtypes = (
+    ctypes.c_uint64,
+    _UniffiRustBuffer,
+    api_bones_sdk_ffi._UniffiRustBuffer,
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_labelwatch_read_card.restype = ctypes.c_uint64
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_labelwatch_read_within.argtypes = (
     ctypes.c_uint64,
     _UniffiRustBuffer,
@@ -1139,6 +1147,9 @@ _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_label_text.r
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read.restype = ctypes.c_uint16
+_UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read_card.argtypes = (
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read_card.restype = ctypes.c_uint16
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read_within.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read_within.restype = ctypes.c_uint16
@@ -2040,6 +2051,28 @@ async def api_bones_labelwatch_read(client: LabelWatchFfi,args: bytes,ctx: api_b
         _uniffi_lift_return,
         _uniffi_error_converter,
     )
+async def api_bones_labelwatch_read_card(client: LabelWatchFfi,args: bytes,ctx: api_bones_sdk_ffi.FfiCallCtx) -> bytes:
+    
+    _UniffiFfiConverterTypeLabelWatchFfi.check_lower(client)
+
+    _UniffiFfiConverterBytes.check_lower(args)
+
+    api_bones_sdk_ffi._UniffiFfiConverterTypeFfiCallCtx.check_lower(ctx)
+    _uniffi_lowered_args = (
+        _UniffiFfiConverterTypeLabelWatchFfi.lower(client),
+        _UniffiFfiConverterBytes.lower(args),
+        api_bones_sdk_ffi._UniffiFfiConverterTypeFfiCallCtx.lower(ctx),
+    )
+    _uniffi_lift_return = _UniffiFfiConverterBytes.lift
+    _uniffi_error_converter = api_bones_sdk_ffi._UniffiFfiConverterTypeFfiError
+    return await _uniffi_rust_call_async(
+        _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_labelwatch_read_card(*_uniffi_lowered_args),
+        _UniffiLib.ffi_api_bones_test_service_l2_rust_future_poll_rust_buffer,
+        _UniffiLib.ffi_api_bones_test_service_l2_rust_future_complete_rust_buffer,
+        _UniffiLib.ffi_api_bones_test_service_l2_rust_future_free_rust_buffer,
+        _uniffi_lift_return,
+        _uniffi_error_converter,
+    )
 async def api_bones_labelwatch_read_within(client: LabelWatchFfi,args: bytes,ctx: api_bones_sdk_ffi.FfiCallCtx) -> bytes:
     
     _UniffiFfiConverterTypeLabelWatchFfi.check_lower(client)
@@ -2550,6 +2583,7 @@ __all__ = [
     "api_bones_heldcredential_subject",
     "api_bones_label_text",
     "api_bones_labelwatch_read",
+    "api_bones_labelwatch_read_card",
     "api_bones_labelwatch_read_within",
     "api_bones_numbersclient_clamp",
     "api_bones_numbersclient_echo_fields",

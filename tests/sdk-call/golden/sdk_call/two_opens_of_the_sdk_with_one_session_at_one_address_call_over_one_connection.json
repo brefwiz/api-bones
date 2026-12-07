@@ -1,0 +1,153 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "6e9cc769fc4c5898d04dad05e6867796b4d9cc7b22c2c54580d50cc85f3153c0",
+  "fixture_sha256": "f4abad128fe68c2ee13d67f10c653e29bc1e6be40cdbe69b327d96802ec6c58a",
+  "feature": "sdk_call",
+  "line": 1181,
+  "title": "Two opens of the SDK with one session at one address call over one connection",
+  "steps": [
+    {
+      "text": "the widgets server has the widget \"w1\" named \"Anvil\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "id": "w1",
+            "name": "Anvil",
+            "op": "widget"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller opens the SDK at another address of the server",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "alt"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        }
+      }
+    },
+    {
+      "text": "the caller gets the widget \"w1\" through the opened SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "call",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "widgets",
+          "method": "get_widget",
+          "args": {
+            "id": "w1"
+          }
+        }
+      ],
+      "outcome": {
+        "o2": {
+          "fields": {
+            "id": "w1",
+            "kind": "",
+            "name": "Anvil"
+          },
+          "kind": "value",
+          "message": "contract.v1.Widget"
+        }
+      }
+    },
+    {
+      "text": "the caller opens the SDK at another address of the server",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o3",
+          "base": "alt"
+        }
+      ],
+      "outcome": {
+        "o3": {
+          "kind": "opened"
+        }
+      }
+    },
+    {
+      "text": "the caller gets the widget \"w1\" through the opened SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "call",
+          "id": "o4",
+          "sdk": "o3",
+          "client": "widgets",
+          "method": "get_widget",
+          "args": {
+            "id": "w1"
+          }
+        }
+      ],
+      "outcome": {
+        "o4": {
+          "fields": {
+            "id": "w1",
+            "kind": "",
+            "name": "Anvil"
+          },
+          "kind": "value",
+          "message": "contract.v1.Widget"
+        }
+      }
+    },
+    {
+      "text": "the response is the widget \"w1\" named \"Anvil\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.value",
+          "of": "o4",
+          "fields": {
+            "id": "w1",
+            "name": "Anvil"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the other address accepted 1 connection(s)",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": 1,
+            "op": "alt_connections"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

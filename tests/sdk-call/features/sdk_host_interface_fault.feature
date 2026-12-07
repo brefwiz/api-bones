@@ -100,3 +100,22 @@ Feature: An interface that cannot answer claims nothing
     When the caller reads the label of the widget "w1" within 20 milliseconds through the SDK
     Then the read is refused DEADLINE_EXCEEDED
     And the labels saw their signal aborted
+
+  @state:error
+  Scenario Outline: Labels that cannot answer a card read refuse it
+    Given the caller watches <labels>
+    When the caller reads the card of the widget "w1" through the SDK
+    Then the read is refused SERVICE_UNAVAILABLE with "the host could not answer"
+    And the secret appears in no rendering of the refusal, no span and no process output
+    And no rejection was left unhandled
+
+    Examples:
+      | labels                                              |
+      | widget labels whose card throws the secret          |
+      | widget labels whose card rejects with the secret    |
+      | widget labels whose card resolves to the secret     |
+      | widget labels whose card returns the secret as text |
+      | widget labels whose card answers null               |
+      | widget labels whose card answers an array           |
+      | widget labels that lack the card member             |
+      | null in place of the widget labels                  |

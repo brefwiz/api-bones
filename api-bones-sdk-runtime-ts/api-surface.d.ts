@@ -97,6 +97,11 @@ export declare class BonesError extends Error {
     /** The field violations the refusal carried, in detail order; empty when it carried none. */
     readonly violations: readonly Violation[];
     constructor(init: BonesErrorInit);
+    /**
+     * Whether the same call may be made again: the server was unavailable or
+     * throttling. A `resource_exhausted` refusal waits {@link retryAfterMs} first.
+     */
+    get retryable(): boolean;
 }
 /** Why a page of a list could not be delivered. */
 export type PageErrorKind = "cursor_invalid" | "cursor_expired" | "cursor_query_mismatch" | "rpc";
@@ -2469,6 +2474,8 @@ export interface Page<T> {
 export interface PagedList<T> {
     pages(): AsyncIterable<Page<T>>;
     items(): AsyncIterable<T>;
+    /** Every item of every page, in order; a failed page fails the whole read. */
+    collectAll(): Promise<T[]>;
     /** Reads the first page alone and ends its walk. */
     firstPage(): Promise<Page<T>>;
     /**

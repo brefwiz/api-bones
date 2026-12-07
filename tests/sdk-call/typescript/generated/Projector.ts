@@ -288,7 +288,7 @@ export class Projector {
       code: error["code"],
       platform: error["platform"],
       connect,
-      retryable: connect === "unavailable" || connect === "resource_exhausted",
+      retryable: error["retryable"],
       message: (e as Error).message,
     };
     if (class_ === "page") {

@@ -154,6 +154,10 @@ pub enum Op {
     },
     /// Every request asked for the page size `eq`.
     PageSize { eq: u32 },
+    /// The requests asked for the page sizes `eq`, one each and in order.
+    PageSizes { eq: Vec<u32> },
+    /// The scenario's other address accepted `eq` connections.
+    AltConnections { eq: usize },
     /// Every request stated a call budget above `above_ms` and at most
     /// `at_most_ms`.
     Budget { above_ms: u64, at_most_ms: u64 },
@@ -469,6 +473,16 @@ impl Op {
                     Err(format!("the second server saw {got} request(s), not {eq}"))
                 }
             }),
+            Self::AltConnections { eq } => {
+                let got = scenario.with(|s| s.alt_connections);
+                if got == eq {
+                    Ok(None)
+                } else {
+                    Err(format!(
+                        "the other address accepted {got} connection(s), not {eq}"
+                    ))
+                }
+            }
             observation => scenario.with(|state| observation.observe(&state.seen, state.marked())),
         }
     }
@@ -485,6 +499,14 @@ impl Op {
                     Ok(None)
                 } else {
                     Err(format!("the server saw {got} request(s), not {eq}"))
+                }
+            }
+            Self::PageSizes { eq } => {
+                let got: Vec<u32> = seen.iter().map(|s| s.page_size).collect();
+                if got == eq {
+                    Ok(None)
+                } else {
+                    Err(format!("asked for the page sizes {got:?}, not {eq:?}"))
                 }
             }
             Self::PageSize { eq } => every(seen, "a page size", |s| {

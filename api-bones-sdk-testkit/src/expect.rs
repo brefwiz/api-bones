@@ -122,6 +122,9 @@ fn refusal_matches(refusal: &Refusal, want: &ErrorExpect) -> Result<(), String> 
     if let Some(wait) = want.wait_ms {
         same("wait_ms", &refusal.wait_ms, &Some(wait))?;
     }
+    if let Some(retryable) = want.retryable {
+        same("retryable", &refusal.retryable, &retryable)?;
+    }
     if let Some(emitter) = &want.emitter {
         same("emitter", &refusal.emitter, emitter)?;
     }
@@ -853,6 +856,7 @@ mod judgement_tests {
             emitter: Some("api".into()),
             connect: Some("resource_exhausted".into()),
             capability: Some("slow".into()),
+            retryable: Some(true),
         };
         assert_eq!(error("r", all.clone(), &state), Ok(()));
         assert_eq!(error("r", ErrorExpect::default(), &state), Ok(()));
@@ -866,6 +870,10 @@ mod judgement_tests {
             change(&mut want);
             assert_eq!(error("r", want, &state), Err(text.to_owned()));
         };
+        red(
+            |w| w.retryable = Some(false),
+            "retryable: expected false, got true",
+        );
         red(
             |w| w.class = Some("call".into()),
             "class: expected \"call\", got \"page\"",

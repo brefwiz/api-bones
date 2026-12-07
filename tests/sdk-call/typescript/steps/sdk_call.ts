@@ -131,6 +131,10 @@ export class SdkCallWorld extends World {
   labelWatch: LabelWatch | undefined;
   /** What the last read of that watch answered. */
   labelRead: Uint8Array | undefined;
+  /** What the last read of a widget card answered. */
+  cardRead: { id: string; name: string } | undefined;
+  /** What the process writes and leaves unhandled while a labels call runs. */
+  processKept: { output: string; unhandled: unknown[] } | undefined;
   /** What the reload of a view answered, when it was not refused. */
   reloaded: View | undefined;
   /** The refusals of the calls of one step, in the order called. */
@@ -168,6 +172,8 @@ export class SdkCallWorld extends World {
   refusal: unknown;
   /** The address a scenario named for the SDK's first call to open it at, when it named one. */
   openAt: string | undefined;
+  /** The scenario's other address of the server, once asked for. */
+  otherAddress: string | undefined;
   /** Whether the host supplies no store, channel or resume signal to the core. */
   hostBare = false;
   /** What the last static function or constant the caller used answered. */
@@ -479,10 +485,16 @@ async function probeFirstPage(sdk: Sdk) {
   return first;
 }
 
+/** The scenario's SDK, opened from the caller's session on first use. */
+async function scenarioSdk(world: SdkCallWorld): Promise<Sdk> {
+  const sdk = world.opened ?? (await apiBonesSdk(world.session(), { baseUrl: world.provider.url, defaultPageSize: world.defaultPageSize }));
+  world.opened = sdk;
+  return sdk;
+}
+
 async function fillNumbers(this: SdkCallWorld): Promise<void> {
   this.startedAnew();
-  const sdk = this.opened ?? (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize }));
-  this.opened = sdk;
+  const sdk = await scenarioSdk(this);
   noteCacheOwner(this);
   for await (const page of sdk.numbersClient.list().pages()) this.held = [...this.held, page];
   await forgetFill(this);
@@ -514,8 +526,7 @@ When("the caller reads the numbers list through the same session", async functio
  * recorded is forgotten.
  */
 Given("the caller has walked the numbers list through the SDK", async function (this: SdkCallWorld) {
-  const sdk = this.opened ?? (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize }));
-  this.opened = sdk;
+  const sdk = await scenarioSdk(this);
   for await (const page of sdk.numbersClient.list().pages()) void page;
   await forgetFill(this);
   spans.started.length = 0;
@@ -581,15 +592,57 @@ When("the caller opens the Api Bones SDK from the caller's session without a bas
   }
 });
 
+async function openElsewhere(world: SdkCallWorld, defaultPageSize: number | undefined): Promise<void> {
+  world.otherAddress ??= await world.provider.alias();
+  // undici reuses a keep-alive socket only one event-loop turn after the response completes.
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  world.opened = await apiBonesSdk(world.session(), { baseUrl: world.otherAddress, defaultPageSize });
+}
+
+Given("the caller opens the SDK at another address of the server", async function (this: SdkCallWorld) {
+  await openElsewhere(this, undefined);
+});
+
+Given("the caller opens the SDK at another address of the server with the default page size {int}", async function (this: SdkCallWorld, size: number) {
+  await openElsewhere(this, size);
+});
+
+When("the caller opens the SDK", async function (this: SdkCallWorld) {
+  this.opened = await apiBonesSdk(this.session(), { baseUrl: this.provider.url });
+});
+
+Given("a second SDK has filled the revision cache with the numbers list", async function (this: SdkCallWorld) {
+  const first = this.opened;
+  this.opened = undefined;
+  await fillNumbers.call(this);
+  this.opened = first;
+});
+
+Then("the other address accepted {int} connection\\(s)", async function (this: SdkCallWorld, count: number) {
+  assert.equal(await this.provider.aliasConnections(), count);
+});
+
+Then("the server was asked for pages of {int} and then of {int}", async function (this: SdkCallWorld, first: number, then: number) {
+  assert.ok(this.pagesRead.length > 0, "the second listing answered no page");
+  assert.deepEqual((await seenRequests(this)).map((request) => request.pageSize), [first, then]);
+});
+
 When("the caller gets the widget {string} through the opened SDK", async function (this: SdkCallWorld, id: string) {
   assert.ok(this.opened, "a When opened the SDK");
+  this.widget = undefined;
   await getWidget(this, id);
 });
 
 When("the caller lists the numbers through the opened SDK", async function (this: SdkCallWorld) {
   assert.ok(this.opened, "a When opened the SDK");
+  const sdk = await scenarioSdk(this);
+  this.pagesRead = [];
+  this.pagesCached = [];
   try {
-    for await (const page of this.opened.numbersClient.list().pages()) this.pagesRead = [...this.pagesRead, page.items.map((number) => number.value)];
+    for await (const page of sdk.numbersClient.list().pages()) {
+      this.pagesRead = [...this.pagesRead, page.items.map((number) => number.value)];
+      this.pagesCached = [...this.pagesCached, page.fromCache];
+    }
   } catch (error) {
     this.refusal = error;
   }
@@ -1268,6 +1321,10 @@ Then("the watch gives nothing after the caller left", async function (this: SdkC
 
 Then("the refusal names a wait of {int} ms", function (this: SdkCallWorld, millis: number) {
   assert.equal((this.refusal as { retryAfterMs?: number | null }).retryAfterMs, millis, `refused with ${String(this.refusal)}`);
+});
+
+Then("the refusal may be retried", function (this: SdkCallWorld) {
+  assert.equal((this.refusal as { retryable?: boolean }).retryable, true, `refused with ${String(this.refusal)}`);
 });
 
 Then("the call is refused as unauthenticated", function (this: SdkCallWorld) {

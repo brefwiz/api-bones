@@ -36,7 +36,7 @@ use crate::conn::Lifecycle;
 use crate::connector::Connector;
 use crate::cookies::Visit;
 use crate::identity::{Refusal, unidentified_refusal};
-use crate::policy::{PeerPolicy, Policed};
+use crate::policy::{ExactPeer, PeerPolicy, Policed};
 use crate::pool::Pool;
 use crate::socket::{Probe, Unfinished};
 use crate::{FLEET_CONNECT_BOUND, WireRecorder, deadline, driver, replay};
@@ -55,6 +55,10 @@ pub struct HttpTransport {
     /// Whether the connections offer a client certificate of the transport's
     /// own, without which no workload of the fleet is called.
     presents_certificate: bool,
+    /// Set by [`HttpTransport::bootstrap`] alone, beside its exact-identity
+    /// policy: a workload of the fleet is called with no client certificate,
+    /// and a request that identifies its caller is refused.
+    bootstraps: bool,
 }
 
 /// Where the connections of a transport are.
@@ -110,6 +114,13 @@ impl Anchoring {
 }
 
 impl HttpTransport {
+    /// Whether `self` and `other` send over one connection pool.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn shares_pool_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.connections.pool(), &other.connections.pool())
+    }
+
     /// Mutual TLS to a peer inside the fleet. Connection establishment (DNS,
     /// TCP, TLS) is bounded by [`FLEET_CONNECT_BOUND`].
     ///
@@ -236,6 +247,34 @@ impl HttpTransport {
         )
     }
 
+    /// Server-only TLS to the one peer a caller without an identity yet has to
+    /// reach, a workload of the fleet included: its chain leads to `anchor`
+    /// and its leaf presents exactly one URI subjectAltName, equal to the
+    /// SPIFFE ID `server_id`. That policy is built in; a `server_id` that is
+    /// no SPIFFE ID admits no peer.
+    ///
+    /// Only `https://` URIs without userinfo are served and the destination is
+    /// checked as [`anchored`](Self::anchored) checks it. A request carrying
+    /// `authorization`, a cookie, a relayed credential, a CSRF token, a cookie
+    /// jar, a client presentation or a pinned peer set is refused before it is
+    /// sent, as this client's own verdict. No client certificate is offered
+    /// and TLS sessions are never resumed. The transport and its clones share
+    /// no connection with any other transport. Rotation is a new transport
+    /// from the new anchor.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the process driver runtime, started on the first
+    /// construction, cannot start its threads.
+    #[must_use]
+    pub fn bootstrap(anchor: &ServerAnchor, server_id: &str) -> Self {
+        let policy = Arc::new(ExactPeer(server_id.to_owned()));
+        Self {
+            bootstraps: true,
+            ..Self::anchored_with(anchor, policy)
+        }
+    }
+
     /// Mutual TLS to a workload of the fleet with the SVID of this one,
     /// admitting a server by `policy` in place of a name of the URL host: its
     /// leaf presents exactly one URI subjectAltName, one `policy` accepts for
@@ -273,14 +312,17 @@ impl HttpTransport {
             mode,
             anchoring: None,
             presents_certificate: true,
+            bootstraps: false,
             connections: Connections::Ambient(Arc::new(ambient)),
         }
     }
 
     /// The [`unidentified_refusal`] of a send to `uri` when the transport has
-    /// no client certificate for it.
+    /// no client certificate for it and is not a bootstrap one.
     fn unidentified(&self, uri: &Uri) -> Option<ConnectError> {
-        let host = uri.host().filter(|_| !self.presents_certificate)?;
+        let host = uri
+            .host()
+            .filter(|_| !self.presents_certificate && !self.bootstraps)?;
         unidentified_refusal(uri.scheme_str().unwrap_or_default(), host)
     }
 
@@ -302,6 +344,7 @@ impl HttpTransport {
         Self {
             mode: Mode::Anchored,
             presents_certificate: identity.is_some(),
+            bootstraps: false,
             anchoring: Some(Arc::new(Anchoring {
                 anchor,
                 identity,
@@ -336,6 +379,7 @@ impl HttpTransport {
             mode,
             anchoring: None,
             presents_certificate,
+            bootstraps: false,
             connections: Connections::Held(Arc::new(Pool::new(
                 Connector::new(tls, tcp, establishment),
                 mode.lifecycle(),
@@ -366,6 +410,12 @@ impl ClientTransport for HttpTransport {
         &self,
         request: Request<ClientBody>,
     ) -> BoxFuture<'static, Result<Response<ResponseBody>, ConnectError>> {
+        if self.bootstraps
+            && let Some(refusal) =
+                crate::identified_refusal(request.headers(), request.extensions())
+        {
+            return Box::pin(std::future::ready(Err(refusal)));
+        }
         // An anchored transport keeps to its own anchor and identity and
         // refuses a request presenting others; any other hands a presenting
         // request on whole, so it never leaves without the certificate.

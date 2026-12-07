@@ -79,7 +79,8 @@ use api_bones_page::{
 };
 use api_bones_rt::{BoxFuture, MaybeSend, MaybeSync, SharedFn};
 use api_bones_transport::anchor::ServerAnchor;
-use api_bones_transport::{ClientPresentation, PeerPolicy};
+use api_bones_transport::identity::Refusal;
+use api_bones_transport::{ClientIdentity, ClientPresentation, HttpTransport, PeerPolicy};
 use connectrpc::ConnectError;
 use connectrpc::client::ClientConfig;
 use futures_util::{Stream as FutureStream, StreamExt as _, stream};
@@ -92,6 +93,8 @@ pub use api_bones_page::{CanonicalPagedRequest, ListMetadata, ListResponse};
 pub use api_bones_transport::{CookieJar, SessionCookie};
 pub(crate) use attempt::LatestAttempt;
 pub use attempt::{Attempt, WithCall};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use store::service_origin;
 pub use store::{HostStore, KEY_PREFIX, Store, StoreFault, StoreScope};
 
 use crate::ctx::CallCtx;
@@ -122,6 +125,10 @@ pub type Notify = Arc<dyn Fn()>;
 pub type PageSend<Req, Resp> =
     SharedFn<(Req, Attempt), BoxFuture<'static, Result<ListResponse<Resp>, ConnectError>>>;
 
+/// The client identity a host states at the time it is asked.
+#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+pub(crate) type Restated = SharedFn<(), Option<Result<ClientPresentation, ConnectError>>>;
+
 /// What every call of one client shares: where its credential comes from, where
 /// its spans go and what a failure of the credential touches.
 #[derive(Clone)]
@@ -151,6 +158,9 @@ pub struct CallEnv {
     pub(crate) presentation: Option<Result<ClientPresentation, ConnectError>>,
     /// The peers the credential source declared when the env was made.
     peers: Option<Arc<BTreeSet<String>>>,
+    /// Reads again what a Node or browser host states as its client identity.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+    pub(crate) restated: Option<Restated>,
     /// The bytes of the session a host language holds; [`CallEnv::at`] makes
     /// the env's jar over them.
     #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
@@ -212,6 +222,8 @@ impl CallEnv {
             jar: None,
             background: false,
             presentation: None,
+            #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+            restated: None,
             #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
             jar_cell: None,
             stores: HostStores::default(),
@@ -414,7 +426,7 @@ impl CallEnv {
     ///
     /// On a native target a host of the fleet over a scheme other than `https`
     /// is refused here (`INSECURE_IN_FLEET`). Over `https` the transport of a
-    /// send decides: [`HttpTransport`](api_bones_transport::HttpTransport)
+    /// send decides: [`HttpTransport`]
     /// refuses it `WORKLOAD_IDENTITY_UNAVAILABLE` unless the env presents a
     /// client identity or the transport has a client certificate, and a send
     /// through any other transport is refused it by [`Attempt::transport`].
@@ -483,7 +495,63 @@ impl CallEnv {
     #[must_use]
     pub fn presenting(mut self, presentation: ClientPresentation) -> Self {
         self.presentation = Some(peers::pin(self.peers.as_deref(), Ok(presentation)));
+        #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+        {
+            self.restated = None;
+        }
         self.client_changed()
+    }
+
+    /// A transport presenting the env's client identity to the one server
+    /// whose leaf presents the SPIFFE ID `server_id` and chains to `anchor`.
+    /// The anchor and peers the identity was stated with are not used. Natively
+    /// the identity is the one the env holds now, and rotation is a new
+    /// transport. Under Node the host's `clientIdentity` is read again for
+    /// every request, so each new connection presents the current one.
+    ///
+    /// # Errors
+    /// `WORKLOAD_IDENTITY_UNAVAILABLE` for an env without a client identity and
+    /// on a browser host; why a stated identity is unusable;
+    /// `invalid_argument` for a `server_id` that is no SPIFFE ID or is not one
+    /// of the peers the credential declares.
+    pub fn presenting_transport(
+        &self,
+        anchor: &ServerAnchor,
+        server_id: &str,
+    ) -> Result<HttpTransport, ConnectError> {
+        peers::admits(self.peers.as_deref(), server_id)?;
+        let held = self.presentation.clone();
+        #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+        let restated = self.restated.clone();
+        let server_id = server_id.to_owned();
+        let read = move || -> Result<ClientIdentity, ConnectError> {
+            #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+            let stated = match &restated {
+                Some(restated) => restated(()),
+                None => held.clone(),
+            };
+            #[cfg(not(all(feature = "wasm", target_arch = "wasm32")))]
+            let stated = held.clone();
+            let presentation = stated.ok_or_else(|| {
+                Refusal::WorkloadIdentityUnavailable
+                    .into_error("the env holds no client identity to present")
+            })??;
+            presentation
+                .identity()
+                .clone()
+                .expecting_peers(&[server_id.as_str()])
+                .map_err(api_bones_transport::ClientIdentityError::into_error)
+        };
+        let identity = read()?;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Ok(HttpTransport::presenting(anchor, &identity))
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = identity;
+            HttpTransport::presenting_each(anchor, read)
+        }
     }
 
     /// The same env whose calls are made as `source` says. The client identity

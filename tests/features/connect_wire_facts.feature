@@ -155,3 +155,13 @@ Feature: Socket facts of a failed call
       | bytes_read    | positive            |
       | error_code    | canceled            |
       | presented     | the caller identity |
+
+  Scenario: S12 A peer whose certificate the caller's trust did not issue
+    Given a TLS 1.3 peer whose issuer the caller does not trust
+    When the caller calls a peer it cannot authenticate
+    Then the certificate is refused as "unknown_issuer"
+
+  Scenario: S13 A peer whose certificate names another address
+    Given a TLS 1.3 peer whose certificate names another address
+    When the caller calls a peer it cannot authenticate
+    Then the certificate is refused as "not_valid_for_name"

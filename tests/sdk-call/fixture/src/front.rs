@@ -19,7 +19,7 @@
 
 use std::convert::Infallible;
 use std::io;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -38,6 +38,7 @@ use hyper_util::server::conn::auto::Builder;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tower_service::Service as _;
 
 use crate::ops::Op;
@@ -72,7 +73,9 @@ struct Front {
     registry: Arc<Registry>,
     connect: ConnectRpcService<Router>,
     port: u16,
-    alt_port: u16,
+    alt_ip: IpAddr,
+    /// Hands each scenario's own listener to the task that serves it.
+    fresh: UnboundedSender<(TcpListener, Arc<Scenario>)>,
 }
 
 /// The fixture, bound and not yet serving.
@@ -121,27 +124,42 @@ impl Bound {
         let router = NumbersServiceExt::register(Arc::new(Numbers(Arc::clone(&registry))), router);
         let router = EventsServiceExt::register(Arc::new(Events(Arc::clone(&registry))), router);
         let router = SessionServiceExt::register(Arc::new(Session(Arc::clone(&registry))), router);
+        let (fresh, mut opened) = unbounded_channel();
         let front = Arc::new(Front {
             registry,
             connect: ConnectRpcService::new(router),
             port: self.primary.local_addr()?.port(),
-            alt_port: self.alt.local_addr()?.port(),
+            alt_ip: self.alt.local_addr()?.ip(),
+            fresh,
         });
-        let alt = tokio::spawn(accept(self.alt, Arc::clone(&front)));
-        let primary = tokio::spawn(accept(self.primary, front));
+        let counted = Arc::clone(&front);
+        tokio::spawn(async move {
+            while let Some((listener, scenario)) = opened.recv().await {
+                tokio::spawn(accept(listener, Arc::clone(&counted), Some(scenario)));
+            }
+        });
+        let alt = tokio::spawn(accept(self.alt, Arc::clone(&front), None));
+        let primary = tokio::spawn(accept(self.primary, front, None));
         let (primary, alt) = tokio::join!(primary, alt);
         primary.map_err(io::Error::other)??;
         alt.map_err(io::Error::other)?
     }
 }
 
-async fn accept(listener: TcpListener, front: Arc<Front>) -> io::Result<()> {
+async fn accept(
+    listener: TcpListener,
+    front: Arc<Front>,
+    counted: Option<Arc<Scenario>>,
+) -> io::Result<()> {
     loop {
         let stream = match listener.accept().await {
             Ok((stream, _)) => stream,
             Err(error) if is_transient(&error) => continue,
             Err(error) => return Err(error),
         };
+        if let Some(scenario) = &counted {
+            scenario.with(|s| s.alt_connections += 1);
+        }
         let front = Arc::clone(&front);
         tokio::spawn(async move {
             if unprocessed::is_http2(&stream).await
@@ -276,13 +294,24 @@ impl Front {
         if begin.slug.is_empty() || begin.program_sha256.is_empty() {
             return bad_request("a scenario names its slug and its program_sha256");
         }
-        let (token, _) = self.registry.open(begin.slug, begin.program_sha256);
+        // A listener of the scenario's own, never closed, so no later one is
+        // given its port while a client still holds a connection to it.
+        let alt = match TcpListener::bind((self.alt_ip, 0)).await {
+            Ok(alt) => alt,
+            Err(error) => return red(format!("no other address: {error}")),
+        };
+        let alt_port = match alt.local_addr() {
+            Ok(address) => address.port(),
+            Err(error) => return red(format!("no other address: {error}")),
+        };
+        let (token, scenario) = self.registry.open(begin.slug, begin.program_sha256);
+        drop(self.fresh.send((alt, scenario)));
         respond(
             StatusCode::OK,
             &json!({
                 "token": token,
                 "base_url": format!("http://{host}:{}/{token}", self.port),
-                "alt_base_url": format!("http://{host}:{}/{token}", self.alt_port),
+                "alt_base_url": format!("http://{host}:{alt_port}/{token}"),
             }),
         )
     }

@@ -45,6 +45,15 @@
       "endpoints": []
     },
     {
+      "export": "api_bones__LabelWatch__read_card",
+      "type": "LabelWatch",
+      "rust": "read_card",
+      "typescript": "readCard",
+      "surface": "sdk-host-interface",
+      "kind": "unary",
+      "endpoints": []
+    },
+    {
       "export": "api_bones__LabelWatch__read_within",
       "type": "LabelWatch",
       "rust": "read_within",

@@ -30,12 +30,16 @@ interface WireWorld extends World {
   succeeded?: boolean;
   /** Read by the lane's shared "the call is refused as {string}" step. */
   refusedAs?: string;
+  /** What the call to a peer the caller cannot authenticate raised. */
+  unauthenticated?: unknown;
 }
 
 /** What a running `fault-peer` stated, and the requests its peers have read. */
 interface Peers {
   child: ChildProcess;
   caPem: string;
+  /** A CA that issued nothing. */
+  strangerPem: string;
   certPem: string;
   keyPem: string;
   notAfter: number;
@@ -49,6 +53,8 @@ interface State {
   baseUrl?: string;
   address?: string;
   port?: number;
+  /** Whether the caller trusts only the CA that issued nothing. */
+  distrusting?: boolean;
   /** The fault of the peer under call. */
   fault?: string;
   sdk?: ApiBonesSdk;
@@ -95,7 +101,7 @@ async function startPeers(address: string): Promise<Peers> {
         return;
       }
       const [word, first = "", second = ""] = line.split(" ");
-      if (word === "ca_pem" || word === "caller_cert_pem" || word === "caller_key_pem") block = { name: word, lines: [] };
+      if (word === "ca_pem" || word === "stranger_pem" || word === "caller_cert_pem" || word === "caller_key_pem") block = { name: word, lines: [] };
       else if (word === "caller_not_after") notAfter = Number(first);
       else if (word === "port") ports.set(first, Number(second));
       else if (word === "ready") resolve();
@@ -116,6 +122,7 @@ async function startPeers(address: string): Promise<Peers> {
   return {
     child,
     caPem: pem("ca_pem"),
+    strangerPem: pem("stranger_pem"),
     certPem: pem("caller_cert_pem"),
     keyPem: pem("caller_key_pem"),
     notAfter,
@@ -159,6 +166,14 @@ Given("a TLS 1.3 peer that sends a response head and then resets the stream", ST
 Given("a TLS 1.3 peer that denies every call", STEP, peer("deny"));
 Given("a TLS 1.3 peer that reads the request and never answers", STEP, peer("hang"));
 
+Given("a TLS 1.3 peer whose issuer the caller does not trust", STEP, async function (this: World) {
+  stateOf(this).distrusting = true;
+  await peer("deny").call(this);
+});
+Given("a TLS 1.3 peer whose certificate names another address", STEP, async function (this: World) {
+  await peer("misnamed").call(this);
+});
+
 // The caller holds its identity, as for every peer: a public call without one is
 // the host's `fetch`, which states no socket facts.
 Given("a port nothing listens on", STEP, async function (this: World) {
@@ -184,7 +199,7 @@ async function sdkOf(state: State): Promise<ApiBonesSdk> {
     {
       credential: async () => ({ subject: "caller", org: "acme", headers: {} }),
       onUnauthenticated: () => {},
-      ...(peers === undefined ? {} : { clientIdentity: { chainPem: peers.certPem, keyPem: peers.keyPem, trustPem: peers.caPem } }),
+      ...(peers === undefined ? {} : { clientIdentity: { chainPem: peers.certPem, keyPem: peers.keyPem, trustPem: state.distrusting ? peers.strangerPem : peers.caPem } }),
     },
     { baseUrl: state.baseUrl },
   );
@@ -211,6 +226,23 @@ async function outcome(world: WireWorld, work: () => Promise<unknown>): Promise<
 // peer has read.
 When("the caller calls the peer", STEP, async function (this: WireWorld) {
   await outcome(this, async () => (await sdkOf(stateOf(this))).sessionClient.openSession());
+});
+
+When("the caller calls a peer it cannot authenticate", STEP, async function (this: WireWorld) {
+  const sdk = await sdkOf(stateOf(this));
+  try {
+    this.unauthenticated = await sdk.sessionClient.openSession();
+  } catch (error) {
+    this.unauthenticated = error;
+  }
+});
+
+Then("the certificate is refused as {string}", function (this: WireWorld, fault: string) {
+  const { wire } = this.unauthenticated as BonesError;
+  assert.ok(wire, String(this.unauthenticated));
+  const line = wireFactsLine(wire);
+  assert.equal(wire.certificate, fault, line);
+  assert.ok(line.split(" ").includes(`certificate=${fault}`), line);
 });
 
 Given("the caller's first call to the peer succeeded", STEP, async function (this: WireWorld) {
@@ -293,6 +325,7 @@ const MEMBERS: Readonly<Record<string, readonly (keyof WireFacts)[]>> = {
   bytes_read: ["bytesRead"],
   error_code: ["errorCode"],
   presented: ["presented"],
+  certificate: ["certificate"],
 };
 
 Then("the socket facts are exactly", function (this: World, table: DataTable) {

@@ -3,7 +3,7 @@
  * The error model a generated wrapper raises. The Rust core sorts every
  * failure into these fields; the runtime only revives them into classes.
  */
-import type { WireFacts_ErrorCode } from "./generated/bones/sdk/v1/boundary_pb.js";
+import type { WireFacts_CertificateFault, WireFacts_ErrorCode } from "./generated/bones/sdk/v1/boundary_pb.js";
 
 /** One typed argument of an error message, as the wrapper revives it. */
 export type ErrorArg = string | bigint | number | Date;
@@ -35,6 +35,9 @@ export type WireStage =
 /** The closed vocabulary the Rust core names a socket failure with. */
 export type WireErrorCode = Lowercase<Exclude<keyof typeof WireFacts_ErrorCode, "UNSPECIFIED">>;
 
+/** Why a certificate was refused, as the Rust core names it. */
+export type CertificateFault = Lowercase<Exclude<keyof typeof WireFacts_CertificateFault, "UNSPECIFIED">>;
+
 /** The client certificate a handshake sent. */
 export interface PresentedIdentity {
   /** The `spiffe://` URI SAN of the leaf; absent when it names none. */
@@ -61,6 +64,8 @@ export interface WireFacts {
   readonly bytesRead?: number;
   readonly errorCode: WireErrorCode;
   readonly presented?: PresentedIdentity;
+  /** Present only when `errorCode` is `certificate_refused`. */
+  readonly certificate?: CertificateFault;
 }
 
 /** `at` in RFC 3339 UTC to the second; a time before 1970 reads as the epoch, as in Rust. */
@@ -84,6 +89,7 @@ export function wireFactsLine(facts: WireFacts): string {
     `spiffe_id=${presented?.spiffeId ?? "unknown"}`,
     `leaf_sha256=${presented?.leafSha256 ?? "unknown"}`,
     `not_after=${presented === undefined ? "unknown" : rfc3339(presented.notAfter)}`,
+    ...(facts.certificate === undefined ? [] : [`certificate=${facts.certificate}`]),
   ].join(" ");
 }
 
@@ -137,6 +143,14 @@ export class BonesError extends Error {
     this.retryAfterMs = init.retryAfterMs ?? null;
     this.violations = init.violations ?? [];
     if (init.wire !== undefined) this.wire = init.wire;
+  }
+
+  /**
+   * Whether the same call may be made again: the server was unavailable or
+   * throttling. A `resource_exhausted` refusal waits {@link retryAfterMs} first.
+   */
+  get retryable(): boolean {
+    return this.connectCode === "unavailable" || this.connectCode === "resource_exhausted";
   }
 }
 

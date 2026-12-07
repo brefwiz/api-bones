@@ -406,6 +406,9 @@ pub struct ErrorExpect {
     /// The wait the refusal names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_ms: Option<u64>,
+    /// Whether the refusal says the call may be made again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retryable: Option<bool>,
     /// The refusal is the unauthenticated one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unauthenticated: Option<bool>,

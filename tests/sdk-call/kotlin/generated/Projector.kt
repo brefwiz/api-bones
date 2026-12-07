@@ -182,7 +182,7 @@ object Projector {
             "code" to detail.code,
             "platform" to detail.platform,
             "connect" to detail.connectCode,
-            "retryable" to (detail.connectCode == "unavailable" || detail.connectCode == "resource_exhausted"),
+            "retryable" to e.retryable,
             "message" to detail.message,
         )
         if (detail.hasPage()) {

@@ -670,6 +670,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read(
     ): Int
+    external fun uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read_card(
+    ): Int
     external fun uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read_within(
     ): Int
     external fun uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_clamp(
@@ -800,6 +802,8 @@ external fun uniffi_api_bones_test_service_l2_fn_func_api_bones_heldcredential_s
 external fun uniffi_api_bones_test_service_l2_fn_func_api_bones_label_text(`client`: Long,`args`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_api_bones_test_service_l2_fn_func_api_bones_labelwatch_read(`client`: Long,`args`: RustBuffer.ByValue,`ctx`: RustBufferFfiCallCtx.ByValue,
+): Long
+external fun uniffi_api_bones_test_service_l2_fn_func_api_bones_labelwatch_read_card(`client`: Long,`args`: RustBuffer.ByValue,`ctx`: RustBufferFfiCallCtx.ByValue,
 ): Long
 external fun uniffi_api_bones_test_service_l2_fn_func_api_bones_labelwatch_read_within(`client`: Long,`args`: RustBuffer.ByValue,`ctx`: RustBufferFfiCallCtx.ByValue,
 ): Long
@@ -988,6 +992,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read() != 25643) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read_card() != 11756) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read_within() != 65071) {
@@ -3393,6 +3400,21 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
      suspend fun `apiBonesLabelwatchRead`(`client`: LabelWatchFfi, `args`: kotlin.ByteArray, `ctx`: FfiCallCtx) : kotlin.ByteArray {
         return uniffiRustCallAsync(
         UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_labelwatch_read(FfiConverterTypeLabelWatchFfi.lower(`client`),FfiConverterByteArray.lower(`args`),FfiConverterTypeFfiCallCtx.lower(`ctx`),),
+        { future, callback, continuation -> UniffiLib.ffi_api_bones_test_service_l2_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_api_bones_test_service_l2_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_api_bones_test_service_l2_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterByteArray.lift(it) },
+        // Error FFI converter
+        FfiExceptionExternalErrorHandler,
+    )
+    }
+
+    @Throws(FfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+     suspend fun `apiBonesLabelwatchReadCard`(`client`: LabelWatchFfi, `args`: kotlin.ByteArray, `ctx`: FfiCallCtx) : kotlin.ByteArray {
+        return uniffiRustCallAsync(
+        UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_labelwatch_read_card(FfiConverterTypeLabelWatchFfi.lower(`client`),FfiConverterByteArray.lower(`args`),FfiConverterTypeFfiCallCtx.lower(`ctx`),),
         { future, callback, continuation -> UniffiLib.ffi_api_bones_test_service_l2_rust_future_poll_rust_buffer(future, callback, continuation) },
         { future, continuation -> UniffiLib.ffi_api_bones_test_service_l2_rust_future_complete_rust_buffer(future, continuation) },
         { future -> UniffiLib.ffi_api_bones_test_service_l2_rust_future_free_rust_buffer(future) },

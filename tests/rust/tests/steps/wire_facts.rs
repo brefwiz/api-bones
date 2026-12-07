@@ -11,17 +11,18 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use api_bones::connect::Idempotency;
-use api_bones_sdk::call::{AbortFlag, CallEnv};
+use api_bones_sdk::call::{AbortFlag, Attempt, CallEnv};
 use api_bones_sdk::{Error, Stream};
 use api_bones_transport::{
-    HttpTransport, PresentedIdentity, TlsVersion, WireErrorCode, WireFacts, WireStage,
+    CertificateFault, HttpTransport, PresentedIdentity, TlsVersion, WireErrorCode, WireFacts,
+    WireStage,
 };
 use api_bones_wasm_test_server::fault::{CALLER_SPIFFE_ID, Fault, FaultPeer, Pki};
 use buffa_types::google::protobuf::{Empty, EmptyView};
 use connectrpc::client::{ClientConfig, call_unary};
 use connectrpc::rustls;
 use connectrpc::rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
-use connectrpc::{Spec, StreamType};
+use connectrpc::{ConnectError, Spec, StreamType};
 use cucumber::gherkin::Step;
 use cucumber::{given, then, when};
 
@@ -64,9 +65,14 @@ const STAGES: [WireStage; 9] = [
 
 /// A transport that trusts the peer's CA and presents the caller's certificate.
 fn transport(pki: &Pki) -> HttpTransport {
+    transport_trusting(pki, &pki.ca_der)
+}
+
+/// As [`transport`], trusting the CA `anchor` alone.
+fn transport_trusting(pki: &Pki, anchor: &[u8]) -> HttpTransport {
     let mut roots = rustls::RootCertStore::empty();
     roots
-        .add(CertificateDer::from(pki.ca_der.clone()))
+        .add(CertificateDer::from(anchor.to_vec()))
         .expect("the peer's CA");
     let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(pki.caller.key_der.clone()));
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
@@ -131,6 +137,18 @@ async fn given_denying(world: &mut WireFactsWorld) {
     start(world, Fault::Deny).await;
 }
 
+#[given("a TLS 1.3 peer whose issuer the caller does not trust")]
+async fn given_untrusted_issuer(world: &mut WireFactsWorld) {
+    start(world, Fault::Deny).await;
+    let pki = world.pki.as_ref().expect("no peer given");
+    world.transport = Some(transport_trusting(pki, &pki.stranger_der));
+}
+
+#[given("a TLS 1.3 peer whose certificate names another address")]
+async fn given_misnamed(world: &mut WireFactsWorld) {
+    start(world, Fault::MisnamedCertificate).await;
+}
+
 #[given("a TLS 1.3 peer that reads the request and never answers")]
 async fn given_hanging(world: &mut WireFactsWorld) {
     start(world, Fault::Hang).await;
@@ -152,26 +170,30 @@ fn given_in_fleet(world: &mut WireFactsWorld) {
     world.transport = Some(HttpTransport::h2c());
 }
 
+/// One attempt of the probe's unary call.
+async fn send_ping(
+    attempt: Attempt,
+    transport: HttpTransport,
+    config: ClientConfig,
+) -> Result<(), ConnectError> {
+    let options = attempt.options()?;
+    let transport = attempt.transport(transport);
+    call_unary::<_, Empty, EmptyView>(&transport, &config, PING, Empty::default(), options)
+        .await
+        .map(drop)
+}
+
+fn anonymous_env() -> CallEnv {
+    CallEnv::anonymous()
+}
+
 /// One unary call, never replayed by the SDK.
 async fn ping(base_url: String, transport: HttpTransport, abort: AbortFlag) -> Result<(), Error> {
     let (config, env): (ClientConfig, CallEnv) = CallEnv::anonymous().at(&base_url)?;
     env.call("probe.v1.Probe", "Ping")
         .with_abort(abort)
         .unary(Idempotency::NonIdempotent, move |attempt| {
-            let options = attempt.options();
-            let transport = attempt.transport(transport.clone());
-            let config = config.clone();
-            async move {
-                call_unary::<_, Empty, EmptyView>(
-                    &transport,
-                    &config,
-                    PING,
-                    Empty::default(),
-                    options?,
-                )
-                .await
-                .map(drop)
-            }
+            send_ping(attempt, transport.clone(), config.clone())
         })
         .await
 }
@@ -191,6 +213,39 @@ async fn when_call(world: &mut WireFactsWorld) {
         tokio::time::timeout(CALL_TIMEOUT, call)
             .await
             .expect("the call ends"),
+    );
+}
+
+// The call ends inside the SDK's own whole-call budget.
+#[when("the caller calls a peer it cannot authenticate")]
+async fn when_call_unauthenticated(world: &mut WireFactsWorld) {
+    let base_url = world.base_url.clone();
+    let transport = world.transport.clone().expect("no peer given");
+    let env = anonymous_env();
+    let (config, env) = env.at(&base_url).expect("the SDK dials the peer");
+    let call = env.call("probe.v1.Probe", "Ping");
+    world.outcome = Some(
+        call.unary(Idempotency::NonIdempotent, move |attempt| {
+            send_ping(attempt, transport.clone(), config.clone())
+        })
+        .await,
+    );
+}
+
+/// The certificate fault of a failed call's socket facts.
+fn certificate_of(outcome: Option<&Result<(), Error>>) -> Option<&'static str> {
+    let error = outcome?.as_ref().err()?;
+    error.wire()?.certificate.map(CertificateFault::as_str)
+}
+
+#[then(expr = "the certificate is refused as {string}")]
+fn then_certificate(world: &mut WireFactsWorld, expected: String) {
+    let want = Some(expected.as_str());
+    assert_eq!(
+        certificate_of(world.outcome.as_ref()),
+        want,
+        "{:?}",
+        world.outcome
     );
 }
 
@@ -341,6 +396,7 @@ fn then_facts(world: &mut WireFactsWorld, step: &Step) {
         bytes_read,
         error_code,
         presented,
+        certificate,
     } = error
         .wire()
         .unwrap_or_else(|| panic!("the failure carries no socket facts: {error:?}"))
@@ -376,6 +432,7 @@ fn then_facts(world: &mut WireFactsWorld, step: &Step) {
         Some(other) => panic!("an unknown identity: {other}"),
         None => assert_eq!(presented, None),
     }
+    assert_eq!(certificate, None, "{error:?}");
 }
 
 #[given("the socket facts")]
@@ -402,6 +459,7 @@ fn given_facts(world: &mut WireFactsWorld, step: &Step) {
             leaf_sha256: row["leaf_sha256"].to_owned(),
             not_after: SystemTime::from(not_after),
         }),
+        certificate: None,
     });
 }
 

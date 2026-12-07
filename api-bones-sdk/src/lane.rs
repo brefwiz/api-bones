@@ -98,7 +98,8 @@ pub enum HostReply {
     Held(bool),
     /// The host could not answer.
     Unavailable,
-    /// The bytes of a `HostBytes<'_>` method.
+    /// The bytes of a `HostBytes<'_>` method, or the encoded message of a
+    /// `HostMessage<'_, M>` one.
     Bytes(Vec<u8>),
 }
 

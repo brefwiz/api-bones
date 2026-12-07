@@ -24,14 +24,20 @@ export interface Seen {
 
 /**
  * How `GetWidget` refuses a widget, with a service code of the emitter `api-bones-test-service`:
- * `WIDGET_LOCKED` names a `holder`, `WIDGET_EMBARGOED` an RFC 3339 instant `until`, and
+ * `WIDGET_LOCKED` names a `holder` or omits it, `WIDGET_EMBARGOED` an RFC 3339 instant `until`, and
  * `WIDGET_RETIRED`, which no catalog carries, names none. `VALIDATION_FAILED`, with no emitter,
  * refuses the request as invalid and names the `violations`, one detail each, in order.
  */
 export interface WidgetRefusal {
-  code: "WIDGET_LOCKED" | "WIDGET_EMBARGOED" | "WIDGET_RETIRED" | "VALIDATION_FAILED";
+  code: "WIDGET_LOCKED" | "WIDGET_EMBARGOED" | "WIDGET_RETIRED" | "VALIDATION_FAILED" | "SHORT" | "OVERLOADED";
   holder?: string;
   until?: string;
+  /** The emitter the refusal names in place of the test service's. */
+  emitter?: string;
+  /** The argument of `SHORT`, a whole number. */
+  missingUnits?: number;
+  /** The argument of `OVERLOADED`. */
+  excessKilos?: number;
   violations?: WidgetViolation[];
 }
 

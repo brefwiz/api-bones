@@ -905,6 +905,94 @@ describe("reading a file for the core", () => {
   });
 });
 
+describe("reading the environment for the core", () => {
+  it("answers the current value of a variable, empty included, and null for an unset one", () => {
+    const name = `ABX_${randomUUID().replaceAll("-", "")}`;
+    try {
+      expect(host.exchange.readEnv(name)).toBeNull();
+      for (const value of ["dummy-first", "dummy-second", ""]) {
+        process.env[name] = value;
+        expect(host.exchange.readEnv(name)).toBe(value);
+      }
+    } finally {
+      delete process.env[name];
+    }
+  });
+});
+
+describe("a unix socket for the core", () => {
+  const ask = Buffer.from("ask\n");
+
+  /** Serves one socket whose connections answer `answer` to their first data, then end unless `hold`. `accepted` gives the first connection's close. */
+  async function serving(
+    answer: Buffer,
+    hold: boolean,
+    run: (path: string, accepted: Promise<{ closed: Promise<void> }>) => Promise<void>,
+  ): Promise<void> {
+    const directory = mkdtempSync(join(tmpdir(), "abx-"));
+    const path = join(directory, "s");
+    const open = new Set<Socket>();
+    let accept: (connection: { closed: Promise<void> }) => void = () => undefined;
+    const accepted = new Promise<{ closed: Promise<void> }>((resolve) => (accept = resolve));
+    const server = net.createServer((socket) => {
+      open.add(socket);
+      socket.on("error", () => undefined);
+      accept({ closed: new Promise<void>((closed) => socket.once("close", () => closed())) });
+      socket.once("data", () => {
+        if (hold) socket.write(answer);
+        else socket.end(answer);
+      });
+    });
+    try {
+      await new Promise<void>((listening) => server.listen(path, listening));
+      await run(path, accepted);
+    } finally {
+      for (const socket of open) socket.destroy();
+      server.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  }
+
+  it("tells a socket from a directory and from nothing", async () => {
+    await serving(Buffer.from(""), true, async (path) => {
+      await expect(host.exchange.isSocket(path)).resolves.toBe(true);
+      await expect(host.exchange.isSocket(tmpdir())).resolves.toBe(false);
+      await expect(host.exchange.isSocket(`${path}-missing`)).resolves.toBe(false);
+    });
+  });
+
+  const openEnded = () => new AbortController().signal;
+
+  it("answers the first line, up to the limit", async () => {
+    await serving(Buffer.from("four\nrest\n"), true, async (path) => {
+      await expect(host.exchange.unixLine(path, ask, 4, openEnded())).resolves.toBe("four");
+      await expect(host.exchange.unixLine(path, ask, 3, openEnded())).rejects.toMatchObject({ code: "TOO_LONG" });
+    });
+  });
+
+  it("rejects a peer that ends no line, or answers no UTF-8", async () => {
+    await serving(Buffer.from("half"), false, async (path) => {
+      await expect(host.exchange.unixLine(path, ask, 64, openEnded())).rejects.toMatchObject({ code: "CLOSED" });
+    });
+    await serving(Buffer.from([0xff, 0x0a]), true, async (path) => {
+      await expect(host.exchange.unixLine(path, ask, 64, openEnded())).rejects.toMatchObject({ code: "IO" });
+    });
+  });
+
+  it("ends the call on a silent peer when aborted, and rejects a missing socket as no connection", async () => {
+    await serving(Buffer.from(""), true, async (path, accepted) => {
+      const caller = new AbortController();
+      const waiting = host.exchange.unixLine(path, ask, 64, caller.signal);
+      const { closed: peerClosed } = await accepted;
+      caller.abort();
+      await expect(waiting).rejects.toMatchObject({ code: "ABORTED" });
+      await peerClosed;
+      await expect(host.exchange.unixLine(path, ask, 64, caller.signal)).rejects.toMatchObject({ code: "ABORTED" });
+      await expect(host.exchange.unixLine(`${path}-missing`, ask, 64, openEnded())).rejects.toMatchObject({ code: "CONNECT" });
+    });
+  });
+});
+
 describe("the exchange over a unix socket", () => {
   it("carries the Workload API stream and reads frames as they arrive", async () => {
     const directory = mkdtempSync(join(tmpdir(), "abx-"));

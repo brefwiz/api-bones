@@ -237,7 +237,7 @@ impl Export {
 }
 
 /// What a host interface method returns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostAnswer {
     /// `bool`: a host that cannot answer reads as `false`.
     Bool,
@@ -246,10 +246,13 @@ pub enum HostAnswer {
     /// `HostBytes<'_>`: bytes, which may come later, or that the host cannot
     /// answer.
     Bytes,
+    /// `HostMessage<'_, M>`: the generated message `M`, which may come later,
+    /// or that the host cannot answer.
+    Message(ProtoRef),
 }
 
 /// A method of a `#[client(host)]` trait: a plain `fn` answering a boolean,
-/// bytes or that it cannot.
+/// bytes, a message or that it cannot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostMethod {
     /// The Rust name.
@@ -458,7 +461,8 @@ fn declared_hosts(model: &Model) -> syn::Result<()> {
 
 /// A `#[client(host)]` trait: methods alone, each `#[export(sync)]`, taking
 /// `&self` and fields of its arguments message, and returning `bool`,
-/// `Result<bool, HostUnavailable>` or `HostBytes<'_>`. Its only supertraits
+/// `Result<bool, HostUnavailable>`, `HostBytes<'_>` or
+/// `HostMessage<'_, M>`. Its only supertraits
 /// are `MaybeSend + MaybeSync`, both or neither.
 ///
 /// # Errors
@@ -543,6 +547,18 @@ fn host_answer(output: &ReturnType) -> Option<HostAnswer> {
             && matches!(generics.args.first(), Some(GenericArgument::Lifetime(_))))
         .then_some(HostAnswer::Bytes);
     }
+    if result.ident == "HostMessage" {
+        let mut generics = generics.args.iter();
+        let (Some(GenericArgument::Lifetime(_)), Some(GenericArgument::Type(message)), None) =
+            (generics.next(), generics.next(), generics.next())
+        else {
+            return None;
+        };
+        return match classify_wire(message, "host answer") {
+            Ok(Wire::Message(message)) => Some(HostAnswer::Message(message)),
+            _ => None,
+        };
+    }
     let mut generics = generics.args.iter();
     let (Some(GenericArgument::Type(ok)), Some(GenericArgument::Type(Type::Path(error))), None) =
         (generics.next(), generics.next(), generics.next())
@@ -597,8 +613,8 @@ fn host_method(method: &TraitItemFn, marker: &ClientArgs) -> syn::Result<HostMet
     }
     let Some(answer) = host_answer(&sig.output) else {
         return Err(refused(
-            "a host interface method returns `bool`, `Result<bool, HostUnavailable>` or \
-             `HostBytes<'_>`",
+            "a host interface method returns `bool`, `Result<bool, HostUnavailable>`, \
+             `HostBytes<'_>` or `HostMessage<'_, M>` of a generated message",
         ));
     };
     let mut params = Vec::new();
@@ -621,9 +637,11 @@ fn host_method(method: &TraitItemFn, marker: &ClientArgs) -> syn::Result<HostMet
             host: false,
         });
     }
-    if answer == HostAnswer::Bytes && params.iter().any(|param| param.name == "signal") {
+    if matches!(answer, HostAnswer::Bytes | HostAnswer::Message(_))
+        && params.iter().any(|param| param.name == "signal")
+    {
         return Err(refused(
-            "a method answering `HostBytes` takes no parameter named `signal`: the SDK passes \
+            "a method answering `HostBytes` or `HostMessage` takes no parameter named `signal`: the SDK passes \
              its host one",
         ));
     }
@@ -1823,9 +1841,36 @@ mod tests {
         let answers: Vec<_> = model.hosts[0]
             .methods
             .iter()
-            .map(|method| method.answer)
+            .map(|method| method.answer.clone())
             .collect();
         assert_eq!(answers, [HostAnswer::Bool, HostAnswer::Fallible]);
+    }
+
+    #[test]
+    fn a_host_method_may_answer_a_generated_message() {
+        let model = Model::from_source(
+            "#[client(host, proto = generated::t::v1)] pub trait Trust { \
+             #[export(sync)] fn trust(&self) -> HostMessage<'_, generated::t::v1::Anchors>; }",
+        )
+        .expect("model");
+        assert_eq!(
+            model.hosts[0].methods[0].answer,
+            HostAnswer::Message(ProtoRef {
+                path: "generated::t::v1::Anchors".to_owned(),
+                full_name: "t.v1.Anchors".to_owned(),
+            })
+        );
+        for refused in [
+            "fn f(&self) -> HostMessage<'_, String>;",
+            "fn f(&self) -> HostMessage<'_, ()>;",
+            "fn f(&self) -> HostMessage<generated::t::v1::Anchors>;",
+            "fn f(&self, signal: &str) -> HostMessage<'_, generated::t::v1::Anchors>;",
+        ] {
+            let source = format!(
+                "#[client(host, proto = generated::t::v1)] pub trait Trust {{ #[export(sync)] {refused} }}"
+            );
+            assert!(Model::from_source(&source).is_err(), "{refused}");
+        }
     }
 
     #[test]
@@ -1841,7 +1886,7 @@ mod tests {
         let answers: Vec<_> = model.hosts[0]
             .methods
             .iter()
-            .map(|method| method.answer)
+            .map(|method| method.answer.clone())
             .collect();
         assert_eq!(
             answers,

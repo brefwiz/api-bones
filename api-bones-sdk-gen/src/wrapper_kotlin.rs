@@ -14,9 +14,11 @@
 
 use anyhow::Context;
 
+use api_bones_protos::error_args::ErrorArgKind;
 use api_bones_sdk_model::Input;
 
 use crate::wrapper_common::prelude::*;
+use crate::wrapper_errors::{Code, ErrorCodes, error_codes};
 use crate::wrapper_ts::WRAPPER_PLACEHOLDER_VERSION;
 
 /// The host adapter every client is opened with. Each hook of `FfiHost` runs
@@ -965,7 +967,13 @@ fn generate(
         (format!("{root}/{service}Client.kt"), client),
         (
             format!("{root}/Errors.kt"),
-            errors_kt(model, package, &service, bindings)?,
+            errors_kt(
+                model,
+                &error_codes(model, contract, &package.service)?,
+                package,
+                &service,
+                bindings,
+            )?,
         ),
         (
             format!("{root}/Pages.kt"),
@@ -997,8 +1005,44 @@ fn buf_gen(package: &Package) -> String {
     )
 }
 
+/// The type of the arguments of `code` and the function that reads them.
+pub(crate) fn args_kt(out: &mut String, owner: &str, emitter: &str, code: &Code, service: &str) {
+    let name = code.args_type(owner);
+    let mut fields = Vec::new();
+    let mut reads = String::new();
+    let mut values = Vec::new();
+    for (at, arg) in code.args.iter().enumerate() {
+        let (ty, has, get) = match arg.kind {
+            ErrorArgKind::String => ("String", "hasString", "string"),
+            ErrorArgKind::Int64 => ("Long", "hasInt64", "int64"),
+            ErrorArgKind::Double => ("Double", "hasDouble", "double"),
+            ErrorArgKind::Timestamp => {
+                ("com.google.protobuf.Timestamp", "hasTimestamp", "timestamp")
+            }
+        };
+        fields.push(format!("val `{}`: {ty}", arg.property()));
+        let _ = writeln!(
+            reads,
+            "    val a{at} = call.argsMap[\"{}\"]?.takeIf {{ it.{has}() }}?.{get} ?: return null",
+            arg.name
+        );
+        values.push(format!("a{at}"));
+    }
+    let _ = write!(
+        out,
+        "\n/** The arguments of `{}` of `{owner}`. */\ndata class {name}({})\n\n/** The arguments `error` carries as `{}`; null for another code or emitter, or an argument missing or of another kind. */\nfun {}(error: Throwable): {name}? {{\n    val call = (error as? {service}Error)?.call ?: return null\n    if (call.code != \"{}\" || call.emitter != \"{emitter}\") return null\n{reads}    return {name}({})\n}}\n",
+        code.code,
+        fields.join(", "),
+        code.code,
+        lower_first(&name),
+        code.code,
+        values.join(", ")
+    );
+}
+
 fn errors_kt(
     model: &Model,
+    errors: &[ErrorCodes],
     package: &Package,
     service: &str,
     bindings: &Bindings,
@@ -1012,7 +1056,7 @@ fn errors_kt(
     );
     let _ = write!(
         out,
-        "\n/**\n * A failed call: the core's error, decoded once. The exception text is the\n * error code; the diagnostic message is for logs and is never shown to a person.\n */\nsealed class {service}Error(val call: bones.sdk.v1.Boundary.CallError) : Exception(call.code) {{\n    /** A call that failed. */\n    class Call(call: bones.sdk.v1.Boundary.CallError) : {service}Error(call)\n\n    /** A list that failed after it had delivered pages; `call.page` says how many. */\n    class ListFailed(call: bones.sdk.v1.Boundary.CallError) : {service}Error(call)\n}}\n"
+        "\n/**\n * A failed call: the core's error, decoded once. The exception text is the\n * error code; the diagnostic message is for logs and is never shown to a person.\n */\nsealed class {service}Error(val call: bones.sdk.v1.Boundary.CallError) : Exception(call.code) {{\n    /** Whether the same call may be made again: the server was unavailable or throttling. A `resource_exhausted` refusal waits `call.retryAfter` first. */\n    val retryable: Boolean\n        get() = call.connectCode == \"unavailable\" || call.connectCode == \"resource_exhausted\"\n\n    /** A call that failed. */\n    class Call(call: bones.sdk.v1.Boundary.CallError) : {service}Error(call)\n\n    /** A list that failed after it had delivered pages; `call.page` says how many. */\n    class ListFailed(call: bones.sdk.v1.Boundary.CallError) : {service}Error(call)\n}}\n"
     );
     let _ = write!(
         out,
@@ -1024,20 +1068,23 @@ fn errors_kt(
             "\n/** The core's `{RELEASED_CODE}`: a call on an object, or with one, that was released. */\ninternal fun releasedError(): {service}Error = {service}Error.Call(\n    bones.sdk.v1.Boundary.CallError.newBuilder()\n        .setCode(\"{RELEASED_CODE}\")\n        .setEmitter(\"bones\")\n        .setPlatform(\"GONE\")\n        .setConnectCode(\"failed_precondition\")\n        .setMessage(\"this object handle was released or never issued\")\n        .build(),\n)\n"
         );
     }
-    for error in &model.errors {
+    for error in errors {
         let _ = write!(
             out,
             "\n/** The codes `{}` carries. */\nobject {}Codes {{\n",
             error.name, error.name
         );
-        for variant in &error.variants {
+        for code in &error.codes {
             let _ = writeln!(
                 out,
                 "    const val {}: String = \"{}\"",
-                variant.code, variant.code
+                code.code, code.code
             );
         }
         out.push_str("}\n");
+        for code in error.codes.iter().filter(|code| !code.args.is_empty()) {
+            args_kt(&mut out, &error.name, &error.emitter, code, service);
+        }
     }
     out.push_str(
         "\n/** An error rendered for a person, in the locale and time zone asked for. */\ndata class FormattedError(val text: String, val hint: String?)\n\n/** The core refused a formatting option, such as an unknown time zone. */\nclass FormatErrorOptionException(val rule: String) : Exception(rule)\n\n/**\n * The text of `error` for a person, rendered by the core in `locale`.\n * `timeZone` defaults to UTC.\n *\n * @throws FormatErrorOptionException when the core refuses `timeZone`.\n */\nfun formatError(error: ",
@@ -1194,6 +1241,13 @@ class ListCall<T> internal constructor(
         } finally {
             if (owned) ffi.leave()
         }
+    }
+
+    /** Every item of every page, in order; a failed page fails the whole read. */
+    suspend fun collectAll(): List<T> {
+        val all = mutableListOf<T>()
+        items().collect { all.add(it) }
+        return all
     }
 
     /** The items of every page, in order. */
@@ -2008,13 +2062,14 @@ mod tests {
                 "package p\nclass FfiException\nfun `formatError`(a: ByteArray)\n".to_owned(),
             )],
         };
-        let without = errors_kt(&Model::default(), &package, "Svc", &bindings).expect("errors");
+        let without =
+            errors_kt(&Model::default(), &[], &package, "Svc", &bindings).expect("errors");
         assert!(!without.contains("releasedError"), "{without}");
         let model = Model {
             objects: vec!["WidgetView".to_owned()],
             ..Model::default()
         };
-        let with = errors_kt(&model, &package, "Svc", &bindings).expect("errors");
+        let with = errors_kt(&model, &[], &package, "Svc", &bindings).expect("errors");
         assert!(
             with.contains("internal fun releasedError(): SvcError = SvcError.Call("),
             "{with}"

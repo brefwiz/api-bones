@@ -380,7 +380,7 @@ fn refusal_of(error: &Error) -> Refusal {
         delivered_pages: page.map(|p| u64::from(p.delivered_pages)),
         delivered_items: page.map(|p| p.delivered_items),
         violations: crate::formatted::violations_of(error),
-        retryable: matches!(connect, "unavailable" | "resource_exhausted"),
+        retryable: error.retryable(),
         wait_ms,
         message: error.message.clone(),
         formatted: Value::Object(

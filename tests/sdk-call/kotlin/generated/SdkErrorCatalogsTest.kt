@@ -12,7 +12,7 @@ class SdkErrorCatalogsTest {
     companion object {
         @JvmStatic
         @BeforeClass
-        fun pin() = SdkCallKit.pin("a876c5b17659bca2f5b88a52680dd8ac67d547bdb6891b6838d319c6f9da4221", "8fb15a66edafb61717a1305c8bdbbc5c7afecb9d67fb95a6a3cc31b9fda4e0d7")
+        fun pin() = SdkCallKit.pin("6729113b693fc7b522fc1c74ce59181a31ac97c9238bd33294ab3a0629c7dd6b", "b13a36289848a91c22e805963ce2c8b38731d20d46ec66f6021c93ff7bea33bc")
     }
 
     @Test

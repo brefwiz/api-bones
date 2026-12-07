@@ -387,6 +387,20 @@ fn all_ok(server: &Server, results: &[Result<u16, ConnectError>]) {
     }
 }
 
+#[test]
+fn a_connection_outlives_the_runtime_of_the_call_that_opened_it() {
+    let runtime = || tokio::runtime::Runtime::new().expect("a runtime");
+    let serving = runtime();
+    let server = serving.block_on(Server::start(Policy::Answer));
+    let (transport, uri) = (HttpTransport::h2c(), server.uri("http"));
+    for _caller in 0..2 {
+        // Each caller's runtime is dropped before the next one calls.
+        let results = runtime().block_on(burst(&transport, &uri, 1));
+        all_ok(&server, &results);
+    }
+    assert_eq!(server.connections(), 1);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_cold_burst_of_300_calls_shares_one_connection() {
     let server = Server::start(Policy::Answer).await;

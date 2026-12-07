@@ -2,8 +2,8 @@
 import { fromBinary } from "@bufbuild/protobuf";
 import { timestampDate } from "@bufbuild/protobuf/wkt";
 import type { ErrorArg as ErrorArgMessage } from "./generated/bones/v1/errors_pb.js";
-import { CallErrorSchema, PageFailure_Kind, WireFacts_ErrorCode, WireFacts_Stage, type CallError, type PresentedIdentity as PresentedIdentityMessage, type WireFacts as WireFactsMessage } from "./generated/bones/sdk/v1/boundary_pb.js";
-import { BonesError, PageError, type ErrorArg, type PageErrorKind, type PresentedIdentity, type WireErrorCode, type WireFacts, type WireStage } from "./errors.js";
+import { CallErrorSchema, PageFailure_Kind, WireFacts_CertificateFault, WireFacts_ErrorCode, WireFacts_Stage, type CallError, type PresentedIdentity as PresentedIdentityMessage, type WireFacts as WireFactsMessage } from "./generated/bones/sdk/v1/boundary_pb.js";
+import { BonesError, PageError, type CertificateFault, type ErrorArg, type PageErrorKind, type PresentedIdentity, type WireErrorCode, type WireFacts, type WireStage } from "./errors.js";
 
 /** The argument a `bones.v1.ErrorArg` carries; an argument that names no member of its oneof gives `undefined`. */
 function reviveArg(arg: ErrorArgMessage): ErrorArg | undefined {
@@ -55,6 +55,13 @@ const WIRE_ERROR_CODES: ReadonlyMap<WireFacts_ErrorCode, WireErrorCode> = new Ma
     .map((code) => [code, WireFacts_ErrorCode[code].toLowerCase() as WireErrorCode]),
 );
 
+/** Each generated `CertificateFault` but `UNSPECIFIED`, under the core's name for it. */
+const CERTIFICATE_FAULTS: ReadonlyMap<WireFacts_CertificateFault, CertificateFault> = new Map(
+  Object.values(WireFacts_CertificateFault)
+    .filter((fault): fault is WireFacts_CertificateFault => typeof fault === "number" && fault !== WireFacts_CertificateFault.UNSPECIFIED)
+    .map((fault) => [fault, WireFacts_CertificateFault[fault].toLowerCase() as CertificateFault]),
+);
+
 /** Whether `address` is an IPv4 or IPv6 literal as Rust parses one: no brackets, zone or leading zeros. */
 function isIpLiteral(address: string): boolean {
   if (/^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(?!$)|$)){4}$/.test(address)) return true;
@@ -88,6 +95,8 @@ function wireOf(wire: WireFactsMessage): WireFacts | undefined {
   if (stage === undefined || errorCode === undefined) return undefined;
   const presented = wire.presented === undefined ? undefined : presentedOf(wire.presented);
   if (wire.presented !== undefined && presented === undefined) return undefined;
+  const certificate = CERTIFICATE_FAULTS.get(wire.certificate);
+  if (wire.certificate !== WireFacts_CertificateFault.UNSPECIFIED && certificate === undefined) return undefined;
   return {
     ...(remoteAddress === undefined ? {} : { remoteAddress, remotePort }),
     stage,
@@ -97,6 +106,7 @@ function wireOf(wire: WireFactsMessage): WireFacts | undefined {
     ...(bytesRead === undefined ? {} : { bytesRead: Number(bytesRead) }),
     errorCode,
     ...(presented === undefined ? {} : { presented }),
+    ...(certificate === undefined ? {} : { certificate }),
   };
 }
 

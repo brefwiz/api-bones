@@ -61,6 +61,8 @@ pub enum Fault {
     Deny,
     /// Reads the request and never answers.
     Hang,
+    /// Presents a certificate that names another address than its own.
+    MisnamedCertificate,
 }
 
 /// A certificate and its key.
@@ -90,8 +92,12 @@ pub struct Pki {
     pub caller: Credential,
     /// When the caller's certificate expires, in seconds since the epoch.
     pub caller_not_after: i64,
-    /// A CA that issued nothing, which a refusing peer trusts alone.
-    stranger_der: Vec<u8>,
+    /// A CA that issued nothing, which a refusing peer trusts alone, DER.
+    pub stranger_der: Vec<u8>,
+    /// The same CA, PEM.
+    pub stranger_pem: String,
+    /// A server leaf of the issuing CA naming only a documentation address.
+    misnamed: Credential,
 }
 
 fn invalid(error: impl std::fmt::Display) -> io::Error {
@@ -154,7 +160,15 @@ impl Pki {
             ExtendedKeyUsagePurpose::ClientAuth,
             CALLER_EXPIRY_YEAR,
         )?;
+        let misnamed = leaf(
+            &ca,
+            vec![SanType::IpAddress(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)))],
+            ExtendedKeyUsagePurpose::ServerAuth,
+            CALLER_EXPIRY_YEAR,
+        )?;
         Ok(Self {
+            misnamed,
+            stranger_pem: stranger.0.pem(),
             ca_der: ca.0.der().to_vec(),
             ca_pem: ca.0.pem(),
             server,
@@ -190,15 +204,17 @@ impl Pki {
         } else {
             &version::TLS13
         };
-        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(self.server.key_der.clone()));
+        let server = if fault == Fault::MisnamedCertificate {
+            &self.misnamed
+        } else {
+            &self.server
+        };
+        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(server.key_der.clone()));
         let mut config = ServerConfig::builder_with_provider(provider)
             .with_protocol_versions(&[spoken])
             .map_err(invalid)?
             .with_client_cert_verifier(verifier)
-            .with_single_cert(
-                vec![CertificateDer::from(self.server.cert_der.clone())],
-                key,
-            )
+            .with_single_cert(vec![CertificateDer::from(server.cert_der.clone())], key)
             .map_err(invalid)?;
         config.alpn_protocols = vec![b"h2".to_vec()];
         Ok(TlsAcceptor::from(Arc::new(config)))
@@ -344,7 +360,10 @@ async fn answer(
     };
     let json = content_type.ends_with("json");
     match fault {
-        Fault::Hang | Fault::RefuseCertificateTls12 | Fault::RefuseCertificateTls13 => {
+        Fault::Hang
+        | Fault::MisnamedCertificate
+        | Fault::RefuseCertificateTls12
+        | Fault::RefuseCertificateTls13 => {
             // Held open: dropping the responder would reset the stream.
             std::future::pending::<()>().await;
         }

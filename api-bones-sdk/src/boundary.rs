@@ -19,7 +19,9 @@ use api_bones_page::{Page, Total, TotalKind};
     all(feature = "wasm", target_arch = "wasm32")
 ))]
 use api_bones_transport::JarContents;
-use api_bones_transport::{PresentedIdentity, WireErrorCode, WireFacts, WireStage};
+use api_bones_transport::{
+    CertificateFault, PresentedIdentity, WireErrorCode, WireFacts, WireStage,
+};
 use buffa::Message as _;
 use buffa_types::google::protobuf::{Duration as ProtoDuration, Timestamp};
 
@@ -272,6 +274,36 @@ fn wire_error_code_of(code: buffa::EnumValue<pb::wire_facts::ErrorCode>) -> Opti
     }
 }
 
+fn certificate_fault(fault: CertificateFault) -> pb::wire_facts::CertificateFault {
+    use pb::wire_facts::CertificateFault as Wire;
+    match fault {
+        CertificateFault::UnknownIssuer => Wire::CERTIFICATE_FAULT_UNKNOWN_ISSUER,
+        CertificateFault::Expired => Wire::CERTIFICATE_FAULT_EXPIRED,
+        CertificateFault::NotYetValid => Wire::CERTIFICATE_FAULT_NOT_YET_VALID,
+        CertificateFault::NotValidForName => Wire::CERTIFICATE_FAULT_NOT_VALID_FOR_NAME,
+        CertificateFault::Revoked => Wire::CERTIFICATE_FAULT_REVOKED,
+        CertificateFault::BadSignature => Wire::CERTIFICATE_FAULT_BAD_SIGNATURE,
+        CertificateFault::InvalidPurpose => Wire::CERTIFICATE_FAULT_INVALID_PURPOSE,
+        CertificateFault::Other => Wire::CERTIFICATE_FAULT_OTHER,
+    }
+}
+
+/// The fault `wire` names; the unspecified one names none.
+fn certificate_fault_of(wire: pb::wire_facts::CertificateFault) -> Option<CertificateFault> {
+    use pb::wire_facts::CertificateFault as Wire;
+    match wire {
+        Wire::CERTIFICATE_FAULT_UNKNOWN_ISSUER => Some(CertificateFault::UnknownIssuer),
+        Wire::CERTIFICATE_FAULT_EXPIRED => Some(CertificateFault::Expired),
+        Wire::CERTIFICATE_FAULT_NOT_YET_VALID => Some(CertificateFault::NotYetValid),
+        Wire::CERTIFICATE_FAULT_NOT_VALID_FOR_NAME => Some(CertificateFault::NotValidForName),
+        Wire::CERTIFICATE_FAULT_REVOKED => Some(CertificateFault::Revoked),
+        Wire::CERTIFICATE_FAULT_BAD_SIGNATURE => Some(CertificateFault::BadSignature),
+        Wire::CERTIFICATE_FAULT_INVALID_PURPOSE => Some(CertificateFault::InvalidPurpose),
+        Wire::CERTIFICATE_FAULT_OTHER => Some(CertificateFault::Other),
+        Wire::CERTIFICATE_FAULT_UNSPECIFIED => None,
+    }
+}
+
 fn socket_facts(facts: &WireFacts) -> pb::WireFacts {
     pb::WireFacts {
         remote_address: facts.remote.map(|remote| remote.ip().to_string()),
@@ -291,6 +323,13 @@ fn socket_facts(facts: &WireFacts) -> pb::WireFacts {
                 not_after: Timestamp::from(identity.not_after).into(),
                 ..pb::PresentedIdentity::default()
             })
+            .into(),
+        certificate: facts
+            .certificate
+            .map_or(
+                pb::wire_facts::CertificateFault::CERTIFICATE_FAULT_UNSPECIFIED,
+                certificate_fault,
+            )
             .into(),
         ..pb::WireFacts::default()
     }
@@ -325,6 +364,7 @@ fn socket_facts_of(wire: &pb::WireFacts) -> Option<WireFacts> {
         bytes_read: wire.bytes_read,
         error_code: wire_error_code_of(wire.error_code)?,
         presented,
+        certificate: certificate_fault_of(wire.certificate.as_known()?),
     })
 }
 
@@ -955,6 +995,7 @@ mod tests {
                 leaf_sha256: "0a".repeat(32),
                 not_after: UNIX_EPOCH + Duration::new(1_900_000_000, 0),
             }),
+            certificate: None,
         }
     }
 
@@ -991,6 +1032,28 @@ mod tests {
         };
         let back = decode_call_error(&encode_call_error(&failed_with(bare.clone())));
         assert_eq!(back.expect("decodes").wire(), Some(&bare));
+    }
+
+    #[test]
+    fn a_call_error_keeps_every_certificate_fault() {
+        for name in [
+            "unknown_issuer",
+            "expired",
+            "not_yet_valid",
+            "not_valid_for_name",
+            "revoked",
+            "bad_signature",
+            "invalid_purpose",
+            "other",
+        ] {
+            let error = failed_with(WireFacts {
+                error_code: WireErrorCode::CertificateRefused,
+                certificate: Some(name.parse().expect("a fault")),
+                ..every_fact(WireStage::TlsHandshake, "192.0.2.7:443")
+            });
+            let back = decode_call_error(&encode_call_error(&error)).expect("decodes");
+            assert_eq!(back.wire(), error.wire(), "{name}");
+        }
     }
 
     #[test]

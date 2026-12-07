@@ -167,6 +167,8 @@ pub(crate) struct State {
     /// Whether the events stream refuses as unauthenticated in place of its
     /// second tick.
     pub refuse_after_tick: bool,
+    /// The connections the scenario's other address accepted.
+    pub alt_connections: usize,
     /// The service and zero-based page whose cursor is refused as expired.
     pub expire: Option<(Service, usize)>,
     /// Whether the numbers server answers bytes no decoder reads.
@@ -337,6 +339,7 @@ impl Scenario {
                 parts: HashMap::new(),
                 page_delay_ms: 0,
                 ticks: 0,
+                alt_connections: 0,
                 tick_ms: 0,
                 refuse_after_tick: false,
                 expire: None,

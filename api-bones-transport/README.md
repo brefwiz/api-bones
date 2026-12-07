@@ -23,6 +23,14 @@ A peer outside the host's root store is reached through
 or `HttpTransport::presenting(anchor, identity)`, which also presents a client
 certificate.
 
+A workload of the fleet is called only with a client certificate, with one
+exception: `HttpTransport::bootstrap(anchor, server_id)`, for the call a caller
+makes before it has an identity. It admits only the server whose leaf carries
+exactly the SPIFFE ID `server_id` and chains to `anchor`, serves `https` alone,
+refuses a request carrying `authorization`, a cookie, a relayed credential, a
+CSRF token, a cookie jar, a client presentation or a pinned peer set, and shares
+no connection with any other transport. A browser refuses it.
+
 ### A caller's peer policy
 
 `anchored_with(anchor, policy)` and `presenting_with(anchor, identity, policy)`

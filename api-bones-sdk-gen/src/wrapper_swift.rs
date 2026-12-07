@@ -13,9 +13,11 @@
 //! The package takes no root, pin or verifier, and the server's address goes
 //! only to the constructor of each client's FFI object.
 
+use api_bones_protos::error_args::ErrorArgKind;
 use api_bones_sdk_model::Input;
 
 use crate::wrapper_common::prelude::*;
+use crate::wrapper_errors::{Code, ErrorCodes, error_codes};
 
 /// Names the generated bodies use for their own locals and the call's own
 /// parameters; a parameter cannot take one.
@@ -997,6 +999,14 @@ public enum @ERROR@: Error, Sendable {
         }
     }
 
+    /// Whether the same call may be made again: the server was unavailable or throttling. A `resource_exhausted` refusal waits `retryAfter` first.
+    public var retryable: Bool {
+        guard case let .call(error, _) = self else {
+            return false
+        }
+        return error.connectCode == "unavailable" || error.connectCode == "resource_exhausted"
+    }
+
     /// `error` as the call failure it is, or `error` itself when it did not come from the native layer.
     static func mapped(_ error: Error) -> Error {
         guard let failure = error as? FfiError else {
@@ -1041,7 +1051,7 @@ public func formatError(_ error: @ERROR@, locale: String, timeZone: String? = ni
 "#;
 
 /// `Errors.swift`: the template and one code enum per `#[error]` type.
-fn errors_swift(model: &Model, module: &str, error: &str, license: &str) -> String {
+fn errors_swift(errors: &[ErrorCodes], module: &str, error: &str, license: &str) -> String {
     let mut out = header(license);
     let _ = write!(
         out,
@@ -1052,23 +1062,55 @@ fn errors_swift(model: &Model, module: &str, error: &str, license: &str) -> Stri
             .replace("@ERROR@", error)
             .replace("@FFI@", &format!("{module}FFI")),
     );
-    for declared in &model.errors {
+    for declared in errors {
         let _ = write!(
             out,
             "\n/// The codes `{}` carries.\npublic enum {}Code: String, Sendable {{\n",
             declared.name, declared.name
         );
-        for variant in &declared.variants {
+        for code in &declared.codes {
             let _ = writeln!(
                 out,
                 "    case {} = \"{}\"",
-                swift_ident(&typescript_name(&variant.code)),
-                variant.code
+                swift_ident(&typescript_name(&code.code)),
+                code.code
             );
         }
         out.push_str("}\n");
+        for code in declared.codes.iter().filter(|code| !code.args.is_empty()) {
+            args_swift(&mut out, &declared.name, &declared.emitter, code, error);
+        }
     }
     out
+}
+
+/// The type of the arguments of `code`, made from the error that carries them.
+pub(crate) fn args_swift(out: &mut String, owner: &str, emitter: &str, code: &Code, error: &str) {
+    let name = code.args_type(owner);
+    let mut fields = String::new();
+    let mut matches = String::new();
+    let mut sets = String::new();
+    for (at, arg) in code.args.iter().enumerate() {
+        let (ty, case, value) = match arg.kind {
+            ErrorArgKind::String => ("String", "string", ""),
+            ErrorArgKind::Int64 => ("Int64", "int64", ""),
+            ErrorArgKind::Double => ("Double", "double", ""),
+            ErrorArgKind::Timestamp => ("Date", "timestamp", ".date"),
+        };
+        let property = swift_ident(&arg.property());
+        let _ = writeln!(fields, "    public let {property}: {ty}");
+        let _ = write!(
+            matches,
+            ",\n            case let .{case}(a{at})? = call.args[\"{}\"]?.value",
+            arg.name
+        );
+        let _ = writeln!(sets, "        self.{property} = a{at}{value}");
+    }
+    let _ = write!(
+        out,
+        "\n/// The arguments of `{}` of `{owner}`.\npublic struct {name}: Sendable {{\n{fields}\n    /// `nil` for another code or emitter, or an argument missing or of another kind.\n    public init?(_ error: Error) {{\n        guard let failure = error as? {error},\n            case let .call(call, _) = failure,\n            call.code == \"{}\",\n            call.emitter == \"{emitter}\"{matches}\n        else {{\n            return nil\n        }}\n{sets}    }}\n}}\n",
+        code.code, code.code
+    );
 }
 
 /// What a list, batch or stream hands the caller, and how the bytes the native
@@ -1199,6 +1241,15 @@ public final class ListCall<Item: Sendable>: @unchecked Sendable {
     public func items() -> AsyncThrowingStream<Item, Error> {
         let reader = Reader(self)
         return AsyncThrowingStream(unfolding: { try await reader.item() })
+    }
+
+    /// Every item of every page, in order; a failed page fails the whole read.
+    public func collectAll() async throws -> [Item] {
+        var all: [Item] = []
+        for try await item in items() {
+            all.append(item)
+        }
+        return all
     }
 
     /// Ends the walk and abandons a pending read; idempotent.
@@ -1632,7 +1683,12 @@ fn generate(
         ),
         (
             format!("{sources}/Errors.swift"),
-            errors_swift(model, module, &error, &package.license),
+            errors_swift(
+                &error_codes(model, contract, &package.service)?,
+                module,
+                &error,
+                &package.license,
+            ),
         ),
         (
             format!("{sources}/Pages.swift"),

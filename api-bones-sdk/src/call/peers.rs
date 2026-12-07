@@ -156,6 +156,25 @@ pub(crate) fn carried(
         .map_err(api_bones_transport::ClientIdentityError::into_error)
 }
 
+/// Refuses to pin `server_id` when the credential declares peers it is not
+/// one of.
+pub(crate) fn admits(
+    declared: Option<&BTreeSet<String>>,
+    server_id: &str,
+) -> Result<(), ConnectError> {
+    let Some(declared) = declared else {
+        return Ok(());
+    };
+    check(declared)?;
+    if declared.contains(server_id) {
+        return Ok(());
+    }
+    Err(invalid(
+        PEER_SET_CONFLICT,
+        "the server id is not one of the peers the credential names".to_owned(),
+    ))
+}
+
 /// `presentation` for a server that presents one of `declared`. An identity
 /// that expects peers of its own must expect exactly these.
 pub(crate) fn pin(
