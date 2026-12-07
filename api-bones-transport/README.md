@@ -37,8 +37,9 @@ transport with a policy shares no connection with any other.
 
 `ambient_with(policy)` is mutual TLS between workloads of the fleet. On native
 targets it needs the `ambient` feature; under Node, `node-exchange`. It takes
-the SVID and trust bundle from the Workload API of `SPIFFE_ENDPOINT_SOCKET`,
-first asked by the first connection, and a rotated SVID opens new connections.
+the SVID and trust bundle from the Workload API at the socket the platform
+projects into the workload, first asked by the first connection, and a rotated
+SVID opens new connections.
 Only `https` to a workload of the fleet is dialed. Without a Workload API the
 call is `WORKLOAD_IDENTITY_UNAVAILABLE`; there is no fallback trust. A native
 connection is refused the same way once the Workload API has delivered nothing

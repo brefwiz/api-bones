@@ -27,7 +27,7 @@ publish = false
 api-bones-transport = { version = "0.16.1", path = "../api-bones-transport", registry = "brefwiz" }
 api-bones = { version = "^35.1.0", path = "..", default-features = false, features = ["connect"] }
 connectrpc = { version = "0.9.1", optional = false }
-quorumauth-spiffe-client = { version = "0.45.2", registry = "brefwiz" }
+quorumauth-spiffe-client = { version = ">=0.56.0", registry = "brefwiz" }
 http = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["rt", "time"] }

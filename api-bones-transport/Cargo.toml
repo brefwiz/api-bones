@@ -73,7 +73,7 @@ pki-types = { package = "rustls-pki-types", version = "1.12", default-features =
 # in with the crypto provider's backend.
 webpki = { package = "rustls-webpki", version = "0.103.16", default-features = false, features = ["std"] }
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros"] }
-quorumauth-spiffe-client = { version = "0.45.2", registry = "brefwiz", default-features = false, features = ["runtime"], optional = true }
+quorumauth-spiffe-client = { version = ">=0.56.0", registry = "brefwiz", default-features = false, features = ["runtime"], optional = true }
 
 # The browser transport calls `globalThis.fetch`. `SendWrapper` meets
 # connectrpc's `Send` bound on futures and bodies that hold JS values; browser
@@ -121,4 +121,4 @@ ed25519-dalek = { version = "2.2", default-features = false }
 p256 = { version = "0.13.2", default-features = false, features = ["ecdsa"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 # An in-process SVID watch whose identity a test rotates.
-quorumauth-spiffe-client = { version = "0.45.2", registry = "brefwiz", default-features = false, features = ["test-helpers"] }
+quorumauth-spiffe-client = { version = ">=0.56.0", registry = "brefwiz", default-features = false, features = ["test-helpers"] }

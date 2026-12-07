@@ -5,9 +5,9 @@
 //! decides everything that is policy. Every other request is the host's
 //! `fetch`'s.
 //!
-//! The host keeps the sockets (`node:http2`) and nothing else. Rust reads
-//! `process.env.SPIFFE_ENDPOINT_SOCKET`, speaks the SPIFFE Workload API over the
-//! exchange's unix form, keeps the X509-SVID stream open, and picks the profile
+//! The host keeps the sockets (`node:http2`) and nothing else. Rust speaks the
+//! SPIFFE Workload API at the platform socket over the exchange's unix form,
+//! keeps the X509-SVID stream open, and picks the profile
 //! of each URL (see [`crate::identity`]). The browser path is untouched: Window
 //! and Worker hosts (and Deno and Bun) never reach this module.
 //!
@@ -59,6 +59,7 @@
 //! // Properties of the exchange function.
 //! type Release = (owner: string) => void;
 //! type KeysPeers = true;
+//! type ReadText = (path: string) => Promise<string | null>;
 //! ```
 //!
 //! - `tcp.tls === null` is plaintext HTTP/2 (h2c) and happens only for a public
@@ -91,6 +92,12 @@
 //!   session per peer set and states so with `exchange.keysPeers === true`; a
 //!   pinned call on an exchange without it is refused with
 //!   `PEER_SET_UNANCHORED`.
+//! - **`readText`.** `exchange.readText(path)` resolves to the text of the file,
+//!   or `null` when it is missing or unreadable; it never throws, logs or
+//!   caches. It is asked for the projected workload token each time the Workload
+//!   API stream opens, and the trimmed text is that call's
+//!   `x-brefwiz-workload-token` header, on the `unix` form only. No property, an
+//!   empty file or text that is no header value: no header.
 //! - **`background`.** True for the Workload API stream and for a request
 //!   carrying [`Background`](crate::Background): the runtime never references
 //!   its session for it, and a session it shares with another call stays
@@ -185,7 +192,7 @@
 //!
 //! Refusals Rust makes before it calls the exchange are typed errors too:
 //! `INSECURE_IN_FLEET` (an in-fleet `http:` URL), `WORKLOAD_IDENTITY_UNAVAILABLE`
-//! (no unix `SPIFFE_ENDPOINT_SOCKET`, or the Workload API stream failed) and
+//! (no Workload API at the platform socket, or its stream failed) and
 //! `UNUSABLE_PEER_IDENTITY` (an SVID that names no `/svc/<workload>`). A Node
 //! host without the slot gets `failed_precondition`; the call never falls back to
 //! `fetch`.
@@ -205,7 +212,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use connectrpc::ConnectError;
-use http::{HeaderMap, Response, StatusCode, Uri};
+use http::{HeaderMap, HeaderValue, Response, StatusCode, Uri};
 use http_body_util::BodyExt as _;
 use js_sys::{Array, Function, Object, Promise, Reflect, Symbol, Uint8Array};
 use pki_types::UnixTime;
@@ -232,6 +239,9 @@ const EXCHANGE_SLOT: &str = "brefwiz.api-bones.node-exchange";
 
 /// The Workload API call that streams the caller's X509-SVID.
 const FETCH_X509_SVID: &str = "/SpiffeWorkloadAPI/FetchX509SVID";
+
+/// The header the Workload API agent reads the projected token from.
+const WORKLOAD_TOKEN_HEADER: &str = "x-brefwiz-workload-token";
 
 fn lookup(root: &JsValue, path: &[&str]) -> Option<JsValue> {
     let mut at = root.clone();
@@ -872,10 +882,12 @@ impl Settle {
         }
     }
 
-    fn failed(&self, detail: &str) {
+    /// Rejects with `detail`, or with `null` when there is no Workload API.
+    fn failed(&self, detail: Option<&str>) {
         let armed = self.0.borrow_mut().take();
         if let Some((_, reject)) = armed {
-            let _called = reject.call1(&JsValue::UNDEFINED, &text(detail));
+            let reason = detail.map_or(JsValue::NULL, text);
+            let _called = reject.call1(&JsValue::UNDEFINED, &reason);
         }
     }
 }
@@ -888,48 +900,38 @@ enum Step {
 impl Workload {
     /// The identity now, or the promise of the first one, opening the stream when
     /// none is open.
-    fn step(self: &Rc<Self>, host: &str) -> Result<Step, ConnectError> {
+    fn step(self: &Rc<Self>) -> Result<Step, ConnectError> {
         match &*self.state.borrow() {
             State::Live(identity) => return Ok(Step::Ready(Rc::clone(identity))),
             State::Opening(ready) => return Ok(Step::Wait(ready.clone())),
             State::Idle => {}
         }
         let owner = self.owner.clone().ok_or_else(no_owner)?;
-        let global: JsValue = js_sys::global().into();
-        let endpoint = lookup(&global, &["process", "env", "SPIFFE_ENDPOINT_SOCKET"])
-            .and_then(|value| value.as_string())
-            .ok_or_else(|| identity::no_workload_identity(host))?;
-        let path = identity::workload_socket(&endpoint)
-            .ok_or_else(|| {
-                Refusal::WorkloadIdentityUnavailable
-                    .into_error("SPIFFE_ENDPOINT_SOCKET names no unix socket")
-            })?
-            .to_owned();
         let settle = Settle::default();
         let ready = Promise::new(&mut |resolve, reject| settle.arm(resolve, reject));
         *self.state.borrow_mut() = State::Opening(ready.clone());
-        wasm_bindgen_futures::spawn_local(Rc::clone(self).run(owner, path, settle));
+        wasm_bindgen_futures::spawn_local(Rc::clone(self).run(owner, settle));
         Ok(Step::Wait(ready))
     }
 
     /// Follows the stream until it ends, then forgets the identity so the next
     /// call opens it again.
-    async fn run(self: Rc<Self>, owner: String, path: String, settle: Settle) {
-        let ended = self.read(&owner, &path, &settle).await;
+    async fn run(self: Rc<Self>, owner: String, settle: Settle) {
+        let ended = self.read(&owner, &settle).await;
         *self.state.borrow_mut() = State::Idle;
-        settle.failed(&ended);
+        settle.failed(ended.as_deref());
     }
 
     /// Reads X509-SVID updates, installing each as the next generation. Returns
-    /// why the stream ended.
-    async fn read(&self, owner: &str, path: &str, settle: &Settle) -> String {
+    /// why the stream ended, or `None` when there is no Workload API.
+    async fn read(&self, owner: &str, settle: &Settle) -> Option<String> {
         let guard = match AbortOnDrop::new() {
             Ok(guard) => guard,
-            Err(error) => return error.to_string(),
+            Err(error) => return Some(error.to_string()),
         };
-        let mut body = match open_stream(owner, path, &guard.controller.signal()).await {
+        let mut body = match open_stream(owner, &guard.controller.signal()).await {
             Ok(body) => body,
-            Err(detail) => return detail,
+            Err(ended) => return ended,
         };
         let mut pending = Vec::new();
         while let Some(frame) = body.frame().await {
@@ -939,7 +941,7 @@ impl Workload {
                         pending.extend_from_slice(&data);
                     }
                 }
-                Err(error) => return error.to_string(),
+                Err(error) => return Some(error.to_string()),
             }
             match take_svids(&mut pending) {
                 Ok(svids) => {
@@ -948,10 +950,10 @@ impl Workload {
                         settle.ready();
                     }
                 }
-                Err(detail) => return detail,
+                Err(detail) => return Some(detail),
             }
         }
-        "the Workload API stream ended".to_owned()
+        Some("the Workload API stream ended".to_owned())
     }
 
     fn install(&self, svid: Svid) {
@@ -970,12 +972,14 @@ impl Workload {
 async fn current_identity(host: &str) -> Result<Rc<Identity>, ConnectError> {
     let workload = WORKLOAD.with(Rc::clone);
     loop {
-        match workload.step(host)? {
+        match workload.step()? {
             Step::Ready(identity) => return Ok(identity),
             Step::Wait(ready) => {
-                let _settled = JsFuture::from(ready).await.map_err(|detail| {
-                    Refusal::WorkloadIdentityUnavailable
-                        .into_error(&detail.as_string().unwrap_or_default())
+                let _settled = JsFuture::from(ready).await.map_err(|reason| {
+                    reason.as_string().map_or_else(
+                        || identity::no_workload_identity(host),
+                        |detail| Refusal::WorkloadIdentityUnavailable.into_error(&detail),
+                    )
                 })?;
             }
         }
@@ -1196,17 +1200,39 @@ impl Call<'_> {
     }
 }
 
+/// The projected workload token, read through the host on every call. Text that
+/// is no header value is dropped here, since a host's refusal of a header quotes
+/// its value.
+async fn workload_token(exchange: &Function) -> Option<String> {
+    let read = Reflect::get(exchange, &text("readText"))
+        .ok()?
+        .dyn_into::<Function>()
+        .ok()?;
+    let outcome = read
+        .call1(exchange, &text(identity::WORKLOAD_API_TOKEN))
+        .ok()?;
+    let content = JsFuture::from(Promise::resolve(&outcome))
+        .await
+        .ok()?
+        .as_string()?;
+    let token = content.trim();
+    (!token.is_empty() && HeaderValue::from_str(token).is_ok()).then(|| token.to_owned())
+}
+
 /// The Workload API stream: `{unix}` form, generation 0, no identity.
-async fn open_stream(owner: &str, path: &str, signal: &AbortSignal) -> Result<FetchBody, String> {
-    let exchange = installed().map_err(|error| error.to_string())?;
+async fn open_stream(owner: &str, signal: &AbortSignal) -> Result<FetchBody, Option<String>> {
+    let exchange = installed().map_err(|error| Some(error.to_string()))?;
     let headers = Array::of3(
         &Array::of2(&text("content-type"), &text("application/grpc")),
         &Array::of2(&text("te"), &text("trailers")),
         &Array::of2(&text("workload.spiffe.io"), &text("true")),
     );
+    if let Some(token) = workload_token(&exchange).await {
+        headers.push(&Array::of2(&text(WORKLOAD_TOKEN_HEADER), &text(&token)));
+    }
     let frame = identity::fetch_request_frame();
     let call = Call {
-        connect: object(&[("unix", text(path))]),
+        connect: object(&[("unix", text(identity::WORKLOAD_API_SOCKET))]),
         owner,
         generation: 0,
         method: "POST",
@@ -1220,13 +1246,14 @@ async fn open_stream(owner: &str, path: &str, signal: &AbortSignal) -> Result<Fe
         peers: None,
         background: true,
     };
-    let head = call
-        .send(&exchange)
-        .await
-        .map_err(|error| js_error(&error).to_string())?;
-    let (status, _headers, body) = parse_head(&head).map_err(|error| error.to_string())?;
+    let head = call.send(&exchange).await.map_err(|error| {
+        let code = lookup(&error, &["code"]).and_then(|value| value.as_string());
+        // No file at the socket path: nothing projects a Workload API here.
+        (code.as_deref() != Some("ENOENT")).then(|| js_error(&error).to_string())
+    })?;
+    let (status, _headers, body) = parse_head(&head).map_err(|error| Some(error.to_string()))?;
     if status != StatusCode::OK {
-        return Err(format!("the Workload API answered {status}"));
+        return Err(Some(format!("the Workload API answered {status}")));
     }
     Ok(FetchBody::new(body))
 }

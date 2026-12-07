@@ -27,6 +27,8 @@ api-bones-sdk-call-fixture = { path = "../fixture" }
 api-bones-sdk-ffi = { path = "../../../api-bones-sdk-ffi", features = ["testkit"] }
 # The program, goldens, outcomes and wire the interpreter judges against.
 api-bones-sdk-testkit = { path = "../../../api-bones-sdk-testkit", features = ["lane"] }
+# The platform socket a bare fleet host must not find.
+api-bones-transport = { path = "../../../api-bones-transport" }
 api-bones-test-service-l2 = { path = "../../l2", features = ["uniffi", "sdk-all", "testkit"] }
 async-trait = "0.1"
 buffa = "0.9"

@@ -58,12 +58,14 @@ quorum-chain-issuer = { version = "0.5.0", registry = "brefwiz" }
 quorum-identity = { version = "0.36.0", registry = "brefwiz" }
 quorum-workload-identity = { version = "0.40.0", registry = "brefwiz", features = ["biscuit"] }
 quorum-workload-identity-issuer = { version = "0.7.0", registry = "brefwiz" }
+# The fixed socket path the ambient scenarios serve their Workload API on.
+quorumauth-spiffe-client = { version = ">=0.56.0", registry = "brefwiz", default-features = false }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 cucumber = "0.23"
 miette = "7"
 # The platform BDD runner.
-brefwiz-cucumber-steps = { version = "0.20.8", registry = "brefwiz" }
+brefwiz-cucumber-steps = { version = "0.20.10", registry = "brefwiz" }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
 rcgen = "0.13"
 h2 = "0.4"

@@ -9,7 +9,7 @@ use std::time::Duration;
 use connectrpc::ConnectError;
 use connectrpc::rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
 use quorumauth_spiffe_client::{
-    Freshness, SvidWatcher, ValidatedSvid, WORKLOAD_API_SOCKET_DEFAULT, WORKLOAD_API_SOCKET_ENV,
+    Freshness, SvidWatcher, ValidatedSvid, WORKLOAD_API_SOCKET_DEFAULT,
 };
 use tokio::sync::OnceCell;
 use tokio_rustls::TlsConnector;
@@ -32,12 +32,9 @@ pub(crate) struct Source {
 }
 
 impl Source {
-    /// The Workload API of the process environment.
-    pub(crate) fn from_env() -> Self {
-        Self::at(
-            std::env::var(WORKLOAD_API_SOCKET_ENV)
-                .unwrap_or_else(|_| WORKLOAD_API_SOCKET_DEFAULT.to_owned()),
-        )
+    /// The Workload API the platform projects into the workload.
+    pub(crate) fn platform() -> Self {
+        Self::at(WORKLOAD_API_SOCKET_DEFAULT.to_owned())
     }
 
     fn at(socket: String) -> Self {

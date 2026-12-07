@@ -30,7 +30,7 @@ targets = ["typescript", "kotlin", "swift"]
 # --------------------------------------------------------------------------
 [typescript."fleet.bare"]
 member = "openSdk"
-sig = "`openSdk(session)` under Node with no `SPIFFE_ENDPOINT_SOCKET`"
+sig = "`openSdk(session)` under Node with no Workload API at the platform socket"
 src = "C1"
 
 # --------------------------------------------------------------------------

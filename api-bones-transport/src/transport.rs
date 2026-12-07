@@ -240,8 +240,8 @@ impl HttpTransport {
     /// connection, and a new identity opens new connections while the ones
     /// before it finish their requests.
     ///
-    /// The Workload API of `SPIFFE_ENDPOINT_SOCKET` is first asked by the first
-    /// connection. Every call is made with the workload identity or refused: a
+    /// The Workload API the platform projects into the workload, at a fixed
+    /// socket path, is first asked by the first connection. Every call is made with the workload identity or refused: a
     /// URL other than `https` to a workload of the fleet is
     /// `PEER_DESTINATION_REFUSED`, as is one resolving to an address an
     /// anchored peer is never reached at; without a Workload API the call is
@@ -257,7 +257,7 @@ impl HttpTransport {
     #[cfg(feature = "ambient")]
     #[must_use]
     pub fn ambient_with(policy: Arc<dyn PeerPolicy>) -> Self {
-        Self::ambient_over(Source::from_env(), policy)
+        Self::ambient_over(Source::platform(), policy)
     }
 
     /// [`ambient_with`](Self::ambient_with) over the identity of `source`.
