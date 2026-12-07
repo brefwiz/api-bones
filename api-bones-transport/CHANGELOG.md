@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-07
+
+### Fixed
+
+- *(transport)* [**breaking**] ask the platform Workload API socket with spiffe-client 0.56
+
 ## [0.16.1] - 2026-12-07
 
 ### Added
