@@ -195,6 +195,25 @@ impl ServerAnchor {
             }
             certs.push(block.contents);
         }
+        Self::from_certs(certs)
+    }
+
+    /// An anchor of the certificates a trust bundle holds back to back in DER,
+    /// under the rules of [`from_pem`](Self::from_pem).
+    #[cfg(all(feature = "ambient", not(target_arch = "wasm32")))]
+    pub(crate) fn from_der_bundle(mut bundle: &[u8]) -> Result<Self, AnchorError> {
+        let mut certs = Vec::new();
+        while !bundle.is_empty() {
+            let (rest, _) =
+                X509Certificate::from_der(bundle).map_err(|_| AnchorError::Malformed)?;
+            certs.push(bundle[..bundle.len() - rest.len()].to_vec());
+            bundle = rest;
+        }
+        Self::from_certs(certs)
+    }
+
+    /// The one constructor of an anchor, over certificates in DER.
+    fn from_certs(mut certs: Vec<Vec<u8>>) -> Result<Self, AnchorError> {
         if certs.is_empty() {
             return Err(AnchorError::Empty);
         }

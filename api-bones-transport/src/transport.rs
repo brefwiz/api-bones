@@ -10,7 +10,8 @@
 //! one naming another anchor or identity. One carrying a
 //! [`PeerPin`](crate::PeerPin) is sent only over a presentation's connections
 //! that admit the pinned set, and refused without one. Its `authorization` is
-//! the value the pin carries and no other.
+//! the value the pin carries and no other. An ambient transport, which keeps
+//! to the workload identity, refuses a presentation.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
@@ -25,6 +26,8 @@ use connectrpc::client::{
 use connectrpc::rustls::ClientConfig;
 use http::{Request, Response, Uri};
 
+#[cfg(feature = "ambient")]
+use crate::ambient::{Ambient, Source};
 use crate::anchor::{self, ServerAnchor};
 use crate::body::ResponseBody;
 use crate::client_identity::{ClientIdentity, ClientPresentation, PeerPin};
@@ -45,9 +48,28 @@ use crate::{FLEET_CONNECT_BOUND, WireRecorder, deadline, driver, replay};
 #[derive(Clone)]
 pub struct HttpTransport {
     mode: Mode,
-    pool: Arc<Pool>,
+    connections: Connections,
     /// What an anchored transport keeps to.
     anchoring: Option<Arc<Anchoring>>,
+}
+
+/// Where the connections of a transport are.
+#[derive(Clone)]
+enum Connections {
+    Held(Arc<Pool>),
+    /// Of the workload identity current at each send.
+    #[cfg(feature = "ambient")]
+    Ambient(Arc<Ambient>),
+}
+
+impl Connections {
+    fn pool(&self) -> Arc<Pool> {
+        match self {
+            Self::Held(pool) => Arc::clone(pool),
+            #[cfg(feature = "ambient")]
+            Self::Ambient(ambient) => ambient.pool(),
+        }
+    }
 }
 
 /// The trust, identity and peer policy of an anchored transport.
@@ -210,6 +232,46 @@ impl HttpTransport {
         )
     }
 
+    /// Mutual TLS to a workload of the fleet with the SVID of this one,
+    /// admitting a server by `policy` in place of a name of the URL host: its
+    /// leaf presents exactly one URI subjectAltName, one `policy` accepts for
+    /// the caller's current workload identity, and `policy` admits the chain
+    /// verified against that identity's bundle. The policy is asked on each new
+    /// connection, and a new identity opens new connections while the ones
+    /// before it finish their requests.
+    ///
+    /// The Workload API of `SPIFFE_ENDPOINT_SOCKET` is first asked by the first
+    /// connection. Every call is made with the workload identity or refused: a
+    /// URL other than `https` to a workload of the fleet is
+    /// `PEER_DESTINATION_REFUSED`, as is one resolving to an address an
+    /// anchored peer is never reached at; without a Workload API the call is
+    /// `WORKLOAD_IDENTITY_UNAVAILABLE`; and a request presenting a client
+    /// identity of its own is refused. Connection establishment is bounded by
+    /// [`FLEET_CONNECT_BOUND`] and TLS sessions are never resumed. The
+    /// transport and its clones share no connection with any other transport.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the process driver runtime, started on the first
+    /// construction, cannot start its threads.
+    #[cfg(feature = "ambient")]
+    #[must_use]
+    pub fn ambient_with(policy: Arc<dyn PeerPolicy>) -> Self {
+        Self::ambient_over(Source::from_env(), policy)
+    }
+
+    /// [`ambient_with`](Self::ambient_with) over the identity of `source`.
+    #[cfg(feature = "ambient")]
+    fn ambient_over(source: Source, policy: Arc<dyn PeerPolicy>) -> Self {
+        let mode = Mode::Ambient;
+        let ambient = Ambient::new(source, policy, mode.bounds(), mode.lifecycle());
+        Self {
+            mode,
+            anchoring: None,
+            connections: Connections::Ambient(Arc::new(ambient)),
+        }
+    }
+
     /// The one anchored constructor every public one funnels into.
     fn anchored_over(
         anchor: Arc<ServerAnchor>,
@@ -233,7 +295,10 @@ impl HttpTransport {
                 policed,
                 pinned: Mutex::default(),
             })),
-            pool: Arc::new(Pool::new(connector, Mode::Anchored.lifecycle())),
+            connections: Connections::Held(Arc::new(Pool::new(
+                connector,
+                Mode::Anchored.lifecycle(),
+            ))),
         }
     }
 
@@ -254,10 +319,10 @@ impl HttpTransport {
         Self {
             mode,
             anchoring: None,
-            pool: Arc::new(Pool::new(
+            connections: Connections::Held(Arc::new(Pool::new(
                 Connector::new(tls, tcp, establishment),
                 mode.lifecycle(),
-            )),
+            ))),
         }
     }
 }
@@ -282,6 +347,14 @@ impl ClientTransport for HttpTransport {
         // refuses a request presenting others; any other hands a presenting
         // request on whole, so it never leaves without the certificate.
         let pin = request.extensions().get::<PeerPin>();
+        // A presentation would replace the workload identity and its policy.
+        #[cfg(feature = "ambient")]
+        if self.mode == Mode::Ambient && request.extensions().get::<ClientPresentation>().is_some()
+        {
+            return Box::pin(std::future::ready(Err(ConnectError::failed_precondition(
+                "the transport keeps to the workload identity and its peer policy: the request presents a client identity",
+            ))));
+        }
         if let Some(presented) = request.extensions().get::<ClientPresentation>() {
             let Some(own) = &self.anchoring else {
                 let presenting = presented.transport().clone();
@@ -343,7 +416,7 @@ impl ClientTransport for HttpTransport {
         // kept outside it.
         let probe = Probe::default();
         let unfinished = Unfinished::new(probe.clone(), recorder);
-        let sent = replay::send(Arc::clone(&self.pool), request, visit, probe.clone());
+        let sent = replay::send(self.connections.pool(), request, visit, probe.clone());
         let sent = deadline::within(remaining, sent, move |refusal| probe.attach(refusal));
         Box::pin(async move {
             let unfinished = unfinished;
@@ -366,6 +439,8 @@ enum Mode {
     Fleet,
     Tls,
     Anchored,
+    #[cfg(feature = "ambient")]
+    Ambient,
     H2c,
 }
 
@@ -375,6 +450,8 @@ impl Mode {
             Self::Fleet => "fleet",
             Self::Tls => "tls",
             Self::Anchored => "anchored",
+            #[cfg(feature = "ambient")]
+            Self::Ambient => "ambient",
             Self::H2c => "h2c",
         }
     }
@@ -384,6 +461,8 @@ impl Mode {
     const fn lifecycle(self) -> Lifecycle {
         match self {
             Self::Fleet => Lifecycle::Pinned,
+            #[cfg(feature = "ambient")]
+            Self::Ambient => Lifecycle::Pinned,
             Self::Tls | Self::Anchored | Self::H2c => Lifecycle::IdleClose,
         }
     }
@@ -392,6 +471,8 @@ impl Mode {
     const fn bounds(self) -> (Duration, Duration) {
         match self {
             Self::Fleet => (FLEET_CONNECT_BOUND, FLEET_CONNECT_BOUND),
+            #[cfg(feature = "ambient")]
+            Self::Ambient => (FLEET_CONNECT_BOUND, FLEET_CONNECT_BOUND),
             Self::Tls | Self::Anchored | Self::H2c => {
                 (DEFAULT_TCP_CONNECT_TIMEOUT, DEFAULT_ESTABLISHMENT_TIMEOUT)
             }
@@ -403,6 +484,10 @@ impl Mode {
     /// endpoint.
     fn refuse(self, uri: &Uri) -> Option<ConnectError> {
         let scheme = uri.scheme_str();
+        #[cfg(feature = "ambient")]
+        if self == Self::Ambient {
+            return refuse_outside_fleet(uri);
+        }
         if self == Self::Anchored {
             let authority = uri.authority().map_or("", |authority| authority.as_str());
             return anchor::check_anchored_url(scheme.unwrap_or(""), authority)
@@ -425,6 +510,27 @@ impl Mode {
         }
     }
 }
+
+/// Refuses a URI that is not `https`, without userinfo, to a workload of the
+/// fleet: the peer policy is asked about workloads alone, so nothing else is
+/// dialed with the workload identity.
+#[cfg(feature = "ambient")]
+fn refuse_outside_fleet(uri: &Uri) -> Option<ConnectError> {
+    let authority = uri.authority().map_or("", |authority| authority.as_str());
+    let reached = anchor::check_anchored_url(uri.scheme_str().unwrap_or(""), authority).is_ok()
+        && uri.host().is_some_and(|host| {
+            crate::identity::in_fleet_label(&host.to_ascii_lowercase()).is_some()
+        });
+    (!reached).then(|| {
+        Refusal::PeerDestinationRefused.into_error(
+            "an ambient transport reaches a workload of the fleet over https without userinfo",
+        )
+    })
+}
+
+#[cfg(all(test, feature = "ambient"))]
+#[path = "ambient_transport_tests.rs"]
+mod ambient_tests;
 
 #[cfg(test)]
 mod tests {

@@ -28,10 +28,22 @@ certificate.
 `anchored_with(anchor, policy)` and `presenting_with(anchor, identity, policy)`
 admit a server by a `PeerPolicy`: its leaf presents exactly one URI
 subjectAltName, `accepted` names it, in place of a name of the URL host, and
-`admit_chain` passes the verified chain (DER, leaf first). Under Node,
+`admit_chain` passes the verified chain (DER, leaf first).
 `ambient_with(policy)` applies a policy over the workload identity. The
 transport's own checks run first, an empty accepted set refuses every peer and a
 transport with a policy shares no connection with any other.
+
+### The workload identity
+
+`ambient_with(policy)` is mutual TLS between workloads of the fleet. On native
+targets it needs the `ambient` feature; under Node, `node-exchange`. It takes
+the SVID and trust bundle from the Workload API of `SPIFFE_ENDPOINT_SOCKET`,
+first asked by the first connection, and a rotated SVID opens new connections.
+Only `https` to a workload of the fleet is dialed. Without a Workload API the
+call is `WORKLOAD_IDENTITY_UNAVAILABLE`; there is no fallback trust. A native
+connection is refused the same way once the Workload API has delivered nothing
+for three quarters of the held SVID's lifetime. A request presenting a client
+identity of its own is refused.
 
 ## What every constructor does
 

@@ -362,8 +362,8 @@ sdk_surfaces:
   # are covered by the package's unit tests until a surface can reach them.
   # A `PeerPolicy` passed to `anchored_with`/`presenting_with` adds the SPIFFE
   # IDs the caller accepts for its own ID and a check of the verified chain; it
-  # only refuses (docs/sdkspec-sdk-client-identity.md A2). `ambient_with` is
-  # Node-only and covered by unit tests until a surface reaches it.
+  # only refuses (docs/sdkspec-sdk-client-identity.md A2). `ambient_with`
+  # has its own surface below.
   # A generated client states the same policy through its `CallEnv`:
   # `CallEnv::trusting` re-anchors an env that holds a client identity, and
   # `ClientPresentation::policed` states it on a presentation. Under either the
@@ -375,6 +375,16 @@ sdk_surfaces:
       rust:
         delivery: package
         packages: [api-bones-transport, api-bones-sdk]
+  # Mutual TLS between workloads of the fleet over the SPIFFE Workload API
+  # (`HttpTransport::ambient_with`, feature `ambient`). The contract runs the
+  # native transport; the Node exchange's constructor of the same name is
+  # covered by unit tests, as nothing TypeScript-side can pass a PeerPolicy.
+  connect-ambient-peer:
+    contract: tests/features/connect_ambient_peer.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones-transport]
   # Page iteration on generated platform clients in Rust and TypeScript. The
   # Rust paging glue of a generated client is emitted by api-bones-automation
   # (emit_rust_paging), so that crate ships this surface's Rust target too.
