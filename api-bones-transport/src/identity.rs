@@ -398,6 +398,17 @@ pub fn refuse_without_identity(scheme: &str, host: &str) -> Result<(), ConnectEr
     }
 }
 
+/// The refusal of a call to `host` over `scheme` that no client certificate
+/// goes with, `None` for a host outside the fleet: `INSECURE_IN_FLEET` over a
+/// scheme other than `https`, `WORKLOAD_IDENTITY_UNAVAILABLE` otherwise. It is
+/// this client's own verdict, so the call is not retried.
+#[must_use]
+pub fn unidentified_refusal(scheme: &str, host: &str) -> Option<ConnectError> {
+    refuse_without_identity(scheme, host)
+        .err()
+        .map(|refusal| refusal.with_source(LocalPeerRefusal::new()))
+}
+
 /// The owner id of a module instance: lower-case hex of its random bytes.
 #[must_use]
 pub fn owner_id(random: &[u8]) -> String {

@@ -35,6 +35,12 @@ struct RecordingTransport {
     seen: Arc<Mutex<Vec<http::HeaderMap>>>,
 }
 
+impl api_bones::connect::SendsThrough for RecordingTransport {
+    fn sends_through(&self, visit: &mut dyn FnMut(&dyn std::any::Any)) {
+        visit(self);
+    }
+}
+
 impl ClientTransport for RecordingTransport {
     type ResponseBody = Empty<bytes::Bytes>;
     type Error = ConnectError;
@@ -585,6 +591,12 @@ type PagingStream = futures_util::stream::BoxStream<
 pub struct BearerTransport<T> {
     pub inner: T,
     pub who: Arc<Mutex<String>>,
+}
+
+impl<T: api_bones::connect::SendsThrough> api_bones::connect::SendsThrough for BearerTransport<T> {
+    fn sends_through(&self, visit: &mut dyn FnMut(&dyn std::any::Any)) {
+        self.inner.sends_through(visit);
+    }
 }
 
 impl<T: ClientTransport> ClientTransport for BearerTransport<T> {
@@ -1493,6 +1505,8 @@ pub struct AnchoredPeerWorld {
     pub identities: HashMap<String, api_bones_transport::ClientIdentity>,
     pub peers: HashMap<String, AnchoredPeer>,
     pub transport: Option<api_bones_transport::HttpTransport>,
+    /// Whether the generated client's layers include a preconditioned one.
+    pub preconditioned: bool,
     /// The environment of the scenario's generated client.
     pub env: Option<api_bones_sdk::call::CallEnv>,
     pub built: Option<Result<(), ConnectError>>,
@@ -1652,6 +1666,8 @@ impl Drop for WorkloadApi {
 /// transport and how its last call ended.
 #[derive(Default, cucumber::World)]
 pub struct AmbientPeerWorld {
+    /// The environment of the scenario's generated client.
+    pub env: Option<api_bones_sdk::call::CallEnv>,
     pub ca: Option<AnchoredCa>,
     pub api: Option<WorkloadApi>,
     /// The DER leaf of each SVID the scenario issued, by SPIFFE ID.

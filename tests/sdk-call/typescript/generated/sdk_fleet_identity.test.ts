@@ -11,7 +11,7 @@ import { Judge, Outcomes, Projector, taken } from "./Projector.ts";
 // The scenarios of the feature `sdk_fleet_identity`: one flat test each, run by the host kit.
 // A scenario of the error catalogs opens its own module instance of the package (`SdkCallKit.freshSdk`).
 // The suite runs as one process (`node --test --test-isolation=none`).
-SdkCallKit.pin("6b176067a662faef5533619024886607c5df8f6d678f2d989334f9f70393b54a", "249ab6d97011c3e209a5adcc458f2082e2cdc88bdc0f2255dbc6d88104d5de18");
+SdkCallKit.pin("26ebe6f0bc244d0ad5d36510510594b103c7cf4a49a622e8774509f63bd01197", "51911a2a8cc30668b490bb4d1153df75d63cbcdd9a047bdf31f994dc66f0ac3b");
 
 test("A call to an in-fleet host over plain http is refused before it is sent", async () => {
   await SdkCallKit.scenario("A call to an in-fleet host over plain http is refused before it is sent", "a_call_to_an_in_fleet_host_over_plain_http_is_refused_before_it_is_sent", 6, null, async (sc) => {
@@ -36,8 +36,8 @@ test("A call to an in-fleet host over plain http is refused before it is sent", 
   });
 });
 
-test("A call to an in-fleet host from a host with no workload identity is refused before it is sent", async () => {
-  await SdkCallKit.scenario("A call to an in-fleet host from a host with no workload identity is refused before it is sent", "a_call_to_an_in_fleet_host_from_a_host_with_no_workload_identity_is_refused_before_it_is_sent", 7, null, async (sc) => {
+test("A call to an in-fleet host from a host with no workload identity, over a transport holding no client certificate, is refused before it is sent", async () => {
+  await SdkCallKit.scenario("A call to an in-fleet host from a host with no workload identity, over a transport holding no client certificate, is refused before it is sent", "a_call_to_an_in_fleet_host_from_a_host_with_no_workload_identity_over_a_transport_holding_no_client_certificate_is_refused_before_it_is_sent", 7, null, async (sc) => {
     const out = new Outcomes();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.op({ step: 1, stepText: "the host has no workload identity", index: 1, op: "fleet.bare", kind: "host", member: "openSdk", idiom: "fleet.bare" }, () => undefined);

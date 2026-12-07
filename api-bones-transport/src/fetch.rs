@@ -44,6 +44,7 @@ use std::fmt;
 use std::pin::Pin;
 use std::task::{Context, Poll, ready};
 
+use api_bones::connect::SendsThrough;
 use bytes::Bytes;
 use connectrpc::ConnectError;
 use connectrpc::client::{BoxFuture, ClientBody, ClientTransport};
@@ -209,6 +210,12 @@ impl fmt::Debug for HttpTransport {
         f.debug_struct("HttpTransport")
             .field("mode", &"fetch")
             .finish_non_exhaustive()
+    }
+}
+
+impl SendsThrough for HttpTransport {
+    fn sends_through(&self, visit: &mut dyn FnMut(&dyn std::any::Any)) {
+        visit(self);
     }
 }
 

@@ -407,6 +407,7 @@ mod tests {
     use std::sync::Arc;
 
     use api_bones::connect::Idempotency;
+    use api_bones::connect::SendsThrough;
     use api_bones_batch::{CredentialAsk, Identity};
     use bytes::Bytes;
     use connectrpc::client::{BoxFuture, ClientBody, ClientTransport};
@@ -444,6 +445,12 @@ mod tests {
     /// [`Background`]: api_bones_transport::Background
     #[derive(Clone, Default)]
     struct Marks(Arc<Mutex<Vec<bool>>>);
+
+    impl SendsThrough for Marks {
+        fn sends_through(&self, visit: &mut dyn FnMut(&dyn std::any::Any)) {
+            visit(self);
+        }
+    }
 
     impl ClientTransport for Marks {
         type ResponseBody = Empty<Bytes>;

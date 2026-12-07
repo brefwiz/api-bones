@@ -19,6 +19,8 @@ use std::sync::Arc;
 use connectrpc::client::{BoxFuture, ClientBody, ClientTransport};
 use http::{HeaderValue, Request, Response};
 
+use super::SendsThrough;
+
 /// The wildcard, last-write-wins precondition every hand-written call site
 /// used before this existed.
 pub const IF_MATCH_ANY: &str = "*";
@@ -184,6 +186,12 @@ impl<T> PreconditionedTransport<T> {
             inner,
             policy: Arc::new(policy),
         }
+    }
+}
+
+impl<T: SendsThrough> SendsThrough for PreconditionedTransport<T> {
+    fn sends_through(&self, visit: &mut dyn FnMut(&dyn std::any::Any)) {
+        self.inner.sends_through(visit);
     }
 }
 
@@ -409,5 +417,30 @@ mod tests {
             .await
             .unwrap();
         assert!(seen.lock().unwrap()[0].get("if-match").is_none());
+    }
+
+    /// Does its own I/O, so it visits itself.
+    impl SendsThrough for RecordingTransport {
+        fn sends_through(&self, visit: &mut dyn FnMut(&dyn std::any::Any)) {
+            visit(self);
+        }
+    }
+
+    #[test]
+    fn a_preconditioned_wrapper_reports_the_transport_it_sends_through() {
+        let transport = PreconditionedTransport::new(
+            RecordingTransport {
+                seen_headers: Arc::default(),
+            },
+            HashMap::new(),
+        );
+        let mut seen = Vec::new();
+        transport.sends_through(&mut |through| {
+            let inner = through
+                .downcast_ref::<RecordingTransport>()
+                .expect("a recording transport");
+            seen.push(std::ptr::from_ref(inner));
+        });
+        assert_eq!(seen, [std::ptr::from_ref(&transport.inner)]);
     }
 }

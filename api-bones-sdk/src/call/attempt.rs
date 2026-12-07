@@ -9,8 +9,11 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 
+use api_bones::connect::SendsThrough;
 use api_bones_batch::{BONES_LIST_CACHE, CREDENTIAL_HEADERS, Credential, HeaderPair};
 use api_bones_page::ListMetadata;
+#[cfg(not(target_arch = "wasm32"))]
+use api_bones_transport::identity::unidentified_refusal;
 use api_bones_transport::{
     Background, ClientPresentation, CookieJar, Deadline, HttpTransport, PeerPin, WireErrorCode,
     WireFacts, WireRecorder, stream_was_reset, wire_facts,
@@ -301,7 +304,7 @@ impl Attempt {
     /// when it has them, on every request it sends, and with what happens on
     /// the wire recorded for the send.
     #[must_use]
-    pub fn transport<T: ClientTransport>(&self, inner: T) -> WithCall<T> {
+    pub fn transport<T: ClientTransport + SendsThrough>(&self, inner: T) -> WithCall<T> {
         WithCall {
             inner,
             deadline: self.deadline,
@@ -321,10 +324,14 @@ impl Attempt {
 /// [`ClientPresentation`], so the transport presents that certificate, and its
 /// [`PeerPin`], so the transport admits only a server of that set. A pinned
 /// send over any transport but [`HttpTransport`] is refused
-/// `PEER_SET_UNANCHORED` and never reaches it: no other honors the pin. Every
-/// request also carries the send's [`WireRecorder`], and a failed frame of the
-/// response body is recorded for the send. A background call's request is
-/// marked [`Background`].
+/// `PEER_SET_UNANCHORED` and never reaches it: no other honors the pin. On a
+/// native target a send to a workload of the fleet that is made through any
+/// transport but [`HttpTransport`] ([`SendsThrough`]) is refused
+/// `WORKLOAD_IDENTITY_UNAVAILABLE`, `INSECURE_IN_FLEET` over a scheme other
+/// than `https`, and never reaches it, whether or not the env presents a client
+/// identity. Every request also carries the send's [`WireRecorder`], and a
+/// failed frame of the response body is recorded for the send. A background
+/// call's request is marked [`Background`].
 #[derive(Clone)]
 pub struct WithCall<T> {
     inner: T,
@@ -336,7 +343,7 @@ pub struct WithCall<T> {
     wire: AttemptWire,
 }
 
-impl<T: ClientTransport> ClientTransport for WithCall<T>
+impl<T: ClientTransport + SendsThrough> ClientTransport for WithCall<T>
 where
     <T::ResponseBody as Body>::Error: std::error::Error + 'static,
 {
@@ -347,6 +354,10 @@ where
         &self,
         mut request: Request<ClientBody>,
     ) -> BoxFuture<'static, Result<Response<Self::ResponseBody>, Self::Error>> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(refusal) = foreign_to_the_fleet(&self.inner, request.uri()) {
+            return Box::pin(std::future::ready(Err(refusal)));
+        }
         if let Some(pin) = &self.pin {
             if TypeId::of::<T>() != TypeId::of::<HttpTransport>() {
                 return Box::pin(std::future::ready(Err(peers::unanchored(
@@ -379,6 +390,16 @@ where
             })
         })
     }
+}
+
+/// The refusal of a send to `uri` when it names a workload of the fleet and any
+/// transport it is made through is not the platform's own.
+#[cfg(not(target_arch = "wasm32"))]
+fn foreign_to_the_fleet(inner: &impl SendsThrough, uri: &http::Uri) -> Option<ConnectError> {
+    let refusal = unidentified_refusal(uri.scheme_str().unwrap_or_default(), uri.host()?)?;
+    let mut foreign = false;
+    inner.sends_through(&mut |through| foreign |= !through.is::<HttpTransport>());
+    foreign.then_some(refusal)
 }
 
 /// A transport's send failure as the generated client reads one: the
@@ -587,6 +608,12 @@ mod tests {
         jars: Arc<Mutex<Vec<bool>>>,
     }
 
+    impl SendsThrough for Recorder {
+        fn sends_through(&self, visit: &mut dyn FnMut(&dyn std::any::Any)) {
+            visit(self);
+        }
+    }
+
     impl ClientTransport for Recorder {
         type ResponseBody = Empty<Bytes>;
         type Error = ConnectError;
@@ -643,6 +670,49 @@ mod tests {
             .map(drop)
             .expect_err("refused");
         assert_eq!(Error::from(refused).code, "PEER_SET_UNANCHORED");
+    }
+
+    #[tokio::test]
+    async fn only_the_platform_transport_reaches_a_workload_of_the_fleet() {
+        const FLEET: &str = "https://billing.prod.svc.cluster.local:8443/pkg.Service/Method";
+        const PUBLIC: &str = "https://api.example.com/pkg.Service/Method";
+        let to = |url: &str| Request::post(url).body(empty()).expect("request");
+        let mut presenting = attempt(&[]);
+        presenting.presentation = Some(crate::call::peers::tests::presentation(&[]));
+        for sent in [attempt(&[]), presenting] {
+            let recorder = Recorder::default();
+            let refused = sent
+                .transport(recorder.clone())
+                .send(to(FLEET))
+                .await
+                .map(drop)
+                .expect_err("refused");
+            assert!(api_bones::connect::is_local_peer_refusal(&refused));
+            assert_eq!(Error::from(refused).code, "WORKLOAD_IDENTITY_UNAVAILABLE");
+            assert!(recorder.seen.lock().expect("recorder").is_empty());
+            sent.transport(recorder.clone())
+                .send(to(PUBLIC))
+                .await
+                .expect_err("recorded failure");
+            assert_eq!(recorder.seen.lock().expect("recorder").len(), 1);
+        }
+    }
+
+    #[test]
+    fn a_public_read_lane_doing_its_own_io_is_refused_the_fleet() {
+        let fleet = http::Uri::from_static("https://billing.prod.svc/pkg.Service/Method");
+        let platform = api_bones::connect::PublicReadTransport::new(
+            HttpTransport::h2c(),
+            HttpTransport::h2c(),
+            std::collections::HashMap::default(),
+        );
+        assert!(foreign_to_the_fleet(&platform, &fleet).is_none());
+        let foreign_lane = api_bones::connect::PublicReadTransport::new(
+            HttpTransport::h2c(),
+            Recorder::default(),
+            std::collections::HashMap::default(),
+        );
+        assert!(foreign_to_the_fleet(&foreign_lane, &fleet).is_some());
     }
 
     #[derive(Debug)]
@@ -872,6 +942,12 @@ mod tests {
     /// `broken`.
     #[derive(Clone)]
     struct Breaking(Arc<Mutex<Option<ConnectError>>>);
+
+    impl SendsThrough for Breaking {
+        fn sends_through(&self, visit: &mut dyn FnMut(&dyn std::any::Any)) {
+            visit(self);
+        }
+    }
 
     impl ClientTransport for Breaking {
         type ResponseBody = Failing<ConnectError>;

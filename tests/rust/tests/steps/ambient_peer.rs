@@ -7,7 +7,9 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
+use api_bones::connect::Idempotency;
 use api_bones_rt::Instant;
+use api_bones_sdk::call::CallEnv;
 use api_bones_transport::anchor::{ServerAnchor, destination_refusal};
 use api_bones_transport::identity::{Refusal, in_fleet_label};
 use api_bones_transport::{
@@ -17,12 +19,13 @@ use api_bones_transport::{
 use brefwiz_cucumber_steps::{assert_refused_with, record_refusal};
 use bytes::Bytes;
 use connectrpc::client::{ClientBody, ClientTransport, full_body};
-use connectrpc::{ConnectError, ErrorCode, rustls};
+use connectrpc::{ConnectError, ErrorCode};
 use cucumber::{given, then, when};
 use http::Request;
 use http_body_util::BodyExt as _;
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair, KeyUsagePurpose, SanType};
 
+use super::anchored_peer::{Seen, mutual_tls_acceptor, refusal_of, widget_attempt};
 use super::fleet_connect_bound::source_chain;
 use crate::world::{
     AmbientPeerWorld, AnchoredCa, AnchoredPeer, WorkloadApi, assert_no_workload_api,
@@ -38,7 +41,7 @@ fn socket() -> &'static std::path::Path {
 
 /// This host's own name, which has the shape of a workload of the fleet and
 /// must resolve to an address a peer may be reached at.
-fn fleet_host() -> String {
+pub(super) fn fleet_host() -> String {
     let name = std::fs::read_to_string("/proc/sys/kernel/hostname")
         .or_else(|_| {
             std::process::Command::new("hostname")
@@ -185,24 +188,7 @@ async fn given_peer(world: &mut AmbientPeerWorld, name: String, certificate: Str
             leaf(ca, &[id], IsCa::NoCa)
         }
     };
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let mut clients = rustls::RootCertStore::empty();
-    clients.add(ca.cert.der().clone()).expect("client root");
-    let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
-        Arc::new(clients),
-        Arc::clone(&provider),
-    )
-    .build()
-    .expect("client verifier");
-    let key = rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der());
-    let mut server = rustls::ServerConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .expect("versions")
-        .with_client_cert_verifier(verifier)
-        .with_single_cert(vec![cert.der().clone()], key.into())
-        .expect("server config");
-    server.alpn_protocols = vec![b"h2".to_vec()];
-    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(server));
+    let acceptor = mutual_tls_acceptor(&ca.cert, &cert, &key);
     world
         .peers
         .insert(name, AnchoredPeer::start("0.0.0.0", acceptor).await);
@@ -239,6 +225,7 @@ fn ambient(world: &AmbientPeerWorld) -> HttpTransport {
 fn given_transport(world: &mut AmbientPeerWorld, id: String) {
     world.accepts = id;
     world.transport = Some(ambient(world));
+    world.env = Some(CallEnv::anonymous());
 }
 
 fn peer<'a>(world: &'a AmbientPeerWorld, name: &str) -> &'a AnchoredPeer {
@@ -522,4 +509,30 @@ fn then_connections(world: &mut AmbientPeerWorld, name: String, count: usize) {
         peer(world, &name).log.connections.load(Ordering::SeqCst),
         count
     );
+}
+
+#[when(expr = "a generated client gets a widget from the fleet peer {string}")]
+async fn when_get_widget(world: &mut AmbientPeerWorld, name: String) {
+    let url = format!("https://{}:{}", fleet_host(), peer(world, &name).port);
+    let (config, bound) = world
+        .env
+        .as_ref()
+        .expect("no client environment given")
+        .at(&url)
+        .expect("an https peer is bound");
+    world.env = Some(bound);
+    let seen = Seen::default();
+    let attempt = widget_attempt(transport(world).clone(), config, Arc::clone(&seen));
+    let ended = world
+        .env
+        .as_ref()
+        .expect("a bound environment")
+        .call("contract.v1.WidgetsService", "GetWidget")
+        .unary(Idempotency::NonIdempotent, attempt)
+        .await;
+    let outcome = ended
+        .map(|()| 200)
+        .map_err(|unsent| refusal_of(unsent, &seen));
+    record(world, &outcome);
+    world.outcome = Some(outcome);
 }

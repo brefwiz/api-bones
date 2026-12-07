@@ -374,7 +374,7 @@ sdk_surfaces:
     targets:
       rust:
         delivery: package
-        packages: [api-bones-transport, api-bones-sdk]
+        packages: [api-bones, api-bones-transport, api-bones-sdk]
   # Mutual TLS between workloads of the fleet over the SPIFFE Workload API
   # (`HttpTransport::ambient_with`, feature `ambient`). The contract runs the
   # native transport; the Node exchange's constructor of the same name is
@@ -384,7 +384,7 @@ sdk_surfaces:
     targets:
       rust:
         delivery: package
-        packages: [api-bones-transport]
+        packages: [api-bones-transport, api-bones-sdk]
   # Page iteration on generated platform clients in Rust and TypeScript. The
   # Rust paging glue of a generated client is emitted by api-bones-automation
   # (emit_rust_paging), so that crate ships this surface's Rust target too.

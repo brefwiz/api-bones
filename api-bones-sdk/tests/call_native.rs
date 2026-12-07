@@ -2118,6 +2118,12 @@ mod body_failure_facts {
     #[derive(Clone)]
     struct Breaking(ConnectError);
 
+    impl api_bones::connect::SendsThrough for Breaking {
+        fn sends_through(&self, visit: &mut dyn FnMut(&dyn std::any::Any)) {
+            visit(self);
+        }
+    }
+
     impl ClientTransport for Breaking {
         type ResponseBody = Failing;
         type Error = ConnectError;

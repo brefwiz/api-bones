@@ -18,6 +18,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use api_bones::connect::SendsThrough;
 use connectrpc::ConnectError;
 use connectrpc::client::{
     BoxFuture, ClientBody, ClientTransport, DEFAULT_ESTABLISHMENT_TIMEOUT,
@@ -34,7 +35,7 @@ use crate::client_identity::{ClientIdentity, ClientPresentation, PeerPin};
 use crate::conn::Lifecycle;
 use crate::connector::Connector;
 use crate::cookies::Visit;
-use crate::identity::Refusal;
+use crate::identity::{Refusal, unidentified_refusal};
 use crate::policy::{PeerPolicy, Policed};
 use crate::pool::Pool;
 use crate::socket::{Probe, Unfinished};
@@ -51,6 +52,9 @@ pub struct HttpTransport {
     connections: Connections,
     /// What an anchored transport keeps to.
     anchoring: Option<Arc<Anchoring>>,
+    /// Whether the connections offer a client certificate of the transport's
+    /// own, without which no workload of the fleet is called.
+    presents_certificate: bool,
 }
 
 /// Where the connections of a transport are.
@@ -268,8 +272,16 @@ impl HttpTransport {
         Self {
             mode,
             anchoring: None,
+            presents_certificate: true,
             connections: Connections::Ambient(Arc::new(ambient)),
         }
+    }
+
+    /// The [`unidentified_refusal`] of a send to `uri` when the transport has
+    /// no client certificate for it.
+    fn unidentified(&self, uri: &Uri) -> Option<ConnectError> {
+        let host = uri.host().filter(|_| !self.presents_certificate)?;
+        unidentified_refusal(uri.scheme_str().unwrap_or_default(), host)
     }
 
     /// The one anchored constructor every public one funnels into.
@@ -289,6 +301,7 @@ impl HttpTransport {
         }
         Self {
             mode: Mode::Anchored,
+            presents_certificate: identity.is_some(),
             anchoring: Some(Arc::new(Anchoring {
                 anchor,
                 identity,
@@ -316,9 +329,13 @@ impl HttpTransport {
             Arc::new(config)
         });
         let (tcp, establishment) = mode.bounds();
+        let presents_certificate = tls
+            .as_ref()
+            .is_some_and(|config| config.client_auth_cert_resolver.has_certs());
         Self {
             mode,
             anchoring: None,
+            presents_certificate,
             connections: Connections::Held(Arc::new(Pool::new(
                 Connector::new(tls, tcp, establishment),
                 mode.lifecycle(),
@@ -332,6 +349,12 @@ impl fmt::Debug for HttpTransport {
         f.debug_struct("HttpTransport")
             .field("mode", &self.mode.as_str())
             .finish_non_exhaustive()
+    }
+}
+
+impl SendsThrough for HttpTransport {
+    fn sends_through(&self, visit: &mut dyn FnMut(&dyn std::any::Any)) {
+        visit(self);
     }
 }
 
@@ -385,7 +408,11 @@ impl ClientTransport for HttpTransport {
                 "the request is pinned to a peer set and presents no client identity to root it",
             ))));
         }
-        if let Some(refusal) = self.mode.refuse(request.uri()) {
+        if let Some(refusal) = self
+            .mode
+            .refuse(request.uri())
+            .or_else(|| self.unidentified(request.uri()))
+        {
             return Box::pin(std::future::ready(Err(refusal)));
         }
         let (mut head, body) = request.into_parts();
@@ -574,6 +601,29 @@ mod tests {
         let https: Uri = "https://peer.test:8443".parse().expect("uri");
         assert!(Mode::Anchored.refuse(&https).is_none());
         assert_eq!(Mode::Anchored.as_str(), "anchored");
+    }
+
+    #[test]
+    fn without_a_client_certificate_the_fleet_is_refused_and_not_retried() {
+        let transport = HttpTransport::h2c();
+        for (url, code) in [
+            (
+                "https://billing.prod.svc.cluster.local:8443",
+                crate::identity::WORKLOAD_IDENTITY_UNAVAILABLE,
+            ),
+            (
+                "http://billing.prod.svc",
+                crate::identity::INSECURE_IN_FLEET,
+            ),
+        ] {
+            let uri: Uri = url.parse().expect("uri");
+            let refused = transport.unidentified(&uri).expect("refused");
+            let info = api_bones::connect::error_info(&refused).expect("info");
+            assert_eq!(info.code, code, "{url}");
+            assert!(api_bones::connect::is_local_peer_refusal(&refused), "{url}");
+        }
+        let public: Uri = "https://api.example.com".parse().expect("uri");
+        assert!(transport.unidentified(&public).is_none());
     }
 
     #[test]

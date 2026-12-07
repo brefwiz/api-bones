@@ -45,6 +45,7 @@ use http::header::{CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_TYPE};
 use http::{HeaderMap, Method, Request, Response, Uri};
 use http_body_util::BodyExt as _;
 
+use super::SendsThrough;
 use super::precondition_client::{UnsupportedPolicySchema, check_policy_schema};
 
 /// Hard ceiling on a GET URL, and on any method's declared budget. A policy
@@ -438,6 +439,12 @@ impl<T> GetReadTransport<T> {
     }
 }
 
+impl<T: SendsThrough> SendsThrough for GetReadTransport<T> {
+    fn sends_through(&self, visit: &mut dyn FnMut(&dyn std::any::Any)) {
+        self.inner.sends_through(visit);
+    }
+}
+
 impl<T> ClientTransport for GetReadTransport<T>
 where
     T: ClientTransport,
@@ -490,6 +497,13 @@ impl<C, A> PublicReadTransport<C, A> {
             anonymous_lane,
             policy: Arc::new(policy),
         }
+    }
+}
+
+impl<C: SendsThrough, A: SendsThrough> SendsThrough for PublicReadTransport<C, A> {
+    fn sends_through(&self, visit: &mut dyn FnMut(&dyn std::any::Any)) {
+        self.credentialed.sends_through(visit);
+        self.anonymous_lane.sends_through(visit);
     }
 }
 
@@ -1258,5 +1272,40 @@ mod tests {
             assert_eq!(seen[1].0, Method::POST);
             assert_eq!(seen[1].2.get("if-match").unwrap(), "*");
         }
+    }
+
+    /// Does its own I/O, so it visits itself.
+    impl SendsThrough for Recorder {
+        fn sends_through(&self, visit: &mut dyn FnMut(&dyn std::any::Any)) {
+            visit(self);
+        }
+    }
+
+    /// The addresses of the recorders a send of `transport` is made through.
+    fn visited(transport: &impl SendsThrough) -> Vec<*const Recorder> {
+        let mut seen = Vec::new();
+        transport.sends_through(&mut |through| {
+            let recorder = through.downcast_ref::<Recorder>().expect("a recorder");
+            seen.push(std::ptr::from_ref(recorder));
+        });
+        seen
+    }
+
+    #[test]
+    fn a_get_read_wrapper_reports_the_transport_it_sends_through() {
+        let transport = wrapped(&Recorder::default());
+        assert_eq!(visited(&transport), [std::ptr::from_ref(&transport.inner)]);
+    }
+
+    #[test]
+    fn a_public_read_wrapper_reports_both_transports_it_sends_through() {
+        let transport = public(&Recorder::default(), &Recorder::default());
+        assert_eq!(
+            visited(&transport),
+            [
+                std::ptr::from_ref(&transport.credentialed),
+                std::ptr::from_ref(&transport.anonymous_lane),
+            ]
+        );
     }
 }
