@@ -50,6 +50,8 @@ mod first_page;
 mod fleet;
 #[path = "steps/host_capability.rs"]
 mod host_capability;
+#[path = "steps/list_collect.rs"]
+mod list_collect;
 #[path = "steps/object.rs"]
 mod object;
 #[path = "steps/stream.rs"]
@@ -58,6 +60,8 @@ mod stream;
 mod support;
 #[path = "steps/ticks.rs"]
 mod ticks;
+#[path = "steps/typed_errors.rs"]
+mod typed_errors;
 #[path = "steps/violations.rs"]
 mod violations;
 
@@ -586,6 +590,43 @@ impl fmt::Debug for OpenedNumbers {
     }
 }
 
+/// A second loopback address of the lane's server and the connections it has
+/// accepted.
+#[derive(Debug)]
+struct OtherAddress {
+    url: String,
+    accepted: Arc<AtomicUsize>,
+}
+
+/// Listens on a fresh loopback port, counting each connection and relaying it to
+/// `server`. The listener lives as long as the process: connections are shared
+/// by origin for that long, so its port must not serve a later scenario.
+async fn relay(server: SocketAddr) -> OtherAddress {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("the loopback relay binds");
+    let address = listener
+        .local_addr()
+        .expect("the loopback relay has an address");
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let counted = accepted.clone();
+    tokio::spawn(async move {
+        while let Ok((mut inbound, _)) = listener.accept().await {
+            counted.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                let mut outbound = tokio::net::TcpStream::connect(server)
+                    .await
+                    .expect("the lane's server accepts");
+                let _ = tokio::io::copy_bidirectional(&mut inbound, &mut outbound).await;
+            });
+        }
+    });
+    OtherAddress {
+        url: format!("http://{address}"),
+        accepted,
+    }
+}
+
 /// The numbers client of the caller's one session, shown by what it is.
 struct Session<T>(T);
 
@@ -633,6 +674,8 @@ pub struct SdkCallWorld {
     walk_over: bool,
     /// The numbers of the pages the caller received, in order.
     items_read: Vec<u32>,
+    /// Every number of the list the caller collected whole.
+    collected: Option<list_collect::Collected>,
     /// The first page the caller read on its own.
     first_page: Option<Page<Number>>,
     /// The list the caller opened and reads page by page.
@@ -663,6 +706,8 @@ pub struct SdkCallWorld {
     cache_owners: Vec<Identity>,
     /// Whether each page the caller read came from the revision cache.
     pages_cached: Vec<bool>,
+    /// What the call whose refusal arguments are read answered.
+    typed_answer: Option<Result<L2Widget, Error>>,
     /// Why the call, the chunk, a page or a tick was refused.
     refusal: Option<Error>,
     /// What the last static function or constant the caller used answered.
@@ -672,6 +717,8 @@ pub struct SdkCallWorld {
     /// The page size the caller's numbers client asks for when a call names
     /// none.
     default_page_size: Option<u32>,
+    /// The scenario's other address of the server, once asked for.
+    other_address: Option<OtherAddress>,
     /// The views and the client of the object scenarios.
     objects: object::Objects,
     /// The base address the caller's clients are built at instead of the
@@ -1276,14 +1323,76 @@ fn opened_numbers_client(world: &SdkCallWorld) -> api_bones_test_service_l2::Num
         .clone()
 }
 
-#[when(expr = "the caller gets the widget {string} through the opened SDK")]
-async fn when_get_opened(world: &mut SdkCallWorld, id: String) {
-    let client = opened_widgets_client(world);
-    get_widget_through(world, &client, id).await;
+/// Opens the SDK at the scenario's other address of the server, its numbers
+/// client defaulting to `default_page_size`.
+async fn open_elsewhere(world: &mut SdkCallWorld, default_page_size: Option<u32>) {
+    if world.other_address.is_none() {
+        let server = world.address.expect("a Given started the lane's server");
+        world.other_address = Some(relay(server).await);
+    }
+    let url = world.other_address.as_ref().map(|other| other.url.clone());
+    world.default_page_size = default_page_size;
+    open_sdk(world, url.as_deref());
 }
 
+#[given("the caller opens the SDK at another address of the server")]
+async fn given_open_elsewhere(world: &mut SdkCallWorld) {
+    open_elsewhere(world, None).await;
+}
+
+#[given(
+    expr = "the caller opens the SDK at another address of the server with the default page size {int}"
+)]
+async fn given_open_elsewhere_sized(world: &mut SdkCallWorld, size: u32) {
+    open_elsewhere(world, Some(size)).await;
+}
+
+#[given("the caller opens the SDK")]
+fn given_opened(world: &mut SdkCallWorld) {
+    let url = base_url(world);
+    open_sdk(world, Some(&url));
+}
+
+#[given("a second SDK has filled the revision cache with the numbers list")]
+async fn given_second_sdk_filled(world: &mut SdkCallWorld) {
+    given_cached_numbers(world).await;
+}
+
+#[then(expr = "the other address accepted {int} connection\\(s)")]
+fn then_other_address_accepted(world: &mut SdkCallWorld, count: usize) {
+    let other = world
+        .other_address
+        .as_ref()
+        .expect("a step opened the SDK at another address");
+    assert_eq!(other.accepted.load(Ordering::SeqCst), count);
+}
+
+#[then(expr = "the server was asked for pages of {int} and then of {int}")]
+fn then_asked_page_sizes(world: &mut SdkCallWorld, first: u32, second: u32) {
+    assert!(
+        !world.pages_read.is_empty(),
+        "the second listing answered no page"
+    );
+    let asked: Vec<u32> = world.seen().iter().map(|seen| seen.page_size).collect();
+    assert_eq!(asked, [first, second]);
+}
+
+#[given(expr = "the caller gets the widget {string} through the opened SDK")]
+#[when(expr = "the caller gets the widget {string} through the opened SDK")]
+async fn when_get_opened(world: &mut SdkCallWorld, id: String) {
+    world.widget = None;
+    let client = opened_widgets_client(world);
+    match client.get_widget(id).await {
+        Ok(widget) => world.widget = Some(widget),
+        Err(error) => world.refusal = Some(error),
+    }
+}
+
+#[given("the caller lists the numbers through the opened SDK")]
 #[when("the caller lists the numbers through the opened SDK")]
 async fn when_list_opened(world: &mut SdkCallWorld) {
+    world.pages_read.clear();
+    world.pages_cached.clear();
     let size = world.default_page_size;
     let client = opened_numbers_client(world).with_default_page_size(size);
     list_and_read(world, &client, None).await;
@@ -1304,9 +1413,12 @@ async fn list_and_read(
 async fn read_every_page(world: &mut SdkCallWorld, list: &Handle<Page<Number>>) {
     loop {
         match list.next().await {
-            Ok(Some(page)) => world
-                .pages_read
-                .push(page.items.iter().map(|number| number.value).collect()),
+            Ok(Some(page)) => {
+                world.pages_cached.push(page.from_cache);
+                world
+                    .pages_read
+                    .push(page.items.iter().map(|number| number.value).collect());
+            }
             Ok(None) => return,
             Err(error) => {
                 world.refusal = Some(error);
@@ -1922,6 +2034,12 @@ fn then_refusal_names_wait(world: &mut SdkCallWorld, millis: u64) {
         Some(Duration::from_millis(millis)),
         "refused with {error:?}"
     );
+}
+
+#[then("the refusal may be retried")]
+fn then_refusal_may_be_retried(world: &mut SdkCallWorld) {
+    let error = world.refusal.as_ref().expect("the call was refused");
+    assert!(error.retryable(), "refused with {error:?}");
 }
 
 #[then("the call is refused as unauthenticated")]

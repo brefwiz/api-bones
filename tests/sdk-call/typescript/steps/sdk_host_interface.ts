@@ -78,7 +78,7 @@ function keepUnclaim(world: SdkCallWorld, answer: (secret: string) => unknown): 
  * the function it answers stops keeping them once the turns after the call
  * have ended.
  */
-function watchProcess(kept: Kept): () => Promise<void> {
+function watchProcess(kept: Pick<Kept, "output" | "unhandled">): () => Promise<void> {
   const streams = [process.stdout, process.stderr];
   const writes = streams.map((stream) => stream.write);
   const record = (reason: unknown) => void kept.unhandled.push(reason);
@@ -248,8 +248,12 @@ Then("the claims were asked once, about the widget {string} at {int}", function 
   assert.deepEqual(keptBy(this).asked, [[id, BigInt(atUnix)]]);
 });
 
-/** Labels that record what they are asked and then do `answer`. */
-function keepLabels(world: SdkCallWorld, answer: ((kept: Kept) => unknown) | null | undefined): WidgetLabels {
+/** Labels that record what they are asked and then do `answer`, or `card` when asked for a card. */
+function keepLabels(
+  world: SdkCallWorld,
+  answer: ((kept: Kept) => unknown) | null | undefined,
+  card: ((kept: Kept, widgetId: string) => unknown) | undefined = answer ?? undefined,
+): WidgetLabels {
   const kept: Kept = { ...fresh(undefined), secret: `labels-secret-${randomUUID()}` };
   // `undefined` is a host object without the member; `null` is no object.
   const labels =
@@ -263,14 +267,43 @@ function keepLabels(world: SdkCallWorld, answer: ((kept: Kept) => unknown) | nul
               kept.signals.push(signal);
               return answer(kept);
             },
+            card(widgetId: string, signal: AbortSignal): unknown {
+              kept.labelsAsked.push(widgetId);
+              kept.signals.push(signal);
+              return card!(kept, widgetId);
+            },
           };
   scenarios.set(world, kept);
+  world.processKept = kept;
   return labels as WidgetLabels;
 }
 
 const bytesOf = (text: string | undefined): Uint8Array => new TextEncoder().encode(text);
 
 const pending = () => new Promise<never>(() => {});
+
+const cardOf = (kept: Kept, widgetId: string) => ({ id: widgetId, name: kept.label });
+
+const CARD_FAULTS: Record<string, (kept: Kept) => unknown> = {
+  "throws the secret": (kept) => {
+    throw new Error(kept.secret);
+  },
+  "rejects with the secret": (kept) => Promise.reject(new Error(kept.secret)),
+  "resolves to the secret": (kept) => Promise.resolve(kept.secret),
+  "returns the secret as text": (kept) => kept.secret,
+  "answers null": () => null,
+  "answers an array": () => [],
+};
+
+Given(/^the caller watches widget labels whose card (throws the secret|rejects with the secret|resolves to the secret|returns the secret as text|answers null|answers an array)$/, async function (this: SdkCallWorld, fault: string) {
+  const labels = keepLabels(this, pending, CARD_FAULTS[fault]);
+  this.labelWatch = (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize })).widgetsClient.watchLabels(labels);
+});
+
+Given("the caller watches widget labels that lack the card member", async function (this: SdkCallWorld) {
+  const labels = keepLabels(this, undefined);
+  this.labelWatch = (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize })).widgetsClient.watchLabels(labels);
+});
 
 const LABEL_FAULTS: Record<string, ((kept: Kept) => unknown) | null | undefined> = {
   "widget labels whose label throws the secret": (kept) => {
@@ -285,36 +318,31 @@ const LABEL_FAULTS: Record<string, ((kept: Kept) => unknown) | null | undefined>
 
 Given(/^the caller watches (widget labels whose label (?:throws the secret|rejects with the secret|resolves to the secret|returns the secret as text)|widget labels that lack the label member|null in place of the widget labels)$/, async function (this: SdkCallWorld, fault: string) {
   const labels = keepLabels(this, LABEL_FAULTS[fault]);
-  const sdk = await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize });
-  this.labelWatch = sdk.widgetsClient.watchLabels(labels);
+  this.labelWatch = (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize })).widgetsClient.watchLabels(labels);
 });
 
 Given("the caller watches widget labels that answer {string} at once", async function (this: SdkCallWorld, label: string) {
-  const labels = keepLabels(this, (kept) => bytesOf(kept.label));
+  const labels = keepLabels(this, (kept) => bytesOf(kept.label), cardOf);
   keptBy(this).label = label;
-  const sdk = await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize });
-  this.labelWatch = sdk.widgetsClient.watchLabels(labels);
+  this.labelWatch = (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize })).widgetsClient.watchLabels(labels);
 });
 
 Given("the caller watches widget labels that answer {string} after a delay", async function (this: SdkCallWorld, label: string) {
-  const labels = keepLabels(this, (kept) => delay(5).then(() => bytesOf(kept.label)));
+  const labels = keepLabels(this, (kept) => delay(5).then(() => bytesOf(kept.label)), (kept, id) => delay(5).then(() => cardOf(kept, id)));
   keptBy(this).label = label;
-  const sdk = await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize });
-  this.labelWatch = sdk.widgetsClient.watchLabels(labels);
+  this.labelWatch = (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize })).widgetsClient.watchLabels(labels);
 });
 
 Given("the caller watches widget labels that cannot answer", async function (this: SdkCallWorld) {
   const labels = keepLabels(this, () => {
     throw new Error("the labels are broken");
   });
-  const sdk = await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize });
-  this.labelWatch = sdk.widgetsClient.watchLabels(labels);
+  this.labelWatch = (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize })).widgetsClient.watchLabels(labels);
 });
 
 Given("the caller watches widget labels that stay pending", async function (this: SdkCallWorld) {
   const labels = keepLabels(this, pending);
-  const sdk = await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize });
-  this.labelWatch = sdk.widgetsClient.watchLabels(labels);
+  this.labelWatch = (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize })).widgetsClient.watchLabels(labels);
 });
 
 When("the labels now keep {string}", function (this: SdkCallWorld, label: string) {
@@ -347,6 +375,22 @@ When("the caller reads the label of the widget {string} within {int} millisecond
   }
 });
 
+When("the caller reads the card of the widget {string} through the SDK", async function (this: SdkCallWorld, id: string) {
+  const unwatch = watchProcess(this.processKept!);
+  this.cardRead = undefined;
+  try {
+    this.cardRead = await this.labelWatch!.readCard(id);
+  } catch (error) {
+    this.refusal = error;
+  } finally {
+    await unwatch();
+  }
+});
+
+Then("the card read is of the widget {string}, named {string}", function (this: SdkCallWorld, id: string, name: string) {
+  assert.deepEqual([this.cardRead?.id, this.cardRead?.name], [id, name]);
+});
+
 Then("the label read is {string}", function (this: SdkCallWorld, label: string) {
   assert.deepEqual(this.labelRead, new TextEncoder().encode(label));
 });
@@ -357,6 +401,7 @@ Then("the labels were asked about the widget {string} {int} time\\(s\\)", functi
 
 Then("the read is refused SERVICE_UNAVAILABLE with {string}", function (this: SdkCallWorld, message: string) {
   assert.equal(this.labelRead, undefined);
+  assert.equal(this.cardRead, undefined);
   const refusal = this.refusal as { code?: string; platform?: string; message?: string } | undefined;
   assert.ok(refusal, "the read was refused");
   assert.equal(refusal.code, "SERVICE_UNAVAILABLE");

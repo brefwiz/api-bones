@@ -35,6 +35,7 @@ pub mod relay;
 mod span;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod test_pages;
+mod transport;
 
 /// The version of the boundary this core speaks: the messages of
 /// `bones.sdk.v1` and the export shapes of the generated wrappers. A wrapper
@@ -48,6 +49,10 @@ pub const BOUNDARY: u32 = 3;
 /// no bound, retry or single-flight on it: the Layer 2 that asks drops it when
 /// it stops waiting. `Send` natively, not on `wasm32`.
 pub type HostBytes<'a> = api_bones_rt::BoxFuture<'a, Result<Vec<u8>, HostUnavailable>>;
+
+/// What a host interface method that answers a proto message returns: the
+/// message `M`, or [`HostUnavailable`]. Bounded and `Send` as [`HostBytes`].
+pub type HostMessage<'a, M> = api_bones_rt::BoxFuture<'a, Result<M, HostUnavailable>>;
 
 pub use api_bones_rt::NoRandomSource;
 /// The supertraits of a host interface an export may retain.
@@ -73,3 +78,4 @@ pub use span::{
     ActiveSpan, Attributes, SpanEnd, SpanKind, SpanSink, SpanStart, SpanStarted, SpanStatus,
     Traceparent, Tracer,
 };
+pub use transport::shared_transport;

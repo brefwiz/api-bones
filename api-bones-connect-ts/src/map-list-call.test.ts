@@ -18,12 +18,18 @@ function source(pagesOut: Page<number>[], fail?: Error, chosen?: (pages: 0 | 1) 
     span: { marker: "span" } as never,
     pages: () => gen(),
     items: async function* () { for await (const p of gen()) yield* p.items; },
+    collectAll: async () => { const all: number[] = []; for await (const p of gen()) all.push(...p.items); return all; },
     firstPage: async () => pagesOut[0]!,
     withPrefetch(pages) { chosen?.(pages); return this; },
   };
 }
 
 describe("mapListCall", () => {
+  it("maps a collected list", async () => {
+    const mapped = mapListCall(source([page([1, 2], true), page([3], false)]), (n) => `v${n}`);
+    expect(await mapped.collectAll()).toEqual(["v1", "v2", "v3"]);
+  });
+
   it("maps items and keeps page metadata", async () => {
     const mapped = mapListCall(source([page([1, 2], true), page([3], false)]), (n) => `v${n}`);
     const seen: Page<string>[] = [];

@@ -25,7 +25,9 @@
 //! a host that cannot answer. A returned rejection is swallowed, never read.
 //! One declared to return `HostBytes<'_>` passes its host an `AbortSignal`
 //! last and accepts a `Uint8Array`, returned or resolved; every other answer
-//! is a host that cannot answer, and nothing of it is read.
+//! is a host that cannot answer, and nothing of it is read. One declared to
+//! return `HostMessage<'_, M>` is asked the same way for the encoding of `M`,
+//! which the generated wrapper makes of the object the host answers.
 
 /// The host's credential answer is not usable: it is not a function, not
 /// bytes, or ends before it names an answer. The call fails closed with
@@ -59,13 +61,13 @@ mod browser {
     use web_sys::AbortController;
 
     use super::{unanswered, unreadable};
-    use crate::HostBytes;
     use crate::boundary::credential_read;
     use crate::call::jar::JarCell;
     use crate::call::web_signals::WebSignals;
-    use crate::call::{CallEnv, HostStore, Notify, StoreFault, StoreScope};
+    use crate::call::{CallEnv, HostStore, Notify, Restated, StoreFault, StoreScope};
     use crate::error::HostUnavailable;
     use crate::span::JsSink;
+    use crate::{HostBytes, HostMessage};
 
     /// The host member that holds the store of each scope.
     const STORES: [(StoreScope, &str); 2] = [
@@ -188,6 +190,25 @@ mod browser {
                     .and_then(|answer| answer.dyn_into::<Uint8Array>().ok())
                     .map(|bytes| bytes.to_vec())
                     .ok_or(HostUnavailable)
+            })
+        }
+
+        /// The message the host's `method` answers `args`, asked as
+        /// [`HostInterface::ask_bytes`] does.
+        ///
+        /// # Errors
+        ///
+        /// [`HostUnavailable`] in every case [`HostInterface::ask_bytes`]
+        /// gives it, and when the bytes are not an `M`.
+        #[must_use]
+        pub fn ask_message<M: buffa::Message + Default + 'static>(
+            &self,
+            method: &str,
+            args: &[JsValue],
+        ) -> HostMessage<'_, M> {
+            let bytes = self.ask_bytes(method, args);
+            Box::pin(async move {
+                crate::__private::decode_strict::<M>(&bytes.await?).map_err(|_| HostUnavailable)
             })
         }
     }
@@ -433,7 +454,8 @@ mod browser {
         /// [`CallEnv::store`]; `cookieJar` is the session the env calls as,
         /// bound to its page origin by [`CallEnv::at`]; `clientIdentity` is
         /// the certificate every send presents, and an env holding one keeps a
-        /// revision cache of its own. Once bound with [`CallEnv::at`], the envs of
+        /// revision cache of its own; [`CallEnv::presenting_transport`] reads
+        /// it again for every request. Once bound with [`CallEnv::at`], the envs of
         /// one host share the end of their session with the other instances of
         /// the origin through `durableStore`, `channel` and `onResume`, and
         /// `unauthenticated()` is told of each end once. Every call of the env shares the instance's one
@@ -464,6 +486,8 @@ mod browser {
                 .filter(JsValue::is_object)
                 .map(|cell| Arc::new(WebJar(cell)) as Arc<dyn JarCell>);
             let presented = client_identity(&host);
+            let stating = host.clone();
+            let restated: Restated = Arc::new(move |()| client_identity(&stating));
             let signals = WebSignals::new(host.clone(), durable, Arc::clone(&notify));
             let env = Self::hosted(
                 credentials,
@@ -476,10 +500,11 @@ mod browser {
                 Some(cell) => env.with_jar_cell(cell),
                 None => env,
             };
-            let env = match presented {
+            let mut env = match presented {
                 Some(presented) => env.stating_presentation(presented),
                 None => env,
             };
+            env.restated = Some(restated);
             stores
                 .into_iter()
                 .fold(env, |env, (scope, store)| match store {

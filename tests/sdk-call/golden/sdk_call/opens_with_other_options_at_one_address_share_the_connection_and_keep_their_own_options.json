@@ -1,0 +1,217 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "6e9cc769fc4c5898d04dad05e6867796b4d9cc7b22c2c54580d50cc85f3153c0",
+  "fixture_sha256": "f4abad128fe68c2ee13d67f10c653e29bc1e6be40cdbe69b327d96802ec6c58a",
+  "feature": "sdk_call",
+  "line": 1192,
+  "title": "Opens with other options at one address share the connection and keep their own options",
+  "steps": [
+    {
+      "text": "the numbers server has the pages \"1,2\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "op": "pages",
+            "pages": [
+              [
+                1,
+                2
+              ]
+            ]
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller opens the SDK at another address of the server with the default page size 5",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "alt",
+          "default_page_size": 5
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        }
+      }
+    },
+    {
+      "text": "the caller lists the numbers through the opened SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "list.open",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "numbers",
+          "method": "list",
+          "args": {}
+        },
+        {
+          "op": "list.span",
+          "id": "o3",
+          "of": "o2"
+        },
+        {
+          "op": "walk",
+          "id": "o4",
+          "of": "o2",
+          "by": "pages",
+          "scoped": "none"
+        }
+      ],
+      "outcome": {
+        "o2": {
+          "kind": "opened"
+        },
+        "o3": {
+          "kind": "span",
+          "traceparent": "@tp1"
+        },
+        "o4": {
+          "items": [
+            1,
+            2
+          ],
+          "kind": "walk",
+          "over": true,
+          "pages": [
+            {
+              "from_cache": false,
+              "has_next": false,
+              "items": [
+                1,
+                2
+              ],
+              "revision": true
+            }
+          ],
+          "refusal": null
+        }
+      }
+    },
+    {
+      "text": "the caller opens the SDK at another address of the server with the default page size 10",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o5",
+          "base": "alt",
+          "default_page_size": 10
+        }
+      ],
+      "outcome": {
+        "o5": {
+          "kind": "opened"
+        }
+      }
+    },
+    {
+      "text": "the caller lists the numbers through the opened SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "list.open",
+          "id": "o6",
+          "sdk": "o5",
+          "client": "numbers",
+          "method": "list",
+          "args": {}
+        },
+        {
+          "op": "list.span",
+          "id": "o7",
+          "of": "o6"
+        },
+        {
+          "op": "walk",
+          "id": "o8",
+          "of": "o6",
+          "by": "pages",
+          "scoped": "none"
+        }
+      ],
+      "outcome": {
+        "o6": {
+          "kind": "opened"
+        },
+        "o7": {
+          "kind": "span",
+          "traceparent": "@tp2"
+        },
+        "o8": {
+          "items": [
+            1,
+            2
+          ],
+          "kind": "walk",
+          "over": true,
+          "pages": [
+            {
+              "from_cache": false,
+              "has_next": false,
+              "items": [
+                1,
+                2
+              ],
+              "revision": true
+            }
+          ],
+          "refusal": null
+        }
+      }
+    },
+    {
+      "text": "the server was asked for pages of 5 and then of 10",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": [
+              5,
+              10
+            ],
+            "op": "page_sizes"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the other address accepted 1 connection(s)",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": 1,
+            "op": "alt_connections"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

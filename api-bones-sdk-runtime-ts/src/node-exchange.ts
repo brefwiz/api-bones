@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { constants as cryptoConstants, createHash } from "node:crypto";
 import * as dns from "node:dns";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import * as http2 from "node:http2";
 import * as net from "node:net";
 import { Duplex } from "node:stream";
@@ -121,6 +121,17 @@ export interface Exchange {
   readonly keysPeers: true;
   /** The text of the file at `path`, or `null` when it is missing or unreadable. */
   readText(path: string): Promise<string | null>;
+  /** The value of the environment variable `name`, or `null` when it is unset. */
+  readEnv(name: string): string | null;
+  /** Whether `path` is a unix socket; false when it cannot be told. */
+  isSocket(path: string): Promise<boolean>;
+  /**
+   * Writes `line` to the unix socket at `path` over a connection of its own and
+   * answers the text up to the first newline. `signal` ends the call and closes
+   * the connection; how long to wait is the core's to say. Rejects with an error
+   * whose `code` is `CONNECT`, `IO`, `TOO_LONG`, `CLOSED` or `ABORTED`.
+   */
+  unixLine(path: string, line: Uint8Array, maxLine: number, signal: AbortSignal): Promise<string>;
 }
 
 /** An exchange with its own session pool. */
@@ -659,6 +670,70 @@ async function readText(path: string): Promise<string | null> {
   }
 }
 
+// Read on every call, so the core sees the environment as it is now.
+function readEnv(name: string): string | null {
+  return process.env[name] ?? null;
+}
+
+async function isSocket(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isSocket();
+  } catch {
+    return false;
+  }
+}
+
+function unixLine(path: string, line: Uint8Array, maxLine: number, signal: AbortSignal): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const failure = (code: string, message: string) => Object.assign(new Error(message), { code });
+    let connection: net.Socket;
+    try {
+      connection = net.createConnection({ path });
+    } catch (cause) {
+      reject(failure("CONNECT", (cause as Error).message));
+      return;
+    }
+    const received: Buffer[] = [];
+    let length = 0;
+    let connected = false;
+    let settled = false;
+    const settle = (outcome: () => void) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", onAbort);
+      connection.destroy();
+      outcome();
+    };
+    const fail = (code: string, message: string) => settle(() => reject(failure(code, message)));
+    const onAbort = () => fail("ABORTED", "the call was aborted");
+    signal.addEventListener("abort", onAbort, { once: true });
+    connection.once("connect", () => {
+      connected = true;
+      connection.write(line);
+    });
+    connection.on("data", (chunk: Buffer) => {
+      const end = chunk.indexOf(0x0a);
+      const part = end < 0 ? chunk : chunk.subarray(0, end);
+      received.push(part);
+      length += part.length;
+      if (length > maxLine) {
+        fail("TOO_LONG", "the answer is too long");
+      } else if (end >= 0) {
+        settle(() => {
+          try {
+            resolve(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(received)));
+          } catch {
+            reject(failure("IO", "the answer is not UTF-8"));
+          }
+        });
+      }
+    });
+    connection.on("error", (cause) => fail(connected ? "IO" : "CONNECT", cause.message));
+    connection.once("close", () => fail("CLOSED", "closed without answering"));
+    if (signal.aborted) onAbort();
+  });
+}
+
 /** A fresh exchange with its own session pool. */
 export function createNodeExchange(): NodeExchange {
   const groups = new Map<string, Group>();
@@ -737,7 +812,7 @@ export function createNodeExchange(): NodeExchange {
     }
   };
   // Frozen: what is installed in the slot, `release` included, cannot be replaced.
-  const exchange: Exchange = Object.freeze(Object.assign(call, { release, keysPeers: true as const, readText }));
+  const exchange: Exchange = Object.freeze(Object.assign(call, { release, keysPeers: true as const, readText, readEnv, isSocket, unixLine }));
 
   return {
     exchange,

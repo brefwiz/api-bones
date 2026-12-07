@@ -47,10 +47,7 @@ pub(super) fn refusal(bytes: &[u8]) -> Refusal {
         violations: decode_call_error(bytes)
             .map(|error| crate::formatted::violations_of(&error))
             .unwrap_or_default(),
-        retryable: matches!(
-            wire.connect_code.as_str(),
-            "unavailable" | "resource_exhausted"
-        ),
+        retryable: decode_call_error(bytes).is_ok_and(|error| error.retryable()),
         wait_ms: wire.retry_after.as_option().map(|wait| {
             let seconds = u64::try_from(wait.seconds).unwrap_or(0);
             let nanos = u64::try_from(wait.nanos).unwrap_or(0);

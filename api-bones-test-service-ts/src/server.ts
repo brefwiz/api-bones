@@ -8,7 +8,7 @@
  * Callers reach the services only over the wire, through the generated
  * wrapper. They script and read the server through a control endpoint on a
  * second address (`POST /reset`, `POST /configure`, `GET /seen`,
- * `GET /unprocessed`, `POST /seen/clear`, `POST /alias`, `POST /ack/<id>`).
+ * `GET /unprocessed`, `POST /seen/clear`, `POST /alias`, `GET /alias/connections`, `POST /ack/<id>`).
  *
  * A CORS preflight (`OPTIONS` naming an `Origin`) is answered on the services'
  * address for loopback origins only; any other origin is refused with no CORS
@@ -85,8 +85,9 @@ function widgetRefusal(refusal: WidgetRefusal): ConnectError {
   let code: Code;
   switch (refusal.code) {
     case "WIDGET_LOCKED":
-      if (refusal.holder === undefined || refusal.until !== undefined) throw new Error("WIDGET_LOCKED names a holder and no instant");
-      args.set("holder", { kind: "string", value: refusal.holder });
+      // With no holder the refusal omits the argument its code declares.
+      if (refusal.until !== undefined) throw new Error("WIDGET_LOCKED names no instant");
+      if (refusal.holder !== undefined) args.set("holder", { kind: "string", value: refusal.holder });
       code = Code.Aborted;
       break;
     case "WIDGET_EMBARGOED": {
@@ -97,6 +98,16 @@ function widgetRefusal(refusal: WidgetRefusal): ConnectError {
       code = Code.FailedPrecondition;
       break;
     }
+    case "SHORT":
+      if (refusal.missingUnits === undefined) throw new Error("SHORT names the missing units");
+      args.set("missing_units", { kind: "int64", value: BigInt(refusal.missingUnits) });
+      code = Code.Aborted;
+      break;
+    case "OVERLOADED":
+      if (refusal.excessKilos === undefined) throw new Error("OVERLOADED names the excess kilos");
+      args.set("excess_kilos", { kind: "double", value: refusal.excessKilos });
+      code = Code.Aborted;
+      break;
     case "WIDGET_RETIRED":
       if (refusal.holder !== undefined || refusal.until !== undefined) throw new Error("WIDGET_RETIRED names no argument");
       code = Code.Aborted;
@@ -105,7 +116,7 @@ function widgetRefusal(refusal: WidgetRefusal): ConnectError {
       throw new Error(`\`${String(refusal.code)}\` is not a code of the test service`);
   }
   const error = new ConnectError("the widget is refused", code);
-  error.details.push({ type: "bones.v1.ErrorInfo", value: encodeErrorInfo({ code: refusal.code, emitter: WIDGET_EMITTER, args }) });
+  error.details.push({ type: "bones.v1.ErrorInfo", value: encodeErrorInfo({ code: refusal.code, emitter: refusal.emitter ?? WIDGET_EMITTER, args }) });
   return error;
 }
 
@@ -509,6 +520,11 @@ class SdkCallServer {
     await new Promise<void>((resolve) => this.#server!.listen(0, "127.0.0.1", resolve));
   }
 
+  /** The connections the other address accepted. */
+  aliasConnections(): number {
+    return this.#alias?.accepted ?? 0;
+  }
+
   /** Opens a second loopback listener onto the same server; its base URL. */
   async startAlias(): Promise<string> {
     if (this.#server === undefined || this.#handle === undefined) throw new Error("the lane's server is not started");
@@ -610,6 +626,8 @@ function controlServer(server: SdkCallServer): Server {
         } else if (route === "POST /seen/clear") {
           server.seen.length = 0;
           reply(200, {});
+        } else if (route === "GET /alias/connections") {
+          reply(200, { accepted: server.aliasConnections() });
         } else if (route === "POST /alias") {
           reply(200, { url: await server.startAlias() });
         } else {

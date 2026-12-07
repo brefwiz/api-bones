@@ -84,7 +84,7 @@ Feature: A Layer 2 crate generates the wrapper of the package its manifest names
     Given a service with the crate "alpha" published as "@acme/alpha"
     And the crate "alpha" takes a host interface whose method answers the error "Other"
     When the wrapper is generated for the crate "alpha"
-    Then the generation is refused with "returns `bool`, `Result<bool, HostUnavailable>` or `HostBytes<'_>`"
+    Then the generation is refused with "returns `bool`, `Result<bool, HostUnavailable>`, `HostBytes<'_>` or `HostMessage<'_, M>` of a generated message"
 
   @state:error
   Scenario: A retained host interface without MaybeSend and MaybeSync is refused

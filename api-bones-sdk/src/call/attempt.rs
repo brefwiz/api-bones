@@ -813,6 +813,7 @@ mod tests {
             bytes_read: Some(2),
             error_code: WireErrorCode::H2InternalError,
             presented: None,
+            certificate: None,
         }
     }
 

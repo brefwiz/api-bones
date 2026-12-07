@@ -11,7 +11,7 @@ import { Judge, Outcomes, Projector, taken } from "./Projector.ts";
 // The scenarios of the feature `sdk_call`: one flat test each, run by the host kit.
 // A scenario of the error catalogs opens its own module instance of the package (`SdkCallKit.freshSdk`).
 // The suite runs as one process (`node --test --test-isolation=none`).
-SdkCallKit.pin("26ebe6f0bc244d0ad5d36510510594b103c7cf4a49a622e8774509f63bd01197", "51911a2a8cc30668b490bb4d1153df75d63cbcdd9a047bdf31f994dc66f0ac3b");
+SdkCallKit.pin("fb33b8534c5937f16a78302f0dc748164a87b3d5dcdc45b2dfbeee343e6b5e38", "770b02c5080c21456bf6022e82ee323c2ac1bbdd4d8f257232a5b56988b92a33");
 
 test("The parts of a widget are listed page by page through the SDK", async () => {
   await SdkCallKit.scenario("The parts of a widget are listed page by page through the SDK", "the_parts_of_a_widget_are_listed_page_by_page_through_the_sdk", 10, null, async (sc) => {
@@ -4808,5 +4808,273 @@ test("A redirect never carries the baggage to another origin", async () => {
     });
     await sc.op({ step: 5, stepText: "the call is refused with the code \"INTERNAL_SERVER_ERROR\" from the emitter \"\" with the platform code \"INTERNAL_SERVER_ERROR\" and the Connect code \"unknown\"", index: 6, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o2", "{\"code\":\"INTERNAL_SERVER_ERROR\",\"connect\":\"unknown\",\"emitter\":\"\",\"platform\":\"INTERNAL_SERVER_ERROR\"}"));
     await sc.fixture({ step: 6, stepText: "the second server saw 0 request(s)", index: 7, op: "fixture", kind: "fixture" }, "{\"eq\":0,\"op\":\"second_count\"}");
+  });
+});
+
+test("A throttled refusal says it may be retried", async () => {
+  await SdkCallKit.scenario("A throttled refusal says it may be retried", "a_throttled_refusal_says_it_may_be_retried", 7, null, async (sc) => {
+    const out = new Outcomes();
+    await sc.fixture({ step: 0, stepText: "the widgets server has the widget \"w1\" named \"Anvil\"", index: 0, op: "fixture", kind: "fixture" }, "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}");
+    await sc.fixture({ step: 1, stepText: "the widgets server refuses the first 1 requests as resource exhausted with a Retry-After of 6 seconds", index: 1, op: "fixture", kind: "fixture" }, "{\"first\":1,\"kind\":\"resource_exhausted\",\"op\":\"refuse\",\"retry_after_s\":6,\"service\":\"widgets\"}");
+    await sc.op({ step: 2, stepText: "the SDK caller is \"ada\" of organization \"acme\"", index: 2, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme"));
+    let r_o1 = await sc.op({ step: 3, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+      const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
+      out.handle(handle);
+      out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    const r_o2 = await sc.op({ step: 3, stepText: "the caller gets the widget \"w1\" through the SDK", index: 4, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+      const started = performance.now();
+      const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
+      out.took(started);
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"RATE_LIMITED\",\"connect\":\"resource_exhausted\",\"formatted\":{\"en\":{\"hint\":\"You're going too fast. Please slow down and try again.\",\"text\":\"Too many requests\"},\"fr\":{\"hint\":\"Vous allez trop vite. Veuillez ralentir et réessayer.\",\"text\":\"Trop de requêtes\"}},\"message\":\"the server is throttling\",\"platform\":\"RATE_LIMITED\",\"retryable\":true,\"wait_ms\":6000}}");
+      return t;
+    });
+    await sc.op({ step: 4, stepText: "the call is refused with the platform code \"RATE_LIMITED\"", index: 5, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o2", "{\"platform\":\"RATE_LIMITED\"}"));
+    await sc.op({ step: 5, stepText: "the refusal may be retried", index: 6, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o2", "{\"retryable\":true}"));
+  });
+});
+
+test("Two opens of the SDK with one session at one address call over one connection", async () => {
+  await SdkCallKit.scenario("Two opens of the SDK with one session at one address call over one connection", "two_opens_of_the_sdk_with_one_session_at_one_address_call_over_one_connection", 8, null, async (sc) => {
+    const out = new Outcomes();
+    await sc.fixture({ step: 0, stepText: "the widgets server has the widget \"w1\" named \"Anvil\"", index: 0, op: "fixture", kind: "fixture" }, "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}");
+    await sc.op({ step: 1, stepText: "the SDK caller is \"ada\" of organization \"acme\"", index: 1, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme"));
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller opens the SDK at another address of the server", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+      // undici reuses a keep-alive socket only one event-loop turn after the response completes.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.altBaseUrl });
+      out.handle(handle);
+      out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    const r_o2 = await sc.op({ step: 3, stepText: "the caller gets the widget \"w1\" through the opened SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+      const started = performance.now();
+      const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
+      out.took(started);
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.value(v, sdk.WidgetSchema), []), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
+      return t;
+    });
+    let r_o3 = await sc.op({ step: 4, stepText: "the caller opens the SDK at another address of the server", index: 4, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+      // undici reuses a keep-alive socket only one event-loop turn after the response completes.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.altBaseUrl });
+      out.handle(handle);
+      out.record("o3", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    const r_o4 = await sc.op({ step: 5, stepText: "the caller gets the widget \"w1\" through the opened SDK", index: 5, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+      const started = performance.now();
+      const t = await taken(() => r_o3.widgetsClient.getWidget("w1"));
+      out.took(started);
+      out.record("o4", await Projector.of(sdk, t, (v) => Projector.value(v, sdk.WidgetSchema), []), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
+      return t;
+    });
+    await sc.op({ step: 6, stepText: "the response is the widget \"w1\" named \"Anvil\"", index: 6, op: "expect.value", kind: "expect" }, () => Judge.value(out, "o4", "{\"id\":\"w1\",\"name\":\"Anvil\"}"));
+    await sc.fixture({ step: 7, stepText: "the other address accepted 1 connection(s)", index: 7, op: "fixture", kind: "fixture" }, "{\"eq\":1,\"op\":\"alt_connections\"}");
+  });
+});
+
+test("Opens with other options at one address share the connection and keep their own options", async () => {
+  await SdkCallKit.scenario("Opens with other options at one address share the connection and keep their own options", "opens_with_other_options_at_one_address_share_the_connection_and_keep_their_own_options", 12, null, async (sc) => {
+    const out = new Outcomes();
+    await sc.fixture({ step: 0, stepText: "the numbers server has the pages \"1,2\"", index: 0, op: "fixture", kind: "fixture" }, "{\"op\":\"pages\",\"pages\":[[1,2]]}");
+    await sc.op({ step: 1, stepText: "the SDK caller is \"ada\" of organization \"acme\"", index: 1, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme"));
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller opens the SDK at another address of the server with the default page size 5", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+      // undici reuses a keep-alive socket only one event-loop turn after the response completes.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.altBaseUrl, defaultPageSize: 5 });
+      out.handle(handle);
+      out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    let r_o2 = await sc.op({ step: 3, stepText: "the caller lists the numbers through the opened SDK", index: 3, op: "list.open", kind: "sdk", member: "list", idiom: "list" }, async () => {
+      const handle = r_o1.numbersClient.list();
+      out.handle(handle);
+      out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    const r_o3 = await sc.op({ step: 3, stepText: "the caller lists the numbers through the opened SDK", index: 4, op: "list.span", kind: "sdk", member: "span?.spanContext()", idiom: "span" }, async () => {
+      const started = performance.now();
+      const t = await taken(() => r_o2.span?.spanContext());
+      out.took(started);
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      return t;
+    });
+    const r_o4 = await sc.op({ step: 3, stepText: "the caller lists the numbers through the opened SDK", index: 5, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
+      const pages: unknown[] = [];
+      const items: unknown[] = [];
+      const started = performance.now();
+      const t = await taken(async () => {
+        for await (const page of r_o2.pages()) {
+          const items0 = [...page.items].map((item) => Projector.item(item, sdk.contract_sdk_v1_NumberSchema, "value"));
+          const room = items0.length;
+          for (const kept of items0.slice(0, room)) items.push(kept);
+          if (items0.length <= room) pages.push(Projector.pageOf(page.items, page.hasNext, page.fromCache, (page.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"));
+        }
+      });
+      out.took(started);
+      const over = t.refusal === undefined;
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[1,2],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":false,\"items\":[1,2],\"revision\":true}],\"refusal\":null}", "o2");
+      return t;
+    });
+    let r_o5 = await sc.op({ step: 4, stepText: "the caller opens the SDK at another address of the server with the default page size 10", index: 6, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+      // undici reuses a keep-alive socket only one event-loop turn after the response completes.
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.altBaseUrl, defaultPageSize: 10 });
+      out.handle(handle);
+      out.record("o5", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    let r_o6 = await sc.op({ step: 5, stepText: "the caller lists the numbers through the opened SDK", index: 7, op: "list.open", kind: "sdk", member: "list", idiom: "list" }, async () => {
+      const handle = r_o5.numbersClient.list();
+      out.handle(handle);
+      out.record("o6", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    const r_o7 = await sc.op({ step: 5, stepText: "the caller lists the numbers through the opened SDK", index: 8, op: "list.span", kind: "sdk", member: "span?.spanContext()", idiom: "span" }, async () => {
+      const started = performance.now();
+      const t = await taken(() => r_o6.span?.spanContext());
+      out.took(started);
+      out.record("o7", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}");
+      return t;
+    });
+    const r_o8 = await sc.op({ step: 5, stepText: "the caller lists the numbers through the opened SDK", index: 9, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
+      const pages: unknown[] = [];
+      const items: unknown[] = [];
+      const started = performance.now();
+      const t = await taken(async () => {
+        for await (const page of r_o6.pages()) {
+          const items0 = [...page.items].map((item) => Projector.item(item, sdk.contract_sdk_v1_NumberSchema, "value"));
+          const room = items0.length;
+          for (const kept of items0.slice(0, room)) items.push(kept);
+          if (items0.length <= room) pages.push(Projector.pageOf(page.items, page.hasNext, page.fromCache, (page.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"));
+        }
+      });
+      out.took(started);
+      const over = t.refusal === undefined;
+      out.record("o8", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[1,2],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":false,\"items\":[1,2],\"revision\":true}],\"refusal\":null}", "o6");
+      return t;
+    });
+    await sc.fixture({ step: 6, stepText: "the server was asked for pages of 5 and then of 10", index: 10, op: "fixture", kind: "fixture" }, "{\"eq\":[5,10],\"op\":\"page_sizes\"}");
+    await sc.fixture({ step: 7, stepText: "the other address accepted 1 connection(s)", index: 11, op: "fixture", kind: "fixture" }, "{\"eq\":1,\"op\":\"alt_connections\"}");
+  });
+});
+
+test("A caller switch seen by one opened SDK leaves the pages another opened SDK cached", async () => {
+  await SdkCallKit.scenario("A caller switch seen by one opened SDK leaves the pages another opened SDK cached", "a_caller_switch_seen_by_one_opened_sdk_leaves_the_pages_another_opened_sdk_cached", 21, null, async (sc) => {
+    const out = new Outcomes();
+    await sc.fixture({ step: 0, stepText: "the numbers server has the pages \"1,2|3\"", index: 0, op: "fixture", kind: "fixture" }, "{\"op\":\"pages\",\"pages\":[[1,2],[3]]}");
+    await sc.op({ step: 1, stepText: "the SDK caller is \"ada\" of organization \"acme\"", index: 1, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme"));
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller opens the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+      const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
+      out.handle(handle);
+      out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    let r_o2 = await sc.op({ step: 3, stepText: "the caller lists the numbers through the opened SDK", index: 3, op: "list.open", kind: "sdk", member: "list", idiom: "list" }, async () => {
+      const handle = r_o1.numbersClient.list();
+      out.handle(handle);
+      out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    const r_o3 = await sc.op({ step: 3, stepText: "the caller lists the numbers through the opened SDK", index: 4, op: "list.span", kind: "sdk", member: "span?.spanContext()", idiom: "span" }, async () => {
+      const started = performance.now();
+      const t = await taken(() => r_o2.span?.spanContext());
+      out.took(started);
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      return t;
+    });
+    const r_o4 = await sc.op({ step: 3, stepText: "the caller lists the numbers through the opened SDK", index: 5, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
+      const pages: unknown[] = [];
+      const items: unknown[] = [];
+      const started = performance.now();
+      const t = await taken(async () => {
+        for await (const page of r_o2.pages()) {
+          const items0 = [...page.items].map((item) => Projector.item(item, sdk.contract_sdk_v1_NumberSchema, "value"));
+          const room = items0.length;
+          for (const kept of items0.slice(0, room)) items.push(kept);
+          if (items0.length <= room) pages.push(Projector.pageOf(page.items, page.hasNext, page.fromCache, (page.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"));
+        }
+      });
+      out.took(started);
+      const over = t.refusal === undefined;
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2");
+      return t;
+    });
+    await sc.op({ step: 4, stepText: "the caller switches to \"bob\" of organization \"acme\"", index: 6, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("bob", "acme"));
+    let r_o5 = await sc.op({ step: 5, stepText: "a second SDK has filled the revision cache with the numbers list", index: 7, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+      const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
+      out.handle(handle);
+      out.record("o5", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    let r_o6 = await sc.op({ step: 5, stepText: "a second SDK has filled the revision cache with the numbers list", index: 8, op: "list.open", kind: "sdk", member: "list", idiom: "list" }, async () => {
+      const handle = r_o5.numbersClient.list();
+      out.handle(handle);
+      out.record("o6", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    const r_o7 = await sc.op({ step: 5, stepText: "a second SDK has filled the revision cache with the numbers list", index: 9, op: "list.span", kind: "sdk", member: "span?.spanContext()", idiom: "span" }, async () => {
+      const started = performance.now();
+      const t = await taken(() => r_o6.span?.spanContext());
+      out.took(started);
+      out.record("o7", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}");
+      return t;
+    });
+    const r_o8 = await sc.op({ step: 5, stepText: "a second SDK has filled the revision cache with the numbers list", index: 10, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
+      const pages: unknown[] = [];
+      const items: unknown[] = [];
+      const started = performance.now();
+      const t = await taken(async () => {
+        for await (const page of r_o6.pages()) {
+          const items0 = [...page.items].map((item) => Projector.item(item, sdk.contract_sdk_v1_NumberSchema, "value"));
+          const room = items0.length;
+          for (const kept of items0.slice(0, room)) items.push(kept);
+          if (items0.length <= room) pages.push(Projector.pageOf(page.items, page.hasNext, page.fromCache, (page.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"));
+        }
+      });
+      out.took(started);
+      const over = t.refusal === undefined;
+      out.record("o8", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o6");
+      return t;
+    });
+    await sc.op({ step: 5, stepText: "a second SDK has filled the revision cache with the numbers list", index: 11, op: "expect.no_error", kind: "expect" }, () => Judge.noError(out, "o8"));
+    await sc.fixture({ step: 5, stepText: "a second SDK has filled the revision cache with the numbers list", index: 12, op: "fixture", kind: "fixture" }, "{\"op\":\"forget\"}");
+    await sc.op({ step: 5, stepText: "a second SDK has filled the revision cache with the numbers list", index: 13, op: "host.forget", kind: "host" }, () => sc.host.forget());
+    await sc.op({ step: 6, stepText: "the caller switches to \"ada\" of organization \"acme\"", index: 14, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme"));
+    let r_o9 = await sc.op({ step: 7, stepText: "the caller lists the numbers through the opened SDK", index: 15, op: "list.open", kind: "sdk", member: "list", idiom: "list" }, async () => {
+      const handle = r_o1.numbersClient.list();
+      out.handle(handle);
+      out.record("o9", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    const r_o10 = await sc.op({ step: 7, stepText: "the caller lists the numbers through the opened SDK", index: 16, op: "list.span", kind: "sdk", member: "span?.spanContext()", idiom: "span" }, async () => {
+      const started = performance.now();
+      const t = await taken(() => r_o9.span?.spanContext());
+      out.took(started);
+      out.record("o10", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp3\"}");
+      return t;
+    });
+    const r_o11 = await sc.op({ step: 7, stepText: "the caller lists the numbers through the opened SDK", index: 17, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
+      const pages: unknown[] = [];
+      const items: unknown[] = [];
+      const started = performance.now();
+      const t = await taken(async () => {
+        for await (const page of r_o9.pages()) {
+          const items0 = [...page.items].map((item) => Projector.item(item, sdk.contract_sdk_v1_NumberSchema, "value"));
+          const room = items0.length;
+          for (const kept of items0.slice(0, room)) items.push(kept);
+          if (items0.length <= room) pages.push(Projector.pageOf(page.items, page.hasNext, page.fromCache, (page.revision ?? null) !== null, sdk.contract_sdk_v1_NumberSchema, "value"));
+        }
+      });
+      out.took(started);
+      const over = t.refusal === undefined;
+      out.record("o11", await Projector.walk(sdk, pages, items, over, t.refusal, []), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":true,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":true,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o9");
+      return t;
+    });
+    await sc.op({ step: 8, stepText: "the caller received the pages \"1,2|3\"", index: 18, op: "expect.pages", kind: "expect" }, () => Judge.pages(out, "o9", "[[1,2],[3]]"));
+    await sc.op({ step: 9, stepText: "every page the caller received came from the revision cache", index: 19, op: "expect.from_cache", kind: "expect" }, () => Judge.fromCache(out, "o9", true));
+    await sc.fixture({ step: 10, stepText: "the server saw 1 request(s)", index: 20, op: "fixture", kind: "fixture" }, "{\"eq\":1,\"op\":\"count\"}");
   });
 });

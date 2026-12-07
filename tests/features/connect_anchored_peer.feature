@@ -12,7 +12,9 @@ Feature: Anchored peer
   refused before any connection is made. A refusal names its code.
 
   A workload of the fleet is called only over a transport holding a client
-  certificate; any other refuses it before any connection is made.
+  certificate; any other refuses it before any connection is made. The one
+  exception is a bootstrap transport, for the call made before the caller has
+  an identity: it admits one exact SPIFFE ID and sends no credential.
 
   Scenario: A peer the anchor vouches for is served over one connection
     Given the CA "root"
@@ -446,3 +448,101 @@ Feature: Anchored peer
       | TLS without a client certificate   | https  | WORKLOAD_IDENTITY_UNAVAILABLE | unavailable         |
       | anchored                           | https  | WORKLOAD_IDENTITY_UNAVAILABLE | unavailable         |
       | cleartext                          | http   | INSECURE_IN_FLEET             | failed_precondition |
+
+  Scenario: A bootstrap transport is served by the fleet peer with the exact SPIFFE ID
+    Given the CA "root"
+    And a fleet peer "the peer" presenting the SPIFFE IDs "spiffe://prod/ns/auth/svc/origin" issued by the CA "root"
+    And a bootstrap transport for "spiffe://prod/ns/auth/svc/origin" on the server anchor of the CAs "root"
+    When the workload calls the fleet peer "the peer" over "https"
+    Then every call succeeds
+    And the peer "the peer" received none of the caller's credentials
+
+  @state:error
+  Scenario Outline: A bootstrap transport refuses a fleet peer without exactly that SPIFFE ID
+    Given the CA "root"
+    And a fleet peer "the peer" presenting the SPIFFE IDs "<presented>" issued by the CA "root"
+    And a bootstrap transport for "spiffe://prod/ns/auth/svc/origin" on the server anchor of the CAs "root"
+    When the workload calls the fleet peer "the peer" over "https"
+    Then the call is refused with "PEER_IDENTITY_REFUSED" as "unavailable"
+    And the peer "the peer" handled no request
+
+    Examples:
+      | presented                                    |
+      | spiffe://prod/ns/auth/svc/other              |
+      | spiffe://prod/ns/auth/svc/origin,spiffe://prod/ns/auth/svc/other |
+
+  @state:error
+  Scenario: A bootstrap transport refuses cleartext
+    Given the CA "root"
+    And a fleet peer "the peer" presenting the SPIFFE IDs "spiffe://prod/ns/auth/svc/origin" issued by the CA "root"
+    And a bootstrap transport for "spiffe://prod/ns/auth/svc/origin" on the server anchor of the CAs "root"
+    When the workload calls the fleet peer "the peer" over "http"
+    Then the call is refused with "INSECURE_ANCHORED_PEER" as "failed_precondition"
+    And the peer "the peer" accepted 0 connections
+
+  @state:error
+  Scenario Outline: A bootstrap transport refuses a request that identifies its caller
+    Given the CA "root"
+    And the client identity "the caller"
+    And a fleet peer "the peer" presenting the SPIFFE IDs "spiffe://prod/ns/auth/svc/origin" issued by the CA "root"
+    And a bootstrap transport for "spiffe://prod/ns/auth/svc/origin" on the server anchor of the CAs "root"
+    When the workload calls the fleet peer "the peer" carrying "<credential>"
+    Then the call is refused as the client's own verdict
+    And the peer "the peer" accepted 0 connections
+
+    Examples:
+      | credential                 |
+      | authorization              |
+      | cookie                     |
+      | brefwiz-relayed-credential |
+      | x-csrf-token               |
+      | a cookie jar               |
+      | a client presentation      |
+      | a pinned peer set          |
+
+  @state:happy
+  Scenario: A call env's presenting transport is served by the server of its SPIFFE ID
+    Given the CA "root"
+    And the client identity "the caller"
+    And a fleet peer "the peer" presenting the SPIFFE IDs "spiffe://prod/ns/auth/svc/origin" issued by the CA "root"
+    And a call env presenting "the caller" on the CAs "root"
+    When the call env's presenting transport pinned to "spiffe://prod/ns/auth/svc/origin" under the CAs "root" calls the fleet peer "the peer"
+    Then every call succeeds
+
+  @state:happy
+  Scenario: A call env's presenting transport is pinned to a peer its credential declares
+    Given the CA "root"
+    And the client identity "the caller"
+    And a fleet peer "the peer" presenting the SPIFFE IDs "spiffe://prod/ns/auth/svc/origin" issued by the CA "root"
+    And a call env presenting "the caller" on the CAs "root" declaring the peer "spiffe://prod/ns/auth/svc/origin"
+    When the call env's presenting transport pinned to "spiffe://prod/ns/auth/svc/origin" under the CAs "root" calls the fleet peer "the peer"
+    Then every call succeeds
+
+  @state:error
+  Scenario: A call env's presenting transport refuses a peer its credential does not declare
+    Given the CA "root"
+    And the client identity "the caller"
+    And a fleet peer "the peer" presenting the SPIFFE IDs "spiffe://prod/ns/auth/svc/origin" issued by the CA "root"
+    And a call env presenting "the caller" on the CAs "root" declaring the peer "spiffe://prod/ns/auth/svc/other"
+    When the call env's presenting transport pinned to "spiffe://prod/ns/auth/svc/origin" under the CAs "root" calls the fleet peer "the peer"
+    Then the call is refused with "PEER_SET_CONFLICT" as "invalid_argument"
+    And the peer "the peer" accepted 0 connections
+
+  @state:error
+  Scenario: A call env's presenting transport refuses a server of another SPIFFE ID
+    Given the CA "root"
+    And the client identity "the caller"
+    And a fleet peer "the peer" presenting the SPIFFE IDs "spiffe://prod/ns/auth/svc/other" issued by the CA "root"
+    And a call env presenting "the caller" on the CAs "root"
+    When the call env's presenting transport pinned to "spiffe://prod/ns/auth/svc/origin" under the CAs "root" calls the fleet peer "the peer"
+    Then the call is refused with "PEER_IDENTITY_REFUSED" as "unavailable"
+    And the peer "the peer" handled no request
+
+  @state:error
+  Scenario: A peer policy for the same SPIFFE ID does not admit the fleet without a client certificate
+    Given the CA "root"
+    And a fleet peer "the peer" presenting the SPIFFE IDs "spiffe://prod/ns/auth/svc/origin" issued by the CA "root"
+    And an HTTP transport admitting "spiffe://prod/ns/auth/svc/origin" by peer policy on the server anchor of the CAs "root"
+    When the workload calls the fleet peer "the peer" over "https"
+    Then the call is refused with "WORKLOAD_IDENTITY_UNAVAILABLE" as "unavailable"
+    And the peer "the peer" accepted 0 connections

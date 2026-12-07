@@ -51,6 +51,7 @@ export function mapListCall<T, U>(call: PagedList<T>, f: (item: T) => U): PagedL
     get span() { return call.span; },
     async *pages() { for await (const page of call.pages()) yield mapPage(page); },
     async *items() { for await (const item of call.items()) yield f(item); },
+    async collectAll() { return (await call.collectAll()).map((item) => f(item)); },
     async firstPage() { return mapPage(await call.firstPage()); },
     withPrefetch: (pages) => mapListCall(call.withPrefetch(pages), f),
   };
@@ -228,7 +229,7 @@ export function listCall<T>(fetchPage: PageFetch, request: Record<string, unknow
       activeSpan = undefined;
     }
   }
-  return {
+  const list: PagedList<T> = {
     get span() { return activeSpan; },
     pages: () => iterate(options.prefetch ?? 1, true),
     async *items() {
@@ -245,12 +246,18 @@ export function listCall<T>(fetchPage: PageFetch, request: Record<string, unknow
         }
       }
     },
+    async collectAll() {
+      const all: T[] = [];
+      for await (const item of list.items()) all.push(item);
+      return all;
+    },
     async firstPage() {
       for await (const page of iterate(0, true)) return page;
       throw new PageError(new ConnectError("list returned no page", Code.Internal), 0, 0);
     },
     withPrefetch: (pages) => listCall(fetchPage, request, config, { ...options, prefetch: pages }),
   };
+  return list;
 }
 export function pages<T>(fetchPage: PageFetch, request: Record<string, unknown>, config: ListConfig<T>, options?: PageOptions): AsyncIterable<Page<T>> {
   return listCall(fetchPage, request, config, options).pages();

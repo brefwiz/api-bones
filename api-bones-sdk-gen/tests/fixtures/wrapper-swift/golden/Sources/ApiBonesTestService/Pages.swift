@@ -131,6 +131,15 @@ public final class ListCall<Item: Sendable>: @unchecked Sendable {
         return AsyncThrowingStream(unfolding: { try await reader.item() })
     }
 
+    /// Every item of every page, in order; a failed page fails the whole read.
+    public func collectAll() async throws -> [Item] {
+        var all: [Item] = []
+        for try await item in items() {
+            all.append(item)
+        }
+        return all
+    }
+
     /// Ends the walk and abandons a pending read; idempotent.
     public func cancel() {
         ffi?.cancel()

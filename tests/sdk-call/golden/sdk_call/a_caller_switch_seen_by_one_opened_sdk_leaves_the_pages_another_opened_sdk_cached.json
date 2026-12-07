@@ -1,0 +1,344 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "6e9cc769fc4c5898d04dad05e6867796b4d9cc7b22c2c54580d50cc85f3153c0",
+  "fixture_sha256": "f4abad128fe68c2ee13d67f10c653e29bc1e6be40cdbe69b327d96802ec6c58a",
+  "feature": "sdk_call",
+  "line": 1203,
+  "title": "A caller switch seen by one opened SDK leaves the pages another opened SDK cached",
+  "steps": [
+    {
+      "text": "the numbers server has the pages \"1,2|3\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "op": "pages",
+            "pages": [
+              [
+                1,
+                2
+              ],
+              [
+                3
+              ]
+            ]
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller opens the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        }
+      }
+    },
+    {
+      "text": "the caller lists the numbers through the opened SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "list.open",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "numbers",
+          "method": "list",
+          "args": {}
+        },
+        {
+          "op": "list.span",
+          "id": "o3",
+          "of": "o2"
+        },
+        {
+          "op": "walk",
+          "id": "o4",
+          "of": "o2",
+          "by": "pages",
+          "scoped": "none"
+        }
+      ],
+      "outcome": {
+        "o2": {
+          "kind": "opened"
+        },
+        "o3": {
+          "kind": "span",
+          "traceparent": "@tp1"
+        },
+        "o4": {
+          "items": [
+            1,
+            2,
+            3
+          ],
+          "kind": "walk",
+          "over": true,
+          "pages": [
+            {
+              "from_cache": false,
+              "has_next": true,
+              "items": [
+                1,
+                2
+              ],
+              "revision": true
+            },
+            {
+              "from_cache": false,
+              "has_next": false,
+              "items": [
+                3
+              ],
+              "revision": true
+            }
+          ],
+          "refusal": null
+        }
+      }
+    },
+    {
+      "text": "the caller switches to \"bob\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "bob",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "a second SDK has filled the revision cache with the numbers list",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o5",
+          "base": "server"
+        },
+        {
+          "op": "list.open",
+          "id": "o6",
+          "sdk": "o5",
+          "client": "numbers",
+          "method": "list",
+          "args": {}
+        },
+        {
+          "op": "list.span",
+          "id": "o7",
+          "of": "o6"
+        },
+        {
+          "op": "walk",
+          "id": "o8",
+          "of": "o6",
+          "by": "pages",
+          "scoped": "none"
+        },
+        {
+          "op": "expect.no_error",
+          "of": "o8"
+        },
+        {
+          "op": "fixture",
+          "json": {
+            "op": "forget"
+          }
+        },
+        {
+          "op": "host.forget"
+        }
+      ],
+      "outcome": {
+        "o5": {
+          "kind": "opened"
+        },
+        "o6": {
+          "kind": "opened"
+        },
+        "o7": {
+          "kind": "span",
+          "traceparent": "@tp2"
+        },
+        "o8": {
+          "items": [
+            1,
+            2,
+            3
+          ],
+          "kind": "walk",
+          "over": true,
+          "pages": [
+            {
+              "from_cache": false,
+              "has_next": true,
+              "items": [
+                1,
+                2
+              ],
+              "revision": true
+            },
+            {
+              "from_cache": false,
+              "has_next": false,
+              "items": [
+                3
+              ],
+              "revision": true
+            }
+          ],
+          "refusal": null
+        }
+      }
+    },
+    {
+      "text": "the caller switches to \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller lists the numbers through the opened SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "list.open",
+          "id": "o9",
+          "sdk": "o1",
+          "client": "numbers",
+          "method": "list",
+          "args": {}
+        },
+        {
+          "op": "list.span",
+          "id": "o10",
+          "of": "o9"
+        },
+        {
+          "op": "walk",
+          "id": "o11",
+          "of": "o9",
+          "by": "pages",
+          "scoped": "none"
+        }
+      ],
+      "outcome": {
+        "o10": {
+          "kind": "span",
+          "traceparent": "@tp3"
+        },
+        "o11": {
+          "items": [
+            1,
+            2,
+            3
+          ],
+          "kind": "walk",
+          "over": true,
+          "pages": [
+            {
+              "from_cache": true,
+              "has_next": true,
+              "items": [
+                1,
+                2
+              ],
+              "revision": true
+            },
+            {
+              "from_cache": true,
+              "has_next": false,
+              "items": [
+                3
+              ],
+              "revision": true
+            }
+          ],
+          "refusal": null
+        },
+        "o9": {
+          "kind": "opened"
+        }
+      }
+    },
+    {
+      "text": "the caller received the pages \"1,2|3\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.pages",
+          "of": "o9",
+          "eq": [
+            [
+              1,
+              2
+            ],
+            [
+              3
+            ]
+          ]
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "every page the caller received came from the revision cache",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.from_cache",
+          "of": "o9",
+          "is": "all"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the server saw 1 request(s)",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": 1,
+            "op": "count"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

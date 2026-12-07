@@ -104,6 +104,16 @@ path = "tests/literal_sdk_error_violations.rs"
 harness = false
 
 [[test]]
+name = "sdk_typed_errors"
+path = "tests/literal_sdk_typed_errors.rs"
+harness = false
+
+[[test]]
+name = "sdk_list_collect"
+path = "tests/literal_sdk_list_collect.rs"
+harness = false
+
+[[test]]
 name = "sdk_host_capability"
 path = "tests/literal_sdk_host_capability.rs"
 harness = false
@@ -112,6 +122,13 @@ harness = false
 name = "sdk_host_interface"
 path = "tests/literal_sdk_host_interface.rs"
 harness = false
+
+# The same steps through the lane runner; run by name for a foreign lane.
+[[test]]
+name = "sdk_host_interface_lane"
+path = "tests/literal_sdk_host_interface_lane.rs"
+harness = false
+test = false
 
 # The process `sdk_host_interface` runs to read everything an unclaim refused by
 # claims holding a secret writes; cargo builds it for that target.

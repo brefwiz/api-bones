@@ -207,16 +207,23 @@ fn host_adapter(contract: &Contract, host: &HostInterface) -> anyhow::Result<Str
         // Bytes may come later: the answer is awaited off this thread under the
         // `signal` the wrapper aborts when it stops waiting, so a bound it
         // keeps can fire while the parent still holds the ask.
-        let (params, asked, signal) = match method.answer {
-            HostAnswer::Bytes => {
+        let (params, asked, signal) = match &method.answer {
+            HostAnswer::Bytes | HostAnswer::Message(_) => {
                 names.push("signal".to_owned());
                 (names.join(", "), "later", ", signal")
             }
             HostAnswer::Bool | HostAnswer::Fallible => (names.join(", "), "now", ""),
         };
+        let decoded = match &method.answer {
+            HostAnswer::Message(answer) => format!(
+                ".then((bytes) => fromBinary({}, bytes as Uint8Array))",
+                schema(&answer.full_name)
+            ),
+            _ => String::new(),
+        };
         writeln!(
             members,
-            "    {member}: ({params}) => ask.{asked}(\"{}\", new BinaryWriter(){encoded}.finish(){signal}) as ReturnType<Pkg.{ty}[\"{member}\"]>,",
+            "    {member}: ({params}) => ask.{asked}(\"{}\", new BinaryWriter(){encoded}.finish(){signal}){decoded} as ReturnType<Pkg.{ty}[\"{member}\"]>,",
             method.name
         )?;
     }
@@ -855,6 +862,35 @@ mod tests {
              label: (a0, signal) => ask.later(\"label\", new BinaryWriter()\
              .tag(1, WireType.LengthDelimited).string(a0).finish(), signal) \
              as ReturnType<Pkg.Labels[\"label\"]>,\n  };\n}\n\n"
+        );
+    }
+
+    #[test]
+    fn a_host_interface_method_that_answers_a_message_decodes_the_parents_bytes() {
+        let model = Model::from_source(
+            r#"
+            #[client(host, proto = t::v1)]
+            pub trait Trust { #[export(sync)] fn anchors(&self) -> HostMessage<'_, t::v1::Anchors>; }
+            #[client(surface = "s", proto = t::v1)]
+            impl C {
+                #[export(sync)]
+                pub fn take(&self, trust: &dyn Trust) -> bool { body() }
+            }
+            "#,
+        )
+        .expect("a model");
+        let contract = compile(
+            "syntax = \"proto3\";\npackage t.v1;\n\
+             message AnchorsArgs {}\nmessage Anchors { repeated bytes ca = 1; }\n",
+        );
+        let adapters = host_adapters(&contract, &model).expect("adapters");
+        assert!(
+            adapters.contains(
+                "anchors: (signal) => ask.later(\"anchors\", new BinaryWriter().finish(), signal)\
+                 .then((bytes) => fromBinary(W.AnchorsSchema, bytes as Uint8Array)) \
+                 as ReturnType<Pkg.Trust[\"anchors\"]>,"
+            ),
+            "{adapters}"
         );
     }
 

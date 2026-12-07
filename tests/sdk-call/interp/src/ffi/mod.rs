@@ -61,10 +61,11 @@ const EXPORTS: [&str; 21] = [
 /// objects, held or pinned, and the host interface surfaces are not carried over
 /// the FFI, and the background watch is the Node transport's.
 #[cfg(test)]
-const UNCALLED: [&str; 15] = [
+const UNCALLED: [&str; 16] = [
     "api_bones__EventsClient__background_watch",
     "api_bones__HeldCredential__subject",
     "api_bones__LabelWatch__read",
+    "api_bones__LabelWatch__read_card",
     "api_bones__LabelWatch__read_within",
     "api_bones__PinnedCredential__repin",
     "api_bones__SessionClient__hold_credential",

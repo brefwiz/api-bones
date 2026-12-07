@@ -19,10 +19,19 @@ workspace = true
 [lib]
 path = "src/lib.rs"
 
+[features]
+# `readers::rust_error_readers`, which reads a compiled descriptor set.
+descriptor = ["dep:api-bones-protos", "dep:prost-reflect"]
+
 [dependencies]
+api-bones-protos = { path = "../api-bones-protos", version = "^0.14.0", registry = "brefwiz", optional = true }
+prost-reflect = { workspace = true, optional = true }
 syn = { version = "2", features = ["full"] }
 proc-macro2 = "1"
 quote = "1"
 heck = { workspace = true }
 serde = { workspace = true }
 serde_json = "1"
+
+[dev-dependencies]
+api-bones-descriptor-support = { path = "../api-bones-descriptor-support" }

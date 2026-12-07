@@ -29,6 +29,17 @@ NSOgyZI6fIhcAiEAz9c2ud+tMOCz0Rj8BwpO4tPInjUuqg2SvP/TGlpbRYY=
 ";
 pub const LEAF_OF_A: &str = "MIIBaDCCAQ2gAwIBAgIUOykHN02U/69o5RTIc2O6BfObM0EwCgYIKoZIzj0EAwIwGTEXMBUGA1UEAwwOd2FzbS10ZXN0LWNhLWEwIBcNMjYxMTI4MTgxMjQ4WhgPMjEyNjExMDQxODEyNDhaMA8xDTALBgNVBAMMBGxlYWYwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASz3HiurrfAnOKGh4G0BbhvspznyiRa/1D4Grd4tobwNHa9vzao2nVsV7u2Ruwn1yScuvRp+5sWYBkImzwMLYfYozswOTAXBgNVHREEEDAOggxvay5wZWVyLnRlc3QwCQYDVR0TBAIwADATBgNVHSUEDDAKBggrBgEFBQcDATAKBggqhkjOPQQDAgNJADBGAiEAggIKM+3WG4PbSpySAe4UPoH3VqEb/8CHHfwtbbkrI1kCIQDxiwBJE8Cbrw4JTyFpXEWnu1JQu676llFhE7YX8BTVbw==";
 
+/// A leaf, as base64 DER, whose one URI subjectAltName is
+/// `spiffe://prod/ns/a/svc/b` and whose basicConstraints say `CA:FALSE`.
+pub const LEAF_OF_B_ID: &str = "MIIBeTCCAR+gAwIBAgIUQy2xAarYtmamPp6dn9P+etC/QjgwCgYIKoZIzj0EAwIw\
+IDEeMBwGA1UEAwwVd2FzbS10ZXN0LXNwaWZmZS1sZWFmMCAXDTI2MTIwMzE2MzEz\
+M1oYDzIxMjYxMTA5MTYzMTMzWjAgMR4wHAYDVQQDDBV3YXNtLXRlc3Qtc3BpZmZl\
+LWxlYWYwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAS/eCLsbgE4mMMXH1V1vngh\
+9EXDSFP512X3qOGrkbB3S8LN/Yt0QBHJC/3xQzgbJcOyxdX1gzE4IAblflkciIaB\
+ozUwMzAMBgNVHRMBAf8EAjAAMCMGA1UdEQQcMBqGGHNwaWZmZTovL3Byb2QvbnMv\
+YS9zdmMvYjAKBggqhkjOPQQDAgNIADBFAiEAq+/Q0Gj7Dy+nKthsRtFZEyBtVVUJ\
+DKGqG9oB/CCT04gCICva7Cnwi05O4NJw/0XtBUVC+Vf9913pnjm+TnyGQodz";
+
 /// A client certificate and its key made for this run: a key pair of the
 /// host's, written into the certificate given, whose one extended key usage
 /// becomes client authentication. The signature no longer verifies, and the

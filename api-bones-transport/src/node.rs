@@ -98,6 +98,9 @@
 //!   API stream opens, and the trimmed text is that call's
 //!   `x-brefwiz-workload-token` header, on the `unix` form only. No property, an
 //!   empty file or text that is no header value: no header.
+//! - **`readEnv`.** `exchange.readEnv(name)` answers the current value of the
+//!   process environment variable, or `null` when it is unset; it never logs or
+//!   caches. [`host`](crate::host) is its one caller.
 //! - **`background`.** True for the Workload API stream and for a request
 //!   carrying [`Background`](crate::Background): the runtime never references
 //!   its session for it, and a session it shares with another call stays
@@ -228,14 +231,15 @@ use crate::client_identity::{ClientIdentity, PeerPin};
 use crate::cookies::Visit;
 use crate::deadline;
 use crate::fetch::{AbortOnDrop, Anchoring, FetchBody, Outgoing, header_of, js_error};
+use crate::host::{self, EXCHANGE_SLOT};
 use crate::identity::{self, Profile, Refusal, Svid};
 use crate::path::{self, Unproven};
 use crate::policy::{PeerPolicy, Pinning, Policed};
 use crate::wire::Carried;
-use crate::{PresentedIdentity, TlsVersion, WireErrorCode, WireFacts, WireRecorder, WireStage};
-
-/// The slot the runtime's `node` entry installs the exchange in.
-const EXCHANGE_SLOT: &str = "brefwiz.api-bones.node-exchange";
+use crate::{
+    CertificateFault, PresentedIdentity, TlsVersion, WireErrorCode, WireFacts, WireRecorder,
+    WireStage,
+};
 
 /// The Workload API call that streams the caller's X509-SVID.
 const FETCH_X509_SVID: &str = "/SpiffeWorkloadAPI/FetchX509SVID";
@@ -1040,6 +1044,7 @@ fn reported(wire: &JsValue) -> Option<(WireFacts, Option<u32>)> {
         bytes_read: field(wire, "bytesRead", whole::<u64>)?,
         error_code: WireErrorCode::Other,
         presented: None,
+        certificate: None,
     };
     Some((facts, field(wire, "h2Code", whole::<u32>)?))
 }
@@ -1074,12 +1079,14 @@ impl Reporting {
     }
 
     /// `failure`, made of the host's `error`, carrying the facts of
-    /// `error.wire`. `refused` is the code of a refusal this side made.
+    /// `error.wire`. `refused` is the code of a refusal this side made, and
+    /// `fault` the certificate fault of one the host raised no code for.
     pub(crate) fn attach(
         &self,
         failure: ConnectError,
         error: &JsValue,
         refused: Option<WireErrorCode>,
+        fault: Option<CertificateFault>,
     ) -> ConnectError {
         let Some(wire) = lookup(error, &["wire"]) else {
             return failure;
@@ -1094,6 +1101,17 @@ impl Reporting {
             WireErrorCode::of_exchange(stage, aborted, refused, code.as_deref(), h2_code)
         });
         let stream_reset = lookup(&wire, &["streamReset"]).and_then(|value| value.as_bool());
+        let facts = facts.map(|mut facts| {
+            if facts.error_code == WireErrorCode::CertificateRefused {
+                facts.certificate = fault.or_else(|| {
+                    Some(
+                        code.as_deref()
+                            .map_or(CertificateFault::Other, CertificateFault::from_node_code),
+                    )
+                });
+            }
+            facts
+        });
         match facts {
             Some(facts) => Carried::of_stream(failure, facts, stream_reset == Some(true)),
             None => failure,
@@ -1203,18 +1221,8 @@ impl Call<'_> {
 /// The projected workload token, read through the host on every call. Text that
 /// is no header value is dropped here, since a host's refusal of a header quotes
 /// its value.
-async fn workload_token(exchange: &Function) -> Option<String> {
-    let read = Reflect::get(exchange, &text("readText"))
-        .ok()?
-        .dyn_into::<Function>()
-        .ok()?;
-    let outcome = read
-        .call1(exchange, &text(identity::WORKLOAD_API_TOKEN))
-        .ok()?;
-    let content = JsFuture::from(Promise::resolve(&outcome))
-        .await
-        .ok()?
-        .as_string()?;
+async fn workload_token() -> Option<String> {
+    let content = host::read_text(identity::WORKLOAD_API_TOKEN).await?;
     let token = content.trim();
     (!token.is_empty() && HeaderValue::from_str(token).is_ok()).then(|| token.to_owned())
 }
@@ -1227,7 +1235,7 @@ async fn open_stream(owner: &str, signal: &AbortSignal) -> Result<FetchBody, Opt
         &Array::of2(&text("te"), &text("trailers")),
         &Array::of2(&text("workload.spiffe.io"), &text("true")),
     );
-    if let Some(token) = workload_token(&exchange).await {
+    if let Some(token) = workload_token().await {
         headers.push(&Array::of2(&text(WORKLOAD_TOKEN_HEADER), &text(&token)));
     }
     let frame = identity::fetch_request_frame();
@@ -1391,6 +1399,14 @@ pub(crate) async fn send(
         ))
     };
     let in_fleet = match (anchor, profile) {
+        // Only a bootstrap transport calls a workload of the fleet with no
+        // client certificate.
+        (Some(_), Profile::InFleet { .. })
+            if presented.is_none() && !anchoring.is_some_and(|own| own.bootstrap) =>
+        {
+            return Err(identity::no_workload_identity(&target.host)
+                .with_source(api_bones::connect::LocalPeerRefusal::new()));
+        }
         (Some(_), _) => None,
         (None, Profile::InFleet { label }) => Some(label),
         (None, Profile::Public) => return Err(unanchored()),
@@ -1518,7 +1534,14 @@ pub(crate) async fn send(
             Some((peer, _)) => anchored_error(&error, peer, anchored_before),
             None => exchange_error(&error, check.as_deref(), refusals_before),
         };
-        reporting.attach(failure, &error, refused)
+        // Without an expected identity the chain check refuses a name alone.
+        let misnamed = anchored
+            .as_ref()
+            .filter(|(peer, _)| {
+                !peer.expects_identity && peer.chain_refusals.get() > anchored_before.0
+            })
+            .map(|_| CertificateFault::NotValidForName);
+        reporting.attach(failure, &error, refused, misnamed)
     };
     // The request's one replay, taken by a send that never ran or by a refusal
     // that handed the session a new CSRF token.

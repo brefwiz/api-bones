@@ -12,7 +12,7 @@ class SdkCallTest {
     companion object {
         @JvmStatic
         @BeforeClass
-        fun pin() = SdkCallKit.pin("a876c5b17659bca2f5b88a52680dd8ac67d547bdb6891b6838d319c6f9da4221", "8fb15a66edafb61717a1305c8bdbbc5c7afecb9d67fb95a6a3cc31b9fda4e0d7")
+        fun pin() = SdkCallKit.pin("6729113b693fc7b522fc1c74ce59181a31ac97c9238bd33294ab3a0629c7dd6b", "b13a36289848a91c22e805963ce2c8b38731d20d46ec66f6021c93ff7bea33bc")
     }
 
     @Test
@@ -5242,5 +5242,284 @@ class SdkCallTest {
         }
         op(OpRef(step = 5, stepText = "the call is refused with the code \"INTERNAL_SERVER_ERROR\" from the emitter \"\" with the platform code \"INTERNAL_SERVER_ERROR\" and the Connect code \"unknown\"", index = 6, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"code\":\"INTERNAL_SERVER_ERROR\",\"connect\":\"unknown\",\"emitter\":\"\",\"platform\":\"INTERNAL_SERVER_ERROR\"}") }
         fixture(OpRef(step = 6, stepText = "the second server saw 0 request(s)", index = 7, op = "fixture", kind = "fixture"), "{\"eq\":0,\"op\":\"second_count\"}")
+    }
+
+    @Test
+    fun a_throttled_refusal_says_it_may_be_retried() = SdkCallKit.scenario(
+        title = "A throttled refusal says it may be retried",
+        slug = "a_throttled_refusal_says_it_may_be_retried",
+        opsExpected = 7,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        fixture(OpRef(step = 1, stepText = "the widgets server refuses the first 1 requests as resource exhausted with a Retry-After of 6 seconds", index = 1, op = "fixture", kind = "fixture"), "{\"first\":1,\"kind\":\"resource_exhausted\",\"op\":\"refuse\",\"retry_after_s\":6,\"service\":\"widgets\"}")
+        op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
+            val started = System.nanoTime()
+            val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
+            out.took(started)
+            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"RATE_LIMITED\",\"connect\":\"resource_exhausted\",\"formatted\":{\"en\":{\"hint\":\"You're going too fast. Please slow down and try again.\",\"text\":\"Too many requests\"},\"fr\":{\"hint\":\"Vous allez trop vite. Veuillez ralentir et réessayer.\",\"text\":\"Trop de requêtes\"}},\"message\":\"the server is throttling\",\"platform\":\"RATE_LIMITED\",\"retryable\":true,\"wait_ms\":6000}}")
+            t
+        }
+        op(OpRef(step = 4, stepText = "the call is refused with the platform code \"RATE_LIMITED\"", index = 5, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"platform\":\"RATE_LIMITED\"}") }
+        op(OpRef(step = 5, stepText = "the refusal may be retried", index = 6, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"retryable\":true}") }
+    }
+
+    @Test
+    fun two_opens_of_the_sdk_with_one_session_at_one_address_call_over_one_connection() = SdkCallKit.scenario(
+        title = "Two opens of the SDK with one session at one address call over one connection",
+        slug = "two_opens_of_the_sdk_with_one_session_at_one_address_call_over_one_connection",
+        opsExpected = 8,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller opens the SDK at another address of the server", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(altBaseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the opened SDK", index = 3, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
+            val started = System.nanoTime()
+            val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
+            out.took(started)
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            t
+        }
+        val r_o3Opened = op(OpRef(step = 4, stepText = "the caller opens the SDK at another address of the server", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(altBaseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o3", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o3 by Held(r_o3Opened)
+        val r_o4 = op(OpRef(step = 5, stepText = "the caller gets the widget \"w1\" through the opened SDK", index = 5, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
+            val started = System.nanoTime()
+            val t = taken { runBlocking { r_o3.widgetsClient.getWidget(id = "w1") } }
+            out.took(started)
+            out.record("o4", Projector.of(t, listOf<String>()) { Projector.value(it) }, "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}")
+            t
+        }
+        op(OpRef(step = 6, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 6, op = "expect.value", kind = "expect")) { Judge.value(out, "o4", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
+        fixture(OpRef(step = 7, stepText = "the other address accepted 1 connection(s)", index = 7, op = "fixture", kind = "fixture"), "{\"eq\":1,\"op\":\"alt_connections\"}")
+    }
+
+    @Test
+    fun opens_with_other_options_at_one_address_share_the_connection_and_keep_their_own_options() = SdkCallKit.scenario(
+        title = "Opens with other options at one address share the connection and keep their own options",
+        slug = "opens_with_other_options_at_one_address_share_the_connection_and_keep_their_own_options",
+        opsExpected = 12,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2]]}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller opens the SDK at another address of the server with the default page size 5", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(altBaseUrl, host, ApiBonesSdkOptions(defaultPageSize = 5u)) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the caller lists the numbers through the opened SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
+            out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o2 by Held(r_o2Opened)
+        val r_o3 = op(OpRef(step = 3, stepText = "the caller lists the numbers through the opened SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
+            val started = System.nanoTime()
+            val t = taken { r_o2.span }
+            out.took(started)
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            t
+        }
+        val r_o4 = op(OpRef(step = 3, stepText = "the caller lists the numbers through the opened SDK", index = 5, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
+            val pages = mutableListOf<Any?>()
+            val items = mutableListOf<Any?>()
+            val started = System.nanoTime()
+            val t = taken {
+                r_o2.pages().collect { page ->
+                    val items0 = page.items.map { Projector.item(it, "value") }
+                    val room = items0.size
+                    items.addAll(items0.take(room))
+                    if (items0.size <= room) pages.add(Projector.pageOf(page.items, page.hasNext, page.fromCache, page.revision != null, "value")) }
+            }
+            out.took(started)
+            val over = t.refusal == null
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":false,\"items\":[1,2],\"revision\":true}],\"refusal\":null}", "o2")
+            t
+        }
+        val r_o5Opened = op(OpRef(step = 4, stepText = "the caller opens the SDK at another address of the server with the default page size 10", index = 6, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(altBaseUrl, host, ApiBonesSdkOptions(defaultPageSize = 10u)) }
+            t.value?.let { out.handle(it) }
+            out.record("o5", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o5 by Held(r_o5Opened)
+        val r_o6Opened = op(OpRef(step = 5, stepText = "the caller lists the numbers through the opened SDK", index = 7, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o5.numbersClient.list() }
+            t.value?.let { out.handle(it) }
+            out.record("o6", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o6 by Held(r_o6Opened)
+        val r_o7 = op(OpRef(step = 5, stepText = "the caller lists the numbers through the opened SDK", index = 8, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
+            val started = System.nanoTime()
+            val t = taken { r_o6.span }
+            out.took(started)
+            out.record("o7", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}")
+            t
+        }
+        val r_o8 = op(OpRef(step = 5, stepText = "the caller lists the numbers through the opened SDK", index = 9, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
+            val pages = mutableListOf<Any?>()
+            val items = mutableListOf<Any?>()
+            val started = System.nanoTime()
+            val t = taken {
+                r_o6.pages().collect { page ->
+                    val items0 = page.items.map { Projector.item(it, "value") }
+                    val room = items0.size
+                    items.addAll(items0.take(room))
+                    if (items0.size <= room) pages.add(Projector.pageOf(page.items, page.hasNext, page.fromCache, page.revision != null, "value")) }
+            }
+            out.took(started)
+            val over = t.refusal == null
+            out.record("o8", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":false,\"items\":[1,2],\"revision\":true}],\"refusal\":null}", "o6")
+            t
+        }
+        fixture(OpRef(step = 6, stepText = "the server was asked for pages of 5 and then of 10", index = 10, op = "fixture", kind = "fixture"), "{\"eq\":[5,10],\"op\":\"page_sizes\"}")
+        fixture(OpRef(step = 7, stepText = "the other address accepted 1 connection(s)", index = 11, op = "fixture", kind = "fixture"), "{\"eq\":1,\"op\":\"alt_connections\"}")
+    }
+
+    @Test
+    fun a_caller_switch_seen_by_one_opened_sdk_leaves_the_pages_another_opened_sdk_cached() = SdkCallKit.scenario(
+        title = "A caller switch seen by one opened SDK leaves the pages another opened SDK cached",
+        slug = "a_caller_switch_seen_by_one_opened_sdk_leaves_the_pages_another_opened_sdk_cached",
+        opsExpected = 21,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3]]}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller opens the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the caller lists the numbers through the opened SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
+            out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o2 by Held(r_o2Opened)
+        val r_o3 = op(OpRef(step = 3, stepText = "the caller lists the numbers through the opened SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
+            val started = System.nanoTime()
+            val t = taken { r_o2.span }
+            out.took(started)
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            t
+        }
+        val r_o4 = op(OpRef(step = 3, stepText = "the caller lists the numbers through the opened SDK", index = 5, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
+            val pages = mutableListOf<Any?>()
+            val items = mutableListOf<Any?>()
+            val started = System.nanoTime()
+            val t = taken {
+                r_o2.pages().collect { page ->
+                    val items0 = page.items.map { Projector.item(it, "value") }
+                    val room = items0.size
+                    items.addAll(items0.take(room))
+                    if (items0.size <= room) pages.add(Projector.pageOf(page.items, page.hasNext, page.fromCache, page.revision != null, "value")) }
+            }
+            out.took(started)
+            val over = t.refusal == null
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o2")
+            t
+        }
+        op(OpRef(step = 4, stepText = "the caller switches to \"bob\" of organization \"acme\"", index = 6, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("bob", "acme") }
+        val r_o5Opened = op(OpRef(step = 5, stepText = "a second SDK has filled the revision cache with the numbers list", index = 7, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o5", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o5 by Held(r_o5Opened)
+        val r_o6Opened = op(OpRef(step = 5, stepText = "a second SDK has filled the revision cache with the numbers list", index = 8, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o5.numbersClient.list() }
+            t.value?.let { out.handle(it) }
+            out.record("o6", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o6 by Held(r_o6Opened)
+        val r_o7 = op(OpRef(step = 5, stepText = "a second SDK has filled the revision cache with the numbers list", index = 9, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
+            val started = System.nanoTime()
+            val t = taken { r_o6.span }
+            out.took(started)
+            out.record("o7", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp2\"}")
+            t
+        }
+        val r_o8 = op(OpRef(step = 5, stepText = "a second SDK has filled the revision cache with the numbers list", index = 10, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
+            val pages = mutableListOf<Any?>()
+            val items = mutableListOf<Any?>()
+            val started = System.nanoTime()
+            val t = taken {
+                r_o6.pages().collect { page ->
+                    val items0 = page.items.map { Projector.item(it, "value") }
+                    val room = items0.size
+                    items.addAll(items0.take(room))
+                    if (items0.size <= room) pages.add(Projector.pageOf(page.items, page.hasNext, page.fromCache, page.revision != null, "value")) }
+            }
+            out.took(started)
+            val over = t.refusal == null
+            out.record("o8", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":false,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o6")
+            t
+        }
+        op(OpRef(step = 5, stepText = "a second SDK has filled the revision cache with the numbers list", index = 11, op = "expect.no_error", kind = "expect")) { Judge.noError(out, "o8") }
+        fixture(OpRef(step = 5, stepText = "a second SDK has filled the revision cache with the numbers list", index = 12, op = "fixture", kind = "fixture"), "{\"op\":\"forget\"}")
+        op(OpRef(step = 5, stepText = "a second SDK has filled the revision cache with the numbers list", index = 13, op = "host.forget", kind = "host")) { host.forget() }
+        op(OpRef(step = 6, stepText = "the caller switches to \"ada\" of organization \"acme\"", index = 14, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        val r_o9Opened = op(OpRef(step = 7, stepText = "the caller lists the numbers through the opened SDK", index = 15, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list() }
+            t.value?.let { out.handle(it) }
+            out.record("o9", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o9 by Held(r_o9Opened)
+        val r_o10 = op(OpRef(step = 7, stepText = "the caller lists the numbers through the opened SDK", index = 16, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
+            val started = System.nanoTime()
+            val t = taken { r_o9.span }
+            out.took(started)
+            out.record("o10", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp3\"}")
+            t
+        }
+        val r_o11 = op(OpRef(step = 7, stepText = "the caller lists the numbers through the opened SDK", index = 17, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
+            val pages = mutableListOf<Any?>()
+            val items = mutableListOf<Any?>()
+            val started = System.nanoTime()
+            val t = taken {
+                r_o9.pages().collect { page ->
+                    val items0 = page.items.map { Projector.item(it, "value") }
+                    val room = items0.size
+                    items.addAll(items0.take(room))
+                    if (items0.size <= room) pages.add(Projector.pageOf(page.items, page.hasNext, page.fromCache, page.revision != null, "value")) }
+            }
+            out.took(started)
+            val over = t.refusal == null
+            out.record("o11", Projector.walk(pages, items, over, t.refusal, listOf<String>()), "{\"items\":[1,2,3],\"kind\":\"walk\",\"over\":true,\"pages\":[{\"from_cache\":true,\"has_next\":true,\"items\":[1,2],\"revision\":true},{\"from_cache\":true,\"has_next\":false,\"items\":[3],\"revision\":true}],\"refusal\":null}", "o9")
+            t
+        }
+        op(OpRef(step = 8, stepText = "the caller received the pages \"1,2|3\"", index = 18, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o9", "[[1,2],[3]]") }
+        op(OpRef(step = 9, stepText = "every page the caller received came from the revision cache", index = 19, op = "expect.from_cache", kind = "expect")) { Judge.fromCache(out, "o9", true) }
+        fixture(OpRef(step = 10, stepText = "the server saw 1 request(s)", index = 20, op = "fixture", kind = "fixture"), "{\"eq\":1,\"op\":\"count\"}")
     }
 }

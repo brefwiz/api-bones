@@ -693,6 +693,7 @@ fn expect_rows(rows: &mut Vec<String>, op: &Op) {
                 || check.pages.is_some()
                 || check.items.is_some()
                 || check.wait_ms.is_some()
+                || check.retryable.is_some()
                 || check.emitter.is_some()
                 || check.connect.is_some()
             {

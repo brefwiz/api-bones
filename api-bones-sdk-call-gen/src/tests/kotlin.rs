@@ -94,7 +94,7 @@ fn detailed_projection(
         "            \"code\" to detail.code,".to_owned(),
         "            \"platform\" to detail.platform,".to_owned(),
         "            \"connect\" to detail.connectCode,".to_owned(),
-        "            \"retryable\" to (detail.connectCode == \"unavailable\" || detail.connectCode == \"resource_exhausted\"),".to_owned(),
+        "            \"retryable\" to e.retryable,".to_owned(),
         "            \"message\" to detail.message,".to_owned(),
         "        )".to_owned(),
         "        if (detail.hasPage()) {".to_owned(),

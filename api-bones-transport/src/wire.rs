@@ -448,6 +448,106 @@ impl WireErrorCode {
     }
 }
 
+/// Why a certificate was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CertificateFault {
+    /// `unknown_issuer`.
+    UnknownIssuer,
+    /// `expired`.
+    Expired,
+    /// `not_yet_valid`.
+    NotYetValid,
+    /// `not_valid_for_name`.
+    NotValidForName,
+    /// `revoked`.
+    Revoked,
+    /// `bad_signature`.
+    BadSignature,
+    /// `invalid_purpose`.
+    InvalidPurpose,
+    /// `other`.
+    Other,
+}
+
+impl CertificateFault {
+    const ALL: [Self; 8] = [
+        Self::UnknownIssuer,
+        Self::Expired,
+        Self::NotYetValid,
+        Self::NotValidForName,
+        Self::Revoked,
+        Self::BadSignature,
+        Self::InvalidPurpose,
+        Self::Other,
+    ];
+
+    /// The name, identical on every target.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::UnknownIssuer => "unknown_issuer",
+            Self::Expired => "expired",
+            Self::NotYetValid => "not_yet_valid",
+            Self::NotValidForName => "not_valid_for_name",
+            Self::Revoked => "revoked",
+            Self::BadSignature => "bad_signature",
+            Self::InvalidPurpose => "invalid_purpose",
+            Self::Other => "other",
+        }
+    }
+
+    /// The fault a Node verification error `code` names.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn from_node_code(code: &str) -> Self {
+        match code {
+            "UNABLE_TO_GET_ISSUER_CERT"
+            | "UNABLE_TO_GET_ISSUER_CERT_LOCALLY"
+            | "UNABLE_TO_VERIFY_LEAF_SIGNATURE"
+            | "SELF_SIGNED_CERT_IN_CHAIN"
+            | "DEPTH_ZERO_SELF_SIGNED_CERT" => Self::UnknownIssuer,
+            "CERT_HAS_EXPIRED" => Self::Expired,
+            "CERT_NOT_YET_VALID" => Self::NotYetValid,
+            "ERR_TLS_CERT_ALTNAME_INVALID" => Self::NotValidForName,
+            "CERT_REVOKED" => Self::Revoked,
+            "CERT_SIGNATURE_FAILURE" => Self::BadSignature,
+            _ => Self::Other,
+        }
+    }
+
+    /// The fault of the certificate refusal `error` wraps, if it wraps one.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn from_io(error: &std::io::Error) -> Option<Self> {
+        use connectrpc::rustls::{CertificateError as Refused, Error as Tls};
+        let Tls::InvalidCertificate(refused) = error.get_ref()?.downcast_ref::<Tls>()? else {
+            return None;
+        };
+        Some(match refused {
+            Refused::UnknownIssuer => Self::UnknownIssuer,
+            Refused::Expired | Refused::ExpiredContext { .. } => Self::Expired,
+            Refused::NotValidYet | Refused::NotValidYetContext { .. } => Self::NotYetValid,
+            Refused::NotValidForName | Refused::NotValidForNameContext { .. } => {
+                Self::NotValidForName
+            }
+            Refused::Revoked => Self::Revoked,
+            Refused::BadSignature => Self::BadSignature,
+            Refused::InvalidPurpose | Refused::InvalidPurposeContext { .. } => Self::InvalidPurpose,
+            _ => Self::Other,
+        })
+    }
+}
+
+/// The inverse of [`CertificateFault::as_str`].
+impl FromStr for CertificateFault {
+    type Err = ();
+
+    fn from_str(name: &str) -> Result<Self, ()> {
+        Self::ALL
+            .into_iter()
+            .find(|fault| fault.as_str() == name)
+            .ok_or(())
+    }
+}
+
 /// The client certificate the handshake sent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PresentedIdentity {
@@ -478,6 +578,9 @@ pub struct WireFacts {
     pub error_code: WireErrorCode,
     /// The client certificate the handshake sent.
     pub presented: Option<PresentedIdentity>,
+    /// Why the certificate was refused; set only when `error_code` is
+    /// [`WireErrorCode::CertificateRefused`].
+    pub certificate: Option<CertificateFault>,
 }
 
 impl fmt::Display for WireFacts {
@@ -501,7 +604,11 @@ impl fmt::Display for WireFacts {
                 .unwrap_or("unknown"),
             presented.map_or("unknown", |p| p.leaf_sha256.as_str()),
             presented.map_or_else(unknown, |p| rfc3339(p.not_after)),
-        )
+        )?;
+        match self.certificate {
+            Some(fault) => write!(f, " certificate={}", fault.as_str()),
+            None => Ok(()),
+        }
     }
 }
 
@@ -626,6 +733,7 @@ mod tests {
             bytes_read: None,
             error_code: WireErrorCode::ConnectionRefused,
             presented: None,
+            certificate: None,
         };
         assert_eq!(
             facts.to_string(),
@@ -679,6 +787,7 @@ mod tests {
             bytes_read: None,
             error_code: WireErrorCode::H2InternalError,
             presented: None,
+            certificate: None,
         };
         let failure = || connectrpc::ConnectError::unavailable("closed");
         let reset = Carried::of_stream(failure(), facts.clone(), true);
@@ -698,6 +807,7 @@ mod tests {
             bytes_read: None,
             error_code: WireErrorCode::CertificateRefused,
             presented: None,
+            certificate: None,
         };
         let caused = connectrpc::ConnectError::unavailable("refused")
             .with_source(std::io::Error::other("the issuer is revoked"));
@@ -850,6 +960,7 @@ mod tests {
             bytes_read: None,
             error_code: WireErrorCode::Canceled,
             presented: None,
+            certificate: None,
         };
         recorder.record(facts.clone());
         assert_eq!(recorder.recorded(), Some(facts.clone()));
@@ -880,6 +991,48 @@ mod tests {
         for (code, name) in (0_u32..).zip(names) {
             assert_eq!(WireErrorCode::from_h2_code(code).as_str(), name, "{code}");
         }
+    }
+
+    #[test]
+    fn a_certificate_fault_parses_back_and_a_node_code_names_one() {
+        for fault in CertificateFault::ALL {
+            assert_eq!(fault.as_str().parse(), Ok(fault));
+        }
+        assert_eq!("expired_context".parse::<CertificateFault>(), Err(()));
+        for (code, name) in [
+            ("UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "unknown_issuer"),
+            ("UNABLE_TO_VERIFY_LEAF_SIGNATURE", "unknown_issuer"),
+            ("CERT_HAS_EXPIRED", "expired"),
+            ("CERT_NOT_YET_VALID", "not_yet_valid"),
+            ("ERR_TLS_CERT_ALTNAME_INVALID", "not_valid_for_name"),
+            ("CERT_REVOKED", "revoked"),
+            ("CERT_SIGNATURE_FAILURE", "bad_signature"),
+            ("CERT_UNTRUSTED", "other"),
+        ] {
+            assert_eq!(CertificateFault::from_node_code(code).as_str(), name);
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_wrapped_certificate_refusal_names_its_fault() {
+        use connectrpc::rustls::{CertificateError as Refused, Error as Tls};
+        use std::io::{Error as Io, ErrorKind as Kind};
+
+        for (refused, fault) in [
+            (Refused::UnknownIssuer, CertificateFault::UnknownIssuer),
+            (Refused::Expired, CertificateFault::Expired),
+            (Refused::NotValidYet, CertificateFault::NotYetValid),
+            (Refused::NotValidForName, CertificateFault::NotValidForName),
+            (Refused::Revoked, CertificateFault::Revoked),
+            (Refused::BadSignature, CertificateFault::BadSignature),
+            (Refused::InvalidPurpose, CertificateFault::InvalidPurpose),
+            (Refused::BadEncoding, CertificateFault::Other),
+        ] {
+            let wrapped = Io::new(Kind::InvalidData, Tls::InvalidCertificate(refused));
+            assert_eq!(CertificateFault::from_io(&wrapped), Some(fault));
+        }
+        assert_eq!(CertificateFault::from_io(&Io::from(Kind::TimedOut)), None);
     }
 
     #[cfg(not(target_arch = "wasm32"))]

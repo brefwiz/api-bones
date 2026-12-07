@@ -57,6 +57,27 @@ pub(crate) fn admit(
     policy.admit_chain(chain)
 }
 
+/// The policy of a bootstrap transport: one SPIFFE ID, matched exactly. A
+/// string that is no SPIFFE ID admits no peer.
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
+pub(crate) struct ExactPeer(pub(crate) String);
+
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
+impl PeerPolicy for ExactPeer {
+    fn accepted(&self, _own: Option<&str>) -> Result<BTreeSet<String>, Refusal> {
+        Ok(self
+            .0
+            .starts_with("spiffe://")
+            .then(|| self.0.clone())
+            .into_iter()
+            .collect())
+    }
+
+    fn admit_chain(&self, _chain: &[Vec<u8>]) -> Result<(), Refusal> {
+        Ok(())
+    }
+}
+
 /// A pinned set required on top of the caller's own policy, when it has one:
 /// the peer passes both.
 #[cfg(target_arch = "wasm32")]
@@ -239,6 +260,21 @@ mod tests {
             );
         }
         assert_eq!(policy.asked.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn the_bootstrap_policy_admits_its_one_spiffe_id_exactly() {
+        let exact = ExactPeer(PEER.to_owned());
+        assert_eq!(admit(&exact, None, &leaf(&[PEER])), Ok(()));
+        let refused = Err(Refusal::PeerIdentityRefused);
+        for other in ["spiffe://prod/svc/origin/x", "spiffe://prod/svc/Origin"] {
+            assert_eq!(admit(&exact, None, &leaf(&[other])), refused, "{other}");
+        }
+        let two = leaf(&[PEER, "spiffe://prod/svc/other"]);
+        assert_eq!(admit(&exact, None, &two), refused);
+        let bare = ExactPeer("https://origin.test".to_owned());
+        let named = leaf(&["https://origin.test"]);
+        assert_eq!(admit(&bare, None, &named), refused);
     }
 
     #[test]

@@ -518,8 +518,9 @@ panic hook (C16). Per-call credential over a shared
 transport is #319.
 
 Host-interface methods (A5). A `#[client(host)]` trait method answers either
-`bool` or `Result<bool, HostUnavailable>`, or from A6 `HostBytes<'_>`;
-nothing else is accepted (C14).
+`bool` or `Result<bool, HostUnavailable>`, from A6 `HostBytes<'_>`, or
+`HostMessage<'_, M>` of a generated message `M`; nothing else is accepted
+(C14).
 `api_bones_sdk::HostUnavailable` is a public unit struct (`pub struct
 HostUnavailable;`, no `#[non_exhaustive]`, so a host writes the literal),
 no field, no `source()`: its `Display` is
@@ -609,6 +610,18 @@ therefore adds one answer form and one parameter form, reusing the
   either host form stays `FfiUnsupported::HostInterface`, so a surface
   carrying it declares Rust and TypeScript only.
 
+Host-interface messages. `api_bones_sdk::HostMessage<'a, M>` is
+`api_bones_rt::BoxFuture<'a, Result<M, HostUnavailable>>`; every A6 rule for
+`HostBytes<'_>` stands (plain `fn` with `#[export(sync)]`, no `signal`
+parameter, retention, abort on drop, no binding on FFI targets).
+- Rust: the implementer answers `Ok(message)` or `Err(HostUnavailable)`.
+- TypeScript: the generated member is `name(..args, signal: AbortSignal):
+  MessageInitShape<typeof MSchema> | Promise<..>`. The generated client
+  encodes the answer; an answer that is not an object, a throw, a rejection or
+  bytes that do not strictly decode as `M` is `Err(HostUnavailable)`. A field
+  the object omits takes its proto default, so the Layer 2 that asks refuses a
+  message it cannot use.
+
 Dart: no Dart API takes or returns a credential, key, token or refresh
 material (#251 AC-D2). The `FfiHost` is a Kotlin/Swift object the app's
 native side registers with the generated Pigeon host implementation; Dart
@@ -630,6 +643,7 @@ refusal, prefetch late binding, walk end):
 | first page | `firstPage(): Promise<Page<T>>` | `suspend fun firstPage(): Page<T>` | `func firstPage() async throws -> Page<T>` | `Future<Page<T>> firstPage()` | reads exactly one page with prefetch 0 whatever was asked, then drains so the walk span ends `ok` once and a later `next()` is `null` with no request; `hasNext` says whether a next page follows; refused `CANCELED` once `cancel()` was called, whether or not a read started (the canceled flag every `cancel()` sets is checked first), else `READ_STARTED` (Connect `FAILED_PRECONDITION`, platform `CONFLICT`) once any read has started |
 | pages | `pages(): AsyncIterable<Page<T>>` | `fun pages(): Flow<Page<T>>` | `func pages() -> AsyncThrowingStream<Page<T>, Error>` | `Stream<Page<T>> pages()` | adapter pumping `next()`; leaving, cancelling or failing the collector, task or subscription early, or a page that does not decode, calls `leave()` (A4); a walk that ran out (`next()` `null`) or whose `next()` failed in Rust does not (Rust has ended the span and dropped the source), so a later `firstPage()` refuses `READ_STARTED`, not `CANCELED`; never on `HANDLE_BUSY` (the pending read owns the walk; list-call.ts rule) |
 | items | `items(): AsyncIterable<T>` | `fun items(): Flow<T>` | `func items() -> AsyncThrowingStream<T, Error>` | `Stream<T> items()` | adapter flattening `pages()` in order; leaving early cancels the walk |
+| collect all | `collectAll(): Promise<T[]>` | `suspend fun collectAll(): List<T>` | `func collectAll() async throws -> [T]` | `Future<List<T>> collectAll()` | `items()` gathered in order (Rust `collect_all()`); a failed page fails the whole read, no partial list |
 | prefetch | `withPrefetch(pages: 0 \| 1): ListCall<T>` | `fun withPrefetch(pages: UInt): ListCall<T>` (clamped to 255) | `@discardableResult func withPrefetch(_ pages: UInt8) -> ListCall<T>` | `ListCall<T> withPrefetch(int pages)` | in place, returns the same list; 0 reads only pages asked, any larger value one ahead; wins over the call's `prefetch`; takes effect at the first page request, changes nothing after |
 | span | `readonly span?: Span` (OTel) | `val span: String?` | `var span: String? { get }` | `Future<String?> span()` | `traceparent` of the walk span, readable right after the list call and unchanged after the walk ends or is canceled, `null` when the tracer does not record |
 | cancel | `cancel(): void` | `fun cancel()`; `AutoCloseable.close()` = `cancel()` | `func cancel()`; `deinit` cancels | `Future<void> cancel()`; a `Finalizer` cancels | idempotent: a second `cancel()` neither throws nor changes anything, `span` included; abandons a pending read (`CANCELED`), a `next()` asked before that read has ended refusing `HANDLE_BUSY` as any second read does; every later `next()` gives `null`; the walk span ends exactly once, `unset` |

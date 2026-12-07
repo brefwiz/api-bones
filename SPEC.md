@@ -369,6 +369,16 @@ sdk_surfaces:
   # `ClientPresentation::policed` states it on a presentation. Under either the
   # policy admits the server in place of a name of the URL host, and
   # `CallEnv::with_credentials` replaces the credential source and keeps it.
+  # A workload of the fleet is called only with a client certificate.
+  # `CallEnv::presenting_transport(anchor, server_id)` is how a Layer 2 core
+  # makes a call of its own as the env's client identity, pinned to one SPIFFE
+  # ID, which must be one of any peers the credential declares. Under Node the
+  # host's `clientIdentity` is read again for every request, and a browser
+  # refuses it `WORKLOAD_IDENTITY_UNAVAILABLE`; api-bones-sdk/tests/call_wasm.rs
+  # covers those two hosts.
+  # `HttpTransport::bootstrap(anchor, server_id)` is the one exception: https
+  # alone, one exact server SPIFFE ID built in, no credential of the caller,
+  # connections of its own. No other constructor admits such a call.
   connect-anchored-peer:
     contract: tests/features/connect_anchored_peer.feature
     targets:
@@ -560,6 +570,8 @@ sdk_surfaces:
   # and Dart members are locked, implemented by the wrapper-python,
   # wrapper-go and Dart generators. Kotlin, Swift, Dart, Python and Go are
   # not targets of this surface.
+  # SDKs opened in one process or module instance share their connections to one
+  # origin; each open keeps its own call env.
   sdk-call:
     contract: tests/sdk-call/features/sdk_call.feature
     l2_methods:
@@ -650,6 +662,16 @@ sdk_surfaces:
   # the existing `GetWidget`.
   sdk-error-catalogs:
     contract: tests/sdk-call/features/sdk_error_catalogs.feature
+    targets:
+      rust: {delivery: package, packages: [api-bones-test-service-l2]}
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
+  sdk-list-collect:
+    contract: tests/sdk-call/features/sdk_list_collect.feature
+    targets:
+      rust: {delivery: package, packages: [api-bones-test-service-l2, api-bones-sdk]}
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
+  sdk-typed-errors:
+    contract: tests/sdk-call/features/sdk_typed_errors.feature
     targets:
       rust: {delivery: package, packages: [api-bones-test-service-l2]}
       typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
@@ -798,8 +820,8 @@ sdk_surfaces:
   # the declared members. A method declared `Result<bool, HostUnavailable>`
   # refuses when the interface cannot answer. Kotlin, Swift, Dart, Python and Go
   # are not targets: the FFI carries no host interface.
-  # An interface may also answer bytes, at once or later, and an object may
-  # retain it and ask it again on each read; the retained reads are local
+  # An interface may also answer bytes or a proto message, at once or later, and
+  # an object may retain it and ask it again on each read; the retained reads are local
   # exports: they send nothing and serve no endpoint.
   sdk-host-interface:
     contract: tests/sdk-call/features/sdk_host_interface.feature
@@ -810,9 +832,9 @@ sdk_surfaces:
   # or is null claims nothing where the method answers `bool`, and refuses where
   # it answers `Result<bool, HostUnavailable>`. The Rust type system forbids
   # each of these answers, so this surface is TS alone; the FFI targets stay
-  # undeclared. A retained source of bytes that throws, rejects, answers
-  # anything but bytes, lacks the member or is null refuses with none of its
-  # text, and a read whose bound lapses aborts its ask.
+  # undeclared. A retained source of bytes or of a message that throws, rejects,
+  # answers anything but bytes or an object respectively, lacks the member or is
+  # null refuses with none of its text, and a read whose bound lapses aborts its ask.
   sdk-host-interface-fault:
     contract: tests/sdk-call/features/sdk_host_interface_fault.feature
     targets:
@@ -1130,6 +1152,16 @@ How a field of an args message becomes a parameter, in every generated wrapper:
 | declared oneof | one discriminated parameter at the first member's position, named by the oneof in lower camel case: the protobuf-es `{ case, value }` shape, a Kotlin sealed class, a Swift enum |
 | any other oneof use (client options, host interface arguments, a list's page size, a clashing name) | generation error |
 
+### Typed error readers in Rust
+
+There is no `wrapper rust` subcommand: a Rust consumer reads error arguments
+through `<Enum><Code>Args::read(&Error)`, one type per code that declares
+arguments, matched on code and emitter. For a crate's `#[error]` enums the
+macro emits them. For the contract's error enums, selected as for every
+wrapper, the consumer crate's `build.rs` calls
+`api_bones_sdk_model::readers::rust_error_readers(descriptor_set, service)`
+(feature `descriptor`), writes the result under `OUT_DIR` and `include!`s it.
+
 ## Core primitives for Layer 2 authors
 
 These are building blocks of a Layer 2 surface, not customer surfaces of
@@ -1140,6 +1172,22 @@ their own: none adds an export, and no `sdk_surfaces` entry maps them.
   `api-bones-transport/src/client_identity.rs`
   (`only_a_spiffe_id_names_an_expected_peer`,
   `a_new_peer_set_clears_what_was_expected_before`).
+- `api_bones_transport::host` (`read_text`, `env`, `is_socket`, `unix_line`):
+  the file, environment variable and unix socket a client core takes from its
+  machine. Proof: `api-bones-transport/src/host.rs`
+  (`a_file_is_read_as_text_and_what_cannot_be_read_is_none`,
+  `an_environment_variable_is_read_and_an_unset_one_is_none`,
+  `only_a_socket_is_a_socket`, `the_first_line_is_the_answer_up_to_the_limit`,
+  `a_longer_line_is_too_long`, `a_peer_that_ends_no_line_has_closed`,
+  `an_answer_that_is_not_utf8_is_an_io_error`, `a_silent_peer_times_out`,
+  `a_missing_socket_cannot_be_connected`) and, on `wasm32`,
+  `api-bones-transport/tests/node_wasm.rs`
+  (`the_environment_is_what_the_host_answers`,
+  `unix_sockets_are_what_the_host_answers`).
+- The Node host exchange members `readEnv`, `isSocket` and `unixLine`: what
+  `host` asks on `wasm32`. Proof:
+  `api-bones-sdk-runtime-ts/test/node-exchange.test.ts`
+  (`reading the environment for the core`, `a unix socket for the core`).
 
 ## Baggage pass-through
 

@@ -511,6 +511,23 @@ impl<Item: MaybeSend + MaybeSync + 'static> Handle<Page<Item>> {
         }
     }
 
+    /// Every item of every page left to read, in order. A page that fails
+    /// fails the whole read: no partial list is returned.
+    ///
+    /// # Errors
+    ///
+    /// As [`Handle::next`].
+    pub async fn collect_all(&self) -> Result<Vec<Item>, Error>
+    where
+        Item: Clone,
+    {
+        let mut all = Vec::new();
+        while let Some(page) = self.next().await? {
+            all.extend_from_slice(&page.items);
+        }
+        Ok(all)
+    }
+
     /// The first page alone: exactly one request with nothing fetched ahead,
     /// whatever prefetch was set. The walk then ends, so its span ends `ok`
     /// once and a later `next()` gives `None` with no request.

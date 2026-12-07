@@ -1167,3 +1167,48 @@ Feature: Every Layer 2 call runs through one helper
     When the caller gets the widget "w1" through the SDK
     Then the call is refused with the code "INTERNAL_SERVER_ERROR" from the emitter "" with the platform code "INTERNAL_SERVER_ERROR" and the Connect code "unknown"
     And the second server saw 0 request(s)
+
+  @state:error
+  Scenario: A throttled refusal says it may be retried
+    Given the widgets server has the widget "w1" named "Anvil"
+    And the widgets server refuses the first 1 requests as resource exhausted with a Retry-After of 6 seconds
+    And the SDK caller is "ada" of organization "acme"
+    When the caller gets the widget "w1" through the SDK
+    Then the call is refused with the platform code "RATE_LIMITED"
+    And the refusal may be retried
+
+  @state:happy
+  Scenario: Two opens of the SDK with one session at one address call over one connection
+    Given the widgets server has the widget "w1" named "Anvil"
+    And the SDK caller is "ada" of organization "acme"
+    And the caller opens the SDK at another address of the server
+    And the caller gets the widget "w1" through the opened SDK
+    And the caller opens the SDK at another address of the server
+    When the caller gets the widget "w1" through the opened SDK
+    Then the response is the widget "w1" named "Anvil"
+    And the other address accepted 1 connection(s)
+
+  @state:happy
+  Scenario: Opens with other options at one address share the connection and keep their own options
+    Given the numbers server has the pages "1,2"
+    And the SDK caller is "ada" of organization "acme"
+    And the caller opens the SDK at another address of the server with the default page size 5
+    And the caller lists the numbers through the opened SDK
+    And the caller opens the SDK at another address of the server with the default page size 10
+    When the caller lists the numbers through the opened SDK
+    Then the server was asked for pages of 5 and then of 10
+    And the other address accepted 1 connection(s)
+
+  @state:happy
+  Scenario: A caller switch seen by one opened SDK leaves the pages another opened SDK cached
+    Given the numbers server has the pages "1,2|3"
+    And the SDK caller is "ada" of organization "acme"
+    And the caller opens the SDK
+    And the caller lists the numbers through the opened SDK
+    And the caller switches to "bob" of organization "acme"
+    And a second SDK has filled the revision cache with the numbers list
+    And the caller switches to "ada" of organization "acme"
+    When the caller lists the numbers through the opened SDK
+    Then the caller received the pages "1,2|3"
+    And every page the caller received came from the revision cache
+    And the server saw 1 request(s)

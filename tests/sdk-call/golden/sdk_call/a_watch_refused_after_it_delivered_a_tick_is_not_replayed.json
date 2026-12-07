@@ -1,8 +1,8 @@
 {
   "schema": "bones.sdk.golden.v1",
   "recorded_by": "direct",
-  "program_sha256": "04b9d3f91b666aeb2d22971af6f617b142ba094a104a53f20a78fbbff4da3a2d",
-  "fixture_sha256": "0d46e23b7ce1c9df3903dcdfcb7da3709486740836969d0fab482ec845aa0456",
+  "program_sha256": "6e9cc769fc4c5898d04dad05e6867796b4d9cc7b22c2c54580d50cc85f3153c0",
+  "fixture_sha256": "f4abad128fe68c2ee13d67f10c653e29bc1e6be40cdbe69b327d96802ec6c58a",
   "feature": "sdk_call",
   "line": 786,
   "title": "A watch refused after it delivered a tick is not replayed",

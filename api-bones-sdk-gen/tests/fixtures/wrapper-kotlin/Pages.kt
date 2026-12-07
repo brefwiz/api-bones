@@ -134,6 +134,13 @@ class ListCall<T> internal constructor(
         }
     }
 
+    /** Every item of every page, in order; a failed page fails the whole read. */
+    suspend fun collectAll(): List<T> {
+        val all = mutableListOf<T>()
+        items().collect { all.add(it) }
+        return all
+    }
+
     /** The items of every page, in order. */
     fun items(): Flow<T> = pages().transform { page -> page.items.forEach { emit(it) } }
 

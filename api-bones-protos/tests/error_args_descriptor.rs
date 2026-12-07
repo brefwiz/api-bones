@@ -2,7 +2,9 @@
 //! The arguments an error enum value declares with `bones.v1.error_args`
 //! survive compilation and read back, in order, through descriptor reflection.
 
-use api_bones_protos::error_args::{ErrorArgDecl, ErrorArgKind, declared_error_args};
+use api_bones_protos::error_args::{
+    ErrorArgDecl, ErrorArgKind, ErrorArgsError, contract_error_enums, declared_error_args,
+};
 use prost_reflect::{DescriptorPool, EnumValueDescriptor};
 
 #[path = "../../tests/shared/shipped_resolver.rs"]
@@ -87,6 +89,18 @@ fn a_declaration_without_a_kind_is_refused_naming_the_value_and_argument() {
         error.to_string(),
         "contract.v1.SeatError.SEAT_ERROR_UNKIND: argument `seat` has no valid kind (ErrorArgKind 0)"
     );
+}
+
+#[test]
+fn an_error_enum_with_an_unkinded_argument_is_refused_with_its_source() {
+    let error = contract_error_enums(&compile(ENUM), "contract").expect_err("refused");
+    assert!(matches!(error, ErrorArgsError::Declaration { .. }));
+    assert_eq!(
+        error.to_string(),
+        "`contract.v1.SeatError.SEAT_ERROR_UNKIND`"
+    );
+    let source = core::error::Error::source(&error).expect("a source");
+    assert!(source.to_string().contains("has no valid kind"), "{source}");
 }
 
 /// `bones.v1.docs_public` survives compilation and reads back through

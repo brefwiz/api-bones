@@ -24,13 +24,13 @@ pub const KEYWORDS: [&str; 5] = ["Given", "When", "Then", "And", "But"];
 pub const SKIP_TAGS: [&str; 3] = ["wip", "skip", "ignore"];
 
 /// The features the table does not compile: the object, credential-object,
-/// client-identity, cookie-jar, error-violation and host-interface contracts,
+/// client-identity, cookie-jar, error-violation, typed-error, list-collect and host-interface contracts,
 /// whose stateful handles and caller-implemented interfaces each lane drives through its own
 /// literal steps (the Rust lane through its cucumber targets, the TypeScript
 /// lane through `tests/sdk-call/typescript`, and for `sdk_host_interface` also
 /// through the Rust cucumber target over its wire). No program is compiled for them, no
 /// golden is recorded and no generator plans them.
-pub const LITERAL_STEP_FEATURES: [&str; 11] = [
+pub const LITERAL_STEP_FEATURES: [&str; 13] = [
     "sdk_client_identity",
     "sdk_client_identity_fault",
     "sdk_cookie_jar",
@@ -38,10 +38,12 @@ pub const LITERAL_STEP_FEATURES: [&str; 11] = [
     "sdk_error_violations",
     "sdk_host_interface",
     "sdk_host_interface_fault",
+    "sdk_list_collect",
     "sdk_object",
     "sdk_object_credential",
     "sdk_object_hold",
     "sdk_object_release",
+    "sdk_typed_errors",
 ];
 
 /// Why a feature does not compile.
@@ -775,6 +777,8 @@ const OBSERVATIONS: &[&str] = &[
     "baggage",
     "no_baggage",
     "second_count",
+    "page_sizes",
+    "alt_connections",
     "credential",
     "credentials",
     "anonymous",
@@ -1129,7 +1133,7 @@ mod tests {
     #[test]
     fn the_sdk_call_feature_compiles_and_validates() {
         let compiled = compile_feature("sdk_call", SDK_CALL).expect("every step has a row");
-        assert_eq!(compiled.program.scenarios.len(), 112);
+        assert_eq!(compiled.program.scenarios.len(), 116);
         let problems = validate_feature(&compiled);
         assert!(problems.is_empty(), "{problems:#?}");
     }

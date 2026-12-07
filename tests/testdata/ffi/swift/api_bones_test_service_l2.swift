@@ -1504,6 +1504,20 @@ public func apiBonesLabelwatchRead(client: LabelWatchFfi, args: Data, ctx: FfiCa
             errorHandler: FfiConverterTypeFfiError_lift
         )
 }
+public func apiBonesLabelwatchReadCard(client: LabelWatchFfi, args: Data, ctx: FfiCallCtx)async throws  -> Data  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_api_bones_test_service_l2_fn_func_api_bones_labelwatch_read_card(FfiConverterTypeLabelWatchFfi_lower(client),FfiConverterData.lower(args),FfiConverterTypeFfiCallCtx_lower(ctx)
+                )
+            },
+            pollFunc: ffi_api_bones_test_service_l2_rust_future_poll_rust_buffer,
+            completeFunc: ffi_api_bones_test_service_l2_rust_future_complete_rust_buffer,
+            freeFunc: ffi_api_bones_test_service_l2_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterData.lift,
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
 public func apiBonesLabelwatchReadWithin(client: LabelWatchFfi, args: Data, ctx: FfiCallCtx)async throws  -> Data  {
     return
         try  await uniffiRustCallAsync(
@@ -1805,6 +1819,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read() != 25643) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read_card() != 11756) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read_within() != 65071) {

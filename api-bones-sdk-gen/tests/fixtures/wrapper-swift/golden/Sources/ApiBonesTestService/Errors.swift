@@ -19,6 +19,14 @@ public enum ApiBonesError: Error, Sendable {
         }
     }
 
+    /// Whether the same call may be made again: the server was unavailable or throttling. A `resource_exhausted` refusal waits `retryAfter` first.
+    public var retryable: Bool {
+        guard case let .call(error, _) = self else {
+            return false
+        }
+        return error.connectCode == "unavailable" || error.connectCode == "resource_exhausted"
+    }
+
     /// `error` as the call failure it is, or `error` itself when it did not come from the native layer.
     static func mapped(_ error: Error) -> Error {
         guard let failure = error as? FfiError else {
@@ -58,5 +66,89 @@ public func formatError(_ error: ApiBonesError, locale: String, timeZone: String
         return FormattedError(text: formatted.text, hint: formatted.hasHint ? formatted.hint : nil)
     case let .refusedRule(rule):
         throw FormatErrorOptionError(rule: rule)
+    }
+}
+
+/// The codes `WidgetError` carries.
+public enum WidgetErrorCode: String, Sendable {
+    case widgetLocked = "WIDGET_LOCKED"
+    case widgetEmbargoed = "WIDGET_EMBARGOED"
+}
+
+/// The arguments of `WIDGET_LOCKED` of `WidgetError`.
+public struct WidgetErrorWidgetLockedArgs: Sendable {
+    public let holder: String
+
+    /// `nil` for another code or emitter, or an argument missing or of another kind.
+    public init?(_ error: Error) {
+        guard let failure = error as? ApiBonesError,
+            case let .call(call, _) = failure,
+            call.code == "WIDGET_LOCKED",
+            call.emitter == "api-bones-test-service",
+            case let .string(a0)? = call.args["holder"]?.value
+        else {
+            return nil
+        }
+        self.holder = a0
+    }
+}
+
+/// The arguments of `WIDGET_EMBARGOED` of `WidgetError`.
+public struct WidgetErrorWidgetEmbargoedArgs: Sendable {
+    public let until: Date
+
+    /// `nil` for another code or emitter, or an argument missing or of another kind.
+    public init?(_ error: Error) {
+        guard let failure = error as? ApiBonesError,
+            case let .call(call, _) = failure,
+            call.code == "WIDGET_EMBARGOED",
+            call.emitter == "api-bones-test-service",
+            case let .timestamp(a0)? = call.args["until"]?.value
+        else {
+            return nil
+        }
+        self.until = a0.date
+    }
+}
+
+/// The codes `StockError` carries.
+public enum StockErrorCode: String, Sendable {
+    case short = "SHORT"
+    case overloaded = "OVERLOADED"
+}
+
+/// The arguments of `SHORT` of `StockError`.
+public struct StockErrorShortArgs: Sendable {
+    public let missingUnits: Int64
+
+    /// `nil` for another code or emitter, or an argument missing or of another kind.
+    public init?(_ error: Error) {
+        guard let failure = error as? ApiBonesError,
+            case let .call(call, _) = failure,
+            call.code == "SHORT",
+            call.emitter == "api-bones",
+            case let .int64(a0)? = call.args["missing_units"]?.value
+        else {
+            return nil
+        }
+        self.missingUnits = a0
+    }
+}
+
+/// The arguments of `OVERLOADED` of `StockError`.
+public struct StockErrorOverloadedArgs: Sendable {
+    public let excessKilos: Double
+
+    /// `nil` for another code or emitter, or an argument missing or of another kind.
+    public init?(_ error: Error) {
+        guard let failure = error as? ApiBonesError,
+            case let .call(call, _) = failure,
+            call.code == "OVERLOADED",
+            call.emitter == "api-bones",
+            case let .double(a0)? = call.args["excess_kilos"]?.value
+        else {
+            return nil
+        }
+        self.excessKilos = a0
     }
 }

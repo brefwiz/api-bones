@@ -807,6 +807,26 @@ mod tests {
         CallEnv::new(source(token(1))).with_revision_cache(api_bones_page::RevisionCache::default())
     }
 
+    #[test]
+    fn a_presenting_transport_needs_an_identity_and_a_spiffe_id_the_credential_allows() {
+        use api_bones_transport::anchor::ServerAnchor;
+
+        const SERVER: &str = "spiffe://prod/ns/a/svc/server";
+        let anchor = ServerAnchor::from_pem(authority().as_bytes()).expect("an anchor");
+        let refusal = |env: &CallEnv, id: &str| {
+            env.presenting_transport(&anchor, id)
+                .map(drop)
+                .map_err(|error| Error::from(error).code)
+        };
+        assert_eq!(
+            refusal(&cached_env(), SERVER),
+            Err("WORKLOAD_IDENTITY_UNAVAILABLE".into())
+        );
+        let presenting = cached_env().presenting(presentation(&[]));
+        assert_eq!(refusal(&presenting, SERVER), Ok(()));
+        assert!(refusal(&presenting, "server.example").is_err());
+    }
+
     fn authority() -> String {
         use rcgen::{BasicConstraints, CertificateParams, IsCa, KeyPair};
         let key = KeyPair::generate().expect("key");

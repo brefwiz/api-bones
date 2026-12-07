@@ -101,6 +101,11 @@ export function listCall<T>(source: ListSource<T>): ListCall<T> {
     },
     pages: () => pagesOf(source),
     items: () => itemsOf(pagesOf(source)),
+    async collectAll(): Promise<T[]> {
+      const all: T[] = [];
+      for await (const item of call.items()) all.push(item);
+      return all;
+    },
     async firstPage(): Promise<Page<T>> {
       let delivered: Uint8Array;
       try {

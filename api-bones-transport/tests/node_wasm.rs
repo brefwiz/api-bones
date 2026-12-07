@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use api_bones_rt::{NoRandomSource, fill_random, sleep};
 use api_bones_transport::anchor::ServerAnchor;
+use api_bones_transport::host::UnixLineError;
 use api_bones_transport::identity::{
     INSECURE_ANCHORED_PEER, INSECURE_IN_FLEET, PEER_ANCHOR_REFUSED, PEER_CHAIN_REFUSED,
     PEER_DESTINATION_REFUSED, PEER_IDENTITY_REFUSED, PEER_SET_UNANCHORED, Refusal, UNUSABLE_ANCHOR,
@@ -27,7 +28,7 @@ use api_bones_transport::identity::{
 };
 use api_bones_transport::{
     Background, ClientIdentity, ClientPresentation, CookieJar, HttpTransport, PeerPin, PeerPolicy,
-    WireErrorCode, WireFacts, WireRecorder, WireStage, wire_facts,
+    WireErrorCode, WireFacts, WireRecorder, WireStage, host, wire_facts,
 };
 use buffa_types::google::protobuf::StringValue;
 use connectrpc::client::{
@@ -45,7 +46,7 @@ mod test_server;
 use test_server::server;
 #[path = "support/tls_fixtures.rs"]
 mod tls_fixtures;
-use tls_fixtures::{CA_A, CA_B, LEAF_OF_A, client_pair, client_pair_of};
+use tls_fixtures::{CA_A, CA_B, LEAF_OF_A, LEAF_OF_B_ID, client_pair, client_pair_of};
 #[path = "support/path_fixtures.rs"]
 mod path_fixtures;
 use path_fixtures::{
@@ -906,6 +907,71 @@ async fn the_workload_api_call_alone_carries_the_token_the_host_reads() {
     }
 }
 
+#[wasm_bindgen_test]
+fn the_environment_is_what_the_host_answers() {
+    let _host = Host::install();
+    assert!(host::env("PRESENT").is_none(), "no readEnv");
+    Function::new_no_args(
+        r#"globalThis[Symbol.for("brefwiz.api-bones.node-exchange")].readEnv =
+            (name) => ({ PRESENT: "value", EMPTY: "" })[name] ?? null;"#,
+    )
+    .call0(&JsValue::NULL)
+    .expect("the host gains readEnv");
+    assert_eq!(host::env("PRESENT").as_deref(), Some("value"));
+    assert_eq!(host::env("EMPTY").as_deref(), Some(""));
+    assert!(host::env("ABSENT").is_none());
+}
+
+#[wasm_bindgen_test]
+async fn unix_sockets_are_what_the_host_answers() {
+    let _host = Host::install();
+    let within = Duration::from_secs(2);
+    let ask = |path: &'static str| async move {
+        host::unix_line(path, b"ask\n", 64, within)
+            .await
+            .map(|line| line.to_string())
+    };
+    assert!(!host::is_socket("/socket").await, "no isSocket");
+    assert_eq!(ask("/answers").await, Err(UnixLineError::Unavailable));
+    Function::new_no_args(
+        r#"const exchange = globalThis[Symbol.for("brefwiz.api-bones.node-exchange")];
+        exchange.isSocket = (path) => Promise.resolve(path === "/socket");
+        exchange.unixLine = (path, line, max, signal) => path === "/answers"
+            ? Promise.resolve(`${new TextDecoder().decode(line).trim()} ${max} ${signal.aborted}`)
+            : path === "/silent"
+            ? new Promise(() => signal.addEventListener("abort", () => { exchange.stopped = true; }))
+            : Promise.reject(Object.assign(new Error("cause"), { code: path }));"#,
+    )
+    .call0(&JsValue::NULL)
+    .expect("the host gains the socket members");
+    assert!(host::is_socket("/socket").await);
+    assert!(!host::is_socket("/file").await);
+    assert_eq!(ask("/answers").await.as_deref(), Ok("ask 64 false"));
+    let silent = host::unix_line("/silent", b"ask\n", 64, Duration::from_millis(20)).await;
+    assert_eq!(
+        silent.map(|line| line.to_string()),
+        Err(UnixLineError::Timeout)
+    );
+    let stopped = Function::new_no_args(
+        r#"return globalThis[Symbol.for("brefwiz.api-bones.node-exchange")].stopped === true;"#,
+    )
+    .call0(&JsValue::NULL)
+    .expect("the host states whether it was stopped");
+    assert_eq!(
+        stopped.as_bool(),
+        Some(true),
+        "the host was not told to stop"
+    );
+    for (code, expected) in [
+        ("CONNECT", UnixLineError::Connect("cause".to_owned())),
+        ("IO", UnixLineError::Io("cause".to_owned())),
+        ("TOO_LONG", UnixLineError::TooLong),
+        ("CLOSED", UnixLineError::Closed),
+    ] {
+        assert_eq!(ask(code).await, Err(expected), "{code}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // A host with no secure random source
 // ---------------------------------------------------------------------------
@@ -963,17 +1029,6 @@ fn a_host_that_loses_crypto_after_load_has_no_random_source() {
 }
 // The anchored-peer profile
 // ---------------------------------------------------------------------------
-
-/// A leaf, as base64 DER, whose one URI subjectAltName is
-/// `spiffe://prod/ns/a/svc/b` and whose basicConstraints say `CA:FALSE`.
-const LEAF_OF_B_ID: &str = "MIIBeTCCAR+gAwIBAgIUQy2xAarYtmamPp6dn9P+etC/QjgwCgYIKoZIzj0EAwIw\
-IDEeMBwGA1UEAwwVd2FzbS10ZXN0LXNwaWZmZS1sZWFmMCAXDTI2MTIwMzE2MzEz\
-M1oYDzIxMjYxMTA5MTYzMTMzWjAgMR4wHAYDVQQDDBV3YXNtLXRlc3Qtc3BpZmZl\
-LWxlYWYwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAS/eCLsbgE4mMMXH1V1vngh\
-9EXDSFP512X3qOGrkbB3S8LN/Yt0QBHJC/3xQzgbJcOyxdX1gzE4IAblflkciIaB\
-ozUwMzAMBgNVHRMBAf8EAjAAMCMGA1UdEQQcMBqGGHNwaWZmZTovL3Byb2QvbnMv\
-YS9zdmMvYjAKBggqhkjOPQQDAgNIADBFAiEAq+/Q0Gj7Dy+nKthsRtFZEyBtVVUJ\
-DKGqG9oB/CCT04gCICva7Cnwi05O4NJw/0XtBUVC+Vf9913pnjm+TnyGQodz";
 
 fn anchored(pems: &[&str]) -> HttpTransport {
     let anchor = ServerAnchor::from_pem(pems.concat().as_bytes()).expect("a usable anchor");
@@ -2640,4 +2695,93 @@ async fn a_redirect_under_node_is_handed_back_unfollowed() {
         .await
         .expect_err("a redirect is no answer");
     assert_eq!(refused.code, ErrorCode::Unknown, "{refused}");
+}
+
+#[wasm_bindgen_test]
+async fn a_bootstrap_call_to_the_fleet_hands_the_host_the_anchor_alone_and_refuses_credentials() {
+    let host = Host::install();
+    host.set("outcome", "reset");
+    let anchor = ServerAnchor::from_pem(CA_A.as_bytes()).expect("a usable anchor");
+    let transport = HttpTransport::bootstrap(&anchor, "spiffe://prod/ns/a/svc/b");
+    for header in ["authorization", "cookie", "brefwiz-relayed-credential"] {
+        let options = CallOptions::default().with_header(header, "opaque-test-value");
+        let error = call_over(&transport, FLEET, options)
+            .await
+            .expect_err("refused");
+        assert_eq!(error.code, ErrorCode::FailedPrecondition, "{error:?}");
+        assert!(
+            api_bones::connect::is_local_peer_refusal(&error),
+            "{header}"
+        );
+    }
+    assert!(host.take().is_empty());
+    call_over(&transport, FLEET, CallOptions::default())
+        .await
+        .expect_err("the host resets the call");
+    let seen = host.take();
+    assert_eq!(seen.len(), 1);
+    assert!(get(&seen[0], "connect.tcp.tls.cert").is_null());
+    assert!(get(&seen[0], "connect.tcp.tls.key").is_null());
+    assert_eq!(text_of(&seen[0], "check").as_deref(), Some("function"));
+}
+
+#[wasm_bindgen_test]
+async fn a_host_that_is_a_browser_makes_no_bootstrap_call() {
+    let host = Host::install();
+    let anchor = ServerAnchor::from_pem(CA_A.as_bytes()).expect("a usable anchor");
+    let transport = HttpTransport::bootstrap(&anchor, "spiffe://prod/ns/a/svc/b");
+    let key = JsValue::from_str("window");
+    let global: JsValue = js_sys::global().into();
+    Reflect::set(&global, &key, &Object::new()).expect("a browser global");
+    let outcome = call_over(&transport, FLEET, CallOptions::default()).await;
+    Reflect::delete_property(global.unchecked_ref::<Object>(), &key).expect("restored");
+    assert_refused(
+        &outcome.expect_err("refused"),
+        WORKLOAD_IDENTITY_UNAVAILABLE,
+        ErrorCode::Unavailable,
+    );
+    assert!(host.take().is_empty());
+}
+
+#[wasm_bindgen_test]
+async fn an_anchored_transport_without_a_client_certificate_dials_no_workload_of_the_fleet() {
+    let host = Host::install();
+    let policy = Fixed::accepting(ID_OF_B);
+    for transport in [anchored(&[CA_A]), policed(&policy)] {
+        let error = failed_over(&transport, FLEET).await;
+        assert_refused(
+            &error,
+            WORKLOAD_IDENTITY_UNAVAILABLE,
+            ErrorCode::Unavailable,
+        );
+        assert!(
+            api_bones::connect::is_local_peer_refusal(&error),
+            "{error:?}"
+        );
+    }
+    assert!(host.take().is_empty());
+    assert!(policy.owns().is_empty());
+}
+
+#[wasm_bindgen_test]
+async fn a_client_certificate_of_the_transport_or_the_request_reaches_the_fleet() {
+    let host = Host::install();
+    host.set("outcome", "reset");
+    let presented = presentation();
+    let presenting = HttpTransport::presenting(presented.anchor(), presented.identity());
+    failed_over(&presenting, FLEET).await;
+    let request = http::Request::post(format!("{FLEET}{PROCEDURE}"))
+        .extension(presented.clone())
+        .body(full_body(bytes::Bytes::from_static(b"{}")))
+        .expect("request");
+    HttpTransport::fetch()
+        .send(request)
+        .await
+        .err()
+        .expect("the host resets the call");
+    let seen = host.take();
+    assert_eq!(seen.len(), 2);
+    for request in &seen {
+        assert!(text_of(request, "connect.tcp.tls.cert").is_some());
+    }
 }

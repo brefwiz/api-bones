@@ -223,6 +223,9 @@ pub(super) trait Syntax {
 
     /// `name` bound to the op that opens a handle, whose open is `expr`.
     fn opening(p: &Planned, reference: &str, name: &str, expr: &str) -> Vec<String>;
+    /// Prepares the open `lines` at the other address, in a scenario that
+    /// counts the connections that address accepted.
+    fn before_counted_open(_lines: &mut Vec<String>) {}
     /// The SDK the open `p` opens at `base`, with `default_page_size`.
     fn open_expr(p: &Planned, base: Base, default_page_size: Option<u32>)
     -> anyhow::Result<String>;
@@ -786,6 +789,11 @@ fn scenario_body<S: Syntax>(
 ) -> anyhow::Result<Vec<String>> {
     let mut body: Vec<String> = vec![first.to_owned()];
     let mut context = Context::default();
+    let counts_connections = scenario
+        .steps
+        .iter()
+        .flat_map(|step| &step.ops)
+        .any(|p| fixture_json(&p.op).is_some_and(|fixture| fixture["op"] == "alt_connections"));
     'steps: for step in &scenario.steps {
         for p in &step.ops {
             let reference = op_ref::<S>(step, p);
@@ -798,7 +806,20 @@ fn scenario_body<S: Syntax>(
             }
             let canary = scenario.canary == Some(p.index);
             match render(syntax, p, &reference, canary, &context)? {
-                Rendered::Lines(lines) => body.extend(lines),
+                Rendered::Lines(mut lines) => {
+                    if counts_connections
+                        && matches!(
+                            p.op,
+                            Op::Open {
+                                base: Base::Alt,
+                                ..
+                            }
+                        )
+                    {
+                        S::before_counted_open(&mut lines);
+                    }
+                    body.extend(lines);
+                }
                 Rendered::Unsupported(why) => {
                     body.push(S::unsupported(&reference, &why));
                     break 'steps;

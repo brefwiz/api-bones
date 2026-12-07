@@ -72,7 +72,7 @@ pki-types = { package = "rustls-pki-types", version = "1.12", default-features =
 # trust anchor rustls builds from a root does not carry. rustls already pulls it
 # in with the crypto provider's backend.
 webpki = { package = "rustls-webpki", version = "0.103.16", default-features = false, features = ["std"] }
-tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util"] }
 quorumauth-spiffe-client = { version = ">=0.56.0", registry = "brefwiz", default-features = false, features = ["runtime"], optional = true }
 
 # The browser transport calls `globalThis.fetch`. `SendWrapper` meets

@@ -96,6 +96,19 @@ message WireFacts {
     ERROR_CODE_OTHER = 28;
   }
 
+  // Why a certificate was refused.
+  enum CertificateFault {
+    CERTIFICATE_FAULT_UNSPECIFIED = 0;
+    CERTIFICATE_FAULT_UNKNOWN_ISSUER = 1;
+    CERTIFICATE_FAULT_EXPIRED = 2;
+    CERTIFICATE_FAULT_NOT_YET_VALID = 3;
+    CERTIFICATE_FAULT_NOT_VALID_FOR_NAME = 4;
+    CERTIFICATE_FAULT_REVOKED = 5;
+    CERTIFICATE_FAULT_BAD_SIGNATURE = 6;
+    CERTIFICATE_FAULT_INVALID_PURPOSE = 7;
+    CERTIFICATE_FAULT_OTHER = 8;
+  }
+
   // The peer's IP literal, without brackets; set together with remote_port.
   optional string remote_address = 1;
   optional uint32 remote_port = 2;
@@ -111,6 +124,8 @@ message WireFacts {
   ErrorCode error_code = 8;
   // The client certificate the handshake sent.
   PresentedIdentity presented = 9;
+  // Set only when error_code is CERTIFICATE_REFUSED.
+  CertificateFault certificate = 10;
 }
 
 message PresentedIdentity {

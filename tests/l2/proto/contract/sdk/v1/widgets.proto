@@ -58,6 +58,16 @@ message LabelArgs {
   string widget_id = 1;
 }
 
+// The parameters of `WidgetLabels::card`.
+message CardArgs {
+  string widget_id = 1;
+}
+
+// The parameters of `LabelWatch::read_card`.
+message ReadCardArgs {
+  string widget_id = 1;
+}
+
 // The parameters of `LabelWatch::read`.
 message ReadArgs {
   string widget_id = 1;

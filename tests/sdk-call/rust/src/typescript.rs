@@ -202,6 +202,7 @@ mod tests {
             held.required(),
             [
                 "api_bones__LabelWatch__read",
+                "api_bones__LabelWatch__read_card",
                 "api_bones__LabelWatch__read_within",
                 "api_bones__WidgetsClient__claim_widget",
                 "api_bones__WidgetsClient__unclaim_widget",

@@ -15,6 +15,7 @@ use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, anyhow, bail, ensure};
+use api_bones_protos::error_args::ErrorArgKind;
 use api_bones_sdk_model::{
     Client, Export, HandleKind, HostAnswer, HostArg, HostInterface, HostMethod, Input, L2Methods,
     Model, Param, Return, Shape, SpecL2Methods, Wire, Wrapper, credential_class_name, export_name,
@@ -26,6 +27,7 @@ use crate::wrapper_common::{
     Binding, Contract, Oneof, bound_fields, declared_oneof, header, host_params, lower_first,
     merge_option, object_params, object_type, option_fields, pascal, service_pascal,
 };
+use crate::wrapper_errors::{Code, ErrorCodes, error_codes};
 use crate::wrapper_files::File;
 use crate::wrapper_redaction;
 
@@ -148,7 +150,10 @@ pub(crate) fn generate(
     let rendered = client_ts(model, package, &document, contract, &glue)?;
     let chunks = chunks_of(&package.catalogs)?;
     let namespaces = namespaces(contract, &package.service)?;
-    let errors = errors_ts(model, &package.license);
+    let errors = errors_ts(
+        &error_codes(model, contract, &package.service)?,
+        &package.license,
+    );
     let index = index_ts(model, &rendered, &namespaces, &errors, &package.license)?;
     let mut files = vec![
         (
@@ -206,7 +211,7 @@ pub(crate) const RUNTIME_PACKAGE: &str = "@brefwiz/api-bones-sdk-runtime";
 
 /// The lowest runtime release the emitted code runs against. Raised when the
 /// emitted code uses a runtime export a lower release lacks.
-pub(crate) const RUNTIME_FLOOR: &str = "0.12.0";
+pub(crate) const RUNTIME_FLOOR: &str = "0.14.0";
 
 /// The runtime dependency of the package written to `out`: a `file:` link to
 /// the runtime package next to the SPEC when `spec_dir` holds it, the floor
@@ -456,6 +461,8 @@ struct Imports {
     ambiguous: Vec<String>,
     /// The answered messages that hold a redacted field, by full name.
     redacted: BTreeMap<String, MessageDescriptor>,
+    /// The host interfaces a call passes through their encoding adapter.
+    encoded: BTreeSet<String>,
 }
 
 struct Imported {
@@ -808,7 +815,10 @@ fn exported_names(module: &str) -> BTreeSet<String> {
         let Some(rest) = line.strip_prefix("export ") else {
             continue;
         };
-        let rest = rest.strip_prefix("type ").unwrap_or(rest);
+        let rest = ["type ", "function ", "interface "]
+            .iter()
+            .find_map(|keyword| rest.strip_prefix(keyword))
+            .unwrap_or(rest);
         if let Some(list) = rest.strip_prefix('{') {
             let list = list.split('}').next().unwrap_or(list);
             names.extend(
@@ -817,7 +827,11 @@ fn exported_names(module: &str) -> BTreeSet<String> {
                     .map(str::to_owned),
             );
         } else if !rest.starts_with('*') {
-            names.extend(rest.split_whitespace().next().map(str::to_owned));
+            names.extend(
+                rest.split(|c: char| c.is_whitespace() || c == '(')
+                    .next()
+                    .map(str::to_owned),
+            );
         }
     }
     names
@@ -1185,6 +1199,7 @@ fn host_arg_ts(param: &Param, field: &FieldDescriptor) -> Option<&'static str> {
 /// the parameter's kind.
 fn host_method_ts(
     contract: &Contract,
+    imports: &mut Imports,
     interface: &str,
     method: &HostMethod,
 ) -> anyhow::Result<String> {
@@ -1221,17 +1236,26 @@ fn host_method_ts(
             Ok(format!("{name}: {ty}"))
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
-    let (doc, answer) = match method.answer {
-        HostAnswer::Bool => ("", "boolean"),
+    let (doc, answer) = match &method.answer {
+        HostAnswer::Bool => ("", "boolean".to_owned()),
         HostAnswer::Fallible => (
             "  /** Throw, or return a promise that rejects, when you cannot answer; the export then fails `SERVICE_UNAVAILABLE` with none of it. */\n",
-            "boolean | Promise<never>",
+            "boolean | Promise<never>".to_owned(),
         ),
         HostAnswer::Bytes => {
             params.push("signal: AbortSignal".to_owned());
             (
                 "  /** Answer the bytes or a promise of them; throw or reject when you cannot answer: the export then fails `SERVICE_UNAVAILABLE` with none of it. `signal` aborts when the SDK stops waiting. */\n",
-                "Uint8Array | Promise<Uint8Array>",
+                "Uint8Array | Promise<Uint8Array>".to_owned(),
+            )
+        }
+        HostAnswer::Message(message) => {
+            params.push("signal: AbortSignal".to_owned());
+            let name = imports.message(&contract.message(&message.full_name)?);
+            let shape = format!("MessageInitShape<typeof {name}Schema>");
+            (
+                "  /** Answer the message or a promise of it; throw or reject when you cannot answer: the export then fails `SERVICE_UNAVAILABLE` with none of it. `signal` aborts when the SDK stops waiting. */\n",
+                format!("{shape} | Promise<{shape}>"),
             )
         }
     };
@@ -1248,13 +1272,18 @@ fn host_method_ts(
 /// # Errors
 ///
 /// As [`host_method_ts`].
-fn host_interface_ts(contract: &Contract, host: &HostInterface) -> anyhow::Result<String> {
+fn host_interface_ts(
+    contract: &Contract,
+    imports: &mut Imports,
+    host: &HostInterface,
+) -> anyhow::Result<String> {
     let mut members = String::new();
     for method in &host.methods {
-        members.push_str(&host_method_ts(contract, &host.name, method)?);
+        members.push_str(&host_method_ts(contract, imports, &host.name, method)?);
     }
-    let bytes = |method: &&HostMethod| method.answer == HostAnswer::Bytes;
-    let asked = match host.methods.iter().filter(bytes).count() {
+    let later =
+        |method: &&HostMethod| matches!(method.answer, HostAnswer::Bytes | HostAnswer::Message(_));
+    let asked = match host.methods.iter().filter(later).count() {
         0 => " It is asked synchronously, and only the boolean `true` is a yes.",
         answering if answering == host.methods.len() => "",
         _ => " A boolean method is asked synchronously, and only the boolean `true` is a yes.",
@@ -1262,6 +1291,48 @@ fn host_interface_ts(contract: &Contract, host: &HostInterface) -> anyhow::Resul
     Ok(format!(
         "/** Implemented by the caller.{asked} */\nexport interface {} {{\n{members}}}\n",
         host.name
+    ))
+}
+
+/// Whether a method of `host` answers a message.
+fn answers_message(host: &HostInterface) -> bool {
+    host.methods
+        .iter()
+        .any(|method| matches!(method.answer, HostAnswer::Message(_)))
+}
+
+/// What `client.ts` passes the core for a `host` that answers messages: every
+/// message answer as its bytes, every other method as the caller wrote it. An
+/// answer that is not an object is refused, never read as an empty message.
+///
+/// # Errors
+///
+/// An answer message the descriptor set lacks.
+fn host_encoder_ts(
+    contract: &Contract,
+    imports: &mut Imports,
+    host: &HostInterface,
+) -> anyhow::Result<String> {
+    let ty = &host.name;
+    let mut members = String::new();
+    for method in &host.methods {
+        let name = typescript_name(&method.name);
+        let args = format!("...args: Parameters<{ty}[\"{name}\"]>");
+        if let HostAnswer::Message(message) = &method.answer {
+            let schema = format!(
+                "{}Schema",
+                imports.message(&contract.message(&message.full_name)?)
+            );
+            let _ = write!(
+                members,
+                "    {name}: async ({args}): Promise<Uint8Array> => {{\n      const answer = await host.{name}(...args);\n      if (typeof answer !== \"object\" || answer === null || Array.isArray(answer)) {{\n        throw new TypeError(\"the answer is not a message\");\n      }}\n      return toBinary({schema}, create({schema}, answer));\n    }},\n"
+            );
+        } else {
+            let _ = writeln!(members, "    {name}: ({args}) => host.{name}(...args),");
+        }
+    }
+    Ok(format!(
+        "function encoding{ty}(host: {ty}): object {{\n  return {{\n{members}  }};\n}}\n\n"
     ))
 }
 
@@ -1308,11 +1379,17 @@ fn method_ts(
         export.method
     );
     // What follows the request: the handle of each object, then each host
-    // value as the caller passed it.
+    // value, through its encoding adapter when it answers a message.
     let trail: String = objects
         .iter()
         .map(|object| format!(", handleOf({})", object.json_name()))
-        .chain(hosts.iter().map(|host| format!(", {}", host.json_name())))
+        .chain(hosts.iter().map(|host| {
+            let value = host.json_name();
+            match host.host_name() {
+                Some(ty) if imports.encoded.contains(&ty) => format!(", encoding{ty}({value})"),
+                _ => format!(", {value}"),
+            }
+        }))
         .collect();
     let (opts_ty, declaration) = options_type(export, &args, owner);
     let schema = format!(
@@ -1672,6 +1749,13 @@ fn client_ts(
             .filter(|client| !client.module)
             .map(|client| client.ty.clone()),
     );
+    let mut encoders = String::new();
+    imports.encoded = model
+        .hosts
+        .iter()
+        .filter(|host| answers_message(host))
+        .map(|host| host.name.clone())
+        .collect();
     for host in &model.hosts {
         ensure!(
             taken.insert(host.name.clone()),
@@ -1679,7 +1763,10 @@ fn client_ts(
              uses",
             host.name
         );
-        declarations.push_str(&host_interface_ts(contract, host)?);
+        declarations.push_str(&host_interface_ts(contract, &mut imports, host)?);
+        if answers_message(host) {
+            encoders.push_str(&host_encoder_ts(contract, &mut imports, host)?);
+        }
         declarations.push('\n');
         declared.push(host.name.clone());
     }
@@ -1838,6 +1925,7 @@ fn client_ts(
     );
     client.push_str(redactions.as_deref().unwrap_or_default());
     client.push_str(&declarations);
+    client.push_str(&encoders);
     client.push_str(&options_decl);
     client.push('\n');
     client.push_str(&sdk_decl);
@@ -1847,6 +1935,13 @@ fn client_ts(
     client.push_str(&classes);
     client.push_str(&free);
     client.push_str(&entry_fn);
+    if client.contains("MessageInitShape<") {
+        client = client.replacen(
+            "import {\n  callCtx,",
+            "import type { MessageInitShape } from \"@bufbuild/protobuf\";\nimport {\n  callCtx,",
+            1,
+        );
+    }
     declared.push(options_ty.clone());
     declared.push(sdk.clone());
     imports.unambiguous()?;
@@ -1961,16 +2056,22 @@ fn types_ts(license: &str) -> String {
     out
 }
 
-fn errors_ts(model: &Model, license: &str) -> String {
+fn errors_ts(errors: &[ErrorCodes], license: &str) -> String {
     let mut out = header(license);
     out.push_str(
         "export { BonesError, PageError, isCursorRejected } from \"@brefwiz/api-bones-sdk-runtime\";\n",
     );
-    for error in &model.errors {
+    if errors
+        .iter()
+        .any(|error| error.codes.iter().any(|code| !code.args.is_empty()))
+    {
+        out.push_str("import { BonesError } from \"@brefwiz/api-bones-sdk-runtime\";\n");
+    }
+    for error in errors {
         let codes: Vec<String> = error
-            .variants
+            .codes
             .iter()
-            .map(|variant| format!("\"{}\"", variant.code))
+            .map(|code| format!("\"{}\"", code.code))
             .collect();
         let _ = write!(
             out,
@@ -1979,8 +2080,47 @@ fn errors_ts(model: &Model, license: &str) -> String {
             error.name,
             codes.join(" | ")
         );
+        for code in error.codes.iter().filter(|code| !code.args.is_empty()) {
+            args_ts(&mut out, &error.name, &error.emitter, code);
+        }
     }
     out
+}
+
+/// The type of the arguments of `code` and the function that reads them.
+pub(crate) fn args_ts(out: &mut String, owner: &str, emitter: &str, code: &Code) {
+    let name = code.args_type(owner);
+    let _ = write!(
+        out,
+        "\n/** The arguments of `{}` of `{owner}`. */\nexport interface {name} {{\n",
+        code.code
+    );
+    let mut reads = String::new();
+    let mut fields = Vec::new();
+    for (at, arg) in code.args.iter().enumerate() {
+        let (ty, other) = match arg.kind {
+            ErrorArgKind::String => ("string", format!("typeof a{at} !== \"string\"")),
+            ErrorArgKind::Int64 => ("bigint", format!("typeof a{at} !== \"bigint\"")),
+            ErrorArgKind::Double => ("number", format!("typeof a{at} !== \"number\"")),
+            ErrorArgKind::Timestamp => ("Date", format!("!(a{at} instanceof Date)")),
+        };
+        let property = arg.property();
+        let _ = writeln!(out, "  readonly {property}: {ty};");
+        let _ = writeln!(
+            reads,
+            "  const a{at} = error.args[\"{}\"];\n  if ({other}) return undefined;",
+            arg.name
+        );
+        fields.push(format!("{property}: a{at}"));
+    }
+    let _ = write!(
+        out,
+        "}}\n\n/** The arguments `error` carries as `{}`; `undefined` for another code or emitter, or an argument missing or of another kind. */\nexport function {}(error: unknown): {name} | undefined {{\n  if (!(error instanceof BonesError) || error.code !== \"{}\" || error.emitter !== \"{emitter}\") return undefined;\n{reads}  return {{ {} }};\n}}\n",
+        code.code,
+        lower_first(&name),
+        code.code,
+        fields.join(", ")
+    );
 }
 
 /// The adapters from the wasm list class to `ListCall`. One list is one walk
@@ -2089,6 +2229,11 @@ export function listCall<T>(source: ListSource<T>): ListCall<T> {
     },
     pages: () => pagesOf(source),
     items: () => itemsOf(pagesOf(source)),
+    async collectAll(): Promise<T[]> {
+      const all: T[] = [];
+      for await (const item of call.items()) all.push(item);
+      return all;
+    },
     async firstPage(): Promise<Page<T>> {
       let delivered: Uint8Array;
       try {
@@ -3232,6 +3377,41 @@ impl Widgets {
                 text.contains("take(claims: Claims, id: string): boolean"),
                 "{file}: {text}"
             );
+        }
+    }
+
+    #[test]
+    fn a_host_method_answering_a_message_is_typed_by_its_shape_and_encoded() {
+        let source = HOSTED
+            .replace(
+                "pub trait Claims {",
+                "pub trait Claims: MaybeSend + MaybeSync {",
+            )
+            .replace(
+                "-> bool;",
+                "-> HostMessage<'_, generated::t::v1::Trust>;\n    #[export(sync, args = generated::t::v1::LiveArgs)]\n    fn is_live(&self, id: &str) -> bool;",
+            )
+            .replace("claims: &dyn Claims", "claims: Arc<dyn Claims>");
+        let proto = format!(
+            "{}message LiveArgs {{ string id = 1; }}\nmessage Trust {{ repeated bytes ca = 1; }}\n",
+            hosted_proto(CLAIM_ARGS)
+        );
+        let mut files = generated(&source, &proto).expect("generated");
+        let shape = "claimIt(id: string, at: bigint, live: boolean, tag: Uint8Array, signal: AbortSignal): MessageInitShape<typeof TrustSchema> | Promise<MessageInitShape<typeof TrustSchema>>;";
+        let surface = files.remove("api-surface.d.ts").expect("surface");
+        assert!(surface.contains(shape), "{surface}");
+        assert!(!surface.contains("encodingClaims"), "{surface}");
+        let client = files.remove("src/generated/client.ts").expect("client");
+        for wanted in [
+            shape,
+            "import type { MessageInitShape } from \"@bufbuild/protobuf\";",
+            "function encodingClaims(host: Claims): object {",
+            "if (typeof answer !== \"object\" || answer === null || Array.isArray(answer)) {",
+            "return toBinary(TrustSchema, create(TrustSchema, answer));",
+            "isLive: (...args: Parameters<Claims[\"isLive\"]>) => host.isLive(...args),",
+            "this.#wasm.svc__Widgets__take(request, encodingClaims(claims));",
+        ] {
+            assert!(client.contains(wanted), "{wanted}: {client}");
         }
     }
 
@@ -4385,7 +4565,10 @@ impl C {
                 #[error(code = "BUSY", platform = "CONFLICT")] Busy,
             }"#,
         );
-        let errors = errors_ts(&model, "MIT");
+        let errors = errors_ts(
+            &error_codes(&model, &testkit::contract(), "svc").expect("codes"),
+            "MIT",
+        );
         assert!(errors.contains("export { BonesError, PageError, isCursorRejected } from"));
         assert!(errors.contains("export type WidgetErrorCode = \"GONE\" | \"BUSY\";"));
     }

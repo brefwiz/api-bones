@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it } from "vitest";
 import { timestampFromMs } from "@bufbuild/protobuf/wkt";
-import { BonesError, PageError, isCursorRejected, mapCallError } from "../src/index.js";
-import { PageFailure_Kind, WireFacts_ErrorCode, WireFacts_Stage } from "../src/generated/bones/sdk/v1/boundary_pb.js";
+import { BonesError, PageError, isCursorRejected, mapCallError, wireFactsLine } from "../src/index.js";
+import { PageFailure_Kind, WireFacts_CertificateFault, WireFacts_ErrorCode, WireFacts_Stage } from "../src/generated/bones/sdk/v1/boundary_pb.js";
 import { callErrorBytes } from "./wire.js";
 
 const wire = { code: "GRANT_MISSING", emitter: "example", platform: "FORBIDDEN", connectCode: "permission_denied", message: "denied" };
@@ -115,7 +115,15 @@ describe("mapCallError", () => {
     });
   });
 
+  it("revives the certificate fault and renders it last", () => {
+    const refused = { ...socket, errorCode: WireFacts_ErrorCode.CERTIFICATE_REFUSED, certificate: WireFacts_CertificateFault.UNKNOWN_ISSUER };
+    const error = mapCallError(callErrorBytes({ ...wire, wire: refused })) as BonesError;
+    expect(error.wire?.certificate).toBe("unknown_issuer");
+    expect(wireFactsLine(error.wire!).endsWith("not_after=unknown certificate=unknown_issuer")).toBe(true);
+  });
+
   it.each([
+    ["an unknown certificate fault", { certificate: 99 as number as WireFacts_CertificateFault }],
     ["an unspecified stage", { stage: WireFacts_Stage.UNSPECIFIED }],
     ["an unspecified error code", { errorCode: WireFacts_ErrorCode.UNSPECIFIED }],
     ["an unknown error code", { errorCode: 99 as number as WireFacts_ErrorCode }],

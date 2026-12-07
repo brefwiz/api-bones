@@ -142,6 +142,13 @@ export class Provider {
     await this.#post("/seen/clear");
   }
 
+  /** The connections the second address accepted. */
+  async aliasConnections(): Promise<number> {
+    const response = await fetch(`${this.#control}/alias/connections`);
+    if (!response.ok) throw new Error(`the sdk-call server refused /alias/connections: ${await response.text()}`);
+    return ((await response.json()) as { accepted: number }).accepted;
+  }
+
   /** A second loopback address of the same server; its base URL. */
   async alias(): Promise<string> {
     return ((await this.#post("/alias")) as { url: string }).url;

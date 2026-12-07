@@ -2,7 +2,7 @@
 // The sdk-call contract lives beside this lane, at ../features. The Rust lane
 // and the generated dispatch of this directory (ci-e2e-typescript-lane) answer
 // the same file; this project is its hand-written Cucumber face, together with
-// the object, credential-object, credential-peers, client-module, error-catalog, error-violation,
+// the object, credential-object, credential-peers, client-module, error-catalog, error-violation, typed-error,
 // fleet-identity, host-capability and host-interface contracts shared with the other languages
 // (the host-interface faults are this lane's alone). The wasm-load,
 // package-values, node-transport, node-bare-host, list-abort and object-wasm
@@ -24,12 +24,14 @@ module.exports = {
       "../features/sdk_error_catalogs.feature",
       "../features/sdk_error_catalogs_loading.feature",
       "../features/sdk_error_violations.feature",
+      "../features/sdk_list_collect.feature",
+      "../features/sdk_typed_errors.feature",
       "../features/sdk_fleet_identity.feature",
       "../features/sdk_host_capability.feature",
       "../features/sdk_host_interface.feature",
       "../features/sdk_host_interface_fault.feature",
     ],
-    import: ["steps/sdk_call.ts", "steps/sdk_client_identity.ts", "steps/sdk_client_module.ts", "steps/sdk_cookie_jar.ts", "steps/sdk_credential_peers.ts", "steps/sdk_object.ts", "steps/sdk_object_credential.ts", "steps/sdk_error_catalogs.ts", "steps/sdk_error_violations.ts", "steps/sdk_fleet_identity.ts", "steps/sdk_host_capability.ts", "steps/sdk_host_interface.ts"],
+    import: ["steps/sdk_call.ts", "steps/sdk_client_identity.ts", "steps/sdk_client_module.ts", "steps/sdk_cookie_jar.ts", "steps/sdk_credential_peers.ts", "steps/sdk_object.ts", "steps/sdk_object_credential.ts", "steps/sdk_error_catalogs.ts", "steps/sdk_error_violations.ts", "steps/sdk_list_collect.ts", "steps/sdk_typed_errors.ts", "steps/sdk_fleet_identity.ts", "steps/sdk_host_capability.ts", "steps/sdk_host_interface.ts"],
     strict: true,
     // The summary formatter on stderr prints each failing scenario and its
     // assertion after the progress dots, which the streamed log otherwise cuts.

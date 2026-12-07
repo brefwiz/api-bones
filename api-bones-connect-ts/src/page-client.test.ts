@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { create, createFileRegistry, setExtension } from "@bufbuild/protobuf";
 import { FileDescriptorSetSchema, MethodOptionsSchema } from "@bufbuild/protobuf/wkt";
-import { Code, createClient } from "@connectrpc/connect";
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import { describe, expect, it, vi } from "vitest";
 import { batchedClient } from "./batch.js";
 import { list_stream_of } from "./generated/bones/v1/annotations_pb.js";
@@ -143,6 +143,31 @@ describe("list prefetch choice", () => {
     await iterator.next();
     expect(fetchPage).toHaveBeenCalledTimes(2);
     await iterator.return?.();
+  });
+});
+
+describe("list collected whole", () => {
+  const config = { method: "/paging.v1.Widgets/ListWidgets", paging };
+  const answer = (id: string, nextCursor: string) => ({ widgets: [{ id }], page: { revision: "r1", nextCursor } });
+  const cursorOf = (request: Record<string, unknown>) => String((request.page as { cursor: string }).cursor);
+
+  it("gives every item of every page in order", async () => {
+    const fetchPage = vi.fn(async (request: Record<string, unknown>) => {
+      const cursor = cursorOf(request);
+      if (cursor === "") return answer("w1", "c2");
+      return cursor === "c2" ? answer("w2", "c3") : answer("w3", "");
+    });
+    await expect(listCall<{ id: string }>(fetchPage, { page: {} }, config).collectAll()).resolves.toMatchObject([{ id: "w1" }, { id: "w2" }, { id: "w3" }]);
+    expect(fetchPage).toHaveBeenCalledTimes(3);
+  });
+
+  it("fails the whole read when a later page fails", async () => {
+    const fetchPage = vi.fn(async (request: Record<string, unknown>) => {
+      if (cursorOf(request) === "") return answer("w1", "c2");
+      throw new ConnectError("page store down", Code.Unavailable);
+    });
+    await expect(listCall<{ id: string }>(fetchPage, { page: {} }, config).collectAll())
+      .rejects.toMatchObject({ name: "PageError", deliveredPages: 1, deliveredItems: 1, cause: { code: Code.Unavailable } });
   });
 });
 

@@ -31,6 +31,7 @@ use api_bones_sdk::HostUnavailable;
 use api_bones_sdk::call::{AbortFlag, CALL_BUDGET, CallEnv, Store, StoreScope};
 use api_bones_sdk::{CANCELED, Error};
 use api_bones_transport::HttpTransport;
+use api_bones_transport::anchor::ServerAnchor;
 use buffa_types::google::protobuf::{Empty, Int64Value, StringValue};
 use connectrpc::client::{CallOptions, ClientConfig, call_unary};
 use connectrpc::{ConnectError, HasMessageView, Spec, StreamType};
@@ -52,7 +53,7 @@ mod test_server;
 use test_server::server;
 #[path = "../../api-bones-transport/tests/support/tls_fixtures.rs"]
 mod tls_fixtures;
-use tls_fixtures::{CA_A, CA_B, client_pair};
+use tls_fixtures::{CA_A, CA_B, LEAF_OF_B_ID, client_pair};
 
 /// The host the suite runs in: an exchange in the slot, unless one is already
 /// there, that opens one plaintext HTTP/2 session per request to the test
@@ -716,15 +717,7 @@ fn a_client_identity_of_unusable_pem_is_refused_without_repeating_it() {
 /// The env of a host that calls as the anonymous identity and presents a client
 /// certificate to a server `CA_A` vouches for.
 fn presenting_env() -> CallEnv {
-    let [chain, key] = client_pair();
-    let identity = Object::new();
-    for (name, pem) in [
-        ("chainPem", chain.as_str()),
-        ("keyPem", key.as_str()),
-        ("trustPem", CA_A),
-    ] {
-        Reflect::set(&identity, &name.into(), &pem.into()).expect("a member is set");
-    }
+    let identity = stated_identity();
     let stated = host("anonymous: true");
     Reflect::set(&stated, &"clientIdentity".into(), &identity).expect("a member is set");
     CallEnv::from_host(stated)
@@ -991,6 +984,44 @@ async fn a_bytes_host_interface_that_cannot_answer_is_unavailable() {
     }
 }
 
+/// What the interface `source` answers `read` of `w1` as a message.
+async fn read_message(source: &str) -> Result<String, HostUnavailable> {
+    sourced(source)
+        .0
+        .ask_message::<StringValue>("read", &[JsValue::from_str("w1")])
+        .await
+        .map(|message| message.value)
+}
+
+#[wasm_bindgen_test]
+async fn a_message_host_interface_answers_the_message_its_bytes_encode() {
+    for host in [
+        "{ read: () => new Uint8Array([10, 2, 111, 107]) }",
+        "{ read: async () => new Uint8Array([10, 2, 111, 107]) }",
+    ] {
+        assert_eq!(read_message(host).await.as_deref(), Ok("ok"), "{host}");
+    }
+}
+
+#[wasm_bindgen_test]
+async fn a_message_host_interface_that_cannot_answer_is_unavailable() {
+    for host in [
+        // A truncated field, a field the message lacks and a wrong wire type.
+        "{ read: () => new Uint8Array([10, 5, 111]) }",
+        "{ read: () => new Uint8Array([10, 2, 111, 107, 16, 1]) }",
+        "{ read: () => new Uint8Array([8, 1]) }",
+        "{ read: () => new Uint8Array([255]) }",
+        "{ read: () => ({ value: 'secret' }) }",
+        "{ read: () => 'secret' }",
+        "{ read: () => { throw new Error('secret'); } }",
+        "{ read: () => Promise.reject(new Error('secret')) }",
+        "{}",
+        "null",
+    ] {
+        assert_eq!(read_message(host).await, Err(HostUnavailable), "{host}");
+    }
+}
+
 #[wasm_bindgen_test]
 async fn a_dropped_bytes_ask_aborts_the_signal_its_host_was_passed_last() {
     let (asked, held) = sourced(
@@ -1025,4 +1056,128 @@ async fn a_settled_bytes_ask_never_aborts_its_signal() {
             "{answer}"
         );
     }
+}
+
+/// An exchange that notes the certificate of every request to `name`, asks the
+/// request's peer check about `leaf` and fails the request.
+const PEER_CHECKED: &str = r#"
+const slot = Symbol.for("brefwiz.api-bones.node-exchange");
+const carried = globalThis[slot];
+const seen = [];
+globalThis[slot] = (request) => {
+  if (request.connect.tcp?.host !== name) return carried(request);
+  const der = Uint8Array.from(atob(leaf), (c) => c.charCodeAt(0));
+  const verdict = String(request.peerAdmissible([der]));
+  seen.push({ cert: request.connect.tcp.tls.cert, verdict });
+  return Promise.reject(new Error("captured"));
+};
+return seen;
+"#;
+
+fn peer_checked(name: &str) -> Array {
+    // Installs the suite's host, which the check stands in front of.
+    config();
+    Function::new_with_args("name, leaf", PEER_CHECKED)
+        .call2(&JsValue::NULL, &name.into(), &LEAF_OF_B_ID.into())
+        .expect("the check installs")
+        .unchecked_into()
+}
+
+/// A `clientIdentity` of a key generated now.
+fn stated_identity() -> Object {
+    let [chain, key] = client_pair();
+    let identity = Object::new();
+    for (name, pem) in [
+        ("chainPem", chain.as_str()),
+        ("keyPem", key.as_str()),
+        ("trustPem", CA_A),
+    ] {
+        Reflect::set(&identity, &name.into(), &pem.into()).expect("a member is set");
+    }
+    identity
+}
+
+async fn post_over(transport: &HttpTransport, name: &str) -> ConnectError {
+    let base: Uri = format!("https://{name}").parse().expect("a URI");
+    call_unary::<_, Int64Value, Text>(
+        transport,
+        &ClientConfig::new(base),
+        Spec::client(DELAY, StreamType::Unary),
+        millis(0),
+        CallOptions::default(),
+    )
+    .await
+    .map(drop)
+    .expect_err("the exchange fails the call")
+}
+
+fn text_member(value: &JsValue, name: &str) -> String {
+    member(value, name).as_string().expect("text")
+}
+
+#[wasm_bindgen_test]
+async fn a_presenting_transport_presents_the_identity_the_host_states_at_each_request() {
+    const NAME: &str = "rotating.peer.test";
+    let stated = host("anonymous: true");
+    let identity = JsValue::from_str("clientIdentity");
+    Reflect::set(&stated, &identity, &stated_identity()).expect("a member is set");
+    let env = CallEnv::from_host(stated.clone());
+    let anchor = ServerAnchor::from_pem(CA_A.as_bytes()).expect("an anchor");
+    let transport = env
+        .presenting_transport(&anchor, "spiffe://prod/ns/a/svc/b")
+        .expect("presenting");
+    let seen = peer_checked(NAME);
+    post_over(&transport, NAME).await;
+    Reflect::set(&stated, &identity, &stated_identity()).expect("a member is set");
+    post_over(&transport, NAME).await;
+    assert_eq!(seen.length(), 2);
+    assert_ne!(
+        text_member(&seen.get(0), "cert"),
+        text_member(&seen.get(1), "cert")
+    );
+    assert_eq!(text_member(&seen.get(1), "verdict"), "undefined");
+
+    Reflect::set(&stated, &identity, &JsValue::UNDEFINED).expect("a member is set");
+    let refused = post_over(&transport, NAME).await;
+    assert_eq!(Error::from(refused).code, "WORKLOAD_IDENTITY_UNAVAILABLE");
+    assert_eq!(seen.length(), 2);
+}
+
+#[wasm_bindgen_test]
+async fn a_presenting_transport_refuses_a_server_of_another_id() {
+    const NAME: &str = "other-id.peer.test";
+    let anchor = ServerAnchor::from_pem(CA_A.as_bytes()).expect("an anchor");
+    let transport = presenting_env()
+        .presenting_transport(&anchor, "spiffe://prod/ns/a/svc/c")
+        .expect("presenting");
+    let seen = peer_checked(NAME);
+    post_over(&transport, NAME).await;
+    let verdict = text_member(&seen.get(0), "verdict");
+    assert!(verdict.contains("PEER_IDENTITY_REFUSED"), "{verdict}");
+}
+
+#[wasm_bindgen_test]
+fn a_host_stating_no_client_identity_has_no_presenting_transport() {
+    let anchor = ServerAnchor::from_pem(CA_A.as_bytes()).expect("an anchor");
+    let refused = CallEnv::from_host(host("anonymous: true"))
+        .presenting_transport(&anchor, "spiffe://prod/ns/a/svc/b")
+        .map(drop)
+        .expect_err("refused");
+    assert_eq!(Error::from(refused).code, "WORKLOAD_IDENTITY_UNAVAILABLE");
+}
+
+#[wasm_bindgen_test]
+fn a_browser_host_has_no_presenting_transport() {
+    let anchor = ServerAnchor::from_pem(CA_A.as_bytes()).expect("an anchor");
+    let env = presenting_env();
+    let global = js_sys::global();
+    let window = JsValue::from_str("window");
+    // No await until the global is gone again: no other test sees it.
+    Reflect::set(&global, &window, &Object::new()).expect("a global is set");
+    let answered = env
+        .presenting_transport(&anchor, "spiffe://prod/ns/a/svc/b")
+        .map(drop);
+    Reflect::delete_property(&global, &window).expect("the global is removed");
+    let refused = answered.expect_err("refused");
+    assert_eq!(Error::from(refused).code, "WORKLOAD_IDENTITY_UNAVAILABLE");
 }

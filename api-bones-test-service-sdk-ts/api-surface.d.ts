@@ -5,7 +5,7 @@ import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { CallOptions, ListOptions } from "./src/generated/types.js";
 import type { WatchArgs, WatchArgsSchema } from "./src/generated/proto/contract/sdk/v1/events_pb.js";
 import type { ClampArgs, ClampArgsSchema, DoubledArgs, DoubledArgsSchema, EightFields, EightFieldsSchema, ListNumbersArgs, ListNumbersArgsSchema, Number as contract_sdk_v1_Number, NumberSchema as contract_sdk_v1_NumberSchema, NumbersOptions, NumbersOptionsSchema } from "./src/generated/proto/contract/sdk/v1/numbers_pb.js";
-import type { BatchGetWidgetsArgs, BatchGetWidgetsArgsSchema, ClaimWidgetArgs, ClaimWidgetArgsSchema, GetWidgetArgs, GetWidgetArgsSchema, HoldCredentialArgs, HoldCredentialArgsSchema, HoldPinnedCredentialArgs, HoldPinnedCredentialArgsSchema, KindIsArgs, KindIsArgsSchema, ListWidgetPartsArgs, ListWidgetPartsArgsSchema, OpenViewArgs, OpenViewArgsSchema, ReadArgs, ReadArgsSchema, ReadWithinArgs, ReadWithinArgsSchema, RecalledWidgetNameArgs, RecalledWidgetNameArgsSchema, RememberDraftArgs, RememberDraftArgsSchema, RememberWidgetArgs, RememberWidgetArgsSchema, RepinArgs, RepinArgsSchema, UnclaimWidgetArgs, UnclaimWidgetArgsSchema, WidgetPart, WidgetPartSchema } from "./src/generated/proto/contract/sdk/v1/widgets_pb.js";
+import type { BatchGetWidgetsArgs, BatchGetWidgetsArgsSchema, ClaimWidgetArgs, ClaimWidgetArgsSchema, GetWidgetArgs, GetWidgetArgsSchema, HoldCredentialArgs, HoldCredentialArgsSchema, HoldPinnedCredentialArgs, HoldPinnedCredentialArgsSchema, KindIsArgs, KindIsArgsSchema, ListWidgetPartsArgs, ListWidgetPartsArgsSchema, OpenViewArgs, OpenViewArgsSchema, ReadArgs, ReadArgsSchema, ReadCardArgs, ReadCardArgsSchema, ReadWithinArgs, ReadWithinArgsSchema, RecalledWidgetNameArgs, RecalledWidgetNameArgsSchema, RememberDraftArgs, RememberDraftArgsSchema, RememberWidgetArgs, RememberWidgetArgsSchema, RepinArgs, RepinArgsSchema, UnclaimWidgetArgs, UnclaimWidgetArgsSchema, WidgetPart, WidgetPartSchema } from "./src/generated/proto/contract/sdk/v1/widgets_pb.js";
 import type { Tick, TickSchema } from "./src/generated/proto/contract/v1/events_pb.js";
 import type { Widget, WidgetSchema } from "./src/generated/proto/contract/v1/widgets_pb.js";
 import type { Empty, EmptySchema } from "@bufbuild/protobuf/wkt";
@@ -16,6 +16,7 @@ export * as bonesSdkV1 from "./src/generated/ns/bones_sdk_v1.js";
 export * as bonesV1 from "./src/generated/ns/bones_v1.js";
 export * as contractSdkV1 from "./src/generated/ns/contract_sdk_v1.js";
 export * as contractV1 from "./src/generated/ns/contract_v1.js";
+export * as refusalsV1 from "./src/generated/proto/api_bones/v1/refusals_pb.js";
 /** Implemented by the caller. It is asked synchronously, and only the boolean `true` is a yes. */
 export interface WidgetClaims {
   claim(widgetId: string, atUnix: bigint): boolean;
@@ -27,6 +28,8 @@ export interface WidgetClaims {
 export interface WidgetLabels {
   /** Answer the bytes or a promise of them; throw or reject when you cannot answer: the export then fails `SERVICE_UNAVAILABLE` with none of it. `signal` aborts when the SDK stops waiting. */
   label(widgetId: string, signal: AbortSignal): Uint8Array | Promise<Uint8Array>;
+  /** Answer the message or a promise of it; throw or reject when you cannot answer: the export then fails `SERVICE_UNAVAILABLE` with none of it. `signal` aborts when the SDK stops waiting. */
+  card(widgetId: string, signal: AbortSignal): MessageInitShape<typeof WidgetSchema> | Promise<MessageInitShape<typeof WidgetSchema>>;
 }
 
 /** What the entry takes besides the session: the server's address and the options of its clients. */
@@ -73,6 +76,7 @@ export declare class LabelWatch {
   [Symbol.dispose](): void;
   read(widgetId: string, opts?: CallOptions): Promise<Uint8Array>;
   readWithin(widgetId: string, millis: number, opts?: CallOptions): Promise<Uint8Array>;
+  readCard(widgetId: string, opts?: CallOptions): Promise<Widget>;
 }
 
 export declare class WidgetView {

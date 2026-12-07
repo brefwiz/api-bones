@@ -14,6 +14,9 @@
 //! A peer outside the host's root store is reached through
 //! [`HttpTransport::anchored`] (the caller's anchor is the only trust) or
 //! [`HttpTransport::presenting`] (the same, presenting a client certificate).
+//! [`HttpTransport::bootstrap`] is the one transport that calls a workload of
+//! the fleet with no client certificate: it admits one exact SPIFFE ID and
+//! sends no credential, for the call a caller makes before it has an identity.
 //! [`HttpTransport::anchored_with`] and [`HttpTransport::presenting_with`] add
 //! a [`PeerPolicy`], whose `admits` decides on the server's one SPIFFE ID (by
 //! default, membership in the set it accepts) in place of a name of the URL
@@ -138,6 +141,7 @@ mod deadline;
 mod driver;
 #[cfg(target_arch = "wasm32")]
 mod fetch;
+pub mod host;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod identity;
 #[cfg(all(target_arch = "wasm32", feature = "node-exchange"))]
@@ -198,8 +202,8 @@ pub use policy::PeerPolicy;
 pub use transport::HttpTransport;
 #[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
 pub use wire::{
-    PresentedIdentity, TlsVersion, WireErrorCode, WireFacts, WireRecorder, WireStage,
-    stream_was_reset, wire_facts,
+    CertificateFault, PresentedIdentity, TlsVersion, WireErrorCode, WireFacts, WireRecorder,
+    WireStage, stream_was_reset, wire_facts,
 };
 #[cfg(feature = "testkit")]
 pub use zeroize::Zeroizing;
@@ -237,6 +241,26 @@ pub(crate) fn strip_identifying(headers: &mut http::HeaderMap) {
     for name in IDENTIFYING {
         headers.remove(name);
     }
+}
+
+/// The refusal a bootstrap transport gives a request that identifies its
+/// caller: one carrying an [`IDENTIFYING`] header, a cookie jar, a client
+/// presentation or a pinned peer set. It names no value of the request.
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
+pub(crate) fn identified_refusal(
+    headers: &http::HeaderMap,
+    extensions: &http::Extensions,
+) -> Option<connectrpc::ConnectError> {
+    let identified = IDENTIFYING.iter().any(|name| headers.contains_key(*name))
+        || extensions.get::<CookieJar>().is_some()
+        || extensions.get::<ClientPresentation>().is_some()
+        || extensions.get::<PeerPin>().is_some();
+    identified.then(|| {
+        connectrpc::ConnectError::failed_precondition(
+            "a bootstrap transport sends no credential: the request carries one",
+        )
+        .with_source(api_bones::connect::LocalPeerRefusal::new())
+    })
 }
 
 /// Bound on establishing a connection to a peer inside the fleet (DNS, TCP and

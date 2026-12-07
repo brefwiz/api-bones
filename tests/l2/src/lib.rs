@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
+use std::time::SystemTime;
 
 use api_bones::connect::Idempotency;
 use api_bones_batch::{Credential, CredentialAsk, CredentialFuture, CredentialSource, Identity};
@@ -22,7 +23,7 @@ use api_bones_sdk::call::{Attempt, CallEnv, ListResponse, PageSend, StoreScope, 
 use api_bones_sdk::{
     Attributes, Batch, CallCtx, Error, Handle, HostUnavailable, ListCall, SpanKind, Stream, Tracer,
 };
-use api_bones_sdk_macros::{client, l2};
+use api_bones_sdk_macros::{client, error, l2};
 use api_bones_transport::HttpTransport;
 use connectrpc::client::ClientConfig;
 use connectrpc::{ConnectError, ErrorCode};
@@ -36,25 +37,21 @@ pub const ERROR_CATALOGS: &[(&str, &str, &str)] =
 
 l2! { error_catalogs = ERROR_CATALOGS }
 
+// The readers of the arguments of the contract's error enums.
+include!(concat!(env!("OUT_DIR"), "/error_readers.rs"));
+
 /// The transport of the target: the host's `fetch` in the browser.
 #[cfg(target_arch = "wasm32")]
-fn transport(_config: &ClientConfig) -> HttpTransport {
-    HttpTransport::fetch()
-}
-
-/// The transport of the target: cleartext HTTP/2 to the loopback test server.
-#[cfg(all(not(target_arch = "wasm32"), not(feature = "uniffi")))]
-fn transport(_config: &ClientConfig) -> HttpTransport {
-    HttpTransport::h2c()
-}
-
-/// The transport of the target: the binding's own choice for the base URI,
-/// TLS over the bundled roots to `https`, cleartext to the loopback. The URI
-/// was checked when the client was opened; a refusal here falls back to TLS,
-/// so a URI the binding refused never travels in the clear.
-#[cfg(all(not(target_arch = "wasm32"), feature = "uniffi"))]
 fn transport(config: &ClientConfig) -> HttpTransport {
-    api_bones_sdk_ffi::transport(&config.base_uri().to_string())
+    api_bones_sdk::shared_transport(config.base_uri()).unwrap_or_else(|_| HttpTransport::fetch())
+}
+
+/// The transport of the target: the connections the SDK core shares to the base
+/// URI's origin. The URI was checked when the client was opened; a refusal here
+/// falls back to TLS, so a refused URI never travels in the clear.
+#[cfg(not(target_arch = "wasm32"))]
+fn transport(config: &ClientConfig) -> HttpTransport {
+    api_bones_sdk::shared_transport(config.base_uri())
         .unwrap_or_else(|_| HttpTransport::tls(api_bones::connect::client_tls_config()))
 }
 
@@ -104,6 +101,18 @@ pub const NUMBERS: &str = "contract.v1.NumbersService";
 pub const WIDGETS: &str = "contract.v1.WidgetsService";
 pub const EVENTS: &str = "contract.v1.EventsService";
 pub const SESSION: &str = "contract.v1.SessionService";
+
+/// The refusals of the test service its catalogs word.
+#[error(emitter = "api-bones-test-service")]
+#[derive(Debug)]
+pub enum WidgetError {
+    /// Another caller holds the widget.
+    #[error(code = "WIDGET_LOCKED", platform = "CONFLICT")]
+    Locked { holder: String },
+    /// The widget is not released yet.
+    #[error(code = "WIDGET_EMBARGOED", platform = "PRECONDITION_FAILED")]
+    Embargoed { until: SystemTime },
+}
 
 /// The Layer 2 surface the test service's clients store under. It names the
 /// storage partition, not the `sdk_surfaces` an export belongs to.
@@ -551,6 +560,13 @@ pub trait WidgetLabels: api_bones_sdk::MaybeSend + api_bones_sdk::MaybeSync {
     /// The label of widget `widget_id`.
     #[export(sync)]
     fn label(&self, widget_id: &str) -> api_bones_sdk::HostBytes<'_>;
+
+    /// The card of widget `widget_id`.
+    #[export(sync)]
+    fn card(
+        &self,
+        widget_id: &str,
+    ) -> api_bones_sdk::HostMessage<'_, generated::contract::v1::Widget>;
 }
 
 /// The time every widget claim is made at, in milliseconds since the epoch.
@@ -836,6 +852,16 @@ impl LabelWatch {
                 )
             })?;
         Ok(answered?)
+    }
+
+    /// The card of widget `widget_id`, asked of the retained labels each
+    /// time; labels that cannot answer refuse it. Nothing is sent.
+    #[export(local)]
+    pub async fn read_card(
+        &self,
+        widget_id: String,
+    ) -> Result<generated::contract::v1::Widget, Error> {
+        Ok(self.labels.card(&widget_id).await?)
     }
 }
 
@@ -1364,6 +1390,17 @@ mod tests {
                 .ok_or(HostUnavailable);
             Box::pin(std::future::ready(answer))
         }
+
+        fn card(&self, widget_id: &str) -> api_bones_sdk::HostMessage<'_, super::Widget> {
+            let answer = self
+                .0
+                .then(|| super::Widget {
+                    id: widget_id.to_owned(),
+                    ..Default::default()
+                })
+                .ok_or(HostUnavailable);
+            Box::pin(std::future::ready(answer))
+        }
     }
 
     #[test]
@@ -1382,6 +1419,16 @@ mod tests {
                     .then(|| id.as_bytes().to_vec())
                     .ok_or_else(|| "SERVICE_UNAVAILABLE".to_owned());
                 assert_eq!(read, expected);
+                let card = watch
+                    .read_card(id.to_owned())
+                    .now_or_never()
+                    .expect("the labels answer at once")
+                    .map(|card| card.id)
+                    .map_err(|error| error.platform.clone());
+                let expected = answers
+                    .then(|| id.to_owned())
+                    .ok_or_else(|| "SERVICE_UNAVAILABLE".to_owned());
+                assert_eq!(card, expected);
             }
         }
     }

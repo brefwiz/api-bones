@@ -2,7 +2,6 @@
 //! The transport of a client: TLS to a public server against the bundled
 //! roots, cleartext only to the loopback.
 
-use api_bones::connect::client_tls_config;
 use api_bones_sdk::Error;
 use api_bones_transport::HttpTransport;
 use api_bones_transport::identity::refuse_without_identity;
@@ -60,19 +59,14 @@ pub fn check_base_url(base_url: &str) -> Result<Uri, Error> {
     }
 }
 
-/// The transport that serves `base_url`: TLS over the bundled roots for
-/// `https`, prior-knowledge cleartext HTTP/2 for a loopback `http`. The URL is
-/// checked first.
+/// The transport that serves `base_url`, with the connections the process
+/// already holds to its origin ([`api_bones_sdk::shared_transport`]). The URL
+/// is checked first.
 ///
 /// # Errors
 /// As [`check_base_url`].
 pub fn transport(base_url: &str) -> Result<HttpTransport, Error> {
-    let uri = check_base_url(base_url)?;
-    Ok(if uri.scheme_str() == Some("https") {
-        HttpTransport::tls(client_tls_config())
-    } else {
-        HttpTransport::h2c()
-    })
+    api_bones_sdk::shared_transport(&check_base_url(base_url)?)
 }
 
 #[cfg(test)]

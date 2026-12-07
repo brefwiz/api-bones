@@ -350,7 +350,7 @@ ci-e2e-typescript-lane: ## Run the sdk-call steps through the generated TypeScri
 		cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call_direct || status=$$?; \
 	tar -czf target/sdk-evidence-typescript.tar.gz -C $(LANE_EVIDENCE)/typescript . -C $(CURDIR) $(LANE_TS_REGENERATED) ; \
 	SDK_LANE=typescript BREFWIZ_SDK_EVIDENCE=$(LANE_EVIDENCE)/typescript-host-interface SDK_LANE_NODE_DISPATCH="$(CURDIR)/$(LANE_TS_DIST)/lane-typescript/LaneDispatch.js" \
-		cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_host_interface || status=$$?; \
+		cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_host_interface_lane || status=$$?; \
 	tar -czf target/sdk-evidence-typescript-host-interface.tar.gz -C $(LANE_EVIDENCE)/typescript-host-interface . ; \
 	exit $$status
 
