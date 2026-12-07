@@ -26,7 +26,7 @@ api-bones-connect = { path = "../../api-bones-connect" }
 api-bones-page = { path = "../../api-bones-page" }
 api-bones-protos = { path = "../../api-bones-protos" }
 api-bones-rt = { path = "../../api-bones-rt" }
-api-bones-transport = { path = "../../api-bones-transport" }
+api-bones-transport = { path = "../../api-bones-transport", features = ["ambient"] }
 api-bones-stream = { path = "../../api-bones-stream" }
 prost-reflect = "0.16"
 serde_json = "1"
@@ -161,6 +161,10 @@ harness = false
 
 [[test]]
 name = "connect_fleet_connect_bound"
+harness = false
+
+[[test]]
+name = "connect_ambient_peer"
 harness = false
 
 [[test]]

@@ -372,12 +372,15 @@ fn then_not_connect_failure(world: &mut FleetConnectBoundWorld) {
     assert!(!connecting, "wrongly a connect failure: {failure:?}");
 }
 
-/// Every link of the failure's `source()` chain, outermost first: the
-/// transport names the phases on the connect error it wraps.
 fn failure_message(world: &FleetConnectBoundWorld) -> String {
+    source_chain(world.failure.as_ref().expect("no failure"))
+}
+
+/// Every link of the failure's `source()` chain, outermost first: the
+/// transport names the bound and its phases on the connect error it wraps.
+pub(crate) fn source_chain(failure: &(dyn std::error::Error + 'static)) -> String {
     let mut links = Vec::new();
-    let mut current: Option<&(dyn std::error::Error + 'static)> =
-        Some(world.failure.as_ref().expect("no failure"));
+    let mut current = Some(failure);
     while let Some(link) = current {
         links.push(link.to_string());
         current = link.source();

@@ -4,6 +4,7 @@
 //! The TypeScript half answers the same file; neither keeps its own copy of
 //! the rows.
 
+mod ambient_peer;
 mod anchored_peer;
 mod batch;
 mod csrf_replay_rule;

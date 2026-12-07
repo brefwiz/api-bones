@@ -20,6 +20,12 @@
 //! host, and which then checks the verified chain. The anchor and destination
 //! rules run first: a policy only refuses.
 //!
+//! With the `ambient` feature, `HttpTransport::ambient_with` takes the
+//! identity and the trust of both from the SPIFFE Workload API: it presents the
+//! current SVID to a workload of the fleet, trusts that SVID's bundle alone and
+//! admits the server by a [`PeerPolicy`]. On `wasm32` the Node exchange offers
+//! the same constructor under `node-exchange`.
+//!
 //! Three behaviours hold on every constructor.
 //!
 //! **HTTP/2 only, one connection per peer.** ALPN offers `h2` alone, so the
@@ -107,6 +113,8 @@
 //! # let _ = (transport, config);
 //! ```
 
+#[cfg(all(feature = "ambient", not(target_arch = "wasm32")))]
+mod ambient;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod anchor;
 #[cfg(all(target_arch = "wasm32", feature = "node-exchange"))]

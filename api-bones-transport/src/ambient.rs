@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: MIT
+//! The workload identity of an ambient transport, taken from the SPIFFE
+//! Workload API: where each dial gets its certificate and trust, and the
+//! connections of the identity current now.
+
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::Duration;
+
+use connectrpc::ConnectError;
+use connectrpc::rustls::pki_types::{CertificateDer, PrivatePkcs8KeyDer};
+use quorumauth_spiffe_client::{
+    Freshness, SvidWatcher, ValidatedSvid, WORKLOAD_API_SOCKET_DEFAULT, WORKLOAD_API_SOCKET_ENV,
+};
+use tokio::sync::OnceCell;
+use tokio_rustls::TlsConnector;
+use x509_parser::prelude::{FromDer as _, X509Certificate};
+
+use crate::anchor::{AnchorError, ServerAnchor};
+use crate::conn::Lifecycle;
+use crate::connector::{self, Connector};
+use crate::identity::Refusal;
+use crate::policy::{PeerPolicy, Policed};
+use crate::pool::Pool;
+
+/// The watch on the Workload API, started by the first dial that asks for it.
+pub(crate) struct Source {
+    socket: String,
+    watcher: OnceCell<Arc<SvidWatcher>>,
+    /// Reports the watch as live and last synced at this instant.
+    #[cfg(test)]
+    synced: Option<std::time::Instant>,
+}
+
+impl Source {
+    /// The Workload API of the process environment.
+    pub(crate) fn from_env() -> Self {
+        Self::at(
+            std::env::var(WORKLOAD_API_SOCKET_ENV)
+                .unwrap_or_else(|_| WORKLOAD_API_SOCKET_DEFAULT.to_owned()),
+        )
+    }
+
+    fn at(socket: String) -> Self {
+        Self {
+            socket,
+            watcher: OnceCell::new(),
+            #[cfg(test)]
+            synced: None,
+        }
+    }
+
+    /// A source over the Workload API at `socket`.
+    #[cfg(test)]
+    pub(crate) fn at_for_test(socket: &str) -> Self {
+        Self::at(socket.to_owned())
+    }
+
+    async fn watcher(&self) -> Result<&Arc<SvidWatcher>, ConnectError> {
+        self.watcher
+            .get_or_try_init(|| async {
+                // A zero window is one attempt: an absent Workload API refuses
+                // the dial at once, and the next dial asks again.
+                SvidWatcher::start_within(&self.socket, Duration::ZERO)
+                    .await
+                    .map(Arc::new)
+                    .map_err(|error| {
+                        tracing::warn!(
+                            target: "api_bones_transport",
+                            event = "workload_identity_unavailable",
+                            socket = %self.socket,
+                            error = %format!("{error:#}"),
+                        );
+                        Refusal::WorkloadIdentityUnavailable
+                            .into_error("no SPIFFE Workload API answered")
+                    })
+            })
+            .await
+    }
+
+    /// How current the view of the watch is, once it has started.
+    fn freshness(&self) -> Option<Freshness> {
+        #[cfg(test)]
+        if let Some(synced) = self.synced {
+            return Some(Freshness {
+                last_synced: Some(synced),
+                source: quorumauth_spiffe_client::SourceKind::Live,
+            });
+        }
+        self.watcher.get().map(|watcher| watcher.freshness())
+    }
+
+    /// The identity the watch holds, once it has started.
+    fn current(&self) -> Option<Arc<ValidatedSvid>> {
+        self.watcher.get().map(|watcher| watcher.current())
+    }
+}
+
+/// What a connector asks for the TLS client of its next dial.
+#[derive(Clone)]
+pub(crate) struct Dialer {
+    source: Arc<Source>,
+    policy: Arc<dyn PeerPolicy>,
+    /// The identity of the first dial of the pool this belongs to.
+    dialed: Arc<OnceLock<Arc<ValidatedSvid>>>,
+}
+
+impl Dialer {
+    /// A TLS client presenting the identity current now and trusting its bundle
+    /// alone.
+    pub(crate) async fn tls(&self) -> Result<TlsConnector, ConnectError> {
+        let watcher = self.source.watcher().await?;
+        let svid = watcher.current();
+        let freshness = self.source.freshness();
+        let current = max_age(&svid.leaf_der)
+            .zip(freshness.as_ref())
+            .is_some_and(|(max_age, freshness)| !freshness.is_stale(max_age));
+        if !current {
+            tracing::warn!(
+                target: "api_bones_transport",
+                event = "workload_identity_stale",
+                age_secs = freshness
+                    .as_ref()
+                    .and_then(Freshness::age)
+                    .map(|age| age.as_secs()),
+            );
+            return Err(Refusal::WorkloadIdentityUnavailable
+                .into_error("the workload identity is no longer current"));
+        }
+        let anchor =
+            ServerAnchor::from_der_bundle(&svid.bundle_der).map_err(AnchorError::into_error)?;
+        let chain = std::iter::once(&svid.leaf_der)
+            .chain(&svid.intermediates_der)
+            .map(|der| CertificateDer::from(der.clone()))
+            .collect();
+        let key = PrivatePkcs8KeyDer::from(svid.private_key_der().to_vec()).into();
+        let policed = Policed::new(Arc::clone(&self.policy), Some(svid.spiffe_id.clone()));
+        let tls = connector::workload_tls(&anchor, chain, key, policed)?;
+        self.dialed.get_or_init(|| svid);
+        Ok(tls)
+    }
+}
+
+/// The connections of one identity.
+struct Generation {
+    dialed: Arc<OnceLock<Arc<ValidatedSvid>>>,
+    pool: Arc<Pool>,
+}
+
+/// The connections of an ambient transport and its clones. A new identity opens
+/// new connections; the ones of the identity before finish their requests and
+/// close.
+pub(crate) struct Ambient {
+    source: Arc<Source>,
+    policy: Arc<dyn PeerPolicy>,
+    bounds: (Duration, Duration),
+    lifecycle: Lifecycle,
+    held: Mutex<Generation>,
+}
+
+impl Ambient {
+    /// `bounds` are the `(TCP connect, whole establishment)` bounds of a dial.
+    pub(crate) fn new(
+        source: Source,
+        policy: Arc<dyn PeerPolicy>,
+        bounds: (Duration, Duration),
+        lifecycle: Lifecycle,
+    ) -> Self {
+        let source = Arc::new(source);
+        let held = Mutex::new(generation(&source, &policy, bounds, lifecycle));
+        Self {
+            source,
+            policy,
+            bounds,
+            lifecycle,
+            held,
+        }
+    }
+
+    /// The pool of the identity current now.
+    pub(crate) fn pool(&self) -> Arc<Pool> {
+        // A single assignment, so a poisoned state is whole.
+        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+        let rotated = held
+            .dialed
+            .get()
+            .zip(self.source.current())
+            .is_some_and(|(dialed, current)| !same_identity(dialed, &current));
+        if rotated {
+            *held = generation(&self.source, &self.policy, self.bounds, self.lifecycle);
+        }
+        Arc::clone(&held.pool)
+    }
+}
+
+fn generation(
+    source: &Arc<Source>,
+    policy: &Arc<dyn PeerPolicy>,
+    (tcp, establishment): (Duration, Duration),
+    lifecycle: Lifecycle,
+) -> Generation {
+    let first_dial = Arc::new(OnceLock::new());
+    let dialer = Dialer {
+        source: Arc::clone(source),
+        policy: Arc::clone(policy),
+        dialed: Arc::clone(&first_dial),
+    };
+    Generation {
+        dialed: first_dial,
+        pool: Arc::new(Pool::new(
+            Connector::ambient(dialer, tcp, establishment),
+            lifecycle,
+        )),
+    }
+}
+
+/// How long a view holding this leaf may go without a delivery.
+/// Three quarters of the leaf's lifetime: the agent renews at half of it, so an older view missed a renewal.
+fn max_age(leaf_der: &[u8]) -> Option<Duration> {
+    let (_, leaf) = X509Certificate::from_der(leaf_der).ok()?;
+    let validity = leaf.validity();
+    let lifetime = validity.not_after.timestamp() - validity.not_before.timestamp();
+    Some(Duration::from_secs(u64::try_from(lifetime).ok()?) * 3 / 4)
+}
+
+/// Whether two SVIDs present the same certificates and trust the same bundle.
+fn same_identity(one: &ValidatedSvid, other: &ValidatedSvid) -> bool {
+    one.leaf_der == other.leaf_der
+        && one.intermediates_der == other.intermediates_der
+        && one.bundle_der == other.bundle_der
+}
+
+#[cfg(test)]
+#[path = "ambient_tests.rs"]
+mod tests;

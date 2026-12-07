@@ -17,7 +17,11 @@ use connectrpc::rustls::client::danger::{
 use connectrpc::rustls::crypto::{
     CryptoProvider, WebPkiSupportedAlgorithms, verify_tls12_signature, verify_tls13_signature,
 };
-use connectrpc::rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+#[cfg(feature = "ambient")]
+use connectrpc::rustls::pki_types::alg_id;
+use connectrpc::rustls::pki_types::{
+    CertificateDer, PrivateKeyDer, ServerName, SignatureVerificationAlgorithm, UnixTime,
+};
 use connectrpc::rustls::{
     CertificateError, ClientConfig, DigitallySignedStruct, OtherError, SignatureScheme,
 };
@@ -191,6 +195,9 @@ pub(crate) struct Connector {
     identity: Option<ClientIdentity>,
     /// What an anchored dial further requires of its peer, when anything.
     policed: Option<Policed>,
+    /// Where an ambient dial takes its identity and trust from.
+    #[cfg(feature = "ambient")]
+    ambient: Option<crate::ambient::Dialer>,
     tcp: Duration,
     establishment: Duration,
 }
@@ -208,6 +215,8 @@ impl Connector {
             anchor: None,
             identity: None,
             policed: None,
+            #[cfg(feature = "ambient")]
+            ambient: None,
             tcp,
             establishment,
         }
@@ -226,9 +235,35 @@ impl Connector {
             anchor: Some(anchor),
             identity: None,
             policed: None,
+            #[cfg(feature = "ambient")]
+            ambient: None,
             tcp,
             establishment,
         }
+    }
+
+    /// A connector whose identity, trust and peer rule come from `dialer`,
+    /// under an anchored dial's destination check.
+    #[cfg(feature = "ambient")]
+    pub(crate) fn ambient(
+        dialer: crate::ambient::Dialer,
+        tcp: Duration,
+        establishment: Duration,
+    ) -> Self {
+        Self {
+            ambient: Some(dialer),
+            ..Self::new(None, tcp, establishment)
+        }
+    }
+
+    /// Whether the connector dials only the destinations an anchored peer may
+    /// be at, and trusts only the certificates of an anchor.
+    fn is_anchored(&self) -> bool {
+        #[cfg(feature = "ambient")]
+        if self.ambient.is_some() {
+            return true;
+        }
+        self.anchor.is_some()
     }
 
     /// Opens a stream to the peer `uri` names. A bound that elapses surfaces
@@ -241,8 +276,18 @@ impl Connector {
     }
 
     async fn connect_recording(&self, uri: &Uri, socket: &Socket) -> Result<Io, ConnectError> {
+        // Taken before the bound starts: the bound is on reaching the peer,
+        // and a first dial also starts the watch on the Workload API.
+        #[cfg(feature = "ambient")]
+        let workload = match &self.ambient {
+            Some(dialer) => Some(dialer.tls().await?),
+            None => None,
+        };
+        #[cfg(not(feature = "ambient"))]
+        let workload = None;
         let phases = Phases::new();
-        match tokio::time::timeout(self.establishment, self.establish(uri, &phases, socket)).await {
+        let establishing = self.establish(uri, workload, &phases, socket);
+        match tokio::time::timeout(self.establishment, establishing).await {
             Ok(established) => {
                 tracing::debug!(
                     target: "api_bones_transport",
@@ -275,6 +320,7 @@ impl Connector {
     async fn establish(
         &self,
         uri: &Uri,
+        workload: Option<TlsConnector>,
         phases: &Phases,
         socket: &Socket,
     ) -> Result<Io, ConnectError> {
@@ -297,7 +343,7 @@ impl Connector {
                 self.identity.as_ref(),
                 self.policed.as_ref(),
             )?),
-            None => self.tls.clone(),
+            None => workload.or_else(|| self.tls.clone()),
         };
         let tcp = self
             .tcp_connect(host, uri.port_u16().unwrap_or(default_port), phases, socket)
@@ -317,10 +363,10 @@ impl Connector {
             .map_err(|e| {
                 if let Some(refusal) = policy_refusal(&e) {
                     refusal.caused_by("the peer was refused by the caller's peer policy", e)
-                } else if self.anchor.is_some() && is_identity_refusal(&e) {
+                } else if self.is_anchored() && is_identity_refusal(&e) {
                     Refusal::PeerIdentityRefused
                         .caused_by("the peer did not present the expected identity", e)
-                } else if self.anchor.is_some() && is_certificate_refusal(&e) {
+                } else if self.is_anchored() && is_certificate_refusal(&e) {
                     Refusal::PeerAnchorRefused.caused_by(
                         "the peer's chain is not vouched for by the anchor, or does not name the expected peer",
                         e,
@@ -352,7 +398,7 @@ impl Connector {
             .await
             .map_err(|e| ConnectError::unavailable_from_transport("DNS lookup failed", e))?;
         let addresses: Vec<_> = addresses.collect();
-        if self.anchor.is_some() {
+        if self.is_anchored() {
             for address in &addresses {
                 // The refused address is stated: resolution succeeded.
                 refuse_destination(address.ip()).inspect_err(|_| socket.connecting(*address))?;
@@ -373,7 +419,7 @@ impl Connector {
             socket.connecting(address);
             match tokio::time::timeout(self.tcp, TcpStream::connect(address)).await {
                 Ok(Ok(stream)) => {
-                    if self.anchor.is_some() {
+                    if self.is_anchored() {
                         let connected = stream.peer_addr().map_err(|e| {
                             ConnectError::unavailable_from_transport("peer address unreadable", e)
                         })?;
@@ -444,17 +490,59 @@ fn anchored_tls(
     let mut verifier = anchored_verifier(anchor, &provider)?;
     verifier.peers = identity.map_or_else(Arc::default, |identity| Arc::clone(identity.peers()));
     verifier.policed = policed.cloned();
-    let unusable = |detail: &str| Refusal::UnusableAnchor.into_error(detail);
+    let presented = identity.map(|identity| (identity.certificates(), identity.private_key()));
+    verified_client(provider, verifier, presented, || {
+        ClientIdentityError::MalformedKey.into_error()
+    })
+}
+
+/// The TLS client of one ambient dial: [`anchored_tls`] over the SVID's bundle,
+/// presenting the SVID, with the peer admitted by `policed` alone and the path
+/// proof held to the certificate signatures the Node lane verifies.
+#[cfg(feature = "ambient")]
+pub(crate) fn workload_tls(
+    anchor: &ServerAnchor,
+    chain: Vec<CertificateDer<'static>>,
+    key: PrivateKeyDer<'static>,
+    policed: Policed,
+) -> Result<TlsConnector, ConnectError> {
+    let provider = Arc::new(connectrpc::rustls::crypto::aws_lc_rs::default_provider());
+    let mut verifier = anchored_verifier(anchor, &provider)?;
+    verifier.proof.retain(|algorithm| node_verifies(*algorithm));
+    verifier.policed = Some(policed);
+    verified_client(provider, verifier, Some((chain, key)), || {
+        Refusal::WorkloadIdentityUnavailable.into_error("the SVID's private key is not usable")
+    })
+}
+
+/// Whether `algorithm` is Ed25519 or ECDSA P-256 with SHA-256.
+#[cfg(feature = "ambient")]
+fn node_verifies(algorithm: &dyn SignatureVerificationAlgorithm) -> bool {
+    let key = algorithm.public_key_alg_id();
+    let signature = algorithm.signature_alg_id();
+    (key == alg_id::ED25519 && signature == alg_id::ED25519)
+        || (key == alg_id::ECDSA_P256 && signature == alg_id::ECDSA_SHA256)
+}
+
+/// A TLS client over `verifier`, presenting `presented` when it holds one, with
+/// resumption off and ALPN `h2` alone. `unusable_key` is the refusal of a
+/// private key rustls cannot sign with.
+fn verified_client(
+    provider: Arc<CryptoProvider>,
+    verifier: AnchoredVerifier,
+    presented: Option<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>)>,
+    unusable_key: impl FnOnce() -> ConnectError,
+) -> Result<TlsConnector, ConnectError> {
     let builder = ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
-        .map_err(|_| unusable("no TLS protocol version is available"))?
+        .map_err(|_| Refusal::UnusableAnchor.into_error("no TLS protocol version is available"))?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(verifier));
-    let mut config = match identity {
+    let mut config = match presented {
         None => builder.with_no_client_auth(),
-        Some(identity) => builder
-            .with_client_auth_cert(identity.certificates(), identity.private_key())
-            .map_err(|_| ClientIdentityError::MalformedKey.into_error())?,
+        Some((chain, key)) => builder
+            .with_client_auth_cert(chain, key)
+            .map_err(|_| unusable_key())?,
     };
     config.resumption = Resumption::disabled();
     config.alpn_protocols = vec![b"h2".to_vec()];
@@ -480,6 +568,7 @@ fn anchored_verifier(
     Ok(AnchoredVerifier {
         live,
         algorithms: provider.signature_verification_algorithms,
+        proof: provider.signature_verification_algorithms.all.to_vec(),
         peers: Arc::default(),
         policed: None,
     })
@@ -492,6 +581,8 @@ fn anchored_verifier(
 struct AnchoredVerifier {
     live: LiveAnchor,
     algorithms: WebPkiSupportedAlgorithms,
+    /// The certificate signature algorithms the path proof accepts.
+    proof: Vec<&'static dyn SignatureVerificationAlgorithm>,
     /// The SPIFFE IDs one of which the leaf must present in place of a name of
     /// the host; empty when the host is what it must name.
     peers: Arc<BTreeSet<String>>,
@@ -591,7 +682,7 @@ impl ServerCertVerifier for AnchoredVerifier {
             .chain(intermediates)
             .map(|der| der.to_vec())
             .collect();
-        let chain = path::prove(&presented, &self.live, now, self.algorithms.all)
+        let chain = path::prove(&presented, &self.live, now, &self.proof)
             .map_err(|unproven| certificate_refusal(unproven.0))?;
         if !self.peers.is_empty() {
             identity::admits_any(&[end_entity.to_vec()], &self.peers)

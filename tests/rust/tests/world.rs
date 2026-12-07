@@ -1359,6 +1359,11 @@ pub struct PeerLog {
     pub requests: Mutex<Vec<http::HeaderMap>>,
     /// Whether the peer shuts each connection down once a request arrived.
     pub close_after_call: std::sync::atomic::AtomicBool,
+    /// The client leaf of every handshake that presented one.
+    pub presented: Mutex<Vec<Vec<u8>>>,
+    /// Whether the next request is answered only once `release` is notified.
+    pub hold_next: std::sync::atomic::AtomicBool,
+    pub release: tokio::sync::Notify,
 }
 
 /// A TLS HTTP/2 server on an ephemeral port that answers every request with 200
@@ -1399,6 +1404,9 @@ impl AnchoredPeer {
                         &log.full_handshakes
                     };
                     counter.fetch_add(1, Ordering::SeqCst);
+                    if let Some([leaf, ..]) = tls.get_ref().1.peer_certificates() {
+                        log.presented.lock().expect("log").push(leaf.to_vec());
+                    }
                     let shutdown = Arc::new(tokio::sync::Notify::new());
                     let signal = Arc::clone(&shutdown);
                     let service = hyper::service::service_fn(move |request: Request<_>| {
@@ -1409,6 +1417,10 @@ impl AnchoredPeer {
                         if log.close_after_call.load(Ordering::SeqCst) {
                             signal.notify_one();
                         }
+                        let held = log
+                            .hold_next
+                            .swap(false, Ordering::SeqCst)
+                            .then(|| Arc::clone(&log));
                         // A unary call of a generated client is answered with
                         // an empty message.
                         let message = request
@@ -1417,6 +1429,9 @@ impl AnchoredPeer {
                             .filter(|kind| *kind == "application/proto")
                             .cloned();
                         async move {
+                            if let Some(log) = held {
+                                log.release.notified().await;
+                            }
                             let body: &[u8] = if message.is_some() { b"" } else { b"ok" };
                             let mut response = Response::new(http_body_util::Full::new(
                                 bytes::Bytes::from_static(body),
@@ -1444,6 +1459,22 @@ impl AnchoredPeer {
                 });
             }
         });
+        Self { port, log, task }
+    }
+
+    /// Accepts connections on `bind` and never says a byte on them.
+    pub async fn silent(bind: &str) -> Self {
+        let listener = tokio::net::TcpListener::bind((bind, 0))
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let task = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((tcp, _)) = listener.accept().await {
+                held.push(tcp);
+            }
+        });
+        let log = Arc::default();
         Self { port, log, task }
     }
 }
@@ -1483,6 +1514,127 @@ brefwiz_cucumber_steps::refusal_ledger!(AnchoredPeerWorld, refusals);
 impl std::fmt::Debug for AnchoredPeerWorld {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AnchoredPeerWorld").finish_non_exhaustive()
+    }
+}
+
+/// The SPIFFE Workload API on a unix socket: `FetchX509SVID` streams the SVID
+/// current now and each one rotated in after it.
+pub struct WorkloadApi {
+    current: tokio::sync::watch::Sender<bytes::Bytes>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl WorkloadApi {
+    /// The gRPC message of an `X509SVIDResponse` holding one SVID.
+    pub fn response(id: &str, leaf: &[u8], key: &[u8], bundle: &[u8]) -> Vec<u8> {
+        fn field(out: &mut Vec<u8>, number: u8, value: &[u8]) {
+            out.push((number << 3) | 2);
+            let mut length = value.len();
+            while length >= 0x80 {
+                out.push((length & 0x7f) as u8 | 0x80);
+                length >>= 7;
+            }
+            out.push(length as u8);
+            out.extend_from_slice(value);
+        }
+        let mut svid = Vec::new();
+        field(&mut svid, 1, id.as_bytes());
+        field(&mut svid, 2, leaf);
+        field(&mut svid, 3, key);
+        field(&mut svid, 4, bundle);
+        let mut message = Vec::new();
+        field(&mut message, 1, &svid);
+        let length = u32::try_from(message.len()).expect("length");
+        let mut framed = vec![0];
+        framed.extend_from_slice(&length.to_be_bytes());
+        framed.extend(message);
+        framed
+    }
+
+    pub fn start(socket: &std::path::Path, first: Vec<u8>) -> Self {
+        let _ = std::fs::remove_file(socket);
+        let listener = tokio::net::UnixListener::bind(socket).expect("bind the Workload API");
+        let (current, watched) = tokio::sync::watch::channel(bytes::Bytes::from(first));
+        let task = tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                let watched = watched.clone();
+                tokio::spawn(async move {
+                    let Ok(mut connection) = h2::server::handshake(stream).await else {
+                        return;
+                    };
+                    while let Some(Ok((request, mut respond))) = connection.accept().await {
+                        let served = request.uri().path().ends_with("/FetchX509SVID");
+                        let response = Response::builder()
+                            .status(if served { 200 } else { 404 })
+                            .header("content-type", "application/grpc")
+                            .body(())
+                            .expect("response");
+                        let Ok(mut body) = respond.send_response(response, !served) else {
+                            continue;
+                        };
+                        if !served {
+                            continue;
+                        }
+                        let mut watched = watched.clone();
+                        tokio::spawn(async move {
+                            loop {
+                                let message = watched.borrow_and_update().clone();
+                                if body.send_data(message, false).is_err()
+                                    || watched.changed().await.is_err()
+                                {
+                                    return;
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+        });
+        Self { current, task }
+    }
+
+    pub fn rotate(&self, next: Vec<u8>) {
+        self.current.send_replace(bytes::Bytes::from(next));
+    }
+}
+
+impl Drop for WorkloadApi {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+/// The Workload API and peers of an ambient-transport scenario, the caller's
+/// transport and how its last call ended.
+#[derive(Default, cucumber::World)]
+pub struct AmbientPeerWorld {
+    pub ca: Option<AnchoredCa>,
+    pub api: Option<WorkloadApi>,
+    /// The DER leaf of each SVID the scenario issued, by SPIFFE ID.
+    pub svids: HashMap<String, Vec<u8>>,
+    pub rotated: Option<Vec<u8>>,
+    pub peers: HashMap<String, AnchoredPeer>,
+    /// The identity the scenario's peer policy accepts.
+    pub accepts: String,
+    /// The caller identity of every ask of the policy.
+    pub asked: Arc<Mutex<Vec<Option<String>>>>,
+    pub transport: Option<api_bones_transport::HttpTransport>,
+    /// A transport built apart from `transport`, from the same policy.
+    pub second_transport: Option<api_bones_transport::HttpTransport>,
+    pub outcome: Option<Result<u16, ConnectError>>,
+    /// The call a peer is holding the answer of.
+    pub held: Option<(String, tokio::task::JoinHandle<Result<u16, ConnectError>>)>,
+    /// The lifetime of the SVIDs the scenario issues, when it names one.
+    pub lifetime: Option<std::time::Duration>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
+}
+
+brefwiz_cucumber_steps::refusal_ledger!(AmbientPeerWorld, refusals);
+
+impl std::fmt::Debug for AmbientPeerWorld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AmbientPeerWorld").finish_non_exhaustive()
     }
 }
 

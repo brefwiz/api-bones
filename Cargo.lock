@@ -727,6 +727,7 @@ dependencies = [
  "hyper-util",
  "js-sys",
  "p256",
+ "quorumauth-spiffe-client",
  "rcgen",
  "rustls-pki-types",
  "rustls-webpki",
@@ -5000,6 +5001,7 @@ dependencies = [
  "pkcs8 0.10.2",
  "prost 0.14.4",
  "prost-types 0.14.4",
+ "rcgen",
  "rustls",
  "rustls-pki-types",
  "rustls-webpki",
@@ -5145,6 +5147,7 @@ dependencies = [
  "ring",
  "rustls-pki-types",
  "time",
+ "x509-parser",
  "yasna",
 ]
 
