@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [37.0.0] - 2026-12-07
+
+### Fixed
+
+- *(sdk)* [**breaking**] let an in-fleet call through a transport that holds a client certificate
+
 ## [36.0.0] - 2026-12-07
 
 ### Fixed
