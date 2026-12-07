@@ -363,6 +363,15 @@ pub trait CredentialSource: MaybeSend + MaybeSync + 'static {
     fn peers(&self) -> Option<BTreeSet<String>> {
         None
     }
+
+    /// Whether this refusal names the credential itself. The core asks only
+    /// about an `unauthenticated` failure that is not an identity change: a
+    /// server's answer, or this source's own rejection of a read. A refusal
+    /// the source does not claim is the call's own error: nothing is renewed
+    /// and no session ends.
+    fn refuses_credential(&self, _error: &connectrpc::ConnectError) -> bool {
+        true
+    }
 }
 
 impl<F, Fut> CredentialSource for F

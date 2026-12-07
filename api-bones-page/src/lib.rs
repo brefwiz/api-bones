@@ -34,7 +34,7 @@ pub mod reason {
 pub use cache::RevisionCache;
 pub use call::{
     CacheIdentity, CacheMode, CanonicalPagedRequest, Fetch, IdentityFn, ListCall, ListMetadata,
-    ListResponse, MetadataFetch, Page, PageInfo, PageOptions, PagedRequest, PagedResponse, Total,
-    TotalKind,
+    ListResponse, MetadataFetch, Page, PageInfo, PageOptions, PagedRequest, PagedResponse,
+    RefusalFn, Total, TotalKind,
 };
 pub use error::{PageError, PageErrorKind};

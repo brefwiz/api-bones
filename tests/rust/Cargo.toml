@@ -141,6 +141,10 @@ name = "connect_batch_credential_renewal"
 harness = false
 
 [[test]]
+name = "connect_call_credential_refusals"
+harness = false
+
+[[test]]
 name = "connect_paged_without_batch"
 harness = false
 

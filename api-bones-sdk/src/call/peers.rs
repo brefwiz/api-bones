@@ -67,6 +67,10 @@ impl<C: CredentialSource> CredentialSource for Pinned<C> {
     fn peers(&self) -> Option<BTreeSet<String>> {
         self.inner.peers()
     }
+
+    fn refuses_credential(&self, error: &ConnectError) -> bool {
+        self.inner.refuses_credential(error)
+    }
 }
 
 fn invalid(code: &str, message: String) -> ConnectError {

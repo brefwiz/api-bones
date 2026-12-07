@@ -12,6 +12,60 @@ Feature: Batched reads renew a refused credential once
   contract: its batch client holds a synchronous session snapshot and has no
   renewing service credential.
 
+  The source says which refusals name its credential. One it does not claim is
+  the call's own error: nothing is renewed and nothing is sent again.
+
+  Scenario: A refusal the token source does not claim reaches the caller after one request
+    Given the organization "acme" has widgets "w1,w2"
+    And the caller is "ada" of organization "acme"
+    And the server refuses every credential as unauthenticated
+    And the token source renews the caller's credential to another of the same caller
+    And the token source claims no refusal as its credential's
+    When the caller batch-gets "w1,w2"
+    Then every position carries the server's refusal "credential refused"
+    And the server was sent 1 request in all
+    And the token source was asked to renew 0 times
+
+  Scenario: A refusal the token source does not claim keeps a paged list's cache
+    Given the organization "acme" has the widget "w1" with parts "a,b,c,d,e"
+    And the part lists page 2 at a time
+    And the caller is "ada" of organization "acme"
+    And the caller has listed the parts of "w1" through the platform list call
+    And the server refuses every credential as unauthenticated
+    And the token source renews the caller's credential to another of the same caller
+    And the token source claims no refusal as its credential's
+    When the caller lists the parts of "w1" through the platform list call
+    Then group 1 fails with "unauthenticated"
+    And the server was sent 4 requests in all
+    And the token source was asked to renew 0 times
+
+  Scenario: A paged list refused for something else is offered its cached revision again
+    Given the organization "acme" has the widget "w1" with parts "a,b,c,d,e"
+    And the part lists page 2 at a time
+    And the caller is "ada" of organization "acme"
+    And the caller has listed the parts of "w1" through the platform list call
+    And the server refuses every credential as unauthenticated
+    And the token source claims no refusal as its credential's
+    And the caller's list of the parts of "w1" was refused
+    And the server accepts every credential again
+    When the caller lists the parts of "w1" through the platform list call
+    Then group 1 is for "w1" and lists the parts "a,b,c,d,e"
+    And the server received 4 "ListWidgetParts" requests
+    And the last "ListWidgetParts" request offered the cached revision
+
+  Scenario: A paged list refused for its credential is read in full again
+    Given the organization "acme" has the widget "w1" with parts "a,b,c,d,e"
+    And the part lists page 2 at a time
+    And the caller is "ada" of organization "acme"
+    And the caller has listed the parts of "w1" through the platform list call
+    And the server refuses every credential as unauthenticated
+    And the token source has nothing newer than the caller's credential
+    And the caller's list of the parts of "w1" was refused
+    And the server accepts every credential again
+    When the caller lists the parts of "w1" through the platform list call
+    Then group 1 is for "w1" and lists the parts "a,b,c,d,e"
+    And the server received 6 "ListWidgetParts" requests
+
   Scenario: A refused credential is renewed once and the batch is sent again
     Given the organization "acme" has widgets "w1,w2"
     And the caller is "ada" of organization "acme"

@@ -479,7 +479,8 @@ sdk_surfaces:
   # The Rust paging glue that serves a generated client over a credential-carrying
   # transport is emitted by api-bones-automation (emit_rust_paging), so that crate
   # ships this surface's Rust target too.
-  # A batch call renews a credential the server refused, once. The TypeScript
+  # A batch call renews a credential the server refused, once, and only a
+  # refusal its source claims (CredentialSource::refuses_credential). The TypeScript
   # batch client holds a synchronous session snapshot and has no renewing
   # service credential, so this surface is Rust alone.
   connect-batch-credential-renewal:
@@ -488,6 +489,15 @@ sdk_surfaces:
       rust:
         delivery: package
         packages: [api-bones-batch, api-bones-page]
+  # A call through the Layer 2 call helper that is refused for something other
+  # than its credential, as its source answers it. TypeScript's credential host
+  # answers no such question, so this surface is Rust alone.
+  connect-call-credential-refusals:
+    contract: tests/features/connect_call_credential_refusals.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones-sdk]
   connect-paged-without-batch:
     contract: tests/features/connect_paged_without_batch.feature
     targets:

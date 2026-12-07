@@ -20,7 +20,8 @@ use crate::world::{
     WidgetsServed, token_credential, writer_credential,
 };
 use api_bones_batch::{
-    BatchRecord, BatchResults, Batched, CallHeaders, Credential, CredentialAsk, Observer,
+    BatchRecord, BatchResults, Batched, CallHeaders, Credential, CredentialAsk, CredentialFuture,
+    CredentialSource, Observer,
 };
 use api_bones_connect::{ErrorInfo, error_info, with_error_info};
 use api_bones_contract_rust::batch_descriptor::{self, DescriptorGets};
@@ -853,6 +854,22 @@ impl WidgetsService for WidgetService {
 
 // ---- the client under test ----------------------------------------------------
 
+/// The world's token source, which claims every refusal unless told otherwise.
+struct Claiming<S> {
+    source: S,
+    disclaims: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl<S: CredentialSource> CredentialSource for Claiming<S> {
+    fn current(&self, ask: CredentialAsk) -> CredentialFuture<'_> {
+        self.source.current(ask)
+    }
+
+    fn refuses_credential(&self, _: &ConnectError) -> bool {
+        !self.disclaims.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
 /// Start the server and build the batch client, once per scenario. The client's
 /// token source and observer are the world's, so a step that changes the
 /// credential changes what the runtime reads.
@@ -992,23 +1009,26 @@ pub(super) async fn client(world: &mut BatchWorld) -> WidgetsBatched {
     let config = ClientConfig::new(format!("http://{addr}").parse().expect("a loopback uri"));
     let batched = Batched::new(
         WidgetsServiceClient::new(HttpTransport::h2c(), config),
-        move |ask: CredentialAsk| {
-            let answer = if source_failed.load(std::sync::atomic::Ordering::SeqCst) {
-                Err(ConnectError::unauthenticated("session source unavailable"))
-            } else if ask.refresh {
-                renewals_asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                match lock(&renewal).take() {
-                    Some(Ok(next)) => {
-                        *lock(&source) = next.clone();
-                        Ok(next)
+        Claiming {
+            disclaims: world.disclaims.clone(),
+            source: move |ask: CredentialAsk| {
+                let answer = if source_failed.load(std::sync::atomic::Ordering::SeqCst) {
+                    Err(ConnectError::unauthenticated("session source unavailable"))
+                } else if ask.refresh {
+                    renewals_asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    match lock(&renewal).take() {
+                        Some(Ok(next)) => {
+                            *lock(&source) = next.clone();
+                            Ok(next)
+                        }
+                        Some(Err(error)) => Err(error),
+                        None => Ok(lock(&source).clone()),
                     }
-                    Some(Err(error)) => Err(error),
-                    None => Ok(lock(&source).clone()),
-                }
-            } else {
-                Ok(lock(&source).clone())
-            };
-            async move { answer }
+                } else {
+                    Ok(lock(&source).clone())
+                };
+                async move { answer }
+            },
         },
     )
     .expect("producer binds the credential-neutral client")
@@ -1314,6 +1334,11 @@ fn given_server_refuses_every(world: &mut BatchWorld) {
     lock(&world.data).refuse_every_credential = true;
 }
 
+#[given("the server accepts every credential again")]
+fn given_server_accepts_again(world: &mut BatchWorld) {
+    lock(&world.data).refuse_every_credential = false;
+}
+
 #[given("the token source renews the caller's credential to another of the same caller")]
 async fn given_renews_same_caller(world: &mut BatchWorld) {
     let identity = lock(&world.credential).identity.clone();
@@ -1341,6 +1366,13 @@ fn given_source_cannot_renew(world: &mut BatchWorld) {
     *lock(&world.renewal) = Some(Err(ConnectError::unavailable("identity provider is down")));
 }
 
+#[given("the token source claims no refusal as its credential's")]
+fn given_source_disclaims(world: &mut BatchWorld) {
+    world
+        .disclaims
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
 #[given("the token source cannot answer")]
 fn given_source_cannot_answer(world: &mut BatchWorld) {
     world
@@ -1352,8 +1384,11 @@ fn given_source_cannot_answer(world: &mut BatchWorld) {
 
 #[when(expr = "the caller batch-gets {string}")]
 async fn when_batch_get(world: &mut BatchWorld, ids: String) {
-    let batched = client(world).await;
-    world.results = batched
+    client(world).await;
+    world.results = world
+        .client
+        .as_ref()
+        .expect("the batch client is built")
         .batch_get_widgets(BatchGetWidgetsRequest {
             ids: list_of(&ids),
             ..Default::default()
@@ -2322,13 +2357,18 @@ async fn when_batch_list(world: &mut BatchWorld, parents: String) {
     remember_groups(world, groups);
 }
 
+#[given(expr = "the caller has listed the parts of {string} through the platform list call")]
 #[when(expr = "the caller lists the parts of {string} through the platform list call")]
 async fn when_platform_list(world: &mut BatchWorld, parent: String) {
-    let batched = client(world).await;
-    let call = batched.list_widget_parts(ListWidgetPartsRequest {
-        widget_id: parent.clone(),
-        ..Default::default()
-    });
+    client(world).await;
+    let call = world
+        .client
+        .as_ref()
+        .expect("the batch client is built")
+        .list_widget_parts(ListWidgetPartsRequest {
+            widget_id: parent.clone(),
+            ..Default::default()
+        });
     let pages: Vec<Result<String, api_bones_page::PageError>> =
         api_bones_page::ListCall::items(call).collect().await;
     let (items, error) = split_pages(pages);
@@ -2338,6 +2378,12 @@ async fn when_platform_list(world: &mut BatchWorld, parent: String) {
         error,
     }];
     world.group_calls = vec![None];
+}
+
+#[given(expr = "the caller's list of the parts of {string} was refused")]
+async fn given_refused_list(world: &mut BatchWorld, parent: String) {
+    when_platform_list(world, parent).await;
+    assert!(world.groups[0].error.is_some(), "the list was not refused");
 }
 
 #[given(expr = "the caller has batch-listed the parts of {string}")]
@@ -3000,6 +3046,17 @@ fn then_renewals_asked(world: &mut BatchWorld, count: usize) {
             .load(std::sync::atomic::Ordering::SeqCst),
         count
     );
+}
+
+/// A held chain is offered back to the server by its revision, which the
+/// server confirms in the one request.
+#[then(expr = "the last {string} request offered the cached revision")]
+fn then_offered_revision(world: &mut BatchWorld, rpc: String) {
+    let offered = seen_rpc(world, &rpc)
+        .pop()
+        .expect("a list request")
+        .if_none_match;
+    assert!(!offered.is_empty(), "the cached chain was dropped");
 }
 
 #[then(expr = "every position carries the server's refusal {string}")]

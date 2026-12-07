@@ -6,6 +6,8 @@ use api_bones::connect::{ErrorInfo, ValidationFailureDetail, with_error_info};
 use api_bones_transport::identity::PEER_SET_UNANCHORED;
 use connectrpc::{ConnectError, ErrorCode};
 
+use crate::key::CredentialSource;
+
 /// `ErrorInfo.code` of a whole-call refusal for too many items.
 pub const BATCH_TOO_LARGE: &str = "BATCH_TOO_LARGE";
 /// `ErrorInfo.code` of an id whose request alone exceeds the size limit.
@@ -127,10 +129,14 @@ pub(crate) fn is_identity_changed(error: &ConnectError) -> bool {
     api_bones::connect::error_info(error).is_some_and(|i| i.code == BATCH_IDENTITY_CHANGED)
 }
 
-/// Whether `error` is a server refusing the credential it was sent, as
-/// opposed to the SDK refusing a changed identity.
-pub(crate) fn is_refused_credential(error: &ConnectError) -> bool {
-    error.code == ErrorCode::Unauthenticated && !is_identity_changed(error)
+/// Whether `error` is a server refusing the credential `source` sent it: an
+/// `unauthenticated` answer, as opposed to the SDK refusing a changed
+/// identity, that the source claims.
+#[must_use]
+pub fn refused_credential(source: &dyn CredentialSource, error: &ConnectError) -> bool {
+    error.code == ErrorCode::Unauthenticated
+        && !is_identity_changed(error)
+        && source.refuses_credential(error)
 }
 
 /// Whether a failed chunk may be retried by a retry policy: `unauthenticated`
@@ -262,9 +268,10 @@ mod tests {
 
     #[test]
     fn only_a_servers_unauthenticated_refusal_is_a_refused_credential() {
-        assert!(is_refused_credential(&ConnectError::unauthenticated("no")));
-        assert!(!is_refused_credential(&identity_changed()));
-        assert!(!is_refused_credential(&ConnectError::unavailable("down")));
+        let refused = |error| refused_credential(&crate::key::Anonymous, &error);
+        assert!(refused(ConnectError::unauthenticated("no")));
+        assert!(!refused(identity_changed()));
+        assert!(!refused(ConnectError::unavailable("down")));
     }
 
     #[test]

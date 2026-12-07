@@ -56,7 +56,7 @@ pub use grouped::{
 };
 pub use item_error::{
     BATCH_IDENTITY_CHANGED, BATCH_ITEM_TOO_LARGE, BATCH_RESPONSE_MISMATCH, BATCH_TOO_LARGE,
-    ItemErrorParts, is_never_retried, item_error_to_connect, unanswered,
+    ItemErrorParts, is_never_retried, item_error_to_connect, refused_credential, unanswered,
 };
 pub use items::{ItemsSpec, run_items};
 pub use key::{

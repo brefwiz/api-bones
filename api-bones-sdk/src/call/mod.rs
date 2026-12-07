@@ -863,6 +863,7 @@ impl Call {
         // One record for the walk: its pages are fetched one after another.
         let latest = Arc::new(LatestAttempt::default());
         let sends = Arc::clone(&latest);
+        let credentials = Arc::clone(&env.credentials);
         let fetch = Arc::new(
             move |request: Req,
                   list: Option<ListMetadata>|
@@ -915,6 +916,10 @@ impl Call {
                     cache_identity,
                     &key,
                 )
+                .refusals(Arc::new(move |error: &ConnectError| {
+                    run::refused_credential(&*credentials, error)
+                        || refusal::is_identity_changed(error)
+                }))
             }
             _ => PageCall::new(
                 route.method,

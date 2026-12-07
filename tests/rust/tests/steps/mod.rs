@@ -4,9 +4,32 @@
 //! The TypeScript half answers the same file; neither keeps its own copy of
 //! the rows.
 
+/// Opens a server stream of `Empty` messages as the item stream a streaming
+/// call reads.
+macro_rules! empty_stream {
+    ($transport:ident, $config:ident, $spec:expr, $options:ident) => {{
+        let opened = connectrpc::client::call_server_stream::<
+            _,
+            buffa_types::google::protobuf::Empty,
+            buffa_types::google::protobuf::EmptyView,
+        >(&$transport, &$config, $spec, Default::default(), $options?)
+        .await?;
+        Ok(futures_util::stream::try_unfold(
+            opened,
+            |mut opened| async move {
+                let item = opened
+                    .message::<buffa_types::google::protobuf::Empty>()
+                    .await?;
+                Ok::<_, connectrpc::ConnectError>(item.map(|_| ((), opened)))
+            },
+        ))
+    }};
+}
+
 mod ambient_peer;
 mod anchored_peer;
 mod batch;
+mod call_refusals;
 mod csrf_replay_rule;
 mod delegation_templates;
 mod docs_public;
