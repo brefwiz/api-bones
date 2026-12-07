@@ -412,17 +412,20 @@ impl CallEnv {
     /// two deployments sharing identities and revisions never replay each
     /// other's pages.
     ///
-    /// A native process carries no workload identity, so a host of the fleet is
-    /// refused here, before anything is sent: `INSECURE_IN_FLEET` over `http`,
-    /// `WORKLOAD_IDENTITY_UNAVAILABLE` over `https`.
+    /// On a native target a host of the fleet over a scheme other than `https`
+    /// is refused here (`INSECURE_IN_FLEET`). Over `https` the transport of a
+    /// send decides: [`HttpTransport`](api_bones_transport::HttpTransport)
+    /// refuses it `WORKLOAD_IDENTITY_UNAVAILABLE` unless the env presents a
+    /// client identity or the transport has a client certificate, and a send
+    /// through any other transport is refused it by [`Attempt::transport`].
     ///
     /// # Errors
     /// `invalid_argument` when `base_url` is not a URI, or is not one the env's
     /// cookie jar admits ([`CookieJar::admit`]); on a native target,
-    /// `INSECURE_IN_FLEET` or `WORKLOAD_IDENTITY_UNAVAILABLE` for a host of the
-    /// fleet. An env of a host that states a client identity is refused as
-    /// [`ClientPresentation::admit`] refuses, or with why the identity is
-    /// unusable; the identity replaces the workload identity.
+    /// `INSECURE_IN_FLEET` for a host of the fleet. An env of a host that
+    /// states a client identity is refused as [`ClientPresentation::admit`]
+    /// refuses, or with why the identity is unusable; the identity replaces the
+    /// workload identity.
     pub fn at(&self, base_url: &str) -> Result<(ClientConfig, Self), Error> {
         let uri: http::Uri = base_url
             .parse()
@@ -435,7 +438,10 @@ impl CallEnv {
             presentation.as_ref().map_err(Clone::clone)?.admit(&uri)?;
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(host) = uri.host().filter(|_| self.presentation.is_none()) {
+        if let Some(host) = uri
+            .host()
+            .filter(|_| self.presentation.is_none() && uri.scheme_str() != Some("https"))
+        {
             api_bones_transport::identity::refuse_without_identity(
                 uri.scheme_str().unwrap_or_default(),
                 host,
@@ -1036,15 +1042,14 @@ mod tests {
     }
 
     #[test]
-    fn a_host_of_the_fleet_is_refused_over_http_and_over_https() {
+    fn a_host_of_the_fleet_is_refused_over_http_and_left_to_the_transport_over_https() {
         let insecure = refused("http://billing.prod.svc");
         assert_eq!(insecure.code, "INSECURE_IN_FLEET");
         assert_eq!(insecure.emitter, "bones");
         assert_eq!(insecure.platform, "PRECONDITION_FAILED");
-        let no_identity = refused("https://billing.prod.svc.cluster.local:8443");
-        assert_eq!(no_identity.code, "WORKLOAD_IDENTITY_UNAVAILABLE");
-        assert_eq!(no_identity.emitter, "bones");
-        assert_eq!(no_identity.platform, "SERVICE_UNAVAILABLE");
+        CallEnv::anonymous()
+            .at("https://billing.prod.svc.cluster.local:8443")
+            .expect("bound");
     }
 
     #[test]

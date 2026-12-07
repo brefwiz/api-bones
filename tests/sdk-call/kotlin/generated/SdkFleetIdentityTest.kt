@@ -12,7 +12,7 @@ class SdkFleetIdentityTest {
     companion object {
         @JvmStatic
         @BeforeClass
-        fun pin() = SdkCallKit.pin("4fb60c778780e735edaa120549054c35ae04d8627489f615337f70ade40345e9", "926de4e592bfbf8519db3c712a9efcdb237c8f637215764702face81ab5a7da5")
+        fun pin() = SdkCallKit.pin("a876c5b17659bca2f5b88a52680dd8ac67d547bdb6891b6838d319c6f9da4221", "8fb15a66edafb61717a1305c8bdbbc5c7afecb9d67fb95a6a3cc31b9fda4e0d7")
     }
 
     @Test
@@ -43,9 +43,9 @@ class SdkFleetIdentityTest {
     }
 
     @Test
-    fun a_call_to_an_in_fleet_host_from_a_host_with_no_workload_identity_is_refused_before_it_is_sent() = SdkCallKit.scenario(
-        title = "A call to an in-fleet host from a host with no workload identity is refused before it is sent",
-        slug = "a_call_to_an_in_fleet_host_from_a_host_with_no_workload_identity_is_refused_before_it_is_sent",
+    fun a_call_to_an_in_fleet_host_from_a_host_with_no_workload_identity_over_a_transport_holding_no_client_certificate_is_refused_before_it_is_sent() = SdkCallKit.scenario(
+        title = "A call to an in-fleet host from a host with no workload identity, over a transport holding no client certificate, is refused before it is sent",
+        slug = "a_call_to_an_in_fleet_host_from_a_host_with_no_workload_identity_over_a_transport_holding_no_client_certificate_is_refused_before_it_is_sent",
         opsExpected = 7,
     ) {
         val out = Outcomes()

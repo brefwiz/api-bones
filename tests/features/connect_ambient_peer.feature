@@ -18,6 +18,15 @@ Feature: Ambient workload transport
     And the fleet peer "origin" was presented the SVID "spiffe://prod/svc/caller"
     And the peer policy was told the caller is "spiffe://prod/svc/caller"
 
+  @state:happy
+  Scenario: A generated client reaches a fleet peer with the caller's own SVID
+    Given a Workload API issuing the SVID "spiffe://prod/svc/caller"
+    And a fleet peer "origin" presenting "the identity spiffe://prod/svc/origin"
+    And an ambient transport whose policy accepts "spiffe://prod/svc/origin"
+    When a generated client gets a widget from the fleet peer "origin"
+    Then the ambient call succeeds
+    And the fleet peer "origin" was presented the SVID "spiffe://prod/svc/caller"
+
   @state:error
   Scenario Outline: A peer the policy, the leaf rule or the bundle does not admit is refused
     Given a Workload API issuing the SVID "spiffe://prod/svc/caller"

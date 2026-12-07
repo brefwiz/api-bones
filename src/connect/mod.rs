@@ -77,6 +77,7 @@ pub mod precondition_client;
 mod retry_after;
 mod retry_eligibility;
 mod scoped;
+mod sends_through;
 pub mod stream_control;
 mod timestamp;
 #[cfg(any(feature = "tls-native-roots", feature = "tls-webpki-roots"))]
@@ -119,6 +120,7 @@ pub use retry_eligibility::{
     is_unprompted_retryable, retries_for,
 };
 pub use scoped::{CallCredential, ScopeCall, ScopedClient, TokenInjector};
+pub use sends_through::SendsThrough;
 pub use stream_control::{
     CONTROL_FIELD_JSON_NAME, MalformedControl, STREAM_CONTROL_FIELD_NUMBER, STREAM_CONTROL_HEADER,
     STREAM_CONTROL_HEADER_VALUE, STREAM_KEEPALIVE_FIELD_NUMBER, STREAM_KEEPALIVE_HEADER,

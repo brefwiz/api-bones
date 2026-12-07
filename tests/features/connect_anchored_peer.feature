@@ -11,6 +11,9 @@ Feature: Anchored peer
   an address that is loopback, link-local or a cloud metadata address is
   refused before any connection is made. A refusal names its code.
 
+  A workload of the fleet is called only over a transport holding a client
+  certificate; any other refuses it before any connection is made.
+
   Scenario: A peer the anchor vouches for is served over one connection
     Given the CA "root"
     And a peer "the peer" presenting a certificate for its address issued by the CA "root"
@@ -403,3 +406,43 @@ Feature: Anchored peer
       | way      |
       | trusting |
       | policed  |
+
+  @state:happy
+  Scenario Outline: A transport holding a client certificate serves a generated client calling the fleet
+    Given the CA "root"
+    And a fleet peer "the peer" requiring a client certificate issued by the CA "root"
+    And the transport "<transport>" trusting the CA "root"
+    When a generated client gets a widget from the fleet peer "the peer" through a layer
+    Then every call succeeds
+    And the peer "the peer" accepted 1 connection
+
+    Examples:
+      | transport                               |
+      | fleet with a client certificate         |
+      | TLS with a client certificate           |
+      | presenting                              |
+      | layered over a preconditioned transport |
+
+  @state:error
+  Scenario: A transport not built on the platform transport is refused the fleet before any connection
+    Given the CA "root"
+    And a fleet peer "the peer" requiring a client certificate issued by the CA "root"
+    When a generated client gets a widget from the fleet peer "the peer" through a transport of its own
+    Then the call is refused with "WORKLOAD_IDENTITY_UNAVAILABLE" as "unavailable"
+    And the peer "the peer" accepted 0 connections
+
+  @state:error
+  Scenario Outline: A transport without a client certificate refuses the fleet before any connection
+    Given the CA "root"
+    And a fleet peer "the peer" requiring a client certificate issued by the CA "root"
+    And the transport "<transport>" trusting the CA "root"
+    When the wire client alone gets a widget from the fleet peer "the peer" over "<scheme>"
+    Then the call is refused with "<code>" as "<class>"
+    And the peer "the peer" accepted 0 connections
+
+    Examples:
+      | transport                          | scheme | code                          | class               |
+      | fleet without a client certificate | https  | WORKLOAD_IDENTITY_UNAVAILABLE | unavailable         |
+      | TLS without a client certificate   | https  | WORKLOAD_IDENTITY_UNAVAILABLE | unavailable         |
+      | anchored                           | https  | WORKLOAD_IDENTITY_UNAVAILABLE | unavailable         |
+      | cleartext                          | http   | INSECURE_IN_FLEET             | failed_precondition |

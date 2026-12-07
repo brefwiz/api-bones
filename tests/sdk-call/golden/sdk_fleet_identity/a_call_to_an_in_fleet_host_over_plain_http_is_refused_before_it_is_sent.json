@@ -1,10 +1,10 @@
 {
   "schema": "bones.sdk.golden.v1",
   "recorded_by": "direct",
-  "program_sha256": "c8ff9152884f3a1791525460facad98eac07bd3c418f42825b9bd8adc9d60e96",
+  "program_sha256": "42f3835570382fb457a8d247963aef8634546b8fdb3354f3a169c329eaa66607",
   "fixture_sha256": "0d46e23b7ce1c9df3903dcdfcb7da3709486740836969d0fab482ec845aa0456",
   "feature": "sdk_fleet_identity",
-  "line": 15,
+  "line": 18,
   "title": "A call to an in-fleet host over plain http is refused before it is sent",
   "steps": [
     {

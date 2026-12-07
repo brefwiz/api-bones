@@ -3,15 +3,16 @@
 
 use std::collections::BTreeSet;
 use std::net::IpAddr;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use api_bones::connect::Idempotency;
+use api_bones::connect::{Idempotency, PreconditionedTransport, SendsThrough};
 use api_bones_batch::{Credential, CredentialAsk, CredentialFuture, CredentialSource, Identity};
 use api_bones_contract_rust::{GetWidgetRequest, WidgetsServiceClient};
 use api_bones_rt::Instant;
-use api_bones_sdk::call::CallEnv;
+use api_bones_sdk::call::{Attempt, CallEnv};
 use api_bones_transport::anchor::{AnchorError, ServerAnchor};
 use api_bones_transport::identity::Refusal;
 use api_bones_transport::{
@@ -19,7 +20,9 @@ use api_bones_transport::{
 };
 use bytes::Bytes;
 use connectrpc::ConnectError;
-use connectrpc::client::{ClientBody, ClientTransport, full_body};
+use connectrpc::client::{
+    BoxFuture, CallOptions, ClientBody, ClientConfig, ClientTransport, full_body,
+};
 use connectrpc::rustls;
 use cucumber::{given, then, when};
 use futures_util::StreamExt as _;
@@ -31,6 +34,7 @@ use rcgen::{
     GeneralSubtree, IsCa, KeyIdMethod, KeyPair, KeyUsagePurpose, NameConstraints, SanType,
 };
 
+use super::ambient_peer::fleet_host;
 use crate::world::{AnchoredCa, AnchoredPeer, AnchoredPeerWorld};
 
 /// A call that has not finished by now never will.
@@ -1052,34 +1056,113 @@ fn then_refused_unsent(world: &mut AnchoredPeerWorld, code: String) {
     );
 }
 
-#[when(expr = "the workload gets a widget from the peer {string}")]
-async fn when_get_widget(world: &mut AnchoredPeerWorld, name: String) {
-    let url = format!("https://{}:{}", routable_ip(), peer(world, &name).port);
-    let env = world.env.as_ref().expect("no client environment given");
-    let (config, env) = env.at(&url).expect("an https peer is bound");
-    // The generated client's own error, which the shared assertions read.
-    let seen: Arc<Mutex<Option<ConnectError>>> = Arc::default();
-    let kept = Arc::clone(&seen);
+/// The generated client's own error of a call, which the shared assertions
+/// read.
+pub(super) type Seen = Arc<Mutex<Option<ConnectError>>>;
+
+/// What `CallEnv` runs for each attempt of a call.
+pub(super) type WidgetAttempt =
+    Box<dyn FnMut(Attempt) -> Pin<Box<dyn Future<Output = Result<(), ConnectError>>>>>;
+
+/// The generated client's `GetWidget` over `transport`, keeping its error in
+/// `seen`.
+pub(super) fn widget_attempt<T>(transport: T, config: ClientConfig, seen: Seen) -> WidgetAttempt
+where
+    T: ClientTransport<
+            ResponseBody = <HttpTransport as ClientTransport>::ResponseBody,
+            Error = ConnectError,
+        > + SendsThrough
+        + Clone,
+{
+    Box::new(move |attempt: Attempt| {
+        let options = attempt.options();
+        let client =
+            WidgetsServiceClient::new(attempt.transport(transport.clone()), config.clone());
+        let kept = Arc::clone(&seen);
+        Box::pin(async move {
+            client
+                .get_widget_with_options(GetWidgetRequest::default(), options?)
+                .await
+                .map(drop)
+                .inspect_err(|error| *kept.lock().expect("refusal") = Some(error.clone()))
+        })
+    })
+}
+
+/// The refusal of a call that did not succeed: the generated client's own, or
+/// else why the call was never sent.
+pub(super) fn refusal_of(unsent: api_bones_sdk::Error, seen: &Seen) -> ConnectError {
+    let refusal = seen.lock().expect("refusal").take();
+    refusal.unwrap_or_else(|| ConnectError::internal(format!("{unsent:?}")))
+}
+
+/// One `GetWidget` of the generated client, bound by `env` to `url` and sent
+/// over `transport`: how the call ended, and the client's own error if the
+/// call reached it.
+async fn get_widget<T>(
+    env: &CallEnv,
+    url: &str,
+    transport: T,
+) -> (Result<(), api_bones_sdk::Error>, Option<ConnectError>)
+where
+    T: ClientTransport<
+            ResponseBody = <HttpTransport as ClientTransport>::ResponseBody,
+            Error = ConnectError,
+        > + SendsThrough
+        + Clone,
+{
+    let (config, env) = env.at(url).expect("an https peer is bound");
+    let seen = Seen::default();
     let call = env.call("contract.v1.WidgetsService", "GetWidget").unary(
         Idempotency::NonIdempotent,
-        move |attempt| {
-            let options = attempt.options();
-            let client =
-                WidgetsServiceClient::new(attempt.transport(HttpTransport::h2c()), config.clone());
-            let kept = Arc::clone(&kept);
-            async move {
-                client
-                    .get_widget_with_options(GetWidgetRequest::default(), options?)
-                    .await
-                    .map(drop)
-                    .inspect_err(|error| *kept.lock().expect("refusal") = Some(error.clone()))
-            }
-        },
+        widget_attempt(transport, config, Arc::clone(&seen)),
     );
     let outcome = tokio::time::timeout(CALL_TIMEOUT, call)
         .await
         .expect("the call ends");
     let seen = seen.lock().expect("refusal").take();
+    (outcome, seen)
+}
+
+/// A TLS acceptor presenting `leaf` over HTTP/2 that requires a client
+/// certificate issued by `issuer`.
+pub(super) fn mutual_tls_acceptor(
+    issuer: &rcgen::Certificate,
+    leaf: &rcgen::Certificate,
+    key: &KeyPair,
+) -> tokio_rustls::TlsAcceptor {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let mut clients = rustls::RootCertStore::empty();
+    clients.add(issuer.der().clone()).expect("client root");
+    let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+        Arc::new(clients),
+        Arc::clone(&provider),
+    )
+    .build()
+    .expect("client verifier");
+    let key = rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der());
+    let mut server = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("versions")
+        .with_client_cert_verifier(verifier)
+        .with_single_cert(vec![leaf.der().clone()], key.into())
+        .expect("server config");
+    server.alpn_protocols = vec![b"h2".to_vec()];
+    tokio_rustls::TlsAcceptor::from(Arc::new(server))
+}
+
+#[when(expr = "the workload gets a widget from the peer {string}")]
+async fn when_get_widget(world: &mut AnchoredPeerWorld, name: String) {
+    let url = format!("https://{}:{}", routable_ip(), peer(world, &name).port);
+    let env = world.env.as_ref().expect("no client environment given");
+    let ended = get_widget(env, &url, HttpTransport::h2c()).await;
+    keep_widget(world, ended);
+}
+
+fn keep_widget(
+    world: &mut AnchoredPeerWorld,
+    (outcome, seen): (Result<(), api_bones_sdk::Error>, Option<ConnectError>),
+) {
     match (outcome, seen) {
         (Ok(()), _) => world.outcomes = Vec::from([Ok(200)]),
         (Err(_), Some(refusal)) => world.outcomes = Vec::from([Err(refusal)]),
@@ -1102,4 +1185,172 @@ fn then_message_names(world: &mut AnchoredPeerWorld, rule: String) {
             .is_some_and(|message| message.ends_with(&format!(": {rule}"))),
         "{error:?}"
     );
+}
+
+/// A consumer's own layer around the platform transport.
+#[derive(Clone)]
+struct Layered<T>(T);
+
+impl<T: SendsThrough> SendsThrough for Layered<T> {
+    fn sends_through(&self, visit: &mut dyn FnMut(&dyn std::any::Any)) {
+        self.0.sends_through(visit);
+    }
+}
+
+impl<T: ClientTransport> ClientTransport for Layered<T> {
+    type ResponseBody = T::ResponseBody;
+    type Error = T::Error;
+
+    fn send(
+        &self,
+        request: Request<ClientBody>,
+    ) -> BoxFuture<'static, Result<http::Response<Self::ResponseBody>, Self::Error>> {
+        self.0.send(request)
+    }
+}
+
+#[given(expr = "a fleet peer {string} requiring a client certificate issued by the CA {string}")]
+async fn given_fleet_peer(world: &mut AnchoredPeerWorld, name: String, issuer: String) {
+    let issuer = ca(world, &issuer);
+    let key = KeyPair::generate().expect("leaf key");
+    let mut params = CertificateParams::new(Vec::new()).expect("leaf params");
+    params.subject_alt_names = vec![SanType::DnsName(
+        fleet_host().as_str().try_into().expect("dns name"),
+    )];
+    let leaf = params
+        .signed_by(&key, &issuer.cert, &issuer.key)
+        .expect("leaf");
+    let acceptor = mutual_tls_acceptor(&issuer.cert, &leaf, &key);
+    world
+        .peers
+        .insert(name, AnchoredPeer::start("0.0.0.0", acceptor).await);
+}
+
+#[given(expr = "the transport {string} trusting the CA {string}")]
+fn given_transport(world: &mut AnchoredPeerWorld, kind: String, issuer: String) {
+    let anchor = server_anchor(world, &issuer);
+    let issuer = ca(world, &issuer);
+    let key = KeyPair::generate().expect("client key");
+    let mut params = CertificateParams::new(Vec::new()).expect("client params");
+    params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+    let cert = params
+        .signed_by(&key, &issuer.cert, &issuer.key)
+        .expect("client certificate");
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(issuer.cert.der().clone()).expect("root");
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let tls = || {
+        rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
+            .with_safe_default_protocol_versions()
+            .expect("versions")
+            .with_root_certificates(roots.clone())
+    };
+    let authenticated = || {
+        let key = rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der());
+        let config = tls()
+            .with_client_auth_cert(vec![cert.der().clone()], key.into())
+            .expect("client config");
+        Arc::new(config)
+    };
+    let unauthenticated = || Arc::new(tls().with_no_client_auth());
+    world.preconditioned = kind == "layered over a preconditioned transport";
+    world.env = Some(CallEnv::anonymous());
+    world.transport = Some(match kind.as_str() {
+        "fleet with a client certificate" | "layered over a preconditioned transport" => {
+            HttpTransport::fleet(authenticated())
+        }
+        "TLS with a client certificate" => HttpTransport::tls(authenticated()),
+        "presenting" => {
+            let identity =
+                ClientIdentity::from_pem(cert.pem().as_bytes(), key.serialize_pem().as_bytes())
+                    .expect("identity");
+            HttpTransport::presenting(&anchor, &identity)
+        }
+        "fleet without a client certificate" => HttpTransport::fleet(unauthenticated()),
+        "TLS without a client certificate" => HttpTransport::tls(unauthenticated()),
+        "anchored" => HttpTransport::anchored(&anchor),
+        "cleartext" => HttpTransport::h2c(),
+        other => panic!("the contract names no transport {other:?}"),
+    });
+}
+
+#[when(expr = "a generated client gets a widget from the fleet peer {string} through a layer")]
+async fn when_layered_widget(world: &mut AnchoredPeerWorld, name: String) {
+    let url = format!("https://{}:{}", fleet_host(), peer(world, &name).port);
+    let platform = world.transport.clone().expect("no transport given");
+    let (config, bound) = world
+        .env
+        .as_ref()
+        .expect("no client environment given")
+        .at(&url)
+        .expect("an https peer is bound");
+    world.env = Some(bound);
+    let seen = Seen::default();
+    let attempt = if world.preconditioned {
+        let preconditioned = PreconditionedTransport::new(platform, Default::default());
+        widget_attempt(Layered(preconditioned), config, Arc::clone(&seen))
+    } else {
+        widget_attempt(Layered(platform), config, Arc::clone(&seen))
+    };
+    let ended = world
+        .env
+        .as_ref()
+        .expect("a bound environment")
+        .call("contract.v1.WidgetsService", "GetWidget")
+        .unary(Idempotency::NonIdempotent, attempt)
+        .await;
+    world.outcomes = Vec::from([ended
+        .map(|()| 200)
+        .map_err(|unsent| refusal_of(unsent, &seen))]);
+}
+
+/// A transport that does its own I/O: it dials the host of the request.
+#[derive(Clone)]
+struct OwnIo;
+
+impl SendsThrough for OwnIo {
+    fn sends_through(&self, visit: &mut dyn FnMut(&dyn std::any::Any)) {
+        visit(self);
+    }
+}
+
+impl ClientTransport for OwnIo {
+    type ResponseBody = <HttpTransport as ClientTransport>::ResponseBody;
+    type Error = ConnectError;
+
+    fn send(
+        &self,
+        request: Request<ClientBody>,
+    ) -> BoxFuture<'static, Result<http::Response<Self::ResponseBody>, ConnectError>> {
+        let authority = request.uri().authority().map(ToString::to_string);
+        Box::pin(async move {
+            if let Some(authority) = authority {
+                drop(tokio::net::TcpStream::connect(authority).await);
+            }
+            Err(ConnectError::unavailable("the transport dialed the host"))
+        })
+    }
+}
+
+#[when(
+    expr = "a generated client gets a widget from the fleet peer {string} through a transport of its own"
+)]
+async fn when_own_io_widget(world: &mut AnchoredPeerWorld, name: String) {
+    let url = format!("https://{}:{}", fleet_host(), peer(world, &name).port);
+    let ended = get_widget(&CallEnv::anonymous(), &url, OwnIo).await;
+    keep_widget(world, ended);
+}
+
+#[when(expr = "the wire client alone gets a widget from the fleet peer {string} over {string}")]
+async fn when_wire_widget(world: &mut AnchoredPeerWorld, name: String, scheme: String) {
+    let url = format!("{scheme}://{}:{}", fleet_host(), peer(world, &name).port);
+    let client = WidgetsServiceClient::new(
+        world.transport.clone().expect("no transport given"),
+        ClientConfig::new(url.parse().expect("uri")),
+    );
+    let call = client.get_widget_with_options(GetWidgetRequest::default(), CallOptions::default());
+    let outcome = tokio::time::timeout(CALL_TIMEOUT, call)
+        .await
+        .expect("the call ends");
+    world.outcomes = Vec::from([outcome.map(|_| 200)]);
 }
