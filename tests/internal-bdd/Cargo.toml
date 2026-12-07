@@ -30,7 +30,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 [dev-dependencies]
 api-bones-descriptor-support = { path = "../../api-bones-descriptor-support" }
 cucumber = "0.23"
-tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "process", "rt", "rt-multi-thread"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
 [[test]]

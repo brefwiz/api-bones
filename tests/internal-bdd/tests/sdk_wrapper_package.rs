@@ -36,6 +36,15 @@ struct WrapperWorld {
     unserved: BTreeMap<String, String>,
     /// Async exports of a crate: (Type, surface, Rust method), by crate.
     exports: BTreeMap<String, Vec<(String, String, String)>>,
+    /// The (Type, Rust method) of the exports that are sync instead.
+    sync_exports: BTreeSet<(String, String)>,
+    /// The (Type, Rust method) of the async exports that take an optional
+    /// argument.
+    optional_exports: BTreeSet<(String, String)>,
+    /// The generator command over the written service.
+    generator: Option<tokio::process::Command>,
+    /// The crate `generator` generates the wrapper of.
+    generator_crate: String,
     /// Endpoints a surface serves: (endpoint, Rust method), by surface.
     served: BTreeMap<String, Vec<(String, String)>>,
     outcomes: BTreeMap<String, Output>,
@@ -174,9 +183,18 @@ impl WrapperWorld {
         let source: String = list
             .iter()
             .map(|(ty, surface, method)| {
-                format!(
-                    "#[client(surface = \"{surface}\")]\nimpl {ty} {{\n    #[export]\n    pub async fn {method}(&self) -> Result<generated::acme::v1::Empty, Error> {{ body() }}\n}}\n"
-                )
+                let export = if self.sync_exports.contains(&(ty.clone(), method.clone())) {
+                    format!("#[export(sync)]\n    pub fn {method}(&self) -> String {{ body() }}")
+                } else if self.optional_exports.contains(&(ty.clone(), method.clone())) {
+                    format!(
+                        "#[export(args = generated::acme::v1::OptionalArgs)]\n    pub async fn {method}(&self, label: Option<String>) -> Result<generated::acme::v1::Empty, Error> {{ body() }}"
+                    )
+                } else {
+                    format!(
+                        "#[export]\n    pub async fn {method}(&self) -> Result<generated::acme::v1::Empty, Error> {{ body() }}"
+                    )
+                };
+                format!("#[client(surface = \"{surface}\")]\nimpl {ty} {{\n    {export}\n}}\n")
             })
             .collect();
         let path = self.root().join("crates").join(name).join("src/lib.rs");
@@ -277,6 +295,9 @@ impl WrapperWorld {
     /// The messages the crate's exports take, beyond its options.
     fn messages(&self, name: &str) -> String {
         let mut text = String::new();
+        if !self.optional_exports.is_empty() {
+            text.push_str("message OptionalArgs {\n  optional string label = 1;\n}\n");
+        }
         if let Some((_, message)) = self.whole.get(name) {
             text.push_str(&format!("message {message} {{\n"));
             let wrapped = self.whole_oneof.get(name);
@@ -302,6 +323,28 @@ impl WrapperWorld {
     }
 
     fn generate(&mut self, name: &str) {
+        let output = self.command(name).output().expect("the generator runs");
+        self.outcomes.insert(name.to_owned(), output);
+    }
+
+    /// The endpoints the snapshot of the crate `name` lists for `method` on
+    /// the Type `ty`.
+    fn endpoints(&mut self, name: &str, method: &str, ty: &str) -> serde_json::Value {
+        let path = self.out(name).join("l2-methods.json");
+        let snapshot: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(path).expect("a snapshot")).expect("json");
+        snapshot["methods"]
+            .as_array()
+            .expect("methods")
+            .iter()
+            .find(|m| m["type"] == ty && m["rust"] == method)
+            .unwrap_or_else(|| panic!("no `{method}` on `{ty}`: {snapshot}"))["endpoints"]
+            .clone()
+    }
+
+    /// Writes the service and answers the command that generates the wrapper of
+    /// the crate `name`.
+    fn command(&mut self, name: &str) -> Command {
         self.write_exports(name);
         self.write_whole(name);
         self.write_options_constructor(name);
@@ -344,8 +387,7 @@ impl WrapperWorld {
         if let Some(bindings) = &self.bindings {
             command.args(["--bindings", bindings]);
         }
-        let output = command.output().expect("the generator runs");
-        self.outcomes.insert(name.to_owned(), output);
+        command
     }
 }
 
@@ -522,6 +564,40 @@ fn given_export(
         .push((ty, surface, method));
 }
 
+#[given(
+    expr = "the crate {string} exports {string} with an optional argument on the Type {string} of the surface {string}"
+)]
+fn given_optional_export(
+    world: &mut WrapperWorld,
+    name: String,
+    method: String,
+    ty: String,
+    surface: String,
+) {
+    world.optional_exports.insert((ty.clone(), method.clone()));
+    given_export(world, name, method, ty, surface);
+}
+
+#[given(
+    expr = "the crate {string} exports the sync {string} on the Type {string} of the surface {string}"
+)]
+fn given_sync_export(
+    world: &mut WrapperWorld,
+    name: String,
+    method: String,
+    ty: String,
+    surface: String,
+) {
+    world.sync_exports.insert((ty.clone(), method.clone()));
+    given_export(world, name, method, ty, surface);
+}
+
+#[given(expr = "the generator is prepared for the crate {string}")]
+fn given_prepared(world: &mut WrapperWorld, name: String) {
+    world.generator = Some(tokio::process::Command::from(world.command(&name)));
+    world.generator_crate = name;
+}
+
 #[given(expr = "the crate {string} exports {string} taking the eight-field message {string} whole")]
 fn given_whole(world: &mut WrapperWorld, name: String, method: String, message: String) {
     world.whole.insert(name, (method, message));
@@ -582,6 +658,13 @@ fn when_every(world: &mut WrapperWorld) {
 #[when(expr = "the wrapper is generated for the crate {string}")]
 fn when_one(world: &mut WrapperWorld, name: String) {
     world.generate(&name);
+}
+
+#[when("the prepared generator runs")]
+async fn when_prepared(world: &mut WrapperWorld) {
+    let generator = world.generator.as_mut().expect("a prepared generator");
+    let output = generator.output().await.expect("the generator runs");
+    world.outcomes.insert(world.generator_crate.clone(), output);
 }
 
 #[when(expr = "the package of the language {string} is printed")]
@@ -646,17 +729,16 @@ fn then_serving(
     ty: String,
     endpoint: String,
 ) {
-    let out = world.out(&name);
-    let snapshot: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(out.join("l2-methods.json")).expect("a snapshot"))
-            .expect("json");
-    let found = snapshot["methods"]
-        .as_array()
-        .expect("methods")
-        .iter()
-        .find(|m| m["type"] == ty.as_str() && m["rust"] == method.as_str())
-        .unwrap_or_else(|| panic!("no `{method}` on `{ty}`: {snapshot}"));
-    assert_eq!(found["endpoints"], serde_json::json!([endpoint]));
+    let found = world.endpoints(&name, &method, &ty);
+    assert_eq!(found, serde_json::json!([endpoint]));
+}
+
+#[then(
+    expr = "the snapshot of the crate {string} has {string} on the Type {string} serving no endpoint"
+)]
+fn then_serving_none(world: &mut WrapperWorld, name: String, method: String, ty: String) {
+    let found = world.endpoints(&name, &method, &ty);
+    assert_eq!(found, serde_json::json!([]));
 }
 
 #[then(expr = "the snapshot of the crate {string} has no method of the surface {string}")]

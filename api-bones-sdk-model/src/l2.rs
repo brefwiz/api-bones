@@ -8,7 +8,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Client, Model, Param};
+use crate::model::{Client, Export, Model, Param};
 use crate::names::{NameError, export_name, typescript_name};
 use crate::ty::{HandleKind, Return};
 
@@ -21,8 +21,9 @@ pub struct SpecL2Methods {
     /// The ids of `sdk_surfaces`.
     pub surfaces: BTreeSet<String>,
     /// For each surface id, and within it each endpoint (`pkg.Svc/Method`), the
-    /// Rust method names its `l2_methods` entry lists under `rust`. A method
-    /// is looked up only among the endpoints of its own surface.
+    /// names its `l2_methods` entry lists under `rust`, each `Type.method` or a
+    /// bare `method`. An export is looked up only among the endpoints of its
+    /// own surface.
     pub endpoints: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     /// The ids of the surfaces whose targets do not list the package the
     /// document is built for. Their exports belong to other packages and are
@@ -305,13 +306,15 @@ pub enum L2Error {
         /// The TypeScript method.
         typescript: String,
     },
-    /// Two client Types on one surface export the same Rust method name, so
-    /// the `rust` lists of that surface cannot tell them apart.
-    DuplicateMethod {
+    /// A bare `rust` entry of a surface names a method that two or more client
+    /// Types of that surface export.
+    AmbiguousMethod {
         /// The surface.
         surface: String,
         /// The Rust method.
         method: String,
+        /// The client Types that export it, sorted.
+        types: Vec<String>,
     },
 }
 
@@ -336,10 +339,20 @@ impl fmt::Display for L2Error {
                 f,
                 "two exports of `{ty}` are both the TypeScript method `{typescript}`"
             ),
-            Self::DuplicateMethod { surface, method } => write!(
-                f,
-                "two client types on surface `{surface}` both export `{method}`"
-            ),
+            Self::AmbiguousMethod {
+                surface,
+                method,
+                types,
+            } => {
+                let qualified: Vec<String> =
+                    types.iter().map(|ty| format!("`{ty}.{method}`")).collect();
+                write!(
+                    f,
+                    "surface `{surface}` lists `{method}` under `rust`, which {} client types export: write `Type.method` ({})",
+                    types.len(),
+                    qualified.join(", ")
+                )
+            }
         }
     }
 }
@@ -359,15 +372,17 @@ impl From<NameError> for L2Error {
 /// method taking `&self`, a static function or a constant) is listed with
 /// kind `sync` and no endpoints; an `#[export(local)]` is listed with its call
 /// kind and no endpoints; the constructor and build info are no export and are
-/// not listed.
+/// not listed. A `rust` entry lists an export when it is `Type.method` of the
+/// export or its bare method name.
 ///
 /// # Errors
 ///
 /// An [`L2Error`] for an export that names a surface the SPEC does not list, a
 /// export neither sync nor local that no entry lists, a local export an entry
 /// lists, a duplicate export, a TypeScript spelling
-/// repeated within one client Type, a Rust method repeated across the client
-/// Types of one surface, or a part of a name that contains `__`.
+/// repeated within one client Type, a bare `rust` entry that names a method of
+/// two or more client Types of one surface, or a part of a name that contains
+/// `__`.
 pub fn l2_methods(
     model: &Model,
     spec: &SpecL2Methods,
@@ -387,14 +402,7 @@ pub fn l2_methods(
             if !spec.lists(&export.surface) {
                 continue;
             }
-            let listed: Vec<String> = spec
-                .endpoints
-                .get(&export.surface)
-                .into_iter()
-                .flatten()
-                .filter(|(_, rust)| rust.contains(&export.method))
-                .map(|(endpoint, _)| endpoint.clone())
-                .collect();
+            let listed = listed_endpoints(model, spec, &client.ty, export)?;
             if export.local && !listed.is_empty() {
                 return Err(L2Error::LocalListed {
                     method: export.method.clone(),
@@ -427,17 +435,10 @@ pub fn l2_methods(
     methods.sort_by(|a, b| a.export.cmp(&b.export));
     let mut exports = BTreeSet::new();
     let mut spellings = BTreeSet::new();
-    let mut surface_methods = BTreeSet::new();
     for method in &methods {
         if !exports.insert(&method.export) {
             return Err(L2Error::DuplicateExport {
                 export: method.export.clone(),
-            });
-        }
-        if !surface_methods.insert((&method.surface, &method.rust)) {
-            return Err(L2Error::DuplicateMethod {
-                surface: method.surface.clone(),
-                method: method.rust.clone(),
             });
         }
         if !spellings.insert((&method.ty, &method.typescript)) {
@@ -454,6 +455,47 @@ pub fn l2_methods(
         package: package.to_owned(),
         methods,
     })
+}
+
+/// The endpoints of its surface whose `rust` entry lists the export `export` of
+/// the client Type `ty`, sorted.
+fn listed_endpoints(
+    model: &Model,
+    spec: &SpecL2Methods,
+    ty: &str,
+    export: &Export,
+) -> Result<Vec<String>, L2Error> {
+    let mut listed = Vec::new();
+    for (endpoint, rust) in spec.endpoints.get(&export.surface).into_iter().flatten() {
+        let bare = rust.contains(&export.method);
+        if bare {
+            let types: BTreeSet<&str> = model
+                .clients
+                .iter()
+                .filter(|client| {
+                    client.exports.iter().any(|other| {
+                        other.surface == export.surface && other.method == export.method
+                    })
+                })
+                .map(|client| client.ty.as_str())
+                .collect();
+            if types.len() > 1 {
+                return Err(L2Error::AmbiguousMethod {
+                    surface: export.surface.clone(),
+                    method: export.method.clone(),
+                    types: types.into_iter().map(str::to_owned).collect(),
+                });
+            }
+        }
+        if bare
+            || rust
+                .iter()
+                .any(|entry| entry.split_once('.') == Some((ty, export.method.as_str())))
+        {
+            listed.push(endpoint.clone());
+        }
+    }
+    Ok(listed)
 }
 
 #[cfg(test)]
@@ -1033,18 +1075,72 @@ mod tests {
     }
 
     #[test]
-    fn one_method_name_on_two_types_of_one_surface_is_refused() {
+    fn qualified_names_resolve_per_type_of_one_surface() {
+        let same_surface = SHARED_NAME.replace("\"t\"", "\"s\"");
+        let spec = spec(&[
+            ("s", "p.Device/Authorize", &["C.authorize"]),
+            ("s", "p.Flow/Authorize", &["D.authorize"]),
+        ]);
+        let document = build(&same_surface, &spec).expect("ok");
+        let [c, d] = document.methods.as_slice() else {
+            panic!("two methods: {:?}", document.methods);
+        };
+        assert_eq!((c.ty.as_str(), c.rust.as_str()), ("C", "authorize"));
+        assert_eq!(c.endpoints, ["p.Device/Authorize"]);
+        assert_eq!((d.ty.as_str(), d.rust.as_str()), ("D", "authorize"));
+        assert_eq!(d.endpoints, ["p.Flow/Authorize"]);
+    }
+
+    #[test]
+    fn a_bare_name_two_types_of_one_surface_export_is_refused() {
         let same_surface = SHARED_NAME.replace("\"t\"", "\"s\"");
         let spec = spec(&[("s", "p.Device/Authorize", &["authorize"])]);
         let error = build(&same_surface, &spec).expect_err("refused");
         assert_eq!(
             error,
-            L2Error::DuplicateMethod {
+            L2Error::AmbiguousMethod {
                 surface: "s".to_owned(),
-                method: "authorize".to_owned()
+                method: "authorize".to_owned(),
+                types: vec!["C".to_owned(), "D".to_owned()],
             }
         );
-        assert!(error.to_string().contains("on surface `s`"));
+        assert!(
+            error
+                .to_string()
+                .contains("write `Type.method` (`C.authorize`, `D.authorize`)")
+        );
+    }
+
+    #[test]
+    fn one_sync_or_local_name_on_two_types_of_one_surface_is_accepted() {
+        let source = r#"
+            #[client(surface = "s")]
+            impl C {
+                #[export(sync)] fn ready(&self) -> bool { body() }
+                #[export(local)] async fn admit(&self) -> Result<generated::p::v1::R, Error> { body() }
+            }
+            #[client(surface = "s")]
+            impl D {
+                #[export(sync)] fn ready(&self) -> bool { body() }
+                #[export(local)] async fn admit(&self) -> Result<generated::p::v1::R, Error> { body() }
+            }
+        "#;
+        let document = build(source, &spec(&[])).expect("ok");
+        let named: Vec<(&str, &str)> = document
+            .methods
+            .iter()
+            .map(|m| (m.ty.as_str(), m.rust.as_str()))
+            .collect();
+        assert_eq!(
+            named,
+            [
+                ("C", "admit"),
+                ("C", "ready"),
+                ("D", "admit"),
+                ("D", "ready")
+            ]
+        );
+        assert!(document.methods.iter().all(|m| m.endpoints.is_empty()));
     }
 
     #[test]

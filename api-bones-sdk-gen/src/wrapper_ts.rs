@@ -1083,8 +1083,9 @@ fn item_of(
 /// The TypeScript type of the options `export` takes: its call options
 /// (list options for a list) and the optional fields of its args. The second
 /// value is the declaration of a named options type, when there are optional
-/// fields to name.
-fn options_type(export: &Export, args: &[Arg]) -> (String, Option<String>) {
+/// fields to name. `owner` is the client Type the name starts with when it is
+/// one of [`shared_options`], else empty.
+fn options_type(export: &Export, args: &[Arg], owner: &str) -> (String, Option<String>) {
     let list = is_list(export);
     let base = if list { "ListOptions" } else { "CallOptions" };
     let own: Vec<&Arg> = args
@@ -1094,7 +1095,7 @@ fn options_type(export: &Export, args: &[Arg]) -> (String, Option<String>) {
     if own.is_empty() {
         return (base.to_owned(), None);
     }
-    let name = format!("{}Options", pascal(&typescript_name(&export.method)));
+    let name = format!("{owner}{}Options", pascal(&typescript_name(&export.method)));
     let mut text = format!("export type {name} = {base} & {{\n");
     for arg in own {
         let _ = writeln!(text, "  readonly {}?: {};", arg.name, arg.ty);
@@ -1268,6 +1269,7 @@ fn host_interface_ts(contract: &Contract, host: &HostInterface) -> anyhow::Resul
 /// is what the wasm export is read off: `this.#wasm` for a method, the glue
 /// class for a static export or an object's method. `lead` is what that call
 /// passes before the request: the handle of the object whose method it is.
+/// `owner` is as in [`options_type`].
 ///
 /// # Errors
 ///
@@ -1279,6 +1281,7 @@ fn method_ts(
     receiver: &str,
     lead: &str,
     wasm_name: &str,
+    owner: &str,
 ) -> anyhow::Result<Method> {
     let name = typescript_name(&export.method);
     let args = args_of(contract, imports, export)?;
@@ -1311,7 +1314,7 @@ fn method_ts(
         .map(|object| format!(", handleOf({})", object.json_name()))
         .chain(hosts.iter().map(|host| format!(", {}", host.json_name())))
         .collect();
-    let (opts_ty, declaration) = options_type(export, &args);
+    let (opts_ty, declaration) = options_type(export, &args, owner);
     let schema = format!(
         "{}Schema",
         imports.message(&contract.message(args_name(export))?)
@@ -1601,6 +1604,28 @@ fn object_class(ty: &str, class: &str, members: &str, surface_members: &str) -> 
     (text, signature)
 }
 
+/// The TypeScript methods that name an options type on two or more client
+/// Types. The options types are declared side by side in one module, so each of
+/// these is named with its client Type.
+///
+/// # Errors
+///
+/// As [`args_of`].
+fn shared_options(contract: &Contract, model: &Model) -> anyhow::Result<BTreeSet<String>> {
+    let mut named = BTreeSet::new();
+    let mut shared = BTreeSet::new();
+    for export in model.clients.iter().flat_map(|client| &client.exports) {
+        let args = args_of(contract, &mut Imports::default(), export)?;
+        if options_type(export, &args, "").1.is_some() {
+            let name = typescript_name(&export.method);
+            if !named.insert(name.clone()) {
+                shared.insert(name);
+            }
+        }
+    }
+    Ok(shared)
+}
+
 /// `client.ts`, with what the other generated files need of it.
 ///
 /// # Errors
@@ -1658,6 +1683,7 @@ fn client_ts(
         declarations.push('\n');
         declared.push(host.name.clone());
     }
+    let shared = shared_options(contract, model)?;
     for client in &model.clients {
         let ty = &client.ty;
         let class = wasm_class(package, client)?;
@@ -1684,7 +1710,20 @@ fn client_ts(
             } else {
                 "this.#wasm".to_owned()
             };
-            let method = method_ts(contract, &mut imports, export, &receiver, lead, &wasm_name)?;
+            let owner = if shared.contains(&typescript_name(&export.method)) {
+                ty.as_str()
+            } else {
+                ""
+            };
+            let method = method_ts(
+                contract,
+                &mut imports,
+                export,
+                &receiver,
+                lead,
+                &wasm_name,
+                owner,
+            )?;
             if let Some((name, text)) = &method.options {
                 declarations.push_str(text);
                 declarations.push('\n');
@@ -4252,6 +4291,41 @@ impl C {
         assert!(!files["l2-methods.json"].contains("Browser"));
         assert!(!files["api-surface.d.ts"].contains("Browser"));
         assert!(!files["src/generated/index.ts"].contains("Browser"));
+    }
+
+    #[test]
+    fn one_method_name_on_two_types_declares_one_options_type_per_type() {
+        let gadgets = "\n#[client(surface = \"s\", proto = generated::t::v1)]\nimpl Gadgets {\n    #[export]\n    pub async fn get_widget(&self, id: String, label: Option<String>) -> Result<generated::t::v1::Widget, Error> { body() }\n}\n";
+        let model = model_of(&format!("{WIDGETS}{gadgets}"));
+        let mut package = package_for(false);
+        package.spec = spec_of(&model);
+        let on_s = package.spec.endpoints.entry("s".to_owned()).or_default();
+        on_s.insert(
+            "t.v1.W/get_widget".to_owned(),
+            vec![
+                "Widgets.get_widget".to_owned(),
+                "Gadgets.get_widget".to_owned(),
+            ],
+        );
+        package.wasm_sha256 = "ab".repeat(32);
+        let files: BTreeMap<String, String> = generate(&model, &package, &testkit::compile(PROTO))
+            .expect("generated")
+            .into_iter()
+            .collect();
+        let client = &files["src/generated/client.ts"];
+        for ty in ["Widgets", "Gadgets"] {
+            assert!(
+                client.contains(&format!(
+                    "export type {ty}GetWidgetOptions = CallOptions & {{"
+                )),
+                "{client}"
+            );
+            assert!(
+                client.contains(&format!("opts?: {ty}GetWidgetOptions): Promise<Widget>")),
+                "{client}"
+            );
+        }
+        assert!(!client.contains("export type GetWidgetOptions"), "{client}");
     }
 
     #[test]
