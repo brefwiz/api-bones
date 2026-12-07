@@ -246,6 +246,23 @@ equals that blob, except for the additions and the testkit-change `SPEC.md`
 path entries C15 names (one target per implementing change). Any other
 `SPEC.md` change
 needs a re-pin by sdk-architect before the lock is used.
+Re-pinned 2026-12-06 by sdk-architect at the #379 commit (parent
+5c7cfdb6c36e167e4eb77070c90c5f7d8f9e881f): `SPEC.md` blob
+be2f217d8425d51cde7d0133c735937273620beb. It is the sdk-object lock's blob
+45594ca2 plus the `sdk-cookie-jar` comment naming the package each target
+takes the jar from (Rust: api-bones-sdk, `api_bones_sdk::call::CookieJar`;
+TypeScript: the generated SDK package, every entry). No scenario, cell,
+target or member row of this lock changes. Since a453667a the `sdk-call`
+stanza also lists `open_view`, `reload`, `background_watch`, `watch_view`
+(sdk-object) and `remember_widget` (sdk-host-capability) under `l2_methods`,
+and the packages api-bones-sdk, api-bones and
+`"@brefwiz/api-bones-sdk-runtime"`. Those names are required, not drift:
+brefwiz-feature-closure (`wrapper/snapshot.rs` l.70-88, 0.128.6) requires
+every surface that declares an endpoint to list the full set of names the
+wrapper snapshot exports for that endpoint. The behaviour of those names is
+locked by the surfaces that own it (sdk-object, sdk-host-capability), not by
+cells of this lock. The lock is
+valid only while `git rev-parse <reviewed commit>:SPEC.md` equals be2f217d.
 Amended 2026-11-28 for the evidence-harness ruling (C15). Re-locked
 2026-11-28 after #322 reached rc (parent was b7d8af5d, blob 03c8ba88): 78
 scenarios, amendment A1 (Kotlin/Swift `ListCall`, per-call trace, prefetch;

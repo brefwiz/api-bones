@@ -1015,7 +1015,31 @@ impl Remote {
         args: Vec<u8>,
         decode: Decode<T>,
     ) -> Handle<T> {
-        match self.call_with(ctx, export, args).await {
+        let value = self.call_with(ctx, export, args).await;
+        self.handle_of(export, value, decode)
+    }
+
+    async fn open_objects_with<T: Send + 'static>(
+        &self,
+        ctx: CallCtx,
+        export: &'static str,
+        args: Vec<u8>,
+        objects: Vec<u64>,
+        decode: Decode<T>,
+    ) -> Handle<T> {
+        let value = self.call_objects_with(ctx, export, args, objects).await;
+        self.handle_of(export, value, decode)
+    }
+
+    /// The handle the lane answered a call that starts a list, a batch or a
+    /// stream with; a refusal is a handle whose first `next()` fails with it.
+    fn handle_of<T: Send + 'static>(
+        &self,
+        export: &'static str,
+        value: LaneValue,
+        decode: Decode<T>,
+    ) -> Handle<T> {
+        match value {
             LaneValue::Handle(id) => Handle::Lane(Opened::new(
                 Arc::clone(&self.lane),
                 id,
@@ -1037,6 +1061,20 @@ impl Remote {
     ) -> Handle<T> {
         let ctx = CallCtx::current();
         self.open_with(ctx, export, args, decode).await
+    }
+
+    /// [`Remote::open`] for an export that takes the objects `objects`, in
+    /// parameter order, a stream.
+    pub async fn open_objects<T: Send + 'static>(
+        &self,
+        export: &'static str,
+        args: Vec<u8>,
+        objects: Vec<u64>,
+        decode: Decode<T>,
+    ) -> Handle<T> {
+        let ctx = CallCtx::current();
+        self.open_objects_with(ctx, export, args, objects, decode)
+            .await
     }
 
     /// [`Remote::open`] for a caller that cannot await: a list starts without
@@ -1771,6 +1809,34 @@ mod tests {
                 "handle 3 Next",
                 "handle 3 Span",
                 "handle 3 Cancel",
+            ]
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_stream_that_takes_objects_is_the_handle_the_lane_opened_or_its_refusal() {
+        let mock = Mock::scripted(
+            vec![
+                LaneValue::Handle(3),
+                LaneValue::Error(Error::internal("refused")),
+            ],
+            vec![LaneValue::Item(Some(vec![5]))],
+        );
+        let widgets = remote(&mock);
+        let ticks: Stream<u8> = widgets
+            .open_objects("api__watch", vec![1], vec![31, 32], byte)
+            .await;
+        assert_eq!(ticks.next().await, Ok(Some(5)));
+        let refused: Stream<u8> = widgets
+            .open_objects("api__watch", vec![], vec![31], byte)
+            .await;
+        assert_eq!(refused.next().await, Err(Error::internal("refused")));
+        assert_eq!(
+            mock.log()[1..],
+            [
+                "call_objects 7 api__watch [1] [31, 32]",
+                "handle 3 Next",
+                "call_objects 7 api__watch [] [31]",
             ]
         );
     }

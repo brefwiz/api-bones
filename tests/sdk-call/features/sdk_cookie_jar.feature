@@ -15,6 +15,14 @@ Feature: A session outside a browser keeps its cookies in a jar of its own
     And the server saw the last request carry the cookie of the session "ada" opened from the page origin of the server
 
   @state:happy
+  Scenario: A jar taken from the SDK package keeps the session's cookies for the next call
+    Given the caller "ada" takes a cookie jar from the SDK package
+    When "ada" opens a session through the SDK over the jar taken from the SDK package
+    And "ada" asks who they are through the SDK
+    Then "ada" is answered the session "ada" opened
+    And the server saw the last request carry the cookie of the session "ada" opened from the page origin of the server
+
+  @state:happy
   Scenario: Two sessions with jars of their own see only their own session
     Given the caller "ada" holds a cookie jar of their own
     And the caller "bob" holds a cookie jar of their own

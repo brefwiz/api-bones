@@ -1685,6 +1685,28 @@ public func apiBonesWidgetsclientSameWidget(client: WidgetsClientFfi, args: Data
     )
 })
 }
+public func apiBonesWidgetsclientWatchView(client: WidgetsClientFfi, args: Data, ctx: FfiCallCtx, objView: WidgetViewFfi)async throws  -> FfiHandle  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetsclient_watch_view(FfiConverterTypeWidgetsClientFfi_lower(client),FfiConverterData.lower(args),FfiConverterTypeFfiCallCtx_lower(ctx),FfiConverterTypeWidgetViewFfi_lower(objView)
+                )
+            },
+            pollFunc: ffi_api_bones_test_service_l2_rust_future_poll_u64,
+            completeFunc: ffi_api_bones_test_service_l2_rust_future_complete_u64,
+            freeFunc: ffi_api_bones_test_service_l2_rust_future_free_u64,
+            liftFunc: FfiConverterTypeFfiHandle_lift,
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
+public func apiBonesWidgetviewCloseWatches(client: WidgetViewFfi, args: Data)throws  -> Data  {
+    return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
+    uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetview_close_watches(
+        FfiConverterTypeWidgetViewFfi_lower(client),
+        FfiConverterData.lower(args),$0
+    )
+})
+}
 public func apiBonesWidgetviewKindIs(client: WidgetViewFfi, args: Data)throws  -> Data  {
     return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
     uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetview_kind_is(
@@ -1720,6 +1742,20 @@ public func apiBonesWidgetviewReload(client: WidgetViewFfi, args: Data, ctx: Ffi
             completeFunc: ffi_api_bones_test_service_l2_rust_future_complete_u64,
             freeFunc: ffi_api_bones_test_service_l2_rust_future_free_u64,
             liftFunc: FfiConverterTypeWidgetViewFfi_lift,
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
+public func apiBonesWidgetviewWatch(client: WidgetViewFfi, args: Data, ctx: FfiCallCtx)async throws  -> FfiHandle  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetview_watch(FfiConverterTypeWidgetViewFfi_lower(client),FfiConverterData.lower(args),FfiConverterTypeFfiCallCtx_lower(ctx)
+                )
+            },
+            pollFunc: ffi_api_bones_test_service_l2_rust_future_poll_u64,
+            completeFunc: ffi_api_bones_test_service_l2_rust_future_complete_u64,
+            freeFunc: ffi_api_bones_test_service_l2_rust_future_free_u64,
+            liftFunc: FfiConverterTypeFfiHandle_lift,
             errorHandler: FfiConverterTypeFfiError_lift
         )
 }
@@ -1825,6 +1861,12 @@ private let initializationResult: InitializationResult = {
     if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_same_widget() != 20034) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_watch_view() != 1594) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetview_close_watches() != 58989) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetview_kind_is() != 63553) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -1835,6 +1877,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetview_reload() != 1627) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetview_watch() != 5077) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_api_bones_test_service_l2_checksum_func_format_error() != 26639) {

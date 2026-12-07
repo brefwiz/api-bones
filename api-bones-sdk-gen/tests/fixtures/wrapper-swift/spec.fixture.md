@@ -24,6 +24,16 @@ sdk_surfaces:
     l2_methods:
       contract.v1.WidgetsService/GetWidget:
         rust: [open_view, reload]
+      contract.v1.EventsService/Watch:
+        rust: [watch]
+    targets:
+      swift:
+        delivery: package
+        packages: [ApiBonesTestService]
+  sdk-object-hold:
+    l2_methods:
+      contract.v1.EventsService/Watch:
+        rust: [watch_view]
     targets:
       swift:
         delivery: package

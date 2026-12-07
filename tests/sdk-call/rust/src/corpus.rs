@@ -564,6 +564,7 @@ mod tests {
             .filter_map(|path| path.file_stem()?.to_str().map(str::to_owned))
             .collect();
         assert!(held.contains(&"sdk_call".to_owned()), "{held:?}");
+        assert!(!held.contains(&"sdk_object_hold".to_owned()), "{held:?}");
         assert!(!held.contains(&"sdk_object_release".to_owned()), "{held:?}");
     }
 
@@ -645,6 +646,7 @@ mod tests {
             "sdk-host-interface-fault",
             "sdk-object",
             "sdk-object-credential",
+            "sdk-object-hold",
             "sdk-object-release",
         ] {
             assert!(!surfaces.contains(literal), "{surfaces:?}");

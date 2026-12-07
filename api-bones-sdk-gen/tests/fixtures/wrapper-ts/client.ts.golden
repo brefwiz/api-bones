@@ -205,6 +205,16 @@ export class WidgetsClient {
     }
   }
 
+  watchView(view: WidgetView, ticks: number, opts?: CallOptions): AsyncIterable<Tick> {
+    const ctx = callCtx(opts?.signal);
+    const request = toBinary(WatchArgsSchema, create(WatchArgsSchema, { ticks }));
+    return iterableOf<Tick>(
+      () => this.#wasm.api_bones__WidgetsClient__watch_view(request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal, handleOf(view)),
+      (bytes) => fromBinary(TickSchema, bytes),
+      mapError,
+    );
+  }
+
   liveViews(): number {
     const request = toBinary(EmptySchema, create(EmptySchema));
     try {
@@ -355,6 +365,25 @@ export class WidgetView {
     try {
       const bytes = await loaded().api_bones__WidgetView.api_bones__WidgetView__reload(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
       return new WidgetView(bytes);
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
+
+  watch(ticks: number, opts?: CallOptions): AsyncIterable<Tick> {
+    const ctx = callCtx(opts?.signal);
+    const request = toBinary(WatchArgsSchema, create(WatchArgsSchema, { ticks }));
+    return iterableOf<Tick>(
+      () => loaded().api_bones__WidgetView.api_bones__WidgetView__watch(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal),
+      (bytes) => fromBinary(TickSchema, bytes),
+      mapError,
+    );
+  }
+
+  closeWatches(): void {
+    const request = toBinary(EmptySchema, create(EmptySchema));
+    try {
+      loaded().api_bones__WidgetView.api_bones__WidgetView__close_watches(handleOf(this), request);
     } catch (rejection) {
       throw mapError(rejection);
     }

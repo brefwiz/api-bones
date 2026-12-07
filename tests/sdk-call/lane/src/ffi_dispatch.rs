@@ -32,10 +32,12 @@ pub const EXPORTS: &[&str] = &[
     "api_bones__NumbersClient__echo_fields",
     "api_bones__NumbersClient__list",
     "api_bones__Label__text",
+    "api_bones__WidgetView__close_watches",
     "api_bones__WidgetView__kind_is",
     "api_bones__WidgetView__label",
     "api_bones__WidgetView__name",
     "api_bones__WidgetView__reload",
+    "api_bones__WidgetView__watch",
     "api_bones__WidgetsClient__batch_get_widgets",
     "api_bones__WidgetsClient__get_widget",
     "api_bones__WidgetsClient__list_widget_parts",
@@ -43,6 +45,7 @@ pub const EXPORTS: &[&str] = &[
     "api_bones__WidgetsClient__open_view",
     "api_bones__WidgetsClient__remember_widget",
     "api_bones__WidgetsClient__same_widget",
+    "api_bones__WidgetsClient__watch_view",
     "api_bones__digits__doubled",
 ];
 
@@ -490,6 +493,14 @@ impl Dispatcher {
                     (Err(outcome), _, _) | (_, Err(outcome), _) | (_, _, Err(outcome)) => outcome,
                 }
             }
+            "api_bones__WidgetsClient__watch_view" => {
+                match (self.widgets(client), self.view_argument(call, 0)) {
+                    (Ok(client), Ok(view)) => self.items(
+                        l2::api_bones_widgetsclient_watch_view(client, args, ctx, view).await,
+                    ),
+                    (Err(outcome), _) | (_, Err(outcome)) => outcome,
+                }
+            }
             "api_bones__WidgetsClient__live_views" => match self.widgets(client) {
                 Ok(client) => answer(l2::api_bones_widgetsclient_live_views(client, args)),
                 Err(outcome) => outcome,
@@ -511,6 +522,17 @@ impl Dispatcher {
                     l2::api_bones_widgetview_reload(view, args, ctx).await,
                     Client::View,
                 ),
+                Err(outcome) => outcome,
+            },
+            "api_bones__WidgetView__watch" => match self.view(client) {
+                Ok(view) => self.items(l2::api_bones_widgetview_watch(view, args, ctx).await),
+                Err(outcome) => outcome,
+            },
+            "api_bones__WidgetView__close_watches" => match self.view(client) {
+                Ok(view) => match l2::api_bones_widgetview_close_watches(view, args) {
+                    Ok(_) => unit(),
+                    Err(FfiError::Call { bytes }) => failed(&bytes),
+                },
                 Err(outcome) => outcome,
             },
             "api_bones__Label__text" => match self.label(client) {
@@ -971,6 +993,8 @@ mod tests {
             (named("__label"), "WidgetView"),
             (named("__kind_is"), "WidgetView"),
             (named("__reload"), "WidgetView"),
+            (named("WidgetView__watch"), "WidgetView"),
+            (named("__close_watches"), "WidgetView"),
             (named("__text"), "Label"),
         ] {
             for client in [widgets, 77] {
@@ -1033,6 +1057,29 @@ mod tests {
             panic!("a widgets client was compared as a view");
         };
         assert!(lost.message.contains("is not an open WidgetView"));
+    }
+
+    #[tokio::test]
+    async fn a_watch_of_a_view_through_a_client_needs_the_view_it_takes() {
+        let dispatcher = dispatcher();
+        let widgets = open(&dispatcher, "WidgetsClient").await;
+        let watch = named("__watch_view");
+        let other = kept_as_object(&dispatcher, widgets);
+        for (objects, refusal) in [
+            (vec![], "no object argument 0"),
+            (vec![other], "is not an open WidgetView"),
+        ] {
+            let Outcome::Crash(lost) = run(
+                &dispatcher,
+                64,
+                object_call_op(widgets, watch, Vec::new(), objects),
+            )
+            .await
+            else {
+                panic!("a view was watched without its view");
+            };
+            assert!(lost.message.contains(refusal), "{}", lost.message);
+        }
     }
 
     #[tokio::test]
@@ -1153,7 +1200,7 @@ mod tests {
             run(
                 &dispatcher,
                 12,
-                call_op(events, named("__watch"), Vec::new()),
+                call_op(events, named("EventsClient__watch"), Vec::new()),
             )
             .await,
         );

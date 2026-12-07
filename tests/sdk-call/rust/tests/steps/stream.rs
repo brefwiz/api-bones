@@ -143,8 +143,8 @@ fn then_ticks(world: &mut SdkCallWorld, expected: String) {
     assert_eq!(received.join(","), expected);
 }
 
-/// The tracked snapshot of the wrapper lists `method` once, with this kind and
-/// surface.
+/// The tracked snapshot of the wrapper lists `method` once in this surface, with
+/// this kind.
 #[then(expr = "the wrapper lists {string} as a {string} method of the surface {string}")]
 fn then_wrapper_lists(_world: &mut SdkCallWorld, method: String, kind: String, surface: String) {
     let text = std::fs::read_to_string(concat!(
@@ -156,15 +156,11 @@ fn then_wrapper_lists(_world: &mut SdkCallWorld, method: String, kind: String, s
         .split("\"export\":")
         .skip(1)
         .filter(|entry| entry.contains(&format!("\"rust\": \"{method}\"")))
+        .filter(|entry| entry.contains(&format!("\"surface\": \"{surface}\"")))
         .collect();
-    assert_eq!(entries.len(), 1, "{method} is listed once");
+    assert_eq!(entries.len(), 1, "{method} is listed once in {surface}");
     assert!(
         entries[0].contains(&format!("\"kind\": \"{kind}\"")),
-        "{}",
-        entries[0]
-    );
-    assert!(
-        entries[0].contains(&format!("\"surface\": \"{surface}\"")),
         "{}",
         entries[0]
     );

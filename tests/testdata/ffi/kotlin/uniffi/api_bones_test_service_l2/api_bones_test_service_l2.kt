@@ -706,6 +706,10 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_same_widget(
     ): Int
+    external fun uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_watch_view(
+    ): Int
+    external fun uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetview_close_watches(
+    ): Int
     external fun uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetview_kind_is(
     ): Int
     external fun uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetview_label(
@@ -713,6 +717,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetview_name(
     ): Int
     external fun uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetview_reload(
+    ): Int
+    external fun uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetview_watch(
     ): Int
     external fun uniffi_api_bones_test_service_l2_checksum_func_format_error(
     ): Int
@@ -831,6 +837,10 @@ external fun uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetsclient_re
 ): Long
 external fun uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetsclient_same_widget(`client`: Long,`args`: RustBuffer.ByValue,`objA`: Long,`objB`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+external fun uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetsclient_watch_view(`client`: Long,`args`: RustBuffer.ByValue,`ctx`: RustBufferFfiCallCtx.ByValue,`objView`: Long,
+): Long
+external fun uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetview_close_watches(`client`: Long,`args`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): RustBuffer.ByValue
 external fun uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetview_kind_is(`client`: Long,`args`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetview_label(`client`: Long,`args`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -838,6 +848,8 @@ external fun uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetview_label
 external fun uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetview_name(`client`: Long,`args`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetview_reload(`client`: Long,`args`: RustBuffer.ByValue,`ctx`: RustBufferFfiCallCtx.ByValue,
+): Long
+external fun uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetview_watch(`client`: Long,`args`: RustBuffer.ByValue,`ctx`: RustBufferFfiCallCtx.ByValue,
 ): Long
 external fun uniffi_api_bones_test_service_l2_fn_func_format_error(`error`: RustBuffer.ByValue,`locale`: RustBuffer.ByValue,`timeZone`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
@@ -1032,6 +1044,12 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_same_widget() != 20034) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetsclient_watch_view() != 1594) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetview_close_watches() != 58989) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetview_kind_is() != 63553) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1042,6 +1060,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetview_reload() != 1627) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetview_watch() != 5077) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_api_bones_test_service_l2_checksum_func_format_error() != 26639) {
@@ -3603,6 +3624,32 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
     }
     
 
+    @Throws(FfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+     suspend fun `apiBonesWidgetsclientWatchView`(`client`: WidgetsClientFfi, `args`: kotlin.ByteArray, `ctx`: FfiCallCtx, `objView`: WidgetViewFfi) : FfiHandle {
+        return uniffiRustCallAsync(
+        UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetsclient_watch_view(FfiConverterTypeWidgetsClientFfi.lower(`client`),FfiConverterByteArray.lower(`args`),FfiConverterTypeFfiCallCtx.lower(`ctx`),FfiConverterTypeWidgetViewFfi.lower(`objView`),),
+        { future, callback, continuation -> UniffiLib.ffi_api_bones_test_service_l2_rust_future_poll_u64(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_api_bones_test_service_l2_rust_future_complete_u64(future, continuation) },
+        { future -> UniffiLib.ffi_api_bones_test_service_l2_rust_future_free_u64(future) },
+        // lift function
+        { FfiConverterTypeFfiHandle.lift(it) },
+        // Error FFI converter
+        FfiExceptionExternalErrorHandler,
+    )
+    }
+
+    @Throws(FfiException::class) fun `apiBonesWidgetviewCloseWatches`(`client`: WidgetViewFfi, `args`: kotlin.ByteArray): kotlin.ByteArray {
+            return FfiConverterByteArray.lift(
+    uniffiRustCallWithError(FfiExceptionExternalErrorHandler) { _status ->
+    UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetview_close_watches(
+    
+        FfiConverterTypeWidgetViewFfi.lower(`client`),FfiConverterByteArray.lower(`args`),_status)
+}
+    )
+    }
+    
+
     @Throws(FfiException::class) fun `apiBonesWidgetviewKindIs`(`client`: WidgetViewFfi, `args`: kotlin.ByteArray): kotlin.ByteArray {
             return FfiConverterByteArray.lift(
     uniffiRustCallWithError(FfiExceptionExternalErrorHandler) { _status ->
@@ -3646,6 +3693,21 @@ object FfiExceptionExternalErrorHandler : UniffiRustCallStatusErrorHandler<FfiEx
         { future -> UniffiLib.ffi_api_bones_test_service_l2_rust_future_free_u64(future) },
         // lift function
         { FfiConverterTypeWidgetViewFfi.lift(it) },
+        // Error FFI converter
+        FfiExceptionExternalErrorHandler,
+    )
+    }
+
+    @Throws(FfiException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+     suspend fun `apiBonesWidgetviewWatch`(`client`: WidgetViewFfi, `args`: kotlin.ByteArray, `ctx`: FfiCallCtx) : FfiHandle {
+        return uniffiRustCallAsync(
+        UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_widgetview_watch(FfiConverterTypeWidgetViewFfi.lower(`client`),FfiConverterByteArray.lower(`args`),FfiConverterTypeFfiCallCtx.lower(`ctx`),),
+        { future, callback, continuation -> UniffiLib.ffi_api_bones_test_service_l2_rust_future_poll_u64(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_api_bones_test_service_l2_rust_future_complete_u64(future, continuation) },
+        { future -> UniffiLib.ffi_api_bones_test_service_l2_rust_future_free_u64(future) },
+        // lift function
+        { FfiConverterTypeFfiHandle.lift(it) },
         // Error FFI converter
         FfiExceptionExternalErrorHandler,
     )

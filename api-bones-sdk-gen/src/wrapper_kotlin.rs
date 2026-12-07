@@ -683,7 +683,16 @@ fn method_kt(
     };
     let (suspend, ret, body) = match &export.ret {
         Return::Handle { kind, item } => {
-            let (ret, body) = handle_kt(contract, kind, item, &call, &request, &at)?;
+            // A batch or a stream calls at its first read, outside the guard
+            // of the member, so the released check wraps that call itself.
+            let opened = if (client.object || !objects.is_empty()) && *kind != HandleKind::List {
+                format!(
+                    "try {{ {call} }} catch (e: IllegalStateException) {{ throw releasedError() }}"
+                )
+            } else {
+                call.clone()
+            };
+            let (ret, body) = handle_kt(contract, kind, item, &opened, &request, &at)?;
             (false, format!(": {ret}"), body)
         }
         Return::Object { name: object, .. } => (
@@ -1954,6 +1963,32 @@ mod tests {
             with_object.text
         );
         let plain = member_on(&contract, "Widgets", false, &sync("size"));
+        assert!(!plain.text.contains("releasedError"), "{}", plain.text);
+    }
+
+    #[test]
+    fn a_stream_first_read_after_its_object_was_released_fails_with_the_typed_error() {
+        let contract =
+            contract_of("message Args { string id = 1; } message Tick { uint32 n = 1; }");
+        let watch = export_of(
+            "watch",
+            &[],
+            Wire::Empty,
+            Return::Handle {
+                kind: HandleKind::Stream,
+                item: message_wire("Tick"),
+            },
+        );
+        let on_object = member_on(&contract, "WidgetView", true, &watch);
+        assert!(
+            on_object.text.contains("return itemsOf({ try { ")
+                && on_object
+                    .text
+                    .contains(" } catch (e: IllegalStateException) { throw releasedError() } }, "),
+            "{}",
+            on_object.text
+        );
+        let plain = member_on(&contract, "Widgets", false, &watch);
         assert!(!plain.text.contains("releasedError"), "{}", plain.text);
     }
 

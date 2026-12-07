@@ -1,0 +1,20 @@
+error[E0505]: cannot move out of `view` because it is borrowed
+  --> tests/compile_fail/object_drop_while_pending.rs:17:10
+   |
+15 | async fn reload_and_drop(view: View) {
+   |                          ---- binding `view` declared here
+16 |     let pending = view.reload();
+   |                   ---- borrow of `view` occurs here
+17 |     drop(view);
+   |          ^^^^ move out of `view` occurs here
+18 |     let _ = pending.await;
+   |             ------- borrow later used here
+   |
+note: if `View` implemented `Clone`, you could clone the value
+  --> tests/compile_fail/object_drop_while_pending.rs:5:1
+   |
+ 5 | pub struct View;
+   | ^^^^^^^^^^^^^^^ consider implementing `Clone` for this type
+...
+16 |     let pending = view.reload();
+   |                   ---- you could clone this value

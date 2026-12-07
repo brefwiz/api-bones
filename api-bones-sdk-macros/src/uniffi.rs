@@ -92,6 +92,8 @@ fn symbol(service: &str, ty: &str, method: &str) -> syn::Result<syn::Ident> {
 struct Shell<'a> {
     home: &'a Home<'a>,
     ffi: &'a syn::Ident,
+    /// Whether the export belongs to a `#[client(object)]` type.
+    object: bool,
     export: &'a Export,
     function: &'a Member,
 }
@@ -125,6 +127,7 @@ pub(crate) fn expand(
         let shell = Shell {
             home,
             ffi: &ffi,
+            object: client.object,
             export,
             function,
         };
@@ -510,6 +513,32 @@ impl Shell<'_> {
         } else {
             quote!(FfiHandle)
         };
+        // A stream of an object, or one that takes objects, holds a clone of
+        // each for as long as it lives, so releasing them never ends it.
+        let kept: Vec<TokenStream> = if kind == HandleKind::Stream {
+            self.object
+                .then(|| quote!(::std::sync::Arc::clone(&__client)))
+                .into_iter()
+                .chain(
+                    self.objects()
+                        .into_iter()
+                        .map(|(name, _, _)| quote!(::std::sync::Arc::clone(&#name))),
+                )
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let (keep, next) = if kept.is_empty() {
+            (TokenStream::new(), quote!(|__page| #next))
+        } else {
+            (
+                quote!(let __keep = (#(#kept,)*);),
+                quote!(move |__page| {
+                    let _ = &__keep;
+                    #next
+                }),
+            )
+        };
         Ok(quote! {
             #runtime
             pub #asyncness fn #name(#params)
@@ -519,9 +548,10 @@ impl Shell<'_> {
                 let __ctx = ctx.call_ctx(#list);
                 #reads
                 let __handle = #opened;
+                #keep
                 ::core::result::Result::Ok(::api_bones_sdk_ffi::#object::new(
                     __handle,
-                    |__page| #next,
+                    #next,
                 ))
             }
         })
@@ -1079,6 +1109,60 @@ mod tests {
             "{reload}"
         );
         assert!(reload.contains("__client.reload().await"), "{reload}");
+    }
+
+    #[test]
+    fn a_stream_of_an_object_holds_a_clone_of_the_object_while_it_lives() {
+        let text = objects(
+            r#"
+            #[client(object)]
+            pub struct WidgetView;
+            #[client(object, surface = "s", proto = generated::contract::sdk::v1)]
+            impl WidgetView {
+                #[export]
+                pub async fn watch(&self) -> Stream<generated::contract::sdk::v1::Number> { body() }
+            }
+            "#,
+        );
+        let watch = export_of(&text, "api_bones_widgetview_watch(");
+        assert!(
+            watch.contains("let__keep=(::std::sync::Arc::clone(&__client),);"),
+            "{watch}"
+        );
+        assert!(
+            watch.contains(
+                "::api_bones_sdk_ffi::FfiHandle::new(__handle,move|__page|{let_=&__keep;"
+            ),
+            "{watch}"
+        );
+    }
+
+    #[test]
+    fn a_stream_that_takes_an_object_holds_a_clone_of_it_and_not_of_the_client() {
+        let text = objects(
+            r#"
+            #[client(surface = "s", proto = generated::contract::sdk::v1)]
+            impl WidgetsClient {
+                #[export]
+                pub async fn watch(&self, view: &WidgetView) -> Stream<generated::contract::sdk::v1::Number> { body() }
+            }
+            #[client(object)]
+            pub struct WidgetView;
+            "#,
+        );
+        let watch = export_of(&text, "api_bones_widgetsclient_watch(");
+        assert!(
+            watch.contains("let__keep=(::std::sync::Arc::clone(&view),);"),
+            "{watch}"
+        );
+        assert!(!watch.contains("Arc::clone(&__client),)"), "{watch}");
+    }
+
+    #[test]
+    fn a_stream_of_a_client_holds_nothing() {
+        let text = text();
+        let watch = export_of(&text, "api_bones_numbersclient_watch(");
+        assert!(!watch.contains("__keep"), "{watch}");
     }
 
     #[test]

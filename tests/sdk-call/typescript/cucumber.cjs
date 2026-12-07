@@ -19,6 +19,7 @@ module.exports = {
       "../features/sdk_credential_peers.feature",
       "../features/sdk_object.feature",
       "../features/sdk_object_credential.feature",
+      "../features/sdk_object_hold.feature",
       "../features/sdk_object_release.feature",
       "../features/sdk_error_catalogs.feature",
       "../features/sdk_error_catalogs_loading.feature",

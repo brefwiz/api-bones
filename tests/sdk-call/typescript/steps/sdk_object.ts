@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
  * The TypeScript answer to `tests/sdk-call/features/sdk_object.feature`,
- * and `sdk_object_release.feature`: the views and labels the test service's `WidgetsClient` hands out, through
+ * `sdk_object_hold.feature` and `sdk_object_release.feature`: the views and labels the test service's `WidgetsClient` hands out, through
  * the generated wrapper alone. A view is a handle into the wasm module's
  * table; releasing it is `free()`, and an object nobody releases is freed by
  * the wrapper's `FinalizationRegistry` once the host collects its garbage.
@@ -131,6 +131,32 @@ Then("the reloaded view is named {string}", function (this: SdkCallWorld, name: 
 Then("the reload answers a view named {string}", function (this: SdkCallWorld, name: string) {
   assert.ok(this.reloaded, `the reload answered, refused with ${String(this.refusal)}`);
   assert.equal(this.reloaded.name(), name);
+});
+
+// --- watching a view ---
+
+Given("the caller has opened a watch of the view through the SDK", function (this: SdkCallWorld) {
+  this.watch = this.views[0]!.watch(this.tickCount)[Symbol.asyncIterator]();
+});
+
+Given("the caller has opened a watch that takes the view through the SDK", async function (this: SdkCallWorld) {
+  const sdk = this.opened ?? (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize }));
+  this.opened = sdk;
+  this.watch = sdk.widgetsClient.watchView(this.views[0]!, this.tickCount)[Symbol.asyncIterator]();
+});
+
+// The ticks of the watch the caller leaves are not among those it received: the
+// later steps judge the watch it opens next.
+Given("the caller has watched the view and left after {int} ticks", async function (this: SdkCallWorld, count: number) {
+  const watch = this.views[0]!.watch(this.tickCount)[Symbol.asyncIterator]();
+  for (let read = 0; read < count; read += 1) {
+    if ((await watch.next()).done === true) throw new Error(`the watch ended after ${read} ticks`);
+  }
+  await watch.return?.();
+});
+
+When("the caller closes the watches of the view", function (this: SdkCallWorld) {
+  this.views[0]!.closeWatches();
 });
 
 // --- passing objects ---

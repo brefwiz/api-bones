@@ -928,17 +928,6 @@ impl DirectBackend {
                 };
                 Ok(self.keep(id, Held::View(Arc::new(view))))
             }
-            Op::ObjectCall {
-                of, method, args, ..
-            } if locked(&self.sdks).contains_key(of) => {
-                unary(self.sdk(of)?, Client::Widgets, method.clone(), args.clone()).await
-            }
-            Op::ObjectCall {
-                id,
-                of,
-                method,
-                args,
-            } => self.object_call(id, of, method, args).await,
             Op::ObjectSub { id, of, method } => match (self.object(of)?, method.as_str()) {
                 (Held::View(view), "label") => {
                     Ok(self.keep(id, Held::Label(Arc::new(view.label()))))
@@ -974,7 +963,11 @@ impl DirectBackend {
                 }
                 Ok(Outcome::Unit)
             }
-            _ => Err(Error::invalid_argument("not an object op")),
+            other => route_object_method!(
+                self,
+                other,
+                Err(Error::invalid_argument("not an object op"))
+            ),
         }
     }
 
@@ -986,6 +979,10 @@ impl DirectBackend {
         method: &str,
         args: &Value,
     ) -> Result<Outcome, Error> {
+        if locked(&self.sdks).contains_key(of) {
+            let sdk = self.sdk(of)?;
+            return unary(sdk, Client::Widgets, method.to_owned(), args.clone()).await;
+        }
         match (self.object(of)?, method) {
             (Held::View(view), "name") => Ok(Outcome::Static {
                 value: json!(view.name()),
@@ -998,11 +995,64 @@ impl DirectBackend {
                 let reloaded = Box::pin(in_trace(trace.as_deref(), view.reload())).await?;
                 Ok(self.keep(id, Held::View(Arc::new(reloaded))))
             }
+            (Held::View(view), "close_watches") => {
+                view.close_watches();
+                Ok(Outcome::Unit)
+            }
             (Held::Label(label), "text") => Ok(Outcome::Static {
                 value: json!(label.text()),
             }),
             _ => Err(Error::invalid_argument(format!(
                 "`{method}` is not a method of `{of}`"
+            ))),
+        }
+    }
+
+    /// A method of a held object that opens a stream, kept under `id`.
+    async fn object_stream(
+        &self,
+        id: &OpId,
+        of: &str,
+        method: &str,
+        args: &Value,
+    ) -> Result<Outcome, Error> {
+        match (self.object(of)?, method) {
+            (Held::View(view), "watch") => {
+                let ticks = number(args, "ticks")?;
+                let trace = self.trace_of(None);
+                let watch = Box::pin(in_trace(trace.as_deref(), view.watch(ticks))).await;
+                Ok(self.keep(id, Held::Watch(Arc::new(watch))))
+            }
+            _ => Err(Error::invalid_argument(format!(
+                "`{method}` is not a stream of `{of}`"
+            ))),
+        }
+    }
+
+    /// An export of the widgets client that accepts a held view and opens a
+    /// stream, kept under `id`.
+    async fn pass_stream(
+        &self,
+        id: &OpId,
+        sdk: &str,
+        objects: &[OpId],
+        method: &str,
+        args: &Value,
+    ) -> Result<Outcome, Error> {
+        let sdk = self.sdk(sdk)?;
+        let [object] = objects else {
+            return Err(Error::invalid_argument("a stream takes one object"));
+        };
+        match (self.object(object)?, method) {
+            (Held::View(view), "watch_view") => {
+                let ticks = number(args, "ticks")?;
+                let trace = self.trace_of(None);
+                let watching = sdk.widgets.watch_view(&view, ticks);
+                let watch = Box::pin(in_trace(trace.as_deref(), watching)).await;
+                Ok(self.keep(id, Held::Watch(Arc::new(watch))))
+            }
+            _ => Err(Error::invalid_argument(format!(
+                "`{method}` is not a stream taking `{object}`"
             ))),
         }
     }
@@ -1092,12 +1142,7 @@ impl DirectBackend {
             | Op::WatchOpen { .. }
             | Op::WatchNext { .. }
             | Op::WatchCollect { .. } => Box::pin(self.stream(op)).await,
-            Op::ObjectOpen { .. }
-            | Op::ObjectCall { .. }
-            | Op::ObjectSub { .. }
-            | Op::ObjectPass { .. }
-            | Op::ObjectRelease { .. }
-            | Op::ObjectCollect => Box::pin(self.object_op(op)).await,
+            object_ops!() => Box::pin(self.object_op(op)).await,
             Op::Release { gc } => {
                 for (_, held) in locked(&self.held).drain() {
                     if let Held::List(pages) = held {

@@ -10,18 +10,22 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, anyhow, ensure};
 use api_bones_sdk_gen::wrapper_common::{Contract, crate_license};
-use api_bones_sdk_model::{Client, Export, Model, Return, Shape, SpecL2Methods, export_name};
+use api_bones_sdk_model::{
+    Client, Export, HandleKind, Model, Return, Shape, SpecL2Methods, export_name,
+};
 
 use crate::native_tests::members::{Cell, Members};
 
 /// The facets of the object members file a lane lowers an object op with: the
 /// export that makes an object (`open_view`), a sync method, an async method,
-/// a method that returns a sub-object, an export that takes objects, the
-/// release and the collection of objects.
-const OBJECT_FACETS: [&str; 7] = [
+/// a stream method, a method that returns a sub-object, an export that takes
+/// objects, the release and the collection of objects.
+const OBJECT_FACETS: [&str; 9] = [
     "open_view",
     "sync_method",
     "async_method",
+    "stream_method",
+    "stream_pass",
     "sub_object",
     "pass",
     "release",
@@ -175,15 +179,26 @@ pub(crate) fn same_exports(model: &Model, methods: &Methods) -> anyhow::Result<(
 /// The facet of the object members file that lowers `export` of `client`, or
 /// `None` for an export that makes, takes and belongs to no object. An export
 /// of a client that returns an object is `open_view`, one that takes objects
-/// is `pass`; a method of an object is `async_method` when it is async,
+/// is `stream_pass` when it returns a stream and `pass` otherwise; a method of
+/// an object is `stream_method` when it returns a stream, else `async_method`
+/// when it is async,
 /// `sub_object` when it returns an object, `sync_method` otherwise.
 pub(crate) fn object_facet(client: &Client, export: &Export) -> Option<&'static str> {
     let makes = matches!(export.ret, Return::Object { .. });
     let takes = export.input.params().iter().any(|param| param.object);
+    let streams = matches!(
+        export.ret,
+        Return::Handle {
+            kind: HandleKind::Stream,
+            ..
+        }
+    );
     match (client.object, makes, takes) {
         (false, false, false) => None,
         (false, true, _) => Some("open_view"),
+        (false, false, true) if streams => Some("stream_pass"),
         (false, false, true) => Some("pass"),
+        (true, ..) if streams => Some("stream_method"),
         (true, ..) if !export.sync => Some("async_method"),
         (true, true, _) => Some("sub_object"),
         (true, false, _) => Some("sync_method"),
@@ -585,6 +600,8 @@ mod tests {
             pub fn is_open(&self, a: &WidgetView, kind: String) -> bool { true }
             #[export(sync)]
             pub fn first_label(&self) -> Label { body() }
+            #[export]
+            pub async fn watch_view(&self, view: &WidgetView) -> Stream<pb::Tick> { body() }
         }
 
         #[client(object, surface = "s", proto = pb)]
@@ -641,7 +658,8 @@ mod tests {
             calls,
             "call WidgetsClient.live_views;call WidgetsClient.open_view;\
              call WidgetsClient.same_widget;call WidgetsClient.is_open;\
-             call WidgetsClient.first_label;call WidgetView.name;\
+             call WidgetsClient.first_label;call WidgetsClient.watch_view;\
+             call WidgetView.name;\
              call WidgetView.label;call Label.text;",
             "{calls}"
         );
@@ -691,7 +709,7 @@ mod tests {
 
     fn facet_of(client: &str, method: &str) -> Option<&'static str> {
         let model = Model::from_source(&format!(
-            "{OBJECTS}\n#[client(object)]\npub struct Plain;\n#[client(object, surface = \"s\", proto = pb)]\nimpl Plain {{\n#[export]\npub async fn reload(&self) -> Result<WidgetView, Error> {{ body() }}\n#[export(sync)]\npub fn kind_is(&self, k: String) -> bool {{ true }}\n}}\n"
+            "{OBJECTS}\n#[client(object)]\npub struct Plain;\n#[client(object, surface = \"s\", proto = pb)]\nimpl Plain {{\n#[export]\npub async fn reload(&self) -> Result<WidgetView, Error> {{ body() }}\n#[export(sync)]\npub fn kind_is(&self, k: String) -> bool {{ true }}\n#[export]\npub async fn watch(&self) -> Stream<pb::Tick> {{ body() }}\n}}\n"
         ))
         .expect("a model");
         let client = model
@@ -715,11 +733,13 @@ mod tests {
             ("WidgetsClient", "same_widget", Some("pass")),
             ("WidgetsClient", "is_open", Some("pass")),
             ("WidgetsClient", "first_label", Some("open_view")),
+            ("WidgetsClient", "watch_view", Some("stream_pass")),
             ("WidgetView", "name", Some("sync_method")),
             ("WidgetView", "label", Some("sub_object")),
             ("Label", "text", Some("sync_method")),
             ("Plain", "reload", Some("async_method")),
             ("Plain", "kind_is", Some("sync_method")),
+            ("Plain", "watch", Some("stream_method")),
         ] {
             assert_eq!(facet_of(client, method), facet, "{client}.{method}");
         }
@@ -732,6 +752,11 @@ targets = ["typescript", "kotlin"]
 
 [typescript."object.open_view"]
 member = "await sdk.widgetsClient.openView(id)"
+sig = "x"
+src = "C1"
+
+[typescript."object.stream_method"]
+member = "view.watch(ticks)"
 sig = "x"
 src = "C1"
 
@@ -763,6 +788,7 @@ src = "C1"
         let ts = ObjectRows::of(&members, "typescript");
         let kt = ObjectRows::of(&members, "kotlin");
         assert!(ts.has("open_view") && ts.has("release") && ts.has("collect"));
+        assert!(ts.has("stream_method") && !kt.has("stream_method"));
         // An owed row, an absent row and a target without the row lock nothing.
         assert!(!ts.has("pass") && !ts.has("sync_method"));
         assert!(!kt.has("open_view") && kt.has("release"));

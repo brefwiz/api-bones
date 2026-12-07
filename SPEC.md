@@ -556,8 +556,8 @@ sdk_surfaces:
         rust: [batch_get_widgets]
         typescript: [batchGetWidgets]
       contract.v1.EventsService/Watch:
-        rust: [watch, background_watch]
-        typescript: [watch, backgroundWatch]
+        rust: [watch, background_watch, watch_view]
+        typescript: [watch, backgroundWatch, watchView]
     targets:
       rust:
         delivery: package
@@ -603,8 +603,8 @@ sdk_surfaces:
     contract: tests/sdk-wasm/features/sdk_node_transport.feature
     l2_methods:
       contract.v1.EventsService/Watch:
-        rust: [watch, background_watch]
-        typescript: [watch, backgroundWatch]
+        rust: [watch, background_watch, watch_view]
+        typescript: [watch, backgroundWatch, watchView]
     targets:
       typescript:
         delivery: package
@@ -649,10 +649,26 @@ sdk_surfaces:
       contract.v1.WidgetsService/GetWidget:
         rust: [get_widget, open_view, reload, remember_widget]
         typescript: [getWidget, openView, reload, rememberWidget]
+      contract.v1.EventsService/Watch:
+        rust: [watch, background_watch, watch_view]
+        typescript: [watch, backgroundWatch, watchView]
     targets:
       rust:
         delivery: package
-        packages: [api-bones-test-service-l2]
+        # The Rust target ships api-bones-sdk, whose `Stream` an object's stream method returns.
+        packages: [api-bones-test-service-l2, api-bones-sdk]
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-test-service-sdk"]
+  # A handle that a stream or a pending method keeps alive after the caller
+  # lets go of it; Rust has no handle (sdk-object SDKSpec C8).
+  sdk-object-hold:
+    contract: tests/sdk-call/features/sdk_object_hold.feature
+    l2_methods:
+      contract.v1.EventsService/Watch:
+        rust: [watch, background_watch, watch_view]
+        typescript: [watch, backgroundWatch, watchView]
+    targets:
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-test-service-sdk"]
@@ -702,10 +718,12 @@ sdk_surfaces:
         typescript: [whoAmI]
     targets:
       typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
-  # A session outside a browser keeps its cookies in a jar the caller holds:
-  # `CallEnv::with_cookie_jar` in Rust, `SdkSession.cookieJar` from
-  # `cookieJar()` in TypeScript. The session calls it makes are the exports
-  # mapped under sdk-browser-host.
+  # A session outside a browser keeps its cookies in a jar the caller holds,
+  # taken from the SDK package: in Rust `api_bones_sdk::call::CookieJar` of
+  # api-bones-sdk, given through `CallEnv::with_cookie_jar`; in TypeScript
+  # `cookieJar()` of the generated SDK package (on every entry), given as
+  # `SdkSession.cookieJar`. The session calls it makes are the exports mapped
+  # under sdk-browser-host.
   sdk-cookie-jar:
     contract: tests/sdk-call/features/sdk_cookie_jar.feature
     targets:

@@ -53,7 +53,8 @@
 # scope end) rather than an emittable name.
 #
 # Targets: rust, typescript, kotlin, swift, dart, python, go (the SDKSpec
-# `SDK targets`, 7; SPEC.md blob a453667a66b76fbace55381d64c2956549792fdf).
+# `SDK targets`, 7; SPEC.md blob be2f217d8425d51cde7d0133c735937273620beb,
+# re-pinned 2026-12-06 from a453667a with no row changed).
 # rust has no emitter and no table (direct backend, cucumber); each of the
 # six others has one table. kotlin, swift, python and go carry the 57 row keys;
 # typescript and dart carry 55, with no `list_call.close` and no
@@ -63,7 +64,7 @@
 schema = "bones.sdk.members.v1"
 surface = "sdk-call"
 spec = "docs/sdkspec-sdk-call.md"
-spec_lock_blob = "a453667a66b76fbace55381d64c2956549792fdf"
+spec_lock_blob = "be2f217d8425d51cde7d0133c735937273620beb"
 targets = ["kotlin", "typescript", "swift", "dart", "python", "go"]
 
 # `expect.surface{member, kind}`: the Gherkin names a member by its Rust name

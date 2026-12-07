@@ -4,8 +4,8 @@ Feature: A released object refuses every use of it
 
   An object the caller releases is freed at once, without waiting for the
   host's garbage collection. A method of the released object, and an export
-  that takes it, are refused as HANDLE_RELEASED, and an async method sends
-  nothing. Releasing it again is a no-op. Rust and Swift have no target here:
+  that takes it, are refused as HANDLE_RELEASED, and an async method or the
+  first read of a stream sends nothing. Releasing it again is a no-op. Rust and Swift have no target here:
   Rust ownership makes use after drop a compile error and Swift frees an
   object only when nothing can reach it.
 
@@ -55,3 +55,14 @@ Feature: A released object refuses every use of it
     And the live views are 1
     When the caller releases the view
     Then the live views are 0
+
+  @state:error
+  Scenario: The first read of a stream after its object was released is refused as HANDLE_RELEASED
+    Given the widgets server has the widget "w1" named "Anvil" of kind "tool"
+    And the events server streams 3 ticks
+    And the caller has opened the view of the widget "w1" through the SDK
+    And the caller has opened a watch that takes the view through the SDK
+    And the caller has released the view
+    When the caller reads the next tick of the watch
+    Then the call is refused with the code "HANDLE_RELEASED" from the emitter "bones" with the platform code "GONE" and the Connect code "failed_precondition"
+    And the server saw 1 request(s)

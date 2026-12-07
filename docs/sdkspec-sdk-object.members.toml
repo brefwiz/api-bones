@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 #
 # Native member names of the sdk-object surfaces (sdk-object,
-# sdk-object-release), per target, for the generated native test emitters.
+# sdk-object-hold, sdk-object-release), per target, for the generated native test emitters.
 # Authored by sdk-architect from `docs/sdkspec-sdk-object.md` C1 only (the
 # per-target table); never from a wrapper, golden or generated package. An
 # emitter reads object members from this file and nowhere else; every other
@@ -11,9 +11,14 @@
 # Row key: `[<target>."object.<facet>"]`. Facets: type, open_view (the client
 # export returning the object), sync_method (`name`, the form of every sync
 # method: `name`, `label`, `kind_is`, `Label.text`, `same_widget`,
-# `live_views`), async_method (`reload`), sub_object (`label`), pass
-# (`same_widget` with objects), release (`object.release` op), collect
-# (`object.collect` op; collection itself is the sdk-call `idiom.gc` row).
+# `live_views`, `close_watches`), async_method (`reload`), sub_object
+# (`label`), pass (`same_widget` with objects), release (`object.release`
+# op), collect (`object.collect` op; collection itself is the sdk-call
+# `idiom.gc` row), stream_method (`watch`, the `object.stream` op; read,
+# cancel and span are the sdk-call `idiom.stream_next` and
+# `idiom.stream_collect` rows), stream_pass (`WidgetsClient.watch_view`, the
+# `object.stream` op of a client stream export taking the object; read as
+# stream_method).
 # Row state: locked only (`member` + `sig` + `src`; `sig` occurs verbatim in
 # C1 after whitespace collapse). No row is owed. rust has no emitter and no
 # table (direct backend). swift `object.release` is the ARC idiom (no member);
@@ -22,15 +27,22 @@
 schema = "bones.sdk.members.v1"
 surface = "sdk-object"
 spec = "docs/sdkspec-sdk-object.md"
-spec_lock_blob = "1e0accf7bba478d2c67b989b6c7565df6f1873a6"
+spec_lock_blob = "be2f217d8425d51cde7d0133c735937273620beb"
 targets = ["typescript", "kotlin", "swift", "dart", "python", "go"]
 
 # The surfaces this file declares for the language scope of each feature
 # (`docs/sdkspec-language-scoped-features.md` C1). sdk-object-release has no
-# swift target: ARC leaves no released object to call (C8).
+# swift target: ARC leaves no released object to call (C8). sdk-object-hold
+# lists the same targets as sdk-object; neither lists rust (direct backend,
+# and sdk-object-hold has no rust target by construction, C8).
 [[surfaces]]
 id = "sdk-object"
 contract = "tests/sdk-call/features/sdk_object.feature"
+targets = ["typescript", "kotlin", "swift", "dart", "python", "go"]
+
+[[surfaces]]
+id = "sdk-object-hold"
+contract = "tests/sdk-call/features/sdk_object_hold.feature"
 targets = ["typescript", "kotlin", "swift", "dart", "python", "go"]
 
 [[surfaces]]
@@ -81,6 +93,16 @@ member = "FinalizationRegistry"
 sig = "`FinalizationRegistry` frees the slot"
 src = "C1"
 
+[typescript."object.stream_method"]
+member = "view.watch(ticks: number, opts?: CallOptions): AsyncIterable<Tick>"
+sig = "`view.watch(ticks: number, opts?: CallOptions): AsyncIterable<Tick>`"
+src = "C1"
+
+[typescript."object.stream_pass"]
+member = "sdk.widgetsClient.watchView(view: WidgetView, ticks: number, opts?: CallOptions): AsyncIterable<Tick>"
+sig = "`sdk.widgetsClient.watchView(view: WidgetView, ticks: number, opts?: CallOptions): AsyncIterable<Tick>`"
+src = "C1"
+
 # --------------------------------------------------------------------------
 # kotlin
 # --------------------------------------------------------------------------
@@ -122,6 +144,16 @@ src = "C1"
 [kotlin."object.collect"]
 member = "Cleaner"
 sig = "UniFFI `Cleaner`"
+src = "C1"
+
+[kotlin."object.stream_method"]
+member = "fun watch(ticks: UInt, trace: CallTrace? = null): Flow<Tick>"
+sig = "`fun watch(ticks: UInt, trace: CallTrace? = null): Flow<Tick>`"
+src = "C1"
+
+[kotlin."object.stream_pass"]
+member = "fun watchView(view: WidgetView, ticks: UInt, trace: CallTrace? = null): Flow<Tick>"
+sig = "`fun watchView(view: WidgetView, ticks: UInt, trace: CallTrace? = null): Flow<Tick>`"
 src = "C1"
 
 # --------------------------------------------------------------------------
@@ -167,6 +199,16 @@ member = "deinit"
 sig = "ARC `deinit`"
 src = "C1"
 
+[swift."object.stream_method"]
+member = "func watch(ticks: UInt32, trace: CallTrace? = nil) -> AsyncThrowingStream<Contract_V1_Tick, Error>"
+sig = "`func watch(ticks: UInt32, trace: CallTrace? = nil) -> AsyncThrowingStream<Contract_V1_Tick, Error>`"
+src = "C1"
+
+[swift."object.stream_pass"]
+member = "func watchView(view: WidgetView, ticks: UInt32, trace: CallTrace? = nil) -> AsyncThrowingStream<Contract_V1_Tick, Error>"
+sig = "`func watchView(view: WidgetView, ticks: UInt32, trace: CallTrace? = nil) -> AsyncThrowingStream<Contract_V1_Tick, Error>`"
+src = "C1"
+
 # --------------------------------------------------------------------------
 # dart
 # --------------------------------------------------------------------------
@@ -208,6 +250,16 @@ src = "C1"
 [dart."object.collect"]
 member = "Finalizer"
 sig = "`Finalizer` sends `release(id)`"
+src = "C1"
+
+[dart."object.stream_method"]
+member = "Stream<Tick> watch(int ticks)"
+sig = "`Stream<Tick> watch(int ticks)`"
+src = "C1"
+
+[dart."object.stream_pass"]
+member = "Stream<Tick> watchView(WidgetView view, int ticks)"
+sig = "`Stream<Tick> watchView(WidgetView view, int ticks)`"
 src = "C1"
 
 # --------------------------------------------------------------------------
@@ -253,6 +305,16 @@ member = "refcount drop"
 sig = "refcount drop"
 src = "C1"
 
+[python."object.stream_method"]
+member = "def watch(self, ticks: int) -> Walk[Tick]"
+sig = "`def watch(self, ticks: int) -> Walk[Tick]`"
+src = "C1"
+
+[python."object.stream_pass"]
+member = "def watch_view(self, view: WidgetView, ticks: int) -> Walk[Tick]"
+sig = "`def watch_view(self, view: WidgetView, ticks: int) -> Walk[Tick]`"
+src = "C1"
+
 # --------------------------------------------------------------------------
 # go
 # --------------------------------------------------------------------------
@@ -294,4 +356,14 @@ src = "C1"
 [go."object.collect"]
 member = "runtime.SetFinalizer"
 sig = "`runtime.SetFinalizer`"
+src = "C1"
+
+[go."object.stream_method"]
+member = "Watch(ctx, *WatchArgs) iter.Seq2[*Tick, error]"
+sig = "`Watch(ctx, *WatchArgs) iter.Seq2[*Tick, error]`"
+src = "C1"
+
+[go."object.stream_pass"]
+member = "WatchView(ctx, *WidgetView, *WatchArgs) iter.Seq2[*Tick, error]"
+sig = "`WatchView(ctx, *WidgetView, *WatchArgs) iter.Seq2[*Tick, error]`"
 src = "C1"

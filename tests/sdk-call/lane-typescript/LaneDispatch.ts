@@ -92,10 +92,12 @@ const EXPORTS: readonly (readonly [string, string])[] = [
   ["api_bones__SessionClient__hold_pinned_credential", "sdk-credential-peers"],
   ["api_bones__SessionClient__open_session", "sdk-browser-host"],
   ["api_bones__SessionClient__who_am_i", "sdk-browser-host"],
+  ["api_bones__WidgetView__close_watches", "sdk-object"],
   ["api_bones__WidgetView__kind_is", "sdk-object"],
   ["api_bones__WidgetView__label", "sdk-object"],
   ["api_bones__WidgetView__name", "sdk-object"],
   ["api_bones__WidgetView__reload", "sdk-object"],
+  ["api_bones__WidgetView__watch", "sdk-object"],
   ["api_bones__WidgetsClient__batch_get_widgets", "sdk-call"],
   ["api_bones__WidgetsClient__claim_widget", "sdk-host-interface"],
   ["api_bones__WidgetsClient__draft", "sdk-browser-host"],
@@ -109,6 +111,7 @@ const EXPORTS: readonly (readonly [string, string])[] = [
   ["api_bones__WidgetsClient__same_widget", "sdk-object"],
   ["api_bones__WidgetsClient__unclaim_widget", "sdk-host-interface"],
   ["api_bones__WidgetsClient__watch_labels", "sdk-host-interface"],
+  ["api_bones__WidgetsClient__watch_view", "sdk-object-hold"],
   ["api_bones__digits__doubled", "sdk-client-module"],
 ];
 
@@ -983,6 +986,10 @@ class Lane {
       case "api_bones__WidgetsClient__same_widget": {
         return ok(toBinary(wkt.BoolValueSchema, create(wkt.BoolValueSchema, { value: this.cl<Pkg.WidgetsClient>(c).sameWidget(this.ob<Pkg.WidgetView>(c, 0), this.ob<Pkg.WidgetView>(c, 1)) })));
       }
+      case "api_bones__WidgetsClient__watch_view": {
+        const a = fromBinary(W.WatchArgsSchema, c.args);
+        return this.stream(c, this.cl<Pkg.WidgetsClient>(c).watchView(this.ob<Pkg.WidgetView>(c, 0), a.ticks), W.TickSchema);
+      }
       case "api_bones__WidgetsClient__live_views": {
         return ok(toBinary(wkt.UInt32ValueSchema, create(wkt.UInt32ValueSchema, { value: this.cl<Pkg.WidgetsClient>(c).liveViews() })));
       }
@@ -1014,6 +1021,14 @@ class Lane {
       }
       case "api_bones__WidgetView__reload": {
         return this.object(c, await this.cl<Pkg.WidgetView>(c).reload({ signal }));
+      }
+      case "api_bones__WidgetView__watch": {
+        const a = fromBinary(W.WatchArgsSchema, c.args);
+        return this.stream(c, this.cl<Pkg.WidgetView>(c).watch(a.ticks), W.TickSchema);
+      }
+      case "api_bones__WidgetView__close_watches": {
+        this.cl<Pkg.WidgetView>(c).closeWatches();
+        return unit();
       }
       case "api_bones__Label__text": {
         return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: this.cl<Pkg.Label>(c).text() })));

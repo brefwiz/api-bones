@@ -61,6 +61,7 @@ export declare class WidgetsClient {
   watchLabels(labels: WidgetLabels): LabelWatch;
   openView(id: string, opts?: CallOptions): Promise<WidgetView>;
   sameWidget(a: WidgetView, b: WidgetView): boolean;
+  watchView(view: WidgetView, ticks: number, opts?: CallOptions): AsyncIterable<Tick>;
   liveViews(): number;
   listWidgetParts(widgetId: string, opts?: ListOptions): ListCall<WidgetPart>;
   batchGetWidgets(ids: readonly (string)[], opts?: CallOptions): AsyncIterable<BatchItem<Widget>[]>;
@@ -82,6 +83,8 @@ export declare class WidgetView {
   label(): Label;
   kindIs(kind: string): boolean;
   reload(opts?: CallOptions): Promise<WidgetView>;
+  watch(ticks: number, opts?: CallOptions): AsyncIterable<Tick>;
+  closeWatches(): void;
 }
 
 export declare class Label {

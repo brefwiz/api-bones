@@ -113,6 +113,8 @@ const KNOWN_ROWS: &[&str] = &[
     "object.open_view",
     "object.sync_method",
     "object.async_method",
+    "object.stream_method",
+    "object.stream_pass",
     "object.sub_object",
     "object.pass",
     "object.release",
@@ -1623,6 +1625,36 @@ src = "C1"
         assert_eq!(
             required_rows(&members, &reload, None).unwrap(),
             ["object.async_method"]
+        );
+    }
+
+    #[test]
+    fn an_object_stream_needs_the_stream_method_row_alone() {
+        let stream = Op::ObjectStream {
+            id: "w".into(),
+            of: "v".into(),
+            objects: Vec::new(),
+            method: "watch".into(),
+            args: serde_json::json!({ "ticks": 3 }),
+        };
+        assert_eq!(
+            required_rows(&with_objects(), &stream, None).unwrap(),
+            ["object.stream_method"]
+        );
+    }
+
+    #[test]
+    fn a_stream_that_takes_an_object_needs_the_stream_pass_row_alone() {
+        let stream = Op::ObjectStream {
+            id: "w".into(),
+            of: "sdk".into(),
+            objects: vec!["v".into()],
+            method: "watch_view".into(),
+            args: serde_json::json!({ "ticks": 3 }),
+        };
+        assert_eq!(
+            required_rows(&with_objects(), &stream, None).unwrap(),
+            ["object.stream_pass"]
         );
     }
 
