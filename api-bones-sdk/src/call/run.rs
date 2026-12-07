@@ -9,7 +9,7 @@ use api_bones::connect::fetch_with_retry;
 use api_bones_batch::{Credential, CredentialSource, HeaderPair, Refreshed};
 use api_bones_rt as rt;
 use api_bones_transport::Deadline;
-use connectrpc::{ConnectError, ErrorCode};
+use connectrpc::ConnectError;
 use futures_util::future::{Either, select};
 use serde_json::json;
 
@@ -260,7 +260,8 @@ impl Plan<'_> {
             .await;
             match answer {
                 Err(refused)
-                    if is_refused_credential(&refused) && !spent.swap(true, Ordering::SeqCst) =>
+                    if refused_credential(source, &refused)
+                        && !spent.swap(true, Ordering::SeqCst) =>
                 {
                     let held = carried
                         .lock()
@@ -303,9 +304,10 @@ impl Plan<'_> {
     }
 }
 
-/// Whether `error` is a server refusing the credential it was sent.
-pub(super) fn is_refused_credential(error: &ConnectError) -> bool {
-    error.code == ErrorCode::Unauthenticated && !refusal::is_identity_changed(error)
+/// Whether `error` is a server refusing the credential `source` sent it, which
+/// neither identity change of the SDK is.
+pub(super) fn refused_credential(source: &dyn CredentialSource, error: &ConnectError) -> bool {
+    !refusal::is_identity_changed(error) && api_bones_batch::refused_credential(source, error)
 }
 
 /// `work` inside the deadline, abandoned when the abort fires. Losing either
@@ -347,19 +349,20 @@ impl CallEnv {
         }
     }
 
-    /// What a failed RPC touches: a changed identity or an unauthenticated
-    /// refusal drops the revision cache slot of the call's own identity
-    /// and no other (nothing when its credential was never read), and an
-    /// unauthenticated refusal from a server tells the host when `notify`.
+    /// What a failed RPC touches: a changed identity or a refused credential
+    /// drops the revision cache slot of the call's own identity and no other
+    /// (nothing when its credential was never read), and a refused credential
+    /// tells the host when `notify`. An unauthenticated answer the source does
+    /// not claim touches neither.
     pub(super) fn refused(&self, error: &ConnectError, walk: Option<&WalkGuard>, notify: bool) {
         let identity_changed = refusal::is_identity_changed(error);
-        let unauthenticated = error.code == ErrorCode::Unauthenticated && !identity_changed;
-        if identity_changed || unauthenticated {
+        let refused = refused_credential(&*self.credentials, error);
+        if identity_changed || refused {
             if let Some(walk) = walk {
                 self.clear_slot(walk);
             }
         }
-        if unauthenticated && notify {
+        if refused && notify {
             self.session_ended();
         }
     }

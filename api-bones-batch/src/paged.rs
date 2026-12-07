@@ -14,6 +14,7 @@ use futures_util::future::{FutureExt as _, Shared};
 use http::HeaderMap;
 use http::header::{HeaderName, IF_NONE_MATCH};
 
+use crate::item_error::{is_identity_changed, is_unanswered, refused_credential};
 use crate::key::{CallHeaders, CredentialGuard};
 use crate::{Batched, Boxed, header_hash};
 
@@ -93,6 +94,7 @@ impl<C> Batched<C> {
             })
         });
         let cache = self.revisions.clone();
+        let credentials = Arc::clone(&wire.credentials);
         let fetch: MetadataFetch<Req, Resp> = Arc::new(move |request, metadata| {
             let wire = Arc::clone(&wire);
             let capture = capture.clone();
@@ -114,11 +116,12 @@ impl<C> Batched<C> {
                     .await
                 }
                 .await;
-                // A credential lost to the caller or a source that cannot
-                // answer both end the chain the cache holds for the walk.
+                // A refused credential, a changed identity or a source that
+                // cannot answer ends the chain the cache holds for the walk.
                 if result.as_ref().is_err_and(|error| {
-                    error.code == connectrpc::ErrorCode::Unauthenticated
-                        || crate::item_error::is_unanswered(error)
+                    refused_credential(&*wire.credentials, error)
+                        || is_identity_changed(error)
+                        || is_unanswered(error)
                 }) {
                     cache.clear();
                 }
@@ -134,6 +137,9 @@ impl<C> Batched<C> {
             identity_source,
             &canonical,
         )
+        .refusals(Arc::new(move |error: &ConnectError| {
+            refused_credential(&*credentials, error) || is_identity_changed(error)
+        }))
     }
 }
 
@@ -581,6 +587,66 @@ mod tests {
         assert!(client.revisions.is_empty());
         assert!(pages.next().await.is_none());
         assert_eq!(&*held.items, &[7]);
+    }
+
+    /// A source that claims no refusal and counts the renewals asked of it.
+    struct Disclaiming(Arc<AtomicUsize>);
+
+    impl CredentialSource for Disclaiming {
+        fn current(&self, ask: CredentialAsk) -> crate::key::CredentialFuture<'_> {
+            self.0.fetch_add(usize::from(ask.refresh), Ordering::SeqCst);
+            Box::pin(std::future::ready(Ok(credential("alice"))))
+        }
+
+        fn refuses_credential(&self, _: &ConnectError) -> bool {
+            false
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unclaimed_refusal_keeps_the_cache_and_is_sent_once() {
+        let refreshes = Arc::new(AtomicUsize::new(0));
+        let client = client(Disclaiming(Arc::clone(&refreshes)));
+        call(&client, &CallHeaders::new(), success())
+            .first_page()
+            .await
+            .expect("seed");
+        let calls = Arc::new(AtomicUsize::new(0));
+        let send: ListFn<Req, Resp> = {
+            let calls = Arc::clone(&calls);
+            Arc::new(move |_, _| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async { Err(ConnectError::unauthenticated("not the credential")) })
+            })
+        };
+        let error = call(&client, &CallHeaders::new(), send)
+            .first_page()
+            .await
+            .expect_err("refused");
+        assert_eq!(
+            rpc_error(&error).code,
+            connectrpc::ErrorCode::Unauthenticated
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(refreshes.load(Ordering::SeqCst), 0);
+        assert!(!client.revisions.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_claimed_refusal_drops_the_cache() {
+        let client = client(|_: CredentialAsk| async { Ok(credential("alice")) });
+        call(&client, &CallHeaders::new(), success())
+            .first_page()
+            .await
+            .expect("seed");
+        assert!(!client.revisions.is_empty());
+        let send: ListFn<Req, Resp> =
+            Arc::new(|_, _| Box::pin(async { Err(ConnectError::unauthenticated("expired")) }));
+        call(&client, &CallHeaders::new(), send)
+            .first_page()
+            .await
+            .expect_err("refused");
+        assert!(client.revisions.is_empty());
     }
 
     #[tokio::test]

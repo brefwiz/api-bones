@@ -13,7 +13,7 @@ use futures_util::{Stream as FutureStream, StreamExt as _, stream};
 use super::abort::AbortFlag;
 use super::attempt::{Attempt, LatestAttempt};
 use super::identity::WalkGuard;
-use super::run::{Plan, Route, guarded, is_refused_credential};
+use super::run::{Plan, Route, guarded, refused_credential};
 use super::{CALL_BUDGET, CallEnv};
 use crate::ctx::CallCtx;
 use crate::error::Error;
@@ -125,9 +125,10 @@ impl<F> Reopen<F> {
     {
         let mut items: Frames<Item> = Box::pin(items);
         let mut first = items.next().await;
-        if let Some(Err(refused)) =
-            first.take_if(|frame| frame.as_ref().err().is_some_and(is_refused_credential))
-        {
+        if let Some(Err(refused)) = first.take_if(|frame| {
+            (frame.as_ref().err())
+                .is_some_and(|error| refused_credential(&*self.env.credentials, error))
+        }) {
             match self.renewed(refused).await {
                 Ok(reopened) => {
                     items = Box::pin(reopened);

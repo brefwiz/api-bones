@@ -79,10 +79,18 @@ pub enum CacheMode {
     Bypass,
 }
 
+/// Whether a failed page's answer drops the caller's cached chains.
+#[cfg(not(target_arch = "wasm32"))]
+pub type RefusalFn = Arc<dyn Fn(&ConnectError) -> bool + Send + Sync>;
+/// Whether a failed page's answer drops the caller's cached chains.
+#[cfg(target_arch = "wasm32")]
+pub type RefusalFn = Arc<dyn Fn(&ConnectError) -> bool>;
+
 struct CacheBinding {
     cache: crate::RevisionCache,
     identity: IdentityFn,
     key: [u8; 32],
+    refuses: RefusalFn,
 }
 
 /// How a collection size was obtained.
@@ -229,6 +237,8 @@ impl<Req: PagedRequest, Resp: PagedResponse> ListCall<Req, Resp> {
     /// Construct emitted SDK glue with its client-owned cache, credential
     /// identity source and canonical request encoding (cursor excluded).
     /// Applications call the generated List method rather than this adapter.
+    /// An `unauthenticated` answer drops the caller's cached chains, unless
+    /// [`ListCall::refusals`] narrows which do.
     #[must_use]
     pub fn generated(
         method: &'static str,
@@ -260,8 +270,22 @@ impl<Req: PagedRequest, Resp: PagedResponse> ListCall<Req, Resp> {
             cache,
             identity,
             key: Sha256::digest(canonical_request).into(),
+            refuses: Arc::new(|error: &ConnectError| {
+                error.code == connectrpc::ErrorCode::Unauthenticated
+            }),
         });
         call
+    }
+
+    /// Say which `unauthenticated` answers drop the caller's cached chains; an
+    /// identity change must stay included. A call with no revision cache
+    /// ignores it.
+    #[must_use]
+    pub fn refusals(mut self, refuses: RefusalFn) -> Self {
+        if let Some(binding) = &mut self.cache {
+            binding.refuses = refuses;
+        }
+        self
     }
 
     /// A call that continues a list whose first page is already in hand, as a
@@ -591,10 +615,10 @@ impl<Req: PagedRequest, Resp: PagedResponse> Walk<Req, Resp> {
                 Ok(page)
             }
             Err(error) => {
-                if error.code == connectrpc::ErrorCode::Unauthenticated {
-                    if let (Some(binding), Some(identity)) = (&self.cache, &self.identity) {
-                        binding.cache.clear_identity(identity.as_str());
-                    }
+                if let (Some(binding), Some(identity)) = (&self.cache, &self.identity)
+                    && (binding.refuses)(&error)
+                {
+                    binding.cache.clear_identity(identity.as_str());
                 }
                 self.measurement.finish(false, false);
                 Err(PageError::from_connect(error, self.pages, self.items))
@@ -643,16 +667,14 @@ impl<Req: PagedRequest, Resp: PagedResponse> Walk<Req, Resp> {
         Some(self.refuse(moved, refused))
     }
 
-    /// The unauthenticated refusal the page fetched ahead ended with, if it
+    /// The claimed refusal the page fetched ahead ended with, if it
     /// did. A refused fetch clears the cache slot of the walk, which is what
     /// the next boundary sees as a moved generation; the refusal itself names
     /// the cause, so the host hears it whether the fetch finished before the
     /// boundary or after.
     async fn fetched_ahead_refusal(&mut self) -> Option<ConnectError> {
-        match self.pending.take()?.finish().await {
-            Some(Err(error)) if error.code == connectrpc::ErrorCode::Unauthenticated => Some(error),
-            _ => None,
-        }
+        let error = self.pending.take()?.finish().await?.err()?;
+        (self.cache.as_ref()?.refuses)(&error).then_some(error)
     }
 
     /// Ends the walk with `refused` as the cause when the walk knows one, and
@@ -1194,6 +1216,22 @@ mod tests {
         (calls, hook)
     }
 
+    fn numbers_call(
+        fetch: MetadataFetch<Cursor, TwoPages>,
+        cache: &crate::RevisionCache,
+        identity: IdentityFn,
+    ) -> ListCall<Cursor, TwoPages> {
+        ListCall::generated(
+            "/contract.v1.Numbers/List",
+            Idempotency::NoSideEffects,
+            fetch,
+            Cursor(String::new()),
+            cache.clone(),
+            identity,
+            &[],
+        )
+    }
+
     fn two_page_call(
         cache: &crate::RevisionCache,
         fetches: &Arc<AtomicUsize>,
@@ -1209,15 +1247,7 @@ mod tests {
                 })
             })
         });
-        ListCall::generated(
-            "/contract.v1.Numbers/List",
-            Idempotency::NoSideEffects,
-            fetch,
-            Cursor(String::new()),
-            cache.clone(),
-            identity,
-            &[],
-        )
+        numbers_call(fetch, cache, identity)
     }
 
     #[tokio::test]
@@ -1252,23 +1282,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_identity_lost_mid_walk_drops_the_chains_it_started_as() {
-        let cache = crate::RevisionCache::default();
-        let key = {
-            let mut digest = Sha256::new();
-            digest.update(Sha256::digest(b""));
-            digest.update(0_u32.to_le_bytes());
-            digest.finalize().into()
-        };
-        let finished = Arc::new(AtomicUsize::new(0));
-        let mut done = Box::pin(two_page_call(&cache, &finished, named("alice")).pages());
-        while let Some(page) = done.next().await {
-            page.expect("delivered");
-        }
-        assert!(
-            cache
-                .replay::<u32>("alice", "/contract.v1.Numbers/List", key)
-                .is_some()
-        );
+        let cache = seeded_cache().await;
         let fetches = Arc::new(AtomicUsize::new(0));
         // A page boundary resolves the identity before the fetch and once the
         // page is in hand; the third answer carries the first page out and the
@@ -1283,12 +1297,34 @@ mod tests {
         ));
         assert_eq!(refusal.delivered_pages, 1);
         assert_eq!(refusal.delivered_items, first.items.len() as u64);
-        assert!(
-            cache
-                .replay::<u32>("alice", "/contract.v1.Numbers/List", key)
-                .is_none()
-        );
+        assert!(!holds_chain(&cache));
         assert!(walk.next().await.is_none());
+    }
+
+    /// Whether `cache` holds the chain of a two-page walk made as `alice`.
+    fn holds_chain(cache: &crate::RevisionCache) -> bool {
+        let mut digest = Sha256::new();
+        digest.update(Sha256::digest(b""));
+        digest.update(0_u32.to_le_bytes());
+        cache
+            .replay::<u32>(
+                "alice",
+                "/contract.v1.Numbers/List",
+                digest.finalize().into(),
+            )
+            .is_some()
+    }
+
+    /// A cache holding the chain of a two-page walk made as `alice`.
+    async fn seeded_cache() -> crate::RevisionCache {
+        let cache = crate::RevisionCache::default();
+        let fetches = Arc::new(AtomicUsize::new(0));
+        let mut done = Box::pin(two_page_call(&cache, &fetches, named("alice")).pages());
+        while let Some(page) = done.next().await {
+            page.expect("delivered");
+        }
+        assert!(holds_chain(&cache));
+        cache
     }
 
     /// What the second page of a test walk does once it is asked for: it gets
@@ -1300,11 +1336,15 @@ mod tests {
 
     const IDENTITY_CHANGED: &str = "the caller identity changed during the call";
 
-    /// A walk of two pages whose second page runs `answer`, with the cache the
-    /// walk is bound to and the gate `answer` may wait on.
-    fn walk_with_second_page(
+    /// A call of two pages whose second page runs `answer`, with the cache it
+    /// is bound to and the gate `answer` may wait on.
+    fn call_with_second_page(
         answer: SecondPage,
-    ) -> (crate::RevisionCache, Arc<AtomicBool>, PageWalk) {
+    ) -> (
+        crate::RevisionCache,
+        Arc<AtomicBool>,
+        ListCall<Cursor, TwoPages>,
+    ) {
         let cache = crate::RevisionCache::default();
         let gate = Arc::new(AtomicBool::new(false));
         let (held, opened) = (cache.clone(), Arc::clone(&gate));
@@ -1320,18 +1360,16 @@ mod tests {
                 })
             })
         });
-        let walk = ListCall::generated(
-            "/contract.v1.Numbers/List",
-            Idempotency::NoSideEffects,
-            fetch,
-            Cursor(String::new()),
-            cache.clone(),
-            named("alice"),
-            &[],
-        )
-        .pages();
-        let walk: PageWalk = Box::pin(walk);
-        (cache, gate, walk)
+        let call = numbers_call(fetch, &cache, named("alice"));
+        (cache, gate, call)
+    }
+
+    /// The walk of [`call_with_second_page`].
+    fn walk_with_second_page(
+        answer: SecondPage,
+    ) -> (crate::RevisionCache, Arc<AtomicBool>, PageWalk) {
+        let (cache, gate, call) = call_with_second_page(answer);
+        (cache, gate, Box::pin(call.pages()))
     }
 
     /// Waits until the page fetched ahead has run and left the cache slot of
@@ -1416,5 +1454,55 @@ mod tests {
             error.message.as_deref(),
             Some("list cache identity or session changed")
         );
+    }
+
+    /// A call on `cache` whose page the server refuses with `message`.
+    fn refused_call(
+        cache: &crate::RevisionCache,
+        message: &'static str,
+    ) -> ListCall<Cursor, TwoPages> {
+        let fetch: MetadataFetch<Cursor, TwoPages> = Arc::new(move |_, _| {
+            Box::pin(async move { Err(ConnectError::unauthenticated(message)) })
+        });
+        numbers_call(fetch, cache, named("alice"))
+    }
+
+    fn identity_changes_only() -> RefusalFn {
+        Arc::new(|error: &ConnectError| error.message.as_deref() == Some(IDENTITY_CHANGED))
+    }
+
+    #[tokio::test]
+    async fn by_default_an_unauthenticated_page_drops_the_callers_chain() {
+        let cache = seeded_cache().await;
+        let refused = refused_call(&cache, "expired").first_page().await;
+        refused.expect_err("refused");
+        assert!(!holds_chain(&cache));
+    }
+
+    #[tokio::test]
+    async fn a_refusal_outside_the_narrowed_set_keeps_the_chain_and_is_not_the_walks_cause() {
+        let cache = seeded_cache().await;
+        let call = refused_call(&cache, "not the credential").refusals(identity_changes_only());
+        call.first_page().await.expect_err("refused");
+        assert!(holds_chain(&cache));
+
+        let (cache, _, call) = call_with_second_page(refusing(false));
+        let mut walk: PageWalk =
+            Box::pin(call.refusals(Arc::new(|_: &ConnectError| false)).pages());
+        walk.next().await.expect("a page").expect("delivered");
+        until_slot_cleared(&cache).await;
+        let error = next_refusal(&mut walk).await;
+        assert_eq!(
+            error.message.as_deref(),
+            Some("list cache identity or session changed")
+        );
+    }
+
+    #[tokio::test]
+    async fn an_identity_change_drops_the_chain_under_a_narrowed_set() {
+        let cache = seeded_cache().await;
+        let call = refused_call(&cache, IDENTITY_CHANGED).refusals(identity_changes_only());
+        call.first_page().await.expect_err("refused");
+        assert!(!holds_chain(&cache));
     }
 }

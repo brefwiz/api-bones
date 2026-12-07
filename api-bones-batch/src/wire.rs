@@ -170,7 +170,9 @@ impl Wire {
         let lease = Lease::default();
         let answer = send(lease.clone()).await;
         let refused = match &answer {
-            Err(error) if item_error::is_refused_credential(error) => Some(error.clone()),
+            Err(error) if item_error::refused_credential(&*self.credentials, error) => {
+                Some(error.clone())
+            }
             _ => None,
         };
         let Some(refused) = refused else {
@@ -842,6 +844,31 @@ mod tests {
         let (refreshes, _, wire) = renewing_source(Ok(bearer("a", 2)));
         let (attempts, batch) = refuses(0);
         assert_eq!(run_one(&wire, &batch).await.expect("served"), 7);
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(refreshes.load(Ordering::SeqCst), 0);
+    }
+
+    /// A source that claims no refusal as its credential's.
+    struct Disclaiming(Arc<AtomicUsize>);
+
+    impl CredentialSource for Disclaiming {
+        fn current(&self, ask: CredentialAsk) -> crate::key::CredentialFuture<'_> {
+            self.0.fetch_add(usize::from(ask.refresh), Ordering::SeqCst);
+            Box::pin(std::future::ready(Ok(bearer("a", 1))))
+        }
+
+        fn refuses_credential(&self, _: &ConnectError) -> bool {
+            false
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unclaimed_refusal_reaches_the_caller_after_one_send() {
+        let refreshes = Arc::new(AtomicUsize::new(0));
+        let wire = Wire::new(Arc::new(Disclaiming(refreshes.clone())), None);
+        let (attempts, batch) = refuses(1);
+        let refusal = run_one(&wire, &batch).await.expect_err("not renewed");
+        assert_eq!(refusal.code, ErrorCode::Unauthenticated);
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
         assert_eq!(refreshes.load(Ordering::SeqCst), 0);
     }

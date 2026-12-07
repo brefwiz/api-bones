@@ -18,10 +18,10 @@ use api_bones_transport::{
 };
 use api_bones_wasm_test_server::fault::{CALLER_SPIFFE_ID, Fault, FaultPeer, Pki};
 use buffa_types::google::protobuf::{Empty, EmptyView};
-use connectrpc::client::{ClientConfig, call_server_stream, call_unary};
+use connectrpc::client::{ClientConfig, call_unary};
 use connectrpc::rustls;
 use connectrpc::rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
-use connectrpc::{ConnectError, Spec, StreamType};
+use connectrpc::{Spec, StreamType};
 use cucumber::gherkin::Step;
 use cucumber::{given, then, when};
 
@@ -227,23 +227,7 @@ async fn given_open_stream(world: &mut WireFactsWorld) {
                 let options = attempt.options();
                 let transport = attempt.transport(transport.clone());
                 let config = config.clone();
-                async move {
-                    let opened = call_server_stream::<_, Empty, EmptyView>(
-                        &transport,
-                        &config,
-                        WATCH,
-                        Empty::default(),
-                        options?,
-                    )
-                    .await?;
-                    Ok(futures_util::stream::try_unfold(
-                        opened,
-                        |mut opened| async move {
-                            let item = opened.message::<Empty>().await?;
-                            Ok::<_, ConnectError>(item.map(|_| ((), opened)))
-                        },
-                    ))
-                }
+                async move { empty_stream!(transport, config, WATCH, options) }
             });
     let stream: Stream<()> = tokio::time::timeout(CALL_TIMEOUT, open)
         .await

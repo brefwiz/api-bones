@@ -128,6 +128,10 @@ impl CredentialSource for Session {
             read
         })
     }
+
+    fn refuses_credential(&self, error: &ConnectError) -> bool {
+        self.inner.refuses_credential(error)
+    }
 }
 
 /// The identity a call started as, and the credential headers it started
@@ -566,6 +570,10 @@ mod tests {
     impl CredentialSource for DynSource {
         fn current(&self, ask: CredentialAsk) -> CredentialFuture<'_> {
             self.0.current(ask)
+        }
+
+        fn refuses_credential(&self, error: &ConnectError) -> bool {
+            self.0.refuses_credential(error)
         }
     }
 

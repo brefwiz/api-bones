@@ -1015,6 +1015,8 @@ pub struct BatchWorld {
     pub renewed_to: Option<api_bones_batch::Credential>,
     /// How many times the source was asked to renew.
     pub renewals_asked: Arc<std::sync::atomic::AtomicUsize>,
+    /// Set when the source claims no refusal as its credential's.
+    pub disclaims: Arc<std::sync::atomic::AtomicBool>,
     pub metadata: Arc<Mutex<String>>,
     /// Installed as the credential once the first chunk has been delivered.
     pub after_first_chunk: Arc<Mutex<Option<api_bones_batch::Credential>>>,
@@ -1075,6 +1077,7 @@ impl BatchWorld {
             renewal: Arc::default(),
             renewed_to: None,
             renewals_asked: Arc::default(),
+            disclaims: Arc::default(),
             metadata: Arc::default(),
             after_first_chunk: Arc::default(),
             records: Arc::default(),
@@ -1767,6 +1770,30 @@ pub struct WireFactsWorld {
 }
 
 brefwiz_cucumber_steps::refusal_ledger!(WireFactsWorld, refusals);
+
+/// The env of a caller whose source disclaims every refusal, the server that
+/// refuses it, and what a refused call left behind.
+#[derive(Default, cucumber::World)]
+pub struct CallRefusalWorld {
+    /// The caller's env, not yet bound to the server.
+    pub env: Option<api_bones_sdk::call::CallEnv>,
+    pub base_url: String,
+    pub sends: Arc<std::sync::atomic::AtomicUsize>,
+    pub renewals: Arc<std::sync::atomic::AtomicUsize>,
+    pub told: Arc<std::sync::atomic::AtomicUsize>,
+    pub cache: api_bones_page::RevisionCache,
+    pub outcome: Option<Result<(), api_bones_sdk::Error>>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
+}
+
+brefwiz_cucumber_steps::refusal_ledger!(CallRefusalWorld, refusals);
+
+impl std::fmt::Debug for CallRefusalWorld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CallRefusalWorld").finish_non_exhaustive()
+    }
+}
 
 impl std::fmt::Debug for WireFactsWorld {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

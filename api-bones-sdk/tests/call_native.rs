@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use api_bones::connect::{Idempotency, retries_for};
-use api_bones_batch::{Credential, CredentialAsk, CredentialSource, Identity};
+use api_bones_batch::{Credential, CredentialAsk, CredentialFuture, CredentialSource, Identity};
 use api_bones_page::{PageInfo, PageOptions, PagedRequest, PagedResponse, RevisionCache};
 use api_bones_rt::BoxFuture;
 use api_bones_sdk::call::{
@@ -1558,6 +1558,123 @@ fn refreshing(
     let (source, asked) = renewing(credential("a", 1), renewed);
     let (env, told) = telling(source);
     (env, asked, told)
+}
+
+/// A source that claims only an `expired` refusal as its credential's.
+struct ClaimsExpiry<S>(S);
+
+impl<S: CredentialSource> CredentialSource for ClaimsExpiry<S> {
+    fn current(&self, ask: CredentialAsk) -> CredentialFuture<'_> {
+        self.0.current(ask)
+    }
+
+    fn refuses_credential(&self, error: &ConnectError) -> bool {
+        error.message.as_deref() == Some("expired")
+    }
+}
+
+/// An env over a [`ClaimsExpiry`] source holding one cached page, so both
+/// wrappers of the source are between it and the call; the refreshes it was
+/// asked for, the refusals told to the host and the cache.
+async fn claiming() -> (CallEnv, Arc<AtomicUsize>, Arc<AtomicUsize>, RevisionCache) {
+    let (source, asked) = renewing(credential("a", 1), Ok(credential("a", 2)));
+    let (env, told) = telling(ClaimsExpiry(source));
+    let cache = RevisionCache::default();
+    let env = bound(&env.with_revision_cache(cache.clone()));
+    pages_of(&revalidated_walk(&env, revalidating(Arc::default()))).await;
+    assert!(!cache.is_empty(), "the walk held its pages");
+    (env, asked, told, cache)
+}
+
+/// What an unclaimed refusal leaves behind: one send, no renewal, no
+/// session-ended notice and the cached pages.
+fn assert_sent_once_and_kept(
+    sent: &AtomicUsize,
+    asked: &AtomicUsize,
+    told: &AtomicUsize,
+    cache: &RevisionCache,
+) {
+    assert_eq!(sent.load(Ordering::SeqCst), 1);
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
+    assert_eq!(told.load(Ordering::SeqCst), 0);
+    assert!(!cache.is_empty(), "the caller's slot stays");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_unary_refusal_the_source_does_not_claim_is_the_calls_own_error() {
+    let (env, asked, told, cache) = claiming().await;
+    let sent = AtomicUsize::new(0);
+    env.call(SERVICE, "GetWidget")
+        .unary(Idempotency::NoSideEffects, |_| {
+            sent.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(Err::<u32, _>(ConnectError::unauthenticated(
+                "wrong password",
+            )))
+        })
+        .await
+        .expect_err("refused");
+    assert_sent_once_and_kept(&sent, &asked, &told, &cache);
+
+    let (outcome, tokens) = refused_then_answered(&env, 1).await;
+    assert_eq!(outcome.expect("a claimed refusal is replayed"), 7);
+    assert_eq!(tokens.len(), 2);
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_batch_refusal_the_source_does_not_claim_is_the_calls_own_error() {
+    let (env, asked, told, cache) = claiming().await;
+    let sent = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&sent);
+    let handle =
+        env.call(SERVICE, "BatchGetWidgets")
+            .batch(Idempotency::NoSideEffects, move |_| {
+                count.fetch_add(1, Ordering::SeqCst);
+                std::future::ready(Err::<Vec<Result<u32, ConnectError>>, _>(
+                    ConnectError::unauthenticated("wrong password"),
+                ))
+            });
+    let refusal = handle.next().await.expect_err("refused");
+    assert_eq!(refusal.platform, "UNAUTHORIZED");
+    assert_sent_once_and_kept(&sent, &asked, &told, &cache);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_page_refusal_the_source_does_not_claim_keeps_the_cached_list() {
+    let (env, asked, told, cache) = claiming().await;
+    let sent = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&sent);
+    let pages: PageSend<PageReq, PageResp> =
+        Arc::new(move |_: (PageReq, Attempt)| -> BoxFuture<'static, _> {
+            count.fetch_add(1, Ordering::SeqCst);
+            Box::pin(std::future::ready(Err(ConnectError::unauthenticated(
+                "wrong password",
+            ))))
+        });
+    let refusal = revalidated_walk(&env, pages)
+        .next()
+        .await
+        .expect_err("refused");
+    assert_eq!(refusal.platform, "UNAUTHORIZED");
+    assert_sent_once_and_kept(&sent, &asked, &told, &cache);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stream_open_refusal_the_source_does_not_claim_is_not_reopened() {
+    let unclaimed = ConnectError::unauthenticated("wrong password");
+    let (env, asked, told, cache) = claiming().await;
+    let (delivered, opened) = watched(&env, vec![Ok(vec![Err(unclaimed)])]).await;
+    assert_eq!(opened, 1);
+    assert_eq!(delivered.len(), 1);
+    assert!(delivered[0].is_err());
+    assert_eq!(asked.load(Ordering::SeqCst), 0);
+    assert_eq!(told.load(Ordering::SeqCst), 0);
+    assert!(!cache.is_empty(), "the caller's slot stays");
+
+    let (delivered, opened) = watched(&env, vec![Ok(vec![Err(expired())]), Ok(vec![Ok(1)])]).await;
+    assert_eq!(opened, 2);
+    assert_eq!(*delivered[0].as_ref().expect("an item"), 1);
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
 }
 
 /// The `authorization` of each send of a unary call that is refused as
