@@ -20,9 +20,11 @@ Feature: A Layer 2 crate generates the wrapper of the package its manifest names
 
   The `l2-methods.json` it writes resolves the endpoints of a Rust method per
   surface: one name on Types of different surfaces resolves to each surface's
-  own endpoints, the same name on two Types of one surface is refused, and a
-  tracked snapshot of another schema, or missing a field, is refused rather
-  than replaced.
+  own endpoints. Two Types of one surface that export the same name are told
+  apart by `Type.method` entries; a bare entry naming both is refused, and a
+  name no entry lists, such as a sync method, needs no qualification. Their
+  TypeScript options types are named with their Type. A tracked snapshot of
+  another schema, or missing a field, is refused rather than replaced.
 
   The `package.json` the generator writes derives its registry access and its
   published files from the package: a published crate whose license is
@@ -154,14 +156,52 @@ Feature: A Layer 2 crate generates the wrapper of the package its manifest names
     And the snapshot of the crate "alpha" has "authorize" on the Type "Device" serving only "acme.v1.Device/Authorize"
     And the snapshot of the crate "alpha" has "authorize" on the Type "Flow" serving only "acme.v1.Flow/Authorize"
 
-  @state:error
-  Scenario: One method name on two Types of one surface is refused
+  @state:happy
+  Scenario: Qualified names resolve one method name per Type of one surface
     Given a service with the crate "alpha" published as "@acme/alpha"
-    And the crate "alpha" exports "authorize" on the Type "Device" of the surface "s-device"
-    And the crate "alpha" exports "authorize" on the Type "Flow" of the surface "s-device"
-    And the surface "s-device" serves the endpoint "acme.v1.Device/Authorize" through "authorize"
-    When the wrapper is generated for the crate "alpha"
-    Then the generation is refused with "two client types on surface `s-device` both export `authorize`"
+    And the crate "alpha" exports "admit" on the Type "Guard" of the surface "s-guard"
+    And the crate "alpha" exports "admit" on the Type "Verified" of the surface "s-guard"
+    And the surface "s-guard" serves the endpoint "acme.v1.Guard/Admit" through "Guard.admit"
+    And the surface "s-guard" serves the endpoint "acme.v1.Verified/Admit" through "Verified.admit"
+    And the generator is prepared for the crate "alpha"
+    When the prepared generator runs
+    Then every generation succeeded
+    And the snapshot of the crate "alpha" has "admit" on the Type "Guard" serving only "acme.v1.Guard/Admit"
+    And the snapshot of the crate "alpha" has "admit" on the Type "Verified" serving only "acme.v1.Verified/Admit"
+
+  @state:happy
+  Scenario: Options types of one method name on two Types are named with their Type
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" exports "admit" with an optional argument on the Type "Guard" of the surface "s-guard"
+    And the crate "alpha" exports "admit" with an optional argument on the Type "Verified" of the surface "s-guard"
+    And the surface "s-guard" serves the endpoint "acme.v1.Guard/Admit" through "Guard.admit"
+    And the surface "s-guard" serves the endpoint "acme.v1.Verified/Admit" through "Verified.admit"
+    And the generator is prepared for the crate "alpha"
+    When the prepared generator runs
+    Then every generation succeeded
+    And the TypeScript client of the crate "alpha" declares "export type GuardAdmitOptions = CallOptions & {"
+    And the TypeScript client of the crate "alpha" declares "export type VerifiedAdmitOptions = CallOptions & {"
+
+  @state:happy
+  Scenario: One sync method name on two Types of one surface needs no qualification
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" exports the sync "ready" on the Type "RoleFactsReplica" of the surface "s-replica"
+    And the crate "alpha" exports the sync "ready" on the Type "RelayConsentReplica" of the surface "s-replica"
+    And the generator is prepared for the crate "alpha"
+    When the prepared generator runs
+    Then every generation succeeded
+    And the snapshot of the crate "alpha" has "ready" on the Type "RoleFactsReplica" serving no endpoint
+    And the snapshot of the crate "alpha" has "ready" on the Type "RelayConsentReplica" serving no endpoint
+
+  @state:error
+  Scenario: A bare method name two Types of one surface export is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" exports "admit" on the Type "Guard" of the surface "s-guard"
+    And the crate "alpha" exports "admit" on the Type "Verified" of the surface "s-guard"
+    And the surface "s-guard" serves the endpoint "acme.v1.Guard/Admit" through "admit"
+    And the generator is prepared for the crate "alpha"
+    When the prepared generator runs
+    Then the generation is refused with "write `Type.method` (`Guard.admit`, `Verified.admit`)"
 
   @state:error
   Scenario: An endpoint a surface names is served only by an export of that surface
