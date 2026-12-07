@@ -24,16 +24,16 @@ use http_body_util::BodyExt as _;
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, KeyPair, KeyUsagePurpose, SanType};
 
 use super::fleet_connect_bound::source_chain;
-use crate::world::{AmbientPeerWorld, AnchoredCa, AnchoredPeer, WorkloadApi};
+use crate::world::{
+    AmbientPeerWorld, AnchoredCa, AnchoredPeer, WorkloadApi, assert_no_workload_api,
+};
 
 /// A call that has not finished by now never will.
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The Workload API socket of this process, as a filesystem path.
-fn socket() -> std::path::PathBuf {
-    let named = std::env::var("SPIFFE_ENDPOINT_SOCKET")
-        .expect("SPIFFE_ENDPOINT_SOCKET must name the scenarios' socket");
-    named.trim_start_matches("unix://").into()
+/// The socket the ambient transport asks, which the scenarios serve.
+fn socket() -> &'static std::path::Path {
+    std::path::Path::new(quorumauth_spiffe_client::WORKLOAD_API_SOCKET_DEFAULT)
 }
 
 /// This host's own name, which has the shape of a workload of the fleet and
@@ -129,7 +129,7 @@ fn mint(world: &mut AmbientPeerWorld, id: &str) -> Vec<u8> {
 #[given(expr = "a Workload API issuing the SVID {string}")]
 async fn given_workload_api(world: &mut AmbientPeerWorld, id: String) {
     let response = mint(world, &id);
-    world.api = Some(WorkloadApi::start(&socket(), response));
+    world.api = Some(WorkloadApi::start(socket(), response));
 }
 
 #[given(expr = "a Workload API issuing the SVID {string} for {int} seconds")]
@@ -162,8 +162,9 @@ fn given_closing_peer(world: &mut AmbientPeerWorld, name: String) {
 }
 
 #[given("no Workload API")]
-fn given_no_workload_api(_world: &mut AmbientPeerWorld) {
-    let _ = std::fs::remove_file(socket());
+fn given_no_workload_api(world: &mut AmbientPeerWorld) {
+    world.api = None;
+    assert_no_workload_api(socket());
 }
 
 #[given(expr = "a fleet peer {string} presenting {string}")]

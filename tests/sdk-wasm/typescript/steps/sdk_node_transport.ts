@@ -9,13 +9,14 @@
 
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as http from "node:http";
 import * as http2 from "node:http2";
 import * as tls from "node:tls";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -30,11 +31,17 @@ import { defineHostGlobal, restoreHost, withdrawRandomValues } from "./host_glob
 import { settle } from "./sdk_call.ts";
 import type { SdkCallWorld } from "./sdk_call.ts";
 
-const SOCKET_VARIABLE = "SPIFFE_ENDPOINT_SOCKET";
+const PLATFORM_SOCKET = "/var/run/brefwiz/workload-api/default/socket/agent.sock";
+const PLATFORM_TOKEN = "/var/run/brefwiz/workload-api/default/token/token";
 
 /** What the scenario changed in the process and must give back. */
 const scenario = {
-  socket: undefined as { value: string | undefined } | undefined,
+  /** Whether the scenario put the file now at the platform socket path. */
+  placedSocket: false,
+  /** The token the scenario wrote at the platform token path. */
+  token: undefined as string | undefined,
+  /** The token header of each request the agent at the platform socket got. */
+  agentTokens: [] as (string | string[] | undefined)[],
   servers: [] as (http2.Http2Server | http2.Http2SecureServer)[],
   sessions: [] as http2.ServerHttp2Session[],
   directory: undefined as string | undefined,
@@ -54,11 +61,11 @@ const scenario = {
 };
 
 After({ tags: "@node-transport" }, async function (this: SdkCallWorld) {
-  if (scenario.socket !== undefined) {
-    if (scenario.socket.value === undefined) delete process.env[SOCKET_VARIABLE];
-    else process.env[SOCKET_VARIABLE] = scenario.socket.value;
-    scenario.socket = undefined;
-  }
+  if (scenario.placedSocket) rmSync(PLATFORM_SOCKET, { force: true });
+  scenario.placedSocket = false;
+  if (scenario.token !== undefined) rmSync(PLATFORM_TOKEN, { force: true });
+  scenario.token = undefined;
+  scenario.agentTokens = [];
   scenario.restoreRandom?.();
   scenario.restoreRandom = undefined;
   restoreHost();
@@ -84,8 +91,14 @@ After({ tags: "@node-transport" }, async function (this: SdkCallWorld) {
   }
 });
 
-function holdSocketVariable(): void {
-  scenario.socket ??= { value: process.env[SOCKET_VARIABLE] };
+/** Refuses to run over a socket this process did not put there. */
+function assertNoWorkloadApi(): void {
+  assert.equal(lstatSync(PLATFORM_SOCKET, { throwIfNoEntry: false }), undefined, `a real Workload API is present at ${PLATFORM_SOCKET}`);
+}
+
+/** Refuses to run over a token this process did not put there. */
+function assertNoWorkloadToken(): void {
+  assert.ok(lstatSync(PLATFORM_TOKEN, { throwIfNoEntry: false }) === undefined, `a real workload token is present at ${PLATFORM_TOKEN}`);
 }
 
 async function listen(server: http2.Http2Server | http2.Http2SecureServer, host = "127.0.0.1"): Promise<number> {
@@ -120,15 +133,67 @@ Given("the SDK is opened at a public https address nothing listens on", async fu
   this.opened = await apiBonesSdk(this.session(), { baseUrl: `https://127.0.0.1:${port}`, defaultPageSize: this.defaultPageSize });
 });
 
-Given("the host names no Workload API socket", function () {
-  holdSocketVariable();
-  delete process.env[SOCKET_VARIABLE];
+Given("there is no Workload API at the platform socket", function () {
+  assertNoWorkloadApi();
 });
 
-Given("the host names a Workload API socket nothing listens on", function () {
-  holdSocketVariable();
-  scenario.directory = mkdtempSync(join(tmpdir(), "abx-spire-"));
-  process.env[SOCKET_VARIABLE] = `unix://${join(scenario.directory, "agent.sock")}`;
+/** A file at the path that accepts no connection; writing it takes a root test runner. */
+Given("nothing listens on the platform Workload API socket", function () {
+  assertNoWorkloadApi();
+  mkdirSync(dirname(PLATFORM_SOCKET), { recursive: true });
+  writeFileSync(PLATFORM_SOCKET, "", { flag: "wx" });
+  scenario.placedSocket = true;
+});
+
+/** An h2c server on the platform socket; binding it takes a root test runner. */
+Given("an agent at the platform Workload API socket that answers 503", async function () {
+  assertNoWorkloadApi();
+  mkdirSync(dirname(PLATFORM_SOCKET), { recursive: true });
+  const server = http2.createServer();
+  server.on("stream", (stream, headers) => {
+    scenario.agentTokens.push(headers["x-brefwiz-workload-token"]);
+    stream.on("error", () => undefined);
+    stream.respond({ ":status": 503 }, { endStream: true });
+  });
+  server.on("session", (session) => {
+    scenario.sessions.push(session);
+    session.on("error", () => undefined);
+  });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(PLATFORM_SOCKET, resolve);
+  });
+  // Closing the server removes the socket it bound.
+  scenario.servers.push(server);
+});
+
+Given("the platform projects a workload token", function () {
+  assertNoWorkloadToken();
+  const token = `dummy-${randomUUID()}`;
+  mkdirSync(dirname(PLATFORM_TOKEN), { recursive: true });
+  writeFileSync(PLATFORM_TOKEN, `${token}\n`, { flag: "wx" });
+  scenario.token = token;
+});
+
+Given("the platform projects no workload token", function () {
+  assertNoWorkloadToken();
+});
+
+// The assertions below compare without printing either side.
+Then("the refusal does not state the workload token", function (this: SdkCallWorld) {
+  assert.ok(scenario.token !== undefined && this.refusal, "a token was projected and the call was refused");
+  const refusal = this.refusal as Error;
+  assert.ok(![String(refusal), JSON.stringify(refusal)].some((stated) => stated.includes(scenario.token as string)), "the refusal states the token");
+});
+
+Then("the agent was sent the projected workload token", function () {
+  assert.ok(scenario.token !== undefined && scenario.agentTokens.length > 0, "the agent was asked");
+  assert.ok(scenario.agentTokens.every((sent) => sent === scenario.token), "the agent got another token header");
+});
+
+Then("the agent was sent no workload token", function () {
+  assert.ok(scenario.agentTokens.length > 0, "the agent was asked");
+  assert.ok(scenario.agentTokens.every((sent) => sent === undefined), "the agent got a token header");
 });
 
 Given("the host defines the global {string}", function (name: string) {

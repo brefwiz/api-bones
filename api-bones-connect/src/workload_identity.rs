@@ -63,7 +63,7 @@ pub enum WorkloadIdentityError {
 /// domain, or [`WorkloadIdentityError::Tls`] when rustls rejects the result.
 pub async fn workload_client_tls_config() -> Result<Arc<RustlsClientConfig>, WorkloadIdentityError>
 {
-    let watcher = start_watcher_safe(None, WATCHER_ATTEMPTS)
+    let watcher = start_watcher_safe(WATCHER_ATTEMPTS)
         .await
         .ok_or(WorkloadIdentityError::Unavailable)?;
     client_tls_config_for(&watcher)

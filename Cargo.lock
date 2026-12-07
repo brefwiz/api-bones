@@ -240,6 +240,7 @@ dependencies = [
  "quorum-identity",
  "quorum-workload-identity",
  "quorum-workload-identity-issuer",
+ "quorumauth-spiffe-client",
  "rcgen",
  "serde",
  "serde_json",
@@ -560,6 +561,7 @@ dependencies = [
  "api-bones-sdk-ffi",
  "api-bones-sdk-testkit",
  "api-bones-test-service-l2",
+ "api-bones-transport",
  "async-trait",
  "buffa",
  "buffa-types",
@@ -1362,9 +1364,9 @@ dependencies = [
 
 [[package]]
 name = "brefwiz-cucumber-steps"
-version = "0.20.8"
+version = "0.20.10"
 source = "sparse+https://git.brefwiz.com/api/packages/brefwiz/cargo/"
-checksum = "8b5ec55ea71c06d5c11155bd8d35aa8d979da3d684550d990ab81142c0e52c82"
+checksum = "a37e33ef76bbed79a6888d67c116feced44eb51980ecab2dce5fb242065b49ef"
 dependencies = [
  "base64 0.22.1",
  "brefwiz-cucumber-steps-macros",
@@ -4646,7 +4648,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "03da047801ff44bb6a4d407d4860c05fd70bb81714e6b2f3812603d5b145b042"
 dependencies = [
  "heck",
- "itertools 0.14.0",
+ "itertools 0.10.5",
  "log",
  "multimap",
  "petgraph",
@@ -4680,7 +4682,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b570b25f7617e43d59005d0990ccb79e950a423952cea19671b7a876da390adf"
 dependencies = [
  "anyhow",
- "itertools 0.14.0",
+ "itertools 0.10.5",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -4986,9 +4988,9 @@ dependencies = [
 
 [[package]]
 name = "quorumauth-spiffe-client"
-version = "0.45.2"
+version = "0.56.0"
 source = "sparse+https://git.brefwiz.com/api/packages/brefwiz/cargo/"
-checksum = "1a00f6e4649bce16c933fcae4156e9f85b996fffe7fae6022135622aec4c8d26"
+checksum = "6f5467b9d575b3fa9c495d139f83794d0b3a0bff3d8678838caaaa41926e8306"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -5007,6 +5009,7 @@ dependencies = [
  "rustls-webpki",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
  "thiserror 2.0.20",
  "time",
  "tokio",
@@ -6198,7 +6201,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.3",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",

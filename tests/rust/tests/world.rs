@@ -1517,11 +1517,31 @@ impl std::fmt::Debug for AnchoredPeerWorld {
     }
 }
 
+static BINDINGS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The binding of the platform socket this process holds, and where.
+fn bound_socket() -> std::sync::MutexGuard<'static, Option<(u64, std::path::PathBuf)>> {
+    static BOUND: std::sync::Mutex<Option<(u64, std::path::PathBuf)>> = std::sync::Mutex::new(None);
+    BOUND
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Refuses to run over a socket this process did not bind.
+pub fn assert_no_workload_api(socket: &std::path::Path) {
+    assert!(
+        std::fs::symlink_metadata(socket).is_err(),
+        "a real Workload API is present at {}",
+        socket.display()
+    );
+}
+
 /// The SPIFFE Workload API on a unix socket: `FetchX509SVID` streams the SVID
 /// current now and each one rotated in after it.
 pub struct WorkloadApi {
     current: tokio::sync::watch::Sender<bytes::Bytes>,
     task: tokio::task::JoinHandle<()>,
+    binding: u64,
 }
 
 impl WorkloadApi {
@@ -1552,8 +1572,23 @@ impl WorkloadApi {
     }
 
     pub fn start(socket: &std::path::Path, first: Vec<u8>) -> Self {
-        let _ = std::fs::remove_file(socket);
+        let directory = socket.parent().expect("the socket has a directory");
+        std::fs::create_dir_all(directory).unwrap_or_else(|error| {
+            panic!(
+                "create {}, which takes a root test runner: {error}",
+                directory.display()
+            )
+        });
+        let mut bound = bound_socket();
+        if bound.is_none() {
+            assert_no_workload_api(socket);
+        } else {
+            let _ = std::fs::remove_file(socket);
+        }
         let listener = tokio::net::UnixListener::bind(socket).expect("bind the Workload API");
+        let binding = BINDINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        *bound = Some((binding, socket.to_owned()));
+        drop(bound);
         let (current, watched) = tokio::sync::watch::channel(bytes::Bytes::from(first));
         let task = tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
@@ -1590,7 +1625,11 @@ impl WorkloadApi {
                 });
             }
         });
-        Self { current, task }
+        Self {
+            current,
+            task,
+            binding,
+        }
     }
 
     pub fn rotate(&self, next: Vec<u8>) {
@@ -1601,6 +1640,11 @@ impl WorkloadApi {
 impl Drop for WorkloadApi {
     fn drop(&mut self) {
         self.task.abort();
+        // A later start may hold the path by now; only that one unlinks it.
+        let mut bound = bound_socket();
+        if let Some((_, socket)) = bound.take_if(|(binding, _)| *binding == self.binding) {
+            let _ = std::fs::remove_file(socket);
+        }
     }
 }
 

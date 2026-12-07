@@ -54,6 +54,8 @@ use path_fixtures::{
 
 const PROCEDURE: &str = "/bones.test.v1.Fetch/Read";
 
+const PLATFORM_SOCKET: &str = "/var/run/brefwiz/workload-api/default/socket/agent.sock";
+
 type Text = <StringValue as HasMessageView>::View<'static>;
 
 /// The host the tests install: a recorder in the exchange slot that answers
@@ -107,6 +109,15 @@ const scripts = {
 };
 state.push = (id) => state.stream.enqueue(frame(id));
 state.end = () => state.stream.close();
+// Gives the exchange a `readText` that answers `content`, noting each path.
+const reads = [];
+state.project = (content) => {
+  globalThis[slot].readText = (path) => {
+    reads.push(path);
+    return Promise.resolve(content);
+  };
+};
+state.reads = () => reads.splice(0).join("\n");
 
 // Reports each payload of `state.wires`; none is a host that never calls
 // `recordWire`.
@@ -118,6 +129,9 @@ globalThis[slot] = (request) => {
   seen.push(request);
   if (!("unix" in request.connect)) open.add(request.owner);
   if ("unix" in request.connect) {
+    if (state.mode === "absent") {
+      return Promise.reject(Object.assign(new Error("connect ENOENT"), { code: "ENOENT" }));
+    }
     if (state.mode === "refuse") return Promise.reject(new Error("the socket is gone"));
     if (state.mode === "503") return Promise.resolve({ status: 503, headers: [], body: null });
     const chunks = scripts[state.chunks]();
@@ -309,6 +323,24 @@ impl Host {
             .expect("a count")
     }
 
+    /// Projects `content` as the file the exchange's `readText` answers with.
+    fn project(&self, content: &str) {
+        let project: Function = get(&self.state(), "project").unchecked_into();
+        project
+            .call1(&self.state(), &JsValue::from_str(content))
+            .expect("the host projects the file");
+    }
+
+    /// The paths `readText` was asked for since the last call.
+    fn reads(&self) -> String {
+        let reads: Function = get(&self.state(), "reads").unchecked_into();
+        reads
+            .call0(&self.state())
+            .expect("the host lists its reads")
+            .as_string()
+            .expect("as text")
+    }
+
     fn end_stream(&self) {
         self.method(&self.state(), "end");
     }
@@ -344,26 +376,16 @@ fn get(value: &JsValue, path: &str) -> JsValue {
     })
 }
 
-fn set_socket(endpoint: Option<&str>) {
+/// Names an endpoint in the variable the SPIFFE specification defines, which
+/// the platform does not read.
+fn set_socket(endpoint: &str) {
     let global: JsValue = js_sys::global().into();
-    let env = get(&global, "process.env");
-    match endpoint {
-        Some(endpoint) => {
-            Reflect::set(
-                &env,
-                &JsValue::from_str("SPIFFE_ENDPOINT_SOCKET"),
-                &JsValue::from_str(endpoint),
-            )
-            .expect("the environment is writable");
-        }
-        None => {
-            Reflect::delete_property(
-                &env.unchecked_into::<Object>(),
-                &JsValue::from_str("SPIFFE_ENDPOINT_SOCKET"),
-            )
-            .expect("the environment is writable");
-        }
-    }
+    Reflect::set(
+        &get(&global, "process.env"),
+        &JsValue::from_str("SPIFFE_ENDPOINT_SOCKET"),
+        &JsValue::from_str(endpoint),
+    )
+    .expect("the environment is writable");
 }
 
 /// One unary call to `base`.
@@ -662,32 +684,34 @@ async fn an_in_fleet_call_is_made_with_the_workload_identity_or_refused() {
     let sent = host.take();
     assert!(sent.is_empty(), "{sent:?}");
 
-    // No socket, or one that is not a unix socket.
-    set_socket(None);
-    let error = call("https://billing.prod.svc")
-        .await
-        .expect_err("no socket");
-    assert_refused(
-        &error,
-        WORKLOAD_IDENTITY_UNAVAILABLE,
-        ErrorCode::Unavailable,
-    );
-    let sent = host.take();
-    assert!(sent.is_empty(), "{sent:?}");
-    set_socket(Some("tcp://127.0.0.1:8081"));
-    let error = call("https://billing.prod.svc").await.expect_err("tcp");
-    assert_refused(
-        &error,
-        WORKLOAD_IDENTITY_UNAVAILABLE,
-        ErrorCode::Unavailable,
-    );
-    let sent = host.take();
-    assert!(sent.is_empty(), "{sent:?}");
+    // No Workload API at the platform socket, whatever endpoint the
+    // environment names: nothing but the Workload API is asked.
+    for endpoint in ["tcp://127.0.0.1:8081", "unix:///run/spire/agent.sock"] {
+        set_socket(endpoint);
+        host.set("mode", "absent");
+        let error = call("https://billing.prod.svc")
+            .await
+            .expect_err("no socket");
+        assert_refused(
+            &error,
+            WORKLOAD_IDENTITY_UNAVAILABLE,
+            ErrorCode::Unavailable,
+        );
+        assert!(
+            error.to_string().contains("has no workload identity"),
+            "{error}"
+        );
+        let sent = host.take();
+        assert_eq!(sent.len(), 1, "{sent:?}");
+        assert_eq!(
+            get(&sent[0], "connect.unix").as_string().as_deref(),
+            Some(PLATFORM_SOCKET)
+        );
+    }
 
     // The Workload API stream fails: the socket cannot be reached, answers
     // with a status other than 200, sends a compressed frame, or announces a
     // frame larger than the reader accepts.
-    set_socket(Some("unix:///run/spire/agent.sock"));
     host.set("mode", "refuse");
     let error = call("https://billing.prod.svc").await.expect_err("refuse");
     assert_refused(
@@ -720,7 +744,7 @@ async fn an_in_fleet_call_is_made_with_the_workload_identity_or_refused() {
     let stream = &streams[0];
     assert_eq!(
         get(stream, "connect.unix").as_string().as_deref(),
-        Some("/run/spire/agent.sock")
+        Some(PLATFORM_SOCKET)
     );
     assert_eq!(get(stream, "generation").as_f64(), Some(0.0));
     assert_eq!(get(stream, "method").as_string().as_deref(), Some("POST"));
@@ -837,6 +861,49 @@ async fn an_in_fleet_call_is_made_with_the_workload_identity_or_refused() {
     );
     host.end_stream();
     sleep(Duration::from_millis(50)).await;
+}
+
+/// The `x-brefwiz-workload-token` of a request the host saw.
+fn workload_token_of(request: &JsValue) -> Option<String> {
+    js_sys::Array::from(&get(request, "headers"))
+        .iter()
+        .map(|pair| js_sys::Array::from(&pair))
+        .find(|pair| pair.get(0).as_string().as_deref() == Some("x-brefwiz-workload-token"))
+        .and_then(|pair| pair.get(1).as_string())
+}
+
+#[wasm_bindgen_test]
+async fn the_workload_api_call_alone_carries_the_token_the_host_reads() {
+    let host = Host::install();
+    let token = format!("dummy-{}", js_sys::Math::random());
+    // No `readText`, an empty file, text that is no header value, then a token.
+    for (content, expected) in [
+        (None, None),
+        (Some(" \n".to_owned()), None),
+        (Some(format!("{token}\n{token}")), None),
+        (Some(format!(" {token}\n")), Some(token.as_str())),
+    ] {
+        if let Some(content) = &content {
+            host.project(content);
+        }
+        let error = call("https://billing.prod.svc")
+            .await
+            .expect_err("the peer resets");
+        assert!(!error.to_string().contains(&token), "the error states it");
+        let sent = host.take();
+        assert_eq!(sent.len(), 2, "the stream and the call");
+        assert!(get(&sent[0], "connect.unix").is_string());
+        assert!(
+            workload_token_of(&sent[0]).as_deref() == expected,
+            "the Workload API call"
+        );
+        assert!(get(&sent[1], "connect.tcp").is_object());
+        assert!(workload_token_of(&sent[1]).is_none(), "the tcp call");
+        let asked = content.map_or("", |_| "/var/run/brefwiz/workload-api/default/token/token");
+        assert_eq!(host.reads(), asked);
+        host.end_stream();
+        sleep(Duration::from_millis(50)).await;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1379,7 +1446,6 @@ async fn a_request_presentation_never_takes_the_policy_off_a_transport() {
 /// Opens the Workload API stream of the next in-fleet call on `host`, which
 /// answers each call by showing the peer check `LEAF_B`.
 fn workload_showing_b(host: &Host) {
-    set_socket(Some("unix:///run/spire/agent.sock"));
     host.set("leaf", LEAF_B);
     host.set("bundle", ROOT);
     host.set("outcome", "chain");
@@ -1704,7 +1770,6 @@ const PAGE: &str = "https://app.example.com";
 /// A jar of [`FLEET`], the workload identity already streaming on `host` and
 /// the requests that opened it taken off the log.
 async fn fleet_jar(host: &Host) -> CookieJar {
-    set_socket(Some("unix:///run/spire/agent.sock"));
     host.set("outcome", "reset");
     failed_over(&HttpTransport::fetch(), FLEET).await;
     host.take();

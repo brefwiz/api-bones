@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { constants as cryptoConstants, createHash } from "node:crypto";
 import * as dns from "node:dns";
+import { readFile } from "node:fs/promises";
 import * as http2 from "node:http2";
 import * as net from "node:net";
 import { Duplex } from "node:stream";
@@ -118,6 +119,8 @@ export interface Exchange {
   release(owner: string): void;
   /** States that a session is kept per `peers` set; the core refuses a pinned call without it. */
   readonly keysPeers: true;
+  /** The text of the file at `path`, or `null` when it is missing or unreadable. */
+  readText(path: string): Promise<string | null>;
 }
 
 /** An exchange with its own session pool. */
@@ -647,6 +650,15 @@ function send(session: http2.ClientHttp2Session, request: ExchangeRequest, attem
   return head.then((headers) => ({ status: Number(headers[":status"]), headers: incoming(headers), body }));
 }
 
+// Read on every call: the platform rotates the files the core asks for.
+async function readText(path: string): Promise<string | null> {
+  try {
+    return await readFile(path, "utf8");
+  } catch {
+    return null;
+  }
+}
+
 /** A fresh exchange with its own session pool. */
 export function createNodeExchange(): NodeExchange {
   const groups = new Map<string, Group>();
@@ -725,7 +737,7 @@ export function createNodeExchange(): NodeExchange {
     }
   };
   // Frozen: what is installed in the slot, `release` included, cannot be replaced.
-  const exchange: Exchange = Object.freeze(Object.assign(call, { release, keysPeers: true as const }));
+  const exchange: Exchange = Object.freeze(Object.assign(call, { release, keysPeers: true as const, readText }));
 
   return {
     exchange,

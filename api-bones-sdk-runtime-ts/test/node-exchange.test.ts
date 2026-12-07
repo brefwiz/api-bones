@@ -6,7 +6,7 @@ import * as net from "node:net";
 import type { AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { X509Certificate } from "node:crypto";
+import { randomUUID, X509Certificate } from "node:crypto";
 import * as tls from "node:tls";
 import { promisify } from "node:util";
 import * as v8 from "node:v8";
@@ -885,6 +885,23 @@ describe("releasing an owner", () => {
   it("cannot be replaced on the exchange", () => {
     expect(Object.isFrozen(host.exchange)).toBe(true);
     expect(host.exchange.keysPeers).toBe(true);
+  });
+});
+
+describe("reading a file for the core", () => {
+  it("answers the current text of a file and null for one it cannot read", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "abx-"));
+    const path = join(directory, "token");
+    try {
+      await expect(host.exchange.readText(path)).resolves.toBeNull();
+      await expect(host.exchange.readText(directory)).resolves.toBeNull();
+      for (const content of [`dummy-${randomUUID()}\n`, `dummy-${randomUUID()}\n`]) {
+        writeFileSync(path, content);
+        expect((await host.exchange.readText(path)) === content).toBe(true);
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });
 

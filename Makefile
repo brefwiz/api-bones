@@ -399,9 +399,6 @@ e2e-lane-kotlin: ci-e2e-kotlin-lane ci-e2e-ffi-lane ## The Kotlin sdk-call lane 
 e2e-contract-rust: export CARGO_PROFILE_DEV_DEBUG := 0
 e2e-contract-rust: export CARGO_PROFILE_TEST_DEBUG := 0
 e2e-contract-rust: export CUCUMBER_OUT_JUNIT := $(CURDIR)/target/cucumber-junit-contract.xml
-# The Workload API socket the connect_ambient_peer scenarios serve; the transport
-# reads it from the environment. A unix socket path is length-limited.
-e2e-contract-rust: export SPIFFE_ENDPOINT_SOCKET := unix:///tmp/api-bones-ambient-peer.sock
 e2e-contract-rust: ## The Gherkin contracts of api-bones-contract-rust (gate-e2e-0)
 	cargo test --locked --no-run --timings -p api-bones-contract-rust --tests
 	# The step lane's own unit tests, over its generated stream response type.

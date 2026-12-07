@@ -99,8 +99,7 @@ const held = (): Host => {
 /** Starts the real fixture on a free loopback port and answers its address. */
 async function fixture(label: string): Promise<{ child: ChildProcess; address: URL }> {
   const child = spawn(env("SDK_BROWSER_FIXTURE_BIN"), [], {
-    // Plain http on loopback: a Workload API socket in the CI environment would make the fixture terminate mTLS.
-    env: { ...process.env, SDK_CALL_FIXTURE_BIND: "127.0.0.1:0", SPIFFE_ENDPOINT_SOCKET: undefined },
+    env: { ...process.env, SDK_CALL_FIXTURE_BIND: "127.0.0.1:0" },
     stdio: ["ignore", "pipe", "inherit"],
   });
   const address = await new Promise<string>((done, fail) => {

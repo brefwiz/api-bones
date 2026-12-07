@@ -27,9 +27,9 @@ Feature: The SDK under Node reaches the fleet with its workload identity and the
     And the call is refused by the emitter "bones"
 
   @state:error
-  Scenario: A call to the fleet with no Workload API socket is refused
+  Scenario: A call to the fleet with no Workload API at the platform socket is refused
     Given the caller is anonymous
-    And the host names no Workload API socket
+    And there is no Workload API at the platform socket
     And the SDK is opened at "https://billing.prod.svc"
     When the caller gets the widget "w1" through the SDK
     Then the call is refused with the code "WORKLOAD_IDENTITY_UNAVAILABLE"
@@ -40,13 +40,34 @@ Feature: The SDK under Node reaches the fleet with its workload identity and the
   @state:error
   Scenario: A call to the fleet whose Workload API socket nothing listens on is refused
     Given the caller is anonymous
-    And the host names a Workload API socket nothing listens on
+    And nothing listens on the platform Workload API socket
     And the SDK is opened at "https://billing.prod.svc"
     When the caller gets the widget "w1" through the SDK
     Then the call is refused with the code "WORKLOAD_IDENTITY_UNAVAILABLE"
     And the call is refused with the platform code "SERVICE_UNAVAILABLE"
     And the call is refused with the Connect code "unavailable"
     And the call is refused by the emitter "bones"
+
+  @state:error
+  Scenario: The Workload API agent is sent the token the platform projects
+    Given the caller is anonymous
+    And an agent at the platform Workload API socket that answers 503
+    And the platform projects a workload token
+    And the SDK is opened at "https://billing.prod.svc"
+    When the caller gets the widget "w1" through the SDK
+    Then the call is refused with the code "WORKLOAD_IDENTITY_UNAVAILABLE"
+    And the refusal does not state the workload token
+    And the agent was sent the projected workload token
+
+  @state:error
+  Scenario: The Workload API agent is sent no token where the platform projects none
+    Given the caller is anonymous
+    And an agent at the platform Workload API socket that answers 503
+    And the platform projects no workload token
+    And the SDK is opened at "https://billing.prod.svc"
+    When the caller gets the widget "w1" through the SDK
+    Then the call is refused with the code "WORKLOAD_IDENTITY_UNAVAILABLE"
+    And the agent was sent no workload token
 
   @state:error
   Scenario Outline: A host that is not Node refuses a call to the fleet

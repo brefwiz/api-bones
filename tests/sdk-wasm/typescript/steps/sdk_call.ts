@@ -20,7 +20,7 @@ import type { Credential, CredentialAsk, SdkSession } from "@brefwiz/api-bones-s
 import { apiBonesSdk } from "@brefwiz/api-bones-test-service-sdk";
 
 import { Provider } from "../../../sdk-call/typescript/steps/provider_process.ts";
-import { AmbientContextManager, beginScenario, endScenario, installTracer, sdkOf as openSdk, settle } from "../../../sdk-call/typescript/steps/lane_support.ts";
+import { AmbientContextManager, beginScenario, endScenario, installTracer, settle } from "../../../sdk-call/typescript/steps/lane_support.ts";
 import type { Sdk, Settled } from "../../../sdk-call/typescript/steps/lane_support.ts";
 import type { View } from "../../../sdk-call/typescript/steps/object_support.ts";
 import { readFirstPage, refusalOf, shared, startServer, stopServer } from "../../../sdk-call/typescript/steps/shared_steps.ts";
@@ -28,7 +28,10 @@ import { readFirstPage, refusalOf, shared, startServer, stopServer } from "../..
 export { settle };
 
 /** The SDK the scenario opened, or one opened now from the caller's session. */
-export const sdkOf = (world: SdkCallWorld): Promise<Sdk> => openSdk(world, apiBonesSdk);
+export async function sdkOf(world: SdkCallWorld): Promise<Sdk> {
+  world.opened ??= await apiBonesSdk(world.session(), { baseUrl: world.provider.url, defaultPageSize: world.defaultPageSize });
+  return world.opened;
+}
 
 // --- the caller's tracer ---
 

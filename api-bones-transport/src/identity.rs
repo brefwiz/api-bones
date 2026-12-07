@@ -335,15 +335,12 @@ pub fn takes_node_exchange(bound: bool, scheme: &str, host: &str) -> bool {
         || !matches!(profile_of(scheme, host), Ok(Profile::Public))
 }
 
-/// The path of the unix socket a `SPIFFE_ENDPOINT_SOCKET` value names
-/// (`unix:///path` or `unix:/path`), or `None` for any other form.
-#[must_use]
-pub fn workload_socket(endpoint: &str) -> Option<&str> {
-    let path = endpoint
-        .strip_prefix("unix://")
-        .or_else(|| endpoint.strip_prefix("unix:"))?;
-    path.starts_with('/').then_some(path)
-}
+/// The Workload API socket the platform projects into every workload.
+pub const WORKLOAD_API_SOCKET: &str = "/var/run/brefwiz/workload-api/default/socket/agent.sock";
+
+/// The token the platform projects beside [`WORKLOAD_API_SOCKET`], presented to
+/// the agent with each Workload API call.
+pub const WORKLOAD_API_TOKEN: &str = "/var/run/brefwiz/workload-api/default/token/token";
 
 /// The globals a host defines when it is not Node although it has a `process`:
 /// a browser's window and worker scope, and Deno and Bun.
@@ -1014,19 +1011,17 @@ mod tests {
         );
     }
 
+    #[cfg(all(feature = "ambient", not(target_arch = "wasm32")))]
     #[test]
-    fn workload_socket_takes_unix_forms_only() {
+    fn both_targets_ask_the_same_platform_socket() {
         assert_eq!(
-            workload_socket("unix:///run/spire/agent.sock"),
-            Some("/run/spire/agent.sock")
+            WORKLOAD_API_SOCKET,
+            quorumauth_spiffe_client::WORKLOAD_API_SOCKET_DEFAULT
         );
         assert_eq!(
-            workload_socket("unix:/run/spire/agent.sock"),
-            Some("/run/spire/agent.sock")
+            WORKLOAD_API_TOKEN,
+            quorumauth_spiffe_client::WORKLOAD_API_TOKEN_DEFAULT
         );
-        for other in ["tcp://127.0.0.1:8081", "unix://relative/sock", "unix:", ""] {
-            assert_eq!(workload_socket(other), None, "{other}");
-        }
     }
 
     #[test]

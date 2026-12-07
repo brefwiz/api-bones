@@ -152,7 +152,7 @@ rule and one test corpus for native and wasm):
   raised at the handshake before the request.
 - **Hosts with no workload identity.** The UniFFI `FfiHost` of Kotlin, Swift,
   Python and Go carries no SVID, and Dart forwards to it. A native Rust
-  direct backend with no `SPIFFE_ENDPOINT_SOCKET`, a Node host with none, a
+  direct backend with no Workload API at the platform socket, a Node host with none, a
   Deno or Bun host, a Window and a Worker have none either. All of them refuse
   an in-fleet call `WORKLOAD_IDENTITY_UNAVAILABLE` before sending (PE (d)).
 - **Host profile.** Rust picks it from host globals: Window or Worker is the
@@ -198,9 +198,15 @@ only, so browser bundles never see `node:http2`):
   no handle that keeps the host process alive.
 - Who reset a stream is only stated where the Node lane can know it.
 - Rust speaks the SPIFFE Workload API itself over the Unix form (gRPC frames,
-  prost messages, `SPIFFE_ENDPOINT_SOCKET` through `process.env`), keeps the
+  prost messages, at the platform socket), keeps the
   X509-SVID stream open and bumps `generation` on each update. In-flight calls
   finish on their own generation.
+- Each time that stream opens, Rust asks `readText(path)` of the exchange for
+  the token the platform projects at
+  `/var/run/brefwiz/workload-api/default/token/token` and sends the trimmed text
+  as `x-brefwiz-workload-token`, on the Unix form only. `readText` resolves to
+  `null` for a missing or unreadable file and never throws, logs or caches. No
+  token, no header. The token is in no error text, detail or socket fact.
 - Bearer credentials stay `SessionSource.snapshot().token` (sdk-call C12); no
   knob replaces `with_bearer_token`.
 - `node-exchange` is a cargo feature that `api-bones-sdk` enables; it is off
@@ -211,8 +217,8 @@ fleet call is the sdk-call `get_widget` member at an in-fleet base address:
 
 | Target | Fleet call | Host with no workload identity |
 |---|---|---|
-| Rust | `widgets.get_widget(id).await?` | the direct backend with no `SPIFFE_ENDPOINT_SOCKET` |
-| TypeScript | `getWidget(id: string): Promise<Widget>` | `openSdk(session)` under Node with no `SPIFFE_ENDPOINT_SOCKET` |
+| Rust | `widgets.get_widget(id).await?` | the direct backend with no Workload API at the platform socket |
+| TypeScript | `getWidget(id: string): Promise<Widget>` | `openSdk(session)` under Node with no Workload API at the platform socket |
 | Kotlin | `suspend fun getWidget(id: String): Widget` | `FfiHost` (no workload identity) |
 | Swift | `func getWidget(id: String) async throws -> Widget` | `FfiHost` (no workload identity) |
 | Dart | `Future<Widget> getWidget(String id)` | the platform `FfiHost` behind Pigeon |

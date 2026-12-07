@@ -7,6 +7,7 @@
 //! Nothing here invents an answer: an op the SDK refuses is a refusal, and an
 //! op this backend cannot run is refused as an invalid argument.
 
+use api_bones_transport::identity::WORKLOAD_API_SOCKET;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -1090,10 +1091,18 @@ impl DirectBackend {
                 self.host.sign_in(subject, org, bearer.as_deref());
             }
             Op::HostAnonymous => self.host.anonymous.store(true, Ordering::SeqCst),
-            // A native direct backend with no `SPIFFE_ENDPOINT_SOCKET` holds
-            // no workload identity, and its call environment holds no host
-            // store: a bare fleet or host has nothing to switch off.
-            Op::FleetBare | Op::HostBare => {}
+            // A native direct backend with no Workload API at the platform
+            // socket holds no workload identity.
+            Op::FleetBare => {
+                if std::fs::symlink_metadata(WORKLOAD_API_SOCKET).is_ok() {
+                    return Err(Error::internal(format!(
+                        "a real Workload API is present at {WORKLOAD_API_SOCKET}"
+                    )));
+                }
+            }
+            // Its call environment holds no host store: a bare host has
+            // nothing to switch off.
+            Op::HostBare => {}
             Op::HostSource { mode } => self.host.set_source(mode),
             Op::HostTrace { trace, span } => {
                 *locked(&self.host.trace) = Some(format!("00-{trace}-{span}-01"));

@@ -11,6 +11,7 @@
  */
 
 import assert from "node:assert/strict";
+import { lstatSync } from "node:fs";
 
 import { Given, Then } from "@cucumber/cucumber";
 
@@ -21,11 +22,13 @@ Given("the SDK is opened at {string}", function (this: SdkCallWorld, baseUrl: st
   this.openAt = baseUrl;
 });
 
-// A Node host holds a workload identity only when a Workload API endpoint is
-// configured for the process; the lane configures none, so a host with no
-// workload identity is the host this lane already is.
+const PLATFORM_SOCKET = "/var/run/brefwiz/workload-api/default/socket/agent.sock";
+
+// A Node host holds a workload identity only when a Workload API answers at the
+// platform socket; this lane serves none.
 Given("the host has no workload identity", function (this: SdkCallWorld) {
   assert.equal(this.opened, undefined, "the host's identity is fixed before the SDK is opened");
+  assert.equal(lstatSync(PLATFORM_SOCKET, { throwIfNoEntry: false }), undefined, `a real Workload API is present at ${PLATFORM_SOCKET}`);
 });
 
 Then(
