@@ -3,6 +3,12 @@
 All notable changes to `api-bones-sdk-gen` are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [17.0.0] - 2026-12-08
+
+### Added
+
+- *(sdk-gen)* [**breaking**] keep test_only exports out of published packages
+
 ## [16.0.0] - 2026-12-07
 
 ### Added

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-08
+
+### Added
+
+- *(sdk-gen)* [**breaking**] keep test_only exports out of published packages
+
 ## [0.19.0] - 2026-12-07
 
 ### Added
