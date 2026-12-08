@@ -36,6 +36,12 @@ const BONES_DIGESTS: &[(&str, &str)] =
 
 /// The platform's own `(locale, json)` catalogs, sorted by locale: what a host
 /// that renders error text without this crate registers for `bones`.
+///
+/// Each `json` is one flat object of strings. The text of a code is at
+/// `bones.errors.<CODE>.title` and, when it has one, `.description`; `<CODE>`
+/// is a platform code ([`PLATFORM_CODES`](crate::PLATFORM_CODES)), a code the
+/// platform itself raises, or a canonical gRPC status name such as `NOT_FOUND`
+/// or `CANCELLED`. A key a locale does not hold is read from `en`.
 #[must_use]
 pub fn platform_catalogs() -> &'static [(&'static str, &'static str)] {
     EMBEDDED
