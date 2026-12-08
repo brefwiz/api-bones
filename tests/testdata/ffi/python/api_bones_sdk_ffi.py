@@ -496,9 +496,11 @@ def _uniffi_check_api_checksums(lib):
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_sdk_ffi_checksum_method_ffihost_unauthenticated() != 25891:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    if lib.uniffi_api_bones_sdk_ffi_checksum_method_ffihost_span_start() != 39924:
+    if lib.uniffi_api_bones_sdk_ffi_checksum_method_ffihost_locale() != 38539:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    if lib.uniffi_api_bones_sdk_ffi_checksum_method_ffihost_span_end() != 35788:
+    if lib.uniffi_api_bones_sdk_ffi_checksum_method_ffihost_span_start() != 27337:
+        raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    if lib.uniffi_api_bones_sdk_ffi_checksum_method_ffihost_span_end() != 41638:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_cancel() != 63833:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
@@ -814,10 +816,13 @@ _UNIFFI_CALLBACK_INTERFACE_API_BONES_SDK_FFI_FFI_HOST_METHOD1 = ctypes.CFUNCTYPE
 _UNIFFI_CALLBACK_INTERFACE_API_BONES_SDK_FFI_FFI_HOST_METHOD2 = ctypes.CFUNCTYPE(None,ctypes.c_uint64,ctypes.c_void_p,
     ctypes.POINTER(_UniffiRustCallStatus),
 )
-_UNIFFI_CALLBACK_INTERFACE_API_BONES_SDK_FFI_FFI_HOST_METHOD3 = ctypes.CFUNCTYPE(None,ctypes.c_uint64,_UniffiRustBuffer,ctypes.POINTER(_UniffiRustBuffer),
+_UNIFFI_CALLBACK_INTERFACE_API_BONES_SDK_FFI_FFI_HOST_METHOD3 = ctypes.CFUNCTYPE(None,ctypes.c_uint64,ctypes.POINTER(_UniffiRustBuffer),
     ctypes.POINTER(_UniffiRustCallStatus),
 )
-_UNIFFI_CALLBACK_INTERFACE_API_BONES_SDK_FFI_FFI_HOST_METHOD4 = ctypes.CFUNCTYPE(None,ctypes.c_uint64,_UniffiRustBuffer,ctypes.c_void_p,
+_UNIFFI_CALLBACK_INTERFACE_API_BONES_SDK_FFI_FFI_HOST_METHOD4 = ctypes.CFUNCTYPE(None,ctypes.c_uint64,_UniffiRustBuffer,ctypes.POINTER(_UniffiRustBuffer),
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UNIFFI_CALLBACK_INTERFACE_API_BONES_SDK_FFI_FFI_HOST_METHOD5 = ctypes.CFUNCTYPE(None,ctypes.c_uint64,_UniffiRustBuffer,ctypes.c_void_p,
     ctypes.POINTER(_UniffiRustCallStatus),
 )
 _UNIFFI_CALLBACK_INTERFACE_CLONE_API_BONES_SDK_FFI_FFI_HOST = ctypes.CFUNCTYPE(ctypes.c_uint64,ctypes.c_uint64,
@@ -831,8 +836,9 @@ class _UniffiVTableCallbackInterfaceApiBonesSdkFfiFfiHost(ctypes.Structure):
         ("credential", _UNIFFI_CALLBACK_INTERFACE_API_BONES_SDK_FFI_FFI_HOST_METHOD0),
         ("anonymous", _UNIFFI_CALLBACK_INTERFACE_API_BONES_SDK_FFI_FFI_HOST_METHOD1),
         ("unauthenticated", _UNIFFI_CALLBACK_INTERFACE_API_BONES_SDK_FFI_FFI_HOST_METHOD2),
-        ("span_start", _UNIFFI_CALLBACK_INTERFACE_API_BONES_SDK_FFI_FFI_HOST_METHOD3),
-        ("span_end", _UNIFFI_CALLBACK_INTERFACE_API_BONES_SDK_FFI_FFI_HOST_METHOD4),
+        ("locale", _UNIFFI_CALLBACK_INTERFACE_API_BONES_SDK_FFI_FFI_HOST_METHOD3),
+        ("span_start", _UNIFFI_CALLBACK_INTERFACE_API_BONES_SDK_FFI_FFI_HOST_METHOD4),
+        ("span_end", _UNIFFI_CALLBACK_INTERFACE_API_BONES_SDK_FFI_FFI_HOST_METHOD5),
     ]
 _UniffiLib.uniffi_api_bones_sdk_ffi_fn_init_callback_vtable_ffihost.argtypes = (
     ctypes.POINTER(_UniffiVTableCallbackInterfaceApiBonesSdkFfiFfiHost),
@@ -877,6 +883,11 @@ _UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffihost_unauthenticated.argtypes =
     ctypes.POINTER(_UniffiRustCallStatus),
 )
 _UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffihost_unauthenticated.restype = None
+_UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffihost_locale.argtypes = (
+    ctypes.c_uint64,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffihost_locale.restype = _UniffiRustBuffer
 _UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffihost_span_start.argtypes = (
     ctypes.c_uint64,
     _UniffiRustBuffer,
@@ -945,6 +956,9 @@ _UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffihost_anonymous.restype = 
 _UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffihost_unauthenticated.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffihost_unauthenticated.restype = ctypes.c_uint16
+_UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffihost_locale.argtypes = (
+)
+_UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffihost_locale.restype = ctypes.c_uint16
 _UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffihost_span_start.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffihost_span_start.restype = ctypes.c_uint16
@@ -1516,6 +1530,12 @@ class FfiHost():
         credential could not cure it.
 """
         raise NotImplementedError
+    def locale(self, ) -> typing.Optional[str]:
+        """
+        The language the caller wants answers in, as a language tag; `None`
+        names none. Asked once per call.
+"""
+        raise NotImplementedError
     def span_start(self, start: bytes) -> bytes:
         """
         A span began: the bytes of a `SpanStart`; answers a `SpanStarted`.
@@ -1609,6 +1629,22 @@ class FfiHostImpl(FfiHost):
         _uniffi_ffi_result = _uniffi_rust_call_with_error(
             _uniffi_error_converter,
             _UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffihost_unauthenticated,
+            *_uniffi_lowered_args,
+        )
+        return _uniffi_lift_return(_uniffi_ffi_result)
+    def locale(self, ) -> typing.Optional[str]:
+        """
+        The language the caller wants answers in, as a language tag; `None`
+        names none. Asked once per call.
+"""
+        _uniffi_lowered_args = (
+            self._uniffi_clone_handle(),
+        )
+        _uniffi_lift_return = _UniffiFfiConverterOptionalString.lift
+        _uniffi_error_converter = None
+        _uniffi_ffi_result = _uniffi_rust_call_with_error(
+            _uniffi_error_converter,
+            _UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffihost_locale,
             *_uniffi_lowered_args,
         )
         return _uniffi_lift_return(_uniffi_ffi_result)
@@ -1716,6 +1752,25 @@ class _UniffiTraitImplFfiHostImpl:
         )
 
     @_UNIFFI_CALLBACK_INTERFACE_API_BONES_SDK_FFI_FFI_HOST_METHOD3
+    def locale(
+            uniffi_handle,
+            uniffi_out_return,
+            uniffi_call_status_ptr,
+        ):
+        uniffi_obj = _UniffiFfiConverterTypeFfiHost._handle_map.get(uniffi_handle)
+        def make_call():
+            uniffi_args = ()
+            uniffi_method = uniffi_obj.locale
+            return uniffi_method(*uniffi_args)
+        def write_return_value(v):
+            uniffi_out_return[0] = _UniffiFfiConverterOptionalString.lower(v)
+        _uniffi_trait_interface_call(
+                uniffi_call_status_ptr.contents,
+                make_call,
+                write_return_value,
+        )
+
+    @_UNIFFI_CALLBACK_INTERFACE_API_BONES_SDK_FFI_FFI_HOST_METHOD4
     def span_start(
             uniffi_handle,
             start,
@@ -1735,7 +1790,7 @@ class _UniffiTraitImplFfiHostImpl:
                 write_return_value,
         )
 
-    @_UNIFFI_CALLBACK_INTERFACE_API_BONES_SDK_FFI_FFI_HOST_METHOD4
+    @_UNIFFI_CALLBACK_INTERFACE_API_BONES_SDK_FFI_FFI_HOST_METHOD5
     def span_end(
             uniffi_handle,
             end,
@@ -1769,6 +1824,7 @@ class _UniffiTraitImplFfiHostImpl:
         credential,
         anonymous,
         unauthenticated,
+        locale,
         span_start,
         span_end,
     )

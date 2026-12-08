@@ -418,6 +418,10 @@ impl FfiHost for TestHost {
         self.unauthenticated.fetch_add(1, Ordering::SeqCst);
     }
 
+    fn locale(&self) -> Option<String> {
+        None
+    }
+
     fn span_start(&self, start: Vec<u8>) -> Vec<u8> {
         lock(&self.spans).push(format!("start:{}", text_of(&start, 1)));
         lock(&self.span_bytes).push(start);

@@ -56,6 +56,9 @@ pub struct HostParts {
     /// What the env presents, or why it cannot; `None` when it presents no
     /// certificate of its own.
     pub client_identity: Option<Result<ClientPresentation, ConnectError>>,
+    /// The locale the env's calls ask their answers in; `None` when it names
+    /// no source.
+    pub locale: Option<api_bones_rt::SharedFn<(), Option<String>>>,
 }
 
 /// The PEM text a host states as its `clientIdentity` for what `parts` presents.
@@ -2409,6 +2412,15 @@ mod tests {
         assert!(parts.sink.is_none());
         assert!(parts.unauthenticated.is_none());
         assert!(HostParts::default().credentials.is_none());
+    }
+
+    #[test]
+    fn host_parts_share_the_locale_source_of_their_env() {
+        assert!(CallEnv::anonymous().host_parts().locale.is_none());
+        let parts = CallEnv::anonymous()
+            .with_locale(|| Some("fr".to_owned()))
+            .host_parts();
+        assert_eq!((parts.locale.expect("source"))(()).as_deref(), Some("fr"));
     }
 
     #[test]

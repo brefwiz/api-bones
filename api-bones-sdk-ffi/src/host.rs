@@ -40,6 +40,10 @@ pub trait FfiHost: Send + Sync {
     /// credential could not cure it.
     fn unauthenticated(&self);
 
+    /// The language the caller wants answers in, as a language tag; `None`
+    /// names none. Asked once per call.
+    fn locale(&self) -> Option<String>;
+
     /// A span began: the bytes of a `SpanStart`; answers a `SpanStarted`.
     fn span_start(&self, start: Vec<u8>) -> Vec<u8>;
 
@@ -113,7 +117,8 @@ impl SpanSink for HostSink {
 /// The env a host describes: its `credential` is read before every send and a
 /// failed or unreadable answer fails the call closed; an `anonymous` host
 /// presents no credential; `unauthenticated` is told of every refusal the
-/// host's own credential could not cure; the host receives the spans. Every
+/// host's own credential could not cure; `locale` names the language of each
+/// call; the host receives the spans. Every
 /// call shares the process's one revision cache, in the caller's own slot.
 /// Bind the env to its server with `CallEnv::at` before listing.
 #[must_use]
@@ -121,12 +126,19 @@ pub fn call_env(host: Arc<dyn FfiHost>) -> CallEnv {
     let anonymous = guarded(|| host.anonymous()).unwrap_or(false);
     let credentials = (!anonymous).then(|| HostCredential(Arc::clone(&host)));
     let notify = notifier(Arc::clone(&host));
+    let speaking = Arc::clone(&host);
     CallEnv::hosted(
         credentials,
         Arc::new(HostSink(host)),
         REVISIONS.clone(),
         notify,
     )
+    .with_locale(move || spoken(&*speaking))
+}
+
+/// The language the host names; a host that panics names none.
+fn spoken(host: &dyn FfiHost) -> Option<String> {
+    guarded(|| host.locale()).flatten()
 }
 
 /// Tells the host of an unauthenticated refusal.
@@ -180,6 +192,11 @@ pub(crate) mod tests {
             self.refusals.fetch_add(1, Ordering::SeqCst);
         }
 
+        fn locale(&self) -> Option<String> {
+            assert!(!self.panics, "sentinel-secret");
+            Some("fr".to_owned())
+        }
+
         fn span_start(&self, start: Vec<u8>) -> Vec<u8> {
             assert!(!self.panics, "sentinel-secret");
             self.started.lock().expect("lock").push(start);
@@ -190,6 +207,16 @@ pub(crate) mod tests {
             assert!(!self.panics, "sentinel-secret");
             self.ended.lock().expect("lock").push(end);
         }
+    }
+
+    #[test]
+    fn a_host_names_its_language_and_a_panicking_one_names_none() {
+        assert_eq!(spoken(&Scripted::default()).as_deref(), Some("fr"));
+        let panicking = Scripted {
+            panics: true,
+            ..Scripted::default()
+        };
+        assert_eq!(spoken(&panicking), None);
     }
 
     /// A `CredentialAnswer` naming an empty credential.

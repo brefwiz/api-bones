@@ -31,7 +31,7 @@ pub const SKIP_TAGS: [&str; 3] = ["wip", "skip", "ignore"];
 /// lane through `tests/sdk-call/typescript`, and for `sdk_host_interface` and
 /// `sdk_test_only` through the Rust cucumber target over its wire). No program
 /// is compiled for them, no golden is recorded and no generator plans them.
-pub const LITERAL_STEP_FEATURES: [&str; 14] = [
+pub const LITERAL_STEP_FEATURES: [&str; 16] = [
     "sdk_client_identity",
     "sdk_client_identity_fault",
     "sdk_cookie_jar",
@@ -40,6 +40,8 @@ pub const LITERAL_STEP_FEATURES: [&str; 14] = [
     "sdk_host_interface",
     "sdk_host_interface_fault",
     "sdk_list_collect",
+    "sdk_locale",
+    "sdk_locale_fault",
     "sdk_object",
     "sdk_object_credential",
     "sdk_object_hold",
@@ -1135,7 +1137,7 @@ mod tests {
     #[test]
     fn the_sdk_call_feature_compiles_and_validates() {
         let compiled = compile_feature("sdk_call", SDK_CALL).expect("every step has a row");
-        assert_eq!(compiled.program.scenarios.len(), 116);
+        assert_eq!(compiled.program.scenarios.len(), 118);
         let problems = validate_feature(&compiled);
         assert!(problems.is_empty(), "{problems:#?}");
     }

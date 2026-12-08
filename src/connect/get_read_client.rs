@@ -58,14 +58,15 @@ const MAX_PRIVATE_CACHE_TTL_SECONDS: u64 = 300;
 /// Longest cache lifetime a public read may declare.
 const MAX_PUBLIC_READ_AGE_SECONDS: u64 = 300;
 
-/// Headers a public read keeps: protocol negotiation, and `origin`. Nothing
-/// that identifies the caller survives.
+/// Headers a public read keeps: protocol negotiation, the language asked for,
+/// and `origin`. Nothing that identifies the caller survives.
 ///
 /// `origin` is not a credential: a browser sets it itself on a cross-origin
 /// request, it names the embedding site and never the caller, and the lane's
 /// origin rule needs it to admit or refuse that site. The lane still carries
 /// no identity.
-const PUBLIC_LANE_HEADERS: [&str; 4] = [
+const PUBLIC_LANE_HEADERS: [&str; 5] = [
+    "accept-language",
     "connect-protocol-version",
     "connect-timeout-ms",
     "accept-encoding",
@@ -1036,6 +1037,7 @@ mod tests {
             ("origin", "https://embedder.example"),
             ("connect-timeout-ms", "1500"),
             ("accept-encoding", "gzip"),
+            ("accept-language", "fr-CA"),
         ] {
             request.headers_mut().insert(name, value.parse().unwrap());
         }
@@ -1048,8 +1050,9 @@ mod tests {
         names
     }
 
-    const PROTOCOL_HEADERS: [&str; 4] = [
+    const PROTOCOL_HEADERS: [&str; 5] = [
         "accept-encoding",
+        "accept-language",
         "connect-protocol-version",
         "connect-timeout-ms",
         "origin",

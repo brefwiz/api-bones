@@ -125,6 +125,9 @@ pub type Notify = Arc<dyn Fn()>;
 pub type PageSend<Req, Resp> =
     SharedFn<(Req, Attempt), BoxFuture<'static, Result<ListResponse<Resp>, ConnectError>>>;
 
+/// The locale a session names at the time it is asked.
+pub(crate) type LocaleSource = SharedFn<(), Option<String>>;
+
 /// The client identity a host states at the time it is asked.
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 pub(crate) type Restated = SharedFn<(), Option<Result<ClientPresentation, ConnectError>>>;
@@ -136,6 +139,8 @@ pub struct CallEnv {
     pub(crate) credentials: Arc<dyn CredentialSource>,
     pub(crate) tracer: Tracer,
     pub(crate) cache: Option<RevisionCache>,
+    /// The locale the env's calls ask their answers in.
+    pub(crate) locale: Option<LocaleSource>,
     /// What the env filled of `cache`; `credentials` reads through it.
     pub(crate) session: Option<Session>,
     /// The server the env's calls go to, as [`CallEnv::at`] parsed it. The
@@ -215,6 +220,7 @@ impl CallEnv {
             credentials: Arc::new(credentials),
             tracer: Tracer::default(),
             cache: None,
+            locale: None,
             session: None,
             origin: None,
             service_origin: None,
@@ -275,7 +281,7 @@ impl CallEnv {
 
     /// What a test lane's host answers from: the credential source (`None`
     /// for an anonymous env), the tracer's sink, the unauthenticated notifier
-    /// the cookie jar and the client identity.
+    /// the cookie jar, the client identity and the locale source.
     #[cfg(all(feature = "testkit", not(target_arch = "wasm32")))]
     #[must_use]
     pub fn host_parts(&self) -> crate::lane::HostParts {
@@ -286,6 +292,7 @@ impl CallEnv {
             relayed: self.relayed.clone(),
             cookie_jar: self.jar.clone(),
             client_identity: self.presentation.clone(),
+            locale: self.locale.clone(),
         }
     }
 
@@ -293,6 +300,20 @@ impl CallEnv {
     #[must_use]
     pub fn with_tracer(mut self, tracer: Tracer) -> Self {
         self.tracer = tracer;
+        self
+    }
+
+    /// Asks for answers in the locale `source` names, sent as
+    /// `accept-language` in its canonical form. `source` is read once per
+    /// call, before the first send, and every retry and page of that call
+    /// keeps the answer; a list reads it when its first page is requested.
+    /// `None`, or text that is not a language tag, sends no header.
+    #[must_use]
+    pub fn with_locale(
+        mut self,
+        source: impl Fn() -> Option<String> + MaybeSend + MaybeSync + 'static,
+    ) -> Self {
+        self.locale = Some(Arc::new(move |()| source()));
         self
     }
 
@@ -889,8 +910,8 @@ impl Call {
     /// An env that carries a revision cache makes the walk revalidate: the
     /// first page asks the server to confirm the cached revision, and a
     /// confirmation replays the cached pages (`from_cache`). The cache is
-    /// scoped to the server, the route, the request without its page, and the
-    /// identity.
+    /// scoped to the server, the locale, the route, the request without its
+    /// page, and the identity.
     #[must_use]
     pub fn list<Req, Resp>(
         self,
@@ -904,7 +925,6 @@ impl Call {
         Resp: PagedResponse,
         Resp::Item: MaybeSend + MaybeSync + 'static,
     {
-        let key = self.cache_key(&request);
         let walk = match self.walk_span() {
             Ok(walk) => walk,
             Err(refusal) => return Handle::refused(refusal),
@@ -971,35 +991,6 @@ impl Call {
                 })
             },
         );
-        let pages = match (cache, key) {
-            (Some(cache), Some(key)) => {
-                let revalidating: MetadataFetch<Req, Resp> =
-                    Arc::new(move |request, list| fetch(request, Some(list)));
-                PageCall::generated(
-                    route.method,
-                    idempotency,
-                    revalidating,
-                    request,
-                    cache,
-                    cache_identity,
-                    &key,
-                )
-                .refusals(Arc::new(move |error: &ConnectError| {
-                    run::refused_credential(&*credentials, error)
-                        || refusal::is_identity_changed(error)
-                }))
-            }
-            _ => PageCall::new(
-                route.method,
-                idempotency,
-                Arc::new(move |request| {
-                    let page = fetch(request, None);
-                    Box::pin(async move { page.await.map(|answer| answer.body) })
-                }),
-                request,
-            ),
-        }
-        .options(options);
         // The prefetch a caller sets on the handle is read when the first page
         // is requested.
         // Held to 0 or 1: the cell's top values mean "unset" and "first page".
@@ -1007,33 +998,46 @@ impl Call {
         let (env, identity, abort) = checks;
         let (own_env, own_identity) = (env.clone(), Arc::clone(&identity));
         let pages = handle::opened_late(Arc::clone(&ahead), move |reading| {
-            let pages = handle::read_pages(pages, reading);
+            // The walk's language is read here, as its first page is
+            // requested, so what it caches is keyed by what it asks for.
+            let language = own_identity.language(own_env.locale.as_ref());
+            let key = cache_key(&own_env, route, language, &request);
+            let call = match (cache, key) {
+                (Some(cache), Some(key)) => {
+                    let revalidating: MetadataFetch<Req, Resp> =
+                        Arc::new(move |request, list| fetch(request, Some(list)));
+                    PageCall::generated(
+                        route.method,
+                        idempotency,
+                        revalidating,
+                        request,
+                        cache,
+                        cache_identity,
+                        &key,
+                    )
+                    .refusals(Arc::new(move |error: &ConnectError| {
+                        run::refused_credential(&*credentials, error)
+                            || refusal::is_identity_changed(error)
+                    }))
+                }
+                _ => PageCall::new(
+                    route.method,
+                    idempotency,
+                    Arc::new(move |request| {
+                        let page = fetch(request, None);
+                        Box::pin(async move { page.await.map(|answer| answer.body) })
+                    }),
+                    request,
+                ),
+            }
+            .options(options);
+            let pages = handle::read_pages(call, reading);
             Box::pin(stream::once(started(own_env, own_identity, abort, pages)).flatten())
         });
         // A page fetched ahead was fetched as whoever the caller was then.
         Handle::new(identity::checked(pages, env, identity), walk)
             .reading_ahead(ahead)
             .recording(latest)
-    }
-
-    /// What a revision cache entry of this list is keyed on: the length-prefixed
-    /// origin, the route, then the request with its page cleared. The zero byte
-    /// ends the route name, so no request encoding can extend it into another
-    /// route. An env bound to no origin has no key: its lists are not cached.
-    fn cache_key<Req: PagedRequest + CanonicalPagedRequest>(
-        &self,
-        request: &Req,
-    ) -> Option<Vec<u8>> {
-        self.env.cache.as_ref()?;
-        let origin = self.env.origin.as_deref()?;
-        let mut bare = request.clone();
-        bare.set_page("", None);
-        let mut key = (origin.len() as u64).to_le_bytes().to_vec();
-        key.extend_from_slice(origin.as_bytes());
-        key.extend_from_slice(self.route.name().as_bytes());
-        key.push(0);
-        key.extend_from_slice(&bare.encode());
-        Some(key)
     }
 
     /// The `internal` span of everything the call does.
@@ -1065,6 +1069,32 @@ impl Call {
         };
         Handle::new(items, walk).recording(latest)
     }
+}
+
+/// What a revision cache entry of a list is keyed on: the length-prefixed
+/// origin, the length-prefixed locale (empty when none is asked for), the
+/// route, then the request with its page cleared. The zero byte ends the route
+/// name, so no request encoding can extend it into another route. An env bound
+/// to no origin has no key: its lists are not cached.
+fn cache_key<Req: PagedRequest + CanonicalPagedRequest>(
+    env: &CallEnv,
+    route: Route,
+    language: Option<&str>,
+    request: &Req,
+) -> Option<Vec<u8>> {
+    env.cache.as_ref()?;
+    let origin = env.origin.as_deref()?;
+    let mut bare = request.clone();
+    bare.set_page("", None);
+    let mut key = Vec::new();
+    for part in [origin, language.unwrap_or_default()] {
+        key.extend_from_slice(&(part.len() as u64).to_le_bytes());
+        key.extend_from_slice(part.as_bytes());
+    }
+    key.extend_from_slice(route.name().as_bytes());
+    key.push(0);
+    key.extend_from_slice(&bare.encode());
+    Some(key)
 }
 
 /// `pages` once the walk's identity is captured, inside one call budget and

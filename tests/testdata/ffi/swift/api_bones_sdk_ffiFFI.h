@@ -266,14 +266,21 @@ typedef void (*UniffiCallbackInterfaceFfiHostMethod2)(uint64_t, void* _Nonnull,
 #endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_FFI_HOST_METHOD3
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_FFI_HOST_METHOD3
-typedef void (*UniffiCallbackInterfaceFfiHostMethod3)(uint64_t, RustBuffer, RustBuffer* _Nonnull, 
+typedef void (*UniffiCallbackInterfaceFfiHostMethod3)(uint64_t, RustBuffer* _Nonnull, 
         RustCallStatus *_Nonnull uniffiCallStatus
     );
 
 #endif
 #ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_FFI_HOST_METHOD4
 #define UNIFFI_FFIDEF_CALLBACK_INTERFACE_FFI_HOST_METHOD4
-typedef void (*UniffiCallbackInterfaceFfiHostMethod4)(uint64_t, RustBuffer, void* _Nonnull, 
+typedef void (*UniffiCallbackInterfaceFfiHostMethod4)(uint64_t, RustBuffer, RustBuffer* _Nonnull, 
+        RustCallStatus *_Nonnull uniffiCallStatus
+    );
+
+#endif
+#ifndef UNIFFI_FFIDEF_CALLBACK_INTERFACE_FFI_HOST_METHOD5
+#define UNIFFI_FFIDEF_CALLBACK_INTERFACE_FFI_HOST_METHOD5
+typedef void (*UniffiCallbackInterfaceFfiHostMethod5)(uint64_t, RustBuffer, void* _Nonnull, 
         RustCallStatus *_Nonnull uniffiCallStatus
     );
 
@@ -286,8 +293,9 @@ typedef struct UniffiVTableCallbackInterfaceFfiHost {
     UniffiCallbackInterfaceFfiHostMethod0 _Nonnull credential;
     UniffiCallbackInterfaceFfiHostMethod1 _Nonnull anonymous;
     UniffiCallbackInterfaceFfiHostMethod2 _Nonnull unauthenticated;
-    UniffiCallbackInterfaceFfiHostMethod3 _Nonnull spanStart;
-    UniffiCallbackInterfaceFfiHostMethod4 _Nonnull spanEnd;
+    UniffiCallbackInterfaceFfiHostMethod3 _Nonnull locale;
+    UniffiCallbackInterfaceFfiHostMethod4 _Nonnull spanStart;
+    UniffiCallbackInterfaceFfiHostMethod5 _Nonnull spanEnd;
 } UniffiVTableCallbackInterfaceFfiHost;
 
 #endif
@@ -344,6 +352,11 @@ int8_t uniffi_api_bones_sdk_ffi_fn_method_ffihost_anonymous(uint64_t ptr, RustCa
 #ifndef UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_FN_METHOD_FFIHOST_UNAUTHENTICATED
 #define UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_FN_METHOD_FFIHOST_UNAUTHENTICATED
 void uniffi_api_bones_sdk_ffi_fn_method_ffihost_unauthenticated(uint64_t ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_FN_METHOD_FFIHOST_LOCALE
+#define UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_FN_METHOD_FFIHOST_LOCALE
+RustBuffer uniffi_api_bones_sdk_ffi_fn_method_ffihost_locale(uint64_t ptr, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_FN_METHOD_FFIHOST_SPAN_START
@@ -712,6 +725,12 @@ uint16_t uniffi_api_bones_sdk_ffi_checksum_method_ffihost_anonymous(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_CHECKSUM_METHOD_FFIHOST_UNAUTHENTICATED
 #define UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_CHECKSUM_METHOD_FFIHOST_UNAUTHENTICATED
 uint16_t uniffi_api_bones_sdk_ffi_checksum_method_ffihost_unauthenticated(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_CHECKSUM_METHOD_FFIHOST_LOCALE
+#define UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_CHECKSUM_METHOD_FFIHOST_LOCALE
+uint16_t uniffi_api_bones_sdk_ffi_checksum_method_ffihost_locale(void
     
 );
 #endif

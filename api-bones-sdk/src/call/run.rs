@@ -204,6 +204,7 @@ impl Plan<'_> {
         let source: &dyn CredentialSource = &*self.env.credentials;
         let guard = walk.get(source, self.batch).await?;
         self.env.record(walk);
+        let language = walk.language(self.env.locale.as_ref());
         let baggage = baggage::parse(self.parent.baggage.as_deref());
         let trace = trace_headers(span, baggage.as_ref());
         let stated = (!self.stream).then_some(Deadline(self.deadline));
@@ -238,6 +239,7 @@ impl Plan<'_> {
                             jar.clone(),
                             presentation.clone(),
                         )?
+                        .speaking(language)
                         .pinned(peers::carried(declared, &credential.headers)?)
                         .background(self.env.background);
                         *carried.lock().unwrap_or_else(PoisonError::into_inner) = Some(credential);
@@ -408,6 +410,7 @@ fn trace_headers(span: &ActiveSpan, baggage: Option<&Baggage>) -> Vec<HeaderPair
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
 
     use api_bones::connect::Idempotency;
     use api_bones::connect::SendsThrough;
@@ -551,20 +554,67 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_credential_that_names_a_trace_header_makes_no_send() {
-        let sends = AtomicBool::new(false);
-        let refused = env("Baggage")
-            .call("acme.v1.Widgets", "GetWidget")
-            .unary(Idempotency::NoSideEffects, |_| {
-                sends.store(true, Ordering::SeqCst);
-                std::future::ready(Ok::<u32, ConnectError>(7))
-            })
-            .await
-            .expect_err("refused");
-        assert_eq!(
-            refused.code,
-            Error::from(ConnectError::failed_precondition("x")).code
-        );
-        assert!(!sends.load(Ordering::SeqCst));
+    async fn a_call_reads_its_locale_once_and_every_send_asks_for_it() {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&reads);
+        let env = env("x-session").with_locale(move || {
+            let read = counted.fetch_add(1, Ordering::SeqCst);
+            Some(["pt_BR", "fr"][read.min(1)].to_owned())
+        });
+        for (expected, calls) in [(b"pt-BR".as_slice(), 1), (b"fr".as_slice(), 2)] {
+            let seen = Mutex::new(Vec::new());
+            env.call("acme.v1.Widgets", "GetWidget")
+                .unary(Idempotency::NoSideEffects, |attempt| {
+                    let mut seen = seen.lock().expect("seen");
+                    seen.push(attempt.headers().to_vec());
+                    std::future::ready(match seen.len() {
+                        1 => Err(ConnectError::unavailable("busy")),
+                        _ => Ok(7),
+                    })
+                })
+                .await
+                .expect("retried");
+            for headers in seen.into_inner().expect("seen") {
+                assert_eq!(named(&headers, "accept-language"), [expected]);
+            }
+            assert_eq!(reads.load(Ordering::SeqCst), calls);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_locale_that_is_absent_or_no_language_tag_sends_no_header() {
+        for named_locale in [None, Some(""), Some("not a tag")] {
+            let env = env("x-session").with_locale(move || named_locale.map(ToOwned::to_owned));
+            env.call("acme.v1.Widgets", "GetWidget")
+                .unary(Idempotency::NoSideEffects, |attempt| {
+                    assert_eq!(
+                        named(attempt.headers(), "accept-language"),
+                        [] as [&[u8]; 0]
+                    );
+                    std::future::ready(Ok::<u32, ConnectError>(7))
+                })
+                .await
+                .expect("sent");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_credential_that_names_a_header_the_call_writes_makes_no_send() {
+        for header in ["Baggage", "Accept-Language"] {
+            let sends = AtomicBool::new(false);
+            let refused = env(header)
+                .call("acme.v1.Widgets", "GetWidget")
+                .unary(Idempotency::NoSideEffects, |_| {
+                    sends.store(true, Ordering::SeqCst);
+                    std::future::ready(Ok::<u32, ConnectError>(7))
+                })
+                .await
+                .expect_err("refused");
+            assert_eq!(
+                refused.code,
+                Error::from(ConnectError::failed_precondition("x")).code
+            );
+            assert!(!sends.load(Ordering::SeqCst), "{header}");
+        }
     }
 }

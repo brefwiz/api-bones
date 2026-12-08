@@ -118,6 +118,11 @@ path = "tests/literal_sdk_list_collect.rs"
 harness = false
 
 [[test]]
+name = "sdk_locale"
+path = "tests/literal_sdk_locale.rs"
+harness = false
+
+[[test]]
 name = "sdk_host_capability"
 path = "tests/literal_sdk_host_capability.rs"
 harness = false

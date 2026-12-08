@@ -263,6 +263,10 @@ impl FfiHost for SharedHost {
         locked(&self.state).told += 1;
     }
 
+    fn locale(&self) -> Option<String> {
+        None
+    }
+
     fn span_start(&self, start: Vec<u8>) -> Vec<u8> {
         let started = self.start(&start);
         bpb::SpanStarted {

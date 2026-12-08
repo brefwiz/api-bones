@@ -5,6 +5,8 @@ export interface Seen {
   traceparent: string;
   /** The `baggage` header; absent when the request carried none. */
   baggage?: string;
+  /** The `accept-language` header; absent when the request named no language. */
+  acceptLanguage?: string;
   /** The `authorization` header; empty when the request carried none. */
   authorization: string;
   timeoutMs: number;

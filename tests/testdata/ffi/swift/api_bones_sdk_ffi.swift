@@ -750,6 +750,12 @@ public protocol FfiHost: AnyObject, Sendable {
     func unauthenticated() 
     
     /**
+     * The language the caller wants answers in, as a language tag; `None`
+     * names none. Asked once per call.
+     */
+    func locale()  -> String?
+    
+    /**
      * A span began: the bytes of a `SpanStart`; answers a `SpanStarted`.
      */
     func spanStart(start: Data)  -> Data
@@ -857,6 +863,18 @@ open func unauthenticated()  {try! rustCall() {
             self.uniffiCloneHandle(),$0
     )
 }
+}
+    
+    /**
+     * The language the caller wants answers in, as a language tag; `None`
+     * names none. Asked once per call.
+     */
+open func locale() -> String?  {
+    return try!  FfiConverterOptionString.lift(try! rustCall() {
+    uniffi_api_bones_sdk_ffi_fn_method_ffihost_locale(
+            self.uniffiCloneHandle(),$0
+    )
+})
 }
     
     /**
@@ -973,6 +991,28 @@ fileprivate struct UniffiCallbackInterfaceFfiHost {
 
             
             let writeReturn = { () }
+            uniffiTraitInterfaceCall(
+                callStatus: uniffiCallStatus,
+                makeCall: makeCall,
+                writeReturn: writeReturn
+            )
+        },
+        locale: { (
+            uniffiHandle: UInt64,
+            uniffiOutReturn: UnsafeMutablePointer<RustBuffer>,
+            uniffiCallStatus: UnsafeMutablePointer<RustCallStatus>
+        ) in
+            let makeCall = {
+                () throws -> String? in
+                guard let uniffiObj = try? FfiConverterTypeFfiHost.handleMap.get(handle: uniffiHandle) else {
+                    throw UniffiInternalError.unexpectedStaleHandle
+                }
+                return uniffiObj.locale(
+                )
+            }
+
+            
+            let writeReturn = { uniffiOutReturn.pointee = FfiConverterOptionString.lower($0) }
             uniffiTraitInterfaceCall(
                 callStatus: uniffiCallStatus,
                 makeCall: makeCall,
@@ -1762,10 +1802,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_api_bones_sdk_ffi_checksum_method_ffihost_unauthenticated() != 25891) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_api_bones_sdk_ffi_checksum_method_ffihost_span_start() != 39924) {
+    if (uniffi_api_bones_sdk_ffi_checksum_method_ffihost_locale() != 38539) {
         return InitializationResult.apiChecksumMismatch
     }
-    if (uniffi_api_bones_sdk_ffi_checksum_method_ffihost_span_end() != 35788) {
+    if (uniffi_api_bones_sdk_ffi_checksum_method_ffihost_span_start() != 27337) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_sdk_ffi_checksum_method_ffihost_span_end() != 41638) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_cancel() != 63833) {

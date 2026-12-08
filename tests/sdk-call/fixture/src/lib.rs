@@ -16,6 +16,7 @@ pub mod front;
 pub mod mutual;
 pub mod ops;
 pub mod paging;
+pub mod public_lane;
 pub mod redirect;
 pub mod scenario;
 pub mod services;

@@ -630,20 +630,24 @@ internal interface UniffiCallbackInterfaceFfiHostMethod2 : com.sun.jna.Callback 
     fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceFfiHostMethod3 : com.sun.jna.Callback {
-    fun callback(`uniffiHandle`: Long,`start`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+    fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
 }
 internal interface UniffiCallbackInterfaceFfiHostMethod4 : com.sun.jna.Callback {
+    fun callback(`uniffiHandle`: Long,`start`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,)
+}
+internal interface UniffiCallbackInterfaceFfiHostMethod5 : com.sun.jna.Callback {
     fun callback(`uniffiHandle`: Long,`end`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,)
 }
-@Structure.FieldOrder("uniffiFree", "uniffiClone", "credential", "anonymous", "unauthenticated", "spanStart", "spanEnd")
+@Structure.FieldOrder("uniffiFree", "uniffiClone", "credential", "anonymous", "unauthenticated", "locale", "spanStart", "spanEnd")
 internal open class UniffiVTableCallbackInterfaceFfiHost(
     @JvmField internal var `uniffiFree`: UniffiCallbackInterfaceFree? = null,
     @JvmField internal var `uniffiClone`: UniffiCallbackInterfaceClone? = null,
     @JvmField internal var `credential`: UniffiCallbackInterfaceFfiHostMethod0? = null,
     @JvmField internal var `anonymous`: UniffiCallbackInterfaceFfiHostMethod1? = null,
     @JvmField internal var `unauthenticated`: UniffiCallbackInterfaceFfiHostMethod2? = null,
-    @JvmField internal var `spanStart`: UniffiCallbackInterfaceFfiHostMethod3? = null,
-    @JvmField internal var `spanEnd`: UniffiCallbackInterfaceFfiHostMethod4? = null,
+    @JvmField internal var `locale`: UniffiCallbackInterfaceFfiHostMethod3? = null,
+    @JvmField internal var `spanStart`: UniffiCallbackInterfaceFfiHostMethod4? = null,
+    @JvmField internal var `spanEnd`: UniffiCallbackInterfaceFfiHostMethod5? = null,
 ) : Structure() {
     class UniffiByValue(
         `uniffiFree`: UniffiCallbackInterfaceFree? = null,
@@ -651,9 +655,10 @@ internal open class UniffiVTableCallbackInterfaceFfiHost(
         `credential`: UniffiCallbackInterfaceFfiHostMethod0? = null,
         `anonymous`: UniffiCallbackInterfaceFfiHostMethod1? = null,
         `unauthenticated`: UniffiCallbackInterfaceFfiHostMethod2? = null,
-        `spanStart`: UniffiCallbackInterfaceFfiHostMethod3? = null,
-        `spanEnd`: UniffiCallbackInterfaceFfiHostMethod4? = null,
-    ): UniffiVTableCallbackInterfaceFfiHost(`uniffiFree`,`uniffiClone`,`credential`,`anonymous`,`unauthenticated`,`spanStart`,`spanEnd`,), Structure.ByValue
+        `locale`: UniffiCallbackInterfaceFfiHostMethod3? = null,
+        `spanStart`: UniffiCallbackInterfaceFfiHostMethod4? = null,
+        `spanEnd`: UniffiCallbackInterfaceFfiHostMethod5? = null,
+    ): UniffiVTableCallbackInterfaceFfiHost(`uniffiFree`,`uniffiClone`,`credential`,`anonymous`,`unauthenticated`,`locale`,`spanStart`,`spanEnd`,), Structure.ByValue
 
    internal fun uniffiSetValue(other: UniffiVTableCallbackInterfaceFfiHost) {
         `uniffiFree` = other.`uniffiFree`
@@ -661,6 +666,7 @@ internal open class UniffiVTableCallbackInterfaceFfiHost(
         `credential` = other.`credential`
         `anonymous` = other.`anonymous`
         `unauthenticated` = other.`unauthenticated`
+        `locale` = other.`locale`
         `spanStart` = other.`spanStart`
         `spanEnd` = other.`spanEnd`
     }
@@ -704,6 +710,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_api_bones_sdk_ffi_checksum_method_ffihost_anonymous(
     ): Int
     external fun uniffi_api_bones_sdk_ffi_checksum_method_ffihost_unauthenticated(
+    ): Int
+    external fun uniffi_api_bones_sdk_ffi_checksum_method_ffihost_locale(
     ): Int
     external fun uniffi_api_bones_sdk_ffi_checksum_method_ffihost_span_start(
     ): Int
@@ -762,6 +770,8 @@ internal object UniffiLib {
     ): Byte
     external fun uniffi_api_bones_sdk_ffi_fn_method_ffihost_unauthenticated(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): Unit
+    external fun uniffi_api_bones_sdk_ffi_fn_method_ffihost_locale(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
+    ): RustBuffer.ByValue
     external fun uniffi_api_bones_sdk_ffi_fn_method_ffihost_span_start(`ptr`: Long,`start`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_api_bones_sdk_ffi_fn_method_ffihost_span_end(`ptr`: Long,`end`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -929,10 +939,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_api_bones_sdk_ffi_checksum_method_ffihost_unauthenticated() != 25891) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_api_bones_sdk_ffi_checksum_method_ffihost_span_start() != 39924) {
+    if (lib.uniffi_api_bones_sdk_ffi_checksum_method_ffihost_locale() != 38539) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if (lib.uniffi_api_bones_sdk_ffi_checksum_method_ffihost_span_end() != 35788) {
+    if (lib.uniffi_api_bones_sdk_ffi_checksum_method_ffihost_span_start() != 27337) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_api_bones_sdk_ffi_checksum_method_ffihost_span_end() != 41638) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_cancel() != 63833) {
@@ -1767,6 +1780,12 @@ public interface FfiHost {
     fun `unauthenticated`()
     
     /**
+     * The language the caller wants answers in, as a language tag; `None`
+     * names none. Asked once per call.
+     */
+    fun `locale`(): kotlin.String?
+    
+    /**
      * A span began: the bytes of a `SpanStart`; answers a `SpanStarted`.
      */
     fun `spanStart`(`start`: kotlin.ByteArray): kotlin.ByteArray
@@ -1938,6 +1957,23 @@ open class FfiHostImpl: Disposable, AutoCloseable, FfiHost
 
     
     /**
+     * The language the caller wants answers in, as a language tag; `None`
+     * names none. Asked once per call.
+     */override fun `locale`(): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffihost_locale(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * A span began: the bytes of a `SpanStart`; answers a `SpanStarted`.
      */override fun `spanStart`(`start`: kotlin.ByteArray): kotlin.ByteArray {
             return FfiConverterByteArray.lift(
@@ -2024,7 +2060,18 @@ internal object uniffiCallbackInterfaceFfiHost {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `spanStart`: UniffiCallbackInterfaceFfiHostMethod3 {
+    internal object `locale`: UniffiCallbackInterfaceFfiHostMethod3 {
+        override fun callback(`uniffiHandle`: Long,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
+            val uniffiObj = FfiConverterTypeFfiHost.handleMap.get(uniffiHandle)
+            val makeCall = { ->
+                uniffiObj.`locale`(
+                )
+            }
+            val writeReturn = { value: kotlin.String? -> uniffiOutReturn.setValue(FfiConverterOptionalString.lower(value)) }
+            uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
+        }
+    }
+    internal object `spanStart`: UniffiCallbackInterfaceFfiHostMethod4 {
         override fun callback(`uniffiHandle`: Long,`start`: RustBuffer.ByValue,`uniffiOutReturn`: RustBuffer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeFfiHost.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -2036,7 +2083,7 @@ internal object uniffiCallbackInterfaceFfiHost {
             uniffiTraitInterfaceCall(uniffiCallStatus, makeCall, writeReturn)
         }
     }
-    internal object `spanEnd`: UniffiCallbackInterfaceFfiHostMethod4 {
+    internal object `spanEnd`: UniffiCallbackInterfaceFfiHostMethod5 {
         override fun callback(`uniffiHandle`: Long,`end`: RustBuffer.ByValue,`uniffiOutReturn`: Pointer,uniffiCallStatus: UniffiRustCallStatus,) {
             val uniffiObj = FfiConverterTypeFfiHost.handleMap.get(uniffiHandle)
             val makeCall = { ->
@@ -2067,6 +2114,7 @@ internal object uniffiCallbackInterfaceFfiHost {
         `credential`,
         `anonymous`,
         `unauthenticated`,
+        `locale`,
         `spanStart`,
         `spanEnd`,
     )

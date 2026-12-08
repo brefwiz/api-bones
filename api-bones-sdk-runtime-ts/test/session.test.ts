@@ -34,6 +34,15 @@ describe("hostOf", () => {
     expect(hostOf({ credential: "anonymous" }, new JsSpanSink()).clientIdentity).toBeNull();
   });
 
+  it("forwards the session's locale source, or null when it names none", () => {
+    let picked: string | null = "fr";
+    const host = hostOf({ credential: "anonymous", locale: () => picked }, new JsSpanSink());
+    expect(host.locale?.()).toBe("fr");
+    picked = null;
+    expect(host.locale?.()).toBeNull();
+    expect(hostOf({ credential: "anonymous" }, new JsSpanSink()).locale).toBeNull();
+  });
+
   it("answers the credential of the session, passing it the ask", async () => {
     const seen: CredentialAsk[] = [];
     const signal = new AbortController().signal;

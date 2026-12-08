@@ -120,6 +120,8 @@ private final class SmokeHost: FfiHost, @unchecked Sendable {
 
     func unauthenticated() {}
 
+    func locale() -> String? { nil }
+
     func spanStart(start: Data) -> Data { Data() }
 
     func spanEnd(end: Data) {}

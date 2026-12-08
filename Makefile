@@ -311,6 +311,9 @@ LANE_TS_REGENERATED := api-bones-test-service-sdk-ts/l2-methods.json api-bones-t
 LANE_TS_DIST := $(LANE_WORK)/typescript/dist
 LANE_TS_WRAPPER := $(LANE_WORK)/typescript/wrapper
 LANE_TS_GENERATED := $(LANE_TS_WRAPPER)/test-only/dist/generated-l2
+# Each cargo test of the lane tees its output and exit status here; the recipe
+# prints every status and its failure lines last, where a log tail reads them.
+LANE_TS_RUNLOG := $(LANE_WORK)/typescript-runs
 # The lane's `testkit` wasm build keeps a target tree of its own: the one the
 # job's `ts-lanewasm` cache class restored, else a directory inside the cargo
 # target dir.
@@ -349,15 +352,22 @@ ci-e2e-typescript-lane: ## Run the sdk-call steps through the generated TypeScri
 	python3 $(TESTKIT_GUARD) --artifacts
 	rm -rf $(LANE_TS)/node_modules/@brefwiz/api-bones-test-service-sdk
 	cp -R $(LANE_TS_WRAPPER) $(LANE_TS)/node_modules/@brefwiz/api-bones-test-service-sdk
-	@set -u; status=0; \
-	SDK_LANE=typescript BREFWIZ_SDK_EVIDENCE=$(LANE_EVIDENCE)/typescript SDK_LANE_FEATURES="$(CURDIR)/$(LANE_FEATURES)" SDK_LANE_NODE_DISPATCH="$(CURDIR)/$(LANE_TS_DIST)/lane-typescript/LaneDispatch.js" \
-		cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call_direct || status=$$?; \
+	@set -u; status=0; rm -rf $(LANE_TS_RUNLOG); mkdir -p $(LANE_TS_RUNLOG); \
+	{ SDK_LANE=typescript BREFWIZ_SDK_EVIDENCE=$(LANE_EVIDENCE)/typescript SDK_LANE_FEATURES="$(CURDIR)/$(LANE_FEATURES)" SDK_LANE_NODE_DISPATCH="$(CURDIR)/$(LANE_TS_DIST)/lane-typescript/LaneDispatch.js" \
+		cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call_direct 2>&1; echo $$? > $(LANE_TS_RUNLOG)/direct.status; } | tee $(LANE_TS_RUNLOG)/direct.log; \
+	s=$$(cat $(LANE_TS_RUNLOG)/direct.status); test "$$s" = 0 || status=$$s; \
 	tar -czf target/sdk-evidence-typescript.tar.gz -C $(LANE_EVIDENCE)/typescript . -C $(CURDIR) $(LANE_TS_REGENERATED) ; \
-	SDK_LANE=typescript BREFWIZ_SDK_EVIDENCE=$(LANE_EVIDENCE)/typescript-host-interface SDK_LANE_NODE_DISPATCH="$(CURDIR)/$(LANE_TS_DIST)/lane-typescript/LaneDispatch.js" \
-		cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_host_interface_lane || status=$$?; \
+	{ SDK_LANE=typescript BREFWIZ_SDK_EVIDENCE=$(LANE_EVIDENCE)/typescript-host-interface SDK_LANE_NODE_DISPATCH="$(CURDIR)/$(LANE_TS_DIST)/lane-typescript/LaneDispatch.js" \
+		cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_host_interface_lane 2>&1; echo $$? > $(LANE_TS_RUNLOG)/host-interface.status; } | tee $(LANE_TS_RUNLOG)/host-interface.log; \
+	s=$$(cat $(LANE_TS_RUNLOG)/host-interface.status); test "$$s" = 0 || status=$$s; \
 	tar -czf target/sdk-evidence-typescript-host-interface.tar.gz -C $(LANE_EVIDENCE)/typescript-host-interface . ; \
-	SDK_LANE=typescript BREFWIZ_SDK_EVIDENCE=$(LANE_EVIDENCE)/typescript-test-only SDK_LANE_NODE_DISPATCH="$(CURDIR)/$(LANE_TS_DIST)/lane-typescript/LaneDispatch.js" \
-		cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_test_only_lane || status=$$?; \
+	{ SDK_LANE=typescript BREFWIZ_SDK_EVIDENCE=$(LANE_EVIDENCE)/typescript-test-only SDK_LANE_NODE_DISPATCH="$(CURDIR)/$(LANE_TS_DIST)/lane-typescript/LaneDispatch.js" \
+		cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_test_only_lane 2>&1; echo $$? > $(LANE_TS_RUNLOG)/test-only.status; } | tee $(LANE_TS_RUNLOG)/test-only.log; \
+	s=$$(cat $(LANE_TS_RUNLOG)/test-only.status); test "$$s" = 0 || status=$$s; \
+	for run in direct host-interface test-only; do \
+		echo "lane typescript: cargo test $$run exited $$(cat $(LANE_TS_RUNLOG)/$$run.status 2>/dev/null || echo unrun)"; \
+		grep -E "stopped at|panicked|recorded against|Step failed|failed|error(\[|:)" $(LANE_TS_RUNLOG)/$$run.log 2>/dev/null | grep -v "sccache-wrapper" | tail -n 25 | sed "s/^/lane typescript [$$run]: /"; \
+	done; \
 	exit $$status
 
 ci-test: ci-e2e-rust sdk-call-tracked-guard ## Run tests with nextest (local one-shot; CI runs the coverage archive)

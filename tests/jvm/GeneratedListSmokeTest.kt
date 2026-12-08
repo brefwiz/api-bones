@@ -119,6 +119,8 @@ private object SmokeHost : FfiHost {
 
     override fun unauthenticated() {}
 
+    override fun locale(): String? = null
+
     override fun spanStart(start: ByteArray): ByteArray = ByteArray(0)
 
     override fun spanEnd(end: ByteArray) {}
