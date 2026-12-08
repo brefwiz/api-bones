@@ -6,6 +6,7 @@
 
 mod build_ts;
 pub mod features;
+mod macros_version;
 mod option_guard;
 mod size;
 pub mod wrapper_common;
@@ -101,7 +102,7 @@ pub fn cmd_wrapper(command: Wrapper) -> anyhow::Result<()> {
             refuse_bindings(&args)?;
             let mut package = wrapper_package::package_of(&args.spec, &args.krate, &args.out)?;
             package.wasm_sha256 = wasm_sha256;
-            let model = features::read_model(&args.krate)?;
+            let model = features::read_supported_model(&args.krate)?;
             let contract = wrapper_common::Contract::read(&args.descriptor)?;
             wrapper_files::write(
                 &args.out,

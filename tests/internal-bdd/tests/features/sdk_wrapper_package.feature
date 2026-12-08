@@ -366,3 +366,22 @@ Feature: A Layer 2 crate generates the wrapper of the package its manifest names
     And the generator is given the bindings directory "uniffi-out"
     When the wrapper is generated for the crate "alpha"
     Then the generation is refused with "--bindings is the uniffi output of the Kotlin, Swift, Pigeon and Python wrappers"
+
+  @state:error
+  Scenario: A crate locking unsupported SDK macros is refused by name
+    Given a Layer 2 crate that locks api-bones-sdk-macros "0.13.0"
+    When the features of that crate are checked
+    Then the generation is refused with "unsupported api-bones-sdk-macros 0.13.0"
+    And the refusal names the macros range of this checkout
+
+  @state:happy
+  Scenario: A crate locking the supported SDK macros through a dependency passes the check
+    Given a Layer 2 crate that locks the supported api-bones-sdk-macros through a dependency
+    When the features of that crate are checked
+    Then every generation succeeded
+
+  @state:error
+  Scenario: A crate without a lockfile is refused naming the lockfile
+    Given a Layer 2 crate that has no Cargo.lock
+    When the features of that crate are checked
+    Then the generation is refused with "needs an up-to-date Cargo.lock"

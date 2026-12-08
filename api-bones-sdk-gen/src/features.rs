@@ -40,6 +40,14 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// [`read_model`] for a generation: first refuses a crate locking an
+/// unsupported `api-bones-sdk-macros`. Needs `cargo`, which `read_model` does
+/// not.
+pub(crate) fn read_supported_model(krate: &Path) -> anyhow::Result<Model> {
+    crate::macros_version::check(krate)?;
+    read_model(krate)
+}
+
 /// The annotated items of every source under `<krate>/src`.
 pub fn read_model(krate: &Path) -> anyhow::Result<Model> {
     let mut paths = Vec::new();
@@ -104,7 +112,7 @@ pub fn splice(manifest: &str, block: &str) -> anyhow::Result<String> {
 /// Rewrites the block of `<krate>/Cargo.toml`; with `check`, fails instead of
 /// rewriting when the block is out of date.
 pub fn run(krate: &Path, check: bool) -> anyhow::Result<()> {
-    let model = read_model(krate)?;
+    let model = read_supported_model(krate)?;
     let manifest_path = krate.join("Cargo.toml");
     let manifest = fs::read_to_string(&manifest_path)
         .with_context(|| format!("cannot read {}", manifest_path.display()))?;
@@ -266,11 +274,24 @@ wasm = [\"api-bones-sdk/wasm\"]\n\
     fn running_rewrites_the_manifest_and_check_accepts_the_result() {
         let dir = scratch("run");
         fs::write(dir.join("src/lib.rs"), LIB).expect("a file");
-        fs::write(dir.join("Cargo.toml"), MANIFEST).expect("a file");
+        // The `wasm` feature of the written block names a dependency.
+        let manifest = MANIFEST.replace(
+            "[features]",
+            "[dependencies]\napi-bones-sdk = { path = \"api-bones-sdk\" }\n\n[features]",
+        );
+        fs::create_dir_all(dir.join("api-bones-sdk/src")).expect("a dependency");
+        fs::write(
+            dir.join("api-bones-sdk/Cargo.toml"),
+            "[package]\nname = \"api-bones-sdk\"\n\n[features]\nwasm = []\n",
+        )
+        .expect("a file");
+        fs::write(dir.join("api-bones-sdk/src/lib.rs"), "").expect("a file");
+        fs::write(dir.join("Cargo.toml"), &manifest).expect("a file");
+        crate::wrapper_common::testkit::lock(&dir);
         run(&dir, true).expect_err("the block is stale");
         assert_eq!(
             fs::read_to_string(dir.join("Cargo.toml")).expect("read"),
-            MANIFEST
+            manifest
         );
         run(&dir, false).expect("rewritten");
         let written = fs::read_to_string(dir.join("Cargo.toml")).expect("read");
@@ -288,7 +309,9 @@ wasm = [\"api-bones-sdk/wasm\"]\n\
         fs::write(dir.join("src/lib.rs"), LIB).expect("a file");
         let error = run(&dir, false).expect_err("no manifest");
         assert!(error.to_string().contains("cannot read"), "{error}");
-        fs::write(dir.join("Cargo.toml"), "[features]\n").expect("a file");
+        let unmarked = "[package]\nname = \"unmarked\"\nversion = \"0.0.0\"\n\n[features]\n";
+        fs::write(dir.join("Cargo.toml"), unmarked).expect("a file");
+        crate::wrapper_common::testkit::lock(&dir);
         let error = run(&dir, false).expect_err("no markers");
         assert!(format!("{error:#}").contains(BEGIN), "{error:#}");
         fs::remove_dir_all(&dir).expect("cleaned");

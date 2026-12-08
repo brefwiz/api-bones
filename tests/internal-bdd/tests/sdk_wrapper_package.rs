@@ -226,6 +226,7 @@ impl WrapperWorld {
             ),
         )
         .expect("a source");
+        lock(&dir);
     }
 
     fn out(&mut self, name: &str) -> PathBuf {
@@ -983,6 +984,105 @@ fn then_does_not_name(world: &mut WrapperWorld, path: String) {
     let output = world.outcomes.values().next().expect("a generation ran");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!stderr.contains(&path), "{stderr}");
+}
+
+/// Has cargo write the `Cargo.lock` of the crate at `dir`.
+fn lock(dir: &Path) {
+    let status = std::process::Command::new(env!("CARGO"))
+        .args(["generate-lockfile", "--offline", "--manifest-path"])
+        .arg(dir.join("Cargo.toml"))
+        .status()
+        .expect("cargo runs");
+    assert!(status.success(), "cargo locks {}", dir.display());
+}
+
+fn checkout_macros_version() -> &'static str {
+    include_str!("../../../api-bones-sdk-macros/Cargo.toml")
+        .lines()
+        .find_map(|line| line.strip_prefix("version = \""))
+        .expect("the macros version")
+        .trim_end_matches('"')
+}
+
+/// A Layer 2 crate with a current feature block that reaches the macros at
+/// `version` through `api-bones-sdk`. It has no lockfile yet.
+fn layer2_with_macros(world: &mut WrapperWorld, version: &str) -> PathBuf {
+    let service = Scratch::new("sdk-gen-macros");
+    let root = service.path();
+    let write = |path: &str, text: String| {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
+        fs::write(path, text).expect("a file");
+    };
+    write(
+        "layer2/Cargo.toml",
+        "[package]\nname = \"layer2\"\nversion = \"0.0.0\"\n\n[dependencies]\n\
+         api-bones-sdk = { path = \"../sdk\" }\n\n[features]\n\
+         # api-bones-sdk-gen features: begin\nsdk-all = []\n\
+         wasm = [\"api-bones-sdk/wasm\"]\n# api-bones-sdk-gen features: end\n\n\
+         [workspace]\n"
+            .to_owned(),
+    );
+    write("layer2/src/lib.rs", String::new());
+    write(
+        "sdk/Cargo.toml",
+        "[package]\nname = \"api-bones-sdk\"\nversion = \"0.0.0\"\n\n[dependencies]\n\
+         api-bones-sdk-macros = { path = \"../macros\" }\n\n[features]\nwasm = []\n"
+            .to_owned(),
+    );
+    write("sdk/src/lib.rs", String::new());
+    write(
+        "macros/Cargo.toml",
+        format!("[package]\nname = \"api-bones-sdk-macros\"\nversion = \"{version}\"\n"),
+    );
+    write("macros/src/lib.rs", String::new());
+    let krate = root.join("layer2");
+    world.service = Some(service);
+    krate
+}
+
+#[given(expr = "a Layer 2 crate that locks api-bones-sdk-macros {string}")]
+fn given_locked_macros(world: &mut WrapperWorld, version: String) {
+    lock(&layer2_with_macros(world, &version));
+}
+
+#[given("a Layer 2 crate that locks the supported api-bones-sdk-macros through a dependency")]
+fn given_supported_macros(world: &mut WrapperWorld) {
+    lock(&layer2_with_macros(world, checkout_macros_version()));
+}
+
+#[given("a Layer 2 crate that has no Cargo.lock")]
+fn given_unlocked_crate(world: &mut WrapperWorld) {
+    layer2_with_macros(world, checkout_macros_version());
+}
+
+#[when("the features of that crate are checked")]
+fn when_features_checked(world: &mut WrapperWorld) {
+    let krate = world
+        .service
+        .as_ref()
+        .expect("a crate")
+        .path()
+        .join("layer2");
+    let output = generator_command()
+        .args(["features", "--check", "--crate"])
+        .arg(krate)
+        .output()
+        .expect("the generator starts");
+    world.outcomes.insert("layer2".to_owned(), output);
+}
+
+#[then("the refusal names the macros range of this checkout")]
+fn then_names_range(world: &mut WrapperWorld) {
+    let mut parts = checkout_macros_version().split('.');
+    let major: u64 = parts.next().expect("a major").parse().expect("a number");
+    let minor: u64 = parts.next().expect("a minor").parse().expect("a number");
+    let range = if major == 0 {
+        format!(">=0.{minor}.0, <0.{}.0", minor + 1)
+    } else {
+        format!(">={major}.0.0, <{}.0.0", major + 1)
+    };
+    then_names(world, range);
 }
 
 #[tokio::main]
