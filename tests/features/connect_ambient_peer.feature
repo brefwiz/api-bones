@@ -56,6 +56,22 @@ Feature: Ambient workload transport
     And the fleet peer "origin" was presented the SVID "spiffe://prod/svc/caller-rotated"
     And the peer policy was told the caller is "spiffe://prod/svc/caller-rotated"
 
+  @state:happy
+  Scenario: A workload reads its own SPIFFE ID, which follows a rotation
+    Given a Workload API issuing the SVID "spiffe://prod/svc/caller"
+    And an ambient transport whose policy accepts "spiffe://prod/svc/origin"
+    When the workload asks the transport for its own SPIFFE ID
+    Then the transport names the workload "spiffe://prod/svc/caller"
+    When the Workload API rotates the SVID to "spiffe://prod/svc/caller-rotated"
+    Then the transport comes to name the workload "spiffe://prod/svc/caller-rotated"
+
+  @state:error
+  Scenario: Without a Workload API the transport names no workload
+    Given no Workload API
+    And an ambient transport whose policy accepts "spiffe://prod/svc/origin"
+    When the workload asks the transport for its own SPIFFE ID
+    Then the ambient call is refused with "WORKLOAD_IDENTITY_UNAVAILABLE"
+
   @state:error
   Scenario: Without a Workload API nothing is dialed
     Given no Workload API
@@ -176,3 +192,14 @@ Feature: Ambient workload transport
     And the workload calls the fleet peer "ledger"
     Then the ambient call is refused with "WORKLOAD_IDENTITY_UNAVAILABLE"
     And the fleet peer "ledger" accepted 0 connections
+
+  @state:error
+  Scenario: An expired SVID names no workload and opens no connection
+    Given a Workload API issuing an expired SVID "spiffe://prod/svc/caller"
+    And a fleet peer "origin" presenting "the identity spiffe://prod/svc/origin"
+    And an ambient transport whose policy accepts "spiffe://prod/svc/origin"
+    When the workload asks the transport for its own SPIFFE ID
+    Then the ambient call is refused with "WORKLOAD_IDENTITY_UNAVAILABLE"
+    When the workload calls the fleet peer "origin"
+    Then the ambient call is refused with "WORKLOAD_IDENTITY_UNAVAILABLE"
+    And the fleet peer "origin" accepted 0 connections

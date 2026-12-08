@@ -935,6 +935,24 @@ mod tests {
     }
 
     #[test]
+    fn a_test_only_export_of_a_module_is_re_exported_under_its_own_feature_alone() {
+        let text = flat(&run(
+            quote!(surface = "s", proto = generated::contract::sdk::v1),
+            "mod digits { #[export(sync)] pub fn doubled(value: u32) -> u32 { body() } #[export(sync, test_only)] #[cfg(feature = \"seed\")] pub fn seeded(value: u32) -> u32 { body() } }",
+        ));
+        assert!(
+            text.contains("#[cfg(feature=\"seed\")]#[doc(hidden)]pubfnlane_twin_seeded("),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "pubmoddigits_proxy{#[doc(inline)]pubusesuper::digits::{lane_twin_doubledasdoubled};#[cfg(feature=\"seed\")]pubusesuper::digits::lane_twin_seededasseeded;}"
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn a_client_module_gets_its_twin_inside_and_a_gated_sibling_that_re_exports_it_with_no_import()
     {
         let text = flat(&run(

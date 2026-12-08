@@ -178,3 +178,10 @@ Feature: A Layer 2 crate generates the Swift package that fronts its uniffi buil
       | ca_pem       |
       | pinned_hash  |
       | tls_mode     |
+
+  @state:happy
+  Scenario: A test_only export is no part of the Swift package
+    Given the test service's Layer 2 crate, its SPEC and its swift bindgen output
+    When the Swift wrapper is generated
+    Then the generation succeeded
+    And no written file names "seededPageSize"

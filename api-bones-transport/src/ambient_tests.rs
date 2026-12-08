@@ -4,9 +4,12 @@
 
 use std::collections::BTreeSet;
 use std::net::IpAddr;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Instant, SystemTime};
 
 use api_bones::connect::error_info;
+use bytes::Bytes;
+use connectrpc::client::{ClientTransport as _, full_body};
 use connectrpc::rustls::crypto::aws_lc_rs::default_provider;
 use connectrpc::rustls::pki_types::PrivateKeyDer;
 use connectrpc::rustls::server::WebPkiClientVerifier;
@@ -21,7 +24,9 @@ use tokio::task::JoinHandle;
 use tokio_rustls::TlsAcceptor;
 
 use super::*;
-use crate::FLEET_CONNECT_BOUND;
+use crate::connector::{BoxFuture, Dial, Io};
+use crate::socket::Socket;
+use crate::{FLEET_CONNECT_BOUND, HttpTransport};
 
 const OWN: &str = "spiffe://prod/svc/caller";
 const NEXT: &str = "spiffe://prod/svc/caller-rotated";
@@ -112,6 +117,37 @@ fn routable_ip() -> IpAddr {
 /// A peer for one connection, requiring a client certificate of `clients` and
 /// answering with the leaf the client presented.
 async fn serve(leaf: (Certificate, KeyPair), clients: &Pki) -> (Uri, JoinHandle<Option<Vec<u8>>>) {
+    let (uri, listener, acceptor) = listening(leaf, clients).await;
+    let served = tokio::spawn(async move {
+        let (tcp, _) = listener.accept().await.expect("accept");
+        let stream = acceptor.accept(tcp).await.ok()?;
+        let presented = stream.get_ref().1.peer_certificates()?;
+        presented.first().map(|leaf| leaf.to_vec())
+    });
+    (uri, served)
+}
+
+/// A peer for one connection, answering each request on it and counting them.
+async fn answering(leaf: (Certificate, KeyPair), clients: &Pki) -> (Uri, Arc<AtomicUsize>) {
+    let (uri, listener, acceptor) = listening(leaf, clients).await;
+    let requests = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&requests);
+    tokio::spawn(async move {
+        let (tcp, _) = listener.accept().await.expect("accept");
+        let stream = acceptor.accept(tcp).await.expect("tls");
+        let mut connection = h2::server::handshake(stream).await.expect("h2");
+        while let Some(Ok((_, mut respond))) = connection.accept().await {
+            counted.fetch_add(1, Ordering::SeqCst);
+            respond
+                .send_response(http::Response::new(()), true)
+                .expect("response");
+        }
+    });
+    (uri, requests)
+}
+
+/// A listener at a routable address, and the TLS it accepts with.
+async fn listening(leaf: (Certificate, KeyPair), clients: &Pki) -> (Uri, TcpListener, TlsAcceptor) {
     let provider = Arc::new(default_provider());
     let mut roots = RootCertStore::empty();
     roots.add(clients.ca.der().clone()).expect("client root");
@@ -130,14 +166,9 @@ async fn serve(leaf: (Certificate, KeyPair), clients: &Pki) -> (Uri, JoinHandle<
     let ip = routable_ip();
     let listener = TcpListener::bind((ip, 0)).await.expect("bind");
     let port = listener.local_addr().expect("address").port();
-    let served = tokio::spawn(async move {
-        let (tcp, _) = listener.accept().await.expect("accept");
-        let stream = TlsAcceptor::from(Arc::new(config)).accept(tcp).await.ok()?;
-        let presented = stream.get_ref().1.peer_certificates()?;
-        presented.first().map(|leaf| leaf.to_vec())
-    });
     let uri = format!("https://{}", std::net::SocketAddr::new(ip, port));
-    (uri.parse().expect("uri"), served)
+    let acceptor = TlsAcceptor::from(Arc::new(config));
+    (uri.parse().expect("uri"), listener, acceptor)
 }
 
 fn holding(watcher: &Arc<SvidWatcher>) -> Source {
@@ -260,6 +291,8 @@ async fn a_rotated_svid_is_presented_next_and_opens_a_new_pool() {
         (FLEET_CONNECT_BOUND, FLEET_CONNECT_BOUND),
         Lifecycle::Pinned,
     );
+    let own = ambient.own_spiffe_id().await.expect("own id");
+    assert_eq!(own, OWN);
     let first = ambient.pool();
     let first_dial = Arc::clone(&ambient.held.lock().expect("held").dialed);
     let dialer = Dialer {
@@ -278,6 +311,8 @@ async fn a_rotated_svid_is_presented_next_and_opens_a_new_pool() {
     let next = pki.svid(NEXT);
     let after = next.leaf_der.clone();
     watcher.replace_for_testing(next);
+    let own = ambient.own_spiffe_id().await.expect("own id");
+    assert_eq!(own, NEXT);
     let second = ambient.pool();
     assert!(!Arc::ptr_eq(&first, &second), "a new identity");
     assert!(Arc::ptr_eq(&second, &ambient.pool()));
@@ -346,11 +381,98 @@ async fn a_view_past_three_quarters_of_the_leaf_lifetime_is_refused() {
 }
 
 #[tokio::test]
+async fn an_expired_identity_is_refused_however_current_the_view() {
+    let pki = Pki::new(&PKCS_ECDSA_P256_SHA256);
+    let key = KeyPair::generate().expect("leaf key");
+    let mut params = CertificateParams::default();
+    params.subject_alt_names = vec![SanType::URI(Ia5String::try_from(OWN).expect("ia5"))];
+    let now = SystemTime::now();
+    params.not_before = (now - Duration::from_secs(3600)).into();
+    params.not_after = (now - Duration::from_secs(1)).into();
+    let leaf = params.signed_by(&key, &pki.ca, &pki.key).expect("leaf");
+    let svid = ValidatedSvid::from_pem(&leaf.pem(), &key.serialize_pem(), &pki.ca.pem());
+    assert_undialed(watching(svid.expect("svid"))).await;
+}
+
+/// Dials `to` whatever the request names: a fleet name resolves in a cluster
+/// alone.
+struct Redirected {
+    to: Uri,
+    dial: Connector,
+}
+
+impl Dial for Redirected {
+    fn connect<'a>(
+        &'a self,
+        _uri: &'a Uri,
+        socket: &'a Socket,
+    ) -> BoxFuture<'a, Result<Io, ConnectError>> {
+        Dial::connect(&self.dial, &self.to, socket)
+    }
+}
+
+#[tokio::test]
+async fn a_pooled_connection_carries_nothing_once_the_identity_expired() {
+    let pki = Pki::new(&PKCS_ECDSA_P256_SHA256);
+    let svid = living(&pki, Duration::from_secs(10));
+    let not_after = svid.not_after.unix_timestamp();
+    let (to, requests) = answering(pki.leaf(&[PEER], IsCa::NoCa), &pki).await;
+    let policy = Recording::answering(true);
+    let ambient = Ambient::new(
+        watching(svid),
+        policy.clone(),
+        (FLEET_CONNECT_BOUND, FLEET_CONNECT_BOUND),
+        Lifecycle::Pinned,
+    );
+    {
+        let mut held = ambient.held.lock().expect("held");
+        let dialer = Dialer {
+            source: Arc::clone(&ambient.source),
+            policy,
+            dialed: Arc::clone(&held.dialed),
+        };
+        let dial = Connector::ambient(dialer, BOUND, BOUND);
+        held.pool = Arc::new(Pool::new(Redirected { to, dial }, Lifecycle::Pinned));
+    }
+    let transport = HttpTransport::calling_through(ambient);
+    let request = || {
+        http::Request::post("https://origin.ns.svc/a.v1.B/C")
+            .body(full_body(Bytes::new()))
+            .expect("request")
+    };
+
+    let sent = transport.send(request()).await.expect("sent");
+    assert_eq!(sent.status(), http::StatusCode::OK);
+    while anchor::now_unix() < not_after {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let refused = transport.send(request()).await.map(|sent| sent.status());
+    assert_eq!(
+        code(&refused.expect_err("sent on an expired identity")),
+        "WORKLOAD_IDENTITY_UNAVAILABLE"
+    );
+    assert_eq!(requests.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
 async fn a_static_view_is_refused_at_any_age() {
     let pki = Pki::new(&PKCS_ECDSA_P256_SHA256);
     let mut source = watching(pki.svid(OWN));
     source.synced = None;
     assert_undialed(source).await;
+}
+
+#[tokio::test]
+async fn a_stale_view_names_no_workload() {
+    let pki = Pki::new(&PKCS_ECDSA_P256_SHA256);
+    let ambient = Ambient::new(
+        aged(&pki, Duration::from_secs(76)),
+        Recording::answering(true),
+        (FLEET_CONNECT_BOUND, FLEET_CONNECT_BOUND),
+        Lifecycle::Pinned,
+    );
+    let error = ambient.own_spiffe_id().await.expect_err("stale");
+    assert_eq!(code(&error), "WORKLOAD_IDENTITY_UNAVAILABLE");
 }
 
 #[tokio::test]

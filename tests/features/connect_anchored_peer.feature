@@ -501,6 +501,33 @@ Feature: Anchored peer
       | a pinned peer set          |
 
   @state:happy
+  Scenario: A bootstrap transport under a peer policy is served by the fleet peer it admits
+    Given the CA "root"
+    And a fleet peer "the peer" presenting the SPIFFE IDs "spiffe://prod/ns/auth/svc/origin" issued by the CA "root"
+    And a bootstrap transport admitting "spiffe://prod/ns/auth/svc/origin" by peer policy on the server anchor of the CAs "root"
+    When the workload calls the fleet peer "the peer" over "https"
+    Then every call succeeds
+    And the peer "the peer" received none of the caller's credentials
+
+  @state:error
+  Scenario: A bootstrap transport refuses a fleet peer whose chain its peer policy refuses
+    Given the CA "root"
+    And a fleet peer "the peer" presenting the SPIFFE IDs "spiffe://prod/ns/auth/svc/origin" issued by the CA "root"
+    And a bootstrap transport refusing the chain of "spiffe://prod/ns/auth/svc/origin" by peer policy on the server anchor of the CAs "root"
+    When the workload calls the fleet peer "the peer" over "https"
+    Then the call is refused with "PEER_IDENTITY_REFUSED" as "unavailable"
+    And the peer "the peer" handled no request
+
+  @state:error
+  Scenario: A bootstrap transport under a peer policy refuses a request that identifies its caller
+    Given the CA "root"
+    And a fleet peer "the peer" presenting the SPIFFE IDs "spiffe://prod/ns/auth/svc/origin" issued by the CA "root"
+    And a bootstrap transport admitting "spiffe://prod/ns/auth/svc/origin" by peer policy on the server anchor of the CAs "root"
+    When the workload calls the fleet peer "the peer" carrying "authorization"
+    Then the call is refused as the client's own verdict
+    And the peer "the peer" accepted 0 connections
+
+  @state:happy
   Scenario: A call env's presenting transport is served by the server of its SPIFFE ID
     Given the CA "root"
     And the client identity "the caller"

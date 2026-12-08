@@ -10,10 +10,16 @@
 //! the consumer's own profiles are never read or changed, and the module that
 //! ships is the module the size probe measures.
 //!
+//! An export behind `#[cfg(feature = "...")]` is no part of the package: a
+//! second module with those features on and its sources go to `test-only/`,
+//! which no `files` or `exports` entry reaches. A published module that
+//! carries one fails the build.
+//!
 //! The SHA-256 of the module as `wasm-opt` leaves it is stamped into the
 //! generated `init.ts`; the loader reads no digest of its own except when the
 //! run collects evidence.
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -24,7 +30,7 @@ use sha2::{Digest, Sha256};
 use crate::wrapper_common::Contract;
 use crate::wrapper_files;
 use crate::wrapper_package;
-use crate::wrapper_ts::{self, SOURCE_DIR};
+use crate::wrapper_ts::{self, SOURCE_DIR, TEST_ONLY_DIR};
 
 /// The cargo profile the wasm is built under.
 pub const WASM_PROFILE_NAME: &str = "api-bones-wasm";
@@ -162,24 +168,16 @@ pub fn run_build(
     )
 }
 
-/// Builds the package of `krate` into `out`, running every external command
-/// through `tools`. The SPEC is read before any command runs, and a failing
-/// step stops the build.
-///
-/// # Errors
-///
-/// As [`run_build`].
-pub fn build(
+/// Compiles the wasm module of `krate` with `features` on, binds it into
+/// `source` and optimises it; answers the digest of the module.
+fn module(
     tools: &dyn Tools,
-    spec: &Path,
     krate: &Path,
-    out: &Path,
     target_dir: &Path,
-    descriptors: &Descriptors,
-) -> anyhow::Result<()> {
-    let Descriptors { contract, path } = descriptors;
-    let mut package = wrapper_package::package_of(spec, krate, out)?;
-    let glue = package.crate_name.replace('-', "_");
+    glue: &str,
+    features: &str,
+    source: &Path,
+) -> anyhow::Result<String> {
     tools.run(&Step {
         what: "cargo build for wasm32",
         program: "cargo",
@@ -194,7 +192,7 @@ pub fn build(
                 "--target",
                 "wasm32-unknown-unknown",
                 "--features",
-                "wasm,sdk-all",
+                features,
                 "--manifest-path",
             ])
             .map(OsString::from)
@@ -218,16 +216,16 @@ pub fn build(
             OsString::from("web"),
             OsString::from("--weak-refs"),
             OsString::from("--out-name"),
-            OsString::from(&glue),
+            OsString::from(glue),
             OsString::from("--out-dir"),
-            out.join(SOURCE_DIR).into_os_string(),
+            source.to_owned().into_os_string(),
             wasm.into_os_string(),
         ],
         dir: None,
     })?;
     // A missing wasm-opt is a failed build, never a skipped step: the module
     // that ships is the one the size probe built.
-    let bound = out.join(SOURCE_DIR).join(format!("{glue}_bg.wasm"));
+    let bound = source.join(format!("{glue}_bg.wasm"));
     tools.run(&Step {
         what: "wasm-opt",
         program: "wasm-opt",
@@ -243,8 +241,45 @@ pub fn build(
             .collect(),
         dir: None,
     })?;
-    package.wasm_sha256 = sha256_hex(&tools.read(&bound)?);
+    Ok(sha256_hex(&tools.read(&bound)?))
+}
+
+/// Builds the package of `krate` into `out`, running every external command
+/// through `tools`. The SPEC is read before any command runs, and a failing
+/// step stops the build.
+///
+/// # Errors
+///
+/// As [`run_build`].
+pub fn build(
+    tools: &dyn Tools,
+    spec: &Path,
+    krate: &Path,
+    out: &Path,
+    target_dir: &Path,
+    descriptors: &Descriptors,
+) -> anyhow::Result<()> {
+    let Descriptors { contract, path } = descriptors;
+    let mut package = wrapper_package::package_of(spec, krate, out)?;
+    let glue = package.crate_name.replace('-', "_");
+    package.wasm_sha256 = module(
+        tools,
+        krate,
+        target_dir,
+        &glue,
+        "wasm,sdk-all",
+        &out.join(SOURCE_DIR),
+    )?;
     let model = crate::features::read_model(krate)?;
+    // The module and its declarations ship as built, so they are read as built.
+    let mut exports = model.clients.iter().flat_map(|client| &client.exports);
+    if exports.any(|export| export.gate.is_some()) {
+        for name in [format!("{glue}.js"), format!("{glue}.d.ts")] {
+            let bytes = tools.read(&out.join(SOURCE_DIR).join(&name))?;
+            let text = String::from_utf8_lossy(&bytes);
+            wrapper_ts::refuse_leak(&model, &package.service, [(name.as_str(), text.as_ref())])?;
+        }
+    }
     wrapper_files::write(out, &wrapper_ts::generate(&model, &package, contract)?)?;
     ensure!(
         out.join("package-lock.json").is_file(),
@@ -275,6 +310,78 @@ pub fn build(
         what: "npm run build",
         program: "npm",
         args: vec![OsString::from("run"), OsString::from("build")],
+        dir: Some(out.to_owned()),
+    })?;
+    let gates: BTreeSet<String> = package
+        .spec
+        .scope_test_only(&model)
+        .clients
+        .iter()
+        .flat_map(|client| &client.exports)
+        .filter_map(|export| export.gate.clone())
+        .collect();
+    if gates.is_empty() {
+        return Ok(());
+    }
+    let features = gates.iter().fold("wasm,sdk-all".to_owned(), |all, gate| {
+        format!("{all},{gate}")
+    });
+    // The published module is bound by now, so this build may take its place in
+    // the target directory.
+    package.wasm_sha256 = module(
+        tools,
+        krate,
+        target_dir,
+        &glue,
+        &features,
+        &out.join(TEST_ONLY_DIR).join(SOURCE_DIR),
+    )?;
+    let files = wrapper_ts::generate_test_only(&model, &package, contract)?;
+    compile_test_only(tools, out, &glue, path, &files)
+}
+
+/// Writes `files`, the sources of the test-only entry of the package at `out`,
+/// and compiles them over the module already bound beside them.
+fn compile_test_only(
+    tools: &dyn Tools,
+    out: &Path,
+    glue: &str,
+    descriptor: &Path,
+    files: &[wrapper_files::File],
+) -> anyhow::Result<()> {
+    wrapper_files::write(&out.join(TEST_ONLY_DIR), files)?;
+    tools.run(&Step {
+        what: "protoc-gen-es of the test-only entry",
+        program: "./node_modules/.bin/buf",
+        args: vec![
+            OsString::from("generate"),
+            descriptor.as_os_str().to_owned(),
+            OsString::from("--template"),
+            OsString::from(PROTOC_GEN_ES_TEMPLATE),
+            OsString::from("--output"),
+            OsString::from(TEST_ONLY_DIR),
+        ],
+        dir: Some(out.to_owned()),
+    })?;
+    tools.run(&Step {
+        what: "tsc of the test-only entry",
+        program: "./node_modules/.bin/tsc",
+        args: vec![
+            OsString::from("-p"),
+            OsString::from(format!("{TEST_ONLY_DIR}/tsconfig.json")),
+        ],
+        dir: Some(out.to_owned()),
+    })?;
+    tools.run(&Step {
+        what: "the module of the test-only entry",
+        program: "node",
+        args: vec![
+            OsString::from("-e"),
+            OsString::from(wrapper_ts::copy_module_script(
+                &format!("{TEST_ONLY_DIR}/"),
+                glue,
+            )),
+        ],
         dir: Some(out.to_owned()),
     })
 }
@@ -307,6 +414,8 @@ mod tests {
         steps: RefCell<Vec<Step>>,
         fail_on: Option<&'static str>,
         read: RefCell<Vec<PathBuf>>,
+        /// What the wasm-bindgen declarations read as.
+        declarations: &'static str,
     }
 
     impl Recorder {
@@ -315,6 +424,7 @@ mod tests {
                 steps: RefCell::default(),
                 fail_on,
                 read: RefCell::default(),
+                declarations: "",
             }
         }
 
@@ -332,6 +442,9 @@ mod tests {
 
         fn read(&self, path: &Path) -> anyhow::Result<Vec<u8>> {
             self.read.borrow_mut().push(path.to_owned());
+            if path.extension().is_some_and(|extension| extension == "ts") {
+                return Ok(self.declarations.as_bytes().to_vec());
+            }
             Ok(OPTIMISED.to_vec())
         }
     }
@@ -386,6 +499,98 @@ mod tests {
         )
     }
 
+    /// Builds a Layer 2 crate outside this workspace with one export behind the
+    /// feature `seed`, answering the build and its output directory.
+    fn build_gated(tools: &Recorder, name: &str) -> (anyhow::Result<()>, PathBuf) {
+        let root = scratch(name);
+        let (krate, out) = (root.join("krate"), root.join("out"));
+        std::fs::create_dir_all(krate.join("src")).expect("a crate");
+        with_lockfile(&out);
+        for (path, text) in [
+            (
+                krate.join("Cargo.toml"),
+                "[package]\nname = \"seeded\"\nversion = \"0.0.0\"\nedition = \"2024\"\nlicense = \"MIT\"\npublish = false\n\n[features]\nseed = []\nwasm = []\n\n[workspace]\n",
+            ),
+            (
+                krate.join("src/lib.rs"),
+                "#[client(surface = \"s\")]\nimpl Widgets {\n    #[export(sync)]\n    pub fn label(&self) -> String { body() }\n    #[cfg(feature = \"seed\")]\n    #[export(sync, test_only)]\n    pub fn seed_state(&self) -> String { body() }\n}\n",
+            ),
+            (
+                root.join("SPEC.md"),
+                "---\nservice: svc\nsdk_surfaces:\n  s:\n    targets:\n      typescript:\n        packages: [\"@x/y\"]\n---\n",
+            ),
+            (out.join("package.json"), "{\"name\":\"@x/y\"}"),
+        ] {
+            std::fs::write(path, text).expect("a file");
+        }
+        for args in [["init", "-q"], ["add", "package.json"]] {
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(&out)
+                .args(args)
+                .status()
+                .expect("git runs");
+            assert!(status.success(), "git {args:?}");
+        }
+        let built = build(
+            tools,
+            &root.join("SPEC.md"),
+            &krate,
+            &out,
+            Path::new("/target"),
+            &Descriptors {
+                contract: &crate::wrapper_common::testkit::contract(),
+                path: Path::new("/descriptor.binpb"),
+            },
+        );
+        (built, out)
+    }
+
+    #[test]
+    fn a_gated_export_is_built_into_the_test_only_entry() {
+        let tools = Recorder::new(None);
+        let (built, out) = build_gated(&tools, "gated");
+        built.expect("the build");
+        let features: Vec<String> = tools
+            .steps
+            .borrow()
+            .iter()
+            .filter(|step| step.what == "cargo build for wasm32")
+            .filter_map(|step| {
+                let at = step.args.iter().position(|arg| arg == "--features")?;
+                step.args.get(at + 1)?.to_str().map(str::to_owned)
+            })
+            .collect();
+        assert_eq!(features, ["wasm,sdk-all", "wasm,sdk-all,seed"]);
+        assert_eq!(
+            tools.whats()[tools.whats().len() - 3..],
+            [
+                "protoc-gen-es of the test-only entry",
+                "tsc of the test-only entry",
+                "the module of the test-only entry",
+            ]
+        );
+        let client = |root: &Path| {
+            std::fs::read_to_string(root.join(SOURCE_DIR).join("client.ts")).expect("a client")
+        };
+        assert!(!client(&out).contains("__seed_state"));
+        assert!(client(&out.join(TEST_ONLY_DIR)).contains("__seed_state"));
+        let manifest = std::fs::read_to_string(out.join("package.json")).expect("a manifest");
+        assert!(!manifest.contains(TEST_ONLY_DIR), "{manifest}");
+    }
+
+    #[test]
+    fn a_published_module_that_carries_a_gated_export_fails_the_build() {
+        let tools = Recorder {
+            declarations: "export function svc__Widgets__seed_state(): string;",
+            ..Recorder::new(None)
+        };
+        let (built, out) = build_gated(&tools, "leaked");
+        let refused = built.expect_err("leaked").to_string();
+        assert!(refused.contains("`svc__Widgets__seed_state`"), "{refused}");
+        assert!(!out.join(SOURCE_DIR).join("client.ts").exists());
+    }
+
     #[test]
     fn a_succeeding_command_passes_and_a_failing_one_names_itself() {
         run(&mut Command::new("true"), "the true tool").expect("exit 0");
@@ -435,7 +640,13 @@ mod tests {
                 "wasm-opt",
                 "npm ci",
                 "protoc-gen-es",
-                "npm run build"
+                "npm run build",
+                "cargo build for wasm32",
+                "wasm-bindgen",
+                "wasm-opt",
+                "protoc-gen-es of the test-only entry",
+                "tsc of the test-only entry",
+                "the module of the test-only entry"
             ]
         );
         let steps = tools.steps.borrow();
@@ -533,6 +744,9 @@ mod tests {
             ("npm ci", 4),
             ("protoc-gen-es", 5),
             ("npm run build", 6),
+            ("protoc-gen-es of the test-only entry", 10),
+            ("tsc of the test-only entry", 11),
+            ("the module of the test-only entry", 12),
         ] {
             let out = scratch("failing");
             with_lockfile(&out);
@@ -625,11 +839,19 @@ mod tests {
         with_lockfile(&out);
         let tools = Recorder::new(None);
         build_with(&tools, &out).expect("the build");
+        let published = out.join(SOURCE_DIR);
         assert_eq!(
             tools.read.borrow().as_slice(),
-            [out.join(SOURCE_DIR)
-                .join("api_bones_test_service_l2_bg.wasm")],
-            "the module is read once, after wasm-opt, from where wasm-opt wrote it"
+            [
+                published.join("api_bones_test_service_l2_bg.wasm"),
+                published.join("api_bones_test_service_l2.js"),
+                published.join("api_bones_test_service_l2.d.ts"),
+                out.join(TEST_ONLY_DIR)
+                    .join(SOURCE_DIR)
+                    .join("api_bones_test_service_l2_bg.wasm"),
+            ],
+            "each module is read once, after wasm-opt, from where wasm-opt wrote it, and \
+             the published declarations are read for a leak"
         );
         let init = std::fs::read_to_string(out.join(SOURCE_DIR).join("init.ts")).expect("init.ts");
         assert!(

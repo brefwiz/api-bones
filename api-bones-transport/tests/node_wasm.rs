@@ -87,7 +87,7 @@ const der = [0x30, 0x02, 1, 2];
 const decode = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 const frame = (id) => {
   const bundle = state.bundle ? [...decode(state.bundle)] : der;
-  const svid = [...field(1, text(id)), ...field(2, der), ...field(3, text("key")), ...field(4, bundle)];
+  const svid = [...field(1, text(id)), ...field(2, state.own ? [...decode(state.own)] : der), ...field(3, text("key")), ...field(4, bundle)];
   const message = field(1, svid);
   return new Uint8Array([0, 0, 0, (message.length >> 8) & 255, message.length & 255, ...message]);
 };
@@ -283,7 +283,10 @@ impl Host {
         let handle = Function::new_no_args(HOST)
             .call0(&JsValue::NULL)
             .expect("the host installs");
-        Self { handle }
+        let host = Self { handle };
+        // The leaf of each SVID delivered, whose expiry is read.
+        host.set("own", LEAF_B);
+        host
     }
 
     fn state(&self) -> JsValue {
@@ -1546,6 +1549,69 @@ async fn an_ambient_policy_stands_in_place_of_the_url_label_and_is_asked_with_ea
 }
 
 #[wasm_bindgen_test]
+async fn an_ambient_transport_names_the_identity_current_now() {
+    let host = Host::install();
+    workload_showing_b(&host);
+    let transport = HttpTransport::ambient_with(shared(&Fixed::accepting(ID_OF_B)));
+    let own = transport.own_spiffe_id().await.expect("own id");
+    assert_eq!(own.as_deref(), Some("spiffe://new/svc/bff"));
+    host.push("spiffe://third/svc/bff");
+    sleep(Duration::from_millis(50)).await;
+    let own = transport.own_spiffe_id().await.expect("own id");
+    assert_eq!(own.as_deref(), Some("spiffe://third/svc/bff"));
+    let none = HttpTransport::fetch()
+        .own_spiffe_id()
+        .await
+        .expect("no read");
+    assert_eq!(none, None);
+    end_workload(&host).await;
+}
+
+#[wasm_bindgen_test]
+async fn an_expired_workload_identity_names_no_workload_and_makes_no_call() {
+    let host = Host::install();
+    workload_showing_b(&host);
+    host.set("own", DECOY);
+    let transport = HttpTransport::ambient_with(shared(&Fixed::accepting(ID_OF_B)));
+    let error = transport.own_spiffe_id().await.expect_err("expired");
+    assert_refused(
+        &error,
+        WORKLOAD_IDENTITY_UNAVAILABLE,
+        ErrorCode::Unavailable,
+    );
+    host.take();
+    let error = failed_over(&transport, FLEET).await;
+    assert_refused(
+        &error,
+        WORKLOAD_IDENTITY_UNAVAILABLE,
+        ErrorCode::Unavailable,
+    );
+    let sent = host.take();
+    assert!(sent.is_empty(), "{sent:?}");
+    end_workload(&host).await;
+}
+
+#[cfg(feature = "testkit")]
+#[wasm_bindgen_test]
+async fn an_ambient_transport_at_a_socket_reads_the_workload_api_there() {
+    const SOCKET: &str = "/run/lane/agent.sock";
+    let host = Host::install();
+    workload_showing_b(&host);
+    let transport = HttpTransport::ambient_at(SOCKET, shared(&Fixed::accepting(ID_OF_B)));
+    let own = transport.own_spiffe_id().await.expect("own id");
+    assert_eq!(own.as_deref(), Some("spiffe://new/svc/bff"));
+    let sent = host.take();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(
+        get(&sent[0], "connect.unix").as_string().as_deref(),
+        Some(SOCKET)
+    );
+    let error = failed_over(&transport, FLEET).await;
+    assert_admitted(&host, &error);
+    end_workload(&host).await;
+}
+
+#[wasm_bindgen_test]
 async fn an_ambient_policy_only_adds_refusals() {
     let host = Host::install();
     workload_showing_b(&host);
@@ -1951,9 +2017,13 @@ async fn a_host_that_is_a_browser_makes_no_call_under_an_ambient_policy() {
     for base in [PAGE, FLEET] {
         outcomes.push(call_over(&transport, base, CallOptions::default()).await);
     }
+    let own = transport.own_spiffe_id().await;
     Reflect::delete_property(global.unchecked_ref::<Object>(), &key).expect("restored");
-    for outcome in outcomes {
-        let error = outcome.expect_err("refused");
+    let refusals = outcomes
+        .into_iter()
+        .map(|outcome| outcome.expect_err("refused"))
+        .chain([own.expect_err("refused")]);
+    for error in refusals {
         assert_refused(
             &error,
             WORKLOAD_IDENTITY_UNAVAILABLE,
@@ -2723,6 +2793,42 @@ async fn a_bootstrap_call_to_the_fleet_hands_the_host_the_anchor_alone_and_refus
     assert!(get(&seen[0], "connect.tcp.tls.cert").is_null());
     assert!(get(&seen[0], "connect.tcp.tls.key").is_null());
     assert_eq!(text_of(&seen[0], "check").as_deref(), Some("function"));
+}
+
+#[wasm_bindgen_test]
+async fn a_bootstrap_call_under_a_policy_reaches_the_fleet_with_no_credential() {
+    let host = Host::install();
+    host.set("leaf", LEAF_B);
+    host.set("outcome", "chain");
+    let policy = Fixed::accepting(ID_OF_B);
+    let transport = HttpTransport::bootstrap_with(&root_anchor(), shared(&policy));
+    let options = CallOptions::default().with_header("authorization", "opaque-test-value");
+    let error = call_over(&transport, FLEET, options)
+        .await
+        .expect_err("refused");
+    assert_eq!(error.code, ErrorCode::FailedPrecondition, "{error:?}");
+    assert!(api_bones::connect::is_local_peer_refusal(&error));
+    assert!(policy.owns().is_empty());
+    let error = failed_over(&transport, FLEET).await;
+    assert_admitted(&host, &error);
+    assert_eq!(policy.owns(), [None]);
+    assert_eq!(policy.chains(), [2]);
+}
+
+#[wasm_bindgen_test]
+async fn a_bootstrap_call_is_refused_when_its_policy_refuses_the_chain() {
+    let host = Host::install();
+    host.set("leaf", LEAF_B);
+    host.set("outcome", "chain");
+    let policy = Fixed::new(Ok(vec![ID_OF_B]), Err(Refusal::UnusablePeerIdentity));
+    let transport = HttpTransport::bootstrap_with(&root_anchor(), shared(&policy));
+    let error = failed_over(&transport, FLEET).await;
+    assert!(get(&host.state(), "verdict").is_string());
+    assert_refused(
+        &error,
+        UNUSABLE_PEER_IDENTITY,
+        ErrorCode::FailedPrecondition,
+    );
 }
 
 #[wasm_bindgen_test]

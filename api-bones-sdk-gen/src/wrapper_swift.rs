@@ -102,6 +102,7 @@ pub(crate) fn run(args: &crate::WrapperArgs) -> anyhow::Result<()> {
     let package = package_of(&args.spec, &args.krate)?;
     let (model, contract, root) = read_inputs(
         args,
+        &package.service,
         "--bindings is required: `wrapper swift` copies the uniffi bindgen output",
     )?;
     let bindings = read_bindings(root)?;

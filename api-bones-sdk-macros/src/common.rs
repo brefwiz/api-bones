@@ -174,6 +174,20 @@ pub(crate) const PIN_CLIENT_FIRST: &str = concat!(
     "#
 );
 
+/// A client with a plain sync export beside a `test_only` one behind its own
+/// feature, as source text.
+#[cfg(test)]
+pub(crate) const TEST_ONLY_CLIENT: &str = r#"
+    #[client(surface = "s", proto = generated::contract::sdk::v1)]
+    impl NumbersClient {
+        #[export(sync)]
+        pub fn doubled(value: u32) -> u32 { body() }
+        #[export(sync, test_only)]
+        #[cfg(feature = "seed")]
+        pub fn seeded(value: u32) -> u32 { body() }
+    }
+"#;
+
 /// Expands the first impl of `source` with `expand`, after `change` edits the
 /// model's first client, for shapes the model itself never produces. `expand`
 /// receives the client, the impl's home and the exported members.

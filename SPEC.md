@@ -378,7 +378,9 @@ sdk_surfaces:
   # covers those two hosts.
   # `HttpTransport::bootstrap(anchor, server_id)` is the one exception: https
   # alone, one exact server SPIFFE ID built in, no credential of the caller,
-  # connections of its own. No other constructor admits such a call.
+  # connections of its own. `HttpTransport::bootstrap_with(anchor, policy)` is
+  # the same under the caller's `PeerPolicy` in place of the exact SPIFFE ID.
+  # No other constructor admits such a call.
   connect-anchored-peer:
     contract: tests/features/connect_anchored_peer.feature
     targets:

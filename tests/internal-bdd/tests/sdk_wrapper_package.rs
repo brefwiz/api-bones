@@ -592,6 +592,185 @@ fn given_sync_export(
     given_export(world, name, method, ty, surface);
 }
 
+fn add_export(world: &mut WrapperWorld, name: &str, method: &str, attributes: &str) {
+    let path = world.root().join("crates").join(name).join("src/lib.rs");
+    let source = fs::read_to_string(&path).expect("a source");
+    let body = source.trim_end().strip_suffix('}').expect("a client");
+    fs::write(
+        path,
+        format!("{body}    {attributes}\n    pub fn {method}(&self) -> String {{ body() }}\n}}\n"),
+    )
+    .expect("a source");
+}
+
+#[given(expr = "the crate {string} exports {string} under the condition {string}")]
+fn given_conditional_export(world: &mut WrapperWorld, name: String, method: String, cfg: String) {
+    add_export(
+        world,
+        &name,
+        &method,
+        &format!("#[cfg({cfg})]\n    #[export(sync)]"),
+    );
+}
+
+#[given(expr = "the crate {string} has the test_only export {string}")]
+fn given_test_only_export(world: &mut WrapperWorld, name: String, method: String) {
+    let attributes = "#[cfg(feature = \"seed\")]\n    #[export(sync, test_only)]";
+    add_export(world, &name, &method, attributes);
+}
+
+#[when(expr = "the {string} wrapper of the crate {string} is generated over leaked bindings")]
+fn when_leaked(world: &mut WrapperWorld, language: String, name: String) {
+    let (file, text, package) = match language.as_str() {
+        "kotlin" => (
+            "leaked.kt",
+            include_str!("../../../api-bones-sdk-gen/tests/fixtures/release-leak/leaked.kt"),
+            "com.acme.alpha",
+        ),
+        "swift" => (
+            "leaked.swift",
+            include_str!("../../../api-bones-sdk-gen/tests/fixtures/release-leak/leaked.swift"),
+            "AcmeAlpha",
+        ),
+        other => panic!("no native wrapper `{other}`"),
+    };
+    let root = world.root();
+    let bindings = root.join("bindings");
+    fs::create_dir_all(&bindings).expect("a bindings directory");
+    fs::write(bindings.join(file), text).expect("bindings");
+    let spec = root.join("SPEC.md");
+    fs::write(
+        &spec,
+        format!(
+            "---\nservice: acme\nsdk_surfaces:\n  s-{name}:\n    targets:\n      {language}:\n        packages: [\"{package}\"]\n---\n"
+        ),
+    )
+    .expect("a SPEC");
+    // The leak is refused before the descriptor set is held to the exports.
+    let protos = root.join("leak-proto");
+    fs::create_dir_all(&protos).expect("a proto directory");
+    fs::write(
+        protos.join("leak.proto"),
+        "syntax = \"proto3\";\npackage acme.v1;\n",
+    )
+    .expect("a proto");
+    let mut compiler = protox::Compiler::new([&protos]).expect("include paths");
+    compiler.open_file("leak.proto").expect("a valid proto");
+    let descriptor = root.join("leak.binpb");
+    fs::write(&descriptor, compiler.encode_file_descriptor_set()).expect("a descriptor set");
+    let output = generator_command()
+        .args(["wrapper", &language, "--crate"])
+        .arg(root.join("crates").join(&name))
+        .arg("--spec")
+        .arg(&spec)
+        .arg("--descriptor")
+        .arg(&descriptor)
+        .arg("--bindings")
+        .arg(&bindings)
+        .arg("--out")
+        .arg(root.join("native-out"))
+        .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+        .output()
+        .expect("the generator runs");
+    world.outcomes.insert(name, output);
+}
+
+/// Every file at or under `path`.
+fn files_under(path: &Path) -> Vec<PathBuf> {
+    if !path.is_dir() {
+        return vec![path.to_owned()];
+    }
+    fs::read_dir(path)
+        .expect("a directory")
+        .flat_map(|entry| files_under(&entry.expect("an entry").path()))
+        .collect()
+}
+
+/// Every file the manifest at `out` lists in `files`, and the manifest.
+fn published(out: &Path) -> Vec<PathBuf> {
+    let manifest = fs::read_to_string(out.join("package.json")).expect("a manifest");
+    let manifest: serde_json::Value = serde_json::from_str(&manifest).expect("JSON");
+    let mut files = vec![out.join("package.json")];
+    for entry in manifest["files"].as_array().expect("a files list") {
+        let path = out.join(entry.as_str().expect("a path"));
+        // A generation that is not compiled yet has no `dist`.
+        if path.exists() {
+            files.extend(files_under(&path));
+        }
+    }
+    files
+}
+
+fn assert_unnamed(files: &[PathBuf], word: &str) {
+    for file in files {
+        let bytes = fs::read(file).expect("a published file");
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains(word), "{} names `{word}`", file.display());
+    }
+}
+
+#[then(expr = "no published source of the crate {string} names {string}")]
+fn then_unnamed(world: &mut WrapperWorld, name: String, word: String) {
+    let out = world.out(&name);
+    let mut files = published(&out);
+    files.extend(files_under(&out.join("src")));
+    files.extend([out.join("api-surface.d.ts"), out.join("l2-methods.json")]);
+    assert_unnamed(&files, &word);
+}
+
+const TEST_SERVICE_PACKAGE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../api-bones-test-service-sdk-ts"
+);
+
+#[given("the built wrapper of the test service")]
+fn given_built(_world: &mut WrapperWorld) {
+    assert!(
+        Path::new(TEST_SERVICE_PACKAGE).join("dist").is_dir(),
+        "the test-service wrapper is not built: build it with `wrapper build-ts` first"
+    );
+}
+
+#[then(expr = "no file the package publishes names {string}")]
+fn then_built_unnamed(_world: &mut WrapperWorld, word: String) {
+    let files = published(Path::new(TEST_SERVICE_PACKAGE));
+    assert!(files.len() > 1, "the package publishes nothing");
+    assert_unnamed(&files, &word);
+}
+
+#[then(expr = "the test-only entry of the package names {string}")]
+fn then_test_only_names(_world: &mut WrapperWorld, word: String) {
+    let entry = Path::new(TEST_SERVICE_PACKAGE).join("test-only/dist");
+    assert!(
+        files_under(&entry).iter().any(|file| {
+            String::from_utf8_lossy(&fs::read(file).expect("a file")).contains(&word)
+        }),
+        "no file of {} names `{word}`",
+        entry.display()
+    );
+}
+
+#[then("the npm tarball of the package holds no test-only file")]
+fn then_tarball(_world: &mut WrapperWorld) {
+    let output = std::process::Command::new("npm")
+        .args(["pack", "--dry-run", "--json", "--ignore-scripts"])
+        .current_dir(TEST_SERVICE_PACKAGE)
+        .output()
+        .expect("npm runs");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let listing: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
+    let files = listing[0]["files"].as_array().expect("a file list");
+    assert!(!files.is_empty(), "the tarball is empty");
+    for file in files {
+        let path = file["path"].as_str().expect("a path");
+        assert!(!path.starts_with("test-only/"), "the tarball holds {path}");
+    }
+}
+
 #[given(expr = "the generator is prepared for the crate {string}")]
 fn given_prepared(world: &mut WrapperWorld, name: String) {
     world.generator = Some(tokio::process::Command::from(world.command(&name)));

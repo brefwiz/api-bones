@@ -181,3 +181,10 @@ Feature: A Layer 2 crate generates the Kotlin package that fronts its native bui
     And the numbers client's options declare the field "ca_pem"
     When the Kotlin wrapper is generated
     Then the generation is refused with "option `NumbersOptions.ca_pem` names transport trust"
+
+  @state:happy
+  Scenario: A test_only export is no part of the Kotlin package
+    Given the test service's Layer 2 crate, its SPEC and its kotlin bindgen output
+    When the Kotlin wrapper is generated
+    Then the generation succeeded
+    And no written file names "seededPageSize"

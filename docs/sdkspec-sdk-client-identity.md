@@ -252,6 +252,7 @@ pub trait PeerPolicy: Send + Sync {
 | Constructor | Targets | Policy stands in place of | `own` |
 |---|---|---|---|
 | `HttpTransport::anchored_with(anchor, policy)` | native, Node | the URL host name | `None` |
+| `HttpTransport::bootstrap_with(anchor, policy)` | native, Node | the URL host name | `None` |
 | `HttpTransport::presenting_with(anchor, identity, policy)` | native, Node | the URL host name | the identity leaf's SPIFFE ID |
 | `HttpTransport::ambient_with(policy)` | Node | the SPIFFE ID the URL label names | the current workload SVID's ID |
 

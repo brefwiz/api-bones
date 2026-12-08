@@ -1380,6 +1380,30 @@ fn given_bootstrap(world: &mut AnchoredPeerWorld, server_id: String, cas: String
     ));
 }
 
+#[given(
+    expr = "a bootstrap transport admitting {string} by peer policy on the server anchor of the CAs {string}"
+)]
+fn given_bootstrap_policy(world: &mut AnchoredPeerWorld, server_id: String, cas: String) {
+    world.transport = Some(HttpTransport::bootstrap_with(
+        &server_anchor(world, &cas),
+        Arc::new(Only(server_id)),
+    ));
+}
+
+#[given(
+    expr = "a bootstrap transport refusing the chain of {string} by peer policy on the server anchor of the CAs {string}"
+)]
+fn given_bootstrap_refusing_chain(world: &mut AnchoredPeerWorld, server_id: String, cas: String) {
+    world.transport = Some(HttpTransport::bootstrap_with(
+        &server_anchor(world, &cas),
+        Arc::new(StatedPolicy {
+            accepted: BTreeSet::from([server_id]),
+            chain: Err(Refusal::PeerIdentityRefused),
+            asked: Arc::default(),
+        }),
+    ));
+}
+
 #[given(expr = "a call env presenting {string} on the CAs {string}")]
 fn given_presenting_env(world: &mut AnchoredPeerWorld, name: String, cas: String) {
     let presented = ClientPresentation::new(&server_anchor(world, &cas), identity(world, &name));

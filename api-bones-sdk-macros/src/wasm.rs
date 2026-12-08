@@ -83,8 +83,14 @@ pub(crate) fn named(error: &(impl ToString + ?Sized)) -> syn::Error {
 /// The attribute that compiles an item only for wasm32 with one of the
 /// features on.
 fn gate(features: &BTreeSet<String>) -> TokenStream {
+    export_gate(features, None)
+}
+
+/// [`gate`], and the export's own feature when it is gated.
+fn export_gate(features: &BTreeSet<String>, own: Option<&String>) -> TokenStream {
     let features = features.iter();
-    quote!(#[cfg(all(target_arch = "wasm32", any(#(feature = #features),*)))])
+    let own = own.map(|name| quote!(, feature = #name));
+    quote!(#[cfg(all(target_arch = "wasm32", any(#(feature = #features),*) #own))])
 }
 
 /// The attribute of a method inside a class impl.
@@ -750,7 +756,7 @@ pub(crate) fn expand(
     all.extend(gate_features(&client.surface, "")[..2].iter().cloned());
     let mut methods = Vec::new();
     for (export, function) in client.exports.iter().zip(functions) {
-        all.extend(gate_features(&export.surface, &export.method));
+        all.extend(export.glue_features(&client.surface));
         let shell = Shell {
             service,
             client,
@@ -778,13 +784,16 @@ pub(crate) fn expand(
 }
 
 impl Shell<'_> {
+    /// The `cfg` of every item the export adds.
+    fn gate(&self) -> TokenStream {
+        let features = self.export.glue_features(&self.client.surface);
+        export_gate(&features.into_iter().collect(), self.export.gate.as_ref())
+    }
+
     fn expand(&self) -> syn::Result<TokenStream> {
         let js = export_name(self.service, &self.client.ty, &self.export.method)
             .map_err(|error| named(&error))?;
-        let features: BTreeSet<String> = gate_features(&self.export.surface, &self.export.method)
-            .into_iter()
-            .collect();
-        let gate = gate(&features);
+        let gate = self.gate();
         let method = &self.function.ident;
         let impl_attr = impl_attr(self.class);
         let class_ident = self.class_ident;
@@ -1275,11 +1284,7 @@ impl Shell<'_> {
         let struct_attr = struct_attr(&class);
         let impl_attr = impl_attr(&class);
         let kind_ident = format_ident!("{}", kind.type_name());
-        let gate = gate(
-            &gate_features(&self.export.surface, &self.export.method)
-                .into_iter()
-                .collect(),
-        );
+        let gate = self.gate();
         let each = encode(wire, &quote!(__item));
         let delivered = js_bytes(&quote!(__bytes));
         let next = match kind {
@@ -1526,6 +1531,18 @@ mod tests {
 
     fn text() -> String {
         flat(&built("api-bones").expect("expanded"))
+    }
+
+    #[test]
+    fn the_glue_of_a_gated_export_compiles_only_with_its_own_feature() {
+        let features = BTreeSet::from(["sdk-all".to_owned()]);
+        let own = "seed".to_owned();
+        let gated = export_gate(&features, Some(&own)).to_string();
+        let expected = quote!(
+            #[cfg(all(target_arch = "wasm32", any(feature = "sdk-all"), feature = "seed"))]
+        );
+        assert_eq!(gated, expected.to_string());
+        assert!(!export_gate(&features, None).to_string().contains("seed"));
     }
 
     #[test]
@@ -2283,6 +2300,7 @@ mod tests {
             input: Input::Fields(Vec::new()),
             args: Wire::Empty,
             ret: Return::Value(Wire::Wrapper(api_bones_sdk_model::Wrapper::UInt32)),
+            gate: None,
         };
         let client = Client {
             ty: "C".to_owned(),

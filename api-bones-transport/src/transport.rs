@@ -55,7 +55,7 @@ pub struct HttpTransport {
     /// Whether the connections offer a client certificate of the transport's
     /// own, without which no workload of the fleet is called.
     presents_certificate: bool,
-    /// Set by [`HttpTransport::bootstrap`] alone, beside its exact-identity
+    /// Set by [`HttpTransport::bootstrap_with`] alone, beside its peer
     /// policy: a workload of the fleet is called with no client certificate,
     /// and a request that identifies its caller is refused.
     bootstraps: bool,
@@ -251,7 +251,21 @@ impl HttpTransport {
     /// reach, a workload of the fleet included: its chain leads to `anchor`
     /// and its leaf presents exactly one URI subjectAltName, equal to the
     /// SPIFFE ID `server_id`. That policy is built in; a `server_id` that is
-    /// no SPIFFE ID admits no peer.
+    /// no SPIFFE ID admits no peer. Everything else is as
+    /// [`bootstrap_with`](Self::bootstrap_with) does it.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the process driver runtime, started on the first
+    /// construction, cannot start its threads.
+    #[must_use]
+    pub fn bootstrap(anchor: &ServerAnchor, server_id: &str) -> Self {
+        Self::bootstrap_with(anchor, Arc::new(ExactPeer(server_id.to_owned())))
+    }
+
+    /// [`anchored_with`](Self::anchored_with) for a caller without an identity
+    /// yet: the server `policy` admits is called even when it is a workload of
+    /// the fleet.
     ///
     /// Only `https://` URIs without userinfo are served and the destination is
     /// checked as [`anchored`](Self::anchored) checks it. A request carrying
@@ -267,8 +281,7 @@ impl HttpTransport {
     /// Panics when the process driver runtime, started on the first
     /// construction, cannot start its threads.
     #[must_use]
-    pub fn bootstrap(anchor: &ServerAnchor, server_id: &str) -> Self {
-        let policy = Arc::new(ExactPeer(server_id.to_owned()));
+    pub fn bootstrap_with(anchor: &ServerAnchor, policy: Arc<dyn PeerPolicy>) -> Self {
         Self {
             bootstraps: true,
             ..Self::anchored_with(anchor, policy)
@@ -303,13 +316,52 @@ impl HttpTransport {
         Self::ambient_over(Source::platform(), policy)
     }
 
+    /// [`ambient_with`](Self::ambient_with) over the Workload API at `socket`.
+    /// For a test lane that serves one of its own; never part of a release
+    /// build.
+    ///
+    /// # Panics
+    ///
+    /// As [`ambient_with`](Self::ambient_with).
+    #[cfg(all(feature = "ambient", feature = "testkit"))]
+    #[must_use]
+    pub fn ambient_at(socket: &str, policy: Arc<dyn PeerPolicy>) -> Self {
+        Self::ambient_over(Source::at(socket.to_owned()), policy)
+    }
+
+    /// The SPIFFE ID of the workload identity an ambient transport calls with
+    /// now, following each rotation; `None` for every other transport. It is
+    /// the public name alone: no certificate or key is handed out.
+    ///
+    /// # Errors
+    ///
+    /// `WORKLOAD_IDENTITY_UNAVAILABLE` when no Workload API answers or the
+    /// identity it delivered is no longer current or has expired.
+    #[cfg(feature = "ambient")]
+    pub async fn own_spiffe_id(&self) -> Result<Option<String>, ConnectError> {
+        match &self.connections {
+            Connections::Ambient(ambient) => ambient.own_spiffe_id().await.map(Some),
+            Connections::Held(_) => Ok(None),
+        }
+    }
+
     /// [`ambient_with`](Self::ambient_with) over the identity of `source`.
     #[cfg(feature = "ambient")]
     fn ambient_over(source: Source, policy: Arc<dyn PeerPolicy>) -> Self {
         let mode = Mode::Ambient;
-        let ambient = Ambient::new(source, policy, mode.bounds(), mode.lifecycle());
+        Self::calling_through(Ambient::new(
+            source,
+            policy,
+            mode.bounds(),
+            mode.lifecycle(),
+        ))
+    }
+
+    /// The transport over the connections of `ambient`.
+    #[cfg(feature = "ambient")]
+    pub(crate) fn calling_through(ambient: Ambient) -> Self {
         Self {
-            mode,
+            mode: Mode::Ambient,
             anchoring: None,
             presents_certificate: true,
             bootstraps: false,
@@ -462,6 +514,13 @@ impl ClientTransport for HttpTransport {
             .mode
             .refuse(request.uri())
             .or_else(|| self.unidentified(request.uri()))
+        {
+            return Box::pin(std::future::ready(Err(refusal)));
+        }
+        // A pooled connection meets no dial, where the identity is judged.
+        #[cfg(feature = "ambient")]
+        if let Connections::Ambient(ambient) = &self.connections
+            && let Err(refusal) = ambient.admit()
         {
             return Box::pin(std::future::ready(Err(refusal)));
         }

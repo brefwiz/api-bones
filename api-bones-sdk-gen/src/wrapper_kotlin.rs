@@ -121,6 +121,7 @@ pub(crate) fn run(args: &crate::WrapperArgs) -> anyhow::Result<()> {
     let package = package_of(&args.spec, &args.krate)?;
     let (model, contract, root) = read_inputs(
         args,
+        &package.service,
         "--bindings is required: the uniffi bindgen output the package carries as its Layer 1",
     )?;
     let bindings = Bindings::read(root)?;

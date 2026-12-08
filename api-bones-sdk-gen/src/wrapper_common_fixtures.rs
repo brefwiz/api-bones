@@ -38,6 +38,7 @@ pub(crate) fn export_of(method: &str, params: &[&str], args: Wire, ret: Return) 
         input: Input::Fields(params.iter().map(|name| param_of(name)).collect()),
         args,
         ret,
+        gate: None,
     }
 }
 
