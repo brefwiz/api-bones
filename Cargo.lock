@@ -539,6 +539,7 @@ dependencies = [
  "api-bones-i18n",
  "api-bones-progenitor",
  "api-bones-protos",
+ "api-bones-sdk-macros",
  "api-bones-sdk-model",
  "brotli",
  "clap",

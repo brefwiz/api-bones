@@ -1014,6 +1014,7 @@ internal_behavior_owners:
       - api-bones-sdk-gen/src/wrapper_files.rs
       - api-bones-sdk-gen/src/build_ts.rs
       - api-bones-sdk-gen/src/option_guard.rs
+      - api-bones-sdk-gen/src/macros_version.rs
       - api-bones-sdk-gen/src/lib.rs
       - api-bones-sdk-gen/src/main.rs
       - api-bones-sdk-model/src/l2.rs

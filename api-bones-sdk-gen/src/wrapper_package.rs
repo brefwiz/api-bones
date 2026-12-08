@@ -95,7 +95,7 @@ pub(crate) fn package_of(spec: &Path, krate: &Path, out: &Path) -> anyhow::Resul
         wasm_sha256: String::new(),
         catalogs: Catalogs::of(krate)?,
     };
-    verify(&crate::features::read_model(krate)?, &package)?;
+    verify(&crate::features::read_supported_model(krate)?, &package)?;
     Ok(package)
 }
 
@@ -652,6 +652,7 @@ mod tests {
         std::fs::create_dir_all(dir.join("c/src")).expect("member");
         std::fs::write(dir.join("c/src/lib.rs"), "").expect("source");
         std::fs::write(dir.join("c/Cargo.toml"), member).expect("manifest");
+        crate::wrapper_common::testkit::lock(&dir);
         track_manifest_with(&dir.join("out"), "@x/y", extra);
         let result = package_of(&dir.join("SPEC.md"), &dir.join("c"), &dir.join("out"));
         std::fs::remove_dir_all(&dir).expect("cleaned");

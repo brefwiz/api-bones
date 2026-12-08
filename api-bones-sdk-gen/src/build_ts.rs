@@ -270,7 +270,7 @@ pub fn build(
         "wasm,sdk-all",
         &out.join(SOURCE_DIR),
     )?;
-    let model = crate::features::read_model(krate)?;
+    let model = crate::features::read_supported_model(krate)?;
     // The module and its declarations ship as built, so they are read as built.
     let mut exports = model.clients.iter().flat_map(|client| &client.exports);
     if exports.any(|export| export.gate.is_some()) {
@@ -523,6 +523,7 @@ mod tests {
         ] {
             std::fs::write(path, text).expect("a file");
         }
+        crate::wrapper_common::testkit::lock(&krate);
         for args in [["init", "-q"], ["add", "package.json"]] {
             let status = Command::new("git")
                 .arg("-C")

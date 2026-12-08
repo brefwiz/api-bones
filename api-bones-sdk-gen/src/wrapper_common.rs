@@ -641,7 +641,7 @@ pub(crate) fn read_inputs<'a>(
     service: &str,
     missing_bindings: &'static str,
 ) -> anyhow::Result<(Model, Contract, &'a Path)> {
-    let model = crate::features::read_model(&args.krate)?;
+    let model = crate::features::read_supported_model(&args.krate)?;
     let contract = Contract::read(&args.descriptor)?;
     let root = args
         .bindings
@@ -1461,6 +1461,16 @@ pub(crate) mod testkit {
     pub(crate) use super::fixtures::*;
 
     pub(crate) const TEST_REGISTRY: &str = "https://registry.example.test/npm/";
+
+    /// Has cargo write the `Cargo.lock` of the fixture at `dir`. A manifest
+    /// cargo rejects gets none, and the code under test reports it.
+    pub(crate) fn lock(dir: &Path) {
+        std::process::Command::new(env!("CARGO"))
+            .args(["generate-lockfile", "--offline", "--manifest-path"])
+            .arg(dir.join("Cargo.toml"))
+            .output()
+            .expect("cargo runs");
+    }
 
     /// A runtime package beside the SPEC in `spec_dir`, with `package_json`.
     pub(crate) fn runtime_at(spec_dir: &Path, package_json: &str) {

@@ -27,7 +27,7 @@ impl NumbersClient {
 }
 "#;
 
-const MANIFEST: &str = "[package]\nname = \"numbers\"\nversion = \"0.0.0\"\n\n[features]\ndefault = []\n# api-bones-sdk-gen features: begin\nsdk-stale = []\n# api-bones-sdk-gen features: end\n";
+const MANIFEST: &str = "[package]\nname = \"numbers\"\nversion = \"0.0.0\"\n\n[dependencies]\napi-bones-sdk = { path = \"api-bones-sdk\" }\n\n[features]\ndefault = []\n# api-bones-sdk-gen features: begin\nsdk-stale = []\n# api-bones-sdk-gen features: end\n";
 
 fn krate(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -38,6 +38,20 @@ fn krate(name: &str) -> PathBuf {
     fs::create_dir_all(dir.join("src")).expect("a directory");
     fs::write(dir.join("src/lib.rs"), LIB).expect("a source");
     fs::write(dir.join("Cargo.toml"), MANIFEST).expect("a manifest");
+    // The `wasm` feature of the written block names this dependency.
+    fs::create_dir_all(dir.join("api-bones-sdk/src")).expect("a dependency");
+    fs::write(
+        dir.join("api-bones-sdk/Cargo.toml"),
+        "[package]\nname = \"api-bones-sdk\"\nversion = \"0.0.0\"\n\n[features]\nwasm = []\n",
+    )
+    .expect("a manifest");
+    fs::write(dir.join("api-bones-sdk/src/lib.rs"), "").expect("a source");
+    let status = Command::new(env!("CARGO"))
+        .args(["generate-lockfile", "--offline", "--manifest-path"])
+        .arg(dir.join("Cargo.toml"))
+        .status()
+        .expect("cargo runs");
+    assert!(status.success(), "cargo locks the crate");
     dir
 }
 
