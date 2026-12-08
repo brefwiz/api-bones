@@ -23,6 +23,9 @@ members = [
     "api-bones-fields",
     "api-bones-automation",
     "api-bones-i18n",
+    # The Layer 2 of the library functions every language reaches through a
+    # binding.
+    "api-bones-connect-l2",
     # Dumps the JSON Schema that @brefwiz/api-bones-types is generated from.
     "api-bones-types",
     # The Rust step lane for the shared Gherkin contract. A member rather than

@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
-use api_bones::connect::ValidationFailureDetail;
+use api_bones::connect::{ErrorInfo, ValidationFailureDetail};
 use api_bones_connect::{ErrorArg, Idempotency, PreconditionedTransport, index_generated_policy};
 use connectrpc::ConnectError;
 use connectrpc::client::{BoxFuture, ClientBody, ClientTransport};
@@ -205,6 +205,8 @@ pub struct ReadError {
     pub emitter: Option<String>,
     pub text: String,
     pub args: BTreeMap<String, ErrorArg>,
+    /// The `ErrorInfo` details the SDK read from the failure, in detail order.
+    pub infos: Vec<ErrorInfo>,
     /// The violations the SDK read from the failure, in detail order.
     pub violations: Vec<ValidationFailureDetail>,
 }

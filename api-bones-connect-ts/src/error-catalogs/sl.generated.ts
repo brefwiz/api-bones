@@ -91,6 +91,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.errors.DATA_LOSS.title": "Izguba podatkov",
   "bones.errors.DATA_LOSS.description": "Podatki so izgubljeni ali poškodovani in jih ni mogoče obnoviti.",
   "bones.errors.UNAUTHENTICATED.title": "Zahtevano je preverjanje pristnosti",
-  "bones.errors.UNAUTHENTICATED.description": "Zahteva nima veljavnih poverilnic."
+  "bones.errors.UNAUTHENTICATED.description": "Zahteva nima veljavnih poverilnic.",
+  "bones.errors.INVALID_LANGUAGE_TAG.title": "Neveljavna jezikovna oznaka",
+  "bones.errors.INVALID_LANGUAGE_TAG.description": "Besedilo ni pravilno oblikovana jezikovna oznaka."
 };
 export default catalog;

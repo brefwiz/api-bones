@@ -97,9 +97,11 @@
     "bones.errors.DATA_LOSS.title": "3e1233c4095528a0",
     "bones.errors.DATA_LOSS.description": "13810f9eaa3e2303",
     "bones.errors.UNAUTHENTICATED.title": "46a38bf39134120e",
-    "bones.errors.UNAUTHENTICATED.description": "f26c2d7c6ad9cdb6"
+    "bones.errors.UNAUTHENTICATED.description": "f26c2d7c6ad9cdb6",
+    "bones.errors.INVALID_LANGUAGE_TAG.title": "3038e7af8dd343ae",
+    "bones.errors.INVALID_LANGUAGE_TAG.description": "8b2fc5b9cf40bd9f"
   },
-  "targetHash": "d1a7a5cd1a5ca34c",
+  "targetHash": "7cc509e3e61337e8",
   "review": "agent",
   "verdicts": {
     "translation-review": "pass",

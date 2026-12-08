@@ -91,6 +91,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.errors.DATA_LOSS.title": "Gubitak podataka",
   "bones.errors.DATA_LOSS.description": "Podaci su izgubljeni ili oštećeni i ne mogu se oporaviti.",
   "bones.errors.UNAUTHENTICATED.title": "Potrebna je autentifikacija",
-  "bones.errors.UNAUTHENTICATED.description": "Zahtjev nema valjane podatke za prijavu."
+  "bones.errors.UNAUTHENTICATED.description": "Zahtjev nema valjane podatke za prijavu.",
+  "bones.errors.INVALID_LANGUAGE_TAG.title": "Nevažeća jezična oznaka",
+  "bones.errors.INVALID_LANGUAGE_TAG.description": "Tekst nije ispravno oblikovana jezična oznaka."
 };
 export default catalog;

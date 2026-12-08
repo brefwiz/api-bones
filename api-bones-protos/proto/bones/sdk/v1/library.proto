@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: MIT
+//
+// The values of the api-bones library functions that cross between a host
+// language and the Rust core and equal no wire message. They are SDK boundary
+// values, not wire vocabulary, so they are not part of `bones.v1`.
+//
+// There is no service in this file: it declares messages only.
+
+syntax = "proto3";
+
+package bones.sdk.v1;
+
+import "bones/v1/errors.proto";
+import "bones/v1/fields.proto";
+import "google/protobuf/duration.proto";
+
+// An ordered list of locale tags.
+message LocaleList {
+  repeated string locales = 1;
+}
+
+// The platform locale each alias tag stands for.
+message LocaleAliases {
+  map<string, string> aliases = 1;
+}
+
+// The locales a platform locale formats values and selects plurals with.
+message FormatLocale {
+  // The locale dates and numbers are formatted in.
+  string format = 1;
+  // The locale whose plural rules apply.
+  string plural = 2;
+}
+
+// The formatting locales, keyed by platform locale.
+message FormatLocales {
+  map<string, FormatLocale> locales = 1;
+}
+
+// The platform locale a tag matches; absent when it matches none.
+message LocaleMatch {
+  optional string locale = 1;
+}
+
+// The ErrorInfo details of a refusal, in detail order.
+message ErrorInfos {
+  repeated bones.v1.ErrorInfo infos = 1;
+}
+
+// The first ErrorInfo detail of a refusal; absent when it has none.
+message ErrorInfoOf {
+  bones.v1.ErrorInfo info = 1;
+}
+
+// Field violations in order; empty means valid.
+message Violations {
+  repeated bones.v1.ValidationFailure violations = 1;
+}
+
+// One field violation; absent means valid.
+message ViolationOf {
+  bones.v1.ValidationFailure violation = 1;
+}
+
+// The wait a refusal named; absent when it named none.
+message RetryAfter {
+  google.protobuf.Duration wait = 1;
+}
+
+// How a field definition differs from the one it replaces.
+enum DefinitionChange {
+  // The new definition is invalid, so no change is classified.
+  DEFINITION_CHANGE_UNSPECIFIED = 0;
+  DEFINITION_CHANGE_UNCHANGED = 1;
+  // Every value the old definition accepted is still accepted.
+  DEFINITION_CHANGE_COMPATIBLE = 2;
+  // Some value the old definition accepted is now refused.
+  DEFINITION_CHANGE_NARROWING = 3;
+}
+
+// The outcome of comparing two field definitions. `change` is UNSPECIFIED
+// exactly when `violations` is not empty.
+message DefinitionChangeResult {
+  DefinitionChange change = 1;
+  repeated bones.v1.ValidationFailure violations = 2;
+}
+
+// The `<Method>Args` messages carry the parameters of the library function of
+// that name; each field is the parameter it is named after.
+
+message MatchLocaleArgs {
+  string tag = 1;
+}
+
+message NegotiateLocaleArgs {
+  string requested = 1;
+}
+
+message CanonicalTagArgs {
+  string raw = 1;
+}
+
+message PickContentLocaleArgs {
+  string accept_language = 1;
+  LocaleList available = 2;
+  string primary = 3;
+}
+
+message ValidateValueArgs {
+  bones.v1.FieldDefinition definition = 1;
+  bones.v1.TypedValue value = 2;
+}
+
+message ValidateDefinitionChangeArgs {
+  bones.v1.FieldDefinition old = 1;
+  bones.v1.FieldDefinition next = 2;
+}

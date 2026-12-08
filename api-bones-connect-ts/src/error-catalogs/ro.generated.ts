@@ -91,6 +91,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.errors.DATA_LOSS.title": "Pierdere de date",
   "bones.errors.DATA_LOSS.description": "Datele au fost pierdute sau corupte și nu pot fi recuperate.",
   "bones.errors.UNAUTHENTICATED.title": "Autentificare necesară",
-  "bones.errors.UNAUTHENTICATED.description": "Cererea nu conține date de autentificare valide."
+  "bones.errors.UNAUTHENTICATED.description": "Cererea nu conține date de autentificare valide.",
+  "bones.errors.INVALID_LANGUAGE_TAG.title": "Etichetă de limbă nevalidă",
+  "bones.errors.INVALID_LANGUAGE_TAG.description": "Textul nu este o etichetă de limbă bine formată."
 };
 export default catalog;

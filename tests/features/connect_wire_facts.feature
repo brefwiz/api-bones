@@ -146,6 +146,7 @@ Feature: Socket facts of a failed call
     Given a TLS 1.3 peer that reads the request and never answers
     When the caller calls the peer and aborts once the peer has read the request
     Then the call fails with the Connect code "canceled"
+    And the call's ErrorInfo details have codes "CANCELED"
     And the socket facts are exactly
       | remote        | the peer            |
       | stage         | after_request_write |

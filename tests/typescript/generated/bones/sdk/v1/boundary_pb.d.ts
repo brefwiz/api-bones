@@ -17,7 +17,7 @@
 
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { Message } from "@bufbuild/protobuf";
-import type { ErrorArg } from "../../v1/errors_pb.js";
+import type { ErrorArg, ErrorInfo, ValidationFailure } from "../../v1/errors_pb.js";
 import type { Duration, Timestamp } from "@bufbuild/protobuf/wkt";
 import type { Total } from "../../v1/pagination_pb.js";
 
@@ -89,6 +89,31 @@ export declare type CallError = Message<"bones.sdk.v1.CallError"> & {
    * @generated from field: google.protobuf.Duration retry_after = 8;
    */
   retryAfter?: Duration | undefined;
+
+  /**
+   * The field violations a refusal carried, in detail order; empty when it
+   * named none.
+   *
+   * @generated from field: repeated bones.v1.ValidationFailure violations = 9;
+   */
+  violations: ValidationFailure[];
+
+  /**
+   * The socket facts of the failed attempt; absent when none were recorded,
+   * as for a server-answered error or a refusal made before any dial.
+   *
+   * @generated from field: bones.sdk.v1.WireFacts wire = 10;
+   */
+  wire?: WireFacts | undefined;
+
+  /**
+   * Every well-formed ErrorInfo among the first four details of that type, in
+   * detail order; empty when the server named none. When non-empty, the first
+   * one carries `code`, `emitter` and `args`.
+   *
+   * @generated from field: repeated bones.v1.ErrorInfo infos = 11;
+   */
+  infos: ErrorInfo[];
 };
 
 /**
@@ -96,6 +121,389 @@ export declare type CallError = Message<"bones.sdk.v1.CallError"> & {
  * Use `create(CallErrorSchema)` to create a new message.
  */
 export declare const CallErrorSchema: GenMessage<CallError>;
+
+/**
+ * The socket facts of one failed attempt.
+ *
+ * @generated from message bones.sdk.v1.WireFacts
+ */
+export declare type WireFacts = Message<"bones.sdk.v1.WireFacts"> & {
+  /**
+   * The peer's IP literal, without brackets; set together with remote_port.
+   *
+   * @generated from field: optional string remote_address = 1;
+   */
+  remoteAddress?: string | undefined;
+
+  /**
+   * @generated from field: optional uint32 remote_port = 2;
+   */
+  remotePort?: number | undefined;
+
+  /**
+   * @generated from field: bones.sdk.v1.WireFacts.Stage stage = 3;
+   */
+  stage: WireFacts_Stage;
+
+  /**
+   * `TLSv1.2` or `TLSv1.3`, once the handshake completed.
+   *
+   * @generated from field: optional string tls_version = 4;
+   */
+  tlsVersion?: string | undefined;
+
+  /**
+   * The negotiated ALPN protocol.
+   *
+   * @generated from field: optional string alpn = 5;
+   */
+  alpn?: string | undefined;
+
+  /**
+   * The connection socket's cumulative totals at the failure, once connected.
+   *
+   * @generated from field: optional uint64 bytes_written = 6;
+   */
+  bytesWritten?: bigint | undefined;
+
+  /**
+   * @generated from field: optional uint64 bytes_read = 7;
+   */
+  bytesRead?: bigint | undefined;
+
+  /**
+   * What failed.
+   *
+   * @generated from field: bones.sdk.v1.WireFacts.ErrorCode error_code = 8;
+   */
+  errorCode: WireFacts_ErrorCode;
+
+  /**
+   * The client certificate the handshake sent.
+   *
+   * @generated from field: bones.sdk.v1.PresentedIdentity presented = 9;
+   */
+  presented?: PresentedIdentity | undefined;
+
+  /**
+   * Set only when error_code is CERTIFICATE_REFUSED.
+   *
+   * @generated from field: bones.sdk.v1.WireFacts.CertificateFault certificate = 10;
+   */
+  certificate: WireFacts_CertificateFault;
+};
+
+/**
+ * Describes the message bones.sdk.v1.WireFacts.
+ * Use `create(WireFactsSchema)` to create a new message.
+ */
+export declare const WireFactsSchema: GenMessage<WireFacts>;
+
+/**
+ * How far the attempt got. REUSED: the connection existed before it.
+ *
+ * @generated from enum bones.sdk.v1.WireFacts.Stage
+ */
+export enum WireFacts_Stage {
+  /**
+   * @generated from enum value: STAGE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: STAGE_DNS = 1;
+   */
+  DNS = 1,
+
+  /**
+   * @generated from enum value: STAGE_TCP_CONNECT = 2;
+   */
+  TCP_CONNECT = 2,
+
+  /**
+   * @generated from enum value: STAGE_TLS_HANDSHAKE = 3;
+   */
+  TLS_HANDSHAKE = 3,
+
+  /**
+   * @generated from enum value: STAGE_BEFORE_REQUEST_WRITE = 4;
+   */
+  BEFORE_REQUEST_WRITE = 4,
+
+  /**
+   * @generated from enum value: STAGE_AFTER_REQUEST_WRITE = 5;
+   */
+  AFTER_REQUEST_WRITE = 5,
+
+  /**
+   * @generated from enum value: STAGE_AFTER_RESPONSE_HEAD = 6;
+   */
+  AFTER_RESPONSE_HEAD = 6,
+
+  /**
+   * @generated from enum value: STAGE_REUSED_BEFORE_REQUEST_WRITE = 7;
+   */
+  REUSED_BEFORE_REQUEST_WRITE = 7,
+
+  /**
+   * @generated from enum value: STAGE_REUSED_AFTER_REQUEST_WRITE = 8;
+   */
+  REUSED_AFTER_REQUEST_WRITE = 8,
+
+  /**
+   * @generated from enum value: STAGE_REUSED_AFTER_RESPONSE_HEAD = 9;
+   */
+  REUSED_AFTER_RESPONSE_HEAD = 9,
+}
+
+/**
+ * Describes the enum bones.sdk.v1.WireFacts.Stage.
+ */
+export declare const WireFacts_StageSchema: GenEnum<WireFacts_Stage>;
+
+/**
+ * @generated from enum bones.sdk.v1.WireFacts.ErrorCode
+ */
+export enum WireFacts_ErrorCode {
+  /**
+   * @generated from enum value: ERROR_CODE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: ERROR_CODE_CONNECTION_RESET = 1;
+   */
+  CONNECTION_RESET = 1,
+
+  /**
+   * @generated from enum value: ERROR_CODE_CONNECTION_REFUSED = 2;
+   */
+  CONNECTION_REFUSED = 2,
+
+  /**
+   * @generated from enum value: ERROR_CODE_CONNECTION_ABORTED = 3;
+   */
+  CONNECTION_ABORTED = 3,
+
+  /**
+   * @generated from enum value: ERROR_CODE_BROKEN_PIPE = 4;
+   */
+  BROKEN_PIPE = 4,
+
+  /**
+   * @generated from enum value: ERROR_CODE_TIMED_OUT = 5;
+   */
+  TIMED_OUT = 5,
+
+  /**
+   * @generated from enum value: ERROR_CODE_UNEXPECTED_EOF = 6;
+   */
+  UNEXPECTED_EOF = 6,
+
+  /**
+   * @generated from enum value: ERROR_CODE_HOST_UNREACHABLE = 7;
+   */
+  HOST_UNREACHABLE = 7,
+
+  /**
+   * @generated from enum value: ERROR_CODE_NETWORK_UNREACHABLE = 8;
+   */
+  NETWORK_UNREACHABLE = 8,
+
+  /**
+   * @generated from enum value: ERROR_CODE_ADDRESS_UNAVAILABLE = 9;
+   */
+  ADDRESS_UNAVAILABLE = 9,
+
+  /**
+   * @generated from enum value: ERROR_CODE_DNS_FAILED = 10;
+   */
+  DNS_FAILED = 10,
+
+  /**
+   * @generated from enum value: ERROR_CODE_TLS_ALERT = 11;
+   */
+  TLS_ALERT = 11,
+
+  /**
+   * @generated from enum value: ERROR_CODE_CERTIFICATE_REFUSED = 12;
+   */
+  CERTIFICATE_REFUSED = 12,
+
+  /**
+   * @generated from enum value: ERROR_CODE_CANCELED = 13;
+   */
+  CANCELED = 13,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_NO_ERROR = 14;
+   */
+  H2_NO_ERROR = 14,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_PROTOCOL_ERROR = 15;
+   */
+  H2_PROTOCOL_ERROR = 15,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_INTERNAL_ERROR = 16;
+   */
+  H2_INTERNAL_ERROR = 16,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_FLOW_CONTROL_ERROR = 17;
+   */
+  H2_FLOW_CONTROL_ERROR = 17,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_SETTINGS_TIMEOUT = 18;
+   */
+  H2_SETTINGS_TIMEOUT = 18,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_STREAM_CLOSED = 19;
+   */
+  H2_STREAM_CLOSED = 19,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_FRAME_SIZE_ERROR = 20;
+   */
+  H2_FRAME_SIZE_ERROR = 20,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_REFUSED_STREAM = 21;
+   */
+  H2_REFUSED_STREAM = 21,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_CANCEL = 22;
+   */
+  H2_CANCEL = 22,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_COMPRESSION_ERROR = 23;
+   */
+  H2_COMPRESSION_ERROR = 23,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_CONNECT_ERROR = 24;
+   */
+  H2_CONNECT_ERROR = 24,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_ENHANCE_YOUR_CALM = 25;
+   */
+  H2_ENHANCE_YOUR_CALM = 25,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_INADEQUATE_SECURITY = 26;
+   */
+  H2_INADEQUATE_SECURITY = 26,
+
+  /**
+   * @generated from enum value: ERROR_CODE_H2_HTTP_1_1_REQUIRED = 27;
+   */
+  H2_HTTP_1_1_REQUIRED = 27,
+
+  /**
+   * @generated from enum value: ERROR_CODE_OTHER = 28;
+   */
+  OTHER = 28,
+}
+
+/**
+ * Describes the enum bones.sdk.v1.WireFacts.ErrorCode.
+ */
+export declare const WireFacts_ErrorCodeSchema: GenEnum<WireFacts_ErrorCode>;
+
+/**
+ * Why a certificate was refused.
+ *
+ * @generated from enum bones.sdk.v1.WireFacts.CertificateFault
+ */
+export enum WireFacts_CertificateFault {
+  /**
+   * @generated from enum value: CERTIFICATE_FAULT_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: CERTIFICATE_FAULT_UNKNOWN_ISSUER = 1;
+   */
+  UNKNOWN_ISSUER = 1,
+
+  /**
+   * @generated from enum value: CERTIFICATE_FAULT_EXPIRED = 2;
+   */
+  EXPIRED = 2,
+
+  /**
+   * @generated from enum value: CERTIFICATE_FAULT_NOT_YET_VALID = 3;
+   */
+  NOT_YET_VALID = 3,
+
+  /**
+   * @generated from enum value: CERTIFICATE_FAULT_NOT_VALID_FOR_NAME = 4;
+   */
+  NOT_VALID_FOR_NAME = 4,
+
+  /**
+   * @generated from enum value: CERTIFICATE_FAULT_REVOKED = 5;
+   */
+  REVOKED = 5,
+
+  /**
+   * @generated from enum value: CERTIFICATE_FAULT_BAD_SIGNATURE = 6;
+   */
+  BAD_SIGNATURE = 6,
+
+  /**
+   * @generated from enum value: CERTIFICATE_FAULT_INVALID_PURPOSE = 7;
+   */
+  INVALID_PURPOSE = 7,
+
+  /**
+   * @generated from enum value: CERTIFICATE_FAULT_OTHER = 8;
+   */
+  OTHER = 8,
+}
+
+/**
+ * Describes the enum bones.sdk.v1.WireFacts.CertificateFault.
+ */
+export declare const WireFacts_CertificateFaultSchema: GenEnum<WireFacts_CertificateFault>;
+
+/**
+ * @generated from message bones.sdk.v1.PresentedIdentity
+ */
+export declare type PresentedIdentity = Message<"bones.sdk.v1.PresentedIdentity"> & {
+  /**
+   * The leaf's `spiffe://` URI subjectAltName.
+   *
+   * @generated from field: optional string spiffe_id = 1;
+   */
+  spiffeId?: string | undefined;
+
+  /**
+   * SHA-256 of the leaf DER, 64 lowercase hex characters.
+   *
+   * @generated from field: string leaf_sha256 = 2;
+   */
+  leafSha256: string;
+
+  /**
+   * When the leaf expires.
+   *
+   * @generated from field: google.protobuf.Timestamp not_after = 3;
+   */
+  notAfter?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message bones.sdk.v1.PresentedIdentity.
+ * Use `create(PresentedIdentitySchema)` to create a new message.
+ */
+export declare const PresentedIdentitySchema: GenMessage<PresentedIdentity>;
 
 /**
  * What a list had delivered when it failed, and why it stopped.
@@ -307,6 +715,30 @@ export declare type CredentialAnswer = Message<"bones.sdk.v1.CredentialAnswer"> 
  * Use `create(CredentialAnswerSchema)` to create a new message.
  */
 export declare const CredentialAnswerSchema: GenMessage<CredentialAnswer>;
+
+/**
+ * What a host answers when the core asks which peers its credential names:
+ * `declared` tells a set, empty included, from a credential that names none.
+ *
+ * @generated from message bones.sdk.v1.CredentialPeers
+ */
+export declare type CredentialPeers = Message<"bones.sdk.v1.CredentialPeers"> & {
+  /**
+   * @generated from field: bool declared = 1;
+   */
+  declared: boolean;
+
+  /**
+   * @generated from field: repeated string spiffe_ids = 2;
+   */
+  spiffeIds: string[];
+};
+
+/**
+ * Describes the message bones.sdk.v1.CredentialPeers.
+ * Use `create(CredentialPeersSchema)` to create a new message.
+ */
+export declare const CredentialPeersSchema: GenMessage<CredentialPeers>;
 
 /**
  * What the core reports when it opens a span.
@@ -555,4 +987,153 @@ export declare type BuildInfo = Message<"bones.sdk.v1.BuildInfo"> & {
  * Use `create(BuildInfoSchema)` to create a new message.
  */
 export declare const BuildInfoSchema: GenMessage<BuildInfo>;
+
+/**
+ * An error's message in a host's locale: the text, or the rule that refused to
+ * produce one.
+ *
+ * @generated from message bones.sdk.v1.FormatResult
+ */
+export declare type FormatResult = Message<"bones.sdk.v1.FormatResult"> & {
+  /**
+   * @generated from oneof bones.sdk.v1.FormatResult.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: bones.sdk.v1.FormatResult.Formatted formatted = 1;
+     */
+    value: FormatResult_Formatted;
+    case: "formatted";
+  } | {
+    /**
+     * @generated from field: string refused_rule = 2;
+     */
+    value: string;
+    case: "refusedRule";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message bones.sdk.v1.FormatResult.
+ * Use `create(FormatResultSchema)` to create a new message.
+ */
+export declare const FormatResultSchema: GenMessage<FormatResult>;
+
+/**
+ * @generated from message bones.sdk.v1.FormatResult.Formatted
+ */
+export declare type FormatResult_Formatted = Message<"bones.sdk.v1.FormatResult.Formatted"> & {
+  /**
+   * @generated from field: string text = 1;
+   */
+  text: string;
+
+  /**
+   * @generated from field: optional string hint = 2;
+   */
+  hint?: string | undefined;
+};
+
+/**
+ * Describes the message bones.sdk.v1.FormatResult.Formatted.
+ * Use `create(FormatResult_FormattedSchema)` to create a new message.
+ */
+export declare const FormatResult_FormattedSchema: GenMessage<FormatResult_Formatted>;
+
+/**
+ * What one SDK instance broadcasts to the other instances of its service
+ * origin, on the channel `brefwiz.api-bones/v1/<service origin>`.
+ *
+ * @generated from message bones.sdk.v1.HostSignal
+ */
+export declare type HostSignal = Message<"bones.sdk.v1.HostSignal"> & {
+  /**
+   * @generated from oneof bones.sdk.v1.HostSignal.signal
+   */
+  signal: {
+    /**
+     * @generated from field: bones.sdk.v1.HostSignal.SessionEnded session_ended = 1;
+     */
+    value: HostSignal_SessionEnded;
+    case: "sessionEnded";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message bones.sdk.v1.HostSignal.
+ * Use `create(HostSignalSchema)` to create a new message.
+ */
+export declare const HostSignalSchema: GenMessage<HostSignal>;
+
+/**
+ * @generated from message bones.sdk.v1.HostSignal.SessionEnded
+ */
+export declare type HostSignal_SessionEnded = Message<"bones.sdk.v1.HostSignal.SessionEnded"> & {
+  /**
+   * The origin's end-of-session counter. An instance applies an epoch only
+   * when it is greater than the last one it applied.
+   *
+   * @generated from field: uint64 epoch = 1;
+   */
+  epoch: bigint;
+};
+
+/**
+ * Describes the message bones.sdk.v1.HostSignal.SessionEnded.
+ * Use `create(HostSignal_SessionEndedSchema)` to create a new message.
+ */
+export declare const HostSignal_SessionEndedSchema: GenMessage<HostSignal_SessionEnded>;
+
+/**
+ * The browser session a host that is not a browser holds for the core, as the
+ * bytes the core reads and writes through the host's `cookieJar`. Every value
+ * but a name and the origin is a credential.
+ *
+ * @generated from message bones.sdk.v1.CookieJarState
+ */
+export declare type CookieJarState = Message<"bones.sdk.v1.CookieJarState"> & {
+  /**
+   * The page origin of the session; empty until a client binds the jar.
+   *
+   * @generated from field: string origin = 1;
+   */
+  origin: string;
+
+  /**
+   * @generated from field: repeated bones.sdk.v1.CookieJarState.Cookie cookies = 2;
+   */
+  cookies: CookieJarState_Cookie[];
+
+  /**
+   * @generated from field: optional string csrf_token = 3;
+   */
+  csrfToken?: string | undefined;
+};
+
+/**
+ * Describes the message bones.sdk.v1.CookieJarState.
+ * Use `create(CookieJarStateSchema)` to create a new message.
+ */
+export declare const CookieJarStateSchema: GenMessage<CookieJarState>;
+
+/**
+ * @generated from message bones.sdk.v1.CookieJarState.Cookie
+ */
+export declare type CookieJarState_Cookie = Message<"bones.sdk.v1.CookieJarState.Cookie"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string value = 2;
+   */
+  value: string;
+};
+
+/**
+ * Describes the message bones.sdk.v1.CookieJarState.Cookie.
+ * Use `create(CookieJarState_CookieSchema)` to create a new message.
+ */
+export declare const CookieJarState_CookieSchema: GenMessage<CookieJarState_Cookie>;
 

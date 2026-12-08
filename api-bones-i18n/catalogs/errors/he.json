@@ -89,5 +89,7 @@
   "bones.errors.DATA_LOSS.title": "אובדן נתונים",
   "bones.errors.DATA_LOSS.description": "נתונים אבדו או נפגמו, ואי אפשר לשחזר אותם.",
   "bones.errors.UNAUTHENTICATED.title": "נדרש אימות",
-  "bones.errors.UNAUTHENTICATED.description": "אין בבקשה פרטי הזדהות תקינים."
+  "bones.errors.UNAUTHENTICATED.description": "אין בבקשה פרטי הזדהות תקינים.",
+  "bones.errors.INVALID_LANGUAGE_TAG.title": "תג שפה לא תקין",
+  "bones.errors.INVALID_LANGUAGE_TAG.description": "הטקסט אינו תג שפה בתבנית תקינה."
 }

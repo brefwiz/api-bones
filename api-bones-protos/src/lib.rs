@@ -58,6 +58,7 @@ const ADDRESS_PROTO: &[u8] = include_bytes!("../proto/bones/v1/address.proto");
 const STRUCTURED_DATA_PROTO: &[u8] = include_bytes!("../proto/bones/v1/structured_data.proto");
 const STREAM_PROTO: &[u8] = include_bytes!("../proto/bones/v1/stream.proto");
 const BOUNDARY_PROTO: &[u8] = include_bytes!("../proto/bones/sdk/v1/boundary.proto");
+const LIBRARY_PROTO: &[u8] = include_bytes!("../proto/bones/sdk/v1/library.proto");
 const FIELD_BEHAVIOR_PROTO: &[u8] = include_bytes!("../vendor/google/api/field_behavior.proto");
 
 /// Yield `(relative_path, bytes)` pairs for every `bones/v1/*.proto`
@@ -85,6 +86,7 @@ pub fn files() -> impl Iterator<Item = (&'static str, &'static [u8])> {
         ("bones/v1/batch.proto", BATCH_PROTO),
         ("bones/v1/fields.proto", FIELDS_PROTO),
         ("bones/sdk/v1/boundary.proto", BOUNDARY_PROTO),
+        ("bones/sdk/v1/library.proto", LIBRARY_PROTO),
         ("google/api/field_behavior.proto", FIELD_BEHAVIOR_PROTO),
     ]
     .into_iter()
@@ -95,9 +97,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ships_fourteen_files() {
+    fn ships_fifteen_files() {
         let v: Vec<_> = files().collect();
-        assert_eq!(v.len(), 14);
+        assert_eq!(v.len(), 15);
     }
 
     #[test]
@@ -194,6 +196,33 @@ mod tests {
             "message CookieJarState",
         ] {
             assert!(body.contains(msg), "boundary.proto missing `{msg}`");
+        }
+    }
+
+    #[test]
+    fn library_proto_declares_expected_messages() {
+        let body = std::str::from_utf8(LIBRARY_PROTO).expect("utf8");
+        for msg in [
+            "message LocaleList",
+            "message LocaleAliases",
+            "message FormatLocale ",
+            "message FormatLocales",
+            "message LocaleMatch",
+            "message ErrorInfos",
+            "message ErrorInfoOf",
+            "message Violations",
+            "message ViolationOf",
+            "message RetryAfter",
+            "enum DefinitionChange ",
+            "message DefinitionChangeResult",
+            "message MatchLocaleArgs",
+            "message NegotiateLocaleArgs",
+            "message CanonicalTagArgs",
+            "message PickContentLocaleArgs",
+            "message ValidateValueArgs",
+            "message ValidateDefinitionChangeArgs",
+        ] {
+            assert!(body.contains(msg), "library.proto missing `{msg}`");
         }
     }
 

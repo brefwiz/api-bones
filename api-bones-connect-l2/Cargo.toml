@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: MIT
+[package]
+name = "api-bones-connect-l2"
+version = "0.1.0"
+publish = false
+edition = "2024"
+rust-version = "1.88"
+authors = ["Gregoire Salingue"]
+license = "MIT"
+description = "The Layer 2 of the api-bones library functions: refusal reading, retry waits, locales and typed field validation, reached from other languages through bindings."
+repository = "https://github.com/brefwiz/api-bones"
+
+[lints]
+workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# api-bones-sdk-gen features: begin
+sdk-all = []
+sdk-connect-error-info = []
+sdk-connect-retry-after = []
+sdk-error-localization = []
+sdk-m-canonical_tag = []
+sdk-m-default_locale = []
+sdk-m-error_info_of = []
+sdk-m-error_infos_of = []
+sdk-m-format_locales = []
+sdk-m-kept_locales = []
+sdk-m-locale_aliases = []
+sdk-m-match_locale = []
+sdk-m-negotiate_locale = []
+sdk-m-pick_content_locale = []
+sdk-m-platform_locales = []
+sdk-m-retry_after_of = []
+sdk-m-ui_locales = []
+sdk-m-validate_definition = []
+sdk-m-validate_definition_change = []
+sdk-m-validate_value = []
+sdk-m-violations_of = []
+sdk-typed-fields = []
+wasm = ["api-bones-sdk/wasm"]
+# api-bones-sdk-gen features: end
+# The Kotlin and Swift binding: native only.
+uniffi = ["dep:api-bones-sdk-ffi", "dep:uniffi"]
+# The test lane seam of the SDK macros. Test builds only.
+testkit = ["api-bones-sdk/testkit"]
+
+[dependencies]
+api-bones-fields = { version = "0.3.7", path = "../api-bones-fields", registry = "brefwiz" }
+api-bones-i18n = { version = "0.9.1", path = "../api-bones-i18n", registry = "brefwiz" }
+api-bones-sdk = { version = "0.20.3", path = "../api-bones-sdk", registry = "brefwiz" }
+api-bones-sdk-macros = { version = "0.16.3", path = "../api-bones-sdk-macros", registry = "brefwiz" }
+buffa = "0.9"
+buffa-types = "0.9"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+api-bones-sdk-ffi = { version = "0.15.3", path = "../api-bones-sdk-ffi", registry = "brefwiz", optional = true }
+uniffi = { version = "0.31", features = ["tokio"], optional = true }
+
+[build-dependencies]
+api-bones-protos = { version = "0.15.1", path = "../api-bones-protos", registry = "brefwiz" }
+connectrpc-build = { version = "0.9", default-features = false }
+protox = "0.9"

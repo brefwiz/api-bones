@@ -90,6 +90,38 @@ Feature: Errors render in the viewer's locale from the owner's catalog
       | tr      | failed_precondition | SDK_BOUNDARY_MISMATCH |         | SDK sürümleri uyuşmuyor                  | Bu uygulamanın bazı parçaları eşzamanlı değil. Sayfayı yeniden yükleyin ve tekrar deneyin.               |
       | zh-Hans | failed_precondition | SDK_BOUNDARY_MISMATCH |         | SDK 版本不匹配                                | 此应用的部分组件不同步。请重新加载页面后重试。                                                                                  |
 
+    Examples: the invalid language tag code in every platform locale
+      | locale  | connect_code     | code                 | emitter | text                          | hint                                                     |
+      | ar      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | وسم لغة غير صالح              | النص ليس وسم لغة بصيغة صحيحة.                            |
+      | bg      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | Невалиден езиков етикет       | Текстът не е правилно оформен езиков етикет.             |
+      | cs      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | Neplatná jazyková značka      | Text není správně utvořená jazyková značka.              |
+      | da      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | Ugyldigt sprogmærke           | Teksten er ikke et korrekt udformet sprogmærke.          |
+      | de      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | Ungültiges Sprach-Tag         | Der Text ist kein wohlgeformtes Sprach-Tag.              |
+      | el      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | Μη έγκυρη ετικέτα γλώσσας     | Το κείμενο δεν είναι σωστά διαμορφωμένη ετικέτα γλώσσας. |
+      | en      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | Invalid language tag          | The text is not a well-formed language tag.              |
+      | es      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | Etiqueta de idioma no válida  | El texto no es una etiqueta de idioma bien formada.      |
+      | et      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | Vigane keelesilt              | Tekst ei ole korrektse kujuga keelesilt.                 |
+      | fi      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | Virheellinen kielitunniste    | Teksti ei ole oikein muodostettu kielitunniste.          |
+      | fr      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | Balise de langue invalide     | Le texte n’est pas une balise de langue bien formée.     |
+      | he      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | תג שפה לא תקין                | הטקסט אינו תג שפה בתבנית תקינה.                          |
+      | hr      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | Nevažeća jezična oznaka       | Tekst nije ispravno oblikovana jezična oznaka.           |
+      | hu      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | Érvénytelen nyelvi címke      | A szöveg nem szabályos nyelvi címke.                     |
+      | it      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | Tag di lingua non valido      | Il testo non è un tag di lingua ben formato.             |
+      | ja      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | 無効な言語タグ                       | テキストは正しい形式の言語タグではありません。                                  |
+      | ko      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | 잘못된 언어 태그                     | 텍스트가 올바른 형식의 언어 태그가 아닙니다.                                |
+      | lt      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | Netinkama kalbos žymė         | Tekstas nėra taisyklingos sandaros kalbos žymė.          |
+      | lv      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | Nederīga valodas birka        | Teksts nav pareizi veidota valodas birka.                |
+      | nb      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | Ugyldig språktagg             | Teksten er ikke en velformet språktagg.                  |
+      | nl      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | Ongeldige taaltag             | De tekst is geen correct gevormde taaltag.               |
+      | pl      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | Nieprawidłowy znacznik języka | Tekst nie jest poprawnie zbudowanym znacznikiem języka.  |
+      | pt-BR   | invalid_argument | INVALID_LANGUAGE_TAG | bones   | Tag de idioma inválida        | O texto não é uma tag de idioma bem formada.             |
+      | ro      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | Etichetă de limbă nevalidă    | Textul nu este o etichetă de limbă bine formată.         |
+      | sk      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | Neplatná jazyková značka      | Text nie je správne utvorená jazyková značka.            |
+      | sl      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | Neveljavna jezikovna oznaka   | Besedilo ni pravilno oblikovana jezikovna oznaka.        |
+      | sv      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | Ogiltig språktagg             | Texten är inte en välformad språktagg.                   |
+      | tr      | invalid_argument | INVALID_LANGUAGE_TAG | bones   | Geçersiz dil etiketi          | Metin, doğru biçimlendirilmiş bir dil etiketi değil.     |
+      | zh-Hans | invalid_argument | INVALID_LANGUAGE_TAG | bones   | 语言标签无效                        | 该文本不是格式正确的语言标签。                                          |
+
     Examples: the platform code of the Connect code
       | locale | connect_code      | code         | emitter | text          | hint                                                                     |
       | en     | permission_denied | NOT_DECLARED | acme    | Access denied | You don't have permission to perform this action.                        |

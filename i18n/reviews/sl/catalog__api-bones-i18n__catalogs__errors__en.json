@@ -97,14 +97,16 @@
     "bones.errors.DATA_LOSS.title": "3e1233c4095528a0",
     "bones.errors.DATA_LOSS.description": "13810f9eaa3e2303",
     "bones.errors.UNAUTHENTICATED.title": "46a38bf39134120e",
-    "bones.errors.UNAUTHENTICATED.description": "f26c2d7c6ad9cdb6"
+    "bones.errors.UNAUTHENTICATED.description": "f26c2d7c6ad9cdb6",
+    "bones.errors.INVALID_LANGUAGE_TAG.title": "3038e7af8dd343ae",
+    "bones.errors.INVALID_LANGUAGE_TAG.description": "8b2fc5b9cf40bd9f"
   },
-  "targetHash": "2db1ebe3e055ac92",
+  "targetHash": "854b1e90b1093b77",
   "review": "agent",
   "verdicts": {
-    "translation-review": "pass-with-fixes",
+    "translation-review": "pass",
     "no-ai-slop": "pass"
   },
-  "rounds": 2,
+  "rounds": 1,
   "todoHuman": 0
 }

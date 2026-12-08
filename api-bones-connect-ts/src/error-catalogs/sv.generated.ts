@@ -91,6 +91,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.errors.DATA_LOSS.title": "Dataförlust",
   "bones.errors.DATA_LOSS.description": "Data har gått förlorade eller skadats och kan inte återställas.",
   "bones.errors.UNAUTHENTICATED.title": "Autentisering krävs",
-  "bones.errors.UNAUTHENTICATED.description": "Begäran saknar giltiga inloggningsuppgifter."
+  "bones.errors.UNAUTHENTICATED.description": "Begäran saknar giltiga inloggningsuppgifter.",
+  "bones.errors.INVALID_LANGUAGE_TAG.title": "Ogiltig språktagg",
+  "bones.errors.INVALID_LANGUAGE_TAG.description": "Texten är inte en välformad språktagg."
 };
 export default catalog;

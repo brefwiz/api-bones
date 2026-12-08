@@ -11,7 +11,7 @@
 use std::net::SocketAddr;
 use std::time::{Duration, SystemTime};
 
-use api_bones::connect::ValidationFailureDetail;
+use api_bones::connect::{ErrorInfo, MAX_ERROR_INFOS, ValidationFailureDetail};
 use api_bones_page::{Page, Total, TotalKind};
 #[cfg(any(
     test,
@@ -169,6 +169,16 @@ fn violation(failure: &ValidationFailureDetail) -> Option<bones::ValidationFailu
 /// The violation `wire` holds; `None` when its arguments break the bounds.
 fn violation_of(wire: &bones::ValidationFailure) -> Option<ValidationFailureDetail> {
     ValidationFailureDetail::decode(&wire.encode_to_vec())
+}
+
+fn error_info(info: &ErrorInfo) -> Option<bones::ErrorInfo> {
+    bones::ErrorInfo::decode_from_slice(&info.encode()).ok()
+}
+
+/// The `ErrorInfo` `wire` holds; `None` when it breaks the grammar or the
+/// argument bounds.
+fn error_info_of(wire: &bones::ErrorInfo) -> Option<ErrorInfo> {
+    ErrorInfo::decode(&wire.encode_to_vec()).filter(ErrorInfo::is_well_formed)
 }
 
 fn wire_stage(stage: WireStage) -> pb::wire_facts::Stage {
@@ -407,6 +417,7 @@ fn call_error(error: &Error) -> pb::CallError {
         retry_after: error.retry_after().map(ProtoDuration::from).into(),
         violations: error.violations().iter().filter_map(violation).collect(),
         wire: error.wire().map(socket_facts).into(),
+        infos: error.error_infos().iter().filter_map(error_info).collect(),
         ..pb::CallError::default()
     }
 }
@@ -429,8 +440,8 @@ pub fn encode_unaddressed_call_error(error: &Error) -> Vec<u8> {
 
 /// The error a `bones.sdk.v1.CallError` carries: the identity and arguments a
 /// message is rendered from, the page a failed list had reached, the wait a
-/// throttle named, the violations of a refusal and the socket facts of the
-/// failed attempt. The inverse of [`encode_call_error`].
+/// throttle named, the violations and `ErrorInfo` details of a refusal and the
+/// socket facts of the failed attempt. The inverse of [`encode_call_error`].
 ///
 /// # Errors
 /// `invalid_argument` when `bytes` is not the encoding of a `CallError`.
@@ -484,6 +495,13 @@ fn error_of(wire: &pb::CallError) -> Error {
     }
     error
         .with_violations(wire.violations.iter().filter_map(violation_of).collect())
+        .with_error_infos(
+            wire.infos
+                .iter()
+                .take(MAX_ERROR_INFOS)
+                .filter_map(error_info_of)
+                .collect(),
+        )
         .with_wire(wire.wire.as_option().and_then(socket_facts_of))
 }
 
@@ -979,6 +997,40 @@ mod tests {
         let plain = Error::local(ConnectCode::NotFound, "GONE", "NOT_FOUND", "x");
         let back = decode_call_error(&encode_call_error(&plain)).expect("decodes");
         assert_eq!(back.violations(), []);
+    }
+
+    #[test]
+    fn every_error_info_of_a_refusal_crosses_in_detail_order() {
+        let first = ErrorInfo::from_code("GRANT_MISSING")
+            .with_arg("n", 5_i64)
+            .expect("in bounds");
+        let second = ErrorInfo::from_code("QUOTA_SPENT");
+        let mut refusal = ConnectError::new(ErrorCode::PermissionDenied, "no");
+        refusal.details.push(first.to_detail());
+        refusal.details.push(second.to_detail());
+        let error = Error::from(refusal);
+        assert_eq!(error.error_infos(), [first, second]);
+        assert_eq!(error.code, "GRANT_MISSING");
+        let back = decode_call_error(&encode_call_error(&error)).expect("decodes");
+        assert_eq!(back.error_infos(), error.error_infos());
+        let plain = Error::local(ConnectCode::NotFound, "GONE", "NOT_FOUND", "x");
+        let back = decode_call_error(&encode_call_error(&plain)).expect("decodes");
+        assert_eq!(back.error_infos(), []);
+    }
+
+    #[test]
+    fn a_decoded_call_error_keeps_only_bounded_well_formed_infos() {
+        let named = |code: &str| bones::ErrorInfo {
+            code: code.to_owned(),
+            ..bones::ErrorInfo::default()
+        };
+        let wire = pb::CallError {
+            infos: ["bad", "A", "B", "C", "D", "E"].map(named).into(),
+            ..pb::CallError::default()
+        };
+        let back = decode_call_error(&wire.encode_to_vec()).expect("decodes");
+        let codes: Vec<_> = back.error_infos().iter().map(|info| &info.code).collect();
+        assert_eq!(codes, ["A", "B", "C"]);
     }
 
     fn every_fact(stage: WireStage, remote: &str) -> WireFacts {

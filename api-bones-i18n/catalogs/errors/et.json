@@ -89,5 +89,7 @@
   "bones.errors.DATA_LOSS.title": "Andmekadu",
   "bones.errors.DATA_LOSS.description": "Andmed läksid kaotsi või rikuti ja neid ei saa taastada.",
   "bones.errors.UNAUTHENTICATED.title": "Vajalik on autentimine",
-  "bones.errors.UNAUTHENTICATED.description": "Päringus puuduvad kehtivad sisselogimisandmed."
+  "bones.errors.UNAUTHENTICATED.description": "Päringus puuduvad kehtivad sisselogimisandmed.",
+  "bones.errors.INVALID_LANGUAGE_TAG.title": "Vigane keelesilt",
+  "bones.errors.INVALID_LANGUAGE_TAG.description": "Tekst ei ole korrektse kujuga keelesilt."
 }

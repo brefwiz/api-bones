@@ -91,6 +91,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.errors.DATA_LOSS.title": "Gegevensverlies",
   "bones.errors.DATA_LOSS.description": "Er zijn gegevens verloren gegaan of beschadigd geraakt die niet kunnen worden hersteld.",
   "bones.errors.UNAUTHENTICATED.title": "Authenticatie vereist",
-  "bones.errors.UNAUTHENTICATED.description": "Het verzoek heeft geen geldige inloggegevens."
+  "bones.errors.UNAUTHENTICATED.description": "Het verzoek heeft geen geldige inloggegevens.",
+  "bones.errors.INVALID_LANGUAGE_TAG.title": "Ongeldige taaltag",
+  "bones.errors.INVALID_LANGUAGE_TAG.description": "De tekst is geen correct gevormde taaltag."
 };
 export default catalog;

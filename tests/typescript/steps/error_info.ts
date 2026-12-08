@@ -16,9 +16,11 @@ import {
   ErrorArgError,
   encodeErrorInfo,
   encodeValidationFailure,
+  errorInfosOf,
   VALIDATION_FAILURE_TYPE,
   violationsOf,
   type ErrorArg,
+  type ErrorInfo,
   type ValidationFailureDetail,
 } from "@brefwiz/api-bones-connect";
 
@@ -32,6 +34,7 @@ interface ErrorInfoWorld extends World {
   readEmitter?: string;
   readText?: string;
   readArgs?: ReadonlyMap<string, ErrorArg>;
+  readInfos?: ErrorInfo[];
   encoded?: Uint8Array;
   refused?: unknown;
   violations?: ValidationFailureDetail[];
@@ -70,6 +73,19 @@ Given(
 );
 
 Given(
+  "a refusal {string} with ErrorInfo details of codes {string} and emitter {string}",
+  function (this: ErrorInfoWorld, connectCode: string, codes: string, emitter: string) {
+    const failure = new ConnectError(BASE_MESSAGE, connectCodeOf(connectCode));
+    failure.details = codes.split(",").map((code) => ({ type: ERROR_INFO_TYPE, value: encodeErrorInfo({ code, emitter }) }));
+    this.failure = failure;
+  },
+);
+
+Then("its ErrorInfo details have codes {string}", function (this: ErrorInfoWorld, codes: string) {
+  assert.equal(this.readInfos?.map((info) => info.code).join(","), codes);
+});
+
+Given(
   "a refusal {string} with no ErrorInfo detail",
   function (this: ErrorInfoWorld, connectCode: string) {
     this.failure = new ConnectError(BASE_MESSAGE, connectCodeOf(connectCode));
@@ -80,6 +96,7 @@ When("the refusal is read as an SDK error", function (this: ErrorInfoWorld) {
   const read = BonesError.from(failureOf(this));
   this.readCode = read.code;
   this.readEmitter = read.emitter;
+  this.readInfos = errorInfosOf(read.cause);
   this.readText = read.message;
   this.readArgs = read.args;
 });

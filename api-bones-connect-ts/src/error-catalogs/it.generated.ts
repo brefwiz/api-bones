@@ -91,6 +91,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.errors.DATA_LOSS.title": "Perdita di dati",
   "bones.errors.DATA_LOSS.description": "Alcuni dati sono andati persi o sono danneggiati e non possono essere recuperati.",
   "bones.errors.UNAUTHENTICATED.title": "Autenticazione richiesta",
-  "bones.errors.UNAUTHENTICATED.description": "La richiesta non ha credenziali valide."
+  "bones.errors.UNAUTHENTICATED.description": "La richiesta non ha credenziali valide.",
+  "bones.errors.INVALID_LANGUAGE_TAG.title": "Tag di lingua non valido",
+  "bones.errors.INVALID_LANGUAGE_TAG.description": "Il testo non è un tag di lingua ben formato."
 };
 export default catalog;
