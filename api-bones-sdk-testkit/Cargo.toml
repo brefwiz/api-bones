@@ -62,6 +62,6 @@ uniffi = { version = "0.31", features = ["tokio"], optional = true }
 tracing = "0.1.44"
 
 [build-dependencies]
-api-bones-protos = { version = "0.15.1", path = "../api-bones-protos", registry = "brefwiz", optional = true }
+api-bones-protos = { version = "0.15.2", path = "../api-bones-protos", registry = "brefwiz", optional = true }
 connectrpc-build = { version = "0.9", default-features = false, optional = true }
 protox = { version = "0.9", optional = true }
