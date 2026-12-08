@@ -428,6 +428,9 @@ pub struct DelegationTemplatesWorld {
     pub approvals: Vec<(String, String)>,
     /// Each invitation reference namespace the provider answers for.
     pub invitation_namespaces: Vec<String>,
+    /// Each default role the provider asks for: name, label and groups.
+    pub default_roles: Vec<(String, String, String)>,
+    pub default_role_translations: Vec<(String, String, String)>,
     pub second_rpc_scopes: Vec<String>,
     pub second_templates: Vec<String>,
     /// The contract leaves out the import that declares the templates option.

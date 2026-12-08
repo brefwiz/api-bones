@@ -489,3 +489,20 @@ Feature: Delegation templates a provider ships
     When the provider contract is validated
     Then the capability audience reads back CAPABILITY_AUDIENCE_MEMBERS_RELAYED with the number 4
     And the provided capabilities read back exactly "planning"
+
+  @state:happy
+  Scenario: The default roles a product asks for read back in order
+    Given the provider asks for the default role "billing:front-desk" labelled "Front desk" over the groups "billing.orders,billing.payments"
+    And the provider asks for the default role "billing:auditor" labelled "Auditor" over the groups "billing.reports"
+    And the provider translates the default role "billing:front-desk" into "fr" as "Accueil"
+    When the provider contract is validated
+    Then the default roles read back exactly "billing:front-desk=Front desk:billing.orders+billing.payments, billing:auditor=Auditor:billing.reports"
+    And the default role "billing:front-desk" reads back in "fr" as "Accueil"
+    And the service option "bones.v1.default_roles" is declared with the number 5102386
+    And the delegation templates are accepted
+
+  @state:happy
+  Scenario: A provider that declares no default role asks for none
+    When the provider contract is validated
+    Then the default roles read back exactly ""
+    And the delegation templates are accepted

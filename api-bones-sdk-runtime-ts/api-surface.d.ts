@@ -49,6 +49,7 @@ export declare function cookieJar(pageOrigin?: string): SdkCookieJar;
  * The error model a generated wrapper raises. The Rust core sorts every
  * failure into these fields; the runtime only revives them into classes.
  */
+import type { WireFacts_CertificateFault, WireFacts_ErrorCode } from "./generated/bones/sdk/v1/boundary_pb.js";
 /** One typed argument of an error message, as the wrapper revives it. */
 export type ErrorArg = string | bigint | number | Date;
 /** One field violation of a refused request. */
@@ -62,6 +63,42 @@ export interface Violation {
     /** The arguments of the message for `rule`, keyed by placeholder name. */
     readonly args: Readonly<Record<string, ErrorArg>>;
 }
+/** How far an attempt got on its connection; `reused_*` rode a connection that already existed. */
+export type WireStage = "dns" | "tcp_connect" | "tls_handshake" | "before_request_write" | "after_request_write" | "after_response_head" | "reused_before_request_write" | "reused_after_request_write" | "reused_after_response_head";
+/** The closed vocabulary the Rust core names a socket failure with. */
+export type WireErrorCode = Lowercase<Exclude<keyof typeof WireFacts_ErrorCode, "UNSPECIFIED">>;
+/** Why a certificate was refused, as the Rust core names it. */
+export type CertificateFault = Lowercase<Exclude<keyof typeof WireFacts_CertificateFault, "UNSPECIFIED">>;
+/** The client certificate a handshake sent. */
+export interface PresentedIdentity {
+    /** The `spiffe://` URI SAN of the leaf; absent when it names none. */
+    readonly spiffeId?: string;
+    /** SHA-256 of the leaf DER, 64 lower-case hex characters. */
+    readonly leafSha256: string;
+    readonly notAfter: Date;
+}
+/**
+ * The socket facts of a failed call. Only the Node transport states them: a
+ * browser's `fetch` exposes no socket, so there they are always absent.
+ */
+export interface WireFacts {
+    /** An IP literal without brackets; present exactly with `remotePort`. */
+    readonly remoteAddress?: string;
+    readonly remotePort?: number;
+    readonly stage: WireStage;
+    readonly tlsVersion?: "TLSv1.2" | "TLSv1.3";
+    readonly alpn?: string;
+    /** The connection's cumulative total when the call failed. */
+    readonly bytesWritten?: number;
+    /** The connection's cumulative total when the call failed. */
+    readonly bytesRead?: number;
+    readonly errorCode: WireErrorCode;
+    readonly presented?: PresentedIdentity;
+    /** Present only when `errorCode` is `certificate_refused`. */
+    readonly certificate?: CertificateFault;
+}
+/** The log line of `facts`, byte-identical to the Rust `Display` of the same facts. */
+export declare function wireFactsLine(facts: WireFacts): string;
 /** The fields the Rust core reports for a failed call. */
 export interface BonesErrorInit {
     /** The emitted error code, such as `GRANT_MISSING`. */
@@ -83,6 +120,8 @@ export interface BonesErrorInit {
     readonly retryAfterMs?: number;
     /** The field violations the refusal carried, in detail order. */
     readonly violations?: readonly Violation[];
+    /** The socket facts of the failed attempt; absent when none were recorded. */
+    readonly wire?: WireFacts;
 }
 /** A failed call. A generated wrapper extends it once per service. */
 export declare class BonesError extends Error {
@@ -96,6 +135,8 @@ export declare class BonesError extends Error {
     readonly retryAfterMs: number | null;
     /** The field violations the refusal carried, in detail order; empty when it carried none. */
     readonly violations: readonly Violation[];
+    /** The socket facts of the failed attempt; absent when none were recorded. */
+    readonly wire?: WireFacts;
     constructor(init: BonesErrorInit);
     /**
      * Whether the same call may be made again: the server was unavailable or
@@ -244,12 +285,336 @@ export type CallError = Message<"bones.sdk.v1.CallError"> & {
      * @generated from field: repeated bones.v1.ValidationFailure violations = 9;
      */
     violations: ValidationFailure[];
+    /**
+     * The socket facts of the failed attempt; absent when none were recorded,
+     * as for a server-answered error or a refusal made before any dial.
+     *
+     * @generated from field: bones.sdk.v1.WireFacts wire = 10;
+     */
+    wire?: WireFacts | undefined;
 };
 /**
  * Describes the message bones.sdk.v1.CallError.
  * Use `create(CallErrorSchema)` to create a new message.
  */
 export declare const CallErrorSchema: GenMessage<CallError>;
+/**
+ * The socket facts of one failed attempt.
+ *
+ * @generated from message bones.sdk.v1.WireFacts
+ */
+export type WireFacts = Message<"bones.sdk.v1.WireFacts"> & {
+    /**
+     * The peer's IP literal, without brackets; set together with remote_port.
+     *
+     * @generated from field: optional string remote_address = 1;
+     */
+    remoteAddress?: string | undefined;
+    /**
+     * @generated from field: optional uint32 remote_port = 2;
+     */
+    remotePort?: number | undefined;
+    /**
+     * @generated from field: bones.sdk.v1.WireFacts.Stage stage = 3;
+     */
+    stage: WireFacts_Stage;
+    /**
+     * `TLSv1.2` or `TLSv1.3`, once the handshake completed.
+     *
+     * @generated from field: optional string tls_version = 4;
+     */
+    tlsVersion?: string | undefined;
+    /**
+     * The negotiated ALPN protocol.
+     *
+     * @generated from field: optional string alpn = 5;
+     */
+    alpn?: string | undefined;
+    /**
+     * The connection socket's cumulative totals at the failure, once connected.
+     *
+     * @generated from field: optional uint64 bytes_written = 6;
+     */
+    bytesWritten?: bigint | undefined;
+    /**
+     * @generated from field: optional uint64 bytes_read = 7;
+     */
+    bytesRead?: bigint | undefined;
+    /**
+     * What failed.
+     *
+     * @generated from field: bones.sdk.v1.WireFacts.ErrorCode error_code = 8;
+     */
+    errorCode: WireFacts_ErrorCode;
+    /**
+     * The client certificate the handshake sent.
+     *
+     * @generated from field: bones.sdk.v1.PresentedIdentity presented = 9;
+     */
+    presented?: PresentedIdentity | undefined;
+    /**
+     * Set only when error_code is CERTIFICATE_REFUSED.
+     *
+     * @generated from field: bones.sdk.v1.WireFacts.CertificateFault certificate = 10;
+     */
+    certificate: WireFacts_CertificateFault;
+};
+/**
+ * Describes the message bones.sdk.v1.WireFacts.
+ * Use `create(WireFactsSchema)` to create a new message.
+ */
+export declare const WireFactsSchema: GenMessage<WireFacts>;
+/**
+ * How far the attempt got. REUSED: the connection existed before it.
+ *
+ * @generated from enum bones.sdk.v1.WireFacts.Stage
+ */
+export declare enum WireFacts_Stage {
+    /**
+     * @generated from enum value: STAGE_UNSPECIFIED = 0;
+     */
+    UNSPECIFIED = 0,
+    /**
+     * @generated from enum value: STAGE_DNS = 1;
+     */
+    DNS = 1,
+    /**
+     * @generated from enum value: STAGE_TCP_CONNECT = 2;
+     */
+    TCP_CONNECT = 2,
+    /**
+     * @generated from enum value: STAGE_TLS_HANDSHAKE = 3;
+     */
+    TLS_HANDSHAKE = 3,
+    /**
+     * @generated from enum value: STAGE_BEFORE_REQUEST_WRITE = 4;
+     */
+    BEFORE_REQUEST_WRITE = 4,
+    /**
+     * @generated from enum value: STAGE_AFTER_REQUEST_WRITE = 5;
+     */
+    AFTER_REQUEST_WRITE = 5,
+    /**
+     * @generated from enum value: STAGE_AFTER_RESPONSE_HEAD = 6;
+     */
+    AFTER_RESPONSE_HEAD = 6,
+    /**
+     * @generated from enum value: STAGE_REUSED_BEFORE_REQUEST_WRITE = 7;
+     */
+    REUSED_BEFORE_REQUEST_WRITE = 7,
+    /**
+     * @generated from enum value: STAGE_REUSED_AFTER_REQUEST_WRITE = 8;
+     */
+    REUSED_AFTER_REQUEST_WRITE = 8,
+    /**
+     * @generated from enum value: STAGE_REUSED_AFTER_RESPONSE_HEAD = 9;
+     */
+    REUSED_AFTER_RESPONSE_HEAD = 9
+}
+/**
+ * Describes the enum bones.sdk.v1.WireFacts.Stage.
+ */
+export declare const WireFacts_StageSchema: GenEnum<WireFacts_Stage>;
+/**
+ * @generated from enum bones.sdk.v1.WireFacts.ErrorCode
+ */
+export declare enum WireFacts_ErrorCode {
+    /**
+     * @generated from enum value: ERROR_CODE_UNSPECIFIED = 0;
+     */
+    UNSPECIFIED = 0,
+    /**
+     * @generated from enum value: ERROR_CODE_CONNECTION_RESET = 1;
+     */
+    CONNECTION_RESET = 1,
+    /**
+     * @generated from enum value: ERROR_CODE_CONNECTION_REFUSED = 2;
+     */
+    CONNECTION_REFUSED = 2,
+    /**
+     * @generated from enum value: ERROR_CODE_CONNECTION_ABORTED = 3;
+     */
+    CONNECTION_ABORTED = 3,
+    /**
+     * @generated from enum value: ERROR_CODE_BROKEN_PIPE = 4;
+     */
+    BROKEN_PIPE = 4,
+    /**
+     * @generated from enum value: ERROR_CODE_TIMED_OUT = 5;
+     */
+    TIMED_OUT = 5,
+    /**
+     * @generated from enum value: ERROR_CODE_UNEXPECTED_EOF = 6;
+     */
+    UNEXPECTED_EOF = 6,
+    /**
+     * @generated from enum value: ERROR_CODE_HOST_UNREACHABLE = 7;
+     */
+    HOST_UNREACHABLE = 7,
+    /**
+     * @generated from enum value: ERROR_CODE_NETWORK_UNREACHABLE = 8;
+     */
+    NETWORK_UNREACHABLE = 8,
+    /**
+     * @generated from enum value: ERROR_CODE_ADDRESS_UNAVAILABLE = 9;
+     */
+    ADDRESS_UNAVAILABLE = 9,
+    /**
+     * @generated from enum value: ERROR_CODE_DNS_FAILED = 10;
+     */
+    DNS_FAILED = 10,
+    /**
+     * @generated from enum value: ERROR_CODE_TLS_ALERT = 11;
+     */
+    TLS_ALERT = 11,
+    /**
+     * @generated from enum value: ERROR_CODE_CERTIFICATE_REFUSED = 12;
+     */
+    CERTIFICATE_REFUSED = 12,
+    /**
+     * @generated from enum value: ERROR_CODE_CANCELED = 13;
+     */
+    CANCELED = 13,
+    /**
+     * @generated from enum value: ERROR_CODE_H2_NO_ERROR = 14;
+     */
+    H2_NO_ERROR = 14,
+    /**
+     * @generated from enum value: ERROR_CODE_H2_PROTOCOL_ERROR = 15;
+     */
+    H2_PROTOCOL_ERROR = 15,
+    /**
+     * @generated from enum value: ERROR_CODE_H2_INTERNAL_ERROR = 16;
+     */
+    H2_INTERNAL_ERROR = 16,
+    /**
+     * @generated from enum value: ERROR_CODE_H2_FLOW_CONTROL_ERROR = 17;
+     */
+    H2_FLOW_CONTROL_ERROR = 17,
+    /**
+     * @generated from enum value: ERROR_CODE_H2_SETTINGS_TIMEOUT = 18;
+     */
+    H2_SETTINGS_TIMEOUT = 18,
+    /**
+     * @generated from enum value: ERROR_CODE_H2_STREAM_CLOSED = 19;
+     */
+    H2_STREAM_CLOSED = 19,
+    /**
+     * @generated from enum value: ERROR_CODE_H2_FRAME_SIZE_ERROR = 20;
+     */
+    H2_FRAME_SIZE_ERROR = 20,
+    /**
+     * @generated from enum value: ERROR_CODE_H2_REFUSED_STREAM = 21;
+     */
+    H2_REFUSED_STREAM = 21,
+    /**
+     * @generated from enum value: ERROR_CODE_H2_CANCEL = 22;
+     */
+    H2_CANCEL = 22,
+    /**
+     * @generated from enum value: ERROR_CODE_H2_COMPRESSION_ERROR = 23;
+     */
+    H2_COMPRESSION_ERROR = 23,
+    /**
+     * @generated from enum value: ERROR_CODE_H2_CONNECT_ERROR = 24;
+     */
+    H2_CONNECT_ERROR = 24,
+    /**
+     * @generated from enum value: ERROR_CODE_H2_ENHANCE_YOUR_CALM = 25;
+     */
+    H2_ENHANCE_YOUR_CALM = 25,
+    /**
+     * @generated from enum value: ERROR_CODE_H2_INADEQUATE_SECURITY = 26;
+     */
+    H2_INADEQUATE_SECURITY = 26,
+    /**
+     * @generated from enum value: ERROR_CODE_H2_HTTP_1_1_REQUIRED = 27;
+     */
+    H2_HTTP_1_1_REQUIRED = 27,
+    /**
+     * @generated from enum value: ERROR_CODE_OTHER = 28;
+     */
+    OTHER = 28
+}
+/**
+ * Describes the enum bones.sdk.v1.WireFacts.ErrorCode.
+ */
+export declare const WireFacts_ErrorCodeSchema: GenEnum<WireFacts_ErrorCode>;
+/**
+ * Why a certificate was refused.
+ *
+ * @generated from enum bones.sdk.v1.WireFacts.CertificateFault
+ */
+export declare enum WireFacts_CertificateFault {
+    /**
+     * @generated from enum value: CERTIFICATE_FAULT_UNSPECIFIED = 0;
+     */
+    UNSPECIFIED = 0,
+    /**
+     * @generated from enum value: CERTIFICATE_FAULT_UNKNOWN_ISSUER = 1;
+     */
+    UNKNOWN_ISSUER = 1,
+    /**
+     * @generated from enum value: CERTIFICATE_FAULT_EXPIRED = 2;
+     */
+    EXPIRED = 2,
+    /**
+     * @generated from enum value: CERTIFICATE_FAULT_NOT_YET_VALID = 3;
+     */
+    NOT_YET_VALID = 3,
+    /**
+     * @generated from enum value: CERTIFICATE_FAULT_NOT_VALID_FOR_NAME = 4;
+     */
+    NOT_VALID_FOR_NAME = 4,
+    /**
+     * @generated from enum value: CERTIFICATE_FAULT_REVOKED = 5;
+     */
+    REVOKED = 5,
+    /**
+     * @generated from enum value: CERTIFICATE_FAULT_BAD_SIGNATURE = 6;
+     */
+    BAD_SIGNATURE = 6,
+    /**
+     * @generated from enum value: CERTIFICATE_FAULT_INVALID_PURPOSE = 7;
+     */
+    INVALID_PURPOSE = 7,
+    /**
+     * @generated from enum value: CERTIFICATE_FAULT_OTHER = 8;
+     */
+    OTHER = 8
+}
+/**
+ * Describes the enum bones.sdk.v1.WireFacts.CertificateFault.
+ */
+export declare const WireFacts_CertificateFaultSchema: GenEnum<WireFacts_CertificateFault>;
+/**
+ * @generated from message bones.sdk.v1.PresentedIdentity
+ */
+export type PresentedIdentity = Message<"bones.sdk.v1.PresentedIdentity"> & {
+    /**
+     * The leaf's `spiffe://` URI subjectAltName.
+     *
+     * @generated from field: optional string spiffe_id = 1;
+     */
+    spiffeId?: string | undefined;
+    /**
+     * SHA-256 of the leaf DER, 64 lowercase hex characters.
+     *
+     * @generated from field: string leaf_sha256 = 2;
+     */
+    leafSha256: string;
+    /**
+     * When the leaf expires.
+     *
+     * @generated from field: google.protobuf.Timestamp not_after = 3;
+     */
+    notAfter?: Timestamp | undefined;
+};
+/**
+ * Describes the message bones.sdk.v1.PresentedIdentity.
+ * Use `create(PresentedIdentitySchema)` to create a new message.
+ */
+export declare const PresentedIdentitySchema: GenMessage<PresentedIdentity>;
 /**
  * What a list had delivered when it failed, and why it stopped.
  *
@@ -443,6 +808,27 @@ export type CredentialAnswer = Message<"bones.sdk.v1.CredentialAnswer"> & {
  * Use `create(CredentialAnswerSchema)` to create a new message.
  */
 export declare const CredentialAnswerSchema: GenMessage<CredentialAnswer>;
+/**
+ * What a host answers when the core asks which peers its credential names:
+ * `declared` tells a set, empty included, from a credential that names none.
+ *
+ * @generated from message bones.sdk.v1.CredentialPeers
+ */
+export type CredentialPeers = Message<"bones.sdk.v1.CredentialPeers"> & {
+    /**
+     * @generated from field: bool declared = 1;
+     */
+    declared: boolean;
+    /**
+     * @generated from field: repeated string spiffe_ids = 2;
+     */
+    spiffeIds: string[];
+};
+/**
+ * Describes the message bones.sdk.v1.CredentialPeers.
+ * Use `create(CredentialPeersSchema)` to create a new message.
+ */
+export declare const CredentialPeersSchema: GenMessage<CredentialPeers>;
 /**
  * What the core reports when it opens a span.
  *
@@ -815,6 +1201,65 @@ import type { Message } from "@bufbuild/protobuf";
  */
 export declare const file_bones_v1_annotations: GenFile;
 /**
+ * A role a product asks the authority to create, locked, in every organization
+ * that enables it, and to include in that organization's `admin`.
+ *
+ * @generated from message bones.v1.DefaultRole
+ */
+export type DefaultRole = Message<"bones.v1.DefaultRole"> & {
+    /**
+     * `<namespace>:<slug>`, the role's permanent name in every organization.
+     *
+     * @generated from field: string name = 1;
+     */
+    name: string;
+    /**
+     * What a person reads in place of `name`. `label.text` is mandatory.
+     *
+     * @generated from field: bones.v1.Label label = 2;
+     */
+    label?: Label | undefined;
+    /**
+     * Capabilities this contract provides, named exactly as `capability` or
+     * `provided_capabilities` names them.
+     *
+     * @generated from field: repeated string groups = 3;
+     */
+    groups: string[];
+};
+/**
+ * Describes the message bones.v1.DefaultRole.
+ * Use `create(DefaultRoleSchema)` to create a new message.
+ */
+export declare const DefaultRoleSchema: GenMessage<DefaultRole>;
+/**
+ * One permission of the declaring workload that a consumed capability's
+ * provider enforces.
+ *
+ * @generated from message bones.v1.EnforcedPermission
+ */
+export type EnforcedPermission = Message<"bones.v1.EnforcedPermission"> & {
+    /**
+     * A scope in the declaring workload's own namespace,
+     * `<namespace>:<resource>:<access>`.
+     *
+     * @generated from field: string scope = 1;
+     */
+    scope: string;
+    /**
+     * A capability this contract consumes, whose provider enforces `scope` on
+     * its methods declaring `authz.consumer_permission`.
+     *
+     * @generated from field: string capability = 2;
+     */
+    capability: string;
+};
+/**
+ * Describes the message bones.v1.EnforcedPermission.
+ * Use `create(EnforcedPermissionSchema)` to create a new message.
+ */
+export declare const EnforcedPermissionSchema: GenMessage<EnforcedPermission>;
+/**
  * One declared argument of an error code: the name a catalog placeholder
  * refers to and the kind of value the emitter always supplies for it.
  *
@@ -1046,33 +1491,6 @@ export type ApprovalCapability = Message<"bones.v1.ApprovalCapability"> & {
  * Use `create(ApprovalCapabilitySchema)` to create a new message.
  */
 export declare const ApprovalCapabilitySchema: GenMessage<ApprovalCapability>;
-/**
- * One permission of the declaring workload that a consumed capability's
- * provider enforces.
- *
- * @generated from message bones.v1.EnforcedPermission
- */
-export type EnforcedPermission = Message<"bones.v1.EnforcedPermission"> & {
-    /**
-     * A scope in the declaring workload's own namespace,
-     * `<namespace>:<resource>:<access>`.
-     *
-     * @generated from field: string scope = 1;
-     */
-    scope: string;
-    /**
-     * A capability this contract consumes, whose provider enforces `scope` on
-     * its methods declaring `authz.consumer_permission`.
-     *
-     * @generated from field: string capability = 2;
-     */
-    capability: string;
-};
-/**
- * Describes the message bones.v1.EnforcedPermission.
- * Use `create(EnforcedPermissionSchema)` to create a new message.
- */
-export declare const EnforcedPermissionSchema: GenMessage<EnforcedPermission>;
 /**
  * Authorization declaration attached to an RPC.
  *
@@ -1915,6 +2333,13 @@ export declare const invitation_reference_namespaces: GenExtension<ServiceOption
  */
 export declare const enforced_permissions: GenExtension<ServiceOptions, EnforcedPermission[]>;
 /**
+ * Roles every organization that enables this product receives. See file
+ * header.
+ *
+ * @generated from extension: repeated bones.v1.DefaultRole default_roles = 5102386;
+ */
+export declare const default_roles: GenExtension<ServiceOptions, DefaultRole[]>;
+/**
  * Declared error variants for this RPC. Variant names are
  * ALL_CAPS_SNAKE and must match a value in the service's
  * companion error enum. See file header for full semantics.
@@ -2477,7 +2902,7 @@ export type OffsetPageResponse = Message<"bones.v1.OffsetPageResponse"> & {
  */
 export declare const OffsetPageResponseSchema: GenMessage<OffsetPageResponse>;
 // ===== ./index.d.ts =====
-export { BonesError, PageError, isCursorRejected, type BonesErrorInit, type ErrorArg, type PageDetail, type PageErrorKind, type Violation } from "./errors.js";
+export { BonesError, PageError, isCursorRejected, wireFactsLine, type BonesErrorInit, type CertificateFault, type ErrorArg, type PageDetail, type PageErrorKind, type PresentedIdentity, type Violation, type WireErrorCode, type WireFacts, type WireStage } from "./errors.js";
 export type { ListCall, Page, PagedList, PageOptions, Total } from "./list-call.js";
 export { iterableOf, type ErrorMapper, type Handle } from "./iterable.js";
 export { FormatErrorOptionError, makeErrorFormatter, type FormatErrorBinding, type FormatErrorOptions, type FormattableError, type FormattedError, type ResolveInput, type Resolved } from "./format-error.js";
@@ -2589,6 +3014,27 @@ export type ExchangeConnect = {
 } | {
     readonly unix: string;
 };
+/**
+ * The socket facts the exchange states of one attempt: on a rejection and on a
+ * failed body stream's error as `wire`, and to `recordWire`. A member that is
+ * not known is left out; `remoteAddress` and `remotePort` come together.
+ */
+export interface ExchangeWire {
+    /** A `WireStage` name. */
+    readonly stage: string;
+    /** An IP literal without brackets. */
+    readonly remoteAddress?: string;
+    readonly remotePort?: number;
+    readonly tlsVersion?: "TLSv1.2" | "TLSv1.3";
+    readonly alpn?: string;
+    /** The connection's cumulative total, once TCP connected. */
+    readonly bytesWritten?: number;
+    readonly bytesRead?: number;
+    /** The RST_STREAM or GOAWAY error code. */
+    readonly h2Code?: number;
+    /** The stream closed with an error code that neither a GOAWAY nor this client's own close put there. */
+    readonly streamReset?: true;
+}
 /** One request the core hands to the exchange. */
 export interface ExchangeRequest {
     readonly connect: ExchangeConnect;
@@ -2615,6 +3061,22 @@ export interface ExchangeRequest {
      * before it connects. Such a call has a connect-time chain check only through `peerAdmissible`.
      */
     readonly destinationAdmissible: ((address: string) => string | undefined) | null;
+    /**
+     * Present for a call that wants the facts of an attempt the core abandons. The exchange calls it
+     * synchronously before it tears the stream down: from the `signal`'s abort listener, and from the
+     * body stream's `cancel()`. It is not called once the exchange ended.
+     */
+    readonly recordWire: ((wire: ExchangeWire) => void) | null;
+    /**
+     * Present for a pinned call: the SPIFFE IDs, sorted, one of which the peer must present. A session
+     * serves only requests that state the same set.
+     */
+    readonly peers: readonly string[] | null;
+    /**
+     * A call nobody waits for: it never holds its session open for the process. A session it shares
+     * with another call is still held while that call holds it.
+     */
+    readonly background: boolean;
 }
 /** What the exchange answers: the head, and the body bytes as the server sent them. */
 export interface ExchangeResponse {
@@ -2628,6 +3090,21 @@ export interface Exchange {
     (request: ExchangeRequest): Promise<ExchangeResponse>;
     /** The core asks for no more calls of `owner`: calls in flight finish, then its connections close. */
     release(owner: string): void;
+    /** States that a session is kept per `peers` set; the core refuses a pinned call without it. */
+    readonly keysPeers: true;
+    /** The text of the file at `path`, or `null` when it is missing or unreadable. */
+    readText(path: string): Promise<string | null>;
+    /** The value of the environment variable `name`, or `null` when it is unset. */
+    readEnv(name: string): string | null;
+    /** Whether `path` is a unix socket; false when it cannot be told. */
+    isSocket(path: string): Promise<boolean>;
+    /**
+     * Writes `line` to the unix socket at `path` over a connection of its own and
+     * answers the text up to the first newline. `signal` ends the call and closes
+     * the connection; how long to wait is the core's to say. Rejects with an error
+     * whose `code` is `CONNECT`, `IO`, `TOO_LONG`, `CLOSED` or `ABORTED`.
+     */
+    unixLine(path: string, line: Uint8Array, maxLine: number, signal: AbortSignal): Promise<string>;
 }
 /** An exchange with its own session pool. */
 export interface NodeExchange {
@@ -2649,7 +3126,7 @@ export declare function installNodeExchange(): void;
 import { cookieJar } from "./cookie-jar.js";
 export * from "./index.js";
 export { cookieJar };
-export type { Exchange, ExchangeConnect, ExchangeRequest, ExchangeResponse, NodeExchange, TlsMaterial } from "./node-exchange.js";
+export type { Exchange, ExchangeConnect, ExchangeRequest, ExchangeResponse, ExchangeWire, NodeExchange, TlsMaterial } from "./node-exchange.js";
 // ===== ./redact.d.ts =====
 /** One member of a message: its property, the property of the declared oneof that holds it, if one does, and whether it is repeated or a map. */
 export interface RedactionMember {
@@ -2692,9 +3169,13 @@ export interface CredentialAsk {
 }
 /** The member of a credential object of an SDK, which only its generated class declares. Registered, so two copies of the runtime agree on it. */
 export declare const credentialAnswer: unique symbol;
+/** The member through which a credential object answers the peers it may be sent to, as bytes the core decodes. */
+export declare const credentialPeers: unique symbol;
 /** An object of an SDK whose Rust core answers credential asks: the bytes of a `bones.sdk.v1.CredentialAnswer`, renewed first when `refresh` is true. */
 export interface CredentialObject {
     [credentialAnswer](refresh: boolean, signal: AbortSignal): Promise<Uint8Array>;
+    /** The bytes naming the peers; absent on an object that names none. */
+    [credentialPeers]?(): Uint8Array;
 }
 /** How a client authenticates: explicitly anonymous, a credential answered whenever the core asks for it, or a credential object of an SDK. */
 export type CredentialSource = "anonymous" | ((ask: CredentialAsk) => Promise<Credential>) | CredentialObject;
