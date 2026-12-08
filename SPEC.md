@@ -677,6 +677,14 @@ sdk_surfaces:
     targets:
       rust: {delivery: package, packages: [api-bones-test-service-l2]}
       typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
+  # A `test_only` export answers in a build made for tests. No published
+  # package carries one, so Rust, built with `test-seed`, is the only target.
+  # The TypeScript lane runs the same steps through its test-only entry, as a
+  # check outside the surface.
+  sdk-test-only:
+    contract: tests/sdk-call/features/sdk_test_only.feature
+    targets:
+      rust: {delivery: package, packages: [api-bones-test-service-l2]}
   sdk-error-catalogs-loading:
     contract: tests/sdk-call/features/sdk_error_catalogs_loading.feature
     targets:

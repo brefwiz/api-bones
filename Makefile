@@ -299,7 +299,8 @@ ci-e2e-kotlin-lane: ## Run the sdk-call steps through the generated Kotlin dispa
 # with the collector exposed; the step lane's package directory supplies
 # node_modules.
 # A second run drives the literal Rust steps of the host-interface contract over
-# the same dispatch, held to that surface alone, with evidence of its own.
+# the same dispatch, held to that surface alone, with evidence of its own. A
+# third runs the test-only contract's steps over it the same way.
 LANE_TS := tests/sdk-call/typescript
 LANE_TS_PROGRAM := tests/sdk-call/lane-typescript
 LANE_TS_DISPATCH := $(LANE_TS_PROGRAM)/LaneDispatch.ts
@@ -308,7 +309,7 @@ LANE_TS_SOURCES := $(LANE_WORK)/typescript/src
 LANE_TS_REGENERATED := api-bones-test-service-sdk-ts/l2-methods.json api-bones-test-service-sdk-ts/api-surface.d.ts
 LANE_TS_DIST := $(LANE_WORK)/typescript/dist
 LANE_TS_WRAPPER := $(LANE_WORK)/typescript/wrapper
-LANE_TS_GENERATED := $(LANE_TS_WRAPPER)/dist/generated-l2
+LANE_TS_GENERATED := $(LANE_TS_WRAPPER)/test-only/dist/generated-l2
 # The lane's `testkit` wasm build keeps a target tree of its own: the one the
 # job's `ts-lanewasm` cache class restored, else a directory inside the cargo
 # target dir.
@@ -331,13 +332,15 @@ ci-e2e-typescript-lane: ## Run the sdk-call steps through the generated TypeScri
 	cd $(LANE_TS_SOURCES)/lane-typescript && $(CURDIR)/$(LANE_TS)/node_modules/.bin/tsc -p tsconfig.json --outDir $(CURDIR)/$(LANE_TS_DIST)
 	printf '{"type":"module"}\n' > $(LANE_TS_DIST)/package.json
 	ln -s $(CURDIR)/$(LANE_TS)/node_modules $(LANE_TS_DIST)/node_modules
-	# The lane's own wasm: the wrapper's wasm plus the harness export the
-	# dispatch clears the revision cache with. Built apart, stamped into
+	# The lane's own wasm: the test-only entry's wasm plus the harness export
+	# the dispatch clears the revision cache with. Built apart, stamped into
 	# a copy of the wrapper package that replaces the lane's link to it; the
 	# published package and its wasm never see the `testkit` feature.
-	cargo build --locked --keep-going --target wasm32-unknown-unknown --manifest-path tests/l2/Cargo.toml --features wasm,sdk-all,testkit --target-dir $(LANE_TS_WASM_TARGET)
+	cargo build --locked --keep-going --target wasm32-unknown-unknown --manifest-path tests/l2/Cargo.toml --features wasm,sdk-all,testkit,test-seed --target-dir $(LANE_TS_WASM_TARGET)
 	mkdir -p $(LANE_TS_WRAPPER)
 	cp -R api-bones-test-service-sdk-ts/dist api-bones-test-service-sdk-ts/package.json $(LANE_TS_WRAPPER)/
+	mkdir -p $(LANE_TS_WRAPPER)/test-only
+	cp -R api-bones-test-service-sdk-ts/test-only/dist $(LANE_TS_WRAPPER)/test-only/
 	wasm-bindgen --target web --weak-refs --out-name api_bones_test_service_l2 --out-dir $(LANE_TS_GENERATED) $(LANE_TS_WASM_TARGET)/wasm32-unknown-unknown/debug/api_bones_test_service_l2.wasm
 	sha=$$(shasum -a 256 $(LANE_TS_GENERATED)/api_bones_test_service_l2_bg.wasm | cut -d' ' -f1); \
 		sed -i.bak "s/const WASM_SHA256 = \"[0-9a-f]*\"/const WASM_SHA256 = \"$$sha\"/" $(LANE_TS_GENERATED)/init.js && rm $(LANE_TS_GENERATED)/init.js.bak
@@ -352,6 +355,8 @@ ci-e2e-typescript-lane: ## Run the sdk-call steps through the generated TypeScri
 	SDK_LANE=typescript BREFWIZ_SDK_EVIDENCE=$(LANE_EVIDENCE)/typescript-host-interface SDK_LANE_NODE_DISPATCH="$(CURDIR)/$(LANE_TS_DIST)/lane-typescript/LaneDispatch.js" \
 		cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_host_interface_lane || status=$$?; \
 	tar -czf target/sdk-evidence-typescript-host-interface.tar.gz -C $(LANE_EVIDENCE)/typescript-host-interface . ; \
+	SDK_LANE=typescript BREFWIZ_SDK_EVIDENCE=$(LANE_EVIDENCE)/typescript-test-only SDK_LANE_NODE_DISPATCH="$(CURDIR)/$(LANE_TS_DIST)/lane-typescript/LaneDispatch.js" \
+		cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_test_only_lane || status=$$?; \
 	exit $$status
 
 ci-test: ci-e2e-rust sdk-call-tracked-guard ## Run tests with nextest (local one-shot; CI runs the coverage archive)

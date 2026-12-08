@@ -65,7 +65,7 @@ tracing-subscriber = { workspace = true }
 cucumber = "0.23"
 miette = "7"
 # The platform BDD runner.
-brefwiz-cucumber-steps = { version = "0.20.10", registry = "brefwiz" }
+brefwiz-cucumber-steps = { version = "0.21.0", registry = "brefwiz" }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
 rcgen = "0.13"
 h2 = "0.4"

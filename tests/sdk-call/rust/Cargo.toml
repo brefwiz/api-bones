@@ -49,10 +49,14 @@ tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc
 gherkin = "0.16"
 
 [dev-dependencies]
+# `test-seed` builds the test service's `test_only` exports for this package's
+# tests alone. A build of the library, such as the one the Kotlin bindings are
+# made from, never has it.
+api-bones-test-service-l2 = { path = "../../l2", features = ["uniffi", "sdk-all", "testkit", "test-seed"] }
 # The literal step target's steps.
 cucumber = "0.23"
 # The platform BDD runner of the literal step target.
-brefwiz-cucumber-steps = { version = "0.20.10", registry = "brefwiz" }
+brefwiz-cucumber-steps = { version = "0.21.0", registry = "brefwiz" }
 
 [[test]]
 name = "sdk_call_direct"
@@ -135,6 +139,18 @@ test = false
 [[bin]]
 name = "unclaim_probe"
 path = "src/bin/unclaim_probe.rs"
+
+[[test]]
+name = "sdk_test_only"
+path = "tests/literal_sdk_test_only.rs"
+harness = false
+
+# The same steps through the lane runner; run by name for a foreign lane.
+[[test]]
+name = "sdk_test_only_lane"
+path = "tests/literal_sdk_test_only_lane.rs"
+harness = false
+test = false
 
 [[test]]
 name = "sdk_object_credential"

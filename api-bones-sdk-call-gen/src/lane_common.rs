@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, anyhow, ensure};
+use anyhow::{Context, anyhow, bail, ensure};
 use api_bones_sdk_gen::wrapper_common::{Contract, crate_license};
 use api_bones_sdk_model::{
     Client, Export, HandleKind, Model, Return, Shape, SpecL2Methods, export_name,
@@ -68,8 +68,24 @@ impl LaneArgs {
     /// The crate's model reduced to the surfaces the methods document lists,
     /// the methods document and the license the file states.
     pub(crate) fn load(&self) -> anyhow::Result<(Model, Methods, String)> {
+        self.load_scoped(Methods::scope)
+    }
+
+    /// [`Self::load`] with the `test_only` exports of those surfaces kept, for
+    /// a lane that drives the test-only entry of its wrapper.
+    pub(crate) fn load_test_only(&self) -> anyhow::Result<(Model, Methods, String)> {
+        self.load_scoped(Methods::scope_test_only)
+    }
+
+    fn load_scoped(
+        &self,
+        scope: fn(&Methods, &Model) -> anyhow::Result<Model>,
+    ) -> anyhow::Result<(Model, Methods, String)> {
         let methods = read_methods(&self.methods)?;
-        let model = methods.scope(&api_bones_sdk_gen::features::read_model(&self.krate)?)?;
+        let model = scope(
+            &methods,
+            &api_bones_sdk_gen::features::read_model(&self.krate)?,
+        )?;
         Ok((model, methods, crate_license(&self.lane_crate)?))
     }
 
@@ -114,13 +130,43 @@ impl Methods {
     /// A document that lists no export: no surface is carried, so a dispatch
     /// built from it would call nothing and pass.
     pub(crate) fn scope(&self, model: &Model) -> anyhow::Result<Model> {
+        Ok(self.carried(model)?.scope(model))
+    }
+
+    /// [`Self::scope`] with the `test_only` exports of the listed surfaces
+    /// kept. The document lists none of them, so a surface is known to it only
+    /// by a published export.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::scope`], and a `test_only` export on a surface with no
+    /// published export: its dispatch would carry no arm for it.
+    pub(crate) fn scope_test_only(&self, model: &Model) -> anyhow::Result<Model> {
+        let carried = self.carried(model)?;
+        let unarmed = model
+            .clients
+            .iter()
+            .flat_map(|client| &client.exports)
+            .find(|export| export.gate.is_some() && !carried.lists(&export.surface));
+        if let Some(export) = unarmed {
+            bail!(
+                "the test_only export `{}` is on the surface `{}`, which has no published export in the l2-methods.json of `{}`, so the dispatch would carry no arm for it",
+                export.method,
+                export.surface,
+                self.package
+            );
+        }
+        Ok(carried.scope_test_only(model))
+    }
+
+    fn carried(&self, model: &Model) -> anyhow::Result<SpecL2Methods> {
         ensure!(
             !self.exports.is_empty(),
             "the l2-methods.json of `{}` lists no export, so no surface is carried",
             self.package
         );
         let surfaces = self.exports.iter().map(|(_, surface)| surface.as_str());
-        Ok(SpecL2Methods::carrying(model, surfaces).scope(model))
+        Ok(SpecL2Methods::carrying(model, surfaces))
     }
 }
 
@@ -154,11 +200,12 @@ pub(crate) fn read_methods(path: &Path) -> anyhow::Result<Methods> {
 
 /// Refuses a crate whose exports are not the document's: a dispatch built
 /// from either would call an export that is gone or miss one that was added.
-/// A synchronous method is an entry of the document like any other export.
+/// A synchronous method is an entry of the document like any other export; a
+/// `test_only` one is in no published document.
 pub(crate) fn same_exports(model: &Model, methods: &Methods) -> anyhow::Result<()> {
     let mut crate_side = BTreeSet::new();
     for client in &model.clients {
-        for export in &client.exports {
+        for export in client.exports.iter().filter(|e| e.gate.is_none()) {
             crate_side.insert(export_name(&methods.service, &client.ty, &export.method)?);
         }
     }
@@ -557,6 +604,34 @@ mod tests {
         let shown = differences(&long, &other);
         assert_eq!(shown.matches("line ").count(), SHOWN_DIFFERENCES);
         assert!(shown.ends_with("...\n"));
+    }
+
+    #[test]
+    fn a_test_only_export_on_a_surface_with_no_published_export_is_refused() {
+        let model = Model::from_source(
+            "#[client(surface = \"s\")] impl C { #[export(sync)] pub fn label(&self) -> String { body() } #[cfg(feature = \"seed\")] #[export(surface = \"t\", sync, test_only)] pub fn seed_state(&self) -> String { body() } }",
+        )
+        .expect("a model");
+        let methods = |surfaces: &[&str]| Methods {
+            service: "svc".to_owned(),
+            package: "p.q".to_owned(),
+            exports: surfaces
+                .iter()
+                .map(|surface| ((*surface).to_owned(), (*surface).to_owned()))
+                .collect(),
+        };
+        let refused = methods(&["s"])
+            .scope_test_only(&model)
+            .expect_err("no arm")
+            .to_string();
+        assert!(
+            refused.contains("`seed_state` is on the surface `t`"),
+            "{refused}"
+        );
+        let kept = methods(&["s", "t"])
+            .scope_test_only(&model)
+            .expect("both surfaces");
+        assert_eq!(kept.clients[0].exports.len(), 2);
     }
 
     #[test]

@@ -218,7 +218,9 @@ impl Contract {
     /// The idioms the census of a run owes: those of
     /// [`census::owed_idioms`], except that a lane executing
     /// [`HOST_INTERFACE_SURFACE`] alone owes
-    /// [`census::HOST_INTERFACE_IDIOMS`], the ones that contract exercises.
+    /// [`census::HOST_INTERFACE_IDIOMS`], the ones that contract exercises, and
+    /// a lane whose surfaces publish no export and owe no catalogs owes `await`
+    /// alone.
     #[must_use]
     pub fn owed_idioms(&self) -> Vec<&'static str> {
         let host_interface_alone = self.executed.as_ref().is_some_and(|surfaces| {
@@ -226,6 +228,8 @@ impl Contract {
         });
         if host_interface_alone {
             census::HOST_INTERFACE_IDIOMS.to_vec()
+        } else if self.executed.is_some() && self.required().is_empty() && !self.catalogs() {
+            vec![Shape::Await.idiom()]
         } else {
             owed_idioms(self.catalogs())
         }
@@ -968,10 +972,13 @@ mod tests {
     #[test]
     fn only_a_lane_of_the_host_interface_surface_alone_owes_its_idioms_alone() {
         let held = |surfaces: &[&str]| {
-            Contract::surfaced([("a__claim", Shape::Await, HOST_INTERFACE_SURFACE)])
-                .executing(surfaces.iter().copied())
-                .expect("surfaces")
-                .owed_idioms()
+            Contract::surfaced([
+                ("a__claim", Shape::Await, HOST_INTERFACE_SURFACE),
+                ("a__run", Shape::Await, "run"),
+            ])
+            .executing(surfaces.iter().copied())
+            .expect("surfaces")
+            .owed_idioms()
         };
         assert_eq!(
             held(&[HOST_INTERFACE_SURFACE]),
@@ -981,6 +988,19 @@ mod tests {
         assert_eq!(held(&["run"]), owed_idioms(false));
         assert_eq!(contract().owed_idioms(), owed_idioms(false));
         assert_eq!(catalog_core().contract().owed_idioms(), owed_idioms(true));
+    }
+
+    #[test]
+    fn a_lane_of_a_surface_with_no_published_export_owes_await_alone() {
+        let held = |surfaces: &[&str]| {
+            Contract::surfaced([("a__get", Shape::Await, "run")])
+                .executing(surfaces.iter().copied())
+                .expect("surfaces")
+                .owed_idioms()
+        };
+        assert_eq!(held(&["seeded"]), ["await"]);
+        assert_eq!(held(&["seeded", "run"]), owed_idioms(false));
+        assert_eq!(held(&[CATALOG_SURFACE]), owed_idioms(true));
     }
 
     /// The core of a lane that executes the surface of the loading feature.

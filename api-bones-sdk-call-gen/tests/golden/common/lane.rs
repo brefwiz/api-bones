@@ -112,6 +112,9 @@ pub struct Lane {
     pub arms: fn(&str) -> Vec<(String, String)>,
     /// The exports the dispatch lists and carries no arm for.
     pub unarmed: &'static [&'static str],
+    /// The `test_only` exports the dispatch carries an arm for and lists to no
+    /// harness.
+    pub test_only: &'static [&'static str],
 }
 
 impl Lane {
@@ -250,6 +253,13 @@ impl Lane {
         }
         let mut expected = exports.clone();
         expected.retain(|name| !self.unarmed.contains(&name.as_str()));
+        for hook in self.test_only {
+            assert!(
+                !committed.contains(&(self.listed)(hook)),
+                "{hook} is listed"
+            );
+            expected.push((*hook).to_owned());
+        }
         let mut carried: Vec<String> = arms.iter().map(|(name, _)| name.clone()).collect();
         expected.sort_unstable();
         carried.sort_unstable();

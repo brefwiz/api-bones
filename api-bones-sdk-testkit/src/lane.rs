@@ -317,17 +317,14 @@ fn refused_result(rule: String) -> Vec<u8> {
 }
 
 /// What a call to `export` of `shape` exercises: the export and its shape's
-/// idiom.
-fn call_subjects(export: &str, shape: Option<Shape>) -> Vec<Subject> {
-    shape
-        .into_iter()
-        .flat_map(|shape| {
-            [
-                Subject::Export(export.to_owned()),
-                Subject::Idiom(shape.idiom()),
-            ]
-        })
-        .collect()
+/// idiom. An export `l2-methods.json` does not list, such as a `test_only` one,
+/// has no shape, is awaited, and is counted only when the foreign side answers
+/// it.
+fn call_subjects(export: &str, shape: Option<Shape>) -> [Subject; 2] {
+    [
+        Subject::Export(export.to_owned()),
+        Subject::Idiom(shape.unwrap_or(Shape::Await).idiom()),
+    ]
 }
 
 /// The idiom a handle operation exercises; a read is that of the shape of the
@@ -428,7 +425,7 @@ impl Lane for ForeignLane {
         ctx: CallCtx,
     ) -> LaneValue {
         let shape = self.core.contract().shape(export);
-        let tickets = self.record(call_subjects(export, shape));
+        let tickets = shape.map_or_else(Vec::new, |_| self.record(call_subjects(export, shape)));
         let hosts: Vec<(u64, bool)> = hosts
             .into_iter()
             .map(|slot| {
@@ -445,7 +442,10 @@ impl Lane for ForeignLane {
             hosts: hosts.iter().map(|(id, _)| *id).collect(),
             ..pb::Call::default()
         }));
-        let (outcome, tickets) = self.abandonable(op, tickets).await;
+        let (outcome, mut tickets) = self.abandonable(op, tickets).await;
+        if shape.is_none() && !matches!(outcome, pb::report::Outcome::Unsupported(_)) {
+            tickets = self.record(call_subjects(export, shape));
+        }
         let value = self.value(outcome, shape, tickets);
         let failed = matches!(value, LaneValue::Error(_) | LaneValue::Unsupported(_));
         let owner = match &value {
@@ -936,6 +936,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_answered_export_the_contract_does_not_list_is_counted() {
+        let core = Core::new(contract());
+        let _seen = foreign(&core, |_| pb::report::Outcome::Ok(vec![7]));
+        let lane = lane_over(&core);
+        let before = census::global().count();
+        let value = lane
+            .call(0, "a__seeded", Vec::new(), CallCtx::default())
+            .await;
+        assert_eq!(value, LaneValue::Ok(vec![7]));
+        let after = census::global().count();
+        assert_eq!(after.commands - before.commands, 2);
+        assert_eq!(after.reported - before.reported, 2);
+    }
+
+    #[tokio::test]
     async fn an_unsupported_call_of_a_declared_export_stays_unanswered() {
         let core = Core::new(contract());
         let _seen = foreign(&core, |_| {
@@ -1060,7 +1075,13 @@ mod tests {
                 Subject::Idiom("list"),
             ]
         );
-        assert_eq!(call_subjects("nope", None), [] as [Subject; 0]);
+        assert_eq!(
+            call_subjects("a__seeded", None),
+            [
+                Subject::Export("a__seeded".to_owned()),
+                Subject::Idiom("await"),
+            ]
+        );
         let list = Some(Shape::List);
         assert_eq!(handle_idiom(HandleOp::Prefetch(2), list), "prefetch");
         assert_eq!(handle_idiom(HandleOp::FirstPage, list), "first_page");

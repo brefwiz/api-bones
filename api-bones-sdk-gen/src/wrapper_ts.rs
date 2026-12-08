@@ -152,6 +152,17 @@ pub(crate) fn generate(
 /// `exports` entry of the manifest reaches it.
 pub(crate) const TEST_ONLY_DIR: &str = "test-only";
 
+/// The compiled entry of a package, relative to the package and, for the
+/// test-only entry, to [`TEST_ONLY_DIR`].
+const COMPILED_ENTRY: &str = "dist/generated-l2/index.js";
+
+/// The test-only entry of a built package as a URL relative to the published
+/// one. No `exports` entry reaches it, so no package specifier names it.
+#[must_use]
+pub fn test_only_entry() -> String {
+    format!("../../{TEST_ONLY_DIR}/{COMPILED_ENTRY}")
+}
+
 /// The sources of the test-only entry, relative to [`TEST_ONLY_DIR`]: those of
 /// the package with the gated exports kept.
 pub(crate) fn generate_test_only(
@@ -426,7 +437,7 @@ fn manifest(package: &Package, glue: &str, runtime: &str) -> String {
     } else {
         runtime.to_owned()
     };
-    let entry = "./dist/generated-l2/index.js";
+    let entry = format!("./{COMPILED_ENTRY}");
     let types = "./dist/generated-l2/index.d.ts";
     let exports = serde_json::json!({ ".": { "types": types, "import": entry } });
     let mut document = serde_json::json!({

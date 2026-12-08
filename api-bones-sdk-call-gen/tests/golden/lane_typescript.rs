@@ -24,6 +24,7 @@ fn lane() -> Lane {
         listed: |export| format!("  [\"{export}\", \""),
         arms,
         unarmed: &[],
+        test_only: &["api_bones__NumbersClient__seeded_page_size"],
     }
 }
 
@@ -42,6 +43,19 @@ fn arms(text: &str) -> Vec<(String, String)> {
 }
 
 shared_lane_tests!();
+
+#[test]
+fn a_test_only_export_is_called_through_the_test_only_entry_of_the_wrapper() {
+    let text = lane().text();
+    assert!(
+        lane()
+            .arm("api_bones__NumbersClient__seeded_page_size")
+            .contains("(W as any).seededPageSize()")
+    );
+    assert!(text.contains(
+        "freshInstance<typeof Pkg>(new URL(\"../../test-only/dist/generated-l2/index.js\", import.meta.resolve(\"@brefwiz/api-bones-test-service-sdk\")).href,"
+    ));
+}
 
 #[test]
 fn a_testkit_command_runs_only_a_testkit_export_on_an_object_the_lane_keeps() {
@@ -210,7 +224,9 @@ fn the_wrapper_is_a_fresh_instance_on_hello_and_on_every_reset() {
     assert!(!committed.contains("import * as W from"));
     assert!(committed.contains("\nlet W: typeof Pkg;\n"));
     assert!(committed.contains("import { freshInstance } from \"@brefwiz/fresh-instance\";"));
-    assert!(committed.contains("W = await freshInstance<typeof Pkg>(\""));
+    assert!(committed.contains(
+        "W = await freshInstance<typeof Pkg>(new URL(\"../../test-only/dist/generated-l2/index.js\", import.meta.resolve(\""
+    ));
     assert_eq!(
         committed.matches("await renewInstance();").count(),
         2,
