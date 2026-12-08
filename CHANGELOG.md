@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [39.1.1] - 2026-12-08
+
+### Fixed
+
+- *(connect)* keep the CSRF token a revoked-session refusal hands back
+
 ## [39.1.0] - 2026-12-08
 
 ### Added
