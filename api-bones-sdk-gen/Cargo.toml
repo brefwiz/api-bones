@@ -1,6 +1,6 @@
 [package]
 name = "api-bones-sdk-gen"
-version = "17.0.1"
+version = "17.0.2"
 publish = ["brefwiz"]
 edition = "2024"
 authors = ["Gregoire Salingue"]

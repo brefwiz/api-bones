@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [39.1.2] - 2026-12-08
+
+### Fixed
+
+- *(sdk-call-gen)* the TypeScript test lane calls test_only exports
+
 ## [39.1.1] - 2026-12-08
 
 ### Fixed
