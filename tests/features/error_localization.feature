@@ -56,6 +56,7 @@ Feature: Errors render in the viewer's locale from the owner's catalog
       | en     | resource_exhausted | RATE_LIMITED        | acme    | Too many requests | You're going too fast. Please slow down and try again.                      |
       | en     | aborted            | PRECONDITION_FAILED | acme    | Out of date       | The resource has changed since you loaded it. Please refresh and try again. |
       | en     | permission_denied  | RATE_LIMITED        |         | Too many requests | You're going too fast. Please slow down and try again.                      |
+      | en     | internal           | DATA_LOSS           | acme    | Data loss         | Data was lost or corrupted and cannot be recovered.                         |
 
     Examples: the SDK boundary mismatch code in every platform locale
       | locale  | connect_code        | code                  | emitter | text                                     | hint                                                                                                     |
