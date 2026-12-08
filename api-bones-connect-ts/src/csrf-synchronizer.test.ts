@@ -267,3 +267,69 @@ describe("csrf synchronizer persistence", () => {
     expect(sent).toEqual([null, null]);
   });
 });
+
+describe("csrf synchronizer after a revoked session", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const tabStore = () => {
+    const m = new Map<string, string>();
+    vi.stubGlobal("sessionStorage", {
+      getItem: (k: string) => m.get(k) ?? null,
+      setItem: (k: string, v: string) => void m.set(k, v),
+      removeItem: (k: string) => void m.delete(k),
+    });
+    return m;
+  };
+  const revoked = { status: 401, code: "unauthenticated" };
+
+  it("sends the token the refusal handed back on the next call", async () => {
+    const store = tabStore();
+    const origin = "https://revoked1.example.com";
+    const sent: Array<string | null> = [];
+    const t = transportFor(
+      origin,
+      bff([{ status: 200, token: "old" }, { ...revoked, token: "back" }, { status: 200 }], sent),
+    );
+    await call(t, "SignIn");
+    await expect(call(t)).rejects.toMatchObject({ code: Code.Unauthenticated });
+    expect(store.get(`brefwiz.csrf-synchronizer:${origin}`)).toBe("back");
+    await call(t);
+    expect(sent).toEqual([null, "old", "back"]);
+  });
+
+  it("drops the token when the refusal hands none back", async () => {
+    const store = tabStore();
+    const sent: Array<string | null> = [];
+    const t = transportFor(
+      "https://revoked2.example.com",
+      bff([{ status: 200, token: "old" }, revoked, { status: 200 }], sent),
+    );
+    await call(t, "SignIn");
+    await expect(call(t)).rejects.toMatchObject({ code: Code.Unauthenticated });
+    expect(store.size).toBe(0);
+    await call(t);
+    expect(sent).toEqual([null, "old", null]);
+  });
+
+  it("lets the session refresh through after a revocation", async () => {
+    tabStore();
+    const sent: Array<string | null> = [];
+    const answers = bff([{ status: 200, token: "old" }, { ...revoked, token: "back" }], sent);
+    const refreshGate: typeof fetch = async (input, init) => {
+      if (!String(input).endsWith("/Refresh")) return answers(input, init);
+      const token = new Headers(init?.headers).get(SYNC);
+      sent.push(token);
+      return token === "back"
+        ? new Response(new Uint8Array(), { status: 200, headers: { "content-type": "application/proto" } })
+        : new Response(JSON.stringify({ code: "permission_denied", message: "csrf" }), {
+            status: 403,
+            headers: { "content-type": "application/json" },
+          });
+    };
+    const t = transportFor("https://revoked3.example.com", refreshGate);
+    await call(t, "SignIn");
+    await expect(call(t)).rejects.toMatchObject({ code: Code.Unauthenticated });
+    await call(t, "Refresh");
+    expect(sent).toEqual([null, "old", "back"]);
+  });
+});

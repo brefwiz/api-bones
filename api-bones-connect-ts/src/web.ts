@@ -127,15 +127,6 @@ function storedCsrfToken(key: string): string | null {
   }
 }
 
-function persistCsrfToken(key: string, token: string): void {
-  csrfTokens.set(key, token);
-  try {
-    tabStorage()?.setItem(CSRF_STORAGE_PREFIX + key, token);
-  } catch {
-    // Storage refused: the in-memory copy still serves this page.
-  }
-}
-
 /**
  * Drop the synchronizer learned for a BFF origin, in memory and in the tab's
  * storage. Call it when the session ends (logout) so a later session on this
@@ -172,11 +163,21 @@ function getCsrfTokenFromMeta(): string | null {
  * cold page load's first unsafe call already carries it; a stale one is
  * refused and replayed as above. Without usable storage the in-memory copy
  * is all there is.
+ *
+ * An Unauthenticated refusal ends the session. A token it hands back is kept,
+ * so the call that renews the session carries it; a refusal without one drops
+ * the token held. Neither is replayed.
  */
 function makeCsrfInterceptor(baseUrl: string): Interceptor {
   const key = csrfKey(baseUrl);
   const remember = (token: string | null | undefined): void => {
-    if (token) persistCsrfToken(key, token);
+    if (!token) return;
+    csrfTokens.set(key, token);
+    try {
+      tabStorage()?.setItem(CSRF_STORAGE_PREFIX + key, token);
+    } catch {
+      // Storage refused: the in-memory copy still serves this page.
+    }
   };
   return (next) => async (req) => {
     const sent =
@@ -192,13 +193,12 @@ function makeCsrfInterceptor(baseUrl: string): Interceptor {
       return res;
     } catch (err) {
       const refusal = ConnectError.from(err);
-      if (refusal.code === Code.Unauthenticated) {
-        // The session ended: its synchronizer is dead with it.
-        forgetCsrfSynchronizer(baseUrl);
-        throw err;
-      }
       const fresh = refusal.metadata.get(CSRF_HEADER);
       remember(fresh);
+      if (refusal.code === Code.Unauthenticated) {
+        if (!fresh) forgetCsrfSynchronizer(baseUrl);
+        throw err;
+      }
       const status = refusal.code === Code.PermissionDenied ? 403 : 0;
       const replayWith = req.stream ? null : csrfReplayToken(status, fresh ?? null, onWire);
       if (!replayWith) throw err;

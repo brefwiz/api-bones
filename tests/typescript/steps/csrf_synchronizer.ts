@@ -25,7 +25,7 @@ interface Seen {
 }
 
 interface Refusal {
-  token: string;
+  token?: string;
   status: number;
   code: string;
 }
@@ -71,7 +71,7 @@ function bffFor(world: CsrfWorld): typeof fetch {
         headers: {
           ...echo,
           "content-type": "application/json",
-          [SYNC]: refusal.token,
+          ...(refusal.token ? { [SYNC]: refusal.token } : {}),
         },
       });
     }
@@ -193,6 +193,10 @@ When(
     this.refusals.push({ token, status: 401, code: "unauthenticated" });
   },
 );
+
+When("the BFF fails the next call as unauthenticated and hands out no token", function (this: CsrfWorld) {
+  this.refusals.push({ status: 401, code: "unauthenticated" });
+});
 
 When("it calls the session method {string}", async function (this: CsrfWorld, name: string) {
   try {
