@@ -437,6 +437,54 @@
 //     option (bones.v1.provided_capabilities) = "reservations.schedule";
 //     option (bones.v1.capability_audience) = CAPABILITY_AUDIENCE_EVERYONE;
 //   }
+//
+// Two rules bound an audience. Once a contract declares
+// `bones.v1.default_roles`, its capabilities declare no audience. A financial
+// capability never declares one.
+
+// `bones.v1.default_roles` declares the roles a product asks the authority to
+// create, locked, in every organization that enables it, and to include in
+// that organization's `admin`. Each entry names the role, the label a person
+// reads and the permission groups the role holds. A group is a capability this
+// contract provides, named in full ("billing.orders", never "orders").
+//
+// Any service in the contract's descriptor set may carry the option. Roles are
+// merged across services, and each name is declared once across the whole set.
+//
+// A name is `<namespace>:<slug>`. `<namespace>` is the leading segment of
+// every group the role holds and equals the contract's registered namespace;
+// the slug matches `[a-z0-9]+(-[a-z0-9]+)*`; the whole name is at most 64
+// bytes. The name is the role's permanent identity: renaming one removes a
+// role and adds another. A label is free to change.
+//
+// This option carries no validation of its own. The rules below belong to the
+// contract compilers, and the authority applies them again at registration.
+// Across one contract's descriptor set, a declaration is refused when any item
+// holds:
+//   D1: a group is not a capability this contract provides;
+//   D2: a role holds no group, or lists one group twice;
+//   D3: a role name is declared twice;
+//   D4: a name is not `<namespace>:<slug>`, its namespace differs from its
+//       groups' or the registered namespace, or it is longer than 64 bytes;
+//   D5: `label.text` is absent, empty, equal to the name or the slug, or
+//       shared by two roles; or a translation is empty or keyed by a
+//       malformed BCP 47 tag;
+//   D6: a group is flagged in `approval_capabilities`, since approval is never
+//       a default;
+//   D7: the contract declares default roles while a capability declares an
+//       audience other than CAPABILITY_AUDIENCE_UNSPECIFIED,
+//       CAPABILITY_AUDIENCE_MEMBERS_RELAYED included.
+//
+// Usage:
+//
+//   service OrderService {
+//     option (bones.v1.provided_capabilities) = "billing.orders";
+//     option (bones.v1.default_roles) = {
+//       name: "billing:front-desk",
+//       label: { text: "Front desk" },
+//       groups: ["billing.orders"]
+//     };
+//   }
 
 // `bones.v1.attributes` declares the resource attributes a credential can be
 // narrowed on at this service, and `bones.v1.attr` marks the request fields
@@ -876,6 +924,42 @@ import type { EnumValueOptions, FieldOptions, MessageOptions, MethodOptions, Ser
  * Describes the file bones/v1/annotations.proto.
  */
 export declare const file_bones_v1_annotations: GenFile;
+
+/**
+ * A role a product asks the authority to create, locked, in every organization
+ * that enables it, and to include in that organization's `admin`.
+ *
+ * @generated from message bones.v1.DefaultRole
+ */
+export declare type DefaultRole = Message<"bones.v1.DefaultRole"> & {
+  /**
+   * `<namespace>:<slug>`, the role's permanent name in every organization.
+   *
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * What a person reads in place of `name`. `label.text` is mandatory.
+   *
+   * @generated from field: bones.v1.Label label = 2;
+   */
+  label?: Label | undefined;
+
+  /**
+   * Capabilities this contract provides, named exactly as `capability` or
+   * `provided_capabilities` names them.
+   *
+   * @generated from field: repeated string groups = 3;
+   */
+  groups: string[];
+};
+
+/**
+ * Describes the message bones.v1.DefaultRole.
+ * Use `create(DefaultRoleSchema)` to create a new message.
+ */
+export declare const DefaultRoleSchema: GenMessage<DefaultRole>;
 
 /**
  * One permission of the declaring workload that a consumed capability's
@@ -2107,6 +2191,14 @@ export declare const invitation_reference_namespaces: GenExtension<ServiceOption
  * @generated from extension: repeated bones.v1.EnforcedPermission enforced_permissions = 5102384;
  */
 export declare const enforced_permissions: GenExtension<ServiceOptions, EnforcedPermission[]>;
+
+/**
+ * Roles every organization that enables this product receives. See file
+ * header.
+ *
+ * @generated from extension: repeated bones.v1.DefaultRole default_roles = 5102386;
+ */
+export declare const default_roles: GenExtension<ServiceOptions, DefaultRole[]>;
 
 /**
  * Declared error variants for this RPC. Variant names are

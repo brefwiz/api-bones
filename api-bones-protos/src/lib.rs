@@ -387,6 +387,7 @@ mod tests {
             "repeated ApprovalCapability approval_capabilities = 5102376;",
             "repeated string invitation_reference_namespaces = 5102381;",
             "repeated EnforcedPermission enforced_permissions = 5102384;",
+            "repeated DefaultRole default_roles = 5102386;",
             "string consumer_permission = 4;",
             "McpProjection mcp = 5102359;",
             "string attr = 5102360;",

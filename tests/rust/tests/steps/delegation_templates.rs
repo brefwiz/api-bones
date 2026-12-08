@@ -68,6 +68,27 @@ impl DelegationTemplatesWorld {
                 quoted(namespace)
             )
         });
+        let default_roles = self.default_roles.iter().map(|(name, label, groups)| {
+            let groups: Vec<String> = groups.split(',').map(quoted).collect();
+            let translations: String = self
+                .default_role_translations
+                .iter()
+                .filter(|(role, _, _)| role == name)
+                .map(|(_, language, translated)| {
+                    format!(
+                        " translations: {{ key: {} value: {} }}",
+                        quoted(language),
+                        quoted(translated)
+                    )
+                })
+                .collect();
+            format!(
+                "  option (bones.v1.default_roles) = {{ name: {} label: {{ text: {}{translations} }} groups: [{}] }};",
+                quoted(name),
+                quoted(label),
+                groups.join(", ")
+            )
+        });
         let dimensions = self
             .dimensions
             .iter()
@@ -79,6 +100,7 @@ impl DelegationTemplatesWorld {
             .chain(groups)
             .chain(approvals)
             .chain(namespaces)
+            .chain(default_roles)
             .chain(dimensions)
             .chain(template_options(&self.templates))
             .collect();
@@ -574,6 +596,106 @@ fn given_approval_capability(
 #[given(expr = "the provider answers for the invitation reference namespace {string}")]
 fn given_invitation_namespace(world: &mut DelegationTemplatesWorld, namespace: String) {
     world.invitation_namespaces.push(namespace);
+}
+
+#[given(
+    expr = "the provider asks for the default role {string} labelled {string} over the groups {string}"
+)]
+fn given_default_role(
+    world: &mut DelegationTemplatesWorld,
+    name: String,
+    label: String,
+    groups: String,
+) {
+    world.default_roles.push((name, label, groups));
+}
+
+#[given(expr = "the provider translates the default role {string} into {string} as {string}")]
+fn given_default_role_translation(
+    world: &mut DelegationTemplatesWorld,
+    name: String,
+    language: String,
+    translated: String,
+) {
+    world
+        .default_role_translations
+        .push((name, language, translated));
+}
+
+#[then(expr = "the default role {string} reads back in {string} as {string}")]
+fn then_default_role_translation(
+    world: &mut DelegationTemplatesWorld,
+    name: String,
+    language: String,
+    expected: String,
+) {
+    let pool = world
+        .pool
+        .as_ref()
+        .expect("the provider contract was not compiled");
+    let extension = pool
+        .get_extension_by_name("bones.v1.default_roles")
+        .expect("the extension is declared");
+    let options = pool
+        .get_service_by_name(SERVICE)
+        .expect("the service is declared")
+        .options();
+    let value = options.get_extension(&extension);
+    let role = value
+        .as_list()
+        .expect("a repeated option")
+        .iter()
+        .map(|role| role.as_message().expect("a DefaultRole"))
+        .find(|role| text(role, "name") == name)
+        .unwrap_or_else(|| panic!("no default role {name}"));
+    let label = field(role, "label");
+    let translations = field(label.as_message().expect("a label"), "translations");
+    let read = translations
+        .as_map()
+        .expect("a translation map")
+        .iter()
+        .find(|(key, _)| key.as_str() == Some(language.as_str()))
+        .and_then(|(_, translated)| translated.as_str());
+    assert_eq!(read, Some(expected.as_str()));
+}
+
+#[then(expr = "the default roles read back exactly {string}")]
+fn then_default_roles(world: &mut DelegationTemplatesWorld, expected: String) {
+    let pool = world
+        .pool
+        .as_ref()
+        .expect("the provider contract was not compiled");
+    let extension = pool
+        .get_extension_by_name("bones.v1.default_roles")
+        .expect("the extension is declared");
+    let options = pool
+        .get_service_by_name(SERVICE)
+        .expect("the service is declared")
+        .options();
+    let value = options.get_extension(&extension);
+    let read: Vec<String> = value
+        .as_list()
+        .expect("a repeated option")
+        .iter()
+        .map(|role| {
+            let role = role.as_message().expect("a DefaultRole");
+            let label = field(role, "label");
+            let groups = field(role, "groups");
+            let groups: Vec<&str> = groups
+                .as_list()
+                .expect("repeated groups")
+                .iter()
+                .map(|group| group.as_str().expect("a string"))
+                .collect();
+            format!(
+                "{}={}:{}",
+                text(role, "name"),
+                text(label.as_message().expect("a label"), "text"),
+                groups.join("+")
+            )
+        })
+        .collect();
+    assert_eq!(read.join(", "), expected);
 }
 
 #[when("the provider contract is validated")]

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- *(protos)* `bones.v1.default_roles` service option and the `DefaultRole` message: the roles a product asks for in every organization that enables it
+
 ## [39.1.3] - 2026-12-08
 
 ### Fixed

@@ -254,6 +254,34 @@ fn given_plain(world: &mut VocabularyWorld) {
     world.source = contract("", "", "");
 }
 
+#[given(expr = "a contract declaring the default role {string} labelled {string} over {string}")]
+fn given_default_role(world: &mut VocabularyWorld, name: String, label: String, groups: String) {
+    let groups: Vec<String> = groups.split(", ").map(|g| format!("\"{g}\"")).collect();
+    world.source = surface_contract(
+        "",
+        "",
+        "",
+        &format!(
+            "option (bones.v1.default_roles) = {{ name: \"{name}\", \
+             label: {{ text: \"{label}\" }}, groups: [{}] }};",
+            groups.join(", ")
+        ),
+    );
+}
+
+#[given(expr = "a contract declaring a default role with the plain string label {string}")]
+fn given_default_role_string_label(world: &mut VocabularyWorld, label: String) {
+    world.source = surface_contract(
+        "",
+        "",
+        "",
+        &format!(
+            "option (bones.v1.default_roles) = {{ name: \"billing:front-desk\", \
+             label: \"{label}\", groups: [\"billing.orders\"] }};"
+        ),
+    );
+}
+
 #[given(expr = "a contract whose field is declared {string}")]
 fn given_field_behavior(world: &mut VocabularyWorld, behavior: String) {
     world.source = contract(
@@ -798,6 +826,33 @@ fn then_no_methods(world: &mut VocabularyWorld) {
             assert_eq!(text(&methods, field.name()), "", "{}", field.name());
         }
     }
+}
+
+#[then(expr = "its only default role is {string} labelled {string} over {string}")]
+fn then_default_role(world: &mut VocabularyWorld, name: String, label: String, groups: String) {
+    let pool = pool(world);
+    let ext = pool
+        .get_extension_by_name("bones.v1.default_roles")
+        .expect("default_roles extension");
+    let options = pool
+        .get_service_by_name("contract.v1.Svc")
+        .expect("service")
+        .options();
+    let value = options.get_extension(&ext);
+    let roles = value.as_list().expect("default_roles is repeated");
+    assert_eq!(roles.len(), 1);
+    let role = roles[0].as_message().expect("a DefaultRole");
+    assert_eq!(text(role, "name"), name);
+    assert_eq!(label_text(role), label);
+    let declared: Vec<String> = role
+        .get_field_by_name("groups")
+        .expect("groups")
+        .as_list()
+        .expect("groups is repeated")
+        .iter()
+        .map(|g| g.as_str().expect("a string").to_owned())
+        .collect();
+    assert_eq!(declared.join(", "), groups);
 }
 
 #[then(expr = "the extension {string} has number {int}")]

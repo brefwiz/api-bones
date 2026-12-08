@@ -347,6 +347,17 @@ Feature: Proto vocabulary shipped to contract authors
       | bones.v1.guard_factory        | 5102383 |
       | bones.v1.enforced_permissions | 5102384 |
       | bones.v1.permission_key       | 5102385 |
+      | bones.v1.default_roles        | 5102386 |
+
+  Scenario: Default roles are shipped vocabulary a product declares on a service
+    Given a contract declaring the default role "billing:front-desk" labelled "Front desk" over "billing.orders, billing.payments"
+    When the contract is compiled against the shipped files
+    Then its only default role is "billing:front-desk" labelled "Front desk" over "billing.orders, billing.payments"
+
+  Scenario: A default role labelled with a plain string does not compile
+    Given a contract declaring a default role with the plain string label "Front desk"
+    When the contract is compiled against the shipped files
+    Then compilation fails
 
   Scenario Outline: The call shape enum values are fixed
     Given a contract using the shipped vocabulary
