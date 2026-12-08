@@ -758,7 +758,7 @@ function wrapperVersion(): string {
 async function renewInstance(): Promise<void> {
   const imported: string[] = [];
   chunkUrls = imported;
-  W = await freshInstance<typeof Pkg>("@brefwiz/api-bones-test-service-sdk", { onImport: (url) => imported.push(url) });
+  W = await freshInstance<typeof Pkg>(new URL("../../test-only/dist/generated-l2/index.js", import.meta.resolve("@brefwiz/api-bones-test-service-sdk")).href, { onImport: (url) => imported.push(url) });
   // `init` hands back the wasm module of this instance. The one call outside the declared surface: the export exists only in the module built for the lane.
   const glue = (await W.init()) as unknown as { __testkit_clear_revisions: () => void };
   glue.__testkit_clear_revisions();
@@ -945,6 +945,9 @@ class Lane {
       case "api_bones__NumbersClient__clamp": {
         const a = fromBinary(W.ClampArgsSchema, c.args);
         return ok(toBinary(wkt.UInt32ValueSchema, create(wkt.UInt32ValueSchema, { value: W.clamp(a.value, a.low, a.high) })));
+      }
+      case "api_bones__NumbersClient__seeded_page_size": {
+        return ok(toBinary(wkt.UInt32ValueSchema, create(wkt.UInt32ValueSchema, { value: (W as any).seededPageSize() })));
       }
       case "api_bones__NumbersClient__echo_fields": {
         const a = fromBinary(W.EightFieldsSchema, c.args);

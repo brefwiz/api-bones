@@ -146,6 +146,7 @@ e2e-sdk-call-rust: ## Compile the sdk-call contract package, record every artifa
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_error_violations
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_typed_errors
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_list_collect
+	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_test_only
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_object
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_object_credential
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --lib

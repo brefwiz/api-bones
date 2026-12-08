@@ -35,7 +35,9 @@ Feature: A Layer 2 crate generates the wrapper of the package its manifest names
   is gated: no published source of the package names it, and `build-ts` writes
   it only to a `test-only/` entry that no `files` or `exports` entry reaches. A
   published artefact or a native binding that names a gated export fails the
-  generation. A feature condition on an unmarked export is refused.
+  generation. The TypeScript test lane drives the test-only entry and calls
+  the gated exports of the surfaces the package lists, and refuses one on a
+  surface with no published export. A feature condition on an unmarked export is refused.
 
   A client's options carry no transport trust and never name the server: the
   TypeScript wrapper refuses an options message with a field that is trust or

@@ -20,6 +20,13 @@
 //! (the statement of a collection that drops the objects the lane holds) and the
 //! `@GUARD_*@` fragments of the request guards, empty without a guard package.
 //!
+//! A crate with `test_only` exports on a listed surface has an arm for each
+//! (one on a surface with no published export is refused), and its dispatch drives the test-only entry of the wrapper package
+//! (`@ENTRY@`), whose module is built with their features. The harness is told
+//! of the published exports alone, and what only a `test_only` export reaches
+//! is untyped: the published declarations, which type the file, spell none of
+//! it.
+//!
 //! The wrapper is a module instance the program replaces on its hello and on
 //! every reset (`let W`, imported through `freshInstance` of
 //! `@brefwiz/fresh-instance`), so the
@@ -39,11 +46,11 @@ use std::fmt::Write as _;
 use anyhow::{Context as _, bail, ensure};
 use api_bones_sdk_model::{
     Client, Export, HandleKind, HostAnswer, HostArg, HostInterface, Input, Model, Param, Return,
-    Shape, Wire, Wrapper, export_name, typescript_name,
+    Shape, SpecL2Methods, Wire, Wrapper, export_name, typescript_name,
 };
 
 use api_bones_sdk_gen::wrapper_common::{Contract, lower_first, service_pascal};
-use api_bones_sdk_gen::wrapper_ts::{bound_params, oneof_params, schema_name};
+use api_bones_sdk_gen::wrapper_ts::{bound_params, oneof_params, schema_name, test_only_entry};
 use std::path::PathBuf;
 
 use crate::lane_common::{
@@ -85,7 +92,7 @@ pub(crate) struct LaneTypescriptArgs {
 /// whose exports differ from the document's, an export the contract cannot
 /// spell, a stale file under `--check`, and an I/O error.
 pub(crate) fn run(args: &LaneTypescriptArgs) -> anyhow::Result<()> {
-    let (model, methods, _) = args.common.load()?;
+    let (model, methods, _) = args.common.load_test_only()?;
     let contract = Contract::read(&args.descriptor)?;
     let rows = args.common.object_rows(&model, "typescript")?;
     let package = args
@@ -114,13 +121,25 @@ fn render(
     guards: &Fragments,
 ) -> anyhow::Result<String> {
     let service = service_pascal(&methods.service);
+    let published = SpecL2Methods::default().scope(model);
+    let opens_published = |client: &Client| {
+        published
+            .clients
+            .iter()
+            .any(|c| c.ty == client.ty && c.exports.iter().any(|e| e.shape == Shape::Method))
+    };
     let (open, calls) = client_arms(
         model,
         methods,
         true,
-        |client| Ok(open_arm(&service, client)),
+        |client| {
+            Ok(typed_arm(
+                open_arm(&service, client),
+                opens_published(client),
+            ))
+        },
         |client, export| {
-            gated_arm(
+            let arm = gated_arm(
                 contract,
                 &methods.service,
                 rows,
@@ -128,10 +147,17 @@ fn render(
                 export,
                 unsupported_arm,
                 call_arm,
+            )?;
+            Ok(typed_arm(arm, export.gate.is_none()))
+        },
+        |opened| {
+            typed_arm(
+                sdk_arm(&service, opened),
+                opened.iter().all(|client| opens_published(client)),
             )
         },
-        |opened| sdk_arm(&service, opened),
     )?;
+    let entry = wrapper_entry(model, &methods.package);
     Ok(TEMPLATE
         .replace("@HEADER@", &header(LICENSE, "typescript"))
         .replace("@GUARD_IMPORTS@", &guards.imports)
@@ -139,7 +165,8 @@ fn render(
         .replace("@GUARD_METHOD@", &guards.method)
         .replace("@GUARD_CASE@", &guards.case)
         .replace("@GUARD_HELLO@", &guards.hello)
-        .replace("@HOSTS@", &host_adapters(contract, model)?)
+        .replace("@HOSTS@", &host_adapters(contract, model, &published)?)
+        .replace("@ENTRY@", &entry)
         .replace("@WRAPPER@", &methods.package)
         .replace(
             "@EXPORTS@",
@@ -149,15 +176,39 @@ fn render(
         )
         .replace("@OPEN@", &open)
         .replace("@CALL@", &calls)
-        .replace("@RELEASE@", &release_method(model, rows))
+        .replace("@RELEASE@", &release_method(model, &published, rows))
         .replace("@GC@", &gc_statement(rows)))
+}
+
+/// What the program imports the wrapper by: `package`, or its test-only entry
+/// when the dispatch calls a `test_only` export.
+fn wrapper_entry(model: &Model, package: &str) -> String {
+    let gated = model
+        .clients
+        .iter()
+        .flat_map(|client| &client.exports)
+        .any(|export| export.gate.is_some());
+    if gated {
+        format!(
+            "new URL(\"{}\", import.meta.resolve(\"{package}\")).href",
+            test_only_entry()
+        )
+    } else {
+        format!("\"{package}\"")
+    }
+}
+
+/// `arm` as it is where the published package declares what it names
+/// (`typed`), else [`untyped`].
+fn typed_arm(arm: String, typed: bool) -> String {
+    if typed { arm } else { untyped(&arm) }
 }
 
 /// The adapters of the host interfaces the exports take: each is the object the
 /// wrapper asks, which encodes a method's arguments message field by field (the
 /// wrapper exports no schema of it) and answers with what the parent answered.
 /// Empty without a host parameter.
-fn host_adapters(contract: &Contract, model: &Model) -> anyhow::Result<String> {
+fn host_adapters(contract: &Contract, model: &Model, published: &Model) -> anyhow::Result<String> {
     let taken: BTreeSet<String> = model
         .clients
         .iter()
@@ -167,7 +218,8 @@ fn host_adapters(contract: &Contract, model: &Model) -> anyhow::Result<String> {
         .collect();
     let mut adapters = String::new();
     for host in model.hosts.iter().filter(|h| taken.contains(&h.name)) {
-        adapters.push_str(&host_adapter(contract, host)?);
+        let typed = published.hosts.iter().any(|h| h.name == host.name);
+        adapters.push_str(&host_adapter(contract, host, typed)?);
     }
     if adapters.is_empty() {
         return Ok(adapters);
@@ -177,8 +229,9 @@ fn host_adapters(contract: &Contract, model: &Model) -> anyhow::Result<String> {
     ))
 }
 
-/// The adapter of one host interface.
-fn host_adapter(contract: &Contract, host: &HostInterface) -> anyhow::Result<String> {
+/// The adapter of one host interface; `typed` when the published package
+/// declares it.
+fn host_adapter(contract: &Contract, host: &HostInterface, typed: bool) -> anyhow::Result<String> {
     let ty = &host.name;
     let mut members = String::new();
     for method in &host.methods {
@@ -221,15 +274,42 @@ fn host_adapter(contract: &Contract, host: &HostInterface) -> anyhow::Result<Str
             ),
             _ => String::new(),
         };
+        let returned = if typed {
+            format!("ReturnType<Pkg.{ty}[\"{member}\"]>")
+        } else {
+            "any".to_owned()
+        };
+        let decoded = if typed { decoded } else { untyped(&decoded) };
         writeln!(
             members,
-            "    {member}: ({params}) => ask.{asked}(\"{}\", new BinaryWriter(){encoded}.finish(){signal}){decoded} as ReturnType<Pkg.{ty}[\"{member}\"]>,",
+            "    {member}: ({params}) => ask.{asked}(\"{}\", new BinaryWriter(){encoded}.finish(){signal}){decoded} as {returned},",
             method.name
         )?;
     }
+    let interface = if typed {
+        format!("Pkg.{ty}")
+    } else {
+        "Record<string, (...args: any[]) => any>".to_owned()
+    };
     Ok(format!(
-        "/** The `{ty}` the parent implements. */\nfunction host{ty}(ask: AskInterface): Pkg.{ty} {{\n  return {{\n{members}  }};\n}}\n\n"
+        "/** The `{ty}` the parent implements. */\nfunction host{ty}(ask: AskInterface): {interface} {{\n  return {{\n{members}  }};\n}}\n\n"
     ))
+}
+
+/// `text` with each name it takes from the wrapper untyped: the file is typed
+/// by the published declarations, which spell no `test_only` export, nor a
+/// client, object, host or message only one reaches.
+fn untyped(text: &str) -> String {
+    let text = text
+        .replace("W.", "(W as any).")
+        .replace("const a = ", "const a: any = ");
+    let mut parts = text.split("<Pkg.");
+    let mut out = parts.next().unwrap_or_default().to_owned();
+    for part in parts {
+        out.push_str("<any>");
+        out.push_str(part.split_once('>').map_or(part, |(_, rest)| rest));
+    }
+    out
 }
 
 /// The arm of `call` for an export whose object facet the members file does
@@ -242,7 +322,7 @@ fn unsupported_arm(key: &str, facet: &str) -> String {
 /// `release` row locks. The object stays registered, so a later call on it
 /// reaches the wrapper's own refusal. Without the row, or without an object
 /// type, every release is `unsupported`.
-fn release_method(model: &Model, rows: &ObjectRows) -> String {
+fn release_method(model: &Model, published: &Model, rows: &ObjectRows) -> String {
     let refused =
         "  release(_id: bigint): Outcome {\n    return unsupported(\"object.release\");\n  }\n";
     let Some(release) = rows.method("release") else {
@@ -253,9 +333,14 @@ fn release_method(model: &Model, rows: &ObjectRows) -> String {
     }
     let mut arms = String::new();
     for ty in &model.objects {
+        let (class, held) = if published.objects.contains(ty) {
+            (format!("W.{ty}"), "object")
+        } else {
+            (format!("(W as any).{ty}"), "(object as any)")
+        };
         let _ = writeln!(
             arms,
-            "    if (object instanceof W.{ty}) {{\n      object.{release}();\n      return unit();\n    }}"
+            "    if (object instanceof {class}) {{\n      {held}.{release}();\n      return unit();\n    }}"
         );
     }
     format!(
@@ -558,6 +643,19 @@ mod tests {
     }
 
     #[test]
+    fn what_a_test_only_export_names_of_the_wrapper_is_untyped() {
+        assert_eq!(typed_arm("W.x".to_owned(), true), "W.x");
+        assert_eq!(typed_arm("W.x".to_owned(), false), "(W as any).x");
+        assert_eq!(wrapper_entry(&Model::default(), "@a/b"), "\"@a/b\"");
+        assert_eq!(
+            untyped(
+                "const a = fromBinary(W.XSchema, c.args);\nthis.cl<Pkg.Things>(c).seed(this.ob<Pkg.View>(c, 0), wkt.X)"
+            ),
+            "const a: any = fromBinary((W as any).XSchema, c.args);\nthis.cl<any>(c).seed(this.ob<any>(c, 0), wkt.X)"
+        );
+    }
+
+    #[test]
     fn a_call_decodes_its_args_and_passes_optional_parameters_in_the_options_object() {
         let export = with_params(
             export_of(
@@ -823,7 +921,7 @@ mod tests {
              message ClaimArgs { string id = 1; int64 at_unix = 2; }\n",
         );
         assert_eq!(
-            host_adapters(&contract, &model).expect("adapters"),
+            host_adapters(&contract, &model, &model).expect("adapters"),
             "import { BinaryWriter, WireType } from \"@bufbuild/protobuf/wire\";\n\n\
              /** The `Claims` the parent implements. */\n\
              function hostClaims(ask: AskInterface): Pkg.Claims {\n  return {\n    \
@@ -855,7 +953,7 @@ mod tests {
              message LabelArgs { string id = 1; }\n",
         );
         assert_eq!(
-            host_adapters(&contract, &model).expect("adapters"),
+            host_adapters(&contract, &model, &model).expect("adapters"),
             "import { BinaryWriter, WireType } from \"@bufbuild/protobuf/wire\";\n\n\
              /** The `Labels` the parent implements. */\n\
              function hostLabels(ask: AskInterface): Pkg.Labels {\n  return {\n    \
@@ -883,7 +981,14 @@ mod tests {
             "syntax = \"proto3\";\npackage t.v1;\n\
              message AnchorsArgs {}\nmessage Anchors { repeated bytes ca = 1; }\n",
         );
-        let adapters = host_adapters(&contract, &model).expect("adapters");
+        let hidden = host_adapters(&contract, &model, &Model::default()).expect("adapters");
+        assert!(
+            hidden.contains("(ask: AskInterface): Record<string, (...args: any[]) => any> {")
+                && hidden
+                    .contains("fromBinary((W as any).AnchorsSchema, bytes as Uint8Array)) as any,"),
+            "{hidden}"
+        );
+        let adapters = host_adapters(&contract, &model, &model).expect("adapters");
         assert!(
             adapters.contains(
                 "anchors: (signal) => ask.later(\"anchors\", new BinaryWriter().finish(), signal)\
@@ -953,7 +1058,7 @@ mod tests {
         )
         .expect("members");
         let rows = ObjectRows::of(&members, "typescript");
-        let method = release_method(&model, &rows);
+        let method = release_method(&model, &model, &rows);
         assert!(
             method.contains(
                 "if (object instanceof W.WidgetView) {\n      object.free();\n      return unit();\n    }"
@@ -964,10 +1069,23 @@ mod tests {
             method.contains("release(id: bigint): Outcome {"),
             "{method}"
         );
+        let hidden = release_method(&model, &Model::default(), &rows);
+        assert!(
+            hidden.contains(
+                "if (object instanceof (W as any).Label) {\n      (object as any).free();"
+            ),
+            "{hidden}"
+        );
         let refused =
             "  release(_id: bigint): Outcome {\n    return unsupported(\"object.release\");\n  }\n";
-        assert_eq!(release_method(&model, &ObjectRows::default()), refused);
-        assert_eq!(release_method(&Model::default(), &rows), refused);
+        assert_eq!(
+            release_method(&model, &model, &ObjectRows::default()),
+            refused
+        );
+        assert_eq!(
+            release_method(&Model::default(), &Model::default(), &rows),
+            refused
+        );
         assert_eq!(
             gc_statement(&rows),
             "    if (g.objects) this.forgetObjects();\n"

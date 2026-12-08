@@ -719,7 +719,7 @@ function wrapperVersion(): string {
 async function renewInstance(): Promise<void> {
   const imported: string[] = [];
   chunkUrls = imported;
-  W = await freshInstance<typeof Pkg>("@WRAPPER@", { onImport: (url) => imported.push(url) });
+  W = await freshInstance<typeof Pkg>(@ENTRY@, { onImport: (url) => imported.push(url) });
   // `init` hands back the wasm module of this instance. The one call outside the declared surface: the export exists only in the module built for the lane.
   const glue = (await W.init()) as unknown as { __testkit_clear_revisions: () => void };
   glue.__testkit_clear_revisions();

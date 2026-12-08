@@ -26,6 +26,7 @@ fn lane() -> Lane {
         listed: |export| format!("    \"{export}\" to \""),
         arms,
         unarmed: &HOST_TAKING,
+        test_only: &[],
     }
 }
 

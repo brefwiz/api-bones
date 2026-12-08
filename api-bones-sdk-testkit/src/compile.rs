@@ -24,13 +24,14 @@ pub const KEYWORDS: [&str; 5] = ["Given", "When", "Then", "And", "But"];
 pub const SKIP_TAGS: [&str; 3] = ["wip", "skip", "ignore"];
 
 /// The features the table does not compile: the object, credential-object,
-/// client-identity, cookie-jar, error-violation, typed-error, list-collect and host-interface contracts,
-/// whose stateful handles and caller-implemented interfaces each lane drives through its own
+/// client-identity, cookie-jar, error-violation, typed-error, list-collect,
+/// host-interface and test-only contracts, whose stateful handles,
+/// caller-implemented interfaces and test-only exports are driven through
 /// literal steps (the Rust lane through its cucumber targets, the TypeScript
-/// lane through `tests/sdk-call/typescript`, and for `sdk_host_interface` also
-/// through the Rust cucumber target over its wire). No program is compiled for them, no
-/// golden is recorded and no generator plans them.
-pub const LITERAL_STEP_FEATURES: [&str; 13] = [
+/// lane through `tests/sdk-call/typescript`, and for `sdk_host_interface` and
+/// `sdk_test_only` through the Rust cucumber target over its wire). No program
+/// is compiled for them, no golden is recorded and no generator plans them.
+pub const LITERAL_STEP_FEATURES: [&str; 14] = [
     "sdk_client_identity",
     "sdk_client_identity_fault",
     "sdk_cookie_jar",
@@ -43,6 +44,7 @@ pub const LITERAL_STEP_FEATURES: [&str; 13] = [
     "sdk_object_credential",
     "sdk_object_hold",
     "sdk_object_release",
+    "sdk_test_only",
     "sdk_typed_errors",
 ];
 

@@ -28,7 +28,7 @@ rustls = { version = "0.23", default-features = false }
 rcgen = "0.13"
 cucumber = "0.23"
 # The platform BDD runner.
-brefwiz-cucumber-steps = { version = "0.20.10", registry = "brefwiz" }
+brefwiz-cucumber-steps = { version = "0.21.0", registry = "brefwiz" }
 
 [[test]]
 name = "connect_root_store"

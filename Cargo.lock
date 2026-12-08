@@ -1369,9 +1369,9 @@ dependencies = [
 
 [[package]]
 name = "brefwiz-cucumber-steps"
-version = "0.20.10"
+version = "0.21.0"
 source = "sparse+https://git.brefwiz.com/api/packages/brefwiz/cargo/"
-checksum = "a37e33ef76bbed79a6888d67c116feced44eb51980ecab2dce5fb242065b49ef"
+checksum = "6fb1b22c518a6dbe43e139528305e7e6c5ad6ad0e44e008455145af2141d9f46"
 dependencies = [
  "base64 0.22.1",
  "brefwiz-cucumber-steps-macros",
@@ -4653,7 +4653,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "03da047801ff44bb6a4d407d4860c05fd70bb81714e6b2f3812603d5b145b042"
 dependencies = [
  "heck",
- "itertools 0.10.5",
+ "itertools 0.14.0",
  "log",
  "multimap",
  "petgraph",
@@ -4687,7 +4687,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b570b25f7617e43d59005d0990ccb79e950a423952cea19671b7a876da390adf"
 dependencies = [
  "anyhow",
- "itertools 0.10.5",
+ "itertools 0.14.0",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -6206,7 +6206,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.3",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
