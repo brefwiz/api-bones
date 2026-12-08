@@ -339,8 +339,9 @@
 // contract compiler and to the static check that runs on the contract, and
 // both apply them identically. Across one contract's descriptor set, an
 // entry set is refused when any item holds:
-//   - a listed scope is required by no RPC and declared in no
-//     `provided_broker_scopes` entry (a dead grant);
+//   - a listed scope is required by no RPC, declared in no
+//     `provided_broker_scopes` entry, and named by no admitted
+//     `enforced_permissions` entry (a dead grant);
 //   - an RPC-required scope appears in no group (an unreachable RPC);
 //   - a group names a capability the contract does not provide, or lists no
 //     scope, or two entries name the same capability;
@@ -833,6 +834,35 @@
 // Templates a product ships, and the manifest a release signs, are in
 // `bones/v1/automation_manifest.proto`.
 
+//
+// Consumer permissions. A product declares a permission in its own namespace
+// that the provider of a capability it consumes enforces. The provider marks
+// the methods that enforce it with `AuthzRule.consumer_permission` and names
+// the request field carrying the resource with `permission_key`. Rules the
+// contract compiler applies:
+//   - a method declaring `consumer_permission` has a non-empty `requires`;
+//   - its access matches `[a-z][a-z0-9-]{0,31}`;
+//   - its request has exactly one `permission_key` field, top-level, a
+//     singular or repeated `string`;
+//   - its service confers a capability, which then enforces consumer
+//     permissions;
+//   - `permission_key` on a method without `consumer_permission` is refused;
+//   - an `enforced_permissions` entry is admitted only when its scope is in
+//     the declaring contract's own namespace, its capability is one the
+//     contract consumes, no RPC of the contract requires the scope, it is in
+//     no `provided_broker_scopes` entry, it is not an event scope, it sits in
+//     a labelled `capability_scopes` group with a `permission_labels` entry,
+//     and it appears once.
+// A product that stops consuming the capability no longer compiles while the
+// entry remains.
+//
+// A declared permission grants no authority. It is granted only to persons,
+// by role grant, and reaches only that person's session. It is never carried
+// in a workload token, consumption grant, service role, delegation ceiling,
+// relay claim, or acting or consent fact, so the provider honours it only on
+// a direct person call and refuses relayed and acting calls. It is honoured
+// only while the organization uses the declaring product, and it stops being
+// grantable when the provider stops enforcing the capability.
 syntax = "proto3";
 
 package bones.v1;
@@ -889,6 +919,24 @@ extend google.protobuf.ServiceOptions {
   // can read references in that namespace; anyone else gets NOT_FOUND. Absent
   // means the service serves none.
   repeated string invitation_reference_namespaces = 5102381;
+
+  // Permissions in this service's own namespace that a capability this
+  // contract consumes enforces. See file header "Consumer permissions". An
+  // entry grants the declaring workload no authority: the scope is granted
+  // only to persons, by role grant.
+  repeated EnforcedPermission enforced_permissions = 5102384;
+}
+
+// One permission of the declaring workload that a consumed capability's
+// provider enforces.
+message EnforcedPermission {
+  // A scope in the declaring workload's own namespace,
+  // `<namespace>:<resource>:<access>`.
+  string scope = 1;
+
+  // A capability this contract consumes, whose provider enforces `scope` on
+  // its methods declaring `authz.consumer_permission`.
+  string capability = 2;
 }
 
 extend google.protobuf.MethodOptions {
@@ -993,6 +1041,11 @@ extend google.protobuf.FieldOptions {
   // or none. A string case hands its value to the factory; a bool case selects
   // the factory when true.
   string guard_factory = 5102383;
+
+  // This request field names the resource a consumer permission is resolved
+  // for. A top-level singular or repeated `string`. Exactly one per request of
+  // a method declaring `authz.consumer_permission`; illegal elsewhere.
+  bool permission_key = 5102385;
 }
 
 extend google.protobuf.EnumValueOptions {
@@ -1222,6 +1275,15 @@ message AuthzRule {
   // option exists to prevent. Must be empty for AUTHZ_KIND_PUBLIC,
   // which has no credential to read scopes from.
   repeated string requires = 3;
+
+  // Access a consumer permission must grant for this call: `read`, `act`, ...
+  // (`[a-z][a-z0-9-]{0,31}`). Legal only with a non-empty `requires` and
+  // exactly one `permission_key` field on the request. Empty: none. It is
+  // checked in addition to every `requires` scope and only narrows. A call
+  // whose key resolves to no permission, or whose caller lacks it, is denied.
+  // Only a direct person call can hold it; relayed and acting calls are
+  // refused.
+  string consumer_permission = 4;
 }
 
 // One resource attribute a credential can be narrowed on at a service.
