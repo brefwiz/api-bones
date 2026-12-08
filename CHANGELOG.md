@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [39.1.0] - 2026-12-08
+
+### Added
+
+- *(i18n)* add English texts for the canonical Connect status names
+
 ## [39.0.0] - 2026-12-08
 
 ### Added
