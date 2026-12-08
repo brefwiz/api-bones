@@ -89,5 +89,7 @@
   "bones.errors.DATA_LOSS.title": "数据丢失",
   "bones.errors.DATA_LOSS.description": "数据已丢失或损坏，无法恢复。",
   "bones.errors.UNAUTHENTICATED.title": "需要身份验证",
-  "bones.errors.UNAUTHENTICATED.description": "请求中没有有效的凭据。"
+  "bones.errors.UNAUTHENTICATED.description": "请求中没有有效的凭据。",
+  "bones.errors.INVALID_LANGUAGE_TAG.title": "语言标签无效",
+  "bones.errors.INVALID_LANGUAGE_TAG.description": "该文本不是格式正确的语言标签。"
 }

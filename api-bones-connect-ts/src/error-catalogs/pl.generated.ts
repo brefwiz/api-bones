@@ -91,6 +91,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.errors.DATA_LOSS.title": "Utrata danych",
   "bones.errors.DATA_LOSS.description": "Dane zostały utracone lub uszkodzone i nie można ich odzyskać.",
   "bones.errors.UNAUTHENTICATED.title": "Wymagane uwierzytelnienie",
-  "bones.errors.UNAUTHENTICATED.description": "Żądanie nie zawiera prawidłowych danych uwierzytelniających."
+  "bones.errors.UNAUTHENTICATED.description": "Żądanie nie zawiera prawidłowych danych uwierzytelniających.",
+  "bones.errors.INVALID_LANGUAGE_TAG.title": "Nieprawidłowy znacznik języka",
+  "bones.errors.INVALID_LANGUAGE_TAG.description": "Tekst nie jest poprawnie zbudowanym znacznikiem języka."
 };
 export default catalog;

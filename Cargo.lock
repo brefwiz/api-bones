@@ -202,6 +202,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "api-bones-connect-l2"
+version = "0.1.0"
+dependencies = [
+ "api-bones-fields",
+ "api-bones-i18n",
+ "api-bones-protos",
+ "api-bones-sdk",
+ "api-bones-sdk-ffi",
+ "api-bones-sdk-macros",
+ "buffa",
+ "buffa-types",
+ "connectrpc-build",
+ "protox",
+ "uniffi",
+]
+
+[[package]]
 name = "api-bones-contract-rust"
 version = "0.0.0"
 dependencies = [

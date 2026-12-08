@@ -91,6 +91,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.errors.DATA_LOSS.title": "Duomenų praradimas",
   "bones.errors.DATA_LOSS.description": "Duomenys prarasti arba sugadinti, jų atkurti neįmanoma.",
   "bones.errors.UNAUTHENTICATED.title": "Reikia autentifikuotis",
-  "bones.errors.UNAUTHENTICATED.description": "Užklausoje nėra galiojančių prisijungimo duomenų."
+  "bones.errors.UNAUTHENTICATED.description": "Užklausoje nėra galiojančių prisijungimo duomenų.",
+  "bones.errors.INVALID_LANGUAGE_TAG.title": "Netinkama kalbos žymė",
+  "bones.errors.INVALID_LANGUAGE_TAG.description": "Tekstas nėra taisyklingos sandaros kalbos žymė."
 };
 export default catalog;

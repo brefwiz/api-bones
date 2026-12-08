@@ -16,7 +16,7 @@ use std::fmt;
 use std::time::{Duration, SystemTime};
 
 use api_bones::connect::{
-    ConnectCode, ErrorArg, ValidationFailureDetail, error_info, violations_of,
+    ConnectCode, ErrorArg, ErrorInfo, ValidationFailureDetail, error_infos, violations_of,
 };
 use api_bones_page::{PageError, PageErrorKind, reason};
 use api_bones_transport::{WireFacts, wire_facts};
@@ -259,7 +259,8 @@ pub struct Error {
     /// `details`, so a `Result` carrying an `Error` stays small.
     pub args: Box<BTreeMap<String, Arg>>,
     /// The rarely present members, read through [`Error::page`],
-    /// [`Error::retry_after`], [`Error::violations`] and [`Error::wire`]; one
+    /// [`Error::retry_after`], [`Error::violations`], [`Error::error_infos`]
+    /// and [`Error::wire`]; one
     /// box keeps a `Result` carrying an `Error` small.
     details: Option<Box<Details>>,
 }
@@ -273,6 +274,8 @@ struct Details {
     retry_after: Option<Duration>,
     /// The field violations the refusal carried, in detail order.
     violations: Vec<ValidationFailureDetail>,
+    /// The `ErrorInfo` details the refusal carried, in detail order.
+    infos: Vec<ErrorInfo>,
     /// The socket facts of the failed attempt.
     wire: Option<WireFacts>,
 }
@@ -382,7 +385,7 @@ impl Error {
     /// The call did not finish within its call budget.
     #[must_use]
     pub fn call_budget_elapsed() -> Self {
-        Self::local_mapped(
+        Self::cut_short(
             ConnectCode::DeadlineExceeded,
             CALL_BUDGET_ELAPSED,
             "the call did not finish within its call budget",
@@ -392,13 +395,13 @@ impl Error {
     /// The call was cancelled, aborted or dropped.
     #[must_use]
     pub fn canceled() -> Self {
-        Self::local_mapped(ConnectCode::Canceled, CANCELED, "the call was canceled")
+        Self::cut_short(ConnectCode::Canceled, CANCELED, "the call was canceled")
     }
 
     /// The caller's identity changed while the call was in flight.
     #[must_use]
     pub fn identity_changed() -> Self {
-        Self::local_mapped(
+        Self::cut_short(
             ConnectCode::Unauthenticated,
             IDENTITY_CHANGED,
             "the caller identity changed during the call",
@@ -463,6 +466,14 @@ impl Error {
         )
     }
 
+    /// An error the core also raises on the wire path, as a refusal naming
+    /// itself in an `ErrorInfo`: both forms of it carry that detail.
+    fn cut_short(connect_code: ConnectCode, code: &str, message: &str) -> Self {
+        let mut info = ErrorInfo::from_code(code);
+        EMITTER.clone_into(&mut info.emitter);
+        Self::local_mapped(connect_code, code, message).with_error_infos(vec![info])
+    }
+
     /// The same error, as the failure of a list that had delivered `pages`
     /// pages and `items` items.
     #[must_use]
@@ -521,6 +532,18 @@ impl Error {
             .map_or(&[], |details| details.violations.as_slice())
     }
 
+    /// The well-formed `bones.v1.ErrorInfo` details of a refusal, as
+    /// `api_bones::connect::error_infos` reads them; empty when the refusal
+    /// named none. A call cut short by its budget, a cancel or an identity
+    /// change carries the core's own. The first one carries [`Error::code`],
+    /// [`Error::emitter`] and [`Error::args`].
+    #[must_use]
+    pub fn error_infos(&self) -> &[ErrorInfo] {
+        self.details
+            .as_ref()
+            .map_or(&[], |details| details.infos.as_slice())
+    }
+
     /// The socket facts of the failed attempt. Absent for a server-answered
     /// error, for a refusal made before any dial, and always in a browser,
     /// whose `fetch` exposes no socket.
@@ -536,6 +559,15 @@ impl Error {
     pub(crate) fn with_violations(mut self, violations: Vec<ValidationFailureDetail>) -> Self {
         if !violations.is_empty() {
             self.details.get_or_insert_with(Box::default).violations = violations;
+        }
+        self
+    }
+
+    /// The same error, carrying the `ErrorInfo` details of a refusal.
+    #[must_use]
+    pub(crate) fn with_error_infos(mut self, infos: Vec<ErrorInfo>) -> Self {
+        if !infos.is_empty() {
+            self.details.get_or_insert_with(Box::default).infos = infos;
         }
         self
     }
@@ -608,7 +640,8 @@ impl From<ConnectError> for Error {
         let retry_after = named_wait(&error);
         let violations = violations_of(&error);
         let wire = wire_of(&error);
-        let (code, emitter, args) = match error_info(&error) {
+        let infos = error_infos(&error);
+        let (code, emitter, args) = match infos.first().cloned() {
             Some(info) => (
                 if info.code.is_empty() {
                     platform.to_owned()
@@ -633,6 +666,7 @@ impl From<ConnectError> for Error {
             details: None,
         }
         .with_violations(violations)
+        .with_error_infos(infos)
         .with_wire(wire);
         match retry_after {
             Some(wait) => failure.with_retry_after(wait),
@@ -966,6 +1000,11 @@ mod tests {
             assert_eq!(error.code, code);
             assert_eq!(error.platform, platform);
             assert_eq!(error.emitter, "bones");
+            if [CALL_BUDGET_ELAPSED, CANCELED, IDENTITY_CHANGED].contains(&code) {
+                let mut info = ErrorInfo::from_code(code);
+                "bones".clone_into(&mut info.emitter);
+                assert_eq!(error.error_infos(), [info]);
+            }
             assert!(error.page().is_none());
             assert!(error.retry_after().is_none());
         }

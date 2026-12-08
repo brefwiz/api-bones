@@ -91,6 +91,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.errors.DATA_LOSS.title": "Απώλεια δεδομένων",
   "bones.errors.DATA_LOSS.description": "Δεδομένα χάθηκαν ή αλλοιώθηκαν και δεν μπορούν να ανακτηθούν.",
   "bones.errors.UNAUTHENTICATED.title": "Απαιτείται έλεγχος ταυτότητας",
-  "bones.errors.UNAUTHENTICATED.description": "Το αίτημα δεν έχει έγκυρα διαπιστευτήρια."
+  "bones.errors.UNAUTHENTICATED.description": "Το αίτημα δεν έχει έγκυρα διαπιστευτήρια.",
+  "bones.errors.INVALID_LANGUAGE_TAG.title": "Μη έγκυρη ετικέτα γλώσσας",
+  "bones.errors.INVALID_LANGUAGE_TAG.description": "Το κείμενο δεν είναι σωστά διαμορφωμένη ετικέτα γλώσσας."
 };
 export default catalog;

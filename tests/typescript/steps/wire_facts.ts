@@ -30,6 +30,8 @@ interface WireWorld extends World {
   succeeded?: boolean;
   /** Read by the lane's shared "the call is refused as {string}" step. */
   refusedAs?: string;
+  /** The `ErrorInfo` details of the aborted call. */
+  readInfos?: BonesError["call"]["infos"];
   /** What the call to a peer the caller cannot authenticate raised. */
   unauthenticated?: unknown;
 }
@@ -164,7 +166,9 @@ Given("a TLS 1.3 peer that refuses the client certificate after its own Finished
 Given("a TLS 1.3 peer that sends one stream item and then resets the stream", STEP, peer("reset-after-item"));
 Given("a TLS 1.3 peer that sends a response head and then resets the stream", STEP, peer("reset-after-head"));
 Given("a TLS 1.3 peer that denies every call", STEP, peer("deny"));
-Given("a TLS 1.3 peer that reads the request and never answers", STEP, peer("hang"));
+Given("a TLS 1.3 peer that reads the request and never answers", STEP, async function (this: World) {
+  await peer("hang").call(this);
+});
 
 Given("a TLS 1.3 peer whose issuer the caller does not trust", STEP, async function (this: World) {
   stateOf(this).distrusting = true;
@@ -260,6 +264,7 @@ When("the caller calls the peer and aborts once the peer has read the request", 
   await peers.requestRead(fault);
   abort.abort();
   await call;
+  this.readInfos = stateOf(this).failure?.call.infos;
 });
 
 Given("the caller opens a server stream to the peer", STEP, async function (this: World) {
@@ -290,6 +295,10 @@ function failureOf(world: World): BonesError {
 Then("the call fails with the Connect code {string}", function (this: World, code: string) {
   const failure = failureOf(this);
   assert.equal(failure.connectCode, code, `${failure.code} ${failure.message}`);
+});
+
+Then("the call's ErrorInfo details have codes {string}", function (this: WireWorld, codes: string) {
+  assert.equal(this.readInfos?.map((info) => info.code).join(","), codes);
 });
 
 Then("the failure message is {string}", function (this: World, message: string) {

@@ -91,6 +91,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.errors.DATA_LOSS.title": "Adatvesztés",
   "bones.errors.DATA_LOSS.description": "Adatok vesztek el vagy sérültek meg, és nem állíthatók helyre.",
   "bones.errors.UNAUTHENTICATED.title": "Hitelesítés szükséges",
-  "bones.errors.UNAUTHENTICATED.description": "A kérés nem tartalmaz érvényes hitelesítő adatokat."
+  "bones.errors.UNAUTHENTICATED.description": "A kérés nem tartalmaz érvényes hitelesítő adatokat.",
+  "bones.errors.INVALID_LANGUAGE_TAG.title": "Érvénytelen nyelvi címke",
+  "bones.errors.INVALID_LANGUAGE_TAG.description": "A szöveg nem szabályos nyelvi címke."
 };
 export default catalog;

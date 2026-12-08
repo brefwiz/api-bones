@@ -91,6 +91,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.errors.DATA_LOSS.title": "데이터 손실",
   "bones.errors.DATA_LOSS.description": "데이터가 손실되었거나 손상되어 복구할 수 없어요.",
   "bones.errors.UNAUTHENTICATED.title": "인증이 필요해요",
-  "bones.errors.UNAUTHENTICATED.description": "요청에 유효한 자격 증명이 없어요."
+  "bones.errors.UNAUTHENTICATED.description": "요청에 유효한 자격 증명이 없어요.",
+  "bones.errors.INVALID_LANGUAGE_TAG.title": "잘못된 언어 태그",
+  "bones.errors.INVALID_LANGUAGE_TAG.description": "텍스트가 올바른 형식의 언어 태그가 아닙니다."
 };
 export default catalog;

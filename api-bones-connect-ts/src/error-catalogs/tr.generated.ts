@@ -91,6 +91,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.errors.DATA_LOSS.title": "Veri kaybı",
   "bones.errors.DATA_LOSS.description": "Veriler kayboldu veya bozuldu ve kurtarılamıyor.",
   "bones.errors.UNAUTHENTICATED.title": "Kimlik doğrulama gerekli",
-  "bones.errors.UNAUTHENTICATED.description": "İstekte geçerli kimlik bilgisi yok."
+  "bones.errors.UNAUTHENTICATED.description": "İstekte geçerli kimlik bilgisi yok.",
+  "bones.errors.INVALID_LANGUAGE_TAG.title": "Geçersiz dil etiketi",
+  "bones.errors.INVALID_LANGUAGE_TAG.description": "Metin, doğru biçimlendirilmiş bir dil etiketi değil."
 };
 export default catalog;

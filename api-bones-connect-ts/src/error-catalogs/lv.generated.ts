@@ -91,6 +91,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.errors.DATA_LOSS.title": "Datu zudums",
   "bones.errors.DATA_LOSS.description": "Dati ir zuduši vai bojāti, un tos nevar atgūt.",
   "bones.errors.UNAUTHENTICATED.title": "Nepieciešama autentifikācija",
-  "bones.errors.UNAUTHENTICATED.description": "Pieprasījumā nav derīgu akreditācijas datu."
+  "bones.errors.UNAUTHENTICATED.description": "Pieprasījumā nav derīgu akreditācijas datu.",
+  "bones.errors.INVALID_LANGUAGE_TAG.title": "Nederīga valodas birka",
+  "bones.errors.INVALID_LANGUAGE_TAG.description": "Teksts nav pareizi veidota valodas birka."
 };
 export default catalog;

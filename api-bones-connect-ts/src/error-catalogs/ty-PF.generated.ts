@@ -91,6 +91,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.errors.DATA_LOSS.title": "Moʻeraa haʻamāramaramaraa",
   "bones.errors.DATA_LOSS.description": "Ua moʻe aore ra ua ʻino te mau haʻamāramaramaraa, e eita e nehenehe e faʻahoʻi faʻahou mai.",
   "bones.errors.UNAUTHENTICATED.title": "E titauhia te faʻaʻiteraa ihotaʻata",
-  "bones.errors.UNAUTHENTICATED.description": "Aita e haʻamāramaramaraa tomoraa tia to te ani."
+  "bones.errors.UNAUTHENTICATED.description": "Aita e haʻamāramaramaraa tomoraa tia to te ani.",
+  "bones.errors.INVALID_LANGUAGE_TAG.title": "Tāpaʻo reo tia ʻore",
+  "bones.errors.INVALID_LANGUAGE_TAG.description": "E ʻere teie pāpaʻiraa i te tāpaʻo reo tei hāmani-maitaʻi-hia."
 };
 export default catalog;

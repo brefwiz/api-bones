@@ -25,6 +25,17 @@ describe("mapCallError", () => {
     expect((mapCallError(callErrorBytes(wire)) as BonesError).violations).toEqual([]);
   });
 
+  it("carries the CallError it was revived from, with every ErrorInfo, outside the enumerable fields", () => {
+    const error = mapCallError(callErrorBytes({ ...wire, infos: [{ code: "GRANT_MISSING" }, { code: "QUOTA_SPENT" }], retryAfter: { seconds: 2n } })) as BonesError;
+    expect(error.call.infos.map((info) => info.code)).toEqual(["GRANT_MISSING", "QUOTA_SPENT"]);
+    expect(Object.keys(error)).not.toContain("call");
+  });
+
+  it("gives an error built in TypeScript a CallError of its identity and message", () => {
+    expect(new BonesError(wire).call).toMatchObject(wire);
+    expect(new BonesError(wire).call.infos).toEqual([]);
+  });
+
   it("revives each typed argument to its plain value", () => {
     const error = mapCallError(
       callErrorBytes({

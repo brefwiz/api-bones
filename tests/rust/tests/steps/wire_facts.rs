@@ -260,15 +260,16 @@ async fn given_first_call(world: &mut WireFactsWorld) {
 async fn when_call_and_abort(world: &mut WireFactsWorld) {
     let (base_url, transport) = target(world);
     let abort = AbortFlag::new();
-    let call = ping(base_url, transport, abort.clone());
     let peer = world.peer.as_mut().expect("no peer given");
     let aborting = async {
         assert!(peer.request_read().await, "the peer stopped");
         abort.abort();
     };
-    let (outcome, ()) = tokio::time::timeout(CALL_TIMEOUT, async { tokio::join!(call, aborting) })
-        .await
-        .expect("the call ends");
+    let call = async { ping(base_url, transport, abort.clone()).await };
+    let (outcome, ()) =
+        tokio::time::timeout(CALL_TIMEOUT, futures_util::future::join(call, aborting))
+            .await
+            .expect("the call ends");
     world.outcome = Some(outcome);
 }
 
@@ -321,6 +322,13 @@ fn failure(world: &WireFactsWorld) -> &Error {
 fn then_code(world: &mut WireFactsWorld, expected: String) {
     let error = failure(world);
     assert_eq!(error.connect_code.as_wire(), expected, "{error:?}");
+}
+
+#[then(expr = "the call's ErrorInfo details have codes {string}")]
+fn then_info_codes(world: &mut WireFactsWorld, codes: String) {
+    let infos = failure(world).error_infos();
+    let actual: Vec<_> = infos.iter().map(|info| info.code.as_str()).collect();
+    assert_eq!(actual.join(","), codes);
 }
 
 #[then(expr = "the call is refused as {string}")]

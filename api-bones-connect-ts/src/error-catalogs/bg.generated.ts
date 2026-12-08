@@ -91,6 +91,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.errors.DATA_LOSS.title": "Загуба на данни",
   "bones.errors.DATA_LOSS.description": "Данните са загубени или повредени и не могат да бъдат възстановени.",
   "bones.errors.UNAUTHENTICATED.title": "Необходимо е удостоверяване",
-  "bones.errors.UNAUTHENTICATED.description": "Заявката няма валидни данни за вход."
+  "bones.errors.UNAUTHENTICATED.description": "Заявката няма валидни данни за вход.",
+  "bones.errors.INVALID_LANGUAGE_TAG.title": "Невалиден езиков етикет",
+  "bones.errors.INVALID_LANGUAGE_TAG.description": "Текстът не е правилно оформен езиков етикет."
 };
 export default catalog;

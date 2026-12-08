@@ -120,6 +120,7 @@ export function errorOf(message: CallError): BonesError | PageError {
   const wire = message.wire === undefined ? undefined : wireOf(message.wire);
   const init = {
     ...(wire === undefined ? {} : { wire }),
+    call: message,
     code: message.code,
     emitter: message.emitter,
     platform: message.platform,

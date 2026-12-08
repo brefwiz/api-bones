@@ -46,6 +46,10 @@ message CallError {
   // The socket facts of the failed attempt; absent when none were recorded,
   // as for a server-answered error or a refusal made before any dial.
   WireFacts wire = 10;
+  // Every well-formed ErrorInfo among the first four details of that type, in
+  // detail order; empty when the server named none. When non-empty, the first
+  // one carries `code`, `emitter` and `args`.
+  repeated bones.v1.ErrorInfo infos = 11;
 }
 
 // The socket facts of one failed attempt.

@@ -89,5 +89,7 @@
   "bones.errors.DATA_LOSS.title": "Perte de données",
   "bones.errors.DATA_LOSS.description": "Des données ont été perdues ou corrompues et ne peuvent pas être récupérées.",
   "bones.errors.UNAUTHENTICATED.title": "Authentification requise",
-  "bones.errors.UNAUTHENTICATED.description": "La requête ne comporte aucun identifiant valide."
+  "bones.errors.UNAUTHENTICATED.description": "La requête ne comporte aucun identifiant valide.",
+  "bones.errors.INVALID_LANGUAGE_TAG.title": "Balise de langue invalide",
+  "bones.errors.INVALID_LANGUAGE_TAG.description": "Le texte n’est pas une balise de langue bien formée."
 }

@@ -86,6 +86,7 @@ ci-no-std: ## Verify no_std compilation (core-only, alloc, alloc+serde regressio
 
 ci-wasm: ## Build the runtime seam, the browser transport and the crates on them for wasm32-unknown-unknown (CI)
 	cargo build --locked --keep-going --target wasm32-unknown-unknown -p api-bones-rt -p api-bones-transport -p api-bones-stream -p api-bones-page -p api-bones-batch -p api-bones-sdk --features wasm
+	cargo build --locked --keep-going --target wasm32-unknown-unknown -p api-bones-connect-l2 --features wasm,sdk-all
 
 ci-wasm-test: ## Run the api-bones-rt, fetch-transport and Node-exchange wasm-bindgen-test suites in Node (CI)
 	# The runner is wasm-bindgen-test-runner from the CI image, which executes

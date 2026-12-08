@@ -7,7 +7,7 @@
 use crate::world::{ErrorInfoWorld, ReadError};
 use api_bones::connect::{
     CarriesErrorInfo as _, ErrorArg, ErrorArgError, ErrorInfo, ValidationFailureDetail, error_info,
-    try_with_error_info, violations_of, with_error_info,
+    error_infos, try_with_error_info, violations_of, with_error_info,
 };
 use connectrpc::{ConnectError, ErrorDetail};
 use cucumber::{given, then, when};
@@ -36,6 +36,27 @@ fn given_wire(world: &mut ErrorInfoWorld, connect_code: String, wire: String) {
         Some(ConnectError::new(super::code_of(&connect_code), BASE_MESSAGE).with_detail(detail));
 }
 
+#[given(expr = "a refusal {string} with ErrorInfo details of codes {string} and emitter {string}")]
+fn given_several(world: &mut ErrorInfoWorld, connect_code: String, codes: String, emitter: String) {
+    let mut failure = ConnectError::new(super::code_of(&connect_code), BASE_MESSAGE);
+    for code in codes.split(',') {
+        let info = ErrorInfo {
+            code: code.to_owned(),
+            emitter: emitter.clone(),
+            ..Default::default()
+        };
+        failure.details.push(info.to_detail());
+    }
+    world.failure = Some(failure);
+}
+
+#[then(expr = "its ErrorInfo details have codes {string}")]
+fn then_info_codes(world: &mut ErrorInfoWorld, codes: String) {
+    let read = world.read.as_ref().expect("the refusal was not read");
+    let actual: Vec<_> = read.infos.iter().map(|info| info.code.as_str()).collect();
+    assert_eq!(actual.join(","), codes);
+}
+
 #[given(expr = "a refusal {string} with no ErrorInfo detail")]
 fn given_bare(world: &mut ErrorInfoWorld, connect_code: String) {
     world.failure = Some(ConnectError::new(
@@ -54,6 +75,7 @@ fn when_read(world: &mut ErrorInfoWorld) {
         args: error_info(failure)
             .map(|info| info.args)
             .unwrap_or_default(),
+        infos: error_infos(failure),
         violations: Vec::new(),
     });
 }
@@ -266,6 +288,7 @@ fn when_violations_read(world: &mut ErrorInfoWorld) {
             .first()
             .map(|violation| violation.args.clone())
             .unwrap_or_default(),
+        infos: error_infos(failure),
         violations,
     });
 }

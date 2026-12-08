@@ -53,7 +53,7 @@ use std::collections::BTreeSet;
 
 use api_bones_sdk_model::{
     Client, Env, Export, HandleKind, HostAnswer, HostInterface, Input, Param, ProtoRef, Return,
-    Shape, Wire, export_name,
+    Shape, Wire, classify_wire, export_name,
 };
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
@@ -888,8 +888,8 @@ impl Shell<'_> {
     }
 
     /// The expression for the bytes of the arguments message: each parameter
-    /// is the field it is named after, a reference owned first, and a message
-    /// taken whole is encoded as itself.
+    /// is the field it is named after, a reference owned first and a message
+    /// set in its field, and a message taken whole is encoded as itself.
     fn args(&self) -> syn::Result<TokenStream> {
         let private = private();
         let message = match &self.export.args {
@@ -912,15 +912,25 @@ impl Shell<'_> {
                 quote!(#private::encode_message(&#name))
             });
         }
-        let fields = names.zip(params).filter(|(_, param)| param.is_field()).map(
-            |(name, param): (&Ident, &Param)| {
-                if param.by_ref {
-                    quote!(#name: ::std::borrow::ToOwned::to_owned(#name))
+        let types = self.member.inputs.iter().map(|(_, ty)| ty);
+        let fields = names
+            .zip(types)
+            .zip(params)
+            .filter(|(_, param)| param.is_field())
+            .map(|((name, ty), param): ((&Ident, &Type), &Param)| {
+                let owned = if param.by_ref {
+                    quote!(::std::borrow::ToOwned::to_owned(#name))
                 } else {
                     quote!(#name)
+                };
+                if is_message(ty) {
+                    quote!(#name: ::core::convert::Into::into(::core::option::Option::Some(#owned)))
+                } else if param.by_ref {
+                    quote!(#name: #owned)
+                } else {
+                    owned
                 }
-            },
-        );
+            });
         Ok(quote! {
             #private::encode_message(&#message {
                 #(#fields,)*
@@ -951,6 +961,15 @@ impl Shell<'_> {
             Return::Object { .. } => Ok(TokenStream::new()),
         }
     }
+}
+
+/// Whether a parameter of type `ty`, borrowed or owned, is a message.
+fn is_message(ty: &Type) -> bool {
+    let value = match ty {
+        Type::Reference(reference) => &*reference.elem,
+        _ => ty,
+    };
+    matches!(classify_wire(value, "a parameter"), Ok(Wire::Message(_)))
 }
 
 /// The function that reads one value of `wire` from its message's bytes; `ty`
@@ -1266,6 +1285,18 @@ mod tests {
             "{inspect}"
         );
         assert!(!inspect.contains("InspectArgs"), "{inspect}");
+    }
+
+    #[test]
+    fn a_message_field_of_the_arguments_is_set_and_a_scalar_is_not() {
+        let source = "#[client(surface = \"s\", proto = generated::contract::sdk::v1)] impl C { #[export(sync)] pub fn pick(&self, tag: &str, held: &generated::contract::v1::Widget, next: generated::contract::v1::Widget) -> String { body() } }";
+        let text = flat(&built_from(source, |_| {}).expect("expanded"));
+        assert!(
+            text.contains(
+                "encode_message(&generated::contract::sdk::v1::PickArgs{tag:::std::borrow::ToOwned::to_owned(tag),held:::core::convert::Into::into(::core::option::Option::Some(::std::borrow::ToOwned::to_owned(held))),next:::core::convert::Into::into(::core::option::Option::Some(next)),..::core::default::Default::default()})"
+            ),
+            "{text}"
+        );
     }
 
     #[test]

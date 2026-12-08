@@ -3,7 +3,8 @@
  * The error model a generated wrapper raises. The Rust core sorts every
  * failure into these fields; the runtime only revives them into classes.
  */
-import type { WireFacts_CertificateFault, WireFacts_ErrorCode } from "./generated/bones/sdk/v1/boundary_pb.js";
+import { create } from "@bufbuild/protobuf";
+import { CallErrorSchema, type CallError, type WireFacts_CertificateFault, type WireFacts_ErrorCode } from "./generated/bones/sdk/v1/boundary_pb.js";
 
 /** One typed argument of an error message, as the wrapper revives it. */
 export type ErrorArg = string | bigint | number | Date;
@@ -116,6 +117,8 @@ export interface BonesErrorInit {
   readonly violations?: readonly Violation[];
   /** The socket facts of the failed attempt; absent when none were recorded. */
   readonly wire?: WireFacts;
+  /** The `bones.sdk.v1.CallError` the core failed with; absent for an error built in TypeScript. */
+  readonly call?: CallError;
 }
 
 /** A failed call. A generated wrapper extends it once per service. */
@@ -132,6 +135,13 @@ export class BonesError extends Error {
   readonly violations: readonly Violation[];
   /** The socket facts of the failed attempt; absent when none were recorded. */
   readonly wire?: WireFacts;
+  /**
+   * The `bones.sdk.v1.CallError` this error stands for, as the library's error
+   * readers take it; an error built in TypeScript holds its identity and
+   * message alone. Not enumerable: its 64-bit members are `bigint`, which
+   * `JSON.stringify` refuses.
+   */
+  declare readonly call: CallError;
 
   constructor(init: BonesErrorInit) {
     super(init.message);
@@ -143,6 +153,8 @@ export class BonesError extends Error {
     this.retryAfterMs = init.retryAfterMs ?? null;
     this.violations = init.violations ?? [];
     if (init.wire !== undefined) this.wire = init.wire;
+    const { code, emitter, platform, connectCode, message } = init;
+    Object.defineProperty(this, "call", { value: init.call ?? create(CallErrorSchema, { code, emitter, platform, connectCode, message }) });
   }
 
   /**

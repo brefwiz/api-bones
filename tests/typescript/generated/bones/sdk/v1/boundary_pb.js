@@ -24,7 +24,7 @@ import { file_google_protobuf_duration, file_google_protobuf_timestamp } from "@
  * Describes the file bones/sdk/v1/boundary.proto.
  */
 export const file_bones_sdk_v1_boundary = /*@__PURE__*/
-  fileDesc("Chtib25lcy9zZGsvdjEvYm91bmRhcnkucHJvdG8SDGJvbmVzLnNkay52MSKuAgoJQ2FsbEVycm9yEgwKBGNvZGUYASABKAkSDwoHZW1pdHRlchgCIAEoCRIQCghwbGF0Zm9ybRgDIAEoCRIUCgxjb25uZWN0X2NvZGUYBCABKAkSDwoHbWVzc2FnZRgFIAEoCRIvCgRhcmdzGAYgAygLMiEuYm9uZXMuc2RrLnYxLkNhbGxFcnJvci5BcmdzRW50cnkSJwoEcGFnZRgHIAEoCzIZLmJvbmVzLnNkay52MS5QYWdlRmFpbHVyZRIuCgtyZXRyeV9hZnRlchgIIAEoCzIZLmdvb2dsZS5wcm90b2J1Zi5EdXJhdGlvbho/CglBcmdzRW50cnkSCwoDa2V5GAEgASgJEiEKBXZhbHVlGAIgASgLMhIuYm9uZXMudjEuRXJyb3JBcmc6AjgBIusBCgtQYWdlRmFpbHVyZRIsCgRraW5kGAEgASgOMh4uYm9uZXMuc2RrLnYxLlBhZ2VGYWlsdXJlLktpbmQSFwoPZGVsaXZlcmVkX3BhZ2VzGAIgASgNEhcKD2RlbGl2ZXJlZF9pdGVtcxgDIAEoBCJ8CgRLaW5kEhQKEEtJTkRfVU5TUEVDSUZJRUQQABIXChNLSU5EX0NVUlNPUl9JTlZBTElEEAESFwoTS0lORF9DVVJTT1JfRVhQSVJFRBACEh4KGktJTkRfQ1VSU09SX1FVRVJZX01JU01BVENIEAMSDAoIS0lORF9SUEMQBCJtCgRQYWdlEg0KBWl0ZW1zGAEgAygMEhAKCHJldmlzaW9uGAIgASgJEhIKCmZyb21fY2FjaGUYAyABKAgSEAoIaGFzX25leHQYBCABKAgSHgoFdG90YWwYBSABKAsyDy5ib25lcy52MS5Ub3RhbCI4CgpCYXRjaENodW5rEioKB3Jlc3VsdHMYASADKAsyGS5ib25lcy5zZGsudjEuQmF0Y2hSZXN1bHQiUgoLQmF0Y2hSZXN1bHQSDgoEaXRlbRgBIAEoDEgAEigKBWVycm9yGAIgASgLMhcuYm9uZXMuc2RrLnYxLkNhbGxFcnJvckgAQgkKB291dGNvbWUikgEKCkNyZWRlbnRpYWwSDwoHc3ViamVjdBgBIAEoCRILCgNvcmcYAiABKAkSNgoHaGVhZGVycxgDIAMoCzIlLmJvbmVzLnNkay52MS5DcmVkZW50aWFsLkhlYWRlcnNFbnRyeRouCgxIZWFkZXJzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASJdChBDcmVkZW50aWFsQW5zd2VyEi4KCmNyZWRlbnRpYWwYASABKAsyGC5ib25lcy5zZGsudjEuQ3JlZGVudGlhbEgAQggKBmFuc3dlckoECAIQA1IJdW5jaGFuZ2VkIo0DCglTcGFuU3RhcnQSDAoEbmFtZRgBIAEoCRIuCgpzdGFydF90aW1lGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIqCgRraW5kGAMgASgOMhwuYm9uZXMuc2RrLnYxLlNwYW5TdGFydC5LaW5kEhMKBnBhcmVudBgEIAEoCUgAiAEBEhcKCnRyYWNlc3RhdGUYBSABKAlIAYgBARI7CgphdHRyaWJ1dGVzGAYgAygLMicuYm9uZXMuc2RrLnYxLlNwYW5TdGFydC5BdHRyaWJ1dGVzRW50cnkaTwoPQXR0cmlidXRlc0VudHJ5EgsKA2tleRgBIAEoCRIrCgV2YWx1ZRgCIAEoCzIcLmJvbmVzLnNkay52MS5BdHRyaWJ1dGVWYWx1ZToCOAEiQAoES2luZBIUChBLSU5EX1VOU1BFQ0lGSUVEEAASDwoLS0lORF9DTElFTlQQARIRCg1LSU5EX0lOVEVSTkFMEAJCCQoHX3BhcmVudEINCgtfdHJhY2VzdGF0ZSI1CgtTcGFuU3RhcnRlZBITCgt0cmFjZXBhcmVudBgBIAEoCRIRCglyZWNvcmRpbmcYAiABKAgi+QIKB1NwYW5FbmQSEwoLdHJhY2VwYXJlbnQYASABKAkSLAoIZW5kX3RpbWUYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKBnN0YXR1cxgDIAEoDjIcLmJvbmVzLnNkay52MS5TcGFuRW5kLlN0YXR1cxISCgVlcnJvchgEIAEoCUgAiAEBEjkKCmF0dHJpYnV0ZXMYBSADKAsyJS5ib25lcy5zZGsudjEuU3BhbkVuZC5BdHRyaWJ1dGVzRW50cnkaTwoPQXR0cmlidXRlc0VudHJ5EgsKA2tleRgBIAEoCRIrCgV2YWx1ZRgCIAEoCzIcLmJvbmVzLnNkay52MS5BdHRyaWJ1dGVWYWx1ZToCOAEiUwoGU3RhdHVzEhYKElNUQVRVU19VTlNQRUNJRklFRBAAEg0KCVNUQVRVU19PSxABEhAKDFNUQVRVU19FUlJPUhACEhAKDFNUQVRVU19VTlNFVBADQggKBl9lcnJvciJeCg5BdHRyaWJ1dGVWYWx1ZRIQCgZzdHJpbmcYASABKAlIABIPCgVpbnQ2NBgCIAEoA0gAEhAKBmRvdWJsZRgDIAEoAUgAEg4KBGJvb2wYBCABKAhIAEIHCgV2YWx1ZSI8CglCdWlsZEluZm8SDAoEbmFtZRgBIAEoCRIPCgd2ZXJzaW9uGAIgASgJEhAKCGJvdW5kYXJ5GAMgASgNYgZwcm90bzM", [file_bones_v1_errors, file_bones_v1_pagination, file_google_protobuf_duration, file_google_protobuf_timestamp]);
+  fileDesc("Chtib25lcy9zZGsvdjEvYm91bmRhcnkucHJvdG8SDGJvbmVzLnNkay52MSKqAwoJQ2FsbEVycm9yEgwKBGNvZGUYASABKAkSDwoHZW1pdHRlchgCIAEoCRIQCghwbGF0Zm9ybRgDIAEoCRIUCgxjb25uZWN0X2NvZGUYBCABKAkSDwoHbWVzc2FnZRgFIAEoCRIvCgRhcmdzGAYgAygLMiEuYm9uZXMuc2RrLnYxLkNhbGxFcnJvci5BcmdzRW50cnkSJwoEcGFnZRgHIAEoCzIZLmJvbmVzLnNkay52MS5QYWdlRmFpbHVyZRIuCgtyZXRyeV9hZnRlchgIIAEoCzIZLmdvb2dsZS5wcm90b2J1Zi5EdXJhdGlvbhIvCgp2aW9sYXRpb25zGAkgAygLMhsuYm9uZXMudjEuVmFsaWRhdGlvbkZhaWx1cmUSJQoEd2lyZRgKIAEoCzIXLmJvbmVzLnNkay52MS5XaXJlRmFjdHMSIgoFaW5mb3MYCyADKAsyEy5ib25lcy52MS5FcnJvckluZm8aPwoJQXJnc0VudHJ5EgsKA2tleRgBIAEoCRIhCgV2YWx1ZRgCIAEoCzISLmJvbmVzLnYxLkVycm9yQXJnOgI4ASKXEAoJV2lyZUZhY3RzEhsKDnJlbW90ZV9hZGRyZXNzGAEgASgJSACIAQESGAoLcmVtb3RlX3BvcnQYAiABKA1IAYgBARIsCgVzdGFnZRgDIAEoDjIdLmJvbmVzLnNkay52MS5XaXJlRmFjdHMuU3RhZ2USGAoLdGxzX3ZlcnNpb24YBCABKAlIAogBARIRCgRhbHBuGAUgASgJSAOIAQESGgoNYnl0ZXNfd3JpdHRlbhgGIAEoBEgEiAEBEhcKCmJ5dGVzX3JlYWQYByABKARIBYgBARI1CgplcnJvcl9jb2RlGAggASgOMiEuYm9uZXMuc2RrLnYxLldpcmVGYWN0cy5FcnJvckNvZGUSMgoJcHJlc2VudGVkGAkgASgLMh8uYm9uZXMuc2RrLnYxLlByZXNlbnRlZElkZW50aXR5Ej0KC2NlcnRpZmljYXRlGAogASgOMiguYm9uZXMuc2RrLnYxLldpcmVGYWN0cy5DZXJ0aWZpY2F0ZUZhdWx0Iq4CCgVTdGFnZRIVChFTVEFHRV9VTlNQRUNJRklFRBAAEg0KCVNUQUdFX0ROUxABEhUKEVNUQUdFX1RDUF9DT05ORUNUEAISFwoTU1RBR0VfVExTX0hBTkRTSEFLRRADEh4KGlNUQUdFX0JFRk9SRV9SRVFVRVNUX1dSSVRFEAQSHQoZU1RBR0VfQUZURVJfUkVRVUVTVF9XUklURRAFEh0KGVNUQUdFX0FGVEVSX1JFU1BPTlNFX0hFQUQQBhIlCiFTVEFHRV9SRVVTRURfQkVGT1JFX1JFUVVFU1RfV1JJVEUQBxIkCiBTVEFHRV9SRVVTRURfQUZURVJfUkVRVUVTVF9XUklURRAIEiQKIFNUQUdFX1JFVVNFRF9BRlRFUl9SRVNQT05TRV9IRUFEEAkitgcKCUVycm9yQ29kZRIaChZFUlJPUl9DT0RFX1VOU1BFQ0lGSUVEEAASHwobRVJST1JfQ09ERV9DT05ORUNUSU9OX1JFU0VUEAESIQodRVJST1JfQ09ERV9DT05ORUNUSU9OX1JFRlVTRUQQAhIhCh1FUlJPUl9DT0RFX0NPTk5FQ1RJT05fQUJPUlRFRBADEhoKFkVSUk9SX0NPREVfQlJPS0VOX1BJUEUQBBIYChRFUlJPUl9DT0RFX1RJTUVEX09VVBAFEh0KGUVSUk9SX0NPREVfVU5FWFBFQ1RFRF9FT0YQBhIfChtFUlJPUl9DT0RFX0hPU1RfVU5SRUFDSEFCTEUQBxIiCh5FUlJPUl9DT0RFX05FVFdPUktfVU5SRUFDSEFCTEUQCBIiCh5FUlJPUl9DT0RFX0FERFJFU1NfVU5BVkFJTEFCTEUQCRIZChVFUlJPUl9DT0RFX0ROU19GQUlMRUQQChIYChRFUlJPUl9DT0RFX1RMU19BTEVSVBALEiIKHkVSUk9SX0NPREVfQ0VSVElGSUNBVEVfUkVGVVNFRBAMEhcKE0VSUk9SX0NPREVfQ0FOQ0VMRUQQDRIaChZFUlJPUl9DT0RFX0gyX05PX0VSUk9SEA4SIAocRVJST1JfQ09ERV9IMl9QUk9UT0NPTF9FUlJPUhAPEiAKHEVSUk9SX0NPREVfSDJfSU5URVJOQUxfRVJST1IQEBIkCiBFUlJPUl9DT0RFX0gyX0ZMT1dfQ09OVFJPTF9FUlJPUhAREiIKHkVSUk9SX0NPREVfSDJfU0VUVElOR1NfVElNRU9VVBASEh8KG0VSUk9SX0NPREVfSDJfU1RSRUFNX0NMT1NFRBATEiIKHkVSUk9SX0NPREVfSDJfRlJBTUVfU0laRV9FUlJPUhAUEiAKHEVSUk9SX0NPREVfSDJfUkVGVVNFRF9TVFJFQU0QFRIYChRFUlJPUl9DT0RFX0gyX0NBTkNFTBAWEiMKH0VSUk9SX0NPREVfSDJfQ09NUFJFU1NJT05fRVJST1IQFxIfChtFUlJPUl9DT0RFX0gyX0NPTk5FQ1RfRVJST1IQGBIjCh9FUlJPUl9DT0RFX0gyX0VOSEFOQ0VfWU9VUl9DQUxNEBkSJQohRVJST1JfQ09ERV9IMl9JTkFERVFVQVRFX1NFQ1VSSVRZEBoSIwofRVJST1JfQ09ERV9IMl9IVFRQXzFfMV9SRVFVSVJFRBAbEhQKEEVSUk9SX0NPREVfT1RIRVIQHCLRAgoQQ2VydGlmaWNhdGVGYXVsdBIhCh1DRVJUSUZJQ0FURV9GQVVMVF9VTlNQRUNJRklFRBAAEiQKIENFUlRJRklDQVRFX0ZBVUxUX1VOS05PV05fSVNTVUVSEAESHQoZQ0VSVElGSUNBVEVfRkFVTFRfRVhQSVJFRBACEiMKH0NFUlRJRklDQVRFX0ZBVUxUX05PVF9ZRVRfVkFMSUQQAxIoCiRDRVJUSUZJQ0FURV9GQVVMVF9OT1RfVkFMSURfRk9SX05BTUUQBBIdChlDRVJUSUZJQ0FURV9GQVVMVF9SRVZPS0VEEAUSIwofQ0VSVElGSUNBVEVfRkFVTFRfQkFEX1NJR05BVFVSRRAGEiUKIUNFUlRJRklDQVRFX0ZBVUxUX0lOVkFMSURfUFVSUE9TRRAHEhsKF0NFUlRJRklDQVRFX0ZBVUxUX09USEVSEAhCEQoPX3JlbW90ZV9hZGRyZXNzQg4KDF9yZW1vdGVfcG9ydEIOCgxfdGxzX3ZlcnNpb25CBwoFX2FscG5CEAoOX2J5dGVzX3dyaXR0ZW5CDQoLX2J5dGVzX3JlYWQifQoRUHJlc2VudGVkSWRlbnRpdHkSFgoJc3BpZmZlX2lkGAEgASgJSACIAQESEwoLbGVhZl9zaGEyNTYYAiABKAkSLQoJbm90X2FmdGVyGAMgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcEIMCgpfc3BpZmZlX2lkIusBCgtQYWdlRmFpbHVyZRIsCgRraW5kGAEgASgOMh4uYm9uZXMuc2RrLnYxLlBhZ2VGYWlsdXJlLktpbmQSFwoPZGVsaXZlcmVkX3BhZ2VzGAIgASgNEhcKD2RlbGl2ZXJlZF9pdGVtcxgDIAEoBCJ8CgRLaW5kEhQKEEtJTkRfVU5TUEVDSUZJRUQQABIXChNLSU5EX0NVUlNPUl9JTlZBTElEEAESFwoTS0lORF9DVVJTT1JfRVhQSVJFRBACEh4KGktJTkRfQ1VSU09SX1FVRVJZX01JU01BVENIEAMSDAoIS0lORF9SUEMQBCJtCgRQYWdlEg0KBWl0ZW1zGAEgAygMEhAKCHJldmlzaW9uGAIgASgJEhIKCmZyb21fY2FjaGUYAyABKAgSEAoIaGFzX25leHQYBCABKAgSHgoFdG90YWwYBSABKAsyDy5ib25lcy52MS5Ub3RhbCI4CgpCYXRjaENodW5rEioKB3Jlc3VsdHMYASADKAsyGS5ib25lcy5zZGsudjEuQmF0Y2hSZXN1bHQiUgoLQmF0Y2hSZXN1bHQSDgoEaXRlbRgBIAEoDEgAEigKBWVycm9yGAIgASgLMhcuYm9uZXMuc2RrLnYxLkNhbGxFcnJvckgAQgkKB291dGNvbWUikgEKCkNyZWRlbnRpYWwSDwoHc3ViamVjdBgBIAEoCRILCgNvcmcYAiABKAkSNgoHaGVhZGVycxgDIAMoCzIlLmJvbmVzLnNkay52MS5DcmVkZW50aWFsLkhlYWRlcnNFbnRyeRouCgxIZWFkZXJzRW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4ASJdChBDcmVkZW50aWFsQW5zd2VyEi4KCmNyZWRlbnRpYWwYASABKAsyGC5ib25lcy5zZGsudjEuQ3JlZGVudGlhbEgAQggKBmFuc3dlckoECAIQA1IJdW5jaGFuZ2VkIjcKD0NyZWRlbnRpYWxQZWVycxIQCghkZWNsYXJlZBgBIAEoCBISCgpzcGlmZmVfaWRzGAIgAygJIo0DCglTcGFuU3RhcnQSDAoEbmFtZRgBIAEoCRIuCgpzdGFydF90aW1lGAIgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIqCgRraW5kGAMgASgOMhwuYm9uZXMuc2RrLnYxLlNwYW5TdGFydC5LaW5kEhMKBnBhcmVudBgEIAEoCUgAiAEBEhcKCnRyYWNlc3RhdGUYBSABKAlIAYgBARI7CgphdHRyaWJ1dGVzGAYgAygLMicuYm9uZXMuc2RrLnYxLlNwYW5TdGFydC5BdHRyaWJ1dGVzRW50cnkaTwoPQXR0cmlidXRlc0VudHJ5EgsKA2tleRgBIAEoCRIrCgV2YWx1ZRgCIAEoCzIcLmJvbmVzLnNkay52MS5BdHRyaWJ1dGVWYWx1ZToCOAEiQAoES2luZBIUChBLSU5EX1VOU1BFQ0lGSUVEEAASDwoLS0lORF9DTElFTlQQARIRCg1LSU5EX0lOVEVSTkFMEAJCCQoHX3BhcmVudEINCgtfdHJhY2VzdGF0ZSI1CgtTcGFuU3RhcnRlZBITCgt0cmFjZXBhcmVudBgBIAEoCRIRCglyZWNvcmRpbmcYAiABKAgi+QIKB1NwYW5FbmQSEwoLdHJhY2VwYXJlbnQYASABKAkSLAoIZW5kX3RpbWUYAiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEiwKBnN0YXR1cxgDIAEoDjIcLmJvbmVzLnNkay52MS5TcGFuRW5kLlN0YXR1cxISCgVlcnJvchgEIAEoCUgAiAEBEjkKCmF0dHJpYnV0ZXMYBSADKAsyJS5ib25lcy5zZGsudjEuU3BhbkVuZC5BdHRyaWJ1dGVzRW50cnkaTwoPQXR0cmlidXRlc0VudHJ5EgsKA2tleRgBIAEoCRIrCgV2YWx1ZRgCIAEoCzIcLmJvbmVzLnNkay52MS5BdHRyaWJ1dGVWYWx1ZToCOAEiUwoGU3RhdHVzEhYKElNUQVRVU19VTlNQRUNJRklFRBAAEg0KCVNUQVRVU19PSxABEhAKDFNUQVRVU19FUlJPUhACEhAKDFNUQVRVU19VTlNFVBADQggKBl9lcnJvciJeCg5BdHRyaWJ1dGVWYWx1ZRIQCgZzdHJpbmcYASABKAlIABIPCgVpbnQ2NBgCIAEoA0gAEhAKBmRvdWJsZRgDIAEoAUgAEg4KBGJvb2wYBCABKAhIAEIHCgV2YWx1ZSI8CglCdWlsZEluZm8SDAoEbmFtZRgBIAEoCRIPCgd2ZXJzaW9uGAIgASgJEhAKCGJvdW5kYXJ5GAMgASgNIqMBCgxGb3JtYXRSZXN1bHQSOQoJZm9ybWF0dGVkGAEgASgLMiQuYm9uZXMuc2RrLnYxLkZvcm1hdFJlc3VsdC5Gb3JtYXR0ZWRIABIWCgxyZWZ1c2VkX3J1bGUYAiABKAlIABo1CglGb3JtYXR0ZWQSDAoEdGV4dBgBIAEoCRIRCgRoaW50GAIgASgJSACIAQFCBwoFX2hpbnRCCQoHb3V0Y29tZSJ1CgpIb3N0U2lnbmFsEj4KDXNlc3Npb25fZW5kZWQYASABKAsyJS5ib25lcy5zZGsudjEuSG9zdFNpZ25hbC5TZXNzaW9uRW5kZWRIABodCgxTZXNzaW9uRW5kZWQSDQoFZXBvY2gYASABKARCCAoGc2lnbmFsIqUBCg5Db29raWVKYXJTdGF0ZRIOCgZvcmlnaW4YASABKAkSNAoHY29va2llcxgCIAMoCzIjLmJvbmVzLnNkay52MS5Db29raWVKYXJTdGF0ZS5Db29raWUSFwoKY3NyZl90b2tlbhgDIAEoCUgAiAEBGiUKBkNvb2tpZRIMCgRuYW1lGAEgASgJEg0KBXZhbHVlGAIgASgJQg0KC19jc3JmX3Rva2VuYgZwcm90bzM", [file_bones_v1_errors, file_bones_v1_pagination, file_google_protobuf_duration, file_google_protobuf_timestamp]);
 
 /**
  * Describes the message bones.sdk.v1.CallError.
@@ -34,17 +34,71 @@ export const CallErrorSchema = /*@__PURE__*/
   messageDesc(file_bones_sdk_v1_boundary, 0);
 
 /**
+ * Describes the message bones.sdk.v1.WireFacts.
+ * Use `create(WireFactsSchema)` to create a new message.
+ */
+export const WireFactsSchema = /*@__PURE__*/
+  messageDesc(file_bones_sdk_v1_boundary, 1);
+
+/**
+ * Describes the enum bones.sdk.v1.WireFacts.Stage.
+ */
+export const WireFacts_StageSchema = /*@__PURE__*/
+  enumDesc(file_bones_sdk_v1_boundary, 1, 0);
+
+/**
+ * How far the attempt got. REUSED: the connection existed before it.
+ *
+ * @generated from enum bones.sdk.v1.WireFacts.Stage
+ */
+export const WireFacts_Stage = /*@__PURE__*/
+  tsEnum(WireFacts_StageSchema);
+
+/**
+ * Describes the enum bones.sdk.v1.WireFacts.ErrorCode.
+ */
+export const WireFacts_ErrorCodeSchema = /*@__PURE__*/
+  enumDesc(file_bones_sdk_v1_boundary, 1, 1);
+
+/**
+ * @generated from enum bones.sdk.v1.WireFacts.ErrorCode
+ */
+export const WireFacts_ErrorCode = /*@__PURE__*/
+  tsEnum(WireFacts_ErrorCodeSchema);
+
+/**
+ * Describes the enum bones.sdk.v1.WireFacts.CertificateFault.
+ */
+export const WireFacts_CertificateFaultSchema = /*@__PURE__*/
+  enumDesc(file_bones_sdk_v1_boundary, 1, 2);
+
+/**
+ * Why a certificate was refused.
+ *
+ * @generated from enum bones.sdk.v1.WireFacts.CertificateFault
+ */
+export const WireFacts_CertificateFault = /*@__PURE__*/
+  tsEnum(WireFacts_CertificateFaultSchema);
+
+/**
+ * Describes the message bones.sdk.v1.PresentedIdentity.
+ * Use `create(PresentedIdentitySchema)` to create a new message.
+ */
+export const PresentedIdentitySchema = /*@__PURE__*/
+  messageDesc(file_bones_sdk_v1_boundary, 2);
+
+/**
  * Describes the message bones.sdk.v1.PageFailure.
  * Use `create(PageFailureSchema)` to create a new message.
  */
 export const PageFailureSchema = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 1);
+  messageDesc(file_bones_sdk_v1_boundary, 3);
 
 /**
  * Describes the enum bones.sdk.v1.PageFailure.Kind.
  */
 export const PageFailure_KindSchema = /*@__PURE__*/
-  enumDesc(file_bones_sdk_v1_boundary, 1, 0);
+  enumDesc(file_bones_sdk_v1_boundary, 3, 0);
 
 /**
  * @generated from enum bones.sdk.v1.PageFailure.Kind
@@ -57,48 +111,55 @@ export const PageFailure_Kind = /*@__PURE__*/
  * Use `create(PageSchema)` to create a new message.
  */
 export const PageSchema = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 2);
+  messageDesc(file_bones_sdk_v1_boundary, 4);
 
 /**
  * Describes the message bones.sdk.v1.BatchChunk.
  * Use `create(BatchChunkSchema)` to create a new message.
  */
 export const BatchChunkSchema = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 3);
+  messageDesc(file_bones_sdk_v1_boundary, 5);
 
 /**
  * Describes the message bones.sdk.v1.BatchResult.
  * Use `create(BatchResultSchema)` to create a new message.
  */
 export const BatchResultSchema = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 4);
+  messageDesc(file_bones_sdk_v1_boundary, 6);
 
 /**
  * Describes the message bones.sdk.v1.Credential.
  * Use `create(CredentialSchema)` to create a new message.
  */
 export const CredentialSchema = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 5);
+  messageDesc(file_bones_sdk_v1_boundary, 7);
 
 /**
  * Describes the message bones.sdk.v1.CredentialAnswer.
  * Use `create(CredentialAnswerSchema)` to create a new message.
  */
 export const CredentialAnswerSchema = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 6);
+  messageDesc(file_bones_sdk_v1_boundary, 8);
+
+/**
+ * Describes the message bones.sdk.v1.CredentialPeers.
+ * Use `create(CredentialPeersSchema)` to create a new message.
+ */
+export const CredentialPeersSchema = /*@__PURE__*/
+  messageDesc(file_bones_sdk_v1_boundary, 9);
 
 /**
  * Describes the message bones.sdk.v1.SpanStart.
  * Use `create(SpanStartSchema)` to create a new message.
  */
 export const SpanStartSchema = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 7);
+  messageDesc(file_bones_sdk_v1_boundary, 10);
 
 /**
  * Describes the enum bones.sdk.v1.SpanStart.Kind.
  */
 export const SpanStart_KindSchema = /*@__PURE__*/
-  enumDesc(file_bones_sdk_v1_boundary, 7, 0);
+  enumDesc(file_bones_sdk_v1_boundary, 10, 0);
 
 /**
  * @generated from enum bones.sdk.v1.SpanStart.Kind
@@ -111,20 +172,20 @@ export const SpanStart_Kind = /*@__PURE__*/
  * Use `create(SpanStartedSchema)` to create a new message.
  */
 export const SpanStartedSchema = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 8);
+  messageDesc(file_bones_sdk_v1_boundary, 11);
 
 /**
  * Describes the message bones.sdk.v1.SpanEnd.
  * Use `create(SpanEndSchema)` to create a new message.
  */
 export const SpanEndSchema = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 9);
+  messageDesc(file_bones_sdk_v1_boundary, 12);
 
 /**
  * Describes the enum bones.sdk.v1.SpanEnd.Status.
  */
 export const SpanEnd_StatusSchema = /*@__PURE__*/
-  enumDesc(file_bones_sdk_v1_boundary, 9, 0);
+  enumDesc(file_bones_sdk_v1_boundary, 12, 0);
 
 /**
  * @generated from enum bones.sdk.v1.SpanEnd.Status
@@ -137,12 +198,54 @@ export const SpanEnd_Status = /*@__PURE__*/
  * Use `create(AttributeValueSchema)` to create a new message.
  */
 export const AttributeValueSchema = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 10);
+  messageDesc(file_bones_sdk_v1_boundary, 13);
 
 /**
  * Describes the message bones.sdk.v1.BuildInfo.
  * Use `create(BuildInfoSchema)` to create a new message.
  */
 export const BuildInfoSchema = /*@__PURE__*/
-  messageDesc(file_bones_sdk_v1_boundary, 11);
+  messageDesc(file_bones_sdk_v1_boundary, 14);
+
+/**
+ * Describes the message bones.sdk.v1.FormatResult.
+ * Use `create(FormatResultSchema)` to create a new message.
+ */
+export const FormatResultSchema = /*@__PURE__*/
+  messageDesc(file_bones_sdk_v1_boundary, 15);
+
+/**
+ * Describes the message bones.sdk.v1.FormatResult.Formatted.
+ * Use `create(FormatResult_FormattedSchema)` to create a new message.
+ */
+export const FormatResult_FormattedSchema = /*@__PURE__*/
+  messageDesc(file_bones_sdk_v1_boundary, 15, 0);
+
+/**
+ * Describes the message bones.sdk.v1.HostSignal.
+ * Use `create(HostSignalSchema)` to create a new message.
+ */
+export const HostSignalSchema = /*@__PURE__*/
+  messageDesc(file_bones_sdk_v1_boundary, 16);
+
+/**
+ * Describes the message bones.sdk.v1.HostSignal.SessionEnded.
+ * Use `create(HostSignal_SessionEndedSchema)` to create a new message.
+ */
+export const HostSignal_SessionEndedSchema = /*@__PURE__*/
+  messageDesc(file_bones_sdk_v1_boundary, 16, 0);
+
+/**
+ * Describes the message bones.sdk.v1.CookieJarState.
+ * Use `create(CookieJarStateSchema)` to create a new message.
+ */
+export const CookieJarStateSchema = /*@__PURE__*/
+  messageDesc(file_bones_sdk_v1_boundary, 17);
+
+/**
+ * Describes the message bones.sdk.v1.CookieJarState.Cookie.
+ * Use `create(CookieJarState_CookieSchema)` to create a new message.
+ */
+export const CookieJarState_CookieSchema = /*@__PURE__*/
+  messageDesc(file_bones_sdk_v1_boundary, 17, 0);
 

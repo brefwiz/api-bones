@@ -91,6 +91,8 @@ const catalog: Readonly<Record<string, string>> = {
   "bones.errors.DATA_LOSS.title": "Ztráta dat",
   "bones.errors.DATA_LOSS.description": "Data byla ztracena nebo poškozena a nelze je obnovit.",
   "bones.errors.UNAUTHENTICATED.title": "Vyžaduje se ověření",
-  "bones.errors.UNAUTHENTICATED.description": "Požadavek neobsahuje platné přihlašovací údaje."
+  "bones.errors.UNAUTHENTICATED.description": "Požadavek neobsahuje platné přihlašovací údaje.",
+  "bones.errors.INVALID_LANGUAGE_TAG.title": "Neplatná jazyková značka",
+  "bones.errors.INVALID_LANGUAGE_TAG.description": "Text není správně utvořená jazyková značka."
 };
 export default catalog;

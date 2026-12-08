@@ -38,6 +38,19 @@ Feature: Connect error info
       | internal     | GRANT_MISSING                | Payments | none      | none         | none  |
       | internal     | GRANT_MISSING                | a b      | none      | none         | none  |
 
+  Scenario Outline: A refusal with several ErrorInfo details surfaces each well-formed one
+    Given a refusal "permission_denied" with ErrorInfo details of codes "<codes>" and emitter "payments"
+    When the refusal is read as an SDK error
+    Then its ErrorInfo details have codes "<read_codes>"
+    And its error code is "<read_code>"
+
+    # Only the first four details of the type are examined.
+    Examples:
+      | codes                     | read_codes                | read_code     |
+      | GRANT_MISSING,QUOTA_SPENT | GRANT_MISSING,QUOTA_SPENT | GRANT_MISSING |
+      | grant_missing,QUOTA_SPENT | QUOTA_SPENT               | QUOTA_SPENT   |
+      | A,B,C,D,E                 | A,B,C,D                   | A             |
+
   Scenario: A refusal without an ErrorInfo detail carries no code
     Given a refusal "permission_denied" with no ErrorInfo detail
     When the refusal is read as an SDK error
