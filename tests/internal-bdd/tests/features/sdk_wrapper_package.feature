@@ -31,6 +31,12 @@ Feature: A Layer 2 crate generates the wrapper of the package its manifest names
   OSI-approved publishes with `public` access, any other license publishes
   `restricted`, and the files are the directories the exports reach.
 
+  An export marked `#[export(test_only)]` behind one `#[cfg(feature = "...")]`
+  is gated: no published source of the package names it, and `build-ts` writes
+  it only to a `test-only/` entry that no `files` or `exports` entry reaches. A
+  published artefact or a native binding that names a gated export fails the
+  generation. A feature condition on an unmarked export is refused.
+
   A client's options carry no transport trust and never name the server: the
   TypeScript wrapper refuses an options message with a field that is trust or
   an address, however deeply the message nests it. The `wrapper package`
@@ -129,6 +135,44 @@ Feature: A Layer 2 crate generates the wrapper of the package its manifest names
     When the wrapper is generated for the crate "alpha"
     Then every generation succeeded
     And the snapshot of the crate "alpha" has no method of the surface "s-alpha"
+
+  @state:happy
+  Scenario: A test_only export is left out of the published package
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the test_only export "seed_state"
+    When the wrapper is generated for the crate "alpha"
+    Then every generation succeeded
+    And the TypeScript client of the crate "alpha" declares "label()"
+    And no published source of the crate "alpha" names "seed_state"
+    And no published source of the crate "alpha" names "seedState"
+
+  @state:happy
+  Scenario: The built package ships a test_only export in its test-only entry alone
+    Given the built wrapper of the test service
+    Then no file the package publishes names "seeded_page_size"
+    And no file the package publishes names "seededPageSize"
+    And the test-only entry of the package names "seededPageSize"
+    And the npm tarball of the package holds no test-only file
+
+  @state:error
+  Scenario: A feature condition on an unmarked export is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" exports "seed_state" under the condition 'feature = "seed"'
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "use sdk-* gating, or mark it test_only"
+
+  @state:error
+  Scenario Outline: Published bindings that name a test_only export are refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the test_only export "seed_state"
+    When the "<language>" wrapper of the crate "alpha" is generated over leaked bindings
+    Then the generation is refused with "declares `ALPHAClient::seed_state`"
+    And the refusal names "leaked.<file>"
+
+    Examples:
+      | language | file  |
+      | kotlin   | kt    |
+      | swift    | swift |
 
   @state:error
   Scenario: A surface that lists the package and names an endpoint the crate does not serve is refused

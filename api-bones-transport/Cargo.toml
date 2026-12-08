@@ -27,7 +27,8 @@ path = "src/lib.rs"
 # Native builds always have the policy.
 [features]
 # Accessors a test lane hands a client's session or identity to another
-# process through. Never part of a release build.
+# process through, and an ambient transport over a Workload API socket of its
+# own. Never part of a release build.
 testkit = []
 node-exchange = ["dep:webpki", "dep:pki-types", "dep:ed25519-dalek", "dep:p256"]
 # `HttpTransport::ambient_with` on native targets: the identity and trust come

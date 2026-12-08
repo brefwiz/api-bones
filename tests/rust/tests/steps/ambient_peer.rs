@@ -118,11 +118,30 @@ fn workload_ca(world: &mut AmbientPeerWorld) -> &AnchoredCa {
     world.ca.get_or_insert_with(|| authority("workload"))
 }
 
+/// A leaf of `id` whose validity ended a minute ago.
+fn expired_leaf(issuer: &AnchoredCa, id: &str) -> (rcgen::Certificate, KeyPair) {
+    let key = KeyPair::generate().expect("leaf key");
+    let mut params = CertificateParams::default();
+    params.subject_alt_names = vec![SanType::URI(id.try_into().expect("uri"))];
+    let now = SystemTime::now();
+    params.not_before = (now - Duration::from_secs(3600)).into();
+    params.not_after = (now - Duration::from_secs(60)).into();
+    let cert = params
+        .signed_by(&key, &issuer.cert, &issuer.key)
+        .expect("leaf");
+    (cert, key)
+}
+
 /// Mints the SVID of `id`, recording its leaf, as the Workload API states it.
 fn mint(world: &mut AmbientPeerWorld, id: &str) -> Vec<u8> {
     let lifetime = world.lifetime;
+    let expired = world.expired;
     let ca = workload_ca(world);
-    let (cert, key) = leaf_living(ca, &[id], IsCa::NoCa, lifetime);
+    let (cert, key) = if expired {
+        expired_leaf(ca, id)
+    } else {
+        leaf_living(ca, &[id], IsCa::NoCa, lifetime)
+    };
     let bundle = ca.cert.der().to_vec();
     let response = WorkloadApi::response(id, cert.der(), &key.serialize_der(), &bundle);
     world.svids.insert(id.to_owned(), cert.der().to_vec());
@@ -138,6 +157,12 @@ async fn given_workload_api(world: &mut AmbientPeerWorld, id: String) {
 #[given(expr = "a Workload API issuing the SVID {string} for {int} seconds")]
 async fn given_short_lived(world: &mut AmbientPeerWorld, id: String, seconds: u64) {
     world.lifetime = Some(Duration::from_secs(seconds));
+    given_workload_api(world, id).await;
+}
+
+#[given(expr = "a Workload API issuing an expired SVID {string}")]
+async fn given_expired(world: &mut AmbientPeerWorld, id: String) {
+    world.expired = true;
     given_workload_api(world, id).await;
 }
 
@@ -270,7 +295,7 @@ fn transport(world: &AmbientPeerWorld) -> &HttpTransport {
 }
 
 /// A refused call must be asserted by the scenario.
-fn record(world: &mut AmbientPeerWorld, outcome: &Result<u16, ConnectError>) {
+fn record<T>(world: &mut AmbientPeerWorld, outcome: &Result<T, ConnectError>) {
     if let Err(error) = outcome {
         let code = api_bones::connect::error_info(error).map(|info| info.code.clone());
         record_refusal(world, format!("{:?} {code:?}", error.code));
@@ -456,6 +481,34 @@ async fn then_no_resumption(world: &mut AmbientPeerWorld, name: String, full: us
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert_eq!(log.resumed_handshakes.load(Ordering::SeqCst), 0);
+}
+
+#[when("the workload asks the transport for its own SPIFFE ID")]
+async fn when_own_id(world: &mut AmbientPeerWorld) {
+    let answer = transport(world).own_spiffe_id().await;
+    record(world, &answer);
+    match answer {
+        Ok(named) => world.own_id = named,
+        Err(error) => world.outcome = Some(Err(error)),
+    }
+}
+
+#[then(expr = "the transport names the workload {string}")]
+fn then_names(world: &mut AmbientPeerWorld, id: String) {
+    assert_eq!(world.own_id.as_deref(), Some(id.as_str()));
+}
+
+#[then(expr = "the transport comes to name the workload {string}")]
+async fn then_comes_to_name(world: &mut AmbientPeerWorld, id: String) {
+    let waited = Instant::now();
+    loop {
+        let own = transport(world).own_spiffe_id().await.expect("own id");
+        if own.as_deref() == Some(id.as_str()) {
+            break;
+        }
+        assert!(waited.elapsed() < CALL_TIMEOUT, "still named {own:?}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 #[then("the ambient call succeeds")]

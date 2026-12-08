@@ -317,12 +317,21 @@ pub(crate) fn module(
         .collect::<syn::Result<Vec<_>>>()?;
     let reexports: Vec<TokenStream> = shells
         .iter()
+        .filter(|shell| shell.export.gate.is_none())
         .map(|shell| {
             let inner = shell.ident();
             let outer = shell.name();
             quote!(#inner as #outer)
         })
         .collect();
+    let gated_reexports = shells.iter().filter_map(|shell| {
+        let own = shell.export.gate.as_ref()?;
+        let (inner, outer) = (shell.ident(), shell.name());
+        Some(quote! {
+            #[cfg(feature = #own)]
+            pub use super::#module::#inner as #outer;
+        })
+    });
     let objects: BTreeSet<String> = shells.iter().flat_map(Shell::objects_named).collect();
     let imports = object_imports(item, &objects);
     let aliases = messages.aliases();
@@ -333,6 +342,7 @@ pub(crate) fn module(
             pub use super::#module::{#(#reexports),*};
         }
     });
+    let reexport = quote!(#reexport #(#gated_reexports)*);
     // A `mod` token in a macro body reads to source analysis as a file the
     // macro may declare; the keyword is therefore built as a value.
     let keyword = syn::token::Mod::default();
@@ -599,7 +609,13 @@ impl Shell<'_> {
                 }
             }
         };
+        let own = self
+            .export
+            .gate
+            .as_ref()
+            .map(|name| quote!(#[cfg(feature = #name)]));
         Ok(quote! {
+            #own
             #hidden
             pub #asyncness fn #name(#receiver #(#inputs),*) #output {
                 #body
@@ -955,7 +971,7 @@ fn decode_of(messages: &Messages, wire: &Wire, ty: Option<&Type>) -> syn::Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::common::{expand_first_impl, flat};
+    use crate::common::{TEST_ONLY_CLIENT, expand_first_impl, flat};
     use crate::wasm::Home;
     use api_bones_sdk_model::{ErrorRef, Model};
 
@@ -1030,6 +1046,16 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("#[cfg(all(feature=\"testkit\",feature=\"uniffi\",not(target_arch=\"wasm32\")))]implNumbersClientProxy{"), "{text}");
+    }
+
+    #[test]
+    fn the_proxy_of_a_test_only_export_compiles_only_with_its_own_feature() {
+        let text = flat(&built_from(TEST_ONLY_CLIENT, |_| {}).expect("expanded"));
+        assert!(
+            text.contains("#[cfg(feature=\"seed\")]pubfnseeded("),
+            "{text}"
+        );
+        assert_eq!(text.matches("feature=\"seed\"").count(), 1, "{text}");
     }
 
     #[test]

@@ -87,7 +87,7 @@ pub(crate) struct Anchoring {
     pub(crate) anchor: std::sync::Arc<crate::anchor::ServerAnchor>,
     pub(crate) identity: Option<crate::ClientIdentity>,
     pub(crate) policing: Option<std::sync::Arc<crate::node::Policing>>,
-    /// Set by [`HttpTransport::bootstrap`] alone: a request that identifies
+    /// Set by [`HttpTransport::bootstrap_with`] alone: a request that identifies
     /// its caller is refused.
     pub(crate) bootstrap: bool,
     /// Set by `HttpTransport::presenting_each` alone: the identity is read
@@ -142,6 +142,36 @@ impl HttpTransport {
         Self {
             anchoring: None,
             ambient: Some(std::sync::Arc::new(crate::node::Ambient::new(policy))),
+        }
+    }
+
+    /// [`ambient_with`](Self::ambient_with) over the Workload API at `socket`.
+    /// For a test lane that serves one of its own; never part of a release
+    /// build.
+    #[cfg(all(feature = "node-exchange", feature = "testkit"))]
+    #[must_use]
+    pub fn ambient_at(socket: &str, policy: std::sync::Arc<dyn crate::PeerPolicy>) -> Self {
+        Self {
+            anchoring: None,
+            ambient: Some(std::sync::Arc::new(crate::node::Ambient::at(
+                socket, policy,
+            ))),
+        }
+    }
+
+    /// The SPIFFE ID of the workload identity an ambient transport calls with
+    /// now, following each rotation; `None` for every other transport. It is
+    /// the public name alone: no certificate or key is handed out.
+    ///
+    /// # Errors
+    ///
+    /// `WORKLOAD_IDENTITY_UNAVAILABLE` when the host is not Node, no Workload
+    /// API answers or the identity it delivered has expired.
+    #[cfg(feature = "node-exchange")]
+    pub async fn own_spiffe_id(&self) -> Result<Option<String>, ConnectError> {
+        match &self.ambient {
+            Some(ambient) => crate::node::own_spiffe_id(ambient).await.map(Some),
+            None => Ok(None),
         }
     }
 
@@ -232,15 +262,28 @@ impl HttpTransport {
     /// without an identity yet has to reach, a workload of the fleet included:
     /// its chain leads to `anchor` and its leaf presents exactly one URI
     /// subjectAltName, equal to the SPIFFE ID `server_id`. That policy is
-    /// built in. Only `https` is dialed, a request carrying `authorization`, a
+    /// built in. Everything else is as
+    /// [`bootstrap_with`](Self::bootstrap_with) does it.
+    #[cfg(feature = "node-exchange")]
+    #[must_use]
+    pub fn bootstrap(anchor: &crate::anchor::ServerAnchor, server_id: &str) -> Self {
+        let policy = std::sync::Arc::new(crate::policy::ExactPeer(server_id.to_owned()));
+        Self::bootstrap_with(anchor, policy)
+    }
+
+    /// [`anchored_with`](Self::anchored_with) for a caller without an identity
+    /// yet: the server `policy` admits is called even when it is a workload of
+    /// the fleet. Only `https` is dialed, a request carrying `authorization`, a
     /// cookie, a relayed credential, a CSRF token, a cookie jar, a client
     /// presentation or a pinned peer set is refused before it is sent, and the
     /// transport and its clones share no connection with any other transport.
     /// A browser refuses the call with `WORKLOAD_IDENTITY_UNAVAILABLE`.
     #[cfg(feature = "node-exchange")]
     #[must_use]
-    pub fn bootstrap(anchor: &crate::anchor::ServerAnchor, server_id: &str) -> Self {
-        let policy = std::sync::Arc::new(crate::policy::ExactPeer(server_id.to_owned()));
+    pub fn bootstrap_with(
+        anchor: &crate::anchor::ServerAnchor,
+        policy: std::sync::Arc<dyn crate::PeerPolicy>,
+    ) -> Self {
         let mut transport = Self::anchored_with(anchor, policy);
         if let Some(anchoring) = &mut transport.anchoring {
             anchoring.bootstrap = true;

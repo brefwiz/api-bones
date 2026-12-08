@@ -17,6 +17,8 @@
 //! [`HttpTransport::bootstrap`] is the one transport that calls a workload of
 //! the fleet with no client certificate: it admits one exact SPIFFE ID and
 //! sends no credential, for the call a caller makes before it has an identity.
+//! [`HttpTransport::bootstrap_with`] is the same under the caller's
+//! [`PeerPolicy`] in place of the exact SPIFFE ID.
 //! [`HttpTransport::anchored_with`] and [`HttpTransport::presenting_with`] add
 //! a [`PeerPolicy`], whose `admits` decides on the server's one SPIFFE ID (by
 //! default, membership in the set it accepts) in place of a name of the URL

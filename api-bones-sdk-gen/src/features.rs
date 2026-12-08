@@ -62,7 +62,7 @@ pub fn render(model: &Model) -> String {
     names.insert("sdk-all".to_owned());
     for client in &model.clients {
         names.insert(gate_features(&client.surface, "")[1].clone());
-        for export in &client.exports {
+        for export in client.exports.iter().filter(|export| export.gate.is_none()) {
             let [_, surface, method] = gate_features(&export.surface, &export.method);
             names.insert(surface);
             names.insert(method);
@@ -179,6 +179,18 @@ sdk-m-list = []\n\
 wasm = [\"api-bones-sdk/wasm\"]\n\
 # api-bones-sdk-gen features: end\n"
         );
+    }
+
+    #[test]
+    fn a_gated_export_declares_no_feature() {
+        let model = Model::from_source(
+            "#[client(surface = \"s\")] impl C { #[cfg(feature = \"seed\")] #[export(surface = \"t\", test_only)] pub async fn seed_state(&self) -> Result<(), Error> { body() } }",
+        )
+        .expect("a model");
+        let block = render(&model);
+        assert!(block.contains("sdk-s = []"), "{block}");
+        assert!(!block.contains("seed"), "{block}");
+        assert!(!block.contains("sdk-t = []"), "{block}");
     }
 
     #[test]

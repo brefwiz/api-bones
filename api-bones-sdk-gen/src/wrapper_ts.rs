@@ -137,8 +137,72 @@ pub(crate) fn generate(
     package: &Package,
     contract: &Contract,
 ) -> anyhow::Result<Vec<File>> {
-    let scoped = package.spec.scope(model);
-    let model = &scoped;
+    let files = render(&package.spec.scope(model), package, contract)?;
+    refuse_leak(
+        model,
+        &package.service,
+        files
+            .iter()
+            .map(|(path, text)| (path.as_str(), text.as_str())),
+    )?;
+    Ok(files)
+}
+
+/// The directory of the test-only entry inside a package. No `files` or
+/// `exports` entry of the manifest reaches it.
+pub(crate) const TEST_ONLY_DIR: &str = "test-only";
+
+/// The sources of the test-only entry, relative to [`TEST_ONLY_DIR`]: those of
+/// the package with the gated exports kept.
+pub(crate) fn generate_test_only(
+    model: &Model,
+    package: &Package,
+    contract: &Contract,
+) -> anyhow::Result<Vec<File>> {
+    let mut files = render(&package.spec.scope_test_only(model), package, contract)?;
+    files.retain(|(path, _)| path == "tsconfig.json" || path.starts_with("src/"));
+    Ok(files)
+}
+
+/// Refuses a published artefact, given as `(path, text)`, that names the wasm
+/// export of a gated export of `model`.
+pub(crate) fn refuse_leak<'a>(
+    model: &Model,
+    service: &str,
+    published: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> anyhow::Result<()> {
+    let mut gated = BTreeMap::new();
+    for client in &model.clients {
+        for export in &client.exports {
+            if let Some(gate) = &export.gate {
+                gated.insert(export_name(service, &client.ty, &export.method)?, gate);
+            }
+        }
+    }
+    for (path, text) in published {
+        let leaked = text
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .find_map(|word| gated.get_key_value(word));
+        if let Some((symbol, gate)) = leaked {
+            return Err(anyhow!(
+                "the published `{path}` carries `{symbol}`, an export gated by the feature \
+                 `{gate}`: the published build must not enable it"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The script that puts the wasm module and its glue beside the compiled
+/// sources of the entry at `root`, empty or ending in `/`.
+pub(crate) fn copy_module_script(root: &str, glue: &str) -> String {
+    format!(
+        "const fs=require('fs');for (const f of ['{glue}.js','{glue}_bg.wasm']) fs.copyFileSync('{root}{SOURCE_DIR}/'+f,'{root}dist/generated-l2/'+f)"
+    )
+}
+
+/// The files of one entry over the already scoped `model`.
+fn render(model: &Model, package: &Package, contract: &Contract) -> anyhow::Result<Vec<File>> {
     let document = l2_methods(
         model,
         &package.spec,
@@ -374,7 +438,7 @@ fn manifest(package: &Package, glue: &str, runtime: &str) -> String {
         "types": types,
         "files": published_files(&exports),
         "exports": exports,
-        "scripts": { "build": format!("tsc -p tsconfig.json && node -e \"const fs=require('fs');for (const f of ['{glue}.js','{glue}_bg.wasm']) fs.copyFileSync('{SOURCE_DIR}/'+f,'dist/generated-l2/'+f)\"") },
+        "scripts": { "build": format!("tsc -p tsconfig.json && node -e \"{}\"", copy_module_script("", glue)) },
         "dependencies": dependencies,
         "peerDependencies": { (RUNTIME_PACKAGE): peer },
         "devDependencies": dev
@@ -2980,6 +3044,65 @@ impl Widgets {
 
     fn refused(source: &str, proto: &str) -> String {
         format!("{:#}", generated(source, proto).expect_err("refused"))
+    }
+
+    /// The widgets with a sync export behind the feature `seed`, which no
+    /// endpoint entry names.
+    fn gated_widgets() -> (Model, Package) {
+        let open = WIDGETS
+            .trim_end()
+            .strip_suffix('}')
+            .expect("the closing brace of the impl");
+        let model = model_of(&format!(
+            "{open}    #[cfg(feature = \"seed\")]\n    #[export(sync, test_only)]\n    pub fn seed_state(&self) -> u32 {{ body() }}\n}}\n"
+        ));
+        let mut package = package_for(false);
+        package.spec = spec_of(&model);
+        for entries in package.spec.endpoints.values_mut() {
+            entries.retain(|name, _| !name.ends_with("/seed_state"));
+        }
+        package.wasm_sha256 = "ab".repeat(32);
+        (model, package)
+    }
+
+    #[test]
+    fn a_gated_export_is_written_to_the_test_only_entry_alone() {
+        let (model, package) = gated_widgets();
+        let contract = testkit::compile(PROTO);
+        let published = generate(&model, &package, &contract).expect("published");
+        for (path, text) in &published {
+            assert!(!text.contains("seed_state"), "{path}");
+            assert!(!text.contains("seedState"), "{path}");
+            assert!(!text.contains(TEST_ONLY_DIR), "{path}");
+        }
+        let test_only = generate_test_only(&model, &package, &contract).expect("test only");
+        assert!(
+            test_only
+                .iter()
+                .any(|(path, text)| path == "src/generated/client.ts"
+                    && text.contains("__seed_state"))
+        );
+        assert!(
+            test_only
+                .iter()
+                .all(|(path, _)| path == "tsconfig.json" || path.starts_with("src/"))
+        );
+    }
+
+    #[test]
+    fn a_published_artefact_that_names_a_gated_export_is_refused() {
+        const LEAKED: &str = include_str!("../tests/fixtures/release-leak/leaked_glue.d.ts");
+        let model = model_of(
+            "#[client(surface = \"s\")] impl Widgets { #[cfg(feature = \"seed\")] #[export(sync, test_only)] pub fn seed_state(&self) -> u32 { body() } }",
+        );
+        let refused = refuse_leak(&model, "acme", [("glue.d.ts", LEAKED)])
+            .expect_err("leaked")
+            .to_string();
+        assert!(refused.contains("`glue.d.ts`"), "{refused}");
+        assert!(refused.contains("`acme__Widgets__seed_state`"), "{refused}");
+        assert!(refused.contains("`seed`"), "{refused}");
+        let longer = LEAKED.replace("__seed_state", "__seed_state_of");
+        refuse_leak(&model, "acme", [("glue.d.ts", longer.as_str())]).expect("another name");
     }
 
     #[test]

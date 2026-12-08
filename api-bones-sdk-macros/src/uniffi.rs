@@ -90,6 +90,8 @@ fn symbol(service: &str, ty: &str, method: &str) -> syn::Result<syn::Ident> {
 
 /// What the expansion of one export needs to know.
 struct Shell<'a> {
+    /// The client's surface.
+    surface: &'a str,
     home: &'a Home<'a>,
     ffi: &'a syn::Ident,
     /// Whether the export belongs to a `#[client(object)]` type.
@@ -120,14 +122,12 @@ pub(crate) fn expand(
         .zip(functions)
         .filter(|(export, function)| function.ffi && export.ffi_unsupported().is_none())
     {
-        all.extend(api_bones_sdk_model::gate_features(
-            &export.surface,
-            &export.method,
-        ));
+        all.extend(export.glue_features(&client.surface));
         let shell = Shell {
             home,
             ffi: &ffi,
             object: client.object,
+            surface: &client.surface,
             export,
             function,
         };
@@ -200,11 +200,11 @@ fn object(
 
 impl Shell<'_> {
     fn expand(&self, name: &syn::Ident) -> syn::Result<TokenStream> {
-        let features: BTreeSet<String> =
-            api_bones_sdk_model::gate_features(&self.export.surface, &self.export.method)
-                .into_iter()
-                .collect();
-        let gate = gate(&features);
+        let features = self.export.glue_features(self.surface);
+        let mut gate = gate(&features.into_iter().collect());
+        if let Some(own) = &self.export.gate {
+            gate.extend(quote!(#[cfg(feature = #own)]));
+        }
         let reads = {
             let lookups = self.lookups();
             let decode = self.decode()?;
@@ -563,7 +563,7 @@ mod tests {
     use api_bones_sdk_model::Model;
 
     use super::*;
-    use crate::common::{expand_first_impl, flat};
+    use crate::common::{TEST_ONLY_CLIENT, expand_first_impl, flat};
 
     const SOURCE: &str = crate::common::numbers_client!(
         "(&self, limit: u32)",
@@ -595,6 +595,18 @@ mod tests {
                 _ => {}
             }
         }
+    }
+
+    #[test]
+    fn the_shell_of_a_test_only_export_compiles_only_with_its_own_feature() {
+        let text = flat(&built(TEST_ONLY_CLIENT, |_| {}).expect("expanded"));
+        let gates = |shell: &str| {
+            let head = &text[..text.find(shell).expect("the shell")];
+            let at = head.rfind("#[cfg(all(feature=\"uniffi\"").expect("a gate");
+            head[at..].contains("#[cfg(feature=\"seed\")]")
+        };
+        assert!(gates("_seeded("), "{text}");
+        assert!(!gates("_doubled("), "{text}");
     }
 
     #[test]

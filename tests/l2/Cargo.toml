@@ -72,6 +72,8 @@ sdk-sdk-object-credential = []
 sdk-sdk-object-hold = []
 wasm = ["api-bones-sdk/wasm"]
 # api-bones-sdk-gen features: end
+# Gates the `test_only` exports: no published package is built with it.
+test-seed = []
 # The Kotlin and Swift binding: native only, and TLS to an `https` server.
 # Written by hand: the block above is rewritten by `api-bones-sdk-gen features`
 # from the exports, which cannot derive a crate-specific dependency list.

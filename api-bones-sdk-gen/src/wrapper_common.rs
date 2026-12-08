@@ -629,13 +629,16 @@ fn package_string(krate: &Path, key: &str, missing: &str) -> anyhow::Result<Stri
 
 /// The model of the crate, the contract of the descriptor set and the
 /// bindings directory `args` name; `missing_bindings` is the refusal when
-/// `--bindings` is absent.
+/// `--bindings` is absent. Bindings that name a gated export are refused, as
+/// every native wrapper publishes them as they are.
 ///
 /// # Errors
 ///
-/// A crate or descriptor set that cannot be read, and a missing `--bindings`.
+/// A crate, descriptor set or bindings directory that cannot be read, a
+/// missing `--bindings`, and a bindings file that names a gated export.
 pub(crate) fn read_inputs<'a>(
     args: &'a crate::WrapperArgs,
+    service: &str,
     missing_bindings: &'static str,
 ) -> anyhow::Result<(Model, Contract, &'a Path)> {
     let model = crate::features::read_model(&args.krate)?;
@@ -644,7 +647,42 @@ pub(crate) fn read_inputs<'a>(
         .bindings
         .as_deref()
         .ok_or_else(|| anyhow!(missing_bindings))?;
+    refuse_bound_leak(&model, service, &read_bindings(root)?)?;
     Ok((model, contract, root))
+}
+
+/// Refuses uniffi bindings that declare a gated export of `model`: its native
+/// symbol, the C symbol that ends in it, or the name the bindgen gives it.
+pub(crate) fn refuse_bound_leak(
+    model: &Model,
+    service: &str,
+    bindings: &[File],
+) -> anyhow::Result<()> {
+    for client in &model.clients {
+        for export in &client.exports {
+            let Some(gate) = &export.gate else { continue };
+            let mut symbol = api_bones_sdk_model::export_name(service, &client.ty, &export.method)?
+                .to_lowercase();
+            while symbol.contains("__") {
+                symbol = symbol.replace("__", "_");
+            }
+            let bound = api_bones_sdk_model::typescript_name(&symbol);
+            let c_symbol = format!("_func_{symbol}");
+            let leaked = bindings.iter().find(|(_, text)| {
+                text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                    .any(|word| word == symbol || word == bound || word.ends_with(&c_symbol))
+            });
+            if let Some((path, _)) = leaked {
+                return Err(anyhow!(
+                    "the bindings file `{path}` declares `{}::{}`, an export gated by the \
+                     feature `{gate}`: build the published bindings without it",
+                    client.ty,
+                    export.method
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Every file under `root`: its path relative to `root`, with `/` separators,
@@ -796,6 +834,7 @@ mod tests {
             input,
             args,
             ret: Return::Unit,
+            gate: None,
         }
     }
 

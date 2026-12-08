@@ -37,8 +37,8 @@ use syn::{
 };
 
 use crate::attrs::{
-    ClientArgs, ErrorArgs, ErrorVariantArgs, ExportArgs, ObjectMarker, find, is_host_marker,
-    is_object_marker, tokens,
+    ClientArgs, ErrorArgs, ErrorVariantArgs, ExportArgs, ExportAudience, ObjectMarker, find,
+    is_host_marker, is_object_marker, tokens,
 };
 use crate::names::json_name;
 use crate::ty::{
@@ -215,6 +215,9 @@ pub struct Export {
     pub args: Wire,
     /// The classified return type.
     pub ret: Return,
+    /// The Cargo feature of the export's `#[cfg(feature = "...")]`. A gated
+    /// export is no part of a published package.
+    pub gate: Option<String>,
 }
 
 /// Why an export has no native binding.
@@ -225,6 +228,17 @@ pub enum FfiUnsupported {
 }
 
 impl Export {
+    /// The features of which one compiles the export's glue. A gated export
+    /// has no feature of its own, so its glue goes by its client's.
+    #[must_use]
+    pub fn glue_features(&self, client_surface: &str) -> Vec<String> {
+        if self.gate.is_some() {
+            crate::names::gate_features(client_surface, "")[..2].to_vec()
+        } else {
+            crate::names::gate_features(&self.surface, &self.method).to_vec()
+        }
+    }
+
     /// Why the export has no native binding, `None` when it has one.
     #[must_use]
     pub fn ffi_unsupported(&self) -> Option<FfiUnsupported> {
@@ -593,6 +607,9 @@ fn host_method(method: &TraitItemFn, marker: &ClientArgs) -> syn::Result<HostMet
             "a host interface method is synchronous: write `#[export(sync)]` on a plain `fn`",
         ));
     }
+    if args.audience == ExportAudience::TestOnly {
+        return Err(refused("a host interface method is not `test_only`"));
+    }
     if args.surface.is_some() {
         return Err(refused("a host interface has no surface"));
     }
@@ -807,20 +824,22 @@ fn error_field(field: &syn::Field) -> syn::Result<ErrorField> {
 struct Member<'a> {
     sig: Signature,
     attr: &'a Attribute,
+    attrs: &'a [Attribute],
     constant: Option<&'a Type>,
 }
 
 impl<'a> Member<'a> {
-    fn function(sig: &Signature, attr: &'a Attribute) -> Self {
+    fn function(sig: &Signature, attr: &'a Attribute, attrs: &'a [Attribute]) -> Self {
         Self {
             sig: sig.clone(),
             attr,
+            attrs,
             constant: None,
         }
     }
 
     /// A constant has no parameter, so its signature is `fn NAME() -> T`.
-    fn constant(ident: &Ident, ty: &'a Type, attr: &'a Attribute) -> Self {
+    fn constant(ident: &Ident, ty: &'a Type, attr: &'a Attribute, attrs: &'a [Attribute]) -> Self {
         let function: syn::ItemFn = syn::parse_quote!(
             fn f() {}
         );
@@ -830,6 +849,7 @@ impl<'a> Member<'a> {
         Self {
             sig,
             attr,
+            attrs,
             constant: Some(ty),
         }
     }
@@ -837,22 +857,20 @@ impl<'a> Member<'a> {
 
 fn exported(item: &ImplItem) -> Option<Member<'_>> {
     match item {
-        ImplItem::Fn(function) => {
-            find(&function.attrs, "export").map(|attr| Member::function(&function.sig, attr))
-        }
+        ImplItem::Fn(function) => find(&function.attrs, "export")
+            .map(|attr| Member::function(&function.sig, attr, &function.attrs)),
         ImplItem::Const(constant) => find(&constant.attrs, "export")
-            .map(|attr| Member::constant(&constant.ident, &constant.ty, attr)),
+            .map(|attr| Member::constant(&constant.ident, &constant.ty, attr, &constant.attrs)),
         _ => None,
     }
 }
 
 fn module_exported(item: &Item) -> Option<Member<'_>> {
     match item {
-        Item::Fn(function) => {
-            find(&function.attrs, "export").map(|attr| Member::function(&function.sig, attr))
-        }
+        Item::Fn(function) => find(&function.attrs, "export")
+            .map(|attr| Member::function(&function.sig, attr, &function.attrs)),
         Item::Const(constant) => find(&constant.attrs, "export")
-            .map(|attr| Member::constant(&constant.ident, &constant.ty, attr)),
+            .map(|attr| Member::constant(&constant.ident, &constant.ty, attr, &constant.attrs)),
         _ => None,
     }
 }
@@ -872,6 +890,7 @@ fn module_client(item: &ItemMod, env: &Env) -> syn::Result<Client> {
     for member in inner.iter().filter_map(module_exported) {
         exports.push(export(&member, &args, env, true)?);
     }
+    refuse_gated_block(&item.attrs, &exports)?;
     Ok(Client {
         ty: item.ident.to_string(),
         module: true,
@@ -931,6 +950,7 @@ fn client(item: &ItemImpl, env: &Env) -> syn::Result<Option<Client>> {
     for member in item.items.iter().filter_map(exported) {
         exports.push(export(&member, &args, env, false)?);
     }
+    refuse_gated_block(&item.attrs, &exports)?;
     Ok(Some(Client {
         ty,
         module: false,
@@ -1109,6 +1129,73 @@ fn export_params<'a>(
     Ok((params, param_types))
 }
 
+/// Whether `tokens` test a Cargo feature, however deeply the predicate nests.
+fn tests_a_feature(tokens: proc_macro2::TokenStream) -> bool {
+    tokens.into_iter().any(|token| match token {
+        proc_macro2::TokenTree::Ident(ident) => ident == "feature",
+        proc_macro2::TokenTree::Group(group) => tests_a_feature(group.stream()),
+        _ => false,
+    })
+}
+
+/// Each `cfg` of `attrs` that tests a feature, with the feature's name when the
+/// attribute is the plain `#[cfg(feature = "...")]`.
+fn feature_cfgs(attrs: &[Attribute]) -> syn::Result<Vec<(&Attribute, Option<String>)>> {
+    let mut found = Vec::new();
+    for attr in attrs.iter().filter(|attr| attr.path().is_ident("cfg")) {
+        let predicate: syn::Meta = attr.parse_args()?;
+        if !tests_a_feature(predicate.to_token_stream()) {
+            continue;
+        }
+        let name = match &predicate {
+            syn::Meta::NameValue(pair) if pair.path.is_ident("feature") => match &pair.value {
+                syn::Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Str(name),
+                    ..
+                }) => Some(name.value()),
+                _ => None,
+            },
+            _ => None,
+        };
+        found.push((attr, name));
+    }
+    Ok(found)
+}
+
+/// The feature of a `test_only` export. A feature condition on any other export
+/// is refused, as the export would be published under a condition nobody reads.
+fn gate_of(member: &Member<'_>, audience: ExportAudience) -> syn::Result<Option<String>> {
+    let cfgs = feature_cfgs(member.attrs)?;
+    if audience == ExportAudience::Published {
+        return match cfgs.first() {
+            None => Ok(None),
+            Some((attr, _)) => Err(syn::Error::new_spanned(
+                attr,
+                "a feature condition on an export is refused: use sdk-* gating, or mark it test_only",
+            )),
+        };
+    }
+    match cfgs.as_slice() {
+        [(_, Some(name))] => Ok(Some(name.clone())),
+        _ => Err(syn::Error::new_spanned(
+            member.attr,
+            "a `test_only` export is gated by exactly one `#[cfg(feature = \"...\")]`",
+        )),
+    }
+}
+
+/// Refuses a feature condition on a `#[client]` block that has exports: it
+/// would gate them all without any of them saying so.
+fn refuse_gated_block(attrs: &[Attribute], exports: &[Export]) -> syn::Result<()> {
+    match feature_cfgs(attrs)?.first() {
+        Some((attr, _)) if !exports.is_empty() => Err(syn::Error::new_spanned(
+            attr,
+            "a `#[client]` block with exports takes no feature condition: gate each export, marked test_only",
+        )),
+        _ => Ok(()),
+    }
+}
+
 fn export(
     member: &Member<'_>,
     client: &ClientArgs,
@@ -1195,6 +1282,7 @@ fn export(
         input,
         ret,
         method,
+        gate: gate_of(member, args.audience)?,
     })
 }
 
@@ -1281,6 +1369,52 @@ mod tests {
             ]
         );
         assert_eq!(error.variants[1].fields, Vec::<ErrorField>::new());
+    }
+
+    #[test]
+    fn only_a_test_only_export_takes_a_feature_condition() {
+        let gate = |block: &str, cfg: &str, args: &str| {
+            let source = format!(
+                "{block} #[client(surface = \"s\")] impl C {{ {cfg} #[export({args})] pub fn f(&self) -> String {{ body() }} }}"
+            );
+            let file = syn::parse_file(&source).expect("a source");
+            Model::from_files(&[file])
+                .map(|model| model.clients[0].exports[0].gate.clone())
+                .map_err(|error| error.to_string())
+        };
+        let seed = "#[cfg(feature = \"seed\")]";
+        assert_eq!(gate("", "", "sync"), Ok(None));
+        assert_eq!(gate("", "#[cfg(target_feature = \"a\")]", "sync"), Ok(None));
+        assert_eq!(
+            gate("", seed, "sync, test_only"),
+            Ok(Some("seed".to_owned()))
+        );
+        for (block, cfg, args, why) in [
+            ("", seed, "sync", "or mark it test_only"),
+            (
+                "",
+                "#[cfg(not(feature = \"a\"))]",
+                "sync",
+                "or mark it test_only",
+            ),
+            ("", "", "sync, test_only", "exactly one"),
+            (
+                "",
+                "#[cfg(any(feature = \"a\"))]",
+                "sync, test_only",
+                "exactly one",
+            ),
+            (
+                "",
+                "#[cfg(feature = \"a\")] #[cfg(feature = \"b\")]",
+                "sync, test_only",
+                "exactly one",
+            ),
+            (seed, "", "sync", "takes no feature condition"),
+        ] {
+            let refused = gate(block, cfg, args).expect_err(cfg);
+            assert!(refused.contains(why), "{refused}");
+        }
     }
 
     #[test]
@@ -1966,6 +2100,10 @@ mod tests {
             (
                 "#[export(sync, surface = \"s\")] fn f(&self) -> bool;",
                 "no surface",
+            ),
+            (
+                "#[export(sync, test_only)] fn f(&self) -> bool;",
+                "is not `test_only`",
             ),
             (
                 "#[export(sync)] fn f(&self) -> bool { true }",

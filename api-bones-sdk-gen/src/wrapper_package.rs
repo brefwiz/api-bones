@@ -431,7 +431,14 @@ fn refuse_foreign(out: &Path) -> anyhow::Result<()> {
     let listed = Command::new("git")
         .arg("-C")
         .arg(out)
-        .args(["ls-files", "-z", "--", "api-surface.d.ts", "src"])
+        .args([
+            "ls-files",
+            "-z",
+            "--",
+            "api-surface.d.ts",
+            "src",
+            "test-only/src",
+        ])
         .output()
         .context("cannot start `git`")?;
     ensure!(
@@ -482,8 +489,9 @@ pub(crate) struct Listing<'a> {
 /// endpoint of every surface that lists the package is served by an export of
 /// the crate.
 pub(crate) fn verify_listing(model: &Model, package: &Listing<'_>) -> anyhow::Result<()> {
+    // A gated export serves no endpoint of a published package.
     let document = l2_methods(
-        model,
+        &package.spec.scope(model),
         package.spec,
         package.service,
         package.crate_name,

@@ -684,6 +684,8 @@ pub(crate) struct Ambient {
     check: SendWrapper<RefCell<Option<(u32, Rc<PeerCheck>)>>>,
     /// The same, for each pinned set called with.
     pinned: SendWrapper<RefCell<PinnedChecks>>,
+    /// The Workload API a test lane named in place of the platform one.
+    workload: Option<SendWrapper<Rc<Workload>>>,
 }
 
 /// The newest check of each pinned set, and the identity generation it was
@@ -697,7 +699,23 @@ impl Ambient {
             id: next_policy_id(),
             check: SendWrapper::new(RefCell::default()),
             pinned: SendWrapper::new(RefCell::default()),
+            workload: None,
         }
+    }
+
+    /// Over the Workload API at `socket` in place of the platform one.
+    #[cfg(feature = "testkit")]
+    pub(crate) fn at(socket: &str, policy: Arc<dyn PeerPolicy>) -> Self {
+        let mut ambient = Self::new(policy);
+        ambient.workload = Some(SendWrapper::new(Rc::new(Workload::at(socket))));
+        ambient
+    }
+
+    /// The Workload API connection the identity is read from.
+    fn workload(&self) -> Rc<Workload> {
+        self.workload
+            .as_ref()
+            .map_or_else(platform_workload, |own| Rc::clone(own))
     }
 
     fn owner(&self, owner: &str) -> String {
@@ -800,6 +818,8 @@ fn peer_in(
 struct Identity {
     generation: u32,
     svid: Svid,
+    /// The end of the leaf's validity (unix seconds); `None` when unreadable.
+    not_after: Option<i64>,
     peers: RefCell<HashMap<String, Rc<PeerCheck>>>,
     pinned: RefCell<HashMap<Arc<BTreeSet<String>>, Rc<PeerCheck>>>,
 }
@@ -852,8 +872,17 @@ fn no_owner() -> ConnectError {
     )
 }
 
-/// The caller's Workload API connection, one per wasm module instance.
+/// When the validity of the first certificate of `cert_pem` ends.
+fn end_of_leaf(cert_pem: &str) -> Option<i64> {
+    let (_, leaf) = parse_x509_pem(cert_pem.as_bytes()).ok()?;
+    let end = leaf.parse_x509().ok()?.validity().not_after.timestamp();
+    Some(end)
+}
+
+/// The caller's Workload API connection, one per socket and wasm module
+/// instance.
 struct Workload {
+    socket: String,
     /// Opaque, random, stable for the life of the module instance. Generations
     /// are comparable only within one owner. `None` when the host has no
     /// randomness; every exchange call then fails closed.
@@ -863,11 +892,11 @@ struct Workload {
 }
 
 thread_local! {
-    static WORKLOAD: Rc<Workload> = Rc::new(Workload {
-        owner: random_owner(),
-        generation: Cell::new(0),
-        state: RefCell::new(State::Idle),
-    });
+    static WORKLOAD: Rc<Workload> = Rc::new(Workload::at(identity::WORKLOAD_API_SOCKET));
+}
+
+fn platform_workload() -> Rc<Workload> {
+    WORKLOAD.with(Rc::clone)
 }
 
 /// Settles the promise an opening call waits on, once.
@@ -902,6 +931,15 @@ enum Step {
 }
 
 impl Workload {
+    fn at(socket: &str) -> Self {
+        Self {
+            socket: socket.to_owned(),
+            owner: random_owner(),
+            generation: Cell::new(0),
+            state: RefCell::new(State::Idle),
+        }
+    }
+
     /// The identity now, or the promise of the first one, opening the stream when
     /// none is open.
     fn step(self: &Rc<Self>) -> Result<Step, ConnectError> {
@@ -933,7 +971,7 @@ impl Workload {
             Ok(guard) => guard,
             Err(error) => return Some(error.to_string()),
         };
-        let mut body = match open_stream(owner, &guard.controller.signal()).await {
+        let mut body = match open_stream(owner, &self.socket, &guard.controller.signal()).await {
             Ok(body) => body,
             Err(ended) => return ended,
         };
@@ -963,9 +1001,11 @@ impl Workload {
     fn install(&self, svid: Svid) {
         let generation = self.generation.get().saturating_add(1);
         self.generation.set(generation);
+        let not_after = end_of_leaf(&svid.cert_pem);
         *self.state.borrow_mut() = State::Live(Rc::new(Identity {
             generation,
             svid,
+            not_after,
             peers: RefCell::default(),
             pinned: RefCell::default(),
         }));
@@ -973,11 +1013,20 @@ impl Workload {
 }
 
 /// The identity of the caller now, waiting for the Workload API's first answer.
-async fn current_identity(host: &str) -> Result<Rc<Identity>, ConnectError> {
-    let workload = WORKLOAD.with(Rc::clone);
+/// An expired certificate is no identity.
+async fn current_identity(
+    workload: &Rc<Workload>,
+    host: &str,
+) -> Result<Rc<Identity>, ConnectError> {
     loop {
         match workload.step()? {
-            Step::Ready(identity) => return Ok(identity),
+            Step::Ready(identity) => {
+                return match identity.not_after {
+                    Some(end) if anchor::now_unix() < end => Ok(identity),
+                    _ => Err(Refusal::WorkloadIdentityUnavailable
+                        .into_error("the workload identity expired")),
+                };
+            }
             Step::Wait(ready) => {
                 let _settled = JsFuture::from(ready).await.map_err(|reason| {
                     reason.as_string().map_or_else(
@@ -988,6 +1037,17 @@ async fn current_identity(host: &str) -> Result<Rc<Identity>, ConnectError> {
             }
         }
     }
+}
+
+/// The SPIFFE ID of the caller now, on Node alone.
+pub(crate) async fn own_spiffe_id(ambient: &Ambient) -> Result<String, ConnectError> {
+    if !is_node() {
+        return Err(
+            Refusal::WorkloadIdentityUnavailable.into_error("this host has no workload identity")
+        );
+    }
+    let identity = current_identity(&ambient.workload(), "the caller").await?;
+    Ok(identity.svid.spiffe_id.clone())
 }
 
 /// The complete X509-SVID messages of `pending`, removed from it.
@@ -1228,7 +1288,11 @@ async fn workload_token() -> Option<String> {
 }
 
 /// The Workload API stream: `{unix}` form, generation 0, no identity.
-async fn open_stream(owner: &str, signal: &AbortSignal) -> Result<FetchBody, Option<String>> {
+async fn open_stream(
+    owner: &str,
+    socket: &str,
+    signal: &AbortSignal,
+) -> Result<FetchBody, Option<String>> {
     let exchange = installed().map_err(|error| Some(error.to_string()))?;
     let headers = Array::of3(
         &Array::of2(&text("content-type"), &text("application/grpc")),
@@ -1240,7 +1304,7 @@ async fn open_stream(owner: &str, signal: &AbortSignal) -> Result<FetchBody, Opt
     }
     let frame = identity::fetch_request_frame();
     let call = Call {
-        connect: object(&[("unix", text(identity::WORKLOAD_API_SOCKET))]),
+        connect: object(&[("unix", text(socket))]),
         owner,
         generation: 0,
         method: "POST",
@@ -1458,7 +1522,8 @@ pub(crate) async fn send(
         }
         (None, None) => return Err(unanchored()),
         (None, Some(label)) => {
-            let identity = current_identity(&target.host).await?;
+            let workload = ambient.map_or_else(platform_workload, Ambient::workload);
+            let identity = current_identity(&workload, &target.host).await?;
             let check = match (pin, ambient) {
                 (Some(pin), ambient) => {
                     // No federation: refused before the peer is dialed.

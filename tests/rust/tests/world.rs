@@ -1685,10 +1685,14 @@ pub struct AmbientPeerWorld {
     /// A transport built apart from `transport`, from the same policy.
     pub second_transport: Option<api_bones_transport::HttpTransport>,
     pub outcome: Option<Result<u16, ConnectError>>,
+    /// The SPIFFE ID the transport last named as its own.
+    pub own_id: Option<String>,
     /// The call a peer is holding the answer of.
     pub held: Option<(String, tokio::task::JoinHandle<Result<u16, ConnectError>>)>,
     /// The lifetime of the SVIDs the scenario issues, when it names one.
     pub lifetime: Option<std::time::Duration>,
+    /// Whether the SVIDs the scenario issues have already expired.
+    pub expired: bool,
     /// Refusals recorded by attempt steps and not yet asserted.
     pub refusals: brefwiz_cucumber_steps::Refusals,
 }

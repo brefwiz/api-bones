@@ -15,7 +15,7 @@ use tokio::sync::OnceCell;
 use tokio_rustls::TlsConnector;
 use x509_parser::prelude::{FromDer as _, X509Certificate};
 
-use crate::anchor::{AnchorError, ServerAnchor};
+use crate::anchor::{self, AnchorError, ServerAnchor};
 use crate::conn::Lifecycle;
 use crate::connector::{self, Connector};
 use crate::identity::Refusal;
@@ -37,7 +37,7 @@ impl Source {
         Self::at(WORKLOAD_API_SOCKET_DEFAULT.to_owned())
     }
 
-    fn at(socket: String) -> Self {
+    pub(crate) fn at(socket: String) -> Self {
         Self {
             socket,
             watcher: OnceCell::new(),
@@ -86,6 +86,47 @@ impl Source {
         self.watcher.get().map(|watcher| watcher.freshness())
     }
 
+    /// The identity to call with now, starting the watch if none runs. Refused
+    /// without a Workload API, once the view of the watch is stale and once the
+    /// certificate expired.
+    async fn svid(&self) -> Result<Arc<ValidatedSvid>, ConnectError> {
+        let svid = self.watcher().await?.current();
+        self.usable(&svid)?;
+        Ok(svid)
+    }
+
+    /// Refuses `svid` once the view of the watch is stale or the certificate
+    /// expired.
+    fn usable(&self, svid: &ValidatedSvid) -> Result<(), ConnectError> {
+        let freshness = self.freshness();
+        let current = max_age(&svid.leaf_der)
+            .zip(freshness.as_ref())
+            .is_some_and(|(max_age, freshness)| !freshness.is_stale(max_age));
+        if !current {
+            tracing::warn!(
+                target: "api_bones_transport",
+                event = "workload_identity_stale",
+                age_secs = freshness
+                    .as_ref()
+                    .and_then(Freshness::age)
+                    .map(|age| age.as_secs()),
+            );
+            return Err(Refusal::WorkloadIdentityUnavailable
+                .into_error("the workload identity is no longer current"));
+        }
+        if anchor::now_unix() >= svid.not_after.unix_timestamp() {
+            tracing::warn!(
+                target: "api_bones_transport",
+                event = "workload_identity_expired",
+                not_after = svid.not_after.unix_timestamp(),
+            );
+            return Err(
+                Refusal::WorkloadIdentityUnavailable.into_error("the workload identity expired")
+            );
+        }
+        Ok(())
+    }
+
     /// The identity the watch holds, once it has started.
     fn current(&self) -> Option<Arc<ValidatedSvid>> {
         self.watcher.get().map(|watcher| watcher.current())
@@ -105,24 +146,7 @@ impl Dialer {
     /// A TLS client presenting the identity current now and trusting its bundle
     /// alone.
     pub(crate) async fn tls(&self) -> Result<TlsConnector, ConnectError> {
-        let watcher = self.source.watcher().await?;
-        let svid = watcher.current();
-        let freshness = self.source.freshness();
-        let current = max_age(&svid.leaf_der)
-            .zip(freshness.as_ref())
-            .is_some_and(|(max_age, freshness)| !freshness.is_stale(max_age));
-        if !current {
-            tracing::warn!(
-                target: "api_bones_transport",
-                event = "workload_identity_stale",
-                age_secs = freshness
-                    .as_ref()
-                    .and_then(Freshness::age)
-                    .map(|age| age.as_secs()),
-            );
-            return Err(Refusal::WorkloadIdentityUnavailable
-                .into_error("the workload identity is no longer current"));
-        }
+        let svid = self.source.svid().await?;
         let anchor =
             ServerAnchor::from_der_bundle(&svid.bundle_der).map_err(AnchorError::into_error)?;
         let chain = std::iter::once(&svid.leaf_der)
@@ -171,6 +195,20 @@ impl Ambient {
             lifecycle,
             held,
         }
+    }
+
+    /// The SPIFFE ID of the identity a dial would present now.
+    pub(crate) async fn own_spiffe_id(&self) -> Result<String, ConnectError> {
+        Ok(self.source.svid().await?.spiffe_id.clone())
+    }
+
+    /// Refuses a request once the identity of the watch may no longer be used,
+    /// which an open connection would carry unasked. Before the watch starts
+    /// there is no identity to judge: the first dial asks.
+    pub(crate) fn admit(&self) -> Result<(), ConnectError> {
+        self.source
+            .current()
+            .map_or(Ok(()), |svid| self.source.usable(&svid))
     }
 
     /// The pool of the identity current now.

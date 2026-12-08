@@ -30,6 +30,8 @@ exactly the SPIFFE ID `server_id` and chains to `anchor`, serves `https` alone,
 refuses a request carrying `authorization`, a cookie, a relayed credential, a
 CSRF token, a cookie jar, a client presentation or a pinned peer set, and shares
 no connection with any other transport. A browser refuses it.
+`HttpTransport::bootstrap_with(anchor, policy)` keeps all of that and admits the
+server by a `PeerPolicy` in place of the exact SPIFFE ID.
 
 ### A caller's peer policy
 
@@ -51,8 +53,15 @@ SVID opens new connections.
 Only `https` to a workload of the fleet is dialed. Without a Workload API the
 call is `WORKLOAD_IDENTITY_UNAVAILABLE`; there is no fallback trust. A native
 connection is refused the same way once the Workload API has delivered nothing
-for three quarters of the held SVID's lifetime. A request presenting a client
-identity of its own is refused.
+for three quarters of the held SVID's lifetime. Native and Node refuse an SVID
+whose certificate expired. A request presenting a client identity of its own is
+refused. With the `testkit` feature, `ambient_at(socket, policy)` reads the
+Workload API at `socket` instead; no release build has it.
+
+`own_spiffe_id()` reads the SPIFFE ID the transport calls with now, never key
+material. It follows each rotation, is `None` on a transport that is not
+ambient, and is `WORKLOAD_IDENTITY_UNAVAILABLE` where a call would be for lack
+of an identity, a browser included.
 
 ## What every constructor does
 

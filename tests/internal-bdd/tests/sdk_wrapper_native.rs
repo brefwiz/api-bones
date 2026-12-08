@@ -365,6 +365,24 @@ fn then_succeeded(world: &mut NativeWorld) {
     assert!(world.output().status.success(), "{}", world.stderr());
 }
 
+#[then(expr = "no written file names {string}")]
+fn then_unnamed(world: &mut NativeWorld, word: String) {
+    let mut pending = vec![world.out()];
+    let mut read = 0;
+    while let Some(path) = pending.pop() {
+        if path.is_dir() {
+            let entries = std::fs::read_dir(&path).expect("a directory");
+            pending.extend(entries.map(|entry| entry.expect("an entry").path()));
+            continue;
+        }
+        let bytes = std::fs::read(&path).expect("a file");
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains(&word), "{} names `{word}`", path.display());
+        read += 1;
+    }
+    assert!(read > 0, "the package wrote no file");
+}
+
 #[then(expr = "the package writes the file {string}")]
 fn then_file(world: &mut NativeWorld, file: String) {
     assert!(world.out().join(&file).is_file(), "no {file} written");

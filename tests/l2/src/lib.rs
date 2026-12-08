@@ -480,6 +480,14 @@ impl NumbersClient {
         value.min(high).max(low)
     }
 
+    /// The page size a test seeds. Built into the test-only entry alone.
+    #[cfg(feature = "test-seed")]
+    #[export(sync, test_only)]
+    #[must_use]
+    pub fn seeded_page_size() -> u32 {
+        7
+    }
+
     /// The request, answered as it came. The export takes its arguments
     /// message whole, so the eight fields arrive as one value.
     #[export(sync, args = generated::contract::sdk::v1::EightFields)]

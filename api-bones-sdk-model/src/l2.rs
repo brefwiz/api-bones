@@ -69,7 +69,22 @@ impl SpecL2Methods {
     /// A host interface no carried export takes is none of the result.
     #[must_use]
     pub fn scope(&self, model: &Model) -> Model {
-        let reached = self.reached_objects(model);
+        self.reduce(model, false)
+    }
+
+    /// [`Self::scope`] with the gated exports kept: what the test-only entry of
+    /// a package carries.
+    #[must_use]
+    pub fn scope_test_only(&self, model: &Model) -> Model {
+        self.reduce(model, true)
+    }
+
+    fn carries(&self, export: &Export, gated: bool) -> bool {
+        self.lists(&export.surface) && (gated || export.gate.is_none())
+    }
+
+    fn reduce(&self, model: &Model, gated: bool) -> Model {
+        let reached = self.reached_objects(model, gated);
         let (credential_objects, unreached): (Vec<_>, Vec<_>) = model
             .credential_objects
             .iter()
@@ -83,7 +98,7 @@ impl SpecL2Methods {
                 let exports: Vec<_> = client
                     .exports
                     .iter()
-                    .filter(|export| self.lists(&export.surface))
+                    .filter(|export| self.carries(export, gated))
                     .cloned()
                     .collect();
                 (!exports.is_empty() || client.exports.is_empty()).then(|| Client {
@@ -128,10 +143,10 @@ impl SpecL2Methods {
 
     /// The names of the object types a carried export returns, accepts or
     /// belongs to.
-    fn reached_objects<'a>(&self, model: &'a Model) -> BTreeSet<&'a str> {
+    fn reached_objects<'a>(&self, model: &'a Model, gated: bool) -> BTreeSet<&'a str> {
         let mut reached = BTreeSet::new();
         for client in &model.clients {
-            for export in client.exports.iter().filter(|e| self.lists(&e.surface)) {
+            for export in client.exports.iter().filter(|e| self.carries(e, gated)) {
                 if client.object {
                     reached.insert(client.ty.as_str());
                 }
@@ -410,7 +425,7 @@ pub fn l2_methods(
             }
             let endpoints = if export.sync || export.local {
                 Vec::new()
-            } else if listed.is_empty() {
+            } else if listed.is_empty() && export.gate.is_none() {
                 return Err(L2Error::NoEndpoint {
                     method: export.method.clone(),
                 });

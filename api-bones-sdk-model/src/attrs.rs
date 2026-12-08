@@ -34,6 +34,17 @@ pub struct ClientArgs {
     pub ffi_off: bool,
 }
 
+/// Which packages an export is part of.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ExportAudience {
+    /// Every published package.
+    #[default]
+    Published,
+    /// `test_only`: the export is gated by a Cargo feature and is no part of a
+    /// published package.
+    TestOnly,
+}
+
 /// The arguments of `#[export]`, `#[export(sync)]`, `#[export(local)]`,
 /// `#[export(surface = "...")]` and `#[export(args = <message path>)]`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -50,6 +61,8 @@ pub struct ExportArgs {
     pub args: Option<String>,
     /// `ffi = false`: the export has no native binding.
     pub ffi_off: bool,
+    /// [`ExportAudience::TestOnly`] when the export is marked `test_only`.
+    pub audience: ExportAudience,
 }
 
 /// The arguments of `#[error(emitter = "...")]` on an error type.
@@ -278,8 +291,8 @@ impl ClientArgs {
 }
 
 impl ExportArgs {
-    /// Reads `sync`, `local`, `surface = "..."`, `args = <message path>` and
-    /// `ffi = false`, all optional.
+    /// Reads `sync`, `local`, `test_only`, `surface = "..."`,
+    /// `args = <message path>` and `ffi = false`, all optional.
     ///
     /// # Errors
     ///
@@ -303,6 +316,12 @@ impl ExportArgs {
                 }
                 parsed.local = true;
                 Ok(())
+            } else if meta.path.is_ident("test_only") {
+                if parsed.audience == ExportAudience::TestOnly {
+                    return Err(meta.error("this argument is given twice"));
+                }
+                parsed.audience = ExportAudience::TestOnly;
+                Ok(())
             } else if meta.path.is_ident("surface") {
                 string_arg(&meta, &mut surface)
             } else if meta.path.is_ident("args") {
@@ -311,7 +330,7 @@ impl ExportArgs {
                 ffi_arg(&meta, &mut parsed.ffi_off)
             } else {
                 Err(meta.error(
-                    "unknown argument, expected `sync`, `local`, `surface = \"...\"`, `args = <message path>` or `ffi = false`",
+                    "unknown argument, expected `sync`, `local`, `test_only`, `surface = \"...\"`, `args = <message path>` or `ffi = false`",
                 ))
             }
         })
@@ -446,6 +465,13 @@ mod tests {
     fn export_refuses_unknown_and_repeated_arguments() {
         let unknown = ExportArgs::parse(stream("blocking")).expect_err("unknown");
         assert!(unknown.to_string().contains("expected `sync`"), "{unknown}");
+        let marked = ExportArgs::parse(stream("sync, test_only")).expect("marked");
+        assert_eq!(marked.audience, ExportAudience::TestOnly);
+        let twice_marked = ExportArgs::parse(stream("test_only, test_only")).expect_err("twice");
+        assert!(
+            twice_marked.to_string().contains("given twice"),
+            "{twice_marked}"
+        );
         let twice_sync = ExportArgs::parse(stream("sync, sync")).expect_err("twice");
         assert!(
             twice_sync.to_string().contains("given twice"),
