@@ -39,7 +39,7 @@ Feature: Field labels
   Scenario: The shipped field vocabulary labels meaning and classification and restates no value type
     Given the shipped field vocabulary
     When the vocabulary is read back through descriptor reflection
-    Then the field options it declares are "attr, classification, defaulted_from, format, guard_factory, meaning, nested_write_of, references, typed_by"
+    Then the field options it declares are "attr, classification, defaulted_from, format, guard_factory, meaning, nested_write_of, permission_key, references, typed_by"
     And the classification enums it declares are "bones.v1.DataClassification"
 
   Scenario: The shipped value formats are exactly a UUID and an absolute URI

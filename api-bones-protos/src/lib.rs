@@ -386,6 +386,8 @@ mod tests {
             "repeated AttributeDimension attributes = 5102358;",
             "repeated ApprovalCapability approval_capabilities = 5102376;",
             "repeated string invitation_reference_namespaces = 5102381;",
+            "repeated EnforcedPermission enforced_permissions = 5102384;",
+            "string consumer_permission = 4;",
             "McpProjection mcp = 5102359;",
             "string attr = 5102360;",
         ] {
@@ -639,6 +641,7 @@ mod tests {
             "ValueFormat format = 5102377;",
             "FieldReference references = 5102378;",
             "string guard_factory = 5102383;",
+            "bool permission_key = 5102385;",
             "bool output_only = 5102379;",
             "repeated ErrorArgDeclaration error_args = 5102380;",
         ] {
@@ -672,7 +675,7 @@ mod tests {
             numbers,
             [
                 5_102_360, 5_102_365, 5_102_368, 5_102_370, 5_102_372, 5_102_373, 5_102_377,
-                5_102_378, 5_102_383
+                5_102_378, 5_102_383, 5_102_385
             ]
         );
     }

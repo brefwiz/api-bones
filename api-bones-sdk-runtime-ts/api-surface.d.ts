@@ -1047,6 +1047,33 @@ export type ApprovalCapability = Message<"bones.v1.ApprovalCapability"> & {
  */
 export declare const ApprovalCapabilitySchema: GenMessage<ApprovalCapability>;
 /**
+ * One permission of the declaring workload that a consumed capability's
+ * provider enforces.
+ *
+ * @generated from message bones.v1.EnforcedPermission
+ */
+export type EnforcedPermission = Message<"bones.v1.EnforcedPermission"> & {
+    /**
+     * A scope in the declaring workload's own namespace,
+     * `<namespace>:<resource>:<access>`.
+     *
+     * @generated from field: string scope = 1;
+     */
+    scope: string;
+    /**
+     * A capability this contract consumes, whose provider enforces `scope` on
+     * its methods declaring `authz.consumer_permission`.
+     *
+     * @generated from field: string capability = 2;
+     */
+    capability: string;
+};
+/**
+ * Describes the message bones.v1.EnforcedPermission.
+ * Use `create(EnforcedPermissionSchema)` to create a new message.
+ */
+export declare const EnforcedPermissionSchema: GenMessage<EnforcedPermission>;
+/**
  * Authorization declaration attached to an RPC.
  *
  * @generated from message bones.v1.AuthzRule
@@ -1079,6 +1106,18 @@ export type AuthzRule = Message<"bones.v1.AuthzRule"> & {
      * @generated from field: repeated string requires = 3;
      */
     requires: string[];
+    /**
+     * Access a consumer permission must grant for this call: `read`, `act`, ...
+     * (`[a-z][a-z0-9-]{0,31}`). Legal only with a non-empty `requires` and
+     * exactly one `permission_key` field on the request. Empty: none. It is
+     * checked in addition to every `requires` scope and only narrows. A call
+     * whose key resolves to no permission, or whose caller lacks it, is denied.
+     * Only a direct person call can hold it; relayed and acting calls are
+     * refused.
+     *
+     * @generated from field: string consumer_permission = 4;
+     */
+    consumerPermission: string;
 };
 /**
  * Describes the message bones.v1.AuthzRule.
@@ -1867,6 +1906,15 @@ export declare const approval_capabilities: GenExtension<ServiceOptions, Approva
  */
 export declare const invitation_reference_namespaces: GenExtension<ServiceOptions, string[]>;
 /**
+ * Permissions in this service's own namespace that a capability this
+ * contract consumes enforces. See file header "Consumer permissions". An
+ * entry grants the declaring workload no authority: the scope is granted
+ * only to persons, by role grant.
+ *
+ * @generated from extension: repeated bones.v1.EnforcedPermission enforced_permissions = 5102384;
+ */
+export declare const enforced_permissions: GenExtension<ServiceOptions, EnforcedPermission[]>;
+/**
  * Declared error variants for this RPC. Variant names are
  * ALL_CAPS_SNAKE and must match a value in the service's
  * companion error enum. See file header for full semantics.
@@ -2027,6 +2075,14 @@ export declare const references: GenExtension<FieldOptions, FieldReference>;
  * @generated from extension: string guard_factory = 5102383;
  */
 export declare const guard_factory: GenExtension<FieldOptions, string>;
+/**
+ * This request field names the resource a consumer permission is resolved
+ * for. A top-level singular or repeated `string`. Exactly one per request of
+ * a method declaring `authz.consumer_permission`; illegal elsewhere.
+ *
+ * @generated from extension: bool permission_key = 5102385;
+ */
+export declare const permission_key: GenExtension<FieldOptions, boolean>;
 /**
  * This enum value is output-only: the service reports it, but no request
  * may set it. A consumer that builds or validates a request, such as a
