@@ -8,8 +8,9 @@ Feature: The browser transport echoes the BFF's CSRF synchronizer
   browser transport keeps the latest token it was given and sends it back on
   every call, so a page never has to be told the token. It also keeps the token
   in the tab, so the first call after a page load carries it; a token that has
-  gone stale is refused and replayed, and a session that ended takes its token
-  with it.
+  gone stale is refused and replayed. A session that ended takes its token with
+  it, unless the refusal hands a token back, which the call renewing the session
+  then carries.
 
   Scenario: The token handed out on sign-in is sent on the next call
     Given a webapp transport for "https://app.example.com/itinerwiz"
@@ -110,11 +111,20 @@ Feature: The browser transport echoes the BFF's CSRF synchronizer
   Scenario: A session that ended leaves no token for the next page load
     Given a webapp transport for "https://app.example.com/itinerwiz"
     And it signed in and holds the token "old"
-    When the BFF fails the next call as unauthenticated and hands out the token "new"
+    When the BFF fails the next call as unauthenticated and hands out no token
     And it calls the session method "Book"
     And the page is reloaded
     And it calls the session method "Book"
     Then the "Book" call carried no token
+
+  Scenario: A refresh after a revoked session carries the token the refusal handed back
+    Given a webapp transport for "https://app.example.com/app"
+    And it signed in and holds the token "old"
+    And the BFF fails the next call as unauthenticated and hands out the token "new"
+    And it calls the session method "Book"
+    When it calls the session method "Refresh"
+    Then the "Refresh" call carried the token "new"
+    And the call succeeded
 
   Scenario: Forgetting the synchronizer stops it being sent, now and after a reload
     Given a webapp transport for "https://app.example.com/itinerwiz"
