@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [39.3.0] - 2026-12-08
+
+### Added
+
+- *(connect)* add the api-bones-connect-l2 library surface (#374 W1)
+
 ## [39.2.0] - 2026-12-08
 
 ### Added

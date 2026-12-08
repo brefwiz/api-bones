@@ -24,8 +24,8 @@ rust-version = "1.85"
 publish = false
 
 [dependencies]
-api-bones-transport = { version = "0.20.5", path = "../api-bones-transport", registry = "brefwiz" }
-api-bones = { version = "^39.2.0", path = "..", default-features = false, features = ["connect"] }
+api-bones-transport = { version = "0.20.6", path = "../api-bones-transport", registry = "brefwiz" }
+api-bones = { version = "^39.3.0", path = "..", default-features = false, features = ["connect"] }
 connectrpc = { version = "0.9.1", optional = false }
 quorumauth-spiffe-client = { version = ">=0.56.0", registry = "brefwiz" }
 http = "1"

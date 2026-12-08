@@ -98,7 +98,7 @@ pedantic = { level = "deny", priority = -1 }
 
 [package]
 name = "api-bones"
-version = "39.2.0"
+version = "39.3.0"
 publish = ["brefwiz"]
 edition = "2024"
 authors = ["Gregoire Salingue"]
@@ -167,7 +167,7 @@ i18n = ["dep:api-bones-i18n", "serde", "std"]
 thiserror = { version = "2", default-features = false }
 api-bones-rt = { version = "0.3.0", path = "api-bones-rt", registry = "brefwiz", optional = true }
 api-bones-stream = { path = "api-bones-stream", version = "^0.3.0", registry = "brefwiz", optional = true }
-api-bones-i18n = { path = "api-bones-i18n", version = "^0.9.2", registry = "brefwiz", optional = true }
+api-bones-i18n = { path = "api-bones-i18n", version = "^0.9.3", registry = "brefwiz", optional = true }
 serde = { version = "1.0", features = ["derive"], optional = true }
 serde_json = { version = "1.0", optional = true }
 uuid = { version = "1.23.3", features = ["v4"], optional = true }
