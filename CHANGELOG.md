@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [39.1.3] - 2026-12-08
+
+### Fixed
+
+- *(sdk-gen)* refuse an unsupported api-bones-sdk-macros version by name
+
 ## [39.1.2] - 2026-12-08
 
 ### Fixed

@@ -7,7 +7,7 @@
 # of an SDK crate.
 [package]
 name = "api-bones-sdk-testkit"
-version = "0.12.3"
+version = "0.12.4"
 edition = "2024"
 publish = ["brefwiz"]
 authors = ["Gregoire Salingue"]
@@ -42,9 +42,9 @@ lane = [
 ]
 
 [dependencies]
-api-bones-batch = { version = "0.25.3", path = "../api-bones-batch", registry = "brefwiz", optional = true }
-api-bones-sdk = { version = "0.20.3", path = "../api-bones-sdk", registry = "brefwiz", features = ["testkit"], optional = true }
-api-bones-sdk-ffi = { version = "0.15.3", path = "../api-bones-sdk-ffi", registry = "brefwiz", features = ["testkit"], optional = true }
+api-bones-batch = { version = "0.25.4", path = "../api-bones-batch", registry = "brefwiz", optional = true }
+api-bones-sdk = { version = "0.20.4", path = "../api-bones-sdk", registry = "brefwiz", features = ["testkit"], optional = true }
+api-bones-sdk-ffi = { version = "0.15.4", path = "../api-bones-sdk-ffi", registry = "brefwiz", features = ["testkit"], optional = true }
 async-trait = { version = "0.1", optional = true }
 buffa = { version = "0.9", optional = true }
 buffa-types = { version = "0.9", optional = true }

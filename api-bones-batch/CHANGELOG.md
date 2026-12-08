@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.4] - 2026-12-08
+
+### Other
+
+- updated the following local packages: api-bones, api-bones, api-bones-transport, api-bones-page
+
 ## [0.25.3] - 2026-12-08
 
 ### Other
