@@ -20,6 +20,7 @@
 
 ### Added
 
+- `configureNodeConnectTransport` accepts `useGrpcWeb: true` to speak gRPC-Web instead of Connect, on both HTTP versions, with the same interceptors, credentials, retry and connection lifecycle. Default off.
 - Add the `@brefwiz/api-bones-connect/retry` entry: the retry interceptor, `RetryThrottle`, `serverPushbackMs`, `rpcIdentity` and the delivery-evidence helpers, importing nothing from the rest of the package, so a page that needs only the retry schedule no longer bundles the barrel. The root export keeps all of them.
 - Every `createPlatformClient` client sends the page's active locale as `Accept-Language`, public reads included. Publish it with `setLocaleSource(() => tag)`, which returns the function that withdraws it; with no published locale the header is left to the browser, and a value set on a call is kept. `localeInterceptor()` does the same for a client built another way. Cached list pages are held per published locale.
 - **BREAKING** `listCall`, `pagedClient` lists, `mapListCall` and `BatchGroup.call` are typed `PagedList<T>` of `@brefwiz/api-bones-sdk-runtime`, which this package re-exports in place of `ListCall<T>`. Code that names `ListCall<T>` for these lists names `PagedList<T>`. `ListCall<T>` now extends `PagedList<T>` with `cancel()` and is the list a generated wrapper returns.

@@ -22,6 +22,7 @@ import {
   compressionBrotli,
   compressionGzip,
   createConnectTransport,
+  createGrpcWebTransport,
 } from "@connectrpc/connect-node";
 
 import { preparedTransport, preparationMetadata, preparationBoundary, preparationAttempt, preparationAuth, preparationSession, type SessionSource } from "./platform-client.js";
@@ -118,6 +119,12 @@ export interface NodeConnectTransportOptions {
   interceptors?: readonly Interceptor[];
   /** HTTP version. Default "2" — services talk h2 to the mesh. */
   httpVersion?: "1.1" | "2";
+  /**
+   * Speak gRPC-Web instead of Connect on the wire. Default false (Connect).
+   * For a peer that serves gRPC-Web only; interceptors, credentials, retry and
+   * the connection lifecycle behave exactly as on the Connect path.
+   */
+  useGrpcWeb?: boolean;
   /**
    * Client TLS identity for an mTLS peer.
    *
@@ -323,10 +330,12 @@ export async function configureNodeConnectTransport(
     tlsSource = () => clientTlsIdentityFor(watcher, pathRule);
   }
 
+  const build = opts.useGrpcWeb ? createGrpcWebTransport : createConnectTransport;
+
   if (httpVersion === "1.1") {
     const agent = createDiagnosticAgent(isTls, diagnostics, tlsSource);
     return withClose(
-      createConnectTransport({
+      build({
         ...common,
         httpVersion: "1.1",
         nodeOptions: { agent },
@@ -344,7 +353,7 @@ export async function configureNodeConnectTransport(
     tlsSource ? resolveTlsIdentity(tlsSource) : undefined,
   );
   return withClose(
-    createConnectTransport({ ...common, httpVersion: "2", sessionManager }),
+    build({ ...common, httpVersion: "2", sessionManager }),
     () => sessionManager.abort(),
     opts.session,
   );

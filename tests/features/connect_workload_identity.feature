@@ -95,3 +95,18 @@ Feature: Connect workload identity
     Given a Node transport that has served a call over HTTP 1.1
     When the transport is closed twice
     Then every connection it opened is destroyed
+
+  # A peer that serves gRPC-Web only is reached by opting in: the caller names
+  # the protocol, and the same call then goes out as gRPC-Web on either HTTP
+  # version. Naming nothing keeps the Connect protocol.
+  Scenario Outline: A Node transport speaks the protocol the caller selects
+    Given a peer that records the content type of the call it receives over HTTP <version>
+    When a Node transport that speaks <protocol> calls it
+    Then the peer received content type "<content_type>"
+
+    Examples:
+      | version | protocol | content_type              |
+      | 1.1     | gRPC-Web | application/grpc-web+proto |
+      | 2       | gRPC-Web | application/grpc-web+proto |
+      | 1.1     | Connect  | application/proto          |
+      | 2       | Connect  | application/proto          |

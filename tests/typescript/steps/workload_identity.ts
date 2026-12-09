@@ -9,7 +9,8 @@ import { createPrivateKey, X509Certificate } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { access } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
-import type { AddressInfo, Socket } from "node:net";
+import { createServer as createHttp2Server } from "node:http2";
+import type { AddressInfo, Server as NetServer, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -57,6 +58,9 @@ interface WorkloadWorld extends World {
   fleetCa?: Authority;
   fleetListener?: Listener;
   fleetCall?: { completed: boolean; failure?: unknown };
+  recordingPeer?: NetServer;
+  peerUrl?: string;
+  peerHttpVersion?: "1.1" | "2";
 }
 
 Given("a workload whose SVID names {string}", function (this: WorkloadWorld, spiffeId: string) {
@@ -283,6 +287,78 @@ Then("the call is refused by the peer path rule", function (this: WorkloadWorld)
 After(function (this: WorkloadWorld) {
   this.fleetListener?.close();
   if (this.fleetDir !== undefined) rmSync(this.fleetDir, { recursive: true, force: true });
+});
+
+// The peer answers in the protocol it was addressed in and reports the content
+// type it received in a response header, so the caller reads the wire content
+// type off the response the SDK returned.
+const SEEN_HEADER = "x-peer-saw-content-type";
+
+function replyFor(contentType: string): Buffer {
+  if (!contentType.startsWith("application/grpc-web")) return Buffer.alloc(0);
+  // An empty message frame, then the trailer frame carrying the status.
+  const message = Buffer.from([0, 0, 0, 0, 0]);
+  const trailer = Buffer.from("grpc-status: 0\r\n");
+  const trailerFrame = Buffer.alloc(5);
+  trailerFrame[0] = 0x80;
+  trailerFrame.writeUInt32BE(trailer.length, 1);
+  return Buffer.concat([message, trailerFrame, trailer]);
+}
+
+Given(
+  "a peer that records the content type of the call it receives over HTTP {word}",
+  async function (this: WorkloadWorld, version: string) {
+    let peer: NetServer;
+    if (version === "2") {
+      const h2 = createHttp2Server();
+      h2.on("stream", (stream, headers) => {
+        const seen = String(headers["content-type"]);
+        stream.respond({ ":status": 200, "content-type": seen, [SEEN_HEADER]: seen });
+        stream.end(replyFor(seen));
+      });
+      peer = h2;
+    } else {
+      peer = createServer((req, res) => {
+        const seen = String(req.headers["content-type"]);
+        res.writeHead(200, { "content-type": seen, [SEEN_HEADER]: seen }).end(replyFor(seen));
+      });
+    }
+    this.recordingPeer = peer;
+    await new Promise<void>((resolve) => peer.listen(0, "127.0.0.1", resolve));
+    this.peerUrl = `http://127.0.0.1:${(peer.address() as AddressInfo).port}`;
+    this.peerHttpVersion = version === "2" ? "2" : "1.1";
+  },
+);
+
+When(
+  "a Node transport that speaks {word} calls it",
+  async function (this: WorkloadWorld, protocol: string) {
+    assert.ok(this.peerUrl, "no peer is listening");
+    const transport = await configureNodeConnectTransport({
+      baseUrl: this.peerUrl,
+      profile: "service",
+      httpVersion: this.peerHttpVersion,
+      ...(protocol === "gRPC-Web" ? { useGrpcWeb: true } : {}),
+    });
+    this.transport = transport;
+    this.served = await transport.unary(
+      unaryMethodFixture("pkg.v1.ProtocolService", "Get"),
+      undefined,
+      undefined,
+      undefined,
+      { value: "x" },
+    );
+  },
+);
+
+Then("the peer received content type {string}", function (this: WorkloadWorld, contentType: string) {
+  assert.ok(this.served, "the call returned no response");
+  assert.equal(this.served.header.get(SEEN_HEADER), contentType);
+});
+
+After(function (this: WorkloadWorld) {
+  if (this.recordingPeer !== undefined) this.transport?.close();
+  this.recordingPeer?.close();
 });
 
 After(function (this: WorkloadWorld) {
