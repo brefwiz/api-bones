@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [40.1.0] - 2026-12-09
+
+### Added
+
+- *(transport)* open a peer's connection ahead of its first request
+
 ## [40.0.0] - 2026-12-09
 
 ### Added
