@@ -369,6 +369,56 @@ impl HttpTransport {
         }
     }
 
+    /// Opens the connection a first request to the peer `uri` names would
+    /// open, and sends nothing over it: DNS, TCP, TLS under the transport's
+    /// trust, identity and peer policy, and the HTTP/2 SETTINGS exchange. No
+    /// request is written and no credential is carried. The pool then holds
+    /// the connection, so the first request pays none of that; a peer that
+    /// already has a usable connection is left as it is.
+    ///
+    /// The connection is judged exactly as a request's would be: a URI the
+    /// transport does not serve, a peer whose certificate the anchor or the
+    /// peer policy refuses, and a transport without the client identity its
+    /// mode needs all fail here with the code a send would fail with. The
+    /// dial is bounded as a request's is (the mode's establishment bound,
+    /// then the same again for the HTTP/2 handshake). A fleet connection then
+    /// stays open past the idle timeout and is replaced before its age cap,
+    /// like one a request opened; any other mode closes it after its idle
+    /// timeout when no request comes.
+    ///
+    /// Opens the connection of the transport itself: a request that carries a
+    /// [`PeerPin`] or a [`ClientPresentation`] may ride a connection of its
+    /// own, which this does not open.
+    ///
+    /// # Errors
+    ///
+    /// The refusal or `unavailable` a send to `uri` would fail with at
+    /// connection time, or `deadline_exceeded` when the dial outlasts its
+    /// bound.
+    pub async fn preconnect(&self, uri: &Uri) -> Result<(), ConnectError> {
+        if let Some(refusal) = self.mode.refuse(uri).or_else(|| self.unidentified(uri)) {
+            return Err(refusal);
+        }
+        #[cfg(feature = "ambient")]
+        if let Connections::Ambient(ambient) = &self.connections {
+            ambient.admit()?;
+        }
+        let (_, establishment) = self.mode.bounds();
+        let pool = self.connections.pool();
+        let dialed = tokio::time::timeout(
+            establishment.saturating_mul(2),
+            pool.acquire(uri, &Probe::default()),
+        )
+        .await;
+        match dialed {
+            Ok(Ok(_open)) => Ok(()),
+            Ok(Err(error)) => Err(replay::into_connect_error(error)),
+            Err(_elapsed) => Err(ConnectError::deadline_exceeded(
+                "the connection did not open within its bound",
+            )),
+        }
+    }
+
     /// The [`unidentified_refusal`] of a send to `uri` when the transport has
     /// no client certificate for it and is not a bootstrap one.
     fn unidentified(&self, uri: &Uri) -> Option<ConnectError> {

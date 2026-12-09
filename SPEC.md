@@ -396,7 +396,8 @@ sdk_surfaces:
   # alone, one exact server SPIFFE ID built in, no credential of the caller,
   # connections of its own. `HttpTransport::bootstrap_with(anchor, policy)` is
   # the same under the caller's `PeerPolicy` in place of the exact SPIFFE ID.
-  # No other constructor admits such a call.
+  # No other constructor admits such a call. `HttpTransport::preconnect` opens
+  # a peer's connection ahead of its first request, under the same judgement.
   connect-anchored-peer:
     contract: tests/features/connect_anchored_peer.feature
     targets:

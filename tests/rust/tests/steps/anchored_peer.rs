@@ -753,6 +753,60 @@ async fn when_call_with_credentials(world: &mut AnchoredPeerWorld, name: String)
     send_once(world, request).await;
 }
 
+/// How a preconnect ended, as the status a finished call reports: `0`, no
+/// request having been sent.
+fn opened_as_status(
+    opened: Result<Result<(), ConnectError>, tokio::time::error::Elapsed>,
+) -> Result<u16, ConnectError> {
+    opened
+        .unwrap_or_else(|_| Err(ConnectError::internal("the preconnect did not finish")))
+        .map(|()| 0)
+}
+
+/// Opens the connection a first call to `url` would open and records how that
+/// ended as the only outcome.
+async fn preconnect_once(world: &mut AnchoredPeerWorld, url: &str) {
+    let uri: http::Uri = url.parse().expect("a peer url");
+    let transport = world.transport.as_ref().expect("no anchor given");
+    let opened =
+        tokio::time::timeout(CALL_TIMEOUT, async { transport.preconnect(&uri).await }).await;
+    world.outcomes = Vec::from([opened_as_status(opened)]);
+}
+
+#[when(expr = "the workload preconnects to the peer {string}")]
+async fn when_preconnect(world: &mut AnchoredPeerWorld, name: String) {
+    let url = default_url(world, &name);
+    preconnect_once(world, &url).await;
+}
+
+#[when(expr = "the workload preconnects to the peer {string}, then calls it")]
+async fn when_preconnect_then_call(world: &mut AnchoredPeerWorld, name: String) {
+    let url = default_url(world, &name);
+    let uri: http::Uri = url.parse().expect("a peer url");
+    let transport = world.transport.as_ref().expect("no anchor given");
+    let opened =
+        tokio::time::timeout(CALL_TIMEOUT, async { transport.preconnect(&uri).await }).await;
+    opened_as_status(opened).expect("the preconnect must succeed");
+    let sent = tokio::time::timeout(CALL_TIMEOUT, async { transport.send(post(&url)).await }).await;
+    world.outcomes = Vec::from([status_of(sent).await]);
+}
+
+#[then("the preconnect succeeds")]
+fn then_preconnect_succeeds(world: &mut AnchoredPeerWorld) {
+    assert!(
+        !world.outcomes.is_empty(),
+        "no preconnect was made: {:?}",
+        world.unsent
+    );
+    for outcome in &world.outcomes {
+        assert_eq!(
+            outcome.as_ref().expect("the preconnect must succeed"),
+            &0,
+            "{outcome:?}"
+        );
+    }
+}
+
 #[then("every call succeeds")]
 fn then_succeeds(world: &mut AnchoredPeerWorld) {
     assert!(

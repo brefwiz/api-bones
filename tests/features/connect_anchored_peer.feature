@@ -219,6 +219,34 @@ Feature: Anchored peer
     When the workload calls the peer "the peer"
     Then every call succeeds
 
+  @state:happy
+  Scenario: A connection opened ahead of any request sends nothing
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for its address issued by the CA "root"
+    And an HTTP transport on the server anchor of the CAs "root"
+    When the workload preconnects to the peer "the peer"
+    Then the preconnect succeeds
+    And the peer "the peer" accepted 1 connection
+    And the peer "the peer" handled no request
+
+  @state:happy
+  Scenario: The next call reuses the connection opened ahead of it
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for its address issued by the CA "root"
+    And an HTTP transport on the server anchor of the CAs "root"
+    When the workload preconnects to the peer "the peer", then calls it
+    Then every call succeeds
+    And the peer "the peer" accepted 1 connection
+
+  @state:error
+  Scenario: A peer outside the pinned set is refused when the connection is opened ahead
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for its address and the SPIFFE ID "spiffe://prod/svc/ledger" issued by the CA "root"
+    And an HTTP transport on the server anchor of the CAs "root" with a peer policy accepting "spiffe://prod/svc/other"
+    When the workload preconnects to the peer "the peer"
+    Then the call is refused with "PEER_IDENTITY_REFUSED" as "unavailable"
+    And the peer "the peer" handled no request
+
   @state:error
   Scenario: A peer policy refuses a peer presenting a SPIFFE ID outside the accepted set
     Given the CA "root"
