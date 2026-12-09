@@ -2891,3 +2891,152 @@ async fn a_client_certificate_of_the_transport_or_the_request_reaches_the_fleet(
         assert!(text_of(request, "connect.tcp.tls.cert").is_some());
     }
 }
+
+/// The runtime's own exchange in the slot, over a real Postgres server. The
+/// Makefile builds the module and names it in `API_BONES_NODE_EXCHANGE`.
+struct RealExchange;
+
+impl RealExchange {
+    async fn install() -> (Self, String) {
+        let outcome = Function::new_no_args(
+            r#"const slot = Symbol.for("brefwiz.api-bones.node-exchange");
+            return import("file://" + process.env.API_BONES_NODE_EXCHANGE).then((module) => {
+                globalThis.previousExchange = globalThis[slot];
+                globalThis[slot] = module.createNodeExchange().exchange;
+            });"#,
+        )
+        .call0(&JsValue::NULL)
+        .expect("the runtime exchange is imported");
+        wasm_bindgen_futures::JsFuture::from(js_sys::Promise::resolve(&outcome))
+            .await
+            .expect("API_BONES_NODE_EXCHANGE names the built runtime exchange");
+        let url = host::env("DATABASE_URL").expect("DATABASE_URL names a Postgres server");
+        (Self, url)
+    }
+}
+
+impl Drop for RealExchange {
+    fn drop(&mut self) {
+        Function::new_no_args(
+            r#"globalThis[Symbol.for("brefwiz.api-bones.node-exchange")] =
+                globalThis.previousExchange;"#,
+        )
+        .call0(&JsValue::NULL)
+        .expect("the slot is restored");
+    }
+}
+
+const SQL_WITHIN: Duration = Duration::from_secs(5);
+
+async fn sql_open(url: &str) -> host::SqlConn {
+    let opts = host::SqlOpts {
+        application_name: Some("node-wasm".to_owned()),
+        connect_timeout: Some(SQL_WITHIN),
+        label: "node-wasm".to_owned(),
+    };
+    host::sql_connect(url, &opts).await.expect("a connection")
+}
+
+async fn sql_cell(
+    connection: &host::SqlConn,
+    sql: &str,
+    params: &[Option<&str>],
+) -> Option<String> {
+    let mut answer = connection
+        .query(sql, params, SQL_WITHIN)
+        .await
+        .expect("an answer");
+    answer.rows.remove(0).remove(0)
+}
+
+#[wasm_bindgen_test]
+async fn values_cross_to_postgres_and_back_as_text() {
+    let (_exchange, url) = RealExchange::install().await;
+    let connection = sql_open(&url).await;
+    let answer = connection
+        .query(
+            "SELECT $1::text AS plain, $2::text AS none, $3::bytea::text AS bytes, \
+             $4::int[]::text AS numbers, current_setting('application_name') AS application",
+            &[Some("a b"), None, Some("\\x00ff"), Some("{1,2}")],
+            SQL_WITHIN,
+        )
+        .await
+        .expect("an answer");
+    assert_eq!(
+        answer.columns,
+        ["plain", "none", "bytes", "numbers", "application"]
+    );
+    let text = |value: &str| Some(value.to_owned());
+    assert_eq!(
+        answer.rows,
+        [vec![
+            text("a b"),
+            None,
+            text("\\x00ff"),
+            text("{1,2}"),
+            text("node-wasm")
+        ]]
+    );
+    assert_eq!(answer.affected, Some(1));
+    let refused = connection
+        .query("SELECT $1::uuid::text", &[Some("no")], SQL_WITHIN)
+        .await
+        .expect_err("no uuid");
+    assert!(
+        matches!(&refused, host::SqlError::Server { sqlstate, .. } if sqlstate == "22P02"),
+        "{refused}"
+    );
+    assert_eq!(connection.end().await, None);
+}
+
+#[wasm_bindgen_test]
+async fn an_advisory_lock_stays_with_its_connection_until_that_is_lost() {
+    let (_exchange, url) = RealExchange::install().await;
+    let holder = sql_open(&url).await;
+    let other = sql_open(&url).await;
+    let key = [Some("node-wasm-lease")];
+    let take = "SELECT pg_try_advisory_lock(hashtext($1::text))::text";
+    assert_eq!(sql_cell(&holder, take, &key).await.as_deref(), Some("true"));
+    assert_eq!(sql_cell(&other, take, &key).await.as_deref(), Some("false"));
+    let pid = sql_cell(&holder, "SELECT pg_backend_pid()::text", &[]).await;
+    let ended = sql_cell(
+        &other,
+        "SELECT pg_terminate_backend($1::int, 5000)::text",
+        &[pid.as_deref()],
+    )
+    .await;
+    assert_eq!(ended.as_deref(), Some("true"));
+    holder
+        .query("SELECT 1::text", &[], SQL_WITHIN)
+        .await
+        .expect_err("the backend is gone");
+    assert!(holder.end().await.is_some(), "the loss is reported");
+    assert_eq!(other.end().await, None);
+}
+
+#[wasm_bindgen_test]
+async fn a_statement_out_of_time_closes_the_connection() {
+    let (_exchange, url) = RealExchange::install().await;
+    let connection = sql_open(&url).await;
+    let slow = connection
+        .query("SELECT pg_sleep(30)::text", &[], Duration::from_millis(50))
+        .await;
+    assert_eq!(slow, Err(host::SqlError::Timeout));
+    assert!(connection.end().await.is_some(), "the loss is reported");
+}
+
+#[wasm_bindgen_test]
+async fn a_host_without_a_postgres_client_is_unavailable() {
+    let _host = Host::install();
+    let opts = host::SqlOpts::default();
+    let absent = host::sql_connect("postgres://nowhere", &opts).await;
+    assert!(matches!(absent, Err(host::SqlError::Unavailable)));
+    Function::new_no_args(
+        r#"globalThis[Symbol.for("brefwiz.api-bones.node-exchange")].sqlConnect =
+            () => Promise.reject(Object.assign(new Error("no pg"), { code: "UNAVAILABLE" }));"#,
+    )
+    .call0(&JsValue::NULL)
+    .expect("the host gains sqlConnect");
+    let unloaded = host::sql_connect("postgres://nowhere", &opts).await;
+    assert!(matches!(unloaded, Err(host::SqlError::Unavailable)));
+}

@@ -71,6 +71,7 @@ const defaults: SdkHostIo = {
   tabStore: webStorage("sessionStorage"),
   channel: inWindow || inWorker ? channelOf : null,
   onResume: inWindow ? onResume : null,
+  navigate: inWindow ? (href) => (scope as unknown as { location: { assign(href: string): void } }).location.assign(href) : null,
 };
 
 installHostIoDefaults(defaults);

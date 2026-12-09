@@ -53,6 +53,8 @@ gherkin = "0.16"
 # tests alone. A build of the library, such as the one the Kotlin bindings are
 # made from, never has it.
 api-bones-test-service-l2 = { path = "../../l2", features = ["uniffi", "sdk-all", "testkit", "test-seed"] }
+# The export that opens the test service SDK on its credential object.
+api-bones-test-service-opener = { path = "../../l2-opener" }
 # The literal step target's steps.
 cucumber = "0.23"
 # The platform BDD runner of the literal step target.
@@ -93,6 +95,36 @@ path = "tests/literal_sdk_credential_peers.rs"
 harness = false
 
 [[test]]
+name = "sdk_npm_bin"
+path = "tests/literal_sdk_npm_bin.rs"
+harness = false
+
+[[test]]
+name = "sdk_peer_opener"
+path = "tests/literal_sdk_peer_opener.rs"
+harness = false
+
+[[test]]
+name = "sdk_root_members"
+path = "tests/literal_sdk_root_members.rs"
+harness = false
+
+[[test]]
+name = "sdk_object_property"
+path = "tests/literal_sdk_object_property.rs"
+harness = false
+
+[[test]]
+name = "sdk_call_env"
+path = "tests/literal_sdk_call_env.rs"
+harness = false
+
+[[test]]
+name = "sdk_static_object"
+path = "tests/literal_sdk_static_object.rs"
+harness = false
+
+[[test]]
 name = "sdk_error_catalogs"
 path = "tests/literal_sdk_error_catalogs.rs"
 harness = false
@@ -120,6 +152,11 @@ harness = false
 [[test]]
 name = "sdk_locale"
 path = "tests/literal_sdk_locale.rs"
+harness = false
+
+[[test]]
+name = "sdk_host_navigation"
+path = "tests/literal_sdk_host_navigation.rs"
 harness = false
 
 [[test]]

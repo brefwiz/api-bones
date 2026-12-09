@@ -37,13 +37,13 @@ use syn::{
 };
 
 use crate::attrs::{
-    ClientArgs, ErrorArgs, ErrorVariantArgs, ExportArgs, ExportAudience, ObjectMarker, find,
-    is_host_marker, is_object_marker, tokens,
+    ClientArgs, ErrorArgs, ErrorVariantArgs, ExportArgs, ExportAudience, ObjectMarker, Placement,
+    find, is_host_marker, is_object_marker, tokens,
 };
 use crate::names::json_name;
 use crate::ty::{
-    Env, HandleKind, ProtoRef, Return, Wire, classify_return, classify_wire, handle_kind,
-    last_ident, proto_ref,
+    BIN_OUTCOME, Env, HandleKind, ProtoRef, Return, Wire, classify_return, classify_wire,
+    handle_kind, last_ident, proto_ref,
 };
 
 /// A named parameter of an export and its type as written.
@@ -187,7 +187,8 @@ pub enum Shape {
     /// A method taking `&self`.
     Method,
     /// A function with no receiver: an associated function of a client impl or
-    /// a free function of a client module. Always `#[export(sync)]`.
+    /// a free function of a client module. `#[export(sync)]`, except a module's
+    /// `async fn` that answers a value or an object.
     Function,
     /// An associated or free `const`, exported as a function that takes
     /// nothing. Always `#[export(sync)]`.
@@ -218,6 +219,8 @@ pub struct Export {
     /// The Cargo feature of the export's `#[cfg(feature = "...")]`. A gated
     /// export is no part of a published package.
     pub gate: Option<String>,
+    /// `#[export(js_name = "...")]`, which only the TypeScript package takes.
+    pub js_name: Option<String>,
 }
 
 /// Why an export has no native binding.
@@ -225,9 +228,21 @@ pub struct Export {
 pub enum FfiUnsupported {
     /// Its parameter is a host interface, which only a browser host implements.
     HostInterface,
+    /// It is an `async fn` with no receiver, which has no native binding.
+    AsyncFunction,
+    /// It returns an `Option`, which only the TypeScript wrapper renders.
+    OptionalReturn,
 }
 
 impl Export {
+    /// The name of the export in TypeScript.
+    #[must_use]
+    pub fn typescript_name(&self) -> String {
+        self.js_name
+            .clone()
+            .unwrap_or_else(|| crate::names::typescript_name(&self.method))
+    }
+
     /// The features of which one compiles the export's glue. A gated export
     /// has no feature of its own, so its glue goes by its client's.
     #[must_use]
@@ -242,11 +257,15 @@ impl Export {
     /// Why the export has no native binding, `None` when it has one.
     #[must_use]
     pub fn ffi_unsupported(&self) -> Option<FfiUnsupported> {
-        self.input
-            .params()
-            .iter()
-            .any(|param| param.host)
-            .then_some(FfiUnsupported::HostInterface)
+        if self.input.params().iter().any(|param| param.host) {
+            Some(FfiUnsupported::HostInterface)
+        } else if self.shape == Shape::Function && !self.sync {
+            Some(FfiUnsupported::AsyncFunction)
+        } else if matches!(self.ret, Return::Optional(_)) {
+            Some(FfiUnsupported::OptionalReturn)
+        } else {
+            None
+        }
     }
 }
 
@@ -329,6 +348,121 @@ pub struct Model {
     pub credential_objects: Vec<String>,
     /// The `#[client(host)]` traits, in source order.
     pub hosts: Vec<HostInterface>,
+    /// The `#[export(opens = ..)]` functions, in source order.
+    pub openers: Vec<Opener>,
+    /// The `#[export(bin = "...")]` functions, in source order.
+    pub bins: Vec<Bin>,
+    /// The `#[export] pub static` objects, in source order.
+    pub statics: Vec<StaticObject>,
+    /// The names of the `#[client(.., root)]` modules.
+    pub roots: Vec<String>,
+    /// The `pub` fields of the `#[client(object)]` types, in source order.
+    pub object_fields: Vec<ObjectField>,
+    /// Each export that ends in a `CallEnv` parameter, as its client's name
+    /// and its method. The package passes its own env, so the parameter is not
+    /// among the export's.
+    pub env_exports: Vec<(String, String)>,
+}
+
+/// A `pub` field of an object type that holds another object, which the
+/// package reads as a property.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectField {
+    /// The name of the object type that has the field.
+    pub ty: String,
+    /// The Rust field name.
+    pub name: String,
+    /// The name of the object type the field holds.
+    pub of: String,
+}
+
+/// The `pub` fields of a `#[client(object)]` struct; the macro and the
+/// generator share this parse.
+///
+/// # Errors
+///
+/// A `pub` field without a name or whose type is not a bare name.
+pub fn object_fields(item: &ItemStruct) -> syn::Result<Vec<ObjectField>> {
+    let mut fields = Vec::new();
+    for field in &item.fields {
+        if !matches!(field.vis, syn::Visibility::Public(_)) {
+            continue;
+        }
+        let of = match &field.ty {
+            Type::Path(path) if path.qself.is_none() => path.path.get_ident(),
+            _ => None,
+        };
+        let (Some(name), Some(of)) = (&field.ident, of) else {
+            return Err(syn::Error::new_spanned(
+                field,
+                "a `pub` field of a `#[client(object)]` type is named and holds a \
+                 `#[client(object)]` type by its bare name",
+            ));
+        };
+        fields.push(ObjectField {
+            ty: item.ident.to_string(),
+            name: name.to_string(),
+            of: of.to_string(),
+        });
+    }
+    Ok(fields)
+}
+
+/// A `pub` field and the object it holds both have a class: a
+/// `#[client(object)]` type with a `#[client(object)]` impl.
+fn classed_fields(model: &Model) -> syn::Result<()> {
+    let classed = |name: &str| {
+        model.is_object(name)
+            && model
+                .clients
+                .iter()
+                .any(|client| client.object && client.ty == name)
+    };
+    for field in &model.object_fields {
+        if !classed(&field.ty) || !classed(&field.of) {
+            return Err(syn::Error::new(
+                proc_macro2::Span::call_site(),
+                format!(
+                    "the `pub` field `{}` of `{}`: both it and `{}` are `#[client(object)]` types \
+                     with a `#[client(object)]` impl",
+                    field.name, field.ty, field.of
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// An object the crate declares once, which the package exports by name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StaticObject {
+    /// The Rust name of the static.
+    pub name: String,
+    /// The name of its `#[client(object)]` type.
+    pub ty: String,
+}
+
+/// A module function the TypeScript package also runs as an npm bin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bin {
+    /// The name of the client module.
+    pub client: String,
+    /// The Rust function name.
+    pub method: String,
+    /// The npm bin name.
+    pub name: String,
+}
+
+/// A module function that answers a credential object on which the generated
+/// wrapper opens a peer SDK's entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opener {
+    /// The name of the client module.
+    pub client: String,
+    /// The Rust function name.
+    pub method: String,
+    /// The Rust crate identifier of the peer SDK.
+    pub peer_crate: String,
 }
 
 impl Model {
@@ -404,12 +538,21 @@ impl Model {
                 model.hosts.push(host_interface(item, attr)?);
             }
         }
+        for item in &items {
+            if let Item::Mod(module) = item
+                && find(&module.attrs, "client").is_some()
+            {
+                model.openers.extend(openers(module)?);
+                model.bins.extend(bins(module)?);
+            }
+        }
         for item in items {
             match item {
                 Item::Struct(item) => {
                     if let Some(attr) = find(&item.attrs, "client") {
                         let marker = object_type(item, attr)?;
                         model.objects.push(item.ident.to_string());
+                        model.object_fields.extend(object_fields(item)?);
                         if marker.credential {
                             model.credential_objects.push(item.ident.to_string());
                         }
@@ -422,11 +565,31 @@ impl Model {
                 }
                 Item::Impl(item) => {
                     if let Some(client) = client(item, &env)? {
+                        let signatures = item.items.iter().filter_map(|member| match member {
+                            syn::ImplItem::Fn(function) => Some(&function.sig),
+                            _ => None,
+                        });
+                        model.env_exports.extend(env_exports(&client, signatures));
                         model.clients.push(client);
                     }
                 }
                 Item::Mod(item) if find(&item.attrs, "client").is_some() => {
-                    model.clients.push(module_client(item, &env)?);
+                    let client = module_client(item, &env)?;
+                    let items = item.content.iter().flat_map(|(_, items)| items);
+                    let signatures = items.filter_map(|member| match member {
+                        Item::Fn(function) => Some(&function.sig),
+                        _ => None,
+                    });
+                    model.env_exports.extend(env_exports(&client, signatures));
+                    model.clients.push(client);
+                    if root_args(&item.attrs)? {
+                        model.roots.push(item.ident.to_string());
+                    }
+                }
+                Item::Static(item) => {
+                    if let Some(attr) = find(&item.attrs, "export") {
+                        model.statics.push(static_object(item, attr)?);
+                    }
                 }
                 Item::Fn(item) if find(&item.attrs, "export").is_some() => {
                     return Err(outside(item.sig.ident.span()));
@@ -436,6 +599,11 @@ impl Model {
         }
         if !deferred_objects {
             declared_hosts(&model)?;
+            opened_credentials(&model)?;
+            runnable_bins(&model)?;
+            held_statics(&model)?;
+            classed_fields(&model)?;
+            rooted_entry(&model)?;
         }
         Ok(model)
     }
@@ -606,6 +774,9 @@ fn host_method(method: &TraitItemFn, marker: &ClientArgs) -> syn::Result<HostMet
         return Err(refused(
             "a host interface method is synchronous: write `#[export(sync)]` on a plain `fn`",
         ));
+    }
+    if args.js_name.is_some() {
+        return Err(refused("a host interface method takes no `js_name`"));
     }
     if args.audience == ExportAudience::TestOnly {
         return Err(refused("a host interface method is not `test_only`"));
@@ -886,11 +1057,31 @@ fn module_client(item: &ItemMod, env: &Env) -> syn::Result<Client> {
             "`#[client]` goes on a module with its items inline",
         ));
     };
+    if let Some(held) = inner.iter().find_map(|item| match item {
+        Item::Static(held) if find(&held.attrs, "export").is_some() => Some(held),
+        _ => None,
+    }) {
+        return Err(syn::Error::new_spanned(
+            &held.ident,
+            "an `#[export] static` goes outside a `#[client]` module",
+        ));
+    }
     let mut exports = Vec::new();
     for member in inner.iter().filter_map(module_exported) {
         exports.push(export(&member, &args, env, true)?);
     }
     refuse_gated_block(&item.attrs, &exports)?;
+    if args.placement == Placement::Entry
+        && let Some(export) = exports.iter().find(|export| !export.sync)
+    {
+        return Err(syn::Error::new_spanned(
+            &item.ident,
+            format!(
+                "`root`: `{}` is async, and a member of the entry's result is `sync`",
+                export.method
+            ),
+        ));
+    }
     Ok(Client {
         ty: item.ident.to_string(),
         module: true,
@@ -923,6 +1114,12 @@ fn client(item: &ItemImpl, env: &Env) -> syn::Result<Option<Client>> {
         )
     })?;
     not_a_host(&args, &item.self_ty)?;
+    if args.placement == Placement::Entry {
+        return Err(syn::Error::new_spanned(
+            &item.self_ty,
+            "`root` goes on a `#[client]` module",
+        ));
+    }
     if args.object && env.knows_objects() && !env.declares_object(&ty) {
         return Err(syn::Error::new_spanned(
             &item.self_ty,
@@ -948,7 +1145,11 @@ fn client(item: &ItemImpl, env: &Env) -> syn::Result<Option<Client>> {
     }
     let mut exports = Vec::new();
     for member in item.items.iter().filter_map(exported) {
-        exports.push(export(&member, &args, env, false)?);
+        exports.push(if args.object {
+            object_export(member, &ty, &args, env)?
+        } else {
+            export(&member, &args, env, false)?
+        });
     }
     refuse_gated_block(&item.attrs, &exports)?;
     Ok(Some(Client {
@@ -960,6 +1161,48 @@ fn client(item: &ItemImpl, env: &Env) -> syn::Result<Option<Client>> {
         exports,
         options: options(item)?,
     }))
+}
+
+/// An export of an object type's impl. `Self` in its return type is the type,
+/// and a function with no receiver is a static of the class that returns it.
+fn object_export(
+    mut member: Member<'_>,
+    ty: &str,
+    args: &ClientArgs,
+    env: &Env,
+) -> syn::Result<Export> {
+    if let ReturnType::Type(_, output) = &mut member.sig.output {
+        **output = syn::parse2(naming_self(output.to_token_stream(), ty))?;
+    }
+    let read = export(&member, args, env, false)?;
+    let makes_itself = matches!(&read.ret, Return::Object { name, .. } if name == ty);
+    if read.shape != Shape::Method && !(read.shape == Shape::Function && makes_itself) {
+        return Err(syn::Error::new_spanned(
+            &member.sig.ident,
+            "a static of an object type is an `#[export(sync)]` function that returns `Self` or \
+             `Result<Self, E>`",
+        ));
+    }
+    Ok(read)
+}
+
+/// `tokens` with each `Self` spelled as `ty`.
+fn naming_self(tokens: proc_macro2::TokenStream, ty: &str) -> proc_macro2::TokenStream {
+    use proc_macro2::{Group, TokenTree};
+    tokens
+        .into_iter()
+        .map(|tree| match tree {
+            TokenTree::Ident(ident) if ident == "Self" => {
+                TokenTree::Ident(Ident::new(ty, ident.span()))
+            }
+            TokenTree::Group(group) => {
+                let mut named = Group::new(group.delimiter(), naming_self(group.stream(), ty));
+                named.set_span(group.span());
+                TokenTree::Group(named)
+            }
+            other => other,
+        })
+        .collect()
 }
 
 fn not_a_host(args: &ClientArgs, at: &impl ToTokens) -> syn::Result<()> {
@@ -1094,19 +1337,61 @@ fn input_of(
     }
 }
 
+/// Whether `ty` names `CallEnv`, by value or by reference.
+#[must_use]
+pub fn is_call_env(ty: &Type) -> bool {
+    match ty {
+        Type::Reference(reference) => is_call_env(&reference.elem),
+        Type::Path(path) => path
+            .path
+            .segments
+            .last()
+            .is_some_and(|segment| segment.ident == "CallEnv"),
+        _ => false,
+    }
+}
+
+/// The exports of `client` among `signatures` that take a `CallEnv`.
+fn env_exports<'a>(
+    client: &Client,
+    signatures: impl Iterator<Item = &'a Signature>,
+) -> Vec<(String, String)> {
+    signatures
+        .filter(
+            |sig| matches!(sig.inputs.last(), Some(FnArg::Typed(last)) if is_call_env(&last.ty)),
+        )
+        .map(|sig| sig.ident.to_string())
+        .filter(|method| client.exports.iter().any(|export| export.method == *method))
+        .map(|method| (client.ty.clone(), method))
+        .collect()
+}
+
 /// An export's parameters, and the types of those that are neither an object
-/// nor a host interface.
+/// nor a host interface. A `CallEnv` is neither listed: it is the last
+/// parameter of a synchronous function with no receiver.
 fn export_params<'a>(
     sig: &'a Signature,
     sync: bool,
+    free: bool,
     env: &Env,
 ) -> syn::Result<(Vec<Param>, Vec<&'a Type>)> {
     let mut params = Vec::new();
     let mut param_types = Vec::new();
-    for input in &sig.inputs {
+    for (index, input) in sig.inputs.iter().enumerate() {
         let FnArg::Typed(typed) = input else {
             continue;
         };
+        if is_call_env(&typed.ty) {
+            let last = index + 1 == sig.inputs.len();
+            if !(sync && free && last) || matches!(*typed.ty, Type::Reference(_)) {
+                return Err(syn::Error::new_spanned(
+                    typed,
+                    "a `CallEnv` is taken by value, as the last parameter of a synchronous \
+                     export with no receiver",
+                ));
+            }
+            continue;
+        }
         let object = env.object_ref(&typed.ty).is_some();
         let host = Env::host_param(&typed.ty).is_some();
         if host && !sync {
@@ -1196,6 +1481,267 @@ fn refuse_gated_block(attrs: &[Attribute], exports: &[Export]) -> syn::Result<()
     }
 }
 
+fn root_args(attrs: &[Attribute]) -> syn::Result<bool> {
+    let attr = find(attrs, "client").expect("the caller found it");
+    Ok(ClientArgs::parse(tokens(attr)?)?.placement == Placement::Entry)
+}
+
+/// A root member hangs on the entry's result, which only a crate with an
+/// instance client has.
+fn rooted_entry(model: &Model) -> syn::Result<()> {
+    let entry = model
+        .clients
+        .iter()
+        .any(|client| !client.module && !client.object);
+    match model.roots.first() {
+        Some(root) if !entry => Err(syn::Error::new(
+            proc_macro2::Span::call_site(),
+            format!("`root` on `{root}`: the crate has no instance `#[client]`, so no entry"),
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// Reads an `#[export] pub static NAME: T`; the macro and the generator share
+/// this parse.
+///
+/// # Errors
+///
+/// An argument, a static that is not `pub` or is `mut`, a name that is not
+/// `SCREAMING_SNAKE`, or a type that is not a bare name.
+pub fn static_object(item: &syn::ItemStatic, attr: &Attribute) -> syn::Result<StaticObject> {
+    let name = item.ident.to_string();
+    let refuse = |reason: &str| {
+        Err(syn::Error::new_spanned(
+            &item.ident,
+            format!("`#[export]` on the static `{name}`: {reason}"),
+        ))
+    };
+    if !matches!(attr.meta, syn::Meta::Path(_)) {
+        return refuse("a static takes a bare `#[export]`");
+    }
+    if !matches!(item.vis, syn::Visibility::Public(_))
+        || !matches!(item.mutability, syn::StaticMutability::None)
+    {
+        return refuse("it is a `pub static`, never `mut`");
+    }
+    let screaming = name.starts_with(|c: char| c.is_ascii_uppercase())
+        && !name.ends_with('_')
+        && !name.contains("__")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+    if !screaming {
+        return refuse("the name is `SCREAMING_SNAKE`");
+    }
+    match &*item.ty {
+        syn::Type::Path(path) if path.qself.is_none() => match path.path.get_ident() {
+            Some(ty) => Ok(StaticObject {
+                ty: ty.to_string(),
+                name,
+            }),
+            None => refuse("its type is the bare name of a `#[client(object)]` type"),
+        },
+        _ => refuse("its type is the bare name of a `#[client(object)]` type"),
+    }
+}
+
+/// Each static holds an object that has a class: a `#[client(object)]` type
+/// with a `#[client(object)]` impl.
+fn held_statics(model: &Model) -> syn::Result<()> {
+    for held in &model.statics {
+        let classed = model
+            .clients
+            .iter()
+            .any(|client| client.object && client.ty == held.ty);
+        if !model.is_object(&held.ty) || !classed {
+            return Err(syn::Error::new(
+                proc_macro2::Span::call_site(),
+                format!(
+                    "`#[export]` on the static `{}`: `{}` is not a `#[client(object)]` type with a \
+                     `#[client(object)]` impl",
+                    held.name, held.ty
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Each function of `module` that carries `#[export]`, with the attribute and
+/// its arguments.
+fn export_fns(
+    module: &syn::ItemMod,
+) -> syn::Result<Vec<(&syn::ItemFn, &syn::Attribute, ExportArgs)>> {
+    let mut found = Vec::new();
+    for item in module.content.iter().flat_map(|(_, items)| items) {
+        let Item::Fn(function) = item else { continue };
+        let Some(attr) = find(&function.attrs, "export") else {
+            continue;
+        };
+        found.push((function, attr, ExportArgs::parse(tokens(attr)?)?));
+    }
+    Ok(found)
+}
+
+fn bins(module: &syn::ItemMod) -> syn::Result<Vec<Bin>> {
+    let mut found = Vec::new();
+    for (function, attr, args) in export_fns(module)? {
+        let Some(name) = args.bin else { continue };
+        let refuse = |reason: &str| Err(syn::Error::new_spanned(attr, reason));
+        let spelled = name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+        if !spelled || name.is_empty() || name.starts_with('-') {
+            return refuse("a `bin` name matches `^[a-z0-9][a-z0-9-]*$`");
+        }
+        if args.sync || function.sig.asyncness.is_none() {
+            return refuse("`bin` goes on a free `async fn` of a `#[client]` module");
+        }
+        if args.audience == ExportAudience::TestOnly {
+            return refuse("a `bin` export is not `test_only`");
+        }
+        if args.js_name.is_some() {
+            return refuse("a `bin` export takes no `js_name`");
+        }
+        if args.opens.is_some() {
+            return refuse("a `bin` export answers a `BinOutcome`, so it takes no `opens`");
+        }
+        let argv = match function.sig.inputs.iter().collect::<Vec<_>>().as_slice() {
+            [syn::FnArg::Typed(param)] => {
+                matches!(&*param.ty, syn::Type::Path(path) if is_argv(&path.path))
+            }
+            _ => false,
+        };
+        if !argv {
+            return refuse("a `bin` export takes exactly one `Vec<String>`, the arguments");
+        }
+        found.push(Bin {
+            client: module.ident.to_string(),
+            method: function.sig.ident.to_string(),
+            name,
+        });
+    }
+    Ok(found)
+}
+
+fn is_argv(path: &syn::Path) -> bool {
+    let Some(vec) = path
+        .segments
+        .last()
+        .filter(|segment| segment.ident == "Vec")
+    else {
+        return false;
+    };
+    let syn::PathArguments::AngleBracketed(of) = &vec.arguments else {
+        return false;
+    };
+    matches!(
+        of.args.first(),
+        Some(syn::GenericArgument::Type(syn::Type::Path(item))) if item.path.is_ident("String")
+    )
+}
+
+/// The refusals of `bin` that need the whole crate: each name is one bin, and
+/// the export answers what the bin writes and exits with.
+fn runnable_bins(model: &Model) -> syn::Result<()> {
+    let mut names = std::collections::BTreeSet::new();
+    for bin in &model.bins {
+        let refuse = |reason: &str| {
+            Err(syn::Error::new(
+                proc_macro2::Span::call_site(),
+                format!("`bin` on `{}`: {reason}", bin.method),
+            ))
+        };
+        if !names.insert(bin.name.as_str()) {
+            return refuse("the name is already the bin of another export");
+        }
+        let answers = model
+            .clients
+            .iter()
+            .filter(|client| client.ty == bin.client)
+            .flat_map(|client| &client.exports)
+            .find(|export| export.method == bin.method)
+            .is_some_and(|export| {
+                matches!(
+                    &export.ret,
+                    Return::Result { ok: Wire::Message(message), .. }
+                        if message.full_name == BIN_OUTCOME
+                )
+            });
+        if !answers {
+            return refuse("it returns `Result<api_bones_sdk::BinOutcome, _>`");
+        }
+    }
+    Ok(())
+}
+
+fn openers(module: &syn::ItemMod) -> syn::Result<Vec<Opener>> {
+    let mut found = Vec::new();
+    for (function, attr, args) in export_fns(module)? {
+        if let Some(peer_crate) = args.opens {
+            if peer_crate.contains("::") {
+                return Err(syn::Error::new_spanned(
+                    attr,
+                    "`opens` names a crate, not a path",
+                ));
+            }
+            found.push(Opener {
+                client: module.ident.to_string(),
+                method: function.sig.ident.to_string(),
+                peer_crate,
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// The refusals of `opens` that need the whole crate: the answer is a
+/// credential object that tells its base URL.
+fn opened_credentials(model: &Model) -> syn::Result<()> {
+    for opener in &model.openers {
+        let refuse = |reason: String| {
+            Err(syn::Error::new(
+                proc_macro2::Span::call_site(),
+                format!("`opens` on `{}`: {reason}", opener.method),
+            ))
+        };
+        let answered = model
+            .clients
+            .iter()
+            .filter(|client| client.ty == opener.client)
+            .flat_map(|client| &client.exports)
+            .find(|export| export.method == opener.method)
+            .and_then(|export| match &export.ret {
+                Return::Object { name, .. } => Some(name),
+                _ => None,
+            });
+        let Some(name) = answered.filter(|name| model.is_credential_object(name)) else {
+            return refuse(
+                "it answers a `#[client(object, credential)]` type of this crate".to_owned(),
+            );
+        };
+        let tells = model
+            .clients
+            .iter()
+            .filter(|client| &client.ty == name)
+            .flat_map(|client| &client.exports)
+            .any(|export| {
+                export.method == "base_url"
+                    && export.sync
+                    && export.shape == Shape::Method
+                    && export.input.params().is_empty()
+                    && matches!(export.ret, Return::Value(_))
+            });
+        if !tells {
+            return refuse(format!(
+                "`{name}` has no `#[export(sync)] fn base_url(&self) -> String`"
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn export(
     member: &Member<'_>,
     client: &ClientArgs,
@@ -1208,6 +1754,12 @@ fn export(
         return Err(syn::Error::new_spanned(
             &sig.ident,
             "a constant export is `#[export(sync)]`: it has no endpoint to call",
+        ));
+    }
+    if member.constant.is_some() && args.js_name.is_some() {
+        return Err(syn::Error::new_spanned(
+            &sig.ident,
+            "a constant export takes no `js_name`",
         ));
     }
     let is_async = sig.asyncness.is_some();
@@ -1246,12 +1798,13 @@ fn export(
                 "an export takes `&self`, not `self` or `&mut self`: `#[client]` is `Clone` over an `Arc`, so keep mutable state in shared storage behind `&self`, for example `Arc<Mutex<_>>` or `RwLock`",
             ));
         }
-        None if args.sync => Shape::Function,
+        None if args.sync || (in_module && handle.is_none()) => Shape::Function,
         None => {
             return Err(syn::Error::new_spanned(
                 &sig.ident,
-                "an async export takes `&self`: a function with no receiver is `#[export(sync)]`, \
-                 and an async one, or one that returns a handle, belongs on a method of a client",
+                "an async export takes `&self` or is a free function of a `#[client]` module \
+                 answering a value or an object: an associated function, or one that returns a \
+                 handle, belongs on a method of a client",
             ));
         }
     };
@@ -1261,7 +1814,13 @@ fn export(
             "a function of a `#[client]` module has no receiver",
         ));
     }
-    let (params, param_types) = export_params(sig, args.sync, env)?;
+    if args.opens.is_some() && !(shape == Shape::Function && is_async) {
+        return Err(syn::Error::new_spanned(
+            sig,
+            "`opens` goes on a free `async fn` of a `#[client]` module",
+        ));
+    }
+    let (params, param_types) = export_params(sig, args.sync, shape == Shape::Function, env)?;
     let method = sig.ident.to_string();
     let data = params.iter().filter(|param| param.is_field()).count();
     let wire = args_message(&sig.ident, &method, &args, client, data > 0)?;
@@ -1283,11 +1842,96 @@ fn export(
         ret,
         method,
         gate: gate_of(member, args.audience)?,
+        js_name: args.js_name,
     })
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_object_has_statics_and_fluent_methods_that_return_itself() {
+        let source = |member: &str| {
+            format!(
+                "#[client(object)] pub struct W;\n\
+                 #[client(object, surface = \"s\")] impl W {{ {member} }}"
+            )
+        };
+        for (member, shape) in [
+            (
+                "#[export(sync)] pub fn new() -> Self { body() }",
+                super::Shape::Function,
+            ),
+            (
+                "#[export(sync)] pub fn parse() -> Result<Self, Error> { body() }",
+                super::Shape::Function,
+            ),
+            (
+                "#[export(sync)] pub fn with(&self) -> Self { body() }",
+                super::Shape::Method,
+            ),
+        ] {
+            let model = super::Model::from_source(&source(member)).expect(member);
+            let export = &model.clients[0].exports[0];
+            assert_eq!(export.shape, shape, "{member}");
+            assert!(
+                matches!(&export.ret, super::Return::Object { name, .. } if name == "W"),
+                "{member}"
+            );
+        }
+        for member in [
+            "#[export(sync)] pub fn size() -> u32 { body() }",
+            "#[export(sync)] pub const LIMIT: u32 = 1;",
+        ] {
+            let refused = super::Model::from_source(&source(member)).expect_err(member);
+            assert!(
+                refused.to_string().contains("a static of an object type"),
+                "{member}: {refused}"
+            );
+        }
+        super::Model::from_source(&source("#[export] pub async fn open() -> Self { body() }"))
+            .expect_err("an async associated function");
+    }
+
+    #[test]
+    fn a_js_name_renames_a_function_and_is_refused_on_a_constant() {
+        let source = |member: &str| format!("#[client(surface = \"s\")] impl C {{ {member} }}");
+        let model = super::Model::from_source(&source(
+            "#[export(sync, js_name = \"default\")] pub fn default_policy(&self) -> u32 { body() }",
+        ))
+        .expect("a model");
+        assert_eq!(model.clients[0].exports[0].typescript_name(), "default");
+        let refused = super::Model::from_source(&source(
+            "#[export(sync, js_name = \"top\")] pub const LIMIT: u32 = 1;",
+        ))
+        .expect_err("a constant");
+        assert!(
+            refused.to_string().contains("takes no `js_name`"),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn a_pub_field_of_an_object_holds_a_classed_object() {
+        let source = |field: &str| {
+            format!(
+                "#[client(object)] pub struct Sdk {{ {field}, seen: u32 }}\n\
+                 #[client(object)] pub struct Auth;\n\
+                 #[client(object, surface = \"s\")] impl Sdk {{}}\n\
+                 #[client(object, surface = \"s\")] impl Auth {{}}"
+            )
+        };
+        let model = super::Model::from_source(&source("pub auth: Auth")).expect("a model");
+        let held: Vec<_> = model
+            .object_fields
+            .iter()
+            .map(|f| (f.ty.as_str(), f.name.as_str(), f.of.as_str()))
+            .collect();
+        assert_eq!(held, [("Sdk", "auth", "Auth")]);
+        for refused in ["pub auth: u32", "pub auth: Option<Auth>"] {
+            super::Model::from_source(&source(refused)).expect_err(refused);
+        }
+    }
+
     use super::*;
     use crate::ty::{ErrorRef, HandleKind, Wrapper};
 
@@ -1820,6 +2464,45 @@ mod tests {
     }
 
     #[test]
+    fn a_client_module_holds_an_async_function_with_no_native_binding() {
+        let model = Model::from_source(
+            "#[client(surface = \"s\")] mod m { #[export] pub async fn f() -> Result<(), Error> { body() } }",
+        )
+        .expect("an async module function");
+        let export = &model.clients[0].exports[0];
+        assert_eq!(export.shape, Shape::Function);
+        assert!(!export.sync);
+        assert_eq!(
+            export.ffi_unsupported(),
+            Some(FfiUnsupported::AsyncFunction)
+        );
+    }
+
+    #[test]
+    fn opens_is_read_and_refused_where_it_cannot_be_opened() {
+        let source = |marker: &str, base: &str| {
+            format!(
+                "{marker} pub struct Session; \
+                 #[client(object, surface = \"s\")] impl Session {{ {base} }} \
+                 #[client(surface = \"s\")] mod m {{ #[export(opens = peer_sdk)] \
+                 pub async fn open() -> Result<Session, Error> {{ body() }} }}"
+            )
+        };
+        let credential = "#[client(object, credential)]";
+        let base = "#[export(sync)] pub fn base_url(&self) -> String { body() }";
+        let model = Model::from_source(&source(credential, base)).expect("an opener");
+        assert_eq!(model.openers[0].peer_crate, "peer_sdk");
+        assert!(refused(&source("#[client(object)]", base)).contains("credential"));
+        assert!(refused(&source(credential, "")).contains("base_url"));
+        assert!(
+            export_refused(
+                "#[export(opens = peer_sdk)] async fn go(&self) -> Result<(), Error> { body() }"
+            )
+            .contains("free `async fn`")
+        );
+    }
+
+    #[test]
     fn a_client_module_refuses_what_a_module_cannot_hold() {
         let module = |body: &str| {
             refused(&format!(
@@ -1827,7 +2510,7 @@ mod tests {
             ))
         };
         assert!(
-            module("#[export] async fn f() -> Result<(), Error> { body() }")
+            module("#[export] async fn f() -> Stream<generated::p::v1::R> { body() }")
                 .contains("belongs on a method")
         );
         assert!(module("#[export(sync)] fn f(&self) {}").contains("no receiver"));
@@ -2171,6 +2854,123 @@ mod tests {
         ] {
             let message = refused(source);
             assert!(message.contains(why), "{source}: {message}");
+        }
+    }
+
+    #[test]
+    fn a_bin_is_read_and_refused_where_it_cannot_run() {
+        let read = |export: &str| {
+            Model::from_source(&format!(
+                "#[client(surface = \"s\", proto = generated::c::v1)] mod m {{ {export} }}"
+            ))
+        };
+        let run = "pub async fn run(args: Vec<String>) -> Result<api_bones_sdk::BinOutcome, Error> { body() }";
+        let model = read(&format!("#[export(bin = \"do-it\")] {run}")).expect("model");
+        assert_eq!(model.bins[0].name, "do-it");
+        for refused in [
+            format!("#[export(bin = \"Do\")] {run}"),
+            format!(
+                "#[export(bin = \"a\")] {run} #[export(bin = \"a\")] {}",
+                run.replace("fn run", "fn again")
+            ),
+            format!(
+                "#[export(bin = \"a\")] {}",
+                run.replace("args: Vec<String>", "args: String")
+            ),
+            format!(
+                "#[export(bin = \"a\")] {}",
+                run.replace("api_bones_sdk::BinOutcome", "()")
+            ),
+        ] {
+            assert!(read(&refused).is_err(), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_sync_export_answers_an_optional_scalar_and_nothing_else_optional() {
+        let read = |method: &str| {
+            Model::from_source(&format!(
+                "#[client(object)] struct Store; \
+                 #[client(object, surface = \"s\")] impl Store {{ {method} }}"
+            ))
+        };
+        let model =
+            read("#[export(sync)] pub fn get(&self) -> Option<String> { None }").expect("model");
+        let get = &model.clients[0].exports[0];
+        assert_eq!(get.ret, Return::Optional(Wire::Wrapper(Wrapper::String)));
+        assert_eq!(get.ffi_unsupported(), Some(FfiUnsupported::OptionalReturn));
+        for refused in [
+            "#[export] pub async fn get(&self) -> Option<String> { None }",
+            "#[export(sync)] pub fn get(&self) -> Option<()> { None }",
+            "#[export(sync)] pub fn get(&self) -> Option<pb::v1::Widget> { None }",
+            "#[export(sync)] pub fn get(&self) -> Option<Option<u32>> { None }",
+        ] {
+            assert!(read(refused).is_err(), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_root_module_is_read_and_refused_off_a_sync_module_beside_an_entry() {
+        let entry = "#[client(surface = \"s\")] impl Widgets { #[export(sync)] pub fn ready(&self) -> bool { body() } }";
+        let root = "#[client(surface = \"s\", root)] mod reads { #[export(sync)] pub fn one() -> bool { body() } }";
+        let model = Model::from_source(&format!("{entry} {root}")).expect("model");
+        assert_eq!(model.roots, ["reads"]);
+        for refused in [
+            root.to_owned(),
+            format!(
+                "{entry} {}",
+                root.replace("#[export(sync)]", "#[export(local)]")
+                    .replace("pub fn", "pub async fn")
+            ),
+            entry.replace("surface = \"s\"", "surface = \"s\", root"),
+        ] {
+            assert!(Model::from_source(&refused).is_err(), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_call_env_ends_a_sync_free_export_and_is_not_among_its_parameters() {
+        let read = |export: &str| {
+            Model::from_source(&format!(
+                "#[client(surface = \"s\", proto = generated::c::v1)] mod m {{ {export} }}"
+            ))
+        };
+        let model =
+            read("#[export(sync)] pub fn ready(env: CallEnv) -> bool { body() }").expect("model");
+        assert_eq!(model.env_exports, [("m".to_owned(), "ready".to_owned())]);
+        assert_eq!(model.clients[0].exports[0].input.params(), []);
+        for refused in [
+            "#[export(sync)] pub fn ready(env: &CallEnv) -> bool { body() }",
+            "#[export] pub async fn ready(env: CallEnv) -> Result<(), Error> { body() }",
+            "#[export(sync, args = generated::c::v1::A)] pub fn ready(env: CallEnv, a: u32) -> bool { body() }",
+        ] {
+            assert!(read(refused).is_err(), "{refused}");
+        }
+        let method = "#[client(surface = \"s\")] impl C { #[export(sync)] pub fn ready(&self, env: CallEnv) -> bool { body() } }";
+        assert!(Model::from_source(method).is_err());
+    }
+
+    #[test]
+    fn a_static_object_is_read_and_refused_where_it_has_no_class() {
+        let read = |held: &str| {
+            Model::from_source(&format!(
+                "#[client(object)] struct Store; \
+                 #[client(object, surface = \"s\")] impl Store {{ #[export(sync)] pub fn ready(&self) -> bool {{ body() }} }} \
+                 {held}"
+            ))
+        };
+        let model = read("#[export] pub static TOKEN_STORE: Store = Store;").expect("model");
+        assert_eq!(model.statics[0].name, "TOKEN_STORE");
+        assert_eq!(model.statics[0].ty, "Store");
+        for refused in [
+            "#[export(sync)] pub static A: Store = Store;",
+            "#[export] static A: Store = Store;",
+            "#[export] pub static mut A: Store = Store;",
+            "#[export] pub static Store_a: Store = Store;",
+            "#[export] pub static A: u32 = 1;",
+            "#[client(surface = \"s\")] mod m { #[export] pub static A: Store = Store; }",
+        ] {
+            assert!(read(refused).is_err(), "{refused}");
         }
     }
 }

@@ -128,6 +128,8 @@ class SteppedContextManager extends AsyncLocalStorageContextManager {
 
 /** The runtime objects a Given hands over (`sink`, `list`, `lazy`) are read by the When that calls them. */
 interface RuntimeWorld extends World {
+  navigationHost?: ReturnType<typeof hostOf>;
+  navigationReceived?: string[];
   callError?: CallErrorInit;
   rejection?: unknown;
   parsed?: unknown;
@@ -1076,6 +1078,20 @@ When("the answer is sealed with the redaction table of its type", function (this
   this.claim = sealRedacted(claimRedactions, answeredClaim(this));
 });
 
+When("the answer is sealed with a redaction table that omits its run token", function (this: RuntimeWorld) {
+  const omitting: Redactions = {
+    ...claimRedactions,
+    "runtime.v1.Claim": { ...claimRedactions["runtime.v1.Claim"], redacted: [{ name: "runToken", omit: true }] },
+  };
+  this.claim = sealRedacted(omitting, answeredClaim(this));
+});
+
+Then("neither its JSON nor its inspect output names {string}", function (this: RuntimeWorld, member: string) {
+  for (const out of printsOf(answeredClaim(this))) {
+    assert.ok(out.includes("automation-7") && !out.includes(member), out);
+  }
+});
+
 Then("its JSON and its inspect output show {string} and {string}", function (this: RuntimeWorld, first: string, second: string) {
   for (const out of printsOf(answeredClaim(this))) {
     assert.ok(out.includes(first) && out.includes(second), out);
@@ -1144,3 +1160,31 @@ Then(
     assert.equal(written.expires.seconds, seconds);
   },
 );
+
+When("a client's host is built from a session that names no navigation", function (this: RuntimeWorld) {
+  const host = hostOf({ credential: "anonymous" }, new JsSpanSink());
+  this.navigationHost = host;
+});
+
+When("a client's host is built from a session whose navigation records addresses", function (this: RuntimeWorld) {
+  const received: string[] = [];
+  const session = { credential: "anonymous" as const, hostIo: { navigate: (href: string) => void received.push(href) } };
+  this.navigationReceived = received;
+  const host = hostOf(session, new JsSpanSink());
+  this.navigationHost = host;
+});
+
+When("the core asks that host to navigate to {string}", function (this: RuntimeWorld, href: string) {
+  assert.ok(this.navigationHost?.navigate, "the host offers the core a navigation");
+  this.navigationHost.navigate(href);
+});
+
+Then("the host offers the core no navigation", function (this: RuntimeWorld) {
+  assert.ok(this.navigationHost !== undefined, "no host built");
+  assert.equal(this.navigationHost.navigate, null);
+});
+
+Then("the session's navigation received {string}", function (this: RuntimeWorld, href: string) {
+  assert.equal(typeof this.navigationHost?.navigate, "function");
+  assert.deepEqual(this.navigationReceived, [href]);
+});

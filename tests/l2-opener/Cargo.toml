@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: MIT
+#
+# The proof of `#[export(opens = ..)]`: a crate with no client of its own whose
+# export answers the test service SDK opened on a credential object. Apart from
+# tests/l2 because a crate that opens a peer has no instance client.
+[package]
+name = "api-bones-test-service-opener"
+version = "0.0.0"
+publish = false
+edition = "2024"
+authors = ["Gregoire Salingue"]
+license = "MIT"
+description = "Opens the api-bones test service SDK on a credential object."
+repository = "https://github.com/brefwiz/api-bones"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# The gates `api-bones-sdk-gen features` derives from the exports below.
+# api-bones-sdk-gen features: begin
+sdk-all = []
+sdk-m-base_url = []
+sdk-m-echo_bin = []
+sdk-m-env_answer = []
+sdk-m-get = []
+sdk-m-is_empty = []
+sdk-m-open_session_as = []
+sdk-m-set = []
+sdk-sdk-call-env = []
+sdk-sdk-npm-bin = []
+sdk-sdk-object-property = []
+sdk-sdk-peer-opener = []
+sdk-sdk-static-object = []
+wasm = ["api-bones-sdk/wasm"]
+# api-bones-sdk-gen features: end
+uniffi = ["dep:api-bones-sdk-ffi", "dep:uniffi"]
+testkit = ["api-bones-sdk/testkit"]
+
+[dependencies]
+api-bones-batch = { path = "../../api-bones-batch" }
+api-bones-sdk = { path = "../../api-bones-sdk" }
+api-bones-sdk-macros = { path = "../../api-bones-sdk-macros" }
+buffa = "0.9"
+
+# The peer SDK a Rust caller opens on the credential object. A wasm wrapper
+# links no other crate's exports: TypeScript opens the peer's package.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+api-bones-test-service-l2 = { path = "../l2" }
+api-bones-sdk-ffi = { path = "../../api-bones-sdk-ffi", optional = true }
+uniffi = { version = "0.31", features = ["tokio"], optional = true }
+
+[build-dependencies]
+connectrpc-build = { version = "0.9", default-features = false }
+protox = "0.9"

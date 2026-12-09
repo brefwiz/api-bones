@@ -130,6 +130,14 @@ message WireFacts {
   PresentedIdentity presented = 9;
   // Set only when error_code is CERTIFICATE_REFUSED.
   CertificateFault certificate = 10;
+  // The hop headers of a non-Connect HTTP 5xx; empty for any other failure.
+  repeated HopHeader hop_headers = 11;
+}
+
+// A response header naming a hop on the path.
+message HopHeader {
+  string name = 1;
+  string value = 2;
 }
 
 message PresentedIdentity {
@@ -312,4 +320,11 @@ message CookieJarState {
   string origin = 1;
   repeated Cookie cookies = 2;
   optional string csrf_token = 3;
+}
+
+// What an export run as a command line tool writes and exits with.
+message BinOutcome {
+  string stdout = 1;
+  string stderr = 2;
+  int32 exit_code = 3;
 }

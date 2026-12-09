@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 
 import { Given, Then, When } from "@cucumber/cucumber";
-import { apiBonesSdk, stockErrorOverloadedArgs, stockErrorShortArgs, widgetErrorWidgetEmbargoedArgs, widgetErrorWidgetLockedArgs } from "@brefwiz/api-bones-test-service-sdk";
+import { apiBonesSdk, stockErrorCodeOf, stockErrorOverloadedArgs, stockErrorShortArgs, widgetErrorCodeOf, widgetErrorWidgetEmbargoedArgs, widgetErrorWidgetLockedArgs } from "@brefwiz/api-bones-test-service-sdk";
 
 import { refusalOf } from "./shared_steps.ts";
 import type { SdkCallWorld } from "./sdk_call.ts";
@@ -62,4 +62,20 @@ Then("the refusal {string} reads no stock arguments", function (this: SdkCallWor
   assert.equal(refusalOf(this).code, code);
   assert.equal(stockErrorShortArgs(this.refusal), undefined);
   assert.equal(stockErrorOverloadedArgs(this.refusal), undefined);
+});
+
+Then("the refusal reads the widget code {string}", function (this: SdkCallWorld, code: string) {
+  assert.equal(widgetErrorCodeOf(this.refusal), code);
+});
+
+Then("the refusal reads no widget code", function (this: SdkCallWorld) {
+  assert.equal(widgetErrorCodeOf(this.refusal), undefined);
+});
+
+Then("the refusal reads the stock code {string}", function (this: SdkCallWorld, code: string) {
+  assert.equal(stockErrorCodeOf(this.refusal), code);
+});
+
+Then("the refusal reads no stock code", function (this: SdkCallWorld) {
+  assert.equal(stockErrorCodeOf(this.refusal), undefined);
 });

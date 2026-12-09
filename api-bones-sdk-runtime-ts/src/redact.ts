@@ -5,11 +5,13 @@ const REDACTED = "[redacted]";
 
 const INSPECT = Symbol.for("nodejs.util.inspect.custom");
 
-/** One member of a message: its property, the property of the declared oneof that holds it, if one does, and whether it is repeated or a map. */
+/** One member of a message: its property, the property of the declared oneof that holds it, if one does, whether it is repeated or a map, and whether print leaves it out. */
 export interface RedactionMember {
   readonly name: string;
   readonly oneof?: string;
   readonly shape?: "list" | "map";
+  /** A redacted member that print leaves out instead of showing a placeholder. */
+  readonly omit?: boolean;
 }
 
 /** The members of one message type that are redacted, and those that nest a message holding a redacted field. */
@@ -52,6 +54,10 @@ function printable(message: Members, redacted: readonly RedactionMember[]): Memb
   for (const member of redacted) {
     const value = read(message, member);
     if (value === undefined) continue;
+    if (member.omit) {
+      delete copy[member.oneof ?? member.name];
+      continue;
+    }
     const hidden = each(value, member.shape, () => REDACTED);
     if (member.oneof === undefined) copy[member.name] = hidden;
     else copy[member.oneof] = { case: member.name, value: hidden };
@@ -61,7 +67,8 @@ function printable(message: Members, redacted: readonly RedactionMember[]): Memb
 
 /**
  * Answers `message` itself, which `JSON.stringify` and Node's `util.inspect`
- * then print with every redacted field, here and in nested messages, replaced.
+ * then print with every redacted field, here and in nested messages, replaced,
+ * or left out where its member says `omit`.
  * `JSON.stringify` writes each `bigint` as its decimal string.
  * The hooks are not enumerable, so the binary encoding and equality are those
  * of the message without them, and every field still reads as its value. A

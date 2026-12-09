@@ -1,6 +1,6 @@
 # Makefile for api-bones
 
-.PHONY: help fmt ci-format ci-lint ci-no-std ci-wasm ci-wasm-test ci-ffi-golden ci-e2e-ffi-lane ci-e2e-kotlin-lane ci-e2e-typescript-lane ci-test ci-e2e-rust e2e-contract-rust e2e-lane-rust e2e-lane-kotlin ci-coverage \
+.PHONY: help fmt ci-format ci-lint ci-no-std ci-wasm ci-wasm-test ci-node-exchange-test ci-ffi-golden ci-e2e-ffi-lane ci-e2e-kotlin-lane ci-e2e-typescript-lane ci-test ci-e2e-rust e2e-contract-rust e2e-lane-rust e2e-lane-kotlin ci-coverage \
 	ci-sdk-publish-rust-dry-run ci-sdk-publish-typescript-dry-run ci-audit ci-deny build clean \
 	proto-lint proto-breaking ci-release-readiness spec-check \
 	ci-build-check library-darwin-tree-check sdk-e2e-check sdk-e2e-prebuild sc-001-check ci-doc \
@@ -31,7 +31,7 @@ include build/brefwiz-codegen.mk
 # unit tests (the reference dispatcher, the runner contract) are ordinary lib
 # tests and stay in the archive; the steps it includes are test code, which
 # cargo-llvm-cov leaves out of the report for sitting under `tests/`.
-COVERAGE_EXCLUDE := api-bones-contract-rust api-bones-sdk-call-contract-rust api-bones-internal-bdd api-bones-library-roots api-bones-wasm-test-server api-bones-test-service-l2
+COVERAGE_EXCLUDE := api-bones-contract-rust api-bones-sdk-call-contract-rust api-bones-internal-bdd api-bones-library-roots api-bones-wasm-test-server api-bones-test-service-l2 api-bones-test-service-opener
 COVERAGE_ALL_FEATURES := true
 COVERAGE_FAIL_UNDER_LINES := 96
 COVERAGE_FAIL_UNDER_FUNCTIONS := 96
@@ -41,6 +41,9 @@ COVERAGE_IGNORE_REGEX := api-bones-sdk-ffi/src/bin/
 
 include build/brefwiz-coverage-common.mk
 include build/brefwiz-coverage-split.mk
+
+# A failed instrumented compile names the rustc unit that exited non-zero.
+ci-coverage-archive: export CARGO_TERM_VERBOSE := true
 
 # The release guard of the lane harness; it adds itself to ci-ffi-golden.
 include mk/testkit-guard.mk
@@ -69,7 +72,16 @@ ci-lint: ci-no-std ci-wasm library-darwin-tree-check ## Run Clippy (CI — zero 
 	# Without --all-features, where tls-native-roots would win, so the bundled
 	# webpki root source compiles in each library crate.
 	cargo check --locked --keep-going -p api-bones-sdk -p api-bones-batch -p api-bones-page
-	cargo clippy --locked --keep-going --workspace --all-targets --all-features --no-deps -- -D warnings
+	: 'A failing run prints its diagnostic lines again last, where a log tail reads them.'
+	@log=$$(mktemp); \
+	if cargo clippy --locked --keep-going --workspace --all-targets --all-features --no-deps -- -D warnings >"$$log" 2>&1; then \
+		cat "$$log"; rm -f "$$log"; \
+	else \
+		rc=$$?; cat "$$log"; \
+		echo "==> ci-lint: clippy exited $$rc; its diagnostic lines:" >&2; \
+		grep -aE 'error|panicked|--> ' "$$log" | grep -av 'sccache-wrapper' | tail -n 120 >&2; \
+		rm -f "$$log"; exit $$rc; \
+	fi
 
 ci-doc: ## Check documentation builds with no broken intra-doc links (CI)
 	# Nothing else in this repo compiles documentation: ci-lint is clippy, which
@@ -88,33 +100,46 @@ ci-wasm: ## Build the runtime seam, the browser transport and the crates on them
 	cargo build --locked --keep-going --target wasm32-unknown-unknown -p api-bones-rt -p api-bones-transport -p api-bones-stream -p api-bones-page -p api-bones-batch -p api-bones-sdk --features wasm
 	cargo build --locked --keep-going --target wasm32-unknown-unknown -p api-bones-connect-l2 --features wasm,sdk-all
 
-ci-wasm-test: ## Run the api-bones-rt, fetch-transport and Node-exchange wasm-bindgen-test suites in Node (CI)
+# Starts the native Connect server (tests/wasm-server) the wasm suites call and
+# stops it, by the pid it recorded, when the recipe's shell exits. The server
+# writes its base URL to the address file once it listens; the suites read it
+# from API_BONES_TEST_SERVER.
+define start_wasm_test_server
+set -eu; \
+dir=$$(mktemp -d); \
+"$${CARGO_TARGET_DIR:-target}/debug/api-bones-wasm-test-server" --addr-file "$$dir/addr" & \
+pid=$$!; \
+trap 'kill $$pid 2>/dev/null || true; rm -rf "$$dir"' EXIT; \
+tries=0; \
+while [ ! -s "$$dir/addr" ]; do \
+	kill -0 $$pid 2>/dev/null || { echo "api-bones-wasm-test-server exited before it listened" >&2; exit 1; }; \
+	tries=$$((tries + 1)); \
+	[ $$tries -le 300 ] || { echo "api-bones-wasm-test-server did not write $$dir/addr within 30 s" >&2; exit 1; }; \
+	sleep 0.1; \
+done; \
+API_BONES_TEST_SERVER=$$(cat "$$dir/addr"); \
+export API_BONES_TEST_SERVER;
+endef
+
+ci-wasm-test: ## Run the api-bones-rt, fetch-transport and SDK wasm-bindgen-test suites in Node (CI)
 	# The runner is wasm-bindgen-test-runner from the CI image, which executes
-	# the module under Node when no browser is requested. The fetch suite calls
-	# a native Connect server (tests/wasm-server) that is built, started and
-	# stopped here: it writes its base URL to the address file once it listens,
-	# and the suite reads the URL from API_BONES_TEST_SERVER. The trap stops
-	# that one process by the pid this recipe recorded.
+	# the module under Node when no browser is requested.
 	cargo build --locked --keep-going -p api-bones-wasm-test-server
-	set -eu; \
-	dir=$$(mktemp -d); \
-	"$${CARGO_TARGET_DIR:-target}/debug/api-bones-wasm-test-server" --addr-file "$$dir/addr" & \
-	pid=$$!; \
-	trap 'kill $$pid 2>/dev/null || true; rm -rf "$$dir"' EXIT; \
-	tries=0; \
-	while [ ! -s "$$dir/addr" ]; do \
-		kill -0 $$pid 2>/dev/null || { echo "api-bones-wasm-test-server exited before it listened" >&2; exit 1; }; \
-		tries=$$((tries + 1)); \
-		[ $$tries -le 300 ] || { echo "api-bones-wasm-test-server did not write $$dir/addr within 30 s" >&2; exit 1; }; \
-		sleep 0.1; \
-	done; \
-	API_BONES_TEST_SERVER=$$(cat "$$dir/addr"); \
-	export API_BONES_TEST_SERVER; \
+	$(start_wasm_test_server) \
 	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-rt --test wasm; \
 	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-transport --test fetch_wasm; \
-	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-transport --features node-exchange,testkit --test node_wasm; \
 	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-sdk --features wasm --test call_wasm; \
 	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-sdk --features wasm,testkit --test call_wasm -- relay::
+
+ci-node-exchange-test: ## Run the Node-exchange wasm-bindgen-test suite against Postgres (CI)
+	cargo build --locked --keep-going -p api-bones-wasm-test-server
+	# The SQL cases run the runtime's own Node exchange, against the Postgres
+	# server DATABASE_URL names.
+	cd api-bones-sdk-runtime-ts && npm ci --ignore-scripts --no-audit --no-fund && \
+		npx tsc src/node-exchange.ts --outDir dist --module nodenext --target es2022 --types node --skipLibCheck
+	$(start_wasm_test_server) \
+	export API_BONES_NODE_EXCHANGE="$(CURDIR)/api-bones-sdk-runtime-ts/dist/node-exchange.js"; \
+	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-transport --features node-exchange,testkit --test node_wasm
 
 # The uniffi binding of the test service, generated from the built library and
 # compared with the tracked goldens, one directory per language. A golden that
@@ -307,7 +332,7 @@ LANE_TS_PROGRAM := tests/sdk-call/lane-typescript
 LANE_TS_DISPATCH := $(LANE_TS_PROGRAM)/LaneDispatch.ts
 LANE_TS_SOURCES := $(LANE_WORK)/typescript/src
 # Written by the wrapper build ts-test runs before the lane, at the paths they are committed under; tarred with the evidence so a run that moved them delivers them.
-LANE_TS_REGENERATED := api-bones-test-service-sdk-ts/l2-methods.json api-bones-test-service-sdk-ts/api-surface.d.ts
+LANE_TS_REGENERATED := api-bones-test-service-sdk-ts/l2-methods.json api-bones-test-service-sdk-ts/api-surface.d.ts api-bones-test-service-opener-ts/l2-methods.json api-bones-test-service-opener-ts/api-surface.d.ts
 LANE_TS_DIST := $(LANE_WORK)/typescript/dist
 LANE_TS_WRAPPER := $(LANE_WORK)/typescript/wrapper
 LANE_TS_GENERATED := $(LANE_TS_WRAPPER)/test-only/dist/generated-l2
@@ -453,6 +478,7 @@ e2e-contract-rust: ## The Gherkin contracts of api-bones-contract-rust (gate-e2e
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_retry_after
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test typed_fields
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test request_guard_factories
+	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test print_redaction
 
 # sdk-call-record comes first, so the generated suites exist and are tarred
 # before any gate below can stop the run. This target does not hold them
@@ -695,7 +721,7 @@ cds-lint: ## Validate .cds/workflows/ YAML via cdsctl — catches schema breakag
 # Debuginfo off, as the e2e lanes build: nothing debugs these runs.
 ci-ts: export CARGO_PROFILE_DEV_DEBUG := 0
 ci-ts: export CARGO_PROFILE_TEST_DEBUG := 0
-ci-ts: ts-lint ts-build ts-test ci-e2e-typescript-lane sdk-api-surface ## CI: the whole TypeScript lane in one target
+ci-ts: ci-node-exchange-test ts-lint ts-build ts-test ci-e2e-typescript-lane sdk-api-surface ## CI: the whole TypeScript lane in one target
 
 .PHONY: ci-jvm-sdk-smoke
 # Debuginfo off, as ci-ts builds: the smoke run reuses its test service build.
@@ -742,8 +768,9 @@ ts-build: ts-types-generate ## Build TypeScript packages
 .PHONY: l2-surface
 # Regenerates the generator-owned pinned surface that wrapper_ts_golden.rs
 # asserts; never hand-edit. Manual target, not part of any CI lane.
-l2-surface: ## Regenerate api-bones-test-service-sdk-ts/api-surface.d.ts from the wrapper generator
+l2-surface: ## Regenerate the test service and opener api-surface.d.ts from the wrapper generator
 	cargo run --locked -p api-bones-sdk-gen -- wrapper typescript --crate tests/l2 --spec SPEC.md --wasm-sha256 abababababababababababababababababababababababababababababababab --descriptor api-bones-test-service-ts/dist/contract.binpb --out api-bones-test-service-sdk-ts
+	cargo run --locked -p api-bones-sdk-gen -- wrapper typescript --crate tests/l2-opener --spec SPEC.md --wasm-sha256 abababababababababababababababababababababababababababababababab --descriptor api-bones-test-service-ts/dist/contract.binpb --out api-bones-test-service-opener-ts
 
 ts-test: ts-types-generate ## Test TypeScript packages
 	: 'Iterates the TEST set, which adds the contract lane. That lane consumes'
@@ -798,6 +825,8 @@ ts-test: ts-types-generate ## Test TypeScript packages
 		grep -nE '^(error|warning: unused)|could not compile|signal|Killed' "$$log" | head -40; \
 		tail -n 120 "$$log"; rm -f "$$log"; exit 1; \
 	fi
+	: 'The opener fixture depends on the built test-service wrapper, its peer.'
+	cargo run --locked -p api-bones-sdk-gen -- wrapper build-ts --crate tests/l2-opener --descriptor api-bones-test-service-ts/dist/contract.binpb --out api-bones-test-service-opener-ts
 	: 'The wire-facts contract calls TLS peers that fail on the wire, served by'
 	: 'a program of the test server crate that its steps start.'
 	cargo build --locked --keep-going -p api-bones-wasm-test-server --bin fault-peer
@@ -846,3 +875,4 @@ ci-sdk-autogenerate: ts-types-generate ## Generate canonical TypeScript typed-fi
 	cd api-bones-connect-ts && npm install --no-audit --no-fund && npm run build
 	cd api-bones-test-service-ts && npm install --no-audit --no-fund && npm run build
 	$(SDK_GEN) wrapper build-ts --crate tests/l2 --descriptor api-bones-test-service-ts/dist/contract.binpb --out api-bones-test-service-sdk-ts
+	$(SDK_GEN) wrapper build-ts --crate tests/l2-opener --descriptor api-bones-test-service-ts/dist/contract.binpb --out api-bones-test-service-opener-ts

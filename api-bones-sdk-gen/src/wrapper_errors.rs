@@ -237,6 +237,14 @@ service Widgets {
     }
 
     #[test]
+    fn an_error_enum_that_yields_no_code_is_refused() {
+        let empty = Model::from_source(r#"#[error(emitter = "svc")] pub enum CoreError {}"#)
+            .expect("a model");
+        let refused = error_codes(&empty, &compile("empty", PROTO), "t").expect_err("no code");
+        assert_eq!(refused.to_string(), "`CoreError` yields no error code");
+    }
+
+    #[test]
     fn every_language_reads_the_arguments_of_a_code_by_kind() {
         use crate::wrapper_kotlin::args_kt;
         use crate::wrapper_swift::args_swift;

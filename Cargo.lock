@@ -460,6 +460,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasm-bindgen-test",
@@ -480,6 +481,7 @@ dependencies = [
  "api-bones-sdk-interp",
  "api-bones-sdk-testkit",
  "api-bones-test-service-l2",
+ "api-bones-test-service-opener",
  "api-bones-transport",
  "brefwiz-cucumber-steps",
  "connectrpc",
@@ -714,6 +716,21 @@ dependencies = [
  "http",
  "protox",
  "serde",
+ "uniffi",
+]
+
+[[package]]
+name = "api-bones-test-service-opener"
+version = "0.0.0"
+dependencies = [
+ "api-bones-batch",
+ "api-bones-sdk",
+ "api-bones-sdk-ffi",
+ "api-bones-sdk-macros",
+ "api-bones-test-service-l2",
+ "buffa",
+ "connectrpc-build",
+ "protox",
  "uniffi",
 ]
 

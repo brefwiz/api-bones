@@ -460,7 +460,8 @@ mod browser {
         /// the origin through `durableStore`, `channel` and `onResume`, and
         /// `unauthenticated()` is told of each end once. Every call of the env shares the instance's one
         /// revision cache, in the caller's own slot. `locale()` names the
-        /// language of [`CallEnv::with_locale`]. Bind the env to its
+        /// language of [`CallEnv::with_locale`]. `navigate(href)` serves
+        /// [`CallEnv::navigate`]. Bind the env to its
         /// server with [`CallEnv::at`] before listing.
         #[must_use]
         pub fn from_host(host: JsValue) -> Self {
@@ -491,6 +492,7 @@ mod browser {
             let restated: Restated = Arc::new(move |()| client_identity(&stating));
             let signals = WebSignals::new(host.clone(), durable, Arc::clone(&notify));
             let speaking = host.clone();
+            let moving = host.clone();
             let env = Self::hosted(
                 credentials,
                 Arc::new(JsSink::new(host)),
@@ -513,6 +515,12 @@ mod browser {
                 ignore_rejection(&answer);
                 answer.as_string()
             });
+            let env = match function(&moving, "navigate") {
+                Some(navigate) => env.with_navigator(move |href| {
+                    navigate.call1(&moving, &JsValue::from_str(href)).is_ok()
+                }),
+                None => env,
+            };
             stores
                 .into_iter()
                 .fold(env, |env, (scope, store)| match store {

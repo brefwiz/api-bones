@@ -56,6 +56,16 @@ sdk_surfaces:
       swift:
         delivery: package
         packages: [ApiBonesTestService]
+  sdk-host-navigation:
+    targets:
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-test-service-sdk"]
+  sdk-runtime-sql:
+    targets:
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-test-service-sdk"]
   sdk-browser-host:
     l2_methods:
       contract.v1.SessionService/OpenSession:
@@ -72,6 +82,11 @@ sdk_surfaces:
         delivery: package
         packages: ["@brefwiz/api-bones-test-service-sdk"]
   sdk-host-interface:
+    targets:
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-test-service-sdk"]
+  sdk-root-members:
     targets:
       typescript:
         delivery: package

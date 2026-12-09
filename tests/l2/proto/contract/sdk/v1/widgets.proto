@@ -109,6 +109,47 @@ message RememberDraftArgs {
   string text = 1;
 }
 
+// The parameters of `WidgetsClient::move_page_to`.
+message MovePageToArgs {
+  string href = 1;
+}
+
+// The parameters of `SqlSession::connect_sql`.
+message ConnectSqlArgs {
+  string url = 1;
+  string label = 2;
+}
+
+// The parameters of `SqlSession::query_sql`.
+message QuerySqlArgs {
+  string sql = 1;
+  SqlCells params = 2;
+  uint32 within_ms = 3;
+}
+
+// One Postgres text value; unset is `NULL`.
+message SqlCell {
+  optional string text = 1;
+}
+
+// The values of one row, or the parameters of one statement.
+message SqlCells {
+  repeated SqlCell cells = 1;
+}
+
+// What a call on a `SqlSession` answered.
+message SqlOutcome {
+  // Empty on success, else the SQLSTATE or `CONNECT`, `CLOSED`, `TIMEOUT`,
+  // `UNAVAILABLE` or `IO`.
+  string failure = 1;
+  string detail = 2;
+  repeated string columns = 3;
+  repeated SqlCells rows = 4;
+  optional uint64 affected = 5;
+  // Why an ended connection was lost, when it was.
+  optional string lost = 6;
+}
+
 // The parameters of `SessionClient::hold_credential`.
 message HoldCredentialArgs {
   string subject = 1;

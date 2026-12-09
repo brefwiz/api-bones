@@ -57,6 +57,7 @@ pub type HostMessage<'a, M> = api_bones_rt::BoxFuture<'a, Result<M, HostUnavaila
 pub use api_bones_rt::NoRandomSource;
 /// The supertraits of a host interface an export may retain.
 pub use api_bones_rt::{MaybeSend, MaybeSync};
+pub use boundary::BinOutcome;
 pub use ctx::CallCtx;
 pub use error::{
     Arg, CALL_BUDGET_ELAPSED, CANCELED, EMITTER, Error, HANDLE_BUSY, HANDLE_FOREIGN,

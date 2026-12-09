@@ -93,6 +93,9 @@ const EXPORTS: readonly (readonly [string, string])[] = [
   ["api_bones__SessionClient__hold_pinned_credential", "sdk-credential-peers"],
   ["api_bones__SessionClient__open_session", "sdk-browser-host"],
   ["api_bones__SessionClient__who_am_i", "sdk-browser-host"],
+  ["api_bones__SqlSession__connect_sql", "sdk-runtime-sql"],
+  ["api_bones__SqlSession__end_sql", "sdk-runtime-sql"],
+  ["api_bones__SqlSession__query_sql", "sdk-runtime-sql"],
   ["api_bones__WidgetView__close_watches", "sdk-object"],
   ["api_bones__WidgetView__kind_is", "sdk-object"],
   ["api_bones__WidgetView__label", "sdk-object"],
@@ -105,6 +108,7 @@ const EXPORTS: readonly (readonly [string, string])[] = [
   ["api_bones__WidgetsClient__get_widget", "sdk-call"],
   ["api_bones__WidgetsClient__list_widget_parts", "sdk-call"],
   ["api_bones__WidgetsClient__live_views", "sdk-object"],
+  ["api_bones__WidgetsClient__move_page_to", "sdk-host-navigation"],
   ["api_bones__WidgetsClient__open_view", "sdk-object"],
   ["api_bones__WidgetsClient__recalled_widget_name", "sdk-browser-host"],
   ["api_bones__WidgetsClient__remember_draft", "sdk-browser-host"],
@@ -114,6 +118,8 @@ const EXPORTS: readonly (readonly [string, string])[] = [
   ["api_bones__WidgetsClient__watch_labels", "sdk-host-interface"],
   ["api_bones__WidgetsClient__watch_view", "sdk-object-hold"],
   ["api_bones__digits__doubled", "sdk-client-module"],
+  ["api_bones__entry_digits__halved", "sdk-root-members"],
+  ["api_bones__sql_fixtures__sql_session", "sdk-runtime-sql"],
 ];
 
 /** The idioms the dispatch below carries; each is also a command the harness counts. */
@@ -973,6 +979,11 @@ class Lane {
       case "api_bones__WidgetsClient__draft": {
         return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: this.cl<Pkg.WidgetsClient>(c).draft() })));
       }
+      case "api_bones__WidgetsClient__move_page_to": {
+        const a = fromBinary(W.MovePageToArgsSchema, c.args);
+        this.cl<Pkg.WidgetsClient>(c).movePageTo(a.href);
+        return unit();
+      }
       case "api_bones__WidgetsClient__claim_widget": {
         const a = fromBinary(W.ClaimWidgetArgsSchema, c.args);
         return ok(toBinary(wkt.BoolValueSchema, create(wkt.BoolValueSchema, { value: this.cl<Pkg.WidgetsClient>(c).claimWidget(this.hi(c, 0, hostWidgetClaims), a.widgetId) })));
@@ -1072,6 +1083,20 @@ class Lane {
       case "api_bones__SessionClient__who_am_i": {
         return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: await this.cl<Pkg.SessionClient>(c).whoAmI({ signal }) })));
       }
+      case "api_bones__SqlSession__connect_sql": {
+        const a = fromBinary(W.ConnectSqlArgsSchema, c.args);
+        return ok(toBinary(W.SqlOutcomeSchema, await this.cl<Pkg.SqlSession>(c).connectSql(a.url, a.label, { signal })));
+      }
+      case "api_bones__SqlSession__query_sql": {
+        const a = fromBinary(W.QuerySqlArgsSchema, c.args);
+        return ok(toBinary(W.SqlOutcomeSchema, await this.cl<Pkg.SqlSession>(c).querySql(a.sql, a.params ?? {}, a.withinMs, { signal })));
+      }
+      case "api_bones__SqlSession__end_sql": {
+        return ok(toBinary(W.SqlOutcomeSchema, await this.cl<Pkg.SqlSession>(c).endSql({ signal })));
+      }
+      case "api_bones__sql_fixtures__sql_session": {
+        return this.object(c, W.sqlSession());
+      }
       case "api_bones__digits__doubled": {
         const a = fromBinary(W.DoubledArgsSchema, c.args);
         return ok(toBinary(wkt.UInt32ValueSchema, create(wkt.UInt32ValueSchema, { value: W.doubled(a.value) })));
@@ -1114,6 +1139,10 @@ class Lane {
       return unit();
     }
     if (object instanceof W.PinnedCredential) {
+      object.free();
+      return unit();
+    }
+    if (object instanceof W.SqlSession) {
       object.free();
       return unit();
     }

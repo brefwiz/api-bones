@@ -39,6 +39,7 @@ pub(crate) fn export_of(method: &str, params: &[&str], args: Wire, ret: Return) 
         args,
         ret,
         gate: None,
+        js_name: None,
     }
 }
 

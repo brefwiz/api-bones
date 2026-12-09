@@ -142,6 +142,7 @@ e2e-sdk-call-rust: ## Compile the sdk-call contract package, record every artifa
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_error_catalogs
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_fleet_identity
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_host_capability
+	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_host_navigation
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_host_interface
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_error_violations
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_typed_errors
@@ -150,7 +151,14 @@ e2e-sdk-call-rust: ## Compile the sdk-call contract package, record every artifa
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_test_only
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_object
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_object_credential
+	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_npm_bin
+	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_peer_opener
+	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_root_members
+	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_object_property
+	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call_env
+	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_static_object
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --lib
+	cargo test --locked --no-fail-fast -p api-bones-test-service-l2 --lib
 
 # The shell helpers of the prebuild. stage_bin and stage_lib build one target
 # and copy its file; stage_tests builds a package's test targets and copies each

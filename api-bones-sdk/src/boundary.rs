@@ -20,7 +20,7 @@ use api_bones_page::{Page, Total, TotalKind};
 ))]
 use api_bones_transport::JarContents;
 use api_bones_transport::{
-    CertificateFault, PresentedIdentity, WireErrorCode, WireFacts, WireStage,
+    CertificateFault, HopHeader, PresentedIdentity, WireErrorCode, WireFacts, WireStage,
 };
 use buffa::Message as _;
 use buffa_types::google::protobuf::{Duration as ProtoDuration, Timestamp};
@@ -48,6 +48,7 @@ mod generated {
 }
 
 pub(crate) use generated::bones::sdk::v1 as pb;
+pub use generated::bones::sdk::v1::BinOutcome;
 use generated::bones::v1 as bones;
 
 fn arg(arg: &Arg) -> bones::ErrorArg {
@@ -316,6 +317,15 @@ fn certificate_fault_of(wire: pb::wire_facts::CertificateFault) -> Option<Certif
 
 fn socket_facts(facts: &WireFacts) -> pb::WireFacts {
     pb::WireFacts {
+        hop_headers: facts
+            .hop_headers
+            .iter()
+            .map(|header| pb::HopHeader {
+                name: header.name.clone(),
+                value: header.value.clone(),
+                ..pb::HopHeader::default()
+            })
+            .collect(),
         remote_address: facts.remote.map(|remote| remote.ip().to_string()),
         remote_port: facts.remote.map(|remote| u32::from(remote.port())),
         stage: wire_stage(facts.stage).into(),
@@ -361,6 +371,14 @@ fn socket_facts_of(wire: &pb::WireFacts) -> Option<WireFacts> {
         None => None,
     };
     Some(WireFacts {
+        hop_headers: wire
+            .hop_headers
+            .iter()
+            .map(|header| HopHeader {
+                name: header.name.clone(),
+                value: header.value.clone(),
+            })
+            .collect(),
         remote,
         stage: wire_stage_of(wire.stage)?,
         tls_version: wire
@@ -1048,6 +1066,10 @@ mod tests {
                 not_after: UNIX_EPOCH + Duration::new(1_900_000_000, 0),
             }),
             certificate: None,
+            hop_headers: vec![HopHeader {
+                name: "via".to_owned(),
+                value: "1.1 edge".to_owned(),
+            }],
         }
     }
 

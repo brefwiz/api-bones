@@ -137,6 +137,34 @@ async fn given_denying(world: &mut WireFactsWorld) {
     start(world, Fault::Deny).await;
 }
 
+#[given("a TLS 1.3 peer behind a gateway that times out with HTTP 504")]
+async fn gateway_timeout(world: &mut WireFactsWorld) {
+    start(world, Fault::GatewayTimeout).await;
+}
+
+#[then("the failure's hop headers are exactly")]
+fn hop_headers_are(world: &mut WireFactsWorld, step: &Step) {
+    let table = step.table.as_ref().expect("a table of headers");
+    let expected: BTreeMap<String, String> = table
+        .rows
+        .iter()
+        .map(|row| (row[0].clone(), row[1].clone()))
+        .collect();
+    let Some(Err(failure)) = &world.outcome else {
+        panic!("the call did not fail");
+    };
+    let facts = failure.wire().expect("the failure carries no facts");
+    let stated: BTreeMap<String, String> = facts
+        .hop_headers
+        .iter()
+        .map(|header| (header.name.clone(), header.value.clone()))
+        .collect();
+    assert_eq!(stated, expected, "{failure}");
+    for secret in ["authorization", "cookie", "set-cookie"] {
+        assert!(!stated.contains_key(secret), "{secret} is a hop header");
+    }
+}
+
 #[given("a TLS 1.3 peer whose issuer the caller does not trust")]
 async fn given_untrusted_issuer(world: &mut WireFactsWorld) {
     start(world, Fault::Deny).await;
@@ -405,6 +433,7 @@ fn then_facts(world: &mut WireFactsWorld, step: &Step) {
         error_code,
         presented,
         certificate,
+        hop_headers: _,
     } = error
         .wire()
         .unwrap_or_else(|| panic!("the failure carries no socket facts: {error:?}"))
@@ -468,6 +497,7 @@ fn given_facts(world: &mut WireFactsWorld, step: &Step) {
             not_after: SystemTime::from(not_after),
         }),
         certificate: None,
+        hop_headers: Vec::new(),
     });
 }
 

@@ -75,6 +75,19 @@ public enum WidgetErrorCode: String, Sendable {
     case widgetEmbargoed = "WIDGET_EMBARGOED"
 }
 
+extension WidgetErrorCode {
+    /// `nil` for another emitter or a code `WidgetError` does not declare.
+    public init?(_ error: Error) {
+        guard let failure = error as? ApiBonesError,
+            case let .call(call, _) = failure,
+            call.emitter == "api-bones-test-service"
+        else {
+            return nil
+        }
+        self.init(rawValue: call.code)
+    }
+}
+
 /// The arguments of `WIDGET_LOCKED` of `WidgetError`.
 public struct WidgetErrorWidgetLockedArgs: Sendable {
     public let holder: String
@@ -115,6 +128,19 @@ public struct WidgetErrorWidgetEmbargoedArgs: Sendable {
 public enum StockErrorCode: String, Sendable {
     case short = "SHORT"
     case overloaded = "OVERLOADED"
+}
+
+extension StockErrorCode {
+    /// `nil` for another emitter or a code `StockError` does not declare.
+    public init?(_ error: Error) {
+        guard let failure = error as? ApiBonesError,
+            case let .call(call, _) = failure,
+            call.emitter == "api-bones"
+        else {
+            return nil
+        }
+        self.init(rawValue: call.code)
+    }
 }
 
 /// The arguments of `SHORT` of `StockError`.

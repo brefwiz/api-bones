@@ -64,6 +64,7 @@ members = [
     # The api-bones test service's Rust Layer 2: annotated with the SDK
     # macros, built apart from tests/rust because it must build for wasm32.
     "tests/l2",
+    "tests/l2-opener",
     "tools/wasm-size-probe",
 ]
 resolver = "2"

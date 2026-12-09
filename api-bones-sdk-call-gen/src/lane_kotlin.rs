@@ -285,6 +285,7 @@ fn call_arm(
             ),
         },
         Return::Unit => (Some(call), "unit()".to_owned()),
+        Return::Optional(_) => anyhow::bail!("{at}: Kotlin has no optional return"),
         Return::Object { .. } => (None, format!("obj({call})")),
     };
     let body = match &statement {
@@ -836,6 +837,23 @@ mod tests {
         }
     }
 
+    /// A model of these clients and nothing else.
+    fn model_with(clients: Vec<Client>) -> Model {
+        Model {
+            errors: vec![],
+            objects: vec![],
+            credential_objects: vec![],
+            hosts: vec![],
+            openers: vec![],
+            bins: vec![],
+            statics: vec![],
+            roots: vec![],
+            object_fields: vec![],
+            env_exports: vec![],
+            clients,
+        }
+    }
+
     fn model_of() -> Model {
         let statics = Export {
             sync: true,
@@ -847,28 +865,22 @@ mod tests {
                 Return::Value(message("One")),
             )
         };
-        Model {
-            errors: vec![],
-            objects: vec![],
-            credential_objects: vec![],
-            hosts: vec![],
-            clients: vec![
-                client_of(
-                    "Things",
-                    false,
-                    vec![export_of("ping", &[], Wire::Empty, Return::Unit)],
-                ),
-                client_of("Statics", false, vec![statics.clone()]),
-                client_of(
-                    "Module",
-                    true,
-                    vec![Export {
-                        method: "two".to_owned(),
-                        ..statics
-                    }],
-                ),
-            ],
-        }
+        model_with(vec![
+            client_of(
+                "Things",
+                false,
+                vec![export_of("ping", &[], Wire::Empty, Return::Unit)],
+            ),
+            client_of("Statics", false, vec![statics.clone()]),
+            client_of(
+                "Module",
+                true,
+                vec![Export {
+                    method: "two".to_owned(),
+                    ..statics
+                }],
+            ),
+        ])
     }
 
     const EXPORTS: [&str; 3] = [
@@ -952,17 +964,11 @@ mod tests {
             refused.contains("only l2-methods.json has [\"svc_x__Gone__x\"]"),
             "{refused}"
         );
-        let unspellable = Model {
-            errors: vec![],
-            objects: vec![],
-            credential_objects: vec![],
-            hosts: vec![],
-            clients: vec![client_of(
-                "Things",
-                false,
-                vec![export_of("a__b", &[], Wire::Empty, Return::Unit)],
-            )],
-        };
+        let unspellable = model_with(vec![client_of(
+            "Things",
+            false,
+            vec![export_of("a__b", &[], Wire::Empty, Return::Unit)],
+        )]);
         assert!(same_exports(&unspellable, &methods_of(&[])).is_err());
     }
 
@@ -972,13 +978,7 @@ mod tests {
             sync: true,
             ..export_of("name", &[], Wire::Empty, Return::Unit)
         };
-        let model = Model {
-            errors: vec![],
-            objects: vec![],
-            credential_objects: vec![],
-            hosts: vec![],
-            clients: vec![client_of("Things", false, vec![name])],
-        };
+        let model = model_with(vec![client_of("Things", false, vec![name])]);
         same_exports(&model, &methods_of(&["svc_x__Things__name"]))
             .expect("a sync method is listed");
         assert!(same_exports(&model, &methods_of(&[])).is_err());
@@ -986,22 +986,16 @@ mod tests {
 
     #[test]
     fn an_export_the_contract_cannot_call_fails_the_whole_program() {
-        let model = Model {
-            errors: vec![],
-            objects: vec![],
-            credential_objects: vec![],
-            hosts: vec![],
-            clients: vec![client_of(
-                "Things",
-                false,
-                vec![export_of(
-                    "get",
-                    &["missing"],
-                    message("Args"),
-                    Return::Unit,
-                )],
+        let model = model_with(vec![client_of(
+            "Things",
+            false,
+            vec![export_of(
+                "get",
+                &["missing"],
+                message("Args"),
+                Return::Unit,
             )],
-        };
+        )]);
         let refused = render(
             &model,
             &definitions(),
@@ -1023,13 +1017,7 @@ mod tests {
             path: "t::Gone".to_owned(),
             full_name: "t.v1.Gone".to_owned(),
         });
-        let model = Model {
-            errors: vec![],
-            objects: vec![],
-            credential_objects: vec![],
-            hosts: vec![],
-            clients: vec![broken],
-        };
+        let model = model_with(vec![broken]);
         assert!(
             render(
                 &model,

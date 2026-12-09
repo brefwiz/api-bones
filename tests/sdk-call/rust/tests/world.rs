@@ -723,6 +723,8 @@ pub struct SdkCallWorld {
     refusal: Option<Error>,
     /// What the last static function or constant the caller used answered.
     static_answer: Option<u32>,
+    /// What the static rack's store answered when read back after it was given a value.
+    rack_store_held: Option<Option<String>>,
     /// What the whole-message export answered to the eight fields it was sent.
     echoed: Option<api_bones_test_service_l2::EightFields>,
     /// The page size the caller's numbers client asks for when a call names
@@ -2644,6 +2646,39 @@ fn when_doubles(world: &mut SdkCallWorld, value: u32) {
         Ok(answer) => world.static_answer = Some(answer),
         Err(refusal) => world.refusal = Some(refusal),
     }
+}
+
+#[given(expr = "the empty store of the static rack was given {string}")]
+fn given_rack_store(_world: &mut SdkCallWorld, value: String) {
+    let store = api_bones_test_service_opener::STORE_RACK.store;
+    api_bones_test_service_opener::EmptyStore::set(&store, Some(value));
+}
+
+#[when("the caller reads the empty store of the static rack")]
+fn when_reads_rack_store(world: &mut SdkCallWorld) {
+    let store = api_bones_test_service_opener::STORE_RACK.store;
+    world.rack_store_held = Some(api_bones_test_service_opener::EmptyStore::get(&store));
+}
+
+#[then("the empty store of the static rack holds nothing")]
+fn then_rack_store_holds_nothing(world: &mut SdkCallWorld) {
+    let held = world
+        .rack_store_held
+        .as_ref()
+        .expect("the store was read back");
+    assert_eq!(held, &None, "the rack's store kept what it was given");
+}
+
+#[when("the caller asks the package a question that takes its env")]
+fn when_asks_with_env(world: &mut SdkCallWorld) {
+    world.static_answer = Some(api_bones_test_service_opener::fixtures::env_answer(
+        api_bones_sdk::call::CallEnv::anonymous(),
+    ));
+}
+
+#[when(expr = "the caller halves {int} through the SDK entry")]
+fn when_halves(world: &mut SdkCallWorld, value: u32) {
+    world.static_answer = Some(api_bones_test_service_l2::entry_digits::halved(value));
 }
 
 #[when("the caller reads the largest page size through the SDK")]

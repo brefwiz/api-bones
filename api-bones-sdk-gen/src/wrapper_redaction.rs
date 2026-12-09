@@ -26,6 +26,22 @@ fn debug_redacted(field: &FieldDescriptor) -> bool {
     declared || unknown
 }
 
+/// `bones.v1.omit_from_print`.
+const OMIT_FROM_PRINT_NUMBER: u32 = 5_102_387;
+
+/// Whether print leaves `field` out instead of showing a placeholder. As with
+/// [`debug_redacted`], the option kept as an unknown field counts by presence.
+fn omitted_from_print(field: &FieldDescriptor) -> bool {
+    let options = field.options();
+    let declared = options.extensions().any(|(extension, value)| {
+        extension.number() == OMIT_FROM_PRINT_NUMBER && value.as_bool() == Some(true)
+    });
+    let unknown = options
+        .unknown_fields()
+        .any(|unknown| unknown.number() == OMIT_FROM_PRINT_NUMBER);
+    declared || unknown
+}
+
 /// The message `field` nests: its own type, or a map's value type.
 fn nested(field: &FieldDescriptor) -> Option<MessageDescriptor> {
     let Kind::Message(message) = field.kind() else {
@@ -84,6 +100,9 @@ fn member(field: &FieldDescriptor) -> String {
     } else if field.is_list() {
         out.push_str(", shape: \"list\"");
     }
+    if debug_redacted(field) && omitted_from_print(field) {
+        out.push_str(", omit: true");
+    }
     out.push_str(" }");
     out
 }
@@ -133,6 +152,7 @@ mod tests {
 
     const PROTO: &str = r#"syntax = "proto3";
 package t.v1;
+import "bones/v1/annotations.proto";
 message Leaf { bytes digest = 1 [debug_redact = true]; string shown = 2; }
 message Claim {
   string run_token = 1 [debug_redact = true];
@@ -146,15 +166,26 @@ message Claim {
   Plain plain = 10;
 }
 message Plain { string value = 1; }
+message Hidden {
+  string token = 1 [debug_redact = true, (bones.v1.omit_from_print) = true];
+  string masked = 2 [debug_redact = true, (bones.v1.omit_from_print) = false];
+  string clear = 3 [(bones.v1.omit_from_print) = true];
+}
 "#;
 
     fn pool() -> DescriptorPool {
         let dir = std::env::temp_dir().join(format!(
-            "api-bones-sdk-gen-redaction-{}",
-            std::process::id()
+            "api-bones-sdk-gen-redaction-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
         ));
         std::fs::create_dir_all(&dir).expect("a directory");
         std::fs::write(dir.join("redaction.proto"), PROTO).expect("a proto");
+        for (path, bytes) in api_bones_protos::files() {
+            let to = dir.join(path);
+            std::fs::create_dir_all(to.parent().expect("a parent")).expect("a directory");
+            std::fs::write(to, bytes).expect("a platform proto");
+        }
         let mut compiler = protox::Compiler::new([&dir]).expect("include paths");
         compiler.include_imports(true);
         compiler.open_files(["redaction.proto"]).expect("compiles");
@@ -192,6 +223,20 @@ message Plain { string value = 1; }
         ] {
             assert!(!table.contains(absent), "{absent}: {table}");
         }
+    }
+
+    #[test]
+    fn a_redacted_field_marked_to_be_omitted_says_so() {
+        let pool = pool();
+        let hidden = pool.get_message_by_name("t.v1.Hidden").expect("Hidden");
+        let table = table(std::iter::once(&hidden)).expect("a table");
+        assert!(
+            table.contains(
+                "\"t.v1.Hidden\": { redacted: [{ name: \"token\", omit: true }, { name: \"masked\" }] },"
+            ),
+            "{table}"
+        );
+        assert!(!table.contains("clear"), "{table}");
     }
 
     #[test]

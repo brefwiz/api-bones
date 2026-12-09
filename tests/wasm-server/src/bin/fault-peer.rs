@@ -18,7 +18,7 @@ use std::process::ExitCode;
 use api_bones_wasm_test_server::fault::{Fault, FaultPeer, Pki};
 use tokio::task::JoinSet;
 
-const FAULTS: [(&str, Fault); 9] = [
+const FAULTS: [(&str, Fault); 10] = [
     ("reset", Fault::ResetConnection { answered: 0 }),
     ("reset-second", Fault::ResetConnection { answered: 1 }),
     ("refuse-tls12", Fault::RefuseCertificateTls12),
@@ -26,6 +26,7 @@ const FAULTS: [(&str, Fault); 9] = [
     ("reset-after-item", Fault::ResetStreamAfterItem),
     ("reset-after-head", Fault::ResetStreamAfterHead),
     ("deny", Fault::Deny),
+    ("gateway-timeout", Fault::GatewayTimeout),
     ("hang", Fault::Hang),
     ("misnamed", Fault::MisnamedCertificate),
 ];

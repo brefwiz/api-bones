@@ -1105,6 +1105,7 @@ fn reported(wire: &JsValue) -> Option<(WireFacts, Option<u32>)> {
         error_code: WireErrorCode::Other,
         presented: None,
         certificate: None,
+        hop_headers: Vec::new(),
     };
     Some((facts, field(wire, "h2Code", whole::<u32>)?))
 }

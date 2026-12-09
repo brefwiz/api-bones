@@ -1112,6 +1112,12 @@ extend google.protobuf.FieldOptions {
   // for. A top-level singular or repeated `string`. Exactly one per request of
   // a method declaring `authz.consumer_permission`; illegal elsewhere.
   bool permission_key = 5102385;
+
+  // A `debug_redact` field also marked with this is left out of printed output
+  // altogether, no key and no placeholder, in generated TypeScript only.
+  // Generated Rust `Debug` prints the field as `[REDACTED]`. It has no effect on
+  // a field without `debug_redact`.
+  bool omit_from_print = 5102387;
 }
 
 extend google.protobuf.EnumValueOptions {

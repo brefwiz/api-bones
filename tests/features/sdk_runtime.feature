@@ -9,8 +9,8 @@ Feature: The TypeScript SDK runtime revives errors and formats them
   `SpanStart` and `SpanEnd` bytes. The runtime does not walk lists: the
   generated wrapper builds each list over the Rust core's handle. The runtime
   decides nothing, and its only network traffic is the Node exchange's, which
-  carries the requests the core hands it. A request marked `background` never
-  keeps the Node process alive; any other holds it while its response is being
+  carries the requests and the Postgres statements the core hands it. A request
+  marked `background` never keeps the Node process alive; any other holds it while its response is being
   read. The list walk is proven in the
   runtime's unit tests and through the generated wrapper over the real core,
   never through a hand-written handle.
@@ -28,8 +28,9 @@ Feature: The TypeScript SDK runtime revives errors and formats them
 
   A generated wrapper seals each answered message that holds a field declared
   `debug_redact` with the runtime's `sealRedacted`: print shows the field as
-  `[redacted]`, while the caller still reads and sends its value. JSON writes a
-  sealed answer's 64-bit integers as decimal strings.
+  `[redacted]`, while the caller still reads and sends its value. A redacted
+  field also marked `bones.v1.omit_from_print` is not printed at all. JSON writes
+  a sealed answer's 64-bit integers as decimal strings.
 
   Scenario Outline: A corpus message formats in every platform locale
     Given the corpus pattern for locale "<locale>" is answered
@@ -543,6 +544,13 @@ Feature: The TypeScript SDK runtime revives errors and formats them
     Then the echoed answer's JSON and inspect output show "[redacted]" and "ada" and never "secret-note"
     And the caller still reads the echoed note "secret-note"
 
+  Scenario: A sealed TypeScript answer leaves a redacted field marked as omitted out of print
+    Given an answered claim with the run token "secret-run-claim", the digest bytes "171,171" and the automation id "automation-7"
+    When the answer is sealed with a redaction table that omits its run token
+    Then neither its JSON nor its inspect output names "runToken"
+    And neither output shows "secret-run-claim" or "171"
+    And the claim still reads the run token "secret-run-claim" and the digest bytes "171,171"
+
   Scenario: Sealing an answer changes neither its values nor its encoding
     Given an answered claim with the run token "secret-run-claim", the digest bytes "171,171" and the automation id "automation-7"
     When the answer is sealed with the redaction table of its type
@@ -553,3 +561,12 @@ Feature: The TypeScript SDK runtime revives errors and formats them
     Given an answered claim carrying the use count "9007199254740993" and expiring at "1700000000" seconds
     When the answer is sealed with the redaction table of its type
     Then its JSON writes the use count "9007199254740993" and the expiry seconds "1700000000" as strings
+
+  Scenario: A host that is not a browser is given no navigation
+    When a client's host is built from a session that names no navigation
+    Then the host offers the core no navigation
+
+  Scenario: The core moves the page with the navigation a session names
+    When a client's host is built from a session whose navigation records addresses
+    And the core asks that host to navigate to "/login"
+    Then the session's navigation received "/login"

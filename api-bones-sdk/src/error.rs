@@ -545,8 +545,10 @@ impl Error {
     }
 
     /// The socket facts of the failed attempt. Absent for a server-answered
-    /// error, for a refusal made before any dial, and always in a browser,
-    /// whose `fetch` exposes no socket.
+    /// error and for a refusal made before any dial. A non-Connect HTTP 5xx,
+    /// a hop's own answer, states its stage and
+    /// [`hop_headers`](WireFacts::hop_headers) on every target; a browser,
+    /// whose `fetch` exposes no socket, states facts for that case only.
     #[must_use]
     pub fn wire(&self) -> Option<&WireFacts> {
         self.details
@@ -732,6 +734,7 @@ mod tests {
             error_code: api_bones_transport::WireErrorCode::Canceled,
             presented: None,
             certificate: None,
+            hop_headers: Vec::new(),
         };
         let carried = with_sdk_wire(ConnectError::canceled("gone"), facts.clone());
         assert_eq!(Error::from(carried.clone()).wire(), Some(&facts));

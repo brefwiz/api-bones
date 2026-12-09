@@ -202,6 +202,10 @@ name = "request_guard_factories"
 harness = false
 
 [[test]]
+name = "print_redaction"
+harness = false
+
+[[test]]
 name = "shared_value_types"
 harness = false
 

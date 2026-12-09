@@ -128,6 +128,9 @@ pub type PageSend<Req, Resp> =
 /// The locale a session names at the time it is asked.
 pub(crate) type LocaleSource = SharedFn<(), Option<String>>;
 
+/// Takes the host's page to an address; `false` when the host did not take it.
+pub(crate) type Navigator = SharedFn<String, bool>;
+
 /// The client identity a host states at the time it is asked.
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 pub(crate) type Restated = SharedFn<(), Option<Result<ClientPresentation, ConnectError>>>;
@@ -173,6 +176,8 @@ pub struct CallEnv {
     /// What the host supplied to keep entries in. An env of a native process
     /// has none.
     stores: HostStores,
+    /// How the host moves its page. An env of a native process has none.
+    navigator: Option<Navigator>,
     pub(crate) unauthenticated: Option<Notify>,
     /// What a browser host gives the env to join the end-of-session signals
     /// of its origin.
@@ -233,6 +238,7 @@ impl CallEnv {
             #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
             jar_cell: None,
             stores: HostStores::default(),
+            navigator: None,
             unauthenticated: None,
             #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
             signal_host: None,
@@ -688,6 +694,37 @@ impl CallEnv {
                 Ok(Store::new(backend, origin, surface))
             }
             _ => Err(store::unavailable()),
+        }
+    }
+
+    /// The same env whose host moves its page with `navigate`, which answers
+    /// `false` when it did not take the address.
+    #[must_use]
+    pub fn with_navigator(
+        mut self,
+        navigate: impl Fn(&str) -> bool + MaybeSend + MaybeSync + 'static,
+    ) -> Self {
+        self.navigator = Some(Arc::new(move |href: String| navigate(&href)));
+        self
+    }
+
+    /// Takes the host's page to `href`: an `http`, `https` or relative
+    /// address. The host is handed `href` as it is.
+    ///
+    /// # Errors
+    /// `invalid_argument` when a browser would read `href` as any other
+    /// scheme, such as `javascript:` or `data:`, or cannot read it; the host
+    /// is not asked. `HOST_CAPABILITY_UNAVAILABLE` when the host has no page
+    /// to move, or it did not take the address.
+    pub fn navigate(&self, href: &str) -> Result<(), Error> {
+        if !is_web_address(href) {
+            return Err(Error::invalid_argument(
+                "navigate takes an http, https or relative address",
+            ));
+        }
+        match &self.navigator {
+            Some(navigate) if navigate(href.to_owned()) => Ok(()),
+            _ => Err(Error::host_capability_unavailable("navigator")),
         }
     }
 
@@ -1166,5 +1203,97 @@ mod tests {
             assert!(CallEnv::anonymous().at(url).is_ok(), "{url}");
         }
         assert_eq!(refused("not a uri").platform, "VALIDATION_FAILED");
+    }
+}
+
+/// Whether `href` leads to an `http` or `https` address, read by the URL
+/// standard a browser follows: surrounding controls and spaces, tabs and
+/// newlines inside the scheme, letter case and backslashes all count as the
+/// browser counts them. A relative address takes the scheme of its page.
+fn is_web_address(href: &str) -> bool {
+    url::Url::parse("https://page.invalid/")
+        .and_then(|page| page.join(href))
+        .is_ok_and(|address| matches!(address.scheme(), "http" | "https"))
+}
+
+#[cfg(test)]
+mod navigation_tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::CallEnv;
+    use crate::error::HOST_CAPABILITY_UNAVAILABLE;
+
+    #[test]
+    fn a_host_navigator_receives_the_address() {
+        let (env, seen) = recording();
+        env.navigate("/login").expect("taken");
+        assert_eq!(*seen.lock().expect("seen"), ["/login"]);
+    }
+
+    #[test]
+    fn navigation_without_a_navigator_or_refused_by_it_is_unavailable() {
+        for env in [
+            CallEnv::anonymous(),
+            CallEnv::anonymous().with_navigator(|_| false),
+        ] {
+            let refused = env.navigate("/login").expect_err("refused");
+            assert_eq!(refused.code, HOST_CAPABILITY_UNAVAILABLE);
+        }
+    }
+
+    fn recording() -> (CallEnv, Arc<Mutex<Vec<String>>>) {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let record = Arc::clone(&seen);
+        let env = CallEnv::anonymous().with_navigator(move |href| {
+            record.lock().expect("record").push(href.to_owned());
+            true
+        });
+        (env, seen)
+    }
+
+    #[test]
+    fn an_address_of_another_scheme_never_reaches_the_host() {
+        let (env, seen) = recording();
+        for href in [
+            "javascript:alert(1)",
+            "JaVaScRiPt:alert(1)",
+            " javascript:alert(1)",
+            "\u{0}\u{1}\u{1f} javascript:alert(1) \u{1f}",
+            "\t\r\njavascript:alert(1)",
+            "java\tscr\nipt:alert(1)",
+            "javascript\r\n:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "DA\tTA:text/html,alert(1)",
+            "vbscript:alert(1)",
+            "file:///etc/alert",
+            "blob:https://app.example.com/alert",
+            "https://[alert",
+        ] {
+            let refused = env.navigate(href).expect_err(href);
+            assert_eq!(refused.platform, "VALIDATION_FAILED", "{href:?}");
+            assert!(!refused.message.contains("alert"), "{refused:?}");
+        }
+        assert!(seen.lock().expect("seen").is_empty());
+    }
+
+    #[test]
+    fn a_web_or_relative_address_reaches_the_host_unchanged() {
+        let (env, seen) = recording();
+        let addresses = [
+            "/login",
+            "login?next=%2Fhome",
+            "?step=2",
+            "#top",
+            "./javascript:not-a-scheme",
+            "https://id.example.com/authorize",
+            "HtTp://localhost:8080/",
+            "//id.example.com/authorize",
+            "\\\\id.example.com\\authorize",
+            "/\\id.example.com",
+        ];
+        for href in addresses {
+            env.navigate(href).expect(href);
+        }
+        assert_eq!(*seen.lock().expect("seen"), addresses);
     }
 }

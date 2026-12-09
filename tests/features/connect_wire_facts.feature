@@ -82,6 +82,17 @@ Feature: Socket facts of a failed call
     Then the call fails with the Connect code "permission_denied"
     And the failure carries no socket facts
 
+  Scenario: S6b A hop's own 504 states the hop headers and no credential
+    Given a TLS 1.3 peer behind a gateway that times out with HTTP 504
+    When the caller calls the peer
+    Then the call fails with the Connect code "unavailable"
+    And the failure's hop headers are exactly
+      | content-type                  | text/html         |
+      | server                        | envoy             |
+      | via                           | 1.1 fault-gateway |
+      | x-request-id                  | req-504           |
+      | x-envoy-upstream-service-time | 15000             |
+
   Scenario: S7 A refusal before any dial carries no facts
     Given an in-fleet peer named over cleartext HTTP
     When the caller calls the peer

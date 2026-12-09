@@ -1,0 +1,40 @@
+{
+  "name": "@brefwiz/api-bones-test-service-opener",
+  "version": "0.0.0",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/generated-l2/index.js",
+  "types": "./dist/generated-l2/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/generated-l2/index.d.ts",
+      "import": "./dist/generated-l2/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs');for (const f of ['api_bones_test_service_opener.js','api_bones_test_service_opener_bg.wasm']) fs.copyFileSync('src/generated/'+f,'dist/generated-l2/'+f)\""
+  },
+  "bin": {
+    "api-bones-test-echo": "./dist/generated-l2/bin/api-bones-test-echo.js"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "^2.2.0",
+    "@opentelemetry/api": ">=1.9.0 <1.10.0"
+  },
+  "peerDependencies": {
+    "@brefwiz/api-bones-sdk-runtime": ">=0.14.0",
+    "@brefwiz/api-bones-test-service-sdk": ">=0.0.0"
+  },
+  "devDependencies": {
+    "@brefwiz/api-bones-sdk-runtime": "file:../api-bones-sdk-runtime-ts",
+    "@brefwiz/api-bones-test-service-sdk": "file:../api-bones-test-service-sdk-ts",
+    "@bufbuild/buf": "^1.50.0",
+    "@bufbuild/protoc-gen-es": "^2.16.0",
+    "@types/node": "^22.20.1",
+    "typescript": "^5.0.0"
+  },
+  "private": true
+}

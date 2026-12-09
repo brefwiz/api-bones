@@ -80,6 +80,35 @@ describe("sealRedacted", () => {
   });
 });
 
+describe("sealRedacted over a member marked to be omitted", () => {
+  const sealed = sealRedacted(
+    {
+      "t.v1.Leaf": { redacted: [{ name: "digest", omit: true }] },
+      "t.v1.Claim": {
+        redacted: [{ name: "token", omit: true }, { name: "keys", shape: "list" }, { name: "secret", oneof: "proof", omit: true }],
+        nested: [{ name: "basis" }, { name: "history", shape: "list" }],
+      },
+    },
+    create(schema, init),
+  ) as Claim;
+
+  it.each([
+    ["JSON.stringify", () => JSON.stringify(sealed)],
+    ["util.inspect", () => inspect(sealed, { depth: null })],
+  ])("leaves the marked keys out of %s", (_name, print) => {
+    const out = print();
+    expect(out).toContain("[redacted]");
+    expect(out).toContain("visible");
+    expect(out).not.toMatch(/token|digest|proof|secret|171/);
+  });
+
+  it("leaves the values as they were", () => {
+    expect(sealed.token).toBe("secret-token");
+    expect(sealed.basis.digest).toEqual(leaf.digest);
+    expect(toBinary(schema, sealed)).toEqual(toBinary(schema, create(schema, init)));
+  });
+});
+
 const wide = createFileRegistry(
   create(FileDescriptorSetSchema, {
     file: [

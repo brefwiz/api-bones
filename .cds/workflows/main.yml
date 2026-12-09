@@ -325,6 +325,7 @@ jobs:
       flavor: default
       memory: "16384"
     vars: [brefwiz-pr-readonly, brefwiz-vars]
+    # make ci-ts runs the Node exchange's SQL cases against it too.
     services:
       postgres:
         image: registry.brefwiz.com/brefwiz/ci-postgres:v0.3.85@sha256:b4fece4be264e5709d7d118d2cf6246cda06d0af4feca91c21c7d4dcb02e8ad2

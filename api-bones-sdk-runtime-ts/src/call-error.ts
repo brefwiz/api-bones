@@ -107,6 +107,7 @@ function wireOf(wire: WireFactsMessage): WireFacts | undefined {
     errorCode,
     ...(presented === undefined ? {} : { presented }),
     ...(certificate === undefined ? {} : { certificate }),
+    ...(wire.hopHeaders.length === 0 ? {} : { hopHeaders: wire.hopHeaders.map(({ name, value }) => ({ name, value })) }),
   };
 }
 

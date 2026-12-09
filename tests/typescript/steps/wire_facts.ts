@@ -166,6 +166,9 @@ Given("a TLS 1.3 peer that refuses the client certificate after its own Finished
 Given("a TLS 1.3 peer that sends one stream item and then resets the stream", STEP, peer("reset-after-item"));
 Given("a TLS 1.3 peer that sends a response head and then resets the stream", STEP, peer("reset-after-head"));
 Given("a TLS 1.3 peer that denies every call", STEP, peer("deny"));
+Given("a TLS 1.3 peer behind a gateway that times out with HTTP 504", STEP, async function (this: World) {
+  await peer("gateway-timeout").call(this);
+});
 Given("a TLS 1.3 peer that reads the request and never answers", STEP, async function (this: World) {
   await peer("hang").call(this);
 });
@@ -307,6 +310,13 @@ Then("the failure message is {string}", function (this: World, message: string) 
 
 Then("the failure carries no socket facts", function (this: World) {
   assert.equal(failureOf(this).wire, undefined);
+});
+
+Then("the failure's hop headers are exactly", function (this: World, table: DataTable) {
+  const failure = failureOf(this);
+  const stated = Object.fromEntries((failure.wire?.hopHeaders ?? []).map(({ name, value }) => [name, value]));
+  assert.deepEqual(stated, table.rowsHash(), `${failure.code} ${failure.message}`);
+  for (const secret of ["authorization", "cookie", "set-cookie"]) assert.ok(!(secret in stated), `${secret} is a hop header`);
 });
 
 /** The `| name | value |` rows of a step. */

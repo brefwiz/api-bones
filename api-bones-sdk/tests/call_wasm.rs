@@ -438,6 +438,18 @@ fn member(host: &JsValue, name: &str) -> JsValue {
 }
 
 #[wasm_bindgen_test]
+fn a_script_address_is_refused_before_the_host_navigates() {
+    let host = host("anonymous: true, moved: [], navigate(href) { this.moved.push(href) }");
+    let env = CallEnv::from_host(host.clone());
+    let refused = env.navigate("java\tscript:alert(1)").expect_err("refused");
+    assert_eq!(refused.platform, "VALIDATION_FAILED");
+    env.navigate("/login").expect("taken");
+    let moved = Array::from(&member(&host, "moved"));
+    assert_eq!(moved.length(), 1);
+    assert_eq!(moved.get(0).as_string().as_deref(), Some("/login"));
+}
+
+#[wasm_bindgen_test]
 async fn a_host_without_a_credential_function_fails_closed_naming_why() {
     let env = CallEnv::from_host(host("credential: 1"));
     let refusal = delay(&env, None, 30).await.expect_err("refused");

@@ -120,7 +120,9 @@ pub(crate) fn expand(
         .exports
         .iter()
         .zip(functions)
-        .filter(|(export, function)| function.ffi && export.ffi_unsupported().is_none())
+        .filter(|(export, function)| {
+            function.ffi && !function.takes_env() && export.ffi_unsupported().is_none()
+        })
     {
         all.extend(export.glue_features(&client.surface));
         let shell = Shell {

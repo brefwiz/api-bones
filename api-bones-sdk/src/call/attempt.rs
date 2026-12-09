@@ -59,6 +59,8 @@ pub(crate) struct AttemptWire {
     recorder: WireRecorder,
     /// The latest failed frame of the response body.
     body: Arc<Mutex<Option<BodyFailure>>>,
+    /// The status and hop facts of a 5xx response.
+    hop: Arc<Mutex<Option<(u16, WireFacts)>>>,
 }
 
 impl AttemptWire {
@@ -69,6 +71,9 @@ impl AttemptWire {
     /// its own is left as it is. A stream the Node lane knows the peer reset
     /// ends in the native transport's words for it.
     pub(crate) fn attach(&self, error: ConnectError) -> ConnectError {
+        if let Some(facts) = self.hop_facts(&error) {
+            return with_sdk_wire(error, facts);
+        }
         if wire_facts(&error).is_some()
             || !matches!(
                 error.code,
@@ -99,6 +104,21 @@ impl AttemptWire {
             error.message = Some(format!("{context}{reset}"));
         }
         with_sdk_wire(error, facts)
+    }
+
+    /// The facts of the hop that answered this send, when `error` is what the
+    /// client makes of a 5xx that is not a Connect error: no detail, and a
+    /// message that opens with the HTTP status.
+    fn hop_facts(&self, error: &ConnectError) -> Option<WireFacts> {
+        let hop = self.hop.lock().unwrap_or_else(PoisonError::into_inner);
+        let (status, facts) = hop.as_ref()?;
+        let named = format!("HTTP error {status}");
+        let non_connect = error.details.is_empty()
+            && error
+                .message
+                .as_deref()
+                .is_some_and(|message| message.starts_with(&named));
+        non_connect.then(|| facts.clone())
     }
 
     /// `error`, the one a call ends with, with the facts of this send: those of
@@ -391,9 +411,16 @@ where
         }
         request.extensions_mut().insert(self.wire.recorder.clone());
         let failure = Arc::clone(&self.wire.body);
+        let hop = Arc::clone(&self.wire.hop);
         let sent = self.inner.send(request);
         Box::pin(async move {
             sent.await.map_err(send_failure).map(|response| {
+                if response.status().is_server_error() {
+                    *hop.lock().unwrap_or_else(PoisonError::into_inner) = Some((
+                        response.status().as_u16(),
+                        WireFacts::of_hop_answer(response.headers()),
+                    ));
+                }
                 response.map(|inner| RecordedBody {
                     inner: Box::pin(inner),
                     failure,
@@ -825,6 +852,7 @@ mod tests {
             error_code: WireErrorCode::H2InternalError,
             presented: None,
             certificate: None,
+            hop_headers: Vec::new(),
         }
     }
 
@@ -836,6 +864,41 @@ mod tests {
 
     fn attached(wire: &AttemptWire, error: ConnectError) -> Option<WireFacts> {
         Error::from(wire.attach(error)).wire().cloned()
+    }
+
+    #[test]
+    fn a_non_connect_5xx_carries_only_the_hop_headers_it_may() {
+        let mut headers = http::HeaderMap::new();
+        for (name, value) in [
+            ("server", "envoy".to_owned()),
+            ("via", "1.1 edge".to_owned()),
+            ("x-envoy-upstream-service-time", "9".repeat(400)),
+            ("authorization", "Bearer secret".to_owned()),
+            ("cookie", "session=secret".to_owned()),
+            ("set-cookie", "session=secret".to_owned()),
+        ] {
+            headers.append(name, value.parse().expect("header"));
+        }
+        let wire = AttemptWire::default();
+        *wire.hop.lock().expect("slot") = Some((504, WireFacts::of_hop_answer(&headers)));
+        let facts = attached(&wire, ConnectError::unavailable("HTTP error 504: upstream"))
+            .expect("facts of the hop");
+        let kept: Vec<(&str, usize)> = facts
+            .hop_headers
+            .iter()
+            .map(|header| (header.name.as_str(), header.value.len()))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                ("server", 5),
+                ("via", 8),
+                ("x-envoy-upstream-service-time", 256)
+            ]
+        );
+        for answered in ["upstream timed out", "HTTP error 502: other"] {
+            assert_eq!(attached(&wire, ConnectError::unavailable(answered)), None);
+        }
     }
 
     #[test]

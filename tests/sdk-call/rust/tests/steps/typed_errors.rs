@@ -8,8 +8,8 @@ use std::time::{Duration, SystemTime};
 use api_bones::connect::ErrorInfo;
 use api_bones_sdk::Error;
 use api_bones_test_service_l2::{
-    StockErrorOverloadedArgs, StockErrorShortArgs, WidgetErrorWidgetEmbargoedArgs,
-    WidgetErrorWidgetLockedArgs,
+    StockErrorCode, StockErrorOverloadedArgs, StockErrorShortArgs, WidgetErrorCode,
+    WidgetErrorWidgetEmbargoedArgs, WidgetErrorWidgetLockedArgs,
 };
 use connectrpc::ErrorCode;
 use cucumber::{given, then, when};
@@ -139,4 +139,33 @@ fn then_no_stock(world: &mut SdkCallWorld, code: String) {
         ),
         expected
     );
+}
+
+#[then(expr = "the refusal reads the widget code {string}")]
+fn then_widget_code(world: &mut SdkCallWorld, code: String) {
+    let refusal = typed_refusal(world.typed_answer.as_ref());
+    assert_eq!(refusal.code.to_string(), code);
+    assert_eq!(
+        WidgetErrorCode::of(refusal),
+        Some(WidgetErrorCode::WidgetLocked)
+    );
+}
+
+#[then("the refusal reads no widget code")]
+fn then_no_widget_code(world: &mut SdkCallWorld) {
+    let refusal = typed_refusal(world.typed_answer.as_ref());
+    assert_eq!(WidgetErrorCode::of(refusal), None);
+}
+
+#[then(expr = "the refusal reads the stock code {string}")]
+fn then_stock_code(world: &mut SdkCallWorld, code: String) {
+    let refusal = typed_refusal(world.typed_answer.as_ref());
+    assert_eq!(refusal.code.to_string(), code);
+    assert_eq!(StockErrorCode::of(refusal), Some(StockErrorCode::Short));
+}
+
+#[then("the refusal reads no stock code")]
+fn then_no_stock_code(world: &mut SdkCallWorld) {
+    let refusal = typed_refusal(world.typed_answer.as_ref());
+    assert_eq!(StockErrorCode::of(refusal), None);
 }

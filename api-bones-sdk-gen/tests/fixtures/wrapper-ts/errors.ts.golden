@@ -6,6 +6,13 @@ import { BonesError } from "@brefwiz/api-bones-sdk-runtime";
 /** The codes `WidgetError` carries. */
 export type WidgetErrorCode = "WIDGET_LOCKED" | "WIDGET_EMBARGOED";
 
+/** The code of `WidgetError` that `error` carries; `undefined` for another emitter or an undeclared code. */
+export function widgetErrorCodeOf(error: unknown): WidgetErrorCode | undefined {
+  if (!(error instanceof BonesError) || error.emitter !== "api-bones-test-service") return undefined;
+  const carried = error.code;
+  return (["WIDGET_LOCKED", "WIDGET_EMBARGOED"] as const).find((code) => code === carried);
+}
+
 /** The arguments of `WIDGET_LOCKED` of `WidgetError`. */
 export interface WidgetErrorWidgetLockedArgs {
   readonly holder: string;
@@ -34,6 +41,13 @@ export function widgetErrorWidgetEmbargoedArgs(error: unknown): WidgetErrorWidge
 
 /** The codes `StockError` carries. */
 export type StockErrorCode = "SHORT" | "OVERLOADED";
+
+/** The code of `StockError` that `error` carries; `undefined` for another emitter or an undeclared code. */
+export function stockErrorCodeOf(error: unknown): StockErrorCode | undefined {
+  if (!(error instanceof BonesError) || error.emitter !== "api-bones") return undefined;
+  const carried = error.code;
+  return (["SHORT", "OVERLOADED"] as const).find((code) => code === carried);
+}
 
 /** The arguments of `SHORT` of `StockError`. */
 export interface StockErrorShortArgs {

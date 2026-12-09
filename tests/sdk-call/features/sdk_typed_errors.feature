@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MIT
 @library @sdk-call
-Feature: A caller reads the arguments of a refusal typed
+Feature: A caller reads the code and arguments of a refusal typed
 
   Each code of a service's error enum that declares arguments has one reader
-  in every language, which answers them typed or answers nothing.
+  in every language, which answers them typed or answers nothing. Each error enum has one reader
+  of its codes, which answers a declared code of its own emitter only.
 
   Background:
     Given the caller is anonymous
@@ -13,6 +14,7 @@ Feature: A caller reads the arguments of a refusal typed
     Given the widgets server refuses the widget "w1" as "WIDGET_LOCKED" with the holder "ada"
     When the caller asks for the widget "w1" to read the refusal's arguments
     Then the locked arguments read the holder "ada"
+    And the refusal reads the widget code "WIDGET_LOCKED"
 
   @state:happy
   Scenario: An embargoed refusal reads its instant
@@ -25,6 +27,7 @@ Feature: A caller reads the arguments of a refusal typed
     Given the widgets server refuses the widget "w1" as "WIDGET_RETIRED"
     When the caller asks for the widget "w1" to read the refusal's arguments
     Then the refusal "WIDGET_RETIRED" reads no typed arguments
+    And the refusal reads no widget code
 
   @state:error
   Scenario: A refusal missing a declared argument reads no arguments
@@ -37,6 +40,7 @@ Feature: A caller reads the arguments of a refusal typed
     Given the widgets server refuses the widget "w1" as "SHORT" from the emitter "api-bones" missing 12 units
     When the caller asks for the widget "w1" to read the refusal's arguments
     Then the short arguments read 12 missing units
+    And the refusal reads the stock code "SHORT"
 
   @state:happy
   Scenario: A contract refusal reads its real number
@@ -49,3 +53,4 @@ Feature: A caller reads the arguments of a refusal typed
     Given the widgets server refuses the widget "w1" as "SHORT" from the emitter "api-bones-test-service" missing 12 units
     When the caller asks for the widget "w1" to read the refusal's arguments
     Then the refusal "SHORT" reads no stock arguments
+    And the refusal reads no stock code

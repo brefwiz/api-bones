@@ -2392,6 +2392,16 @@ export declare const guard_factory: GenExtension<FieldOptions, string>;
 export declare const permission_key: GenExtension<FieldOptions, boolean>;
 
 /**
+ * A `debug_redact` field also marked with this is left out of printed output
+ * altogether, no key and no placeholder, in generated TypeScript only.
+ * Generated Rust `Debug` prints the field as `[REDACTED]`. It has no effect on
+ * a field without `debug_redact`.
+ *
+ * @generated from extension: bool omit_from_print = 5102387;
+ */
+export declare const omit_from_print: GenExtension<FieldOptions, boolean>;
+
+/**
  * This enum value is output-only: the service reports it, but no request
  * may set it. A consumer that builds or validates a request, such as a
  * Terraform provider's schema or a conformance sampler, leaves it out of

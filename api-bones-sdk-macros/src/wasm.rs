@@ -67,8 +67,9 @@ use std::collections::BTreeSet;
 
 use api_bones_sdk_model::ty::Env;
 use api_bones_sdk_model::{
-    Client, Export, HandleKind, HostAnswer, HostArg, HostInterface, Input, ProtoRef, Return, Shape,
-    Wire, credential_class_name, export_name, gate_features, typescript_name,
+    Client, Export, HandleKind, HostAnswer, HostArg, HostInterface, Input, ObjectField, ProtoRef,
+    Return, Shape, StaticObject, Wire, credential_class_name, export_name, gate_features,
+    is_call_env, typescript_name,
 };
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
@@ -208,10 +209,16 @@ struct Parts {
 /// The parameters of an async shell: the arguments, the trace fields and the
 /// signal.
 fn async_params(object: bool, objects: &[Ident]) -> TokenStream {
+    let (receiver, objects) = object_params(object, objects);
+    call_params(&receiver, &objects)
+}
+
+/// [`async_params`] with the receiver and the object parameters spelled; a free
+/// function has an empty receiver.
+fn call_params(receiver: &TokenStream, objects: &TokenStream) -> TokenStream {
     let private = private();
     let signal = quote!(#private::web_sys::AbortSignal);
     let bytes = quote!(#private::js_sys::Uint8Array);
-    let (receiver, objects) = object_params(object, objects);
     quote! {
         #receiver
         __args: #bytes,
@@ -273,6 +280,11 @@ impl Member {
                 last.ident = rename(&last.ident);
                 Some((name, ty, path))
             })
+    }
+
+    /// Whether the last parameter is the `CallEnv` the package passes.
+    pub(crate) fn takes_env(&self) -> bool {
+        self.inputs.last().is_some_and(|(_, ty)| is_call_env(ty))
     }
 
     /// A method or function, from its signature.
@@ -378,7 +390,7 @@ pub(crate) fn call_of(
 pub(crate) fn messages_of(export: &Export) -> Vec<&Wire> {
     let result = match &export.ret {
         Return::Unit | Return::Object { .. } => None,
-        Return::Value(wire) => Some(wire),
+        Return::Value(wire) | Return::Optional(wire) => Some(wire),
         Return::Result { ok, .. } => Some(ok),
         Return::Handle { item, .. } => Some(item),
     };
@@ -404,6 +416,13 @@ pub(crate) fn sync_outcome_of(export: &Export, call: &TokenStream) -> syn::Resul
             Ok(quote! {
                 let __out = #call;
                 ::core::result::Result::Ok(#encoded)
+            })
+        }
+        Return::Optional(_) => {
+            let private = private();
+            Ok(quote! {
+                let __out = #call;
+                ::core::result::Result::Ok(#private::encode_optional(__out.as_ref()))
             })
         }
         Return::Handle { .. } => Err(named("a sync export never returns a handle")),
@@ -600,6 +619,75 @@ pub(crate) fn credential_class(service: &str, ty: &Ident) -> syn::Result<TokenSt
                         .map_err(|__error| #rejected)?;
                     ::core::result::Result::Ok(#declared)
                 }
+            }
+        };
+    })
+}
+
+/// The wasm function `<svc>__<T>__static_<NAME>` that answers a handle of a
+/// copy of the static, and the bounds its type needs.
+pub(crate) fn static_class(service: &str, held: &StaticObject) -> syn::Result<TokenStream> {
+    let js = export_name(service, &held.ty, &format!("static_{}", held.name))
+        .map_err(|error| named(&error))?;
+    let ty = format_ident!("{}", held.ty);
+    let name = format_ident!("{}", held.name);
+    let private = private();
+    let put = object_put(&held.ty);
+    let rejected = rejection(&quote!(&__error));
+    Ok(quote! {
+        const _: fn() = || {
+            fn copied_object<T: ::api_bones_sdk::ObjectType + ::core::marker::Copy>() {}
+            copied_object::<#ty>();
+        };
+        #[cfg(all(target_arch = "wasm32", feature = "wasm"))]
+        const _: () = {
+            use #private::wasm_bindgen;
+
+            #[wasm_bindgen::prelude::wasm_bindgen(js_name = #js)]
+            pub fn held_static(
+            ) -> ::core::result::Result<#private::js_sys::Uint8Array, wasm_bindgen::JsValue> {
+                (|| -> ::core::result::Result<_, ::api_bones_sdk::Error> {
+                    let __out = #name;
+                    ::core::result::Result::Ok(#put)
+                })()
+                .map(|__handle| #private::js_sys::Uint8Array::from(&__handle[..]))
+                .map_err(|__error| #rejected)
+            }
+        };
+    })
+}
+
+/// The wasm function `<svc>__<T>__field_<name>` that answers a handle of a
+/// clone of the field, and the bounds the field's type needs.
+pub(crate) fn field_class(service: &str, field: &ObjectField) -> syn::Result<TokenStream> {
+    let js = export_name(service, &field.ty, &format!("field_{}", field.name))
+        .map_err(|error| named(&error))?;
+    let ty = format_ident!("{}", field.ty);
+    let of = format_ident!("{}", field.of);
+    let name = format_ident!("{}", field.name);
+    let private = private();
+    let put = object_put(&field.of);
+    let rejected = rejection(&quote!(&__error));
+    Ok(quote! {
+        const _: fn() = || {
+            fn cloned_object<T: ::api_bones_sdk::ObjectType + ::core::clone::Clone>() {}
+            cloned_object::<#of>();
+        };
+        #[cfg(all(target_arch = "wasm32", feature = "wasm"))]
+        const _: () = {
+            use #private::wasm_bindgen;
+
+            #[wasm_bindgen::prelude::wasm_bindgen(js_name = #js)]
+            pub fn held_field(
+                __handle: #private::js_sys::Uint8Array,
+            ) -> ::core::result::Result<#private::js_sys::Uint8Array, wasm_bindgen::JsValue> {
+                (|| -> ::core::result::Result<_, ::api_bones_sdk::Error> {
+                    let __object = #private::object_get::<#ty>(&__handle.to_vec())?;
+                    let __out = ::core::clone::Clone::clone(&__object.#name);
+                    ::core::result::Result::Ok(#put)
+                })()
+                .map(|__handle| #private::js_sys::Uint8Array::from(&__handle[..]))
+                .map_err(|__error| #rejected)
             }
         };
     })
@@ -1051,6 +1139,15 @@ impl Shell<'_> {
     /// so every parameter is an argument. A message taken whole is `__req` or
     /// `&__req`.
     fn call_args(&self) -> Vec<TokenStream> {
+        let mut args = self.written_args();
+        if self.function.takes_env() {
+            args.push(quote!(::api_bones_sdk::call::CallEnv::from_host(__env)));
+        }
+        args
+    }
+
+    /// The arguments of the export's own parameters.
+    fn written_args(&self) -> Vec<TokenStream> {
         if let Input::Message(param) = &self.export.input {
             return vec![if param.by_ref {
                 quote!(&__req)
@@ -1101,6 +1198,10 @@ impl Shell<'_> {
         };
         let objects = self.object_idents();
         let hosts = self.host_idents();
+        let env = self
+            .function
+            .takes_env()
+            .then(|| quote!(, __env: #js_value));
         let bytes = quote!(#private::js_sys::Uint8Array);
         Ok(quote! {
             #[#wasm_bindgen(js_name = #js)]
@@ -1109,6 +1210,7 @@ impl Shell<'_> {
                 __args: #bytes
                 #(, #objects: #bytes)*
                 #(, #hosts: #js_value)*
+                #env
             ) -> ::core::result::Result<#private::js_sys::Uint8Array, #js_value> {
                 #instance
                 (|| -> ::core::result::Result<::std::vec::Vec<u8>, ::api_bones_sdk::Error> {
@@ -1129,11 +1231,16 @@ impl Shell<'_> {
         let wasm_bindgen = method_attr();
         let private = private();
         let promise = quote!(#private::js_sys::Promise);
-        let params = async_params(self.client.object, &self.object_idents());
+        let free = self.export.shape == Shape::Function;
+        let (mut receiver, objects) = object_params(self.client.object, &self.object_idents());
+        if free {
+            receiver = TokenStream::new();
+        }
+        let params = call_params(&receiver, &objects);
         let (resolved, bound) = self.resolved();
         let decode = self.decode()?;
         let scoped = scoped(&quote!(#bound #decode), &self.async_outcome(call)?);
-        let instance = if self.client.object {
+        let instance = if self.client.object || free {
             TokenStream::new()
         } else {
             quote!(let __client = self.inner.clone();)
@@ -1252,7 +1359,7 @@ impl Shell<'_> {
         let bytes = match &self.export.ret {
             Return::Result { ok, .. } => encode(ok, &quote!(&__out)),
             Return::Object { name, .. } => object_put(name),
-            Return::Handle { .. } | Return::Unit | Return::Value(_) => {
+            Return::Handle { .. } | Return::Unit | Return::Value(_) | Return::Optional(_) => {
                 return Err(named("an async export returns Result<T, E> or a handle"));
             }
         };
@@ -2301,6 +2408,7 @@ mod tests {
             args: Wire::Empty,
             ret: Return::Value(Wire::Wrapper(api_bones_sdk_model::Wrapper::UInt32)),
             gate: None,
+            js_name: None,
         };
         let client = Client {
             ty: "C".to_owned(),

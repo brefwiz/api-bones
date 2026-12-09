@@ -191,6 +191,13 @@ export declare type WireFacts = Message<"bones.sdk.v1.WireFacts"> & {
    * @generated from field: bones.sdk.v1.WireFacts.CertificateFault certificate = 10;
    */
   certificate: WireFacts_CertificateFault;
+
+  /**
+   * The hop headers of a non-Connect HTTP 5xx; empty for any other failure.
+   *
+   * @generated from field: repeated bones.sdk.v1.HopHeader hop_headers = 11;
+   */
+  hopHeaders: HopHeader[];
 };
 
 /**
@@ -472,6 +479,29 @@ export enum WireFacts_CertificateFault {
  * Describes the enum bones.sdk.v1.WireFacts.CertificateFault.
  */
 export declare const WireFacts_CertificateFaultSchema: GenEnum<WireFacts_CertificateFault>;
+
+/**
+ * A response header naming a hop on the path.
+ *
+ * @generated from message bones.sdk.v1.HopHeader
+ */
+export declare type HopHeader = Message<"bones.sdk.v1.HopHeader"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: string value = 2;
+   */
+  value: string;
+};
+
+/**
+ * Describes the message bones.sdk.v1.HopHeader.
+ * Use `create(HopHeaderSchema)` to create a new message.
+ */
+export declare const HopHeaderSchema: GenMessage<HopHeader>;
 
 /**
  * @generated from message bones.sdk.v1.PresentedIdentity
@@ -1136,4 +1166,32 @@ export declare type CookieJarState_Cookie = Message<"bones.sdk.v1.CookieJarState
  * Use `create(CookieJarState_CookieSchema)` to create a new message.
  */
 export declare const CookieJarState_CookieSchema: GenMessage<CookieJarState_Cookie>;
+
+/**
+ * What an export run as a command line tool writes and exits with.
+ *
+ * @generated from message bones.sdk.v1.BinOutcome
+ */
+export declare type BinOutcome = Message<"bones.sdk.v1.BinOutcome"> & {
+  /**
+   * @generated from field: string stdout = 1;
+   */
+  stdout: string;
+
+  /**
+   * @generated from field: string stderr = 2;
+   */
+  stderr: string;
+
+  /**
+   * @generated from field: int32 exit_code = 3;
+   */
+  exitCode: number;
+};
+
+/**
+ * Describes the message bones.sdk.v1.BinOutcome.
+ * Use `create(BinOutcomeSchema)` to create a new message.
+ */
+export declare const BinOutcomeSchema: GenMessage<BinOutcome>;
 

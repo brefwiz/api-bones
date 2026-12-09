@@ -110,6 +110,9 @@ impl Wrapper {
 /// The full name of the empty message that stands for no value.
 pub const EMPTY: &str = "google.protobuf.Empty";
 
+/// The full name of what a `bin` export answers.
+pub const BIN_OUTCOME: &str = "bones.sdk.v1.BinOutcome";
+
 /// A generated message: the Rust path an export names it by, and the proto
 /// full name the path implies.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,6 +160,12 @@ impl Wire {
 ///
 /// A message naming what the path lacks.
 pub fn proto_ref(path: &str) -> Result<ProtoRef, String> {
+    if path == "api_bones_sdk::BinOutcome" {
+        return Ok(ProtoRef {
+            path: path.to_owned(),
+            full_name: BIN_OUTCOME.to_owned(),
+        });
+    }
     let segments: Vec<&str> = path.split("::").collect();
     let rest = if let Some(at) = segments.iter().rposition(|segment| *segment == "generated") {
         &segments[at + 1..]
@@ -517,6 +526,9 @@ pub enum Return {
     Unit,
     /// A plain value: a sync export only.
     Value(Wire),
+    /// `Option<S>` of a scalar `S`, the wire being its wrapper: a sync export
+    /// only.
+    Optional(Wire),
     /// `Result<T, E>`; `ok` is [`Wire::Empty`] for `()`.
     Result {
         /// What the success value crosses as.
@@ -621,6 +633,17 @@ or Stream<T>)";
             Ok(Return::Object { name, error: None })
         } else {
             Err(refuse(Some(ty), async_shape))
+        };
+    }
+    if sync && name == "Option" {
+        let &[item] = args.as_slice() else {
+            return Err(refuse(Some(ty), "Option takes exactly one type"));
+        };
+        return match classify_wire(item, WHAT)? {
+            wire @ Wire::Wrapper(_) => Ok(Return::Optional(wire)),
+            Wire::Empty | Wire::Message(_) => {
+                Err(refuse(Some(item), "an optional return is of a scalar"))
+            }
         };
     }
     if sync {

@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT
+// The args of the export of the opener fixture crate (`tests/l2-opener`).
+syntax = "proto3";
+
+package contract.sdk.v1;
+
+message OpenSessionAsArgs {
+  string base_url = 1;
+  string subject = 2;
+  string org = 3;
+}
+
+message SetArgs {
+  optional string value = 1;
+}
+
+message EchoBinArgs {
+  repeated string args = 1;
+}

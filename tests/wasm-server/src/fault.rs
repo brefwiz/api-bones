@@ -63,6 +63,9 @@ pub enum Fault {
     Hang,
     /// Presents a certificate that names another address than its own.
     MisnamedCertificate,
+    /// Answers every call as a proxy that gave up: HTTP 504, not Connect,
+    /// with hop headers and credential headers.
+    GatewayTimeout,
 }
 
 /// A certificate and its key.
@@ -366,6 +369,24 @@ async fn answer(
         | Fault::RefuseCertificateTls13 => {
             // Held open: dropping the responder would reset the stream.
             std::future::pending::<()>().await;
+        }
+        Fault::GatewayTimeout => {
+            let mut answer = head(StatusCode::GATEWAY_TIMEOUT, "text/html");
+            for (name, value) in [
+                ("server", "envoy"),
+                ("via", "1.1 fault-gateway"),
+                ("x-request-id", "req-504"),
+                ("x-envoy-upstream-service-time", "15000"),
+                ("authorization", "Bearer echoed-secret"),
+                ("cookie", "session=echoed-secret"),
+                ("set-cookie", "session=echoed-secret"),
+            ] {
+                answer
+                    .headers_mut()
+                    .append(name, http::HeaderValue::from_static(value));
+            }
+            let mut send = respond.send_response(answer, false)?;
+            send.send_data(Bytes::from_static(b"upstream request timeout"), true)?;
         }
         Fault::Deny => {
             let mut send =

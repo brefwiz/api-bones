@@ -3098,6 +3098,20 @@ export interface ExchangeResponse {
     readonly headers: Array<[string, string]>;
     readonly body: ReadableStream<Uint8Array>;
 }
+/** A connection {@link Exchange.sqlConnect} opened, opaque to the core. */
+export type SqlConnection = Readonly<{ label: string }>;
+export interface SqlConnectOptions {
+    readonly applicationName: string | null;
+    readonly connectTimeoutMs: number | null;
+    /** Names the connection in the line a lost connection writes to stderr. */
+    readonly label: string;
+}
+/** Every cell is the Postgres text form of its value, or `null`. */
+export interface SqlRows {
+    readonly columns: string[];
+    readonly rows: Array<Array<string | null>>;
+    readonly affected: number | null;
+}
 /** The function installed in {@link EXCHANGE_SLOT}. */
 export interface Exchange {
     (request: ExchangeRequest): Promise<ExchangeResponse>;
@@ -3118,6 +3132,20 @@ export interface Exchange {
      * whose `code` is `CONNECT`, `IO`, `TOO_LONG`, `CLOSED` or `ABORTED`.
      */
     unixLine(path: string, line: Uint8Array, maxLine: number, signal: AbortSignal): Promise<string>;
+    /**
+     * Opens a Postgres connection through the optional `pg` peer. Rejects with an
+     * error whose `code` is the SQLSTATE of a server refusal, `UNAVAILABLE` when
+     * `pg` cannot be loaded, or `CONNECT`.
+     */
+    sqlConnect(url: string, options: SqlConnectOptions): Promise<SqlConnection>;
+    /**
+     * Runs one statement on the connection. `signal` ends the call and closes the
+     * connection. Rejects with an error whose `code` is the SQLSTATE of a server
+     * refusal, `CLOSED`, `ABORTED` or `IO`.
+     */
+    sqlQuery(connection: SqlConnection, sql: string, params: ReadonlyArray<string | null>, signal: AbortSignal): Promise<SqlRows>;
+    /** Ends the connection and answers the message of its first loss, or `null`. */
+    sqlEnd(connection: SqlConnection): Promise<string | null>;
 }
 /** An exchange with its own session pool. */
 export interface NodeExchange {
@@ -3218,6 +3246,8 @@ export interface SdkHostIo {
     readonly channel?: ((name: string) => SdkChannel) | null;
     /** Default in a Window: `visibilitychange` to visible, `resume` and `pageshow`. Returns the unsubscribe. */
     readonly onResume?: ((listener: () => void) => () => void) | null;
+    /** Default in a Window: `location.assign`. */
+    readonly navigate?: ((href: string) => void) | null;
 }
 /** The bytes of a session's cookie jar, as the core reads and writes them. Both members are synchronous. */
 export interface SdkJarStore {
@@ -3271,7 +3301,7 @@ export interface SdkSession {
     readonly credential: CredentialSource;
     /** Called when a server refused the credential as unauthenticated and a renewed one did not cure it. */
     readonly onUnauthenticated?: () => void;
-    /** The host I/O of the core: stores, channel and resume signal. Omitted members take the entry's defaults. */
+    /** The host I/O of the core: stores, channel, resume signal and navigation. Omitted members take the entry's defaults. */
     readonly hostIo?: SdkHostIo;
     /** The browser session this host calls as, outside a browser. A client refuses a base address that is not at the jar's page origin. */
     readonly cookieJar?: SdkCookieJar;
@@ -3304,6 +3334,7 @@ export interface SdkHost {
     readonly tabStore: KeyValueStore | null;
     readonly channel: ((name: string) => SdkChannel) | null;
     readonly onResume: ((listener: () => void) => () => void) | null;
+    readonly navigate: ((href: string) => void) | null;
     /** The bytes of the session's cookie jar; `null` when it names none. */
     readonly cookieJar: SdkJarStore | null;
     /** The certificate the session calls with; `null` when it names none. */

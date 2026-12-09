@@ -115,6 +115,17 @@ describe("browser entry defaults", () => {
     expect(() => host.channel?.("x")).toThrow("no BroadcastChannel");
   });
 
+  it("moves the page of a Window with location.assign and has no navigation in a Worker", async () => {
+    const assigned: string[] = [];
+    const page = target();
+    const windowed = await hostIn({ document: page, addEventListener: page.addEventListener, removeEventListener: page.removeEventListener, location: { assign: (href: string) => void assigned.push(href) } });
+    windowed.navigate?.("/login");
+    expect(assigned).toEqual(["/login"]);
+    vi.unstubAllGlobals();
+    const worker = await hostIn({ WorkerGlobalScope: class {} });
+    expect(worker.navigate).toBeNull();
+  });
+
   it("lets a session's own host I/O replace the defaults", async () => {
     const own = memory();
     const page = target();

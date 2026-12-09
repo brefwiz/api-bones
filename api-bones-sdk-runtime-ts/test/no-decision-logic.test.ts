@@ -36,7 +36,8 @@ const forbidden: Array<[string, RegExp, readonly string[]]> = [
   // `cookie-jar.ts` keeps the bytes of a session's jar and decodes them; `node.ts` hands it out; `session.ts` names it on the host.
   // The index's verbatim re-export of `cookieJar` is no decision.
   ["a cookie", /\bcookie/i, ["session.ts", "cookie-jar.ts", "node.ts"]],
-  ["a deadline", /deadline|timeout|AbortSignal\.timeout/i, []],
+  // The exchange hands the connect bound the core named to the Postgres client.
+  ["a deadline", /deadline|timeout|AbortSignal\.timeout/i, ["node-exchange.ts"]],
 ];
 
 describe("the package holds no decision logic", () => {
