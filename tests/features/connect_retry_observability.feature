@@ -32,3 +32,9 @@ Feature: Connect retry observability
     Given a retryable method that fails once with code "unavailable" before succeeding
     When the call is sent with an observer that throws
     Then the call succeeds
+
+  Scenario: A reported attempt carries the failure it replays
+    Given a throttled method refused once with the error code "KEY_BUDGET_SPENT"
+    When the call is sent with a retry observer attached
+    Then the call succeeds
+    And recorded attempt 1 carries the error code "KEY_BUDGET_SPENT"

@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 
 import { Given, Then, When, World } from "@cucumber/cucumber";
 
-import { Code, ConnectError, RateLimitedError } from "@brefwiz/api-bones-connect";
+import { Code, ConnectError, encodeErrorInfo, errorInfoOf, RateLimitedError } from "@brefwiz/api-bones-connect";
 import { configureConnectTransport } from "@brefwiz/api-bones-connect/web";
 
 import { unaryMethodFixture, unaryPolicyDoc } from "./support.ts";
@@ -31,6 +31,7 @@ interface RateLimitWorld extends World {
   refusals: number;
   retryAfter?: string;
   retryAfterInTrailers?: boolean;
+  errorCode?: string;
   arrivals: number[];
   served: boolean;
   elapsedMs: number;
@@ -82,13 +83,25 @@ Given(
   },
 );
 
+Given("the refusal carries the error code {string}", function (this: RateLimitWorld, code: string) {
+  this.errorCode = code;
+});
+
+/** The `details` member of the refusal body, when the scenario names an error code. */
+function refusalDetails(code: string | undefined) {
+  if (code === undefined) return {};
+  const value = Buffer.from(encodeErrorInfo({ code, emitter: "limiter" })).toString("base64");
+  return { details: [{ type: "bones.v1.ErrorInfo", value }] };
+}
+
 /** Sends the one throttled call and records how it ended and how long it took. */
 async function sendThrottledCall(world: RateLimitWorld, signal?: AbortSignal): Promise<void> {
   world.arrivals = [];
   const fetchImpl: typeof fetch = async () => {
     world.arrivals.push(Date.now());
     if (world.arrivals.length <= world.refusals) {
-      return new Response(JSON.stringify({ code: "resource_exhausted", message: "slow down" }), {
+      const body = { code: "resource_exhausted", message: "slow down", ...refusalDetails(world.errorCode) };
+      return new Response(JSON.stringify(body), {
         status: 429,
         headers: {
           "content-type": "application/json",
@@ -174,6 +187,10 @@ Then(
     assert.equal(this.arrivals.length, attempt);
   },
 );
+
+Then("the rejection carries the error code {string}", function (this: RateLimitWorld, code: string) {
+  assert.equal(errorInfoOf(ConnectError.from(this.error))?.code, code);
+});
 
 Then(
   "the throttled call is rejected as a rate limit naming a wait between {int} and {int} ms on attempt {int}",

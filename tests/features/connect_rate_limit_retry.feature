@@ -41,6 +41,14 @@ Feature: Connect waits out a rate-limit refusal
     When the throttled call is sent
     Then the throttled call is rejected as a rate limit after 0 ms on attempt 4
 
+  Scenario: A rate limit keeps the details the server refused with
+    Given a throttled method declared "IDEMPOTENT"
+    And the refusal carries the error code "KEY_BUDGET_SPENT"
+    And the server refuses it 1 times with Retry-After "6"
+    When the throttled call is sent
+    Then the throttled call is rejected as a rate limit after 6000 ms on attempt 1
+    And the rejection carries the error code "KEY_BUDGET_SPENT"
+
   Scenario: A pushback longer than the longest wait is rejected without waiting
     Given a throttled method declared "NO_SIDE_EFFECTS"
     And the server refuses it 1 times with Retry-After "6"

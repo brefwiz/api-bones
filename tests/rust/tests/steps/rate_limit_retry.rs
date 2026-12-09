@@ -12,6 +12,7 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use api_bones::connect::{ErrorInfo, error_info, with_error_info};
 use api_bones_batch::{Batched, CallHeaders};
 use api_bones_contract_rust::{
     BatchGetWidgetsRequest, BatchGetWidgetsResponse, GetWidgetRequest, GetWidgetResponse,
@@ -52,6 +53,7 @@ struct Throttle {
     refusals: usize,
     retry_after: Option<String>,
     in_trailers: bool,
+    error_code: Option<String>,
     arrivals: Arc<Mutex<Vec<Instant>>>,
 }
 
@@ -73,7 +75,15 @@ impl Throttle {
                 http::HeaderValue::from_str(wait).expect("the contract states a header value"),
             );
         }
-        let refusal = ConnectError::resource_exhausted("slow down");
+        let mut refusal = ConnectError::resource_exhausted("slow down");
+        if let Some(code) = &self.error_code {
+            let info = ErrorInfo {
+                code: code.clone(),
+                emitter: "limiter".to_owned(),
+                ..Default::default()
+            };
+            refusal = with_error_info(refusal, &info);
+        }
         Err(if self.in_trailers {
             refusal.with_trailers(headers)
         } else {
@@ -183,6 +193,7 @@ async fn serve(
         refusals: world.refused_attempts,
         retry_after: world.retry_after.clone(),
         in_trailers: world.retry_after_in_trailers,
+        error_code: world.error_code.clone(),
         arrivals: world.arrivals.clone(),
     });
     world.server = Some(tokio::spawn(async move {
@@ -307,6 +318,11 @@ fn given_declared(world: &mut RateLimitWorld, idempotency: String) {
 #[given(expr = "the throttled call has a deadline of {int} ms")]
 fn given_deadline(world: &mut RateLimitWorld, millis: u64) {
     world.deadline_ms = Some(millis);
+}
+
+#[given(expr = "the refusal carries the error code {string}")]
+fn given_error_code(world: &mut RateLimitWorld, code: String) {
+    world.error_code = Some(code);
 }
 
 #[given(expr = "the server refuses it {int} times with Retry-After {string}")]
@@ -437,6 +453,17 @@ fn then_rate_limited(world: &mut RateLimitWorld, wait_ms: u64, attempt: usize) {
         .unwrap_or_else(|_| panic!("the retry-after {stated:?} is not whole seconds"));
     assert_eq!(stated * 1000, wait_ms);
     assert_eq!(lock(&world.arrivals).len(), attempt);
+}
+
+#[then(expr = "the rejection carries the error code {string}")]
+fn then_error_code(world: &mut RateLimitWorld, code: String) {
+    let refusal = world
+        .outcome
+        .as_ref()
+        .expect("the call was never sent")
+        .as_ref()
+        .expect_err("the call was served");
+    assert_eq!(error_info(refusal).map(|info| info.code), Some(code));
 }
 
 #[then(
