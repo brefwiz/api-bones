@@ -7,11 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [0.20.4] - 2026-12-08
+## [0.21.0] - 2026-12-08
 
 ### Other
 
 - updated the following local packages: api-bones, api-bones, api-bones-transport, api-bones-page, api-bones-batch
+
+### Breaking changes merged after the version was prepared
+
+- feat(sdk)!: send the session's locale on every call (#374 W1b)
 
 ## [0.20.3] - 2026-12-08
 

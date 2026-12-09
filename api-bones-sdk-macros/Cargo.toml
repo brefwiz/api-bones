@@ -27,6 +27,6 @@ quote = "1"
 syn = { version = "2", features = ["full"] }
 
 [dev-dependencies]
-api-bones-sdk = { version = "0.20.4", path = "../api-bones-sdk", registry = "brefwiz" }
+api-bones-sdk = { version = "0.21.0", path = "../api-bones-sdk", registry = "brefwiz" }
 trybuild = "1"
 wasm-bindgen-macro-support = { workspace = true }

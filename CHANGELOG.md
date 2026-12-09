@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [40.0.0] - 2026-12-09
+
+### Added
+
+- *(sdk)* [**breaking**] send the session's locale on every call (#374 W1b)
+
 ## [39.3.0] - 2026-12-08
 
 ### Added

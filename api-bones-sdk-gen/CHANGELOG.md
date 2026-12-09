@@ -3,11 +3,15 @@
 All notable changes to `api-bones-sdk-gen` are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [17.0.3] - 2026-12-08
+## [18.0.0] - 2026-12-08
 
 ### Fixed
 
 - *(sdk-gen)* refuse an unsupported api-bones-sdk-macros version by name
+
+### Breaking changes merged after the version was prepared
+
+- feat(sdk)!: send the session's locale on every call (#374 W1b)
 
 ## [17.0.2] - 2026-12-08
 
