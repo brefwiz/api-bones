@@ -1,8 +1,8 @@
 {
   "schema": "bones.sdk.golden.v1",
   "recorded_by": "direct",
-  "program_sha256": "6e9cc769fc4c5898d04dad05e6867796b4d9cc7b22c2c54580d50cc85f3153c0",
-  "fixture_sha256": "f4abad128fe68c2ee13d67f10c653e29bc1e6be40cdbe69b327d96802ec6c58a",
+  "program_sha256": "c001235c26b79875ff08c77bd530829f0e216daec187309e519e59e37d9edf83",
+  "fixture_sha256": "12f4964fd7c963bfd0dce5c374ab2663360fe1b83562ff0e1ab4939458921ce1",
   "feature": "sdk_call",
   "line": 1020,
   "title": "Every page of a list opened inside a caller trace continues that trace",

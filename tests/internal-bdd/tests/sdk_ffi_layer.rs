@@ -72,6 +72,10 @@ impl FfiHost for FailingHost {
 
     fn unauthenticated(&self) {}
 
+    fn locale(&self) -> Option<String> {
+        None
+    }
+
     fn span_start(&self, _start: Vec<u8>) -> Vec<u8> {
         Vec::new()
     }

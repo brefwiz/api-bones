@@ -11,7 +11,7 @@ import { Judge, Outcomes, Projector, taken } from "./Projector.ts";
 // The scenarios of the feature `sdk_call`: one flat test each, run by the host kit.
 // A scenario of the error catalogs opens its own module instance of the package (`SdkCallKit.freshSdk`).
 // The suite runs as one process (`node --test --test-isolation=none`).
-SdkCallKit.pin("fb33b8534c5937f16a78302f0dc748164a87b3d5dcdc45b2dfbeee343e6b5e38", "770b02c5080c21456bf6022e82ee323c2ac1bbdd4d8f257232a5b56988b92a33");
+SdkCallKit.pin("7e096bec4fc08c83709432ee62ecfba06b1d794796078baf67dfaa66c4561506", "1fe18665d15a6317810703eaecc5ea59491fc1c19c78196538d71d5cfed297c1");
 
 test("The parts of a widget are listed page by page through the SDK", async () => {
   await SdkCallKit.scenario("The parts of a widget are listed page by page through the SDK", "the_parts_of_a_widget_are_listed_page_by_page_through_the_sdk", 10, null, async (sc) => {
@@ -4632,8 +4632,8 @@ test("A retried send carries the same baggage", async () => {
   });
 });
 
-test("A credential that names a trace header is refused before any send [traceparent]", async () => {
-  await SdkCallKit.scenario("A credential that names a trace header is refused before any send [traceparent]", "a_credential_that_names_a_trace_header_is_refused_before_any_send_traceparent", 7, null, async (sc) => {
+test("A credential that names a header the call owns is refused before any send [traceparent]", async () => {
+  await SdkCallKit.scenario("A credential that names a header the call owns is refused before any send [traceparent]", "a_credential_that_names_a_header_the_call_owns_is_refused_before_any_send_traceparent", 7, null, async (sc) => {
     const out = new Outcomes();
     await sc.fixture({ step: 0, stepText: "the widgets server has the widget \"w1\" named \"Anvil\"", index: 0, op: "fixture", kind: "fixture" }, "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}");
     await sc.op({ step: 1, stepText: "the SDK caller is \"ada\" of organization \"acme\"", index: 1, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme"));
@@ -4648,7 +4648,7 @@ test("A credential that names a trace header is refused before any send [tracepa
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"The resource has changed since you loaded it. Please refresh and try again.\",\"text\":\"Out of date\"},\"fr\":{\"hint\":\"La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.\",\"text\":\"Données obsolètes\"}},\"message\":\"the credential carries a trace header\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"The resource has changed since you loaded it. Please refresh and try again.\",\"text\":\"Out of date\"},\"fr\":{\"hint\":\"La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.\",\"text\":\"Données obsolètes\"}},\"message\":\"the credential carries a header the call writes\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}");
       return t;
     });
     await sc.op({ step: 4, stepText: "the call is refused with the code \"PRECONDITION_FAILED\" from the emitter \"\" with the platform code \"PRECONDITION_FAILED\" and the Connect code \"failed_precondition\"", index: 5, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o2", "{\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"emitter\":\"\",\"platform\":\"PRECONDITION_FAILED\"}"));
@@ -4656,8 +4656,8 @@ test("A credential that names a trace header is refused before any send [tracepa
   });
 });
 
-test("A credential that names a trace header is refused before any send [tracestate]", async () => {
-  await SdkCallKit.scenario("A credential that names a trace header is refused before any send [tracestate]", "a_credential_that_names_a_trace_header_is_refused_before_any_send_tracestate", 7, null, async (sc) => {
+test("A credential that names a header the call owns is refused before any send [tracestate]", async () => {
+  await SdkCallKit.scenario("A credential that names a header the call owns is refused before any send [tracestate]", "a_credential_that_names_a_header_the_call_owns_is_refused_before_any_send_tracestate", 7, null, async (sc) => {
     const out = new Outcomes();
     await sc.fixture({ step: 0, stepText: "the widgets server has the widget \"w1\" named \"Anvil\"", index: 0, op: "fixture", kind: "fixture" }, "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}");
     await sc.op({ step: 1, stepText: "the SDK caller is \"ada\" of organization \"acme\"", index: 1, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme"));
@@ -4672,7 +4672,7 @@ test("A credential that names a trace header is refused before any send [tracest
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"The resource has changed since you loaded it. Please refresh and try again.\",\"text\":\"Out of date\"},\"fr\":{\"hint\":\"La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.\",\"text\":\"Données obsolètes\"}},\"message\":\"the credential carries a trace header\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"The resource has changed since you loaded it. Please refresh and try again.\",\"text\":\"Out of date\"},\"fr\":{\"hint\":\"La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.\",\"text\":\"Données obsolètes\"}},\"message\":\"the credential carries a header the call writes\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}");
       return t;
     });
     await sc.op({ step: 4, stepText: "the call is refused with the code \"PRECONDITION_FAILED\" from the emitter \"\" with the platform code \"PRECONDITION_FAILED\" and the Connect code \"failed_precondition\"", index: 5, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o2", "{\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"emitter\":\"\",\"platform\":\"PRECONDITION_FAILED\"}"));
@@ -4680,8 +4680,8 @@ test("A credential that names a trace header is refused before any send [tracest
   });
 });
 
-test("A credential that names a trace header is refused before any send [baggage]", async () => {
-  await SdkCallKit.scenario("A credential that names a trace header is refused before any send [baggage]", "a_credential_that_names_a_trace_header_is_refused_before_any_send_baggage", 7, null, async (sc) => {
+test("A credential that names a header the call owns is refused before any send [baggage]", async () => {
+  await SdkCallKit.scenario("A credential that names a header the call owns is refused before any send [baggage]", "a_credential_that_names_a_header_the_call_owns_is_refused_before_any_send_baggage", 7, null, async (sc) => {
     const out = new Outcomes();
     await sc.fixture({ step: 0, stepText: "the widgets server has the widget \"w1\" named \"Anvil\"", index: 0, op: "fixture", kind: "fixture" }, "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}");
     await sc.op({ step: 1, stepText: "the SDK caller is \"ada\" of organization \"acme\"", index: 1, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme"));
@@ -4696,7 +4696,7 @@ test("A credential that names a trace header is refused before any send [baggage
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"The resource has changed since you loaded it. Please refresh and try again.\",\"text\":\"Out of date\"},\"fr\":{\"hint\":\"La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.\",\"text\":\"Données obsolètes\"}},\"message\":\"the credential carries a trace header\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"The resource has changed since you loaded it. Please refresh and try again.\",\"text\":\"Out of date\"},\"fr\":{\"hint\":\"La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.\",\"text\":\"Données obsolètes\"}},\"message\":\"the credential carries a header the call writes\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}");
       return t;
     });
     await sc.op({ step: 4, stepText: "the call is refused with the code \"PRECONDITION_FAILED\" from the emitter \"\" with the platform code \"PRECONDITION_FAILED\" and the Connect code \"failed_precondition\"", index: 5, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o2", "{\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"emitter\":\"\",\"platform\":\"PRECONDITION_FAILED\"}"));
@@ -4704,8 +4704,8 @@ test("A credential that names a trace header is refused before any send [baggage
   });
 });
 
-test("A credential that names a trace header is refused before any send [Baggage]", async () => {
-  await SdkCallKit.scenario("A credential that names a trace header is refused before any send [Baggage]", "a_credential_that_names_a_trace_header_is_refused_before_any_send_baggage_2", 7, null, async (sc) => {
+test("A credential that names a header the call owns is refused before any send [Baggage]", async () => {
+  await SdkCallKit.scenario("A credential that names a header the call owns is refused before any send [Baggage]", "a_credential_that_names_a_header_the_call_owns_is_refused_before_any_send_baggage_2", 7, null, async (sc) => {
     const out = new Outcomes();
     await sc.fixture({ step: 0, stepText: "the widgets server has the widget \"w1\" named \"Anvil\"", index: 0, op: "fixture", kind: "fixture" }, "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}");
     await sc.op({ step: 1, stepText: "the SDK caller is \"ada\" of organization \"acme\"", index: 1, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme"));
@@ -4720,7 +4720,55 @@ test("A credential that names a trace header is refused before any send [Baggage
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
-      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"The resource has changed since you loaded it. Please refresh and try again.\",\"text\":\"Out of date\"},\"fr\":{\"hint\":\"La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.\",\"text\":\"Données obsolètes\"}},\"message\":\"the credential carries a trace header\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"The resource has changed since you loaded it. Please refresh and try again.\",\"text\":\"Out of date\"},\"fr\":{\"hint\":\"La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.\",\"text\":\"Données obsolètes\"}},\"message\":\"the credential carries a header the call writes\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}");
+      return t;
+    });
+    await sc.op({ step: 4, stepText: "the call is refused with the code \"PRECONDITION_FAILED\" from the emitter \"\" with the platform code \"PRECONDITION_FAILED\" and the Connect code \"failed_precondition\"", index: 5, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o2", "{\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"emitter\":\"\",\"platform\":\"PRECONDITION_FAILED\"}"));
+    await sc.fixture({ step: 5, stepText: "the server saw 0 request(s)", index: 6, op: "fixture", kind: "fixture" }, "{\"eq\":0,\"op\":\"count\"}");
+  });
+});
+
+test("A credential that names a header the call owns is refused before any send [accept-language]", async () => {
+  await SdkCallKit.scenario("A credential that names a header the call owns is refused before any send [accept-language]", "a_credential_that_names_a_header_the_call_owns_is_refused_before_any_send_accept_language", 7, null, async (sc) => {
+    const out = new Outcomes();
+    await sc.fixture({ step: 0, stepText: "the widgets server has the widget \"w1\" named \"Anvil\"", index: 0, op: "fixture", kind: "fixture" }, "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}");
+    await sc.op({ step: 1, stepText: "the SDK caller is \"ada\" of organization \"acme\"", index: 1, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme"));
+    await sc.op({ step: 2, stepText: "the credential source answers a credential with the header \"accept-language\"", index: 2, op: "host.source", kind: "host" }, () => sc.host.source("answers_with_header", { header: "accept-language" }));
+    let r_o1 = await sc.op({ step: 3, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+      const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
+      out.handle(handle);
+      out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    const r_o2 = await sc.op({ step: 3, stepText: "the caller gets the widget \"w1\" through the SDK", index: 4, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+      const started = performance.now();
+      const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
+      out.took(started);
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"The resource has changed since you loaded it. Please refresh and try again.\",\"text\":\"Out of date\"},\"fr\":{\"hint\":\"La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.\",\"text\":\"Données obsolètes\"}},\"message\":\"the credential carries a header the call writes\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}");
+      return t;
+    });
+    await sc.op({ step: 4, stepText: "the call is refused with the code \"PRECONDITION_FAILED\" from the emitter \"\" with the platform code \"PRECONDITION_FAILED\" and the Connect code \"failed_precondition\"", index: 5, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o2", "{\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"emitter\":\"\",\"platform\":\"PRECONDITION_FAILED\"}"));
+    await sc.fixture({ step: 5, stepText: "the server saw 0 request(s)", index: 6, op: "fixture", kind: "fixture" }, "{\"eq\":0,\"op\":\"count\"}");
+  });
+});
+
+test("A credential that names a header the call owns is refused before any send [Accept-Language]", async () => {
+  await SdkCallKit.scenario("A credential that names a header the call owns is refused before any send [Accept-Language]", "a_credential_that_names_a_header_the_call_owns_is_refused_before_any_send_accept_language_2", 7, null, async (sc) => {
+    const out = new Outcomes();
+    await sc.fixture({ step: 0, stepText: "the widgets server has the widget \"w1\" named \"Anvil\"", index: 0, op: "fixture", kind: "fixture" }, "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}");
+    await sc.op({ step: 1, stepText: "the SDK caller is \"ada\" of organization \"acme\"", index: 1, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme"));
+    await sc.op({ step: 2, stepText: "the credential source answers a credential with the header \"Accept-Language\"", index: 2, op: "host.source", kind: "host" }, () => sc.host.source("answers_with_header", { header: "Accept-Language" }));
+    let r_o1 = await sc.op({ step: 3, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+      const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
+      out.handle(handle);
+      out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    const r_o2 = await sc.op({ step: 3, stepText: "the caller gets the widget \"w1\" through the SDK", index: 4, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+      const started = performance.now();
+      const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
+      out.took(started);
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.static(v), ["en", "fr"]), "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"The resource has changed since you loaded it. Please refresh and try again.\",\"text\":\"Out of date\"},\"fr\":{\"hint\":\"La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.\",\"text\":\"Données obsolètes\"}},\"message\":\"the credential carries a header the call writes\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}");
       return t;
     });
     await sc.op({ step: 4, stepText: "the call is refused with the code \"PRECONDITION_FAILED\" from the emitter \"\" with the platform code \"PRECONDITION_FAILED\" and the Connect code \"failed_precondition\"", index: 5, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o2", "{\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"emitter\":\"\",\"platform\":\"PRECONDITION_FAILED\"}"));

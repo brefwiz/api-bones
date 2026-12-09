@@ -285,6 +285,10 @@ impl FfiHost for LaneHost {
         }
     }
 
+    fn locale(&self) -> Option<String> {
+        self.parts.locale.as_ref().and_then(|source| source(()))
+    }
+
     fn span_start(&self, start: Vec<u8>) -> Vec<u8> {
         let start = span_start_of(&start);
         // Events of the core cross as a span of their own: held, never counted
@@ -349,6 +353,16 @@ mod tests {
         fn end(&self, end: &SpanEnd) {
             self.ends.lock().expect("lock").push(end.clone());
         }
+    }
+
+    #[test]
+    fn a_host_names_the_locale_of_its_env() {
+        assert!(host_with(HostParts::default(), None).locale().is_none());
+        let parts = HostParts {
+            locale: Some(Arc::new(|()| Some("fr".to_owned()))),
+            ..HostParts::default()
+        };
+        assert_eq!(host_with(parts, None).locale().as_deref(), Some("fr"));
     }
 
     fn host_with(parts: HostParts, runtime: Option<Handle>) -> Arc<LaneHost> {

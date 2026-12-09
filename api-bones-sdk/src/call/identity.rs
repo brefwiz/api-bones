@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Who a call is made as, checked before every send and after every answer.
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use api_bones::connect::error_info;
 use api_bones_batch::{
@@ -14,7 +14,7 @@ use connectrpc::ConnectError;
 use futures_util::lock::Mutex as Gate;
 use futures_util::{StreamExt as _, stream};
 
-use super::{CallEnv, refusal};
+use super::{CallEnv, LocaleSource, refusal};
 use crate::error::{Error, is_sdk_refusal};
 
 /// One read of the credential source: the one place a read error becomes the
@@ -209,9 +209,22 @@ pub(crate) struct WalkGuard {
     /// that is dropped first leaves the capture to the next.
     gate: Gate<()>,
     captured: Mutex<Option<Result<Arc<IdentityGuard>, ConnectError>>>,
+    /// The language every send of the walk asks for, once read.
+    language: OnceLock<Option<String>>,
 }
 
 impl WalkGuard {
+    /// The walk's language in canonical form; the first call reads `source`,
+    /// later calls answer what that call read.
+    pub(crate) fn language(&self, source: Option<&LocaleSource>) -> Option<&str> {
+        self.language
+            .get_or_init(|| {
+                let raw = source.and_then(|source| source(()))?;
+                api_bones_i18n::canonical_tag(&raw).ok()
+            })
+            .as_deref()
+    }
+
     /// The walk's guard; the first call reads the credential, later calls
     /// answer the guard that call captured.
     pub(crate) async fn get(

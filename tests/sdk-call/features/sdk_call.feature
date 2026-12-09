@@ -1122,7 +1122,7 @@ Feature: Every Layer 2 call runs through one helper
     And every request the server saw carried the baggage "userId=alice,isProduction=false"
 
   @state:error
-  Scenario Outline: A credential that names a trace header is refused before any send
+  Scenario Outline: A credential that names a header the call owns is refused before any send
     Given the widgets server has the widget "w1" named "Anvil"
     And the SDK caller is "ada" of organization "acme"
     And the credential source answers a credential with the header "<header>"
@@ -1131,11 +1131,13 @@ Feature: Every Layer 2 call runs through one helper
     And the server saw 0 request(s)
 
     Examples:
-      | header      |
-      | traceparent |
-      | tracestate  |
-      | baggage     |
-      | Baggage     |
+      | header          |
+      | traceparent     |
+      | tracestate      |
+      | baggage         |
+      | Baggage         |
+      | accept-language |
+      | Accept-Language |
 
   @state:happy
   Scenario: Baggage a server answers with is never sent on the next call

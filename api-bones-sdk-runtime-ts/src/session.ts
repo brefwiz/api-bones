@@ -141,10 +141,15 @@ export interface SdkSession {
   readonly cookieJar?: SdkCookieJar;
   /** The certificate this host calls with, outside a browser. A client refuses a base address that is not `https`. */
   readonly clientIdentity?: SdkClientIdentity;
+  /**
+   * The language tag the viewer wants answers in, asked once per call. Every client opened over this session sends it as
+   * `accept-language`; no answer, or text that is not a language tag, sends none.
+   */
+  readonly locale?: () => string | null | undefined;
 }
 
 /** What a backend-for-frontend session takes besides its cookies. */
-export type BrowserBffSessionOptions = Pick<SdkSession, "onUnauthenticated" | "hostIo">;
+export type BrowserBffSessionOptions = Pick<SdkSession, "onUnauthenticated" | "hostIo" | "locale">;
 
 /**
  * The session of a product served by its backend-for-frontend: no credential is
@@ -173,6 +178,8 @@ export interface SdkHost {
   readonly cookieJar: SdkJarStore | null;
   /** The certificate the session calls with; `null` when it names none. */
   readonly clientIdentity: SdkClientIdentity | null;
+  /** The session's locale source; `null` when it names none. */
+  readonly locale: (() => string | null | undefined) | null;
 }
 
 /** The raw I/O of `session`: a member it names, else the default of the entry, else none. */
@@ -214,6 +221,7 @@ export function hostOf(session: SdkSession, sink: JsSpanSink): SdkHost {
     ...ioOf(session),
     cookieJar: session.cookieJar?.store ?? null,
     clientIdentity: session.clientIdentity ?? null,
+    locale: session.locale?.bind(session) ?? null,
   };
   if (typeof source === "object" && source !== null && typeof source[credentialAnswer] === "function") {
     // The core reads the peers through the host; the bytes pass through unread.

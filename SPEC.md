@@ -207,6 +207,22 @@ sdk_surfaces:
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-connect"]
+  # The locale a session names, sent as Accept-Language by every client opened
+  # over it, its public reads included, and keyed into its cached lists:
+  # `CallEnv::with_locale` in Rust, `SdkSession.locale` in TypeScript. The Rust
+  # core decides; the runtime only forwards the session's function.
+  sdk-locale:
+    contract: tests/sdk-call/features/sdk_locale.feature
+    targets:
+      rust: {delivery: package, packages: [api-bones-test-service-l2, api-bones-sdk, api-bones]}
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk", "@brefwiz/api-bones-sdk-runtime"]}
+  # A TypeScript locale source that throws or answers anything but text sends
+  # no language and the call proceeds. Rust's type system forbids each of these
+  # answers, so this surface is TS alone.
+  sdk-locale-fault:
+    contract: tests/sdk-call/features/sdk_locale_fault.feature
+    targets:
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
   # A relative base URL is resolved against the page: only the TypeScript
   # transport has a page, so this surface is TS alone.
   connect-rate-limit-relative-base:

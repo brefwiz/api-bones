@@ -40,6 +40,9 @@ private class GuardedHost(private val host: FfiHost) : FfiHost {
         try { host.unauthenticated() } catch (refused: Throwable) { }
     }
 
+    override fun locale(): String? =
+        try { host.locale() } catch (refused: Throwable) { null }
+
     override fun spanStart(start: ByteArray): ByteArray =
         try { host.spanStart(start) } catch (refused: Throwable) { ByteArray(0) }
 

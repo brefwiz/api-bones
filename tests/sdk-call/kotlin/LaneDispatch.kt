@@ -79,6 +79,8 @@ private class Forward(private val inner: FfiHost) : FfiHost {
 
     override fun unauthenticated() = inner.unauthenticated()
 
+    override fun locale(): String? = inner.locale()
+
     override fun spanStart(start: ByteArray): ByteArray = inner.spanStart(start)
 
     override fun spanEnd(end: ByteArray) = inner.spanEnd(end)

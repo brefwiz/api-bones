@@ -21,7 +21,7 @@ use api_bones_transport::{
 use bytes::Bytes;
 use connectrpc::client::{BoxFuture, CallOptions, ClientBody, ClientTransport};
 use connectrpc::{ConnectError, ErrorCode};
-use http::header::{HeaderName, HeaderValue, IF_NONE_MATCH};
+use http::header::{ACCEPT_LANGUAGE, HeaderName, HeaderValue, IF_NONE_MATCH};
 use http::{Request, Response};
 use http_body::{Body, Frame, SizeHint};
 
@@ -30,7 +30,7 @@ use crate::baggage;
 use crate::error::{CALL_BUDGET_ELAPSED, CANCELED, Error, sdk_refusal, with_sdk_wire};
 
 /// The headers only the call itself writes; a credential naming one is refused.
-const TRACE_HEADERS: [&str; 3] = ["traceparent", "tracestate", "baggage"];
+const CALL_HEADERS: [&str; 4] = ["traceparent", "tracestate", "baggage", "accept-language"];
 
 /// A failed frame of a response body: the facts it carried, what it says, and
 /// whether neither this client nor a GOAWAY reset its stream.
@@ -157,7 +157,7 @@ impl LatestAttempt {
 /// One send of a call, handed to the caller's fetch closure.
 ///
 /// The headers are the credential read just before this send, `traceparent`
-/// and, when the call has them, `tracestate` and `baggage`. The deadline is the one instant
+/// and, when the call has them, `tracestate`, `baggage` and `accept-language`. The deadline is the one instant
 /// the whole call shares: every retry sees the same [`Deadline`]. A stream's
 /// open carries none: the server is not told a budget it would apply to the
 /// whole stream. The cookie jar, the client identity and the credential's
@@ -213,8 +213,8 @@ impl Attempt {
     /// A send carrying `credential`'s headers followed by `trace`.
     ///
     /// # Errors
-    /// `failed_precondition` when the credential names a trace header, in any
-    /// case.
+    /// `failed_precondition` when the credential names a header the call
+    /// writes, in any case.
     pub(crate) fn new(
         credential: Credential,
         trace: &[HeaderPair],
@@ -224,11 +224,13 @@ impl Attempt {
     ) -> Result<Self, ConnectError> {
         let mut headers = credential.headers;
         if headers.iter().any(|(name, _)| {
-            TRACE_HEADERS
+            CALL_HEADERS
                 .iter()
                 .any(|reserved| name.eq_ignore_ascii_case(reserved))
         }) {
-            return Err(sdk_refusal("the credential carries a trace header"));
+            return Err(sdk_refusal(
+                "the credential carries a header the call writes",
+            ));
         }
         headers.extend_from_slice(trace);
         Ok(Self {
@@ -240,6 +242,15 @@ impl Attempt {
             background: false,
             wire: AttemptWire::default(),
         })
+    }
+
+    /// This send asking for its answer in `language`, when there is one.
+    pub(crate) fn speaking(mut self, language: Option<&str>) -> Self {
+        if let Some(tag) = language {
+            self.headers
+                .push((ACCEPT_LANGUAGE.as_str().to_owned(), tag.as_bytes().to_vec()));
+        }
+        self
     }
 
     /// This send pinned to the peers its credential declares.
@@ -570,7 +581,7 @@ mod tests {
             assert!(crate::error::is_sdk_refusal(&refused), "{name}");
             assert_eq!(
                 refused.message.as_deref(),
-                Some("the credential carries a trace header")
+                Some("the credential carries a header the call writes")
             );
         }
     }

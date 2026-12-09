@@ -88,6 +88,8 @@ export class SdkCallWorld extends World {
   /** Names this scenario on every request it sends, so the server drops a late request of a closed one. */
   readonly token = randomUUID();
   anonymous = false;
+  /** The locale the caller's session names. */
+  locale: () => string | undefined = () => undefined;
   /** The page size the numbers client asks for when a call names none. */
   defaultPageSize: number | undefined;
   sourceBroken = false;
@@ -202,6 +204,7 @@ export class SdkCallWorld extends World {
   session(): SdkSession {
     return {
       credential: this.anonymous ? "anonymous" : (ask) => this.answer(ask),
+      locale: () => this.locale(),
       onUnauthenticated: () => {
         this.told += 1;
       },

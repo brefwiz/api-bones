@@ -52,6 +52,8 @@ mod fleet;
 mod host_capability;
 #[path = "steps/list_collect.rs"]
 mod list_collect;
+#[path = "steps/locale.rs"]
+mod locale;
 #[path = "steps/object.rs"]
 mod object;
 #[path = "steps/stream.rs"]
@@ -101,6 +103,8 @@ struct Seen {
     authorization: String,
     /// The `baggage` header; absent when the request carried none.
     baggage: Option<String>,
+    /// The `accept-language` header; absent when the request carried none.
+    accept_language: Option<String>,
     timeout_ms: u64,
     /// The page size a list request asked for; zero for any other request or
     /// none asked.
@@ -126,6 +130,10 @@ struct Shared {
     widget_delay_ms: AtomicU64,
     /// The `baggage` header every widget answer carries.
     answer_baggage: Mutex<Option<String>>,
+    /// The locale the caller's session names.
+    locale: Mutex<Option<String>>,
+    /// The head of the request the public lane received, lowercased.
+    public_head: Mutex<Option<String>>,
     /// The pages the numbers server serves; the cursor `cN` names page `N`.
     pages: Mutex<Vec<Vec<u32>>>,
     /// The pages of parts each widget has, by widget id; the cursor `cN` names
@@ -266,6 +274,9 @@ impl Shared {
             authorization: header(ctx, "authorization"),
             baggage: ctx
                 .header("baggage")
+                .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned()),
+            accept_language: ctx
+                .header("accept-language")
                 .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned()),
             timeout_ms: header(ctx, "connect-timeout-ms")
                 .parse()
@@ -870,7 +881,9 @@ fn call_env(world: &SdkCallWorld) -> CallEnv {
             async move { read_credential(&shared, ask).await }
         })
     };
-    env.with_tracer(Tracer::new(Arc::new(Recorder(world.shared.clone()))))
+    let named = world.shared.clone();
+    env.with_locale(move || lock(&named.locale).clone())
+        .with_tracer(Tracer::new(Arc::new(Recorder(world.shared.clone()))))
         .with_revision_cache(world.shared.revisions.0.clone())
         .on_unauthenticated(Arc::new(move || {
             told.told.fetch_add(1, Ordering::SeqCst);

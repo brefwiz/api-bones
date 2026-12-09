@@ -386,7 +386,7 @@ fn every_hook_of_the_host_runs_inside_a_guard_that_answers_a_fixed_value() {
         .expect("the end of the adapter")
         .0;
     let hooks = host_hooks();
-    assert_eq!(hooks.len(), 5, "{hooks:?}");
+    assert_eq!(hooks.len(), 6, "{hooks:?}");
     for hook in &hooks {
         let override_of = format!("override fun {hook}(");
         assert_eq!(adapter.matches(&override_of).count(), 1, "{hook}");

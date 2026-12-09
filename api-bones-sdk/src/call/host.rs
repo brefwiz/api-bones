@@ -459,7 +459,8 @@ mod browser {
         /// one host share the end of their session with the other instances of
         /// the origin through `durableStore`, `channel` and `onResume`, and
         /// `unauthenticated()` is told of each end once. Every call of the env shares the instance's one
-        /// revision cache, in the caller's own slot. Bind the env to its
+        /// revision cache, in the caller's own slot. `locale()` names the
+        /// language of [`CallEnv::with_locale`]. Bind the env to its
         /// server with [`CallEnv::at`] before listing.
         #[must_use]
         pub fn from_host(host: JsValue) -> Self {
@@ -489,6 +490,7 @@ mod browser {
             let stating = host.clone();
             let restated: Restated = Arc::new(move |()| client_identity(&stating));
             let signals = WebSignals::new(host.clone(), durable, Arc::clone(&notify));
+            let speaking = host.clone();
             let env = Self::hosted(
                 credentials,
                 Arc::new(JsSink::new(host)),
@@ -505,6 +507,12 @@ mod browser {
                 None => env,
             };
             env.restated = Some(restated);
+            // A source that throws or answers anything but text names none.
+            let env = env.with_locale(move || {
+                let answer = function(&speaking, "locale")?.call0(&speaking).ok()?;
+                ignore_rejection(&answer);
+                answer.as_string()
+            });
             stores
                 .into_iter()
                 .fold(env, |env, (scope, store)| match store {

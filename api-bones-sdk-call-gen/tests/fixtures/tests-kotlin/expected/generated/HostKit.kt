@@ -510,6 +510,8 @@ class NativeHost : FfiHost {
 
     override fun unauthenticated() = synchronized(lock) { toldCount += 1 }
 
+    override fun locale(): String? = null
+
     override fun spanStart(start: ByteArray): ByteArray = synchronized(lock) {
         val none = Boundary.SpanStarted.getDefaultInstance().toByteArray()
         if (!records) return@synchronized none

@@ -12,7 +12,7 @@ class SdkCallTest {
     companion object {
         @JvmStatic
         @BeforeClass
-        fun pin() = SdkCallKit.pin("6729113b693fc7b522fc1c74ce59181a31ac97c9238bd33294ab3a0629c7dd6b", "b13a36289848a91c22e805963ce2c8b38731d20d46ec66f6021c93ff7bea33bc")
+        fun pin() = SdkCallKit.pin("1c762deed5828cd086c739da38b33ca1ff20005044ba49a15c0debde2d8c2e35", "057a9d6e9646dda6cb61db0a04cd6cfc8e91d9cf56e65673517a3345a7674341")
     }
 
     @Test
@@ -5038,9 +5038,9 @@ class SdkCallTest {
     }
 
     @Test
-    fun a_credential_that_names_a_trace_header_is_refused_before_any_send_traceparent() = SdkCallKit.scenario(
-        title = "A credential that names a trace header is refused before any send [traceparent]",
-        slug = "a_credential_that_names_a_trace_header_is_refused_before_any_send_traceparent",
+    fun a_credential_that_names_a_header_the_call_owns_is_refused_before_any_send_traceparent() = SdkCallKit.scenario(
+        title = "A credential that names a header the call owns is refused before any send [traceparent]",
+        slug = "a_credential_that_names_a_header_the_call_owns_is_refused_before_any_send_traceparent",
         opsExpected = 7,
     ) {
         val out = Outcomes()
@@ -5058,7 +5058,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"The resource has changed since you loaded it. Please refresh and try again.\",\"text\":\"Out of date\"},\"fr\":{\"hint\":\"La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.\",\"text\":\"Données obsolètes\"}},\"message\":\"the credential carries a trace header\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}")
+            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"The resource has changed since you loaded it. Please refresh and try again.\",\"text\":\"Out of date\"},\"fr\":{\"hint\":\"La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.\",\"text\":\"Données obsolètes\"}},\"message\":\"the credential carries a header the call writes\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}")
             t
         }
         op(OpRef(step = 4, stepText = "the call is refused with the code \"PRECONDITION_FAILED\" from the emitter \"\" with the platform code \"PRECONDITION_FAILED\" and the Connect code \"failed_precondition\"", index = 5, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"emitter\":\"\",\"platform\":\"PRECONDITION_FAILED\"}") }
@@ -5066,9 +5066,9 @@ class SdkCallTest {
     }
 
     @Test
-    fun a_credential_that_names_a_trace_header_is_refused_before_any_send_tracestate() = SdkCallKit.scenario(
-        title = "A credential that names a trace header is refused before any send [tracestate]",
-        slug = "a_credential_that_names_a_trace_header_is_refused_before_any_send_tracestate",
+    fun a_credential_that_names_a_header_the_call_owns_is_refused_before_any_send_tracestate() = SdkCallKit.scenario(
+        title = "A credential that names a header the call owns is refused before any send [tracestate]",
+        slug = "a_credential_that_names_a_header_the_call_owns_is_refused_before_any_send_tracestate",
         opsExpected = 7,
     ) {
         val out = Outcomes()
@@ -5086,7 +5086,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"The resource has changed since you loaded it. Please refresh and try again.\",\"text\":\"Out of date\"},\"fr\":{\"hint\":\"La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.\",\"text\":\"Données obsolètes\"}},\"message\":\"the credential carries a trace header\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}")
+            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"The resource has changed since you loaded it. Please refresh and try again.\",\"text\":\"Out of date\"},\"fr\":{\"hint\":\"La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.\",\"text\":\"Données obsolètes\"}},\"message\":\"the credential carries a header the call writes\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}")
             t
         }
         op(OpRef(step = 4, stepText = "the call is refused with the code \"PRECONDITION_FAILED\" from the emitter \"\" with the platform code \"PRECONDITION_FAILED\" and the Connect code \"failed_precondition\"", index = 5, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"emitter\":\"\",\"platform\":\"PRECONDITION_FAILED\"}") }
@@ -5094,9 +5094,9 @@ class SdkCallTest {
     }
 
     @Test
-    fun a_credential_that_names_a_trace_header_is_refused_before_any_send_baggage() = SdkCallKit.scenario(
-        title = "A credential that names a trace header is refused before any send [baggage]",
-        slug = "a_credential_that_names_a_trace_header_is_refused_before_any_send_baggage",
+    fun a_credential_that_names_a_header_the_call_owns_is_refused_before_any_send_baggage() = SdkCallKit.scenario(
+        title = "A credential that names a header the call owns is refused before any send [baggage]",
+        slug = "a_credential_that_names_a_header_the_call_owns_is_refused_before_any_send_baggage",
         opsExpected = 7,
     ) {
         val out = Outcomes()
@@ -5114,7 +5114,7 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"The resource has changed since you loaded it. Please refresh and try again.\",\"text\":\"Out of date\"},\"fr\":{\"hint\":\"La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.\",\"text\":\"Données obsolètes\"}},\"message\":\"the credential carries a trace header\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}")
+            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"The resource has changed since you loaded it. Please refresh and try again.\",\"text\":\"Out of date\"},\"fr\":{\"hint\":\"La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.\",\"text\":\"Données obsolètes\"}},\"message\":\"the credential carries a header the call writes\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}")
             t
         }
         op(OpRef(step = 4, stepText = "the call is refused with the code \"PRECONDITION_FAILED\" from the emitter \"\" with the platform code \"PRECONDITION_FAILED\" and the Connect code \"failed_precondition\"", index = 5, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"emitter\":\"\",\"platform\":\"PRECONDITION_FAILED\"}") }
@@ -5122,9 +5122,9 @@ class SdkCallTest {
     }
 
     @Test
-    fun a_credential_that_names_a_trace_header_is_refused_before_any_send_baggage_2() = SdkCallKit.scenario(
-        title = "A credential that names a trace header is refused before any send [Baggage]",
-        slug = "a_credential_that_names_a_trace_header_is_refused_before_any_send_baggage_2",
+    fun a_credential_that_names_a_header_the_call_owns_is_refused_before_any_send_baggage_2() = SdkCallKit.scenario(
+        title = "A credential that names a header the call owns is refused before any send [Baggage]",
+        slug = "a_credential_that_names_a_header_the_call_owns_is_refused_before_any_send_baggage_2",
         opsExpected = 7,
     ) {
         val out = Outcomes()
@@ -5142,7 +5142,63 @@ class SdkCallTest {
             val started = System.nanoTime()
             val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
             out.took(started)
-            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"The resource has changed since you loaded it. Please refresh and try again.\",\"text\":\"Out of date\"},\"fr\":{\"hint\":\"La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.\",\"text\":\"Données obsolètes\"}},\"message\":\"the credential carries a trace header\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}")
+            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"The resource has changed since you loaded it. Please refresh and try again.\",\"text\":\"Out of date\"},\"fr\":{\"hint\":\"La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.\",\"text\":\"Données obsolètes\"}},\"message\":\"the credential carries a header the call writes\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}")
+            t
+        }
+        op(OpRef(step = 4, stepText = "the call is refused with the code \"PRECONDITION_FAILED\" from the emitter \"\" with the platform code \"PRECONDITION_FAILED\" and the Connect code \"failed_precondition\"", index = 5, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"emitter\":\"\",\"platform\":\"PRECONDITION_FAILED\"}") }
+        fixture(OpRef(step = 5, stepText = "the server saw 0 request(s)", index = 6, op = "fixture", kind = "fixture"), "{\"eq\":0,\"op\":\"count\"}")
+    }
+
+    @Test
+    fun a_credential_that_names_a_header_the_call_owns_is_refused_before_any_send_accept_language() = SdkCallKit.scenario(
+        title = "A credential that names a header the call owns is refused before any send [accept-language]",
+        slug = "a_credential_that_names_a_header_the_call_owns_is_refused_before_any_send_accept_language",
+        opsExpected = 7,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        op(OpRef(step = 2, stepText = "the credential source answers a credential with the header \"accept-language\"", index = 2, op = "host.source", kind = "host")) { host.source("answers_with_header", 0L, "", "", header = "accept-language") }
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
+            val started = System.nanoTime()
+            val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
+            out.took(started)
+            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"The resource has changed since you loaded it. Please refresh and try again.\",\"text\":\"Out of date\"},\"fr\":{\"hint\":\"La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.\",\"text\":\"Données obsolètes\"}},\"message\":\"the credential carries a header the call writes\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}")
+            t
+        }
+        op(OpRef(step = 4, stepText = "the call is refused with the code \"PRECONDITION_FAILED\" from the emitter \"\" with the platform code \"PRECONDITION_FAILED\" and the Connect code \"failed_precondition\"", index = 5, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"emitter\":\"\",\"platform\":\"PRECONDITION_FAILED\"}") }
+        fixture(OpRef(step = 5, stepText = "the server saw 0 request(s)", index = 6, op = "fixture", kind = "fixture"), "{\"eq\":0,\"op\":\"count\"}")
+    }
+
+    @Test
+    fun a_credential_that_names_a_header_the_call_owns_is_refused_before_any_send_accept_language_2() = SdkCallKit.scenario(
+        title = "A credential that names a header the call owns is refused before any send [Accept-Language]",
+        slug = "a_credential_that_names_a_header_the_call_owns_is_refused_before_any_send_accept_language_2",
+        opsExpected = 7,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        op(OpRef(step = 2, stepText = "the credential source answers a credential with the header \"Accept-Language\"", index = 2, op = "host.source", kind = "host")) { host.source("answers_with_header", 0L, "", "", header = "Accept-Language") }
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2 = op(OpRef(step = 3, stepText = "the caller gets the widget \"w1\" through the SDK", index = 4, op = "call", kind = "sdk", member = "getWidget", idiom = "await")) {
+            val started = System.nanoTime()
+            val t = taken { runBlocking { r_o1.widgetsClient.getWidget(id = "w1") } }
+            out.took(started)
+            out.record("o2", Projector.of(t, listOf<String>("en", "fr")) { Projector.value(it) }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"call\",\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"formatted\":{\"en\":{\"hint\":\"The resource has changed since you loaded it. Please refresh and try again.\",\"text\":\"Out of date\"},\"fr\":{\"hint\":\"La ressource a changé depuis le chargement. Veuillez actualiser et réessayer.\",\"text\":\"Données obsolètes\"}},\"message\":\"the credential carries a header the call writes\",\"platform\":\"PRECONDITION_FAILED\",\"retryable\":false}}")
             t
         }
         op(OpRef(step = 4, stepText = "the call is refused with the code \"PRECONDITION_FAILED\" from the emitter \"\" with the platform code \"PRECONDITION_FAILED\" and the Connect code \"failed_precondition\"", index = 5, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o2", "{\"code\":\"PRECONDITION_FAILED\",\"connect\":\"failed_precondition\",\"emitter\":\"\",\"platform\":\"PRECONDITION_FAILED\"}") }
