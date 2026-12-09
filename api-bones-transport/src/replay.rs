@@ -170,7 +170,7 @@ fn replay_parts(mut parts: Parts, deadline: Option<Budget>) -> Option<Parts> {
 
 /// The same wrapping as connectrpc's own `HttpClient`, so the transport error
 /// stays in the `source()` chain for [`failed_to_connect`] and [`never_ran`].
-fn into_connect_error(error: TransportError) -> ConnectError {
+pub(crate) fn into_connect_error(error: TransportError) -> ConnectError {
     if let Some(refusal) = error.refusal() {
         let Some(facts) = error.wire().cloned() else {
             return refusal;

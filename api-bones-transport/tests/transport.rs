@@ -1218,6 +1218,101 @@ async fn a_server_presenting_any_one_expected_id_completes_the_handshake_and_no_
         .expect_err("with no expected ID the leaf must name the URL host");
 }
 
+/// A server presenting `spiffe://prod/b` under its own CA, and a transport
+/// anchored on that CA that expects the peer to present `expected`; the URI is
+/// the server's.
+async fn peer_b_expected_as(expected: &str) -> (Server, HttpTransport, String) {
+    let ip = routable_ip();
+    let id = "spiffe://prod/b".try_into().expect("ia5");
+    let (acceptor, pem) = anchored_leaf(vec![rcgen::SanType::URI(id)]);
+    let server = Server::start_on(&ip.to_string(), Policy::Answer, Some(acceptor)).await;
+    let anchor = ServerAnchor::from_pem(pem.as_bytes()).expect("anchor");
+    let identity = client_identity()
+        .expecting_peers(&[expected])
+        .expect("SPIFFE IDs");
+    let transport = HttpTransport::presenting(&anchor, &identity);
+    let uri = anchored_uri(ip, &server);
+    (server, transport, uri)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preconnect_opens_one_connection_and_sends_no_request_and_the_next_send_reuses_it() {
+    let (server, transport, uri) = peer_b_expected_as("spiffe://prod/b").await;
+
+    transport
+        .preconnect(&uri.parse().expect("uri"))
+        .await
+        .expect("the pinned peer is dialed");
+    // A request that was going to arrive has had time to.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(server.connections(), 1);
+    assert!(
+        server.headers().is_empty(),
+        "preconnect wrote a request: {:?}",
+        server.headers()
+    );
+
+    transport
+        .preconnect(&uri.parse().expect("uri"))
+        .await
+        .expect("a peer with an open connection stays as it is");
+    assert_eq!(
+        call(&transport, request(&uri, "after", None))
+            .await
+            .expect("served"),
+        200
+    );
+    assert_eq!(server.connections(), 1);
+    assert_eq!(server.headers().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preconnect_to_a_peer_that_is_not_the_pinned_one_is_refused_as_a_send_would_be() {
+    let (server, transport, uri) = peer_b_expected_as("spiffe://prod/other").await;
+
+    let refusal = transport
+        .preconnect(&uri.parse().expect("uri"))
+        .await
+        .expect_err("the peer is not the expected one");
+    refused_with(
+        &refusal,
+        PEER_IDENTITY_REFUSED,
+        connectrpc::ErrorCode::Unavailable,
+    );
+    assert_eq!(server.headers().len(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preconnect_refuses_a_uri_the_transport_does_not_serve_without_dialing() {
+    let server = Server::start(Policy::Answer).await;
+    let error = HttpTransport::h2c()
+        .preconnect(&server.uri("https").parse().expect("uri"))
+        .await
+        .expect_err("a cleartext transport serves no https peer");
+    assert_eq!(error.code, connectrpc::ErrorCode::InvalidArgument);
+    assert_eq!(server.connections(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preconnect_to_a_peer_nobody_listens_at_fails_within_its_bound() {
+    let port = {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        listener.local_addr().expect("addr").port()
+    };
+    let (_acceptor, client) = tls_pair();
+    let started = std::time::Instant::now();
+    let error = HttpTransport::fleet(client)
+        .preconnect(&format!("https://localhost:{port}/").parse().expect("uri"))
+        .await
+        .expect_err("nothing listens");
+    assert_eq!(error.code, connectrpc::ErrorCode::Unavailable);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "took {:?}",
+        started.elapsed()
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_request_carrying_a_presentation_is_sent_over_its_one_presenting_connection() {
     let ip = routable_ip();

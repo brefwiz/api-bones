@@ -45,11 +45,7 @@ import type { SdkCookieJar } from "./session.js";
 /** A holder whose inspection and serialisation show no value. */
 export declare function cookieJar(pageOrigin?: string): SdkCookieJar;
 // ===== ./errors.d.ts =====
-/**
- * The error model a generated wrapper raises. The Rust core sorts every
- * failure into these fields; the runtime only revives them into classes.
- */
-import type { WireFacts_CertificateFault, WireFacts_ErrorCode } from "./generated/bones/sdk/v1/boundary_pb.js";
+import { type CallError, type WireFacts_CertificateFault, type WireFacts_ErrorCode } from "./generated/bones/sdk/v1/boundary_pb.js";
 /** One typed argument of an error message, as the wrapper revives it. */
 export type ErrorArg = string | bigint | number | Date;
 /** One field violation of a refused request. */
@@ -122,6 +118,8 @@ export interface BonesErrorInit {
     readonly violations?: readonly Violation[];
     /** The socket facts of the failed attempt; absent when none were recorded. */
     readonly wire?: WireFacts;
+    /** The `bones.sdk.v1.CallError` the core failed with; absent for an error built in TypeScript. */
+    readonly call?: CallError;
 }
 /** A failed call. A generated wrapper extends it once per service. */
 export declare class BonesError extends Error {
@@ -137,6 +135,13 @@ export declare class BonesError extends Error {
     readonly violations: readonly Violation[];
     /** The socket facts of the failed attempt; absent when none were recorded. */
     readonly wire?: WireFacts;
+    /**
+     * The `bones.sdk.v1.CallError` this error stands for, as the library's error
+     * readers take it; an error built in TypeScript holds its identity and
+     * message alone. Not enumerable: its 64-bit members are `bigint`, which
+     * `JSON.stringify` refuses.
+     */
+    readonly call: CallError;
     constructor(init: BonesErrorInit);
     /**
      * Whether the same call may be made again: the server was unavailable or
@@ -212,7 +217,7 @@ export interface FormattedError {
 export declare function makeErrorFormatter(binding: FormatErrorBinding): (error: FormattableError, locale: string, options?: FormatErrorOptions) => FormattedError;
 // ===== ./generated/bones/sdk/v1/boundary_pb.d.ts =====
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
-import type { ErrorArg, ValidationFailure } from "../../v1/errors_pb.js";
+import type { ErrorArg, ErrorInfo, ValidationFailure } from "../../v1/errors_pb.js";
 import type { Total } from "../../v1/pagination_pb.js";
 import type { Duration, Timestamp } from "@bufbuild/protobuf/wkt";
 import type { Message } from "@bufbuild/protobuf";
@@ -292,6 +297,14 @@ export type CallError = Message<"bones.sdk.v1.CallError"> & {
      * @generated from field: bones.sdk.v1.WireFacts wire = 10;
      */
     wire?: WireFacts | undefined;
+    /**
+     * Every well-formed ErrorInfo among the first four details of that type, in
+     * detail order; empty when the server named none. When non-empty, the first
+     * one carries `code`, `emitter` and `args`.
+     *
+     * @generated from field: repeated bones.v1.ErrorInfo infos = 11;
+     */
+    infos: ErrorInfo[];
 };
 /**
  * Describes the message bones.sdk.v1.CallError.
@@ -3264,9 +3277,14 @@ export interface SdkSession {
     readonly cookieJar?: SdkCookieJar;
     /** The certificate this host calls with, outside a browser. A client refuses a base address that is not `https`. */
     readonly clientIdentity?: SdkClientIdentity;
+    /**
+     * The language tag the viewer wants answers in, asked once per call. Every client opened over this session sends it as
+     * `accept-language`; no answer, or text that is not a language tag, sends none.
+     */
+    readonly locale?: () => string | null | undefined;
 }
 /** What a backend-for-frontend session takes besides its cookies. */
-export type BrowserBffSessionOptions = Pick<SdkSession, "onUnauthenticated" | "hostIo">;
+export type BrowserBffSessionOptions = Pick<SdkSession, "onUnauthenticated" | "hostIo" | "locale">;
 /**
  * The session of a product served by its backend-for-frontend: no credential is
  * presented, the session cookie authenticates. In a browser the browser keeps
@@ -3290,6 +3308,8 @@ export interface SdkHost {
     readonly cookieJar: SdkJarStore | null;
     /** The certificate the session calls with; `null` when it names none. */
     readonly clientIdentity: SdkClientIdentity | null;
+    /** The session's locale source; `null` when it names none. */
+    readonly locale: (() => string | null | undefined) | null;
 }
 /**
  * The host object of one client built from `session`. It answers the core's
