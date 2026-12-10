@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-10
+
+### Added
+
+- *(sdk)* [**breaking**] generate host query, peer openers, bins, static and root exports, and error code readers
+
 ## [0.21.2] - 2026-12-10
 
 ### Other

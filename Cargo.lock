@@ -105,7 +105,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "api-bones"
-version = "40.1.1"
+version = "41.0.0"
 dependencies = [
  "api-bones-i18n",
  "api-bones-rt",
@@ -150,7 +150,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-automation"
-version = "0.13.2"
+version = "0.14.0"
 dependencies = [
  "api-bones-protos",
  "base64 0.22.1",
@@ -165,7 +165,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-batch"
-version = "0.26.2"
+version = "0.27.0"
 dependencies = [
  "api-bones",
  "api-bones-page",
@@ -288,7 +288,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-fields"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "api-bones-protos",
  "buffa",
@@ -303,7 +303,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-i18n"
-version = "0.9.3"
+version = "0.10.0"
 dependencies = [
  "api-bones-protos",
  "fixed_decimal",
@@ -363,7 +363,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-page"
-version = "0.26.2"
+version = "0.27.0"
 dependencies = [
  "api-bones",
  "api-bones-rt",
@@ -388,7 +388,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-protos"
-version = "0.15.3"
+version = "0.16.0"
 dependencies = [
  "prost-reflect",
  "protox",
@@ -397,7 +397,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-reqwest"
-version = "36.0.2"
+version = "37.0.0"
 dependencies = [
  "api-bones",
  "mockito",
@@ -434,7 +434,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "api-bones",
  "api-bones-batch",
@@ -516,7 +516,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk-call-gen"
-version = "0.14.2"
+version = "0.15.0"
 dependencies = [
  "anyhow",
  "api-bones-descriptor-support",
@@ -532,7 +532,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk-ffi"
-version = "0.16.2"
+version = "0.17.0"
 dependencies = [
  "api-bones",
  "api-bones-batch",
@@ -551,7 +551,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk-gen"
-version = "18.0.2"
+version = "19.0.0"
 dependencies = [
  "anyhow",
  "api-bones-descriptor-support",
@@ -610,7 +610,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk-macros"
-version = "0.16.6"
+version = "0.17.0"
 dependencies = [
  "api-bones-sdk",
  "api-bones-sdk-model",
@@ -623,7 +623,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk-model"
-version = "0.11.3"
+version = "0.12.0"
 dependencies = [
  "api-bones-descriptor-support",
  "api-bones-protos",
@@ -638,7 +638,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk-testkit"
-version = "0.13.2"
+version = "0.14.0"
 dependencies = [
  "api-bones-batch",
  "api-bones-protos",
@@ -673,7 +673,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-test"
-version = "37.0.2"
+version = "38.0.0"
 dependencies = [
  "api-bones",
  "async-nats",
@@ -695,7 +695,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-test-service-l2"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "api-bones",
  "api-bones-batch",
@@ -736,7 +736,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-tower"
-version = "26.0.2"
+version = "27.0.0"
 dependencies = [
  "api-bones",
  "http",
@@ -751,7 +751,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-transport"
-version = "0.21.2"
+version = "0.22.0"
 dependencies = [
  "api-bones",
  "api-bones-rt",

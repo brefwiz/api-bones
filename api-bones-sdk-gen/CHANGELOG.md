@@ -3,6 +3,12 @@
 All notable changes to `api-bones-sdk-gen` are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [19.0.0] - 2026-12-10
+
+### Added
+
+- *(sdk)* [**breaking**] generate host query, peer openers, bins, static and root exports, and error code readers
+
 ## [18.0.2] - 2026-12-10
 
 ### Other
