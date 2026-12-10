@@ -27,10 +27,13 @@ clap = { version = "4", features = ["derive"] }
 flate2 = "1"
 prost-reflect = { workspace = true }
 sha2 = "0.10"
-syn = { version = "2", features = ["full"] }
+syn = { version = "2", features = ["full", "visit"] }
 anyhow = "1"
 serde_json = "1"
 serde_yaml = "0.9"
+
+[build-dependencies]
+serde_json = "1"
 
 [dev-dependencies]
 # Its version is the macros line the generator supports.

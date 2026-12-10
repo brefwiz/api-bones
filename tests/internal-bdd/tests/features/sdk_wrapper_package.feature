@@ -18,6 +18,10 @@ Feature: A Layer 2 crate generates the wrapper of the package its manifest names
   a member's name, and when the arguments message of a host interface method or
   a client's options message declares a oneof.
 
+  A crate whose source names a SQL item of `api_bones_transport::host` gets
+  `pg` as an optional peer of its package, with the range the runtime
+  declares; any other crate's package names no `pg`.
+
   The `l2-methods.json` it writes resolves the endpoints of a Rust method per
   surface: one name on Types of different surfaces resolves to each surface's
   own endpoints. Two Types of one surface that export the same name are told
@@ -71,6 +75,38 @@ Feature: A Layer 2 crate generates the wrapper of the package its manifest names
     When the wrapper is generated for the crate "alpha"
     Then every generation succeeded
     And the TypeScript client of the crate "alpha" declares 'export function echoFields(name: string, quantity: number, active: boolean, ratio: number, offset: bigint, note: string, grantTarget: { readonly case: "limit"; readonly value: number } | { readonly case: "serial"; readonly value: bigint }): EightFields'
+
+  @state:happy
+  Scenario: A crate that names a host SQL item declares pg as an optional peer
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      use api_bones_transport::host::sql_connect;
+
+      #[client(surface = "s-alpha")]
+      impl ALPHAClient {
+          #[export(sync)]
+          pub fn label(&self) -> String { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then every generation succeeded
+    And the manifest of the crate "alpha" declares the optional peer "pg" with the range its runtime declares
+
+  @state:happy
+  Scenario: A crate that names no host SQL item declares no pg peer
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    When the wrapper is generated for the crate "alpha"
+    Then every generation succeeded
+    And the manifest of the crate "alpha" names no peer "pg"
+
+  @state:happy
+  Scenario: A sync export with one optional argument and no answer takes its options alone
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" exports the sync "forget" with an optional argument on the Type "ALPHAClient" of the surface "s-alpha"
+    When the wrapper is generated for the crate "alpha"
+    Then every generation succeeded
+    And the TypeScript client of the crate "alpha" declares "forget(opts?: ForgetOptions): void"
 
   @state:error
   Scenario: A oneof whose name protobuf-es respells is refused

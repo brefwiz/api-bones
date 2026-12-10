@@ -1108,6 +1108,7 @@ internal_behavior_owners:
   # The manifest it writes derives its registry access from the package
   # license and its files from the exports.
   - paths:
+      - api-bones-sdk-gen/build.rs
       - api-bones-sdk-gen/src/wrapper_package.rs
       - api-bones-sdk-gen/src/wrapper_ts.rs
       - api-bones-sdk-gen/src/wrapper_common.rs
@@ -1120,6 +1121,12 @@ internal_behavior_owners:
       - api-bones-sdk-model/src/l2.rs
       - api-bones-sdk-model/src/model.rs
     feature: tests/internal-bdd/tests/features/sdk_wrapper_package.feature
+  # The `build` script a generated TypeScript package carries puts the module,
+  # its glue and the glue's snippets into `dist`. It is build tooling, so no
+  # declared sdk_surface exposes it; the proof builds a copy of the test-service
+  # package and calls the built copy.
+  - paths: [api-bones-sdk-gen/src/wrapper_ts.rs]
+    feature: tests/features/generated_package_build.feature
   # The layer the generated native bindings are built from: the host, handle
   # and error types and the message formatter, plus the per-call context
   # (ctx.rs) that carries each call's deadline and identity. Library layer; no
@@ -1252,7 +1259,7 @@ It publishes on two ecosystems, and they release on separate lineages:
   the fixed placeholder `0.0.0`; the package lane stamps the tag version into
   `package.json` at pack time.
 - The generator's runtime floor is the lowest runtime release the wrapper runs
-  against, and `tests/typescript-floor` compiles and bundles the generated
+  against, read from the manifest of `tests/typescript-floor`, which compiles and bundles the generated
   wrapper against exactly that version. While the registry serves it, the lane
   installs it from there. Otherwise the floor must equal the version
   `brefwiz ci release-gates package-lane plan` gives the runtime lane, and the
@@ -1261,6 +1268,11 @@ It publishes on two ecosystems, and they release on separate lineages:
   in the lane's tracked lockfile.
 
 ## Wrapper generator contract
+
+A TypeScript package whose Layer 2 sources name a SQL item of
+`api_bones_transport::host` declares `pg` as an optional peer dependency, with
+the range the runtime package declares. The runtime's Node entry binds the
+connection, so an application installs `pg` and configures nothing.
 
 How a field of an args message becomes a parameter, in every generated wrapper:
 

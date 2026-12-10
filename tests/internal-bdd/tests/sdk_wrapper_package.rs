@@ -39,8 +39,8 @@ struct WrapperWorld {
     exports: BTreeMap<String, Vec<(String, String, String)>>,
     /// The (Type, Rust method) of the exports that are sync instead.
     sync_exports: BTreeSet<(String, String)>,
-    /// The (Type, Rust method) of the async exports that take an optional
-    /// argument.
+    /// The (Type, Rust method) of the exports that take an optional argument;
+    /// a sync one answers nothing.
     optional_exports: BTreeSet<(String, String)>,
     /// The generator command over the written service.
     generator: Option<tokio::process::Command>,
@@ -194,9 +194,18 @@ impl WrapperWorld {
         let source: String = list
             .iter()
             .map(|(ty, surface, method)| {
-                let export = if self.sync_exports.contains(&(ty.clone(), method.clone())) {
+                let key = (ty.clone(), method.clone());
+                let (sync, optional) = (
+                    self.sync_exports.contains(&key),
+                    self.optional_exports.contains(&key),
+                );
+                let export = if sync && optional {
+                    format!(
+                        "#[export(sync, args = generated::acme::v1::OptionalArgs)]\n    pub fn {method}(&self, label: Option<String>) {{ body() }}"
+                    )
+                } else if sync {
                     format!("#[export(sync)]\n    pub fn {method}(&self) -> String {{ body() }}")
-                } else if self.optional_exports.contains(&(ty.clone(), method.clone())) {
+                } else if optional {
                     format!(
                         "#[export(args = generated::acme::v1::OptionalArgs)]\n    pub async fn {method}(&self, label: Option<String>) -> Result<generated::acme::v1::Empty, Error> {{ body() }}"
                     )
@@ -690,6 +699,20 @@ fn given_sync_export(
     given_export(world, name, method, ty, surface);
 }
 
+#[given(
+    expr = "the crate {string} exports the sync {string} with an optional argument on the Type {string} of the surface {string}"
+)]
+fn given_sync_optional_export(
+    world: &mut WrapperWorld,
+    name: String,
+    method: String,
+    ty: String,
+    surface: String,
+) {
+    world.optional_exports.insert((ty.clone(), method.clone()));
+    given_sync_export(world, name, method, ty, surface);
+}
+
 fn add_export(world: &mut WrapperWorld, name: &str, method: &str, attributes: &str) {
     let path = world.root().join("crates").join(name).join("src/lib.rs");
     let source = fs::read_to_string(&path).expect("a source");
@@ -1072,6 +1095,34 @@ fn then_access(world: &mut WrapperWorld, name: String, access: String) {
 fn then_files(world: &mut WrapperWorld, name: String, directory: String) {
     let manifest = written_manifest(world, &name);
     assert_eq!(manifest["files"], serde_json::json!([directory]));
+}
+
+#[then(
+    expr = "the manifest of the crate {string} declares the optional peer {string} with the range its runtime declares"
+)]
+fn then_optional_peer(world: &mut WrapperWorld, name: String, peer: String) {
+    let manifest = written_manifest(world, &name);
+    let runtime: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../api-bones-sdk-runtime-ts/package.json"
+        ))
+        .expect("the runtime manifest"),
+    )
+    .expect("json");
+    let range = &runtime["peerDependencies"][&peer];
+    assert!(range.is_string(), "{runtime}");
+    assert_eq!(&manifest["peerDependencies"][&peer], range);
+    assert_eq!(manifest["peerDependenciesMeta"][&peer]["optional"], true);
+    assert!(manifest["dependencies"][&peer].is_null(), "{manifest}");
+}
+
+#[then(expr = "the manifest of the crate {string} names no peer {string}")]
+fn then_no_peer(world: &mut WrapperWorld, name: String, peer: String) {
+    let manifest = written_manifest(world, &name);
+    for section in ["dependencies", "peerDependencies", "peerDependenciesMeta"] {
+        assert!(manifest[section][&peer].is_null(), "{manifest}");
+    }
 }
 
 #[then(expr = "the generation is refused with {string}")]

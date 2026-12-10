@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail, ensure};
 use api_bones_sdk_model::{Model, gate_features};
+use syn::visit::Visit;
 
 /// The line that opens the generated block.
 pub const BEGIN: &str = "# api-bones-sdk-gen features: begin";
@@ -62,6 +63,95 @@ pub fn read_model(krate: &Path) -> anyhow::Result<Model> {
     }
     Model::from_files(&files)
         .with_context(|| format!("{} breaks a rule of the SDK macros", krate.display()))
+}
+
+/// Whether a source under `<krate>/src` names a SQL item of
+/// `api_bones_transport::host`, whose wasm build asks the Node host for a
+/// Postgres connection.
+pub(crate) fn links_host_sql(krate: &Path) -> anyhow::Result<bool> {
+    let mut paths = Vec::new();
+    sources(&krate.join("src"), &mut paths)?;
+    for path in &paths {
+        let text =
+            fs::read_to_string(path).with_context(|| format!("cannot read {}", path.display()))?;
+        let file =
+            syn::parse_file(&text).with_context(|| format!("cannot parse {}", path.display()))?;
+        if names_host_sql(&file) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Every path of a source, and the local name of every import.
+#[derive(Default)]
+struct Paths {
+    used: Vec<Vec<String>>,
+    imports: Vec<(String, Vec<String>)>,
+}
+
+impl Paths {
+    fn import(&mut self, mut prefix: Vec<String>, tree: &syn::UseTree) {
+        match tree {
+            syn::UseTree::Path(path) => {
+                prefix.push(path.ident.to_string());
+                self.import(prefix, &path.tree);
+            }
+            syn::UseTree::Group(group) => {
+                for tree in &group.items {
+                    self.import(prefix.clone(), tree);
+                }
+            }
+            syn::UseTree::Name(name) => self.bind(prefix, &name.ident, &name.ident),
+            syn::UseTree::Rename(name) => self.bind(prefix, &name.ident, &name.rename),
+            syn::UseTree::Glob(_) => {
+                prefix.push("*".to_owned());
+                self.used.push(prefix);
+            }
+        }
+    }
+
+    fn bind(&mut self, mut path: Vec<String>, ident: &syn::Ident, local: &syn::Ident) {
+        let mut local = local.to_string();
+        if ident != "self" {
+            path.push(ident.to_string());
+        } else if local == "self" {
+            local = path.last().cloned().unwrap_or_default();
+        }
+        self.used.push(path.clone());
+        self.imports.push((local, path));
+    }
+}
+
+impl<'ast> Visit<'ast> for Paths {
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        self.import(Vec::new(), &item.tree);
+    }
+
+    fn visit_path(&mut self, path: &'ast syn::Path) {
+        let segments = path.segments.iter().map(|part| part.ident.to_string());
+        self.used.push(segments.collect());
+        syn::visit::visit_path(self, path);
+    }
+}
+
+fn names_host_sql(file: &syn::File) -> bool {
+    let mut paths = Paths::default();
+    paths.visit_file(file);
+    paths.used.iter().any(|path| {
+        let imported = path.first().and_then(|head| {
+            let (_, full) = paths.imports.iter().find(|(local, _)| local == head)?;
+            Some(full.iter().chain(&path[1..]).collect::<Vec<_>>())
+        });
+        let full = imported.unwrap_or_else(|| path.iter().collect());
+        matches!(
+            full.as_slice(),
+            [root, host, item, ..]
+                if *root == "api_bones_transport"
+                    && *host == "host"
+                    && (item.starts_with("sql_") || item.starts_with("Sql") || *item == "*")
+        )
+    })
 }
 
 /// The marker lines and the features between them.
@@ -315,5 +405,33 @@ wasm = [\"api-bones-sdk/wasm\"]\n\
         let error = run(&dir, false).expect_err("no markers");
         assert!(format!("{error:#}").contains(BEGIN), "{error:#}");
         fs::remove_dir_all(&dir).expect("cleaned");
+    }
+
+    #[test]
+    fn a_sql_item_of_the_transport_host_is_found_however_it_is_spelled() {
+        for source in [
+            "use api_bones_transport::host::sql_connect;",
+            "mod link { use api_bones_transport::host::{SqlConn, SqlRows}; }",
+            "use api_bones_transport::host::*;",
+            "fn open() { api_bones_transport::host::sql_connect(); }",
+            "use api_bones_transport::host; fn open() { host::sql_connect(); }",
+            "use api_bones_transport::host::{self as machine}; fn f(_: machine::SqlOpts) {}",
+        ] {
+            let file = syn::parse_file(source).expect("a source");
+            assert!(names_host_sql(&file), "{source}");
+        }
+    }
+
+    #[test]
+    fn a_source_without_the_transport_hosts_sql_items_is_not_linked() {
+        for source in [
+            "use api_bones_transport::host::{self, read_text};",
+            "use other::host::sql_connect;",
+            "mod host { pub fn sql_connect() {} } fn f() { host::sql_connect(); }",
+            "// api_bones_transport::host::sql_connect\nconst S: &str = \"sql_connect\";",
+        ] {
+            let file = syn::parse_file(source).expect("a source");
+            assert!(!names_host_sql(&file), "{source}");
+        }
     }
 }

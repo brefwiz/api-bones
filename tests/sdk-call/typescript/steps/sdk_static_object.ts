@@ -13,7 +13,7 @@ import type { SdkCallWorld } from "./sdk_call.ts";
 
 Given("the static empty store was given {string}", async function (this: SdkCallWorld, value: string) {
   await init();
-  emptyStore.set(value);
+  emptyStore.set({ value });
 });
 
 When("the caller reads the static empty store", function (this: SdkCallWorld) {
