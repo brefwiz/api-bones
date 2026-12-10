@@ -31,10 +31,11 @@ interface ConsumedListCall<T> {
   collectAll(): Promise<T[]>;
   firstPage(): Promise<ConsumedPage<T>>;
   withPrefetch(pages: 0 | 1): ConsumedListCall<T>;
+  resumeAt(cursor: string): ConsumedListCall<T>;
   cancel(): void;
   readonly span?: Span;
 }
-type ConsumedPagedList<T> = Omit<ConsumedListCall<T>, "cancel" | "withPrefetch"> & {
+type ConsumedPagedList<T> = Omit<ConsumedListCall<T>, "cancel" | "resumeAt" | "withPrefetch"> & {
   withPrefetch(pages: 0 | 1): ConsumedPagedList<T>;
 };
 type ConsumedPageError = {
@@ -54,7 +55,7 @@ describe("the list surface is structurally the one a paged-list consumer reads",
     expect([consumed, page]).toEqual([true, true]);
   });
 
-  it("PagedList is the list without cancel, and every ListCall is one", () => {
+  it("PagedList is the list without cancel and resumeAt, and every ListCall is one", () => {
     const consumed: Same<PagedList<Row>, ConsumedPagedList<Row>> = true;
     const widens: ListCall<Row> extends PagedList<Row> ? true : false = true;
     const cancels: "cancel" extends keyof PagedList<Row> ? true : false = false;

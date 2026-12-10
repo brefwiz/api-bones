@@ -95,8 +95,8 @@ struct Inner<T> {
     latest: Arc<LatestAttempt>,
 }
 
-fn locked<T>(inner: &Mutex<Inner<T>>) -> MutexGuard<'_, Inner<T>> {
-    inner.lock().unwrap_or_else(PoisonError::into_inner)
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// A source taken for one read, and what lets `cancel()` abandon that read.
@@ -139,6 +139,8 @@ pub struct Handle<T> {
     span: Option<String>,
     /// The pages a list reads ahead, read when its first page is requested.
     prefetch: Option<Arc<AtomicU8>>,
+    /// Where a list starts, read when its first page is requested.
+    start: Option<StartCell>,
     /// The caller's abort signal, looked at when a read is asked for: the
     /// task that reacts to it may not have run yet.
     signal: Option<AbortFlag>,
@@ -160,24 +162,12 @@ impl<T: MaybeSend + 'static> Handle<T> {
     /// A handle over `stream`, whose walk `span` ends with the handle.
     #[must_use]
     pub fn new(stream: BoxStream<'static, Result<T, Error>>, span: ActiveSpan) -> Self {
-        Self {
-            span: span.recorded_traceparent(),
-            inner: Mutex::new(Inner {
-                phase: Phase::Idle(Live {
-                    stream,
-                    span: Some(span),
-                }),
-                abort: None,
-                canceled: false,
-                abort_unreported: false,
-                started: false,
-                latest: Arc::default(),
-            }),
-            prefetch: None,
-            signal: None,
-            #[cfg(all(feature = "testkit", feature = "wasm", target_arch = "wasm32"))]
-            origin: None,
-        }
+        let traceparent = span.recorded_traceparent();
+        let live = Live {
+            stream,
+            span: Some(span),
+        };
+        Self::idle(traceparent, live)
     }
 
     /// A handle with no span whose first `next()` fails with `error`: a call
@@ -185,13 +175,19 @@ impl<T: MaybeSend + 'static> Handle<T> {
     /// `None`.
     #[must_use]
     pub fn refused(error: Error) -> Self {
-        Self {
+        let live = Live {
+            stream: Box::pin(futures_util::stream::once(std::future::ready(Err(error)))),
             span: None,
+        };
+        Self::idle(None, live)
+    }
+
+    /// A handle that has read nothing from `live`.
+    fn idle(traceparent: Option<String>, live: Live<T>) -> Self {
+        Self {
+            span: traceparent,
             inner: Mutex::new(Inner {
-                phase: Phase::Idle(Live {
-                    stream: Box::pin(futures_util::stream::once(std::future::ready(Err(error)))),
-                    span: None,
-                }),
+                phase: Phase::Idle(live),
                 abort: None,
                 canceled: false,
                 abort_unreported: false,
@@ -199,6 +195,7 @@ impl<T: MaybeSend + 'static> Handle<T> {
                 latest: Arc::default(),
             }),
             prefetch: None,
+            start: None,
             signal: None,
             #[cfg(all(feature = "testkit", feature = "wasm", target_arch = "wasm32"))]
             origin: None,
@@ -263,10 +260,12 @@ impl<T: MaybeSend + 'static> Handle<T> {
     }
 
     /// This handle, whose source reads the pages it fetches ahead from
-    /// `ahead` when its first result is requested.
+    /// `ahead`, and where it starts from `start`, when its first result is
+    /// requested.
     #[must_use]
-    pub(crate) fn reading_ahead(mut self, ahead: Arc<AtomicU8>) -> Self {
+    pub(crate) fn reading_ahead(mut self, ahead: Arc<AtomicU8>, start: StartCell) -> Self {
         self.prefetch = Some(ahead);
+        self.start = Some(start);
         self
     }
 
@@ -426,16 +425,24 @@ pub(crate) enum Reading {
     FirstPage,
 }
 
-/// The pages of `call` as `reading` says.
+/// The start cursor of a list: `None` until the handle is given one.
+pub(crate) type StartCell = Arc<Mutex<Option<String>>>;
+
+/// The pages of `call` as `reading` says, from `start` when one was given.
 pub(crate) fn read_pages<Req, Resp>(
     call: PageWalk<Req, Resp>,
     reading: Reading,
+    start: Option<String>,
 ) -> BoxStream<'static, Result<Page<Resp::Item>, Error>>
 where
     Req: PagedRequest,
     Resp: PagedResponse,
     Resp::Item: MaybeSend + MaybeSync + 'static,
 {
+    let call = match start {
+        Some(cursor) => call.resume_at(cursor),
+        None => call,
+    };
     match reading {
         Reading::FirstPage => Box::pin(
             futures_util::stream::once(call.first_page()).map(|page| page.map_err(Error::from)),
@@ -454,15 +461,20 @@ where
 /// its handle was given by then.
 pub(crate) fn opened_late<Item: MaybeSend + 'static>(
     ahead: Arc<AtomicU8>,
-    build: impl FnOnce(Reading) -> BoxStream<'static, Result<Page<Item>, Error>> + MaybeSend + 'static,
+    start: StartCell,
+    build: impl FnOnce(Reading, Option<String>) -> BoxStream<'static, Result<Page<Item>, Error>>
+    + MaybeSend
+    + 'static,
 ) -> BoxStream<'static, Result<Page<Item>, Error>> {
     Box::pin(
         futures_util::stream::once(async move {
-            build(match ahead.load(Ordering::Acquire) {
+            let reading = match ahead.load(Ordering::Acquire) {
                 PREFETCH_FIRST_PAGE => Reading::FirstPage,
                 PREFETCH_UNSET => Reading::Walk(None),
                 chosen => Reading::Walk(Some(chosen)),
-            })
+            };
+            let start = locked(&start).take();
+            build(reading, start)
         })
         .flatten(),
     )
@@ -477,8 +489,13 @@ impl<Item: MaybeSend + MaybeSync + 'static> Handle<Page<Item>> {
         Resp: PagedResponse<Item = Item>,
     {
         let ahead = Arc::new(AtomicU8::new(PREFETCH_UNSET));
-        let stream = opened_late(Arc::clone(&ahead), move |reading| read_pages(call, reading));
-        Self::new(stream, span).reading_ahead(ahead)
+        let start = StartCell::default();
+        let stream = opened_late(
+            Arc::clone(&ahead),
+            Arc::clone(&start),
+            move |reading, from| read_pages(call, reading, from),
+        );
+        Self::new(stream, span).reading_ahead(ahead, start)
     }
 
     /// This list reading `pages` ahead of its consumer: 0 reads only the pages
@@ -508,6 +525,26 @@ impl<Item: MaybeSend + MaybeSync + 'static> Handle<Page<Item>> {
                     Err(seen) => now = seen,
                 }
             }
+        }
+    }
+
+    /// This list starting at `cursor`, as a former page named it; empty = the
+    /// first page. A list started at a non-empty cursor neither reads nor
+    /// writes the revision cache. Once any read has begun it changes nothing.
+    #[must_use]
+    pub fn resume_at(self, cursor: String) -> Self {
+        self.set_resume_at(cursor);
+        self
+    }
+
+    /// [`Handle::resume_at`] on a list that is kept.
+    pub fn set_resume_at(&self, cursor: String) {
+        let Some(start) = &self.start else {
+            return;
+        };
+        let inner = locked(&self.inner);
+        if !inner.started {
+            *locked(start) = Some(cursor);
         }
     }
 
@@ -982,6 +1019,47 @@ mod tests {
         assert_eq!(fetched.load(Ordering::SeqCst), 1);
         let prefetch = handle.prefetch.as_ref().unwrap();
         assert_eq!(prefetch.load(Ordering::SeqCst), PREFETCH_FIRST_PAGE);
+    }
+
+    #[tokio::test]
+    async fn a_list_resumed_at_a_cursor_reads_from_it_until_a_read_began() {
+        let sink = Arc::new(Sink::default());
+        let (call, fetched) = counted_pages::<u32>();
+        let list: ListCall<u32> = Handle::pages(call, walk(&sink)).resume_at("c2".to_owned());
+        assert_eq!(list.next().await.unwrap().unwrap().items.to_vec(), vec![3]);
+        list.set_resume_at(String::new());
+        assert!(list.next().await.unwrap().is_none());
+        assert_eq!(fetched.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_first_page_is_read_at_the_cursor_the_list_was_resumed_at() {
+        let sink = Arc::new(Sink::default());
+        let (call, _) = counted_pages::<u32>();
+        let list: ListCall<u32> = Handle::pages(call, walk(&sink)).resume_at("c2".to_owned());
+        assert_eq!(list.first_page().await.unwrap().items.to_vec(), vec![3]);
+    }
+
+    #[tokio::test]
+    async fn an_empty_cursor_resumes_at_the_first_page() {
+        let sink = Arc::new(Sink::default());
+        let (call, _) = counted_pages::<u32>();
+        let list: ListCall<u32> = Handle::pages(call, walk(&sink))
+            .resume_at("c2".to_owned())
+            .resume_at(String::new());
+        assert_eq!(
+            list.next().await.unwrap().unwrap().items.to_vec(),
+            vec![1, 2]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_handle_that_is_no_list_ignores_a_resume_cursor() {
+        let sink = Arc::new(Sink::default());
+        let handle: Handle<Page<u32>> =
+            Handle::new(Box::pin(futures_util::stream::empty()), walk(&sink));
+        handle.set_resume_at("c2".to_owned());
+        assert!(handle.next().await.unwrap().is_none());
     }
 
     #[tokio::test]

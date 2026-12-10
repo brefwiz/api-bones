@@ -286,6 +286,7 @@ pub(super) trait Syntax {
     fn call_concurrent(&self, at: At<'_>, run: Invocation<'_>, n: u32) -> anyhow::Result<Rendered>;
     fn sync(&self, at: At<'_>, function: SyncFn, args: &Value) -> anyhow::Result<Rendered>;
     fn list_with_prefetch(&self, at: At<'_>, of: &str, pages: u8) -> anyhow::Result<Rendered>;
+    fn list_resume_at(&self, at: At<'_>, of: &str, cursor: &str) -> anyhow::Result<Rendered>;
     fn list_cancel(&self, at: At<'_>, of: &str) -> anyhow::Result<Rendered>;
     fn watch_next(&self, at: At<'_>, of: &str) -> anyhow::Result<Rendered>;
     fn watch_collect(
@@ -1066,6 +1067,7 @@ fn lists<S: Syntax>(syntax: &S, at: At<'_>) -> anyhow::Result<Option<Rendered>> 
         Op::ListNext { of, .. } => syntax.list_next(at, of)?,
         Op::ListFirstPage { of, .. } => syntax.list_first_page(at, of)?,
         Op::ListWithPrefetch { of, pages } => syntax.list_with_prefetch(at, of, *pages)?,
+        Op::ListResumeAt { of, cursor } => syntax.list_resume_at(at, of, cursor)?,
         Op::ListCancel { of } => syntax.list_cancel(at, of)?,
         Op::ListSpan { of, .. } => syntax.list_span(at, of)?,
         Op::Walk {

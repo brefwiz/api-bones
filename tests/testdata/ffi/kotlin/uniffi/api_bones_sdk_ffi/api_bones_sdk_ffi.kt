@@ -725,6 +725,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_next(
     ): Int
+    external fun uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_resume_at(
+    ): Int
     external fun uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_span(
     ): Int
     external fun uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_with_prefetch(
@@ -788,6 +790,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_next(`ptr`: Long,
     ): Long
+    external fun uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_resume_at(`ptr`: Long,`cursor`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+    ): Unit
     external fun uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_span(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
     ): RustBuffer.ByValue
     external fun uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_with_prefetch(`ptr`: Long,`pages`: Byte,uniffi_out_err: UniffiRustCallStatus, 
@@ -958,6 +962,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_next() != 62524) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_resume_at() != 20359) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_span() != 59000) {
@@ -2305,6 +2312,13 @@ public interface FfiListCallInterface {
     suspend fun `next`(): kotlin.ByteArray?
     
     /**
+     * Starts the walk at `cursor`, as a former page named it; empty = the
+     * first page. A non-empty cursor neither reads nor writes the revision
+     * cache. Once any read has begun it changes nothing.
+     */
+    fun `resumeAt`(`cursor`: kotlin.String)
+    
+    /**
      * The `traceparent` of the span covering the walk; none when it is not
      * recording.
      */
@@ -2515,6 +2529,23 @@ open class FfiListCall: Disposable, AutoCloseable, FfiListCallInterface
         FfiException.ErrorHandler,
     )
     }
+
+    
+    /**
+     * Starts the walk at `cursor`, as a former page named it; empty = the
+     * first page. A non-empty cursor neither reads nor writes the revision
+     * cache. Once any read has begun it changes nothing.
+     */override fun `resumeAt`(`cursor`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_resume_at(
+        it,
+        FfiConverterString.lower(`cursor`),_status)
+}
+    }
+    
+    
 
     
     /**

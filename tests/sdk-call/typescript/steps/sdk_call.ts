@@ -852,6 +852,11 @@ Given(
   },
 );
 
+Given("the caller has resumed the opened list at the cursor {string}", function (this: SdkCallWorld, cursor: string) {
+  assert.ok(this.list, "a Given opened the list");
+  this.list = this.list.resumeAt(cursor);
+});
+
 Given("the caller has opened a list of the numbers with an abort signal without fetching ahead through the SDK", async function (this: SdkCallWorld) {
   const sdk = this.opened ?? (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize }));
   this.opened = sdk;

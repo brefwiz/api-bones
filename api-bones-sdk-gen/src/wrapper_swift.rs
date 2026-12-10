@@ -1242,6 +1242,13 @@ public final class ListCall<Item: Sendable>: @unchecked Sendable {
         return self
     }
 
+    /// Starts the walk at `cursor`, as a former page named it; empty = the first page. Ignored once a read began.
+    @discardableResult
+    public func resumeAt(_ cursor: String) -> ListCall<Item> {
+        ffi?.resumeAt(cursor: cursor)
+        return self
+    }
+
     /// The pages in order, each read when it is asked for. A reader that leaves or is cancelled, or a page that does not decode, leaves the walk. A walk that ran out, or whose read the native layer refused or failed, is not left.
     public func pages() -> AsyncThrowingStream<Page<Item>, Error> {
         let reader = Reader(self)
@@ -1492,6 +1499,7 @@ const LIST_CALL_METHODS: &[(&str, &[&str], bool, bool)] = &[
     ("next", &[], true, true),
     ("firstPage", &[], true, true),
     ("withPrefetch", &["pages"], false, false),
+    ("resumeAt", &["cursor"], false, false),
     ("cancel", &[], false, false),
     ("leave", &[], false, false),
     ("span", &[], false, false),
@@ -2159,6 +2167,7 @@ impl NumbersClient {
             "func next() async throws",
             "func firstPage() async throws",
             "func withPrefetch(pages:)",
+            "func resumeAt(cursor:)",
             "func cancel()",
             "func leave()",
             "func span()",

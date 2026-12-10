@@ -1,0 +1,180 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "3870b2793fb60f59184c4f80fa4db5e2866456bf4c062d9a4edcb694d4a7de35",
+  "fixture_sha256": "12f4964fd7c963bfd0dce5c374ab2663360fe1b83562ff0e1ab4939458921ce1",
+  "feature": "sdk_call",
+  "line": 325,
+  "title": "A list resumed at a cursor the server refuses as expired is refused with a PageError",
+  "steps": [
+    {
+      "text": "the numbers server has the pages \"1,2|3,4|5\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "op": "pages",
+            "pages": [
+              [
+                1,
+                2
+              ],
+              [
+                3,
+                4
+              ],
+              [
+                5
+              ]
+            ]
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the numbers server refuses the cursor of page 2 as expired",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "op": "expire_cursor",
+            "page": 2,
+            "service": "numbers"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller has opened a list of the numbers without fetching ahead through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "list.open",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "numbers",
+          "method": "list",
+          "args": {},
+          "prefetch": 0
+        },
+        {
+          "op": "list.span",
+          "id": "o3",
+          "of": "o2"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "opened"
+        },
+        "o3": {
+          "kind": "span",
+          "traceparent": "@tp1"
+        }
+      }
+    },
+    {
+      "text": "the caller has resumed the opened list at the cursor \"c1\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "list.resume_at",
+          "of": "o2",
+          "cursor": "c1"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller reads the first page of the opened list",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "list.first_page",
+          "id": "o4",
+          "of": "o2"
+        }
+      ],
+      "outcome": {
+        "o4": {
+          "kind": "refused",
+          "refusal": {
+            "class": "page",
+            "code": "CURSOR_EXPIRED",
+            "connect": "invalid_argument",
+            "delivered_items": 0,
+            "delivered_pages": 0,
+            "emitter": "bones",
+            "formatted": {
+              "en": {
+                "hint": "Please review the highlighted fields and try again.",
+                "text": "Validation failed"
+              },
+              "fr": {
+                "hint": "Veuillez vérifier les champs indiqués et réessayer.",
+                "text": "Échec de la validation"
+              }
+            },
+            "message": "the list cursor expired",
+            "page_kind": "cursor_expired",
+            "platform": "VALIDATION_FAILED",
+            "retryable": false
+          }
+        }
+      }
+    },
+    {
+      "text": "the walk is refused with a PageError of kind \"cursor_expired\" after 0 pages and 0 items",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.error",
+          "of": "o4",
+          "class": "page",
+          "kind": "cursor_expired",
+          "pages": 0,
+          "items": 0
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the server saw 1 request(s)",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": 1,
+            "op": "count"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

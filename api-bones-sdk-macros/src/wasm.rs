@@ -45,7 +45,7 @@
 //!   a released one fails the read, sends nothing and drops the held objects.
 //! - A list is opened at once and sends nothing until it is read, so every list
 //!   rule is the core's: its class forwards `next()`, `firstPage()`,
-//!   `setPrefetch(pages)`, `cancel()`, `leave()` (for the generated adapter
+//!   `setPrefetch(pages)`, `resumeAt(cursor)`, `cancel()`, `leave()` (for the generated adapter
 //!   only) and `span()` to the kept list, which has
 //!   taken a read when `next()` or `firstPage()` returns its promise. Arguments
 //!   that do not read are what the first read rejects with. An abort of
@@ -1575,6 +1575,11 @@ impl ListClass<'_> {
                     self.inner.set_prefetch(pages);
                 }
 
+                #[#wasm_bindgen(js_name = "resumeAt")]
+                pub fn resume_at_js(&self, cursor: ::std::string::String) {
+                    self.inner.set_resume_at(cursor);
+                }
+
                 #[#wasm_bindgen(js_name = "cancel")]
                 pub fn cancel_js(&self) {
                     self.inner.cancel();
@@ -2161,6 +2166,7 @@ mod tests {
             "next",
             "firstPage",
             "setPrefetch",
+            "resumeAt",
             "cancel",
             "leave",
             "span",
@@ -2174,6 +2180,7 @@ mod tests {
             "::api_bones_sdk::__private::promise_started(asyncmove{match__list.next().await?{",
             "::api_bones_sdk::__private::promise_started(asyncmove{let__page=__list.first_page().await?;",
             "pubfnset_prefetch_js(&self,pages:u8){self.inner.set_prefetch(pages);}",
+            "pubfnresume_at_js(&self,cursor:::std::string::String){self.inner.set_resume_at(cursor);}",
             "pubfncancel_js(&self){self.inner.cancel();}",
             "pubfnleave_js(&self){::api_bones_sdk::__private::leave(&self.inner);}",
             "self.inner.span()}",
@@ -2188,7 +2195,7 @@ mod tests {
     #[test]
     fn only_a_list_class_reads_a_first_page_takes_a_prefetch_and_can_be_left() {
         let text = text();
-        for js in ["firstPage", "setPrefetch", "leave"] {
+        for js in ["firstPage", "setPrefetch", "resumeAt", "leave"] {
             assert_eq!(
                 text.matches(&format!("js_name=\"{js}\"")).count(),
                 1,

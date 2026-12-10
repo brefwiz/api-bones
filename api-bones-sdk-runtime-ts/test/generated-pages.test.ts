@@ -56,6 +56,12 @@ class ScriptedWalk {
 
   setPrefetch(): void {}
 
+  readonly resumed: string[] = [];
+
+  resumeAt(cursor: string): void {
+    this.resumed.push(cursor);
+  }
+
   cancel(): void {}
 
   leave(): void {
@@ -85,6 +91,13 @@ const undecodable = new Uint8Array([0xff]);
 const ended = { done: true, value: undefined };
 
 describe("the generated TypeScript list adapter", () => {
+  it("forwards resumeAt to its walk and answers the same list", () => {
+    const walk = new ScriptedWalk([]);
+    const list = numbersOver(walk);
+    expect(list.resumeAt("c2")).toBe(list);
+    expect(walk.resumed).toEqual(["c2"]);
+  });
+
   it("reads past an empty page and resolves the walk's iteration span through the sink", async () => {
     const sink = new JsSpanSink(new BasicTracerProvider().getTracer("generated-pages-test"));
     const { traceparent } = startedOf(sink.start(spanStartBytes({ name: "iteration", startTime: timestampNow(), kind: SpanStart_Kind.INTERNAL })));

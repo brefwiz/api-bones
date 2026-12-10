@@ -780,6 +780,7 @@ pub fn idiom_of(op: &Op) -> Option<&'static str> {
         Op::ListOpen { .. } | Op::ListNext { .. } => "list",
         Op::ListFirstPage { .. } => "first_page",
         Op::ListWithPrefetch { .. } => "prefetch",
+        Op::ListResumeAt { .. } => "resume_at",
         Op::ListCancel { .. } => "cancel",
         Op::ListSpan { .. } => "span",
         Op::Walk {
@@ -1126,16 +1127,16 @@ mod tests {
     }
 
     #[test]
-    fn the_manifest_knows_thirty_idioms_and_requires_twenty_three() {
+    fn the_manifest_knows_thirty_one_idioms_and_requires_twenty_four() {
         let idioms = required_idioms();
-        assert_eq!(idioms.len(), 30);
+        assert_eq!(idioms.len(), 31);
         assert!(idioms.contains(&"host.span_end") && idioms.contains(&"error.format"));
         assert!(idioms.contains(&"host.remember") && idioms.contains(&"host.bare"));
         let mut seen = idioms.clone();
         seen.sort_unstable();
         seen.dedup();
-        assert_eq!(seen.len(), 30);
-        assert_eq!(manifest_idioms(&[]).len(), 23);
+        assert_eq!(seen.len(), 31);
+        assert_eq!(manifest_idioms(&[]).len(), 24);
         assert!(
             SCOPED_IDIOMS
                 .iter()
@@ -1242,6 +1243,7 @@ mod tests {
             json!({"op": "list.next", "id": "o3", "of": "o2"}),
             json!({"op": "list.first_page", "id": "o3", "of": "o2"}),
             json!({"op": "list.with_prefetch", "of": "o2", "pages": 1}),
+            json!({"op": "list.resume_at", "of": "o2", "cursor": "c1"}),
             json!({"op": "list.cancel", "of": "o2"}),
             json!({"op": "list.span", "id": "o3", "of": "o2"}),
             json!({"op": "walk", "id": "o3", "of": "o2", "by": "pages", "scoped": "none"}),

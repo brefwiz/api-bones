@@ -266,7 +266,10 @@ export function items<T>(fetchPage: PageFetch, request: Record<string, unknown>,
   return listCall(fetchPage, request, config, options).items();
 }
 
-type ListItem<R> = { [K in keyof R]: R[K] extends readonly (infer T)[] ? T : never }[keyof R];
+// A message's own fields: `$typeName` and the optional `$unknown` array are not
+// items, and an optional field must not widen the item with `undefined`.
+type MessageField<R> = Exclude<keyof R, `$${string}`>;
+type ListItem<R> = { [K in MessageField<R>]: NonNullable<R[K]> extends readonly (infer T)[] ? T : never }[MessageField<R>];
 type HasPage<R> = Extract<R[keyof R], { nextCursor: string; revision: string }> extends never ? false : true;
 export type PagedClient<S extends DescService, C = Client<S>> = {
   [K in keyof C]: C[K] extends (request: infer R, ...args: never[]) => Promise<infer O>

@@ -408,6 +408,13 @@ pub trait Lane: Send + Sync {
     /// Runs `op` on the handle or object `handle` a call opened.
     async fn handle(&self, handle: u64, op: HandleOp) -> LaneValue;
 
+    /// Starts the list `handle` at `cursor`; answered with
+    /// [`LaneValue::Unit`]. It stands apart from [`HandleOp`], which stays
+    /// `Copy`. A lane that cannot refuses it as [`LaneValue::Unsupported`].
+    async fn resume_at(&self, _handle: u64, _cursor: String) -> LaneValue {
+        LaneValue::Unsupported("list.resume_at".to_owned())
+    }
+
     /// Collects what the lane released, so a test can observe it.
     async fn gc(&self) -> LaneValue;
 
@@ -562,6 +569,8 @@ pub struct Opened<T> {
     decode: Decode<T>,
     /// The prefetch set before the first read, sent ahead of the next op.
     prefetch: Mutex<Option<u8>>,
+    /// The cursor set before the first read, sent ahead of the next op.
+    resume_at: Mutex<Option<String>>,
     /// The events of the env that opened the handle.
     relayed: crate::relay::Relayed,
 }
@@ -578,6 +587,7 @@ impl<T> Opened<T> {
             id,
             decode,
             prefetch: Mutex::new(None),
+            resume_at: Mutex::new(None),
             relayed,
         }
     }
@@ -595,6 +605,15 @@ impl<T> Opened<T> {
             match self.ask(HandleOp::Prefetch(pages)).await {
                 LaneValue::Unit => {}
                 other => refuse(self.lane.name(), "prefetch", &other),
+            }
+        }
+        let cursor = locked(&self.resume_at).take();
+        if let Some(cursor) = cursor {
+            let value = self.lane.resume_at(self.id, cursor).await;
+            self.relayed.emit();
+            match value {
+                LaneValue::Unit => {}
+                other => refuse(self.lane.name(), "resume_at", &other),
             }
         }
     }
@@ -727,6 +746,22 @@ impl<Item: Send + Sync + 'static> Handle<Page<Item>> {
         match self {
             Self::Direct(handle) => handle.set_prefetch(pages),
             Self::Lane(opened) => *locked(&opened.prefetch) = Some(pages),
+        }
+    }
+
+    /// This list starting at `cursor`, as [`crate::Handle::resume_at`].
+    #[must_use]
+    pub fn resume_at(self, cursor: String) -> Self {
+        self.set_resume_at(cursor);
+        self
+    }
+
+    /// [`Handle::resume_at`] on a list that is kept. A lane's handle sends the
+    /// last cursor asked for before its next operation.
+    pub fn set_resume_at(&self, cursor: String) {
+        match self {
+            Self::Direct(handle) => handle.set_resume_at(cursor),
+            Self::Lane(opened) => *locked(&opened.resume_at) = Some(cursor),
         }
     }
 
@@ -1436,9 +1471,11 @@ mod tests {
         }
 
         async fn handle(&self, handle: u64, op: HandleOp) -> LaneValue {
-            locked(&self.log).push(format!("handle {handle} {op:?}"));
-            self.relay("handle");
-            locked(&self.handles).pop_front().unwrap_or(LaneValue::Unit)
+            self.on_handle("handle", format!("handle {handle} {op:?}"))
+        }
+
+        async fn resume_at(&self, handle: u64, cursor: String) -> LaneValue {
+            self.on_handle("resume_at", format!("resume_at {handle} {cursor}"))
         }
 
         async fn testkit(&self, object: u64, export: &'static str, args: Vec<u8>) -> LaneValue {
@@ -1484,6 +1521,13 @@ mod tests {
         }
 
         /// Relays one event named `from`, as a core would during an operation.
+        /// Logs `sent` and answers the next scripted handle value.
+        fn on_handle(&self, from: &str, sent: String) -> LaneValue {
+            locked(&self.log).push(sent);
+            self.relay(from);
+            locked(&self.handles).pop_front().unwrap_or(LaneValue::Unit)
+        }
+
         fn relay(&self, from: &str) {
             locked(&self.relayed).push(format!(r#"[["DEBUG","core",[["from","s","{from}"]]]]"#));
         }
@@ -1916,6 +1960,24 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_resume_cursor_is_sent_once_ahead_of_the_next_operation_with_the_last_value() {
+        let mock = Mock::scripted(
+            vec![LaneValue::Handle(3)],
+            vec![LaneValue::Unit, LaneValue::Item(None)],
+        );
+        let list: ListCall<u32> = remote(&mock)
+            .open("api__list", vec![], empty_page)
+            .await
+            .resume_at("c1".to_owned())
+            .resume_at("c2".to_owned());
+        assert_eq!(
+            list.next().await.map(|page| page.map(|page| page.items)),
+            Ok(None)
+        );
+        assert_eq!(mock.log()[2..], ["resume_at 3 c2", "handle 3 Next"][..]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn a_prefetch_is_sent_once_ahead_of_the_next_operation_with_the_last_value() {
         let mock = Mock::scripted(
             vec![
@@ -2225,6 +2287,10 @@ mod tests {
         assert_eq!(
             bare.gc_objects().await,
             LaneValue::Unsupported("object.collect".to_owned())
+        );
+        assert_eq!(
+            bare.resume_at(3, "c1".to_owned()).await,
+            LaneValue::Unsupported("list.resume_at".to_owned())
         );
     }
 

@@ -52,6 +52,12 @@ export interface PagedList<T> {
  */
 export interface ListCall<T> extends PagedList<T> {
   withPrefetch(pages: 0 | 1): ListCall<T>;
+  /**
+   * The list starting at `from`, the cursor a former page named; empty = the
+   * first page. A non-empty cursor neither reads nor writes the revision
+   * cache. Once reading starts it changes nothing.
+   */
+  resumeAt(from: string): ListCall<T>;
   /** Abandons the list; idempotent. */
   cancel(): void;
 }

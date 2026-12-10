@@ -300,6 +300,7 @@ impl<B: Backend, F: Fixture> Interp<B, F> {
                 self.unrefused(op).await.map(|()| None)
             }
             Op::ListWithPrefetch { .. }
+            | Op::ListResumeAt { .. }
             | Op::ListCancel { .. }
             | Op::Release { .. }
             | Op::HostAnonymous

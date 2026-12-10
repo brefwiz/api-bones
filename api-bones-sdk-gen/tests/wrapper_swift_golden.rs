@@ -197,6 +197,7 @@ fn a_list_is_a_list_call_and_a_batch_or_a_stream_stays_a_sequence() {
         "public func next() async throws -> Page<Item>?",
         "public func firstPage() async throws -> Page<Item>",
         "public func withPrefetch(_ pages: UInt8) -> ListCall<Item>",
+        "public func resumeAt(_ cursor: String) -> ListCall<Item>",
         "public func pages() -> AsyncThrowingStream<Page<Item>, Error>",
         "public func items() -> AsyncThrowingStream<Item, Error>",
         "public func cancel()",
@@ -648,6 +649,7 @@ fn every_symbol_the_package_calls_is_declared_by_the_bindgen_output() {
     for method in [
         "func firstPage()",
         "func withPrefetch(pages:",
+        "func resumeAt(cursor:",
         "func leave()",
         "func span()",
     ] {

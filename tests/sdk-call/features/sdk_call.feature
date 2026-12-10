@@ -310,6 +310,41 @@ Feature: Every Layer 2 call runs through one helper
     And the server saw 1 request(s)
 
   @state:happy
+  Scenario: A list resumed at a former cursor starts at that page
+    Given the numbers server has the pages "1,2|3,4|5"
+    And the SDK caller is "ada" of organization "acme"
+    And the caller has opened a list of the numbers without fetching ahead through the SDK
+    And the caller has resumed the opened list at the cursor "c1"
+    When the caller reads the first page of the opened list
+    And the server has been quiet for 200 ms
+    Then the first page holds the numbers "3,4"
+    And the first page says a next page follows
+    And the server saw 1 request(s)
+
+  @state:error
+  Scenario: A list resumed at a cursor the server refuses as expired is refused with a PageError
+    Given the numbers server has the pages "1,2|3,4|5"
+    And the numbers server refuses the cursor of page 2 as expired
+    And the SDK caller is "ada" of organization "acme"
+    And the caller has opened a list of the numbers without fetching ahead through the SDK
+    And the caller has resumed the opened list at the cursor "c1"
+    When the caller reads the first page of the opened list
+    Then the walk is refused with a PageError of kind "cursor_expired" after 0 pages and 0 items
+    And the server saw 1 request(s)
+
+  @state:happy
+  Scenario: A list resumed after a read began changes nothing
+    Given the numbers server has the pages "1,2|3,4|5"
+    And the SDK caller is "ada" of organization "acme"
+    And the caller has opened a list of the numbers without fetching ahead through the SDK
+    And the caller has read the first page of the list
+    And the caller has resumed the opened list at the cursor "c2"
+    When the caller reads the next page of the list
+    And the server has been quiet for 200 ms
+    Then the caller received the pages "1,2|3,4"
+    And the server saw 2 request(s)
+
+  @state:happy
   Scenario: The first page of an opened list is read alone and ends its walk
     Given the numbers server has the pages "1,2|3,4|5"
     And the SDK caller is "ada" of organization "acme"

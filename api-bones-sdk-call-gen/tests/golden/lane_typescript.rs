@@ -158,6 +158,7 @@ fn the_idioms_the_harness_counts_are_carried() {
         "list",
         "prefetch",
         "first_page",
+        "resume_at",
         "batch",
         "stream",
         "cancel",

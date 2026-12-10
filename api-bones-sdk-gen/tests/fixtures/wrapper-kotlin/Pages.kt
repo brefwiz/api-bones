@@ -108,6 +108,12 @@ class ListCall<T> internal constructor(
         return this
     }
 
+    /** Starts at [cursor], empty = the first page; ignored once a read began. Returns this list. */
+    fun resumeAt(cursor: String): ListCall<T> {
+        ffi.resumeAt(cursor)
+        return this
+    }
+
     /**
      * The pages in order. A collector that leaves, is cancelled or fails, or a
      * page that does not decode, leaves the walk. A walk that ran out, or whose

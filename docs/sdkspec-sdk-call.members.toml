@@ -206,6 +206,10 @@ src = "C5"
 member = "withPrefetch"
 sig = "fun withPrefetch(pages: UInt): ListCall<T>"
 src = "C5"
+[kotlin."list_call.resume_at"]
+member = "resumeAt"
+sig = "fun resumeAt(cursor: String): ListCall<T>"
+src = "C5"
 
 [kotlin."list_call.cancel"]
 member = "cancel"
@@ -490,6 +494,10 @@ src = "C5"
 member = "withPrefetch"
 sig = "`withPrefetch(pages: 0 | 1): ListCall<T>`"
 src = "C5"
+[typescript."list_call.resume_at"]
+member = "resumeAt"
+sig = "`resumeAt(cursor: string): ListCall<T>`"
+src = "C5"
 
 [typescript."list_call.cancel"]
 member = "cancel"
@@ -768,6 +776,10 @@ src = "C5"
 [swift."list_call.with_prefetch"]
 member = "withPrefetch"
 sig = "`@discardableResult func withPrefetch(_ pages: UInt8) -> ListCall<T>`"
+src = "C5"
+[swift."list_call.resume_at"]
+member = "resumeAt"
+sig = "`@discardableResult func resumeAt(_ cursor: String) -> ListCall<T>`"
 src = "C5"
 
 [swift."list_call.cancel"]
@@ -1058,6 +1070,10 @@ src = "C5"
 member = "withPrefetch"
 sig = "`ListCall<T> withPrefetch(int pages)`"
 src = "C5"
+[dart."list_call.resume_at"]
+member = "resumeAt"
+sig = "`ListCall<T> resumeAt(String cursor)`"
+src = "C5"
 
 [dart."list_call.cancel"]
 member = "cancel"
@@ -1340,6 +1356,10 @@ src = "C5"
 [python."list_call.with_prefetch"]
 member = "with_prefetch"
 sig = "`def with_prefetch(self, pages: int) -> ListCall[T]`"
+src = "C5"
+[python."list_call.resume_at"]
+member = "resume_at"
+sig = "`def resume_at(self, cursor: str) -> ListCall[T]`"
 src = "C5"
 
 [python."list_call.cancel"]
@@ -1635,6 +1655,10 @@ src = "C5"
 [go."list_call.with_prefetch"]
 member = "WithPrefetch"
 sig = "`func (l *ListCall[T]) WithPrefetch(pages uint8) *ListCall[T]`"
+src = "C5"
+[go."list_call.resume_at"]
+member = "ResumeAt"
+sig = "`func (l *ListCall[T]) ResumeAt(cursor string) *ListCall[T]`"
 src = "C5"
 
 [go."list_call.cancel"]

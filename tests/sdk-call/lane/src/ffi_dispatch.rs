@@ -572,6 +572,11 @@ impl Dispatcher {
                 unit()
             }
             (Some(Kind::KIND_PREFETCH), Handle::Items(_)) => unsupported("prefetch of a handle"),
+            (Some(Kind::KIND_RESUME_AT), Handle::List(list)) => {
+                list.resume_at(op.cursor.clone());
+                unit()
+            }
+            (Some(Kind::KIND_RESUME_AT), Handle::Items(_)) => unsupported("resume_at of a handle"),
             // The refusals (`READ_STARTED`, `canceled`) are the wrapper's own
             // error, as a `next` carries them.
             (Some(Kind::KIND_FIRST_PAGE), Handle::List(list)) => {

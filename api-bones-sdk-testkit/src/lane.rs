@@ -153,6 +153,13 @@ impl ForeignLane {
         }
     }
 
+    /// Sends `op`, which exercises `idiom`, to a handle and reads the answer.
+    async fn on_handle(&self, idiom: &'static str, op: pb::HandleOp) -> LaneValue {
+        let tickets = self.record([Subject::Idiom(idiom)]);
+        let outcome = self.report(pb::command::Op::Handle(Box::new(op))).await;
+        self.value(outcome, None, tickets)
+    }
+
     /// The seam's value of `outcome`; the command is answered natively unless
     /// the foreign side lacks what it asked for.
     fn value(
@@ -475,20 +482,27 @@ impl Lane for ForeignLane {
             HandleOp::Release => (Kind::KIND_RELEASE, 0),
         };
         let idiom = handle_idiom(op, self.core.handle_shape(handle));
-        let tickets = self.record([Subject::Idiom(idiom)]);
-        let outcome = self
-            .report(pb::command::Op::Handle(Box::new(pb::HandleOp {
-                handle,
-                kind: kind.into(),
-                arg,
-                ..pb::HandleOp::default()
-            })))
-            .await;
-        let value = self.value(outcome, None, tickets);
+        let sent = pb::HandleOp {
+            handle,
+            kind: kind.into(),
+            arg,
+            ..pb::HandleOp::default()
+        };
+        let value = self.on_handle(idiom, sent).await;
         if matches!(op, HandleOp::Drop | HandleOp::Release) {
             self.core.forget_handle(handle);
         }
         value
+    }
+
+    async fn resume_at(&self, handle: u64, cursor: String) -> LaneValue {
+        let sent = pb::HandleOp {
+            handle,
+            kind: pb::handle_op::Kind::KIND_RESUME_AT.into(),
+            cursor,
+            ..pb::HandleOp::default()
+        };
+        self.on_handle("resume_at", sent).await
     }
 
     async fn gc(&self) -> LaneValue {
@@ -1040,6 +1054,7 @@ mod tests {
             lane.handle(41, HandleOp::FirstPage).await,
             LaneValue::Item(Some(vec![5]))
         );
+        assert_eq!(lane.resume_at(41, "c2".to_owned()).await, LaneValue::Unit);
         assert_eq!(lane.handle(41, HandleOp::Cancel).await, LaneValue::Unit);
         assert_eq!(lane.handle(41, HandleOp::Drop).await, LaneValue::Unit);
         assert_eq!(core.handle_shape(41), None);
@@ -1060,6 +1075,7 @@ mod tests {
                 (41, Some(pb::handle_op::Kind::KIND_SPAN), 0),
                 (41, Some(pb::handle_op::Kind::KIND_PREFETCH), 3),
                 (41, Some(pb::handle_op::Kind::KIND_FIRST_PAGE), 0),
+                (41, Some(pb::handle_op::Kind::KIND_RESUME_AT), 0),
                 (41, Some(pb::handle_op::Kind::KIND_CANCEL), 0),
                 (41, Some(pb::handle_op::Kind::KIND_DROP), 0),
             ]
@@ -1090,7 +1106,7 @@ mod tests {
         assert_eq!(handle_idiom(HandleOp::Cancel, list), "cancel");
         assert_eq!(handle_idiom(HandleOp::Span, list), "span");
         assert_eq!(handle_idiom(HandleOp::Drop, list), "drop");
-        for idiom in ["prefetch", "first_page"] {
+        for idiom in ["prefetch", "first_page", "resume_at"] {
             assert!(IDIOMS.contains(&idiom), "{idiom} is not a census idiom");
         }
     }
