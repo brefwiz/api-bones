@@ -48,9 +48,16 @@ export interface PresentedIdentity {
   readonly notAfter: Date;
 }
 
+/** A response header naming a hop on the path. */
+export interface HopHeader {
+  readonly name: string;
+  readonly value: string;
+}
+
 /**
  * The socket facts of a failed call. Only the Node transport states them: a
- * browser's `fetch` exposes no socket, so there they are always absent.
+ * browser's `fetch` exposes no socket, so there they are present only for a
+ * non-Connect HTTP 5xx.
  */
 export interface WireFacts {
   /** An IP literal without brackets; present exactly with `remotePort`. */
@@ -67,6 +74,8 @@ export interface WireFacts {
   readonly presented?: PresentedIdentity;
   /** Present only when `errorCode` is `certificate_refused`. */
   readonly certificate?: CertificateFault;
+  /** The hop headers of a non-Connect HTTP 5xx; absent for any other failure. */
+  readonly hopHeaders?: readonly HopHeader[];
 }
 
 /** `at` in RFC 3339 UTC to the second; a time before 1970 reads as the epoch, as in Rust. */

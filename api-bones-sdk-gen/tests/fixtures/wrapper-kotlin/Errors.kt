@@ -47,6 +47,20 @@ object WidgetErrorCodes {
     const val WIDGET_EMBARGOED: String = "WIDGET_EMBARGOED"
 }
 
+/** A code `WidgetError` declares. */
+enum class WidgetErrorCode {
+    WIDGET_LOCKED, WIDGET_EMBARGOED;
+
+    companion object
+}
+
+/** The code of `WidgetError` that `error` carries; null for another emitter or an undeclared code. */
+fun WidgetErrorCode.Companion.of(error: Throwable): WidgetErrorCode? {
+    val call = (error as? ApiBonesError)?.call ?: return null
+    if (call.emitter != "api-bones-test-service") return null
+    return WidgetErrorCode.values().firstOrNull { it.name == call.code }
+}
+
 /** The arguments of `WIDGET_LOCKED` of `WidgetError`. */
 data class WidgetErrorWidgetLockedArgs(val `holder`: String)
 
@@ -73,6 +87,20 @@ fun widgetErrorWidgetEmbargoedArgs(error: Throwable): WidgetErrorWidgetEmbargoed
 object StockErrorCodes {
     const val SHORT: String = "SHORT"
     const val OVERLOADED: String = "OVERLOADED"
+}
+
+/** A code `StockError` declares. */
+enum class StockErrorCode {
+    SHORT, OVERLOADED;
+
+    companion object
+}
+
+/** The code of `StockError` that `error` carries; null for another emitter or an undeclared code. */
+fun StockErrorCode.Companion.of(error: Throwable): StockErrorCode? {
+    val call = (error as? ApiBonesError)?.call ?: return null
+    if (call.emitter != "api-bones") return null
+    return StockErrorCode.values().firstOrNull { it.name == call.code }
 }
 
 /** The arguments of `SHORT` of `StockError`. */

@@ -12,7 +12,7 @@ use anyhow::{Context, anyhow, ensure};
 use api_bones_sdk_model::{Model, SpecL2Methods, l2_methods};
 
 use crate::wrapper_common::{crate_license, crate_name};
-use crate::wrapper_ts::{Catalogs, Package, runtime_dependency};
+use crate::wrapper_ts::{Catalogs, Package, Peer, file_link, runtime_dependency};
 
 /// What the SPEC front matter, the crate's manifest and the tracked
 /// `<out>/package.json` say about the package.
@@ -66,7 +66,8 @@ pub(crate) fn package_of(spec: &Path, krate: &Path, out: &Path) -> anyhow::Resul
     let manifest_path = manifest_path
         .canonicalize()
         .with_context(|| format!("cannot read the manifest of {}", krate.display()))?;
-    let found = crate_metadata(&String::from_utf8_lossy(&output.stdout), &manifest_path)?;
+    let metadata = String::from_utf8_lossy(&output.stdout);
+    let found = crate_metadata(&metadata, &manifest_path)?;
     if let Some((feature, entry)) = &found.foreign_wasm {
         return Err(anyhow!(
             "feature `{feature}` of `{}` enables `{entry}`: a wrapper links no other crate's wasm exports, so compose through the Rust API and the crate's own #[export]",
@@ -82,7 +83,10 @@ pub(crate) fn package_of(spec: &Path, krate: &Path, out: &Path) -> anyhow::Resul
             out.join("package.json").display()
         ));
     }
+    let model = crate::features::read_supported_model(krate)?;
+    let peers = peers_of(&model, spec, &metadata, out)?;
     let package = Package {
+        peers,
         service,
         crate_name: found.name,
         name,
@@ -95,8 +99,166 @@ pub(crate) fn package_of(spec: &Path, krate: &Path, out: &Path) -> anyhow::Resul
         wasm_sha256: String::new(),
         catalogs: Catalogs::of(krate)?,
     };
-    verify(&crate::features::read_supported_model(krate)?, &package)?;
+    verify(&model, &package)?;
     Ok(package)
+}
+
+/// The peer SDK package of every crate an `opens` export of `model` names:
+/// its npm name from the SPEC, its version from the `cargo metadata` document
+/// and its directory from the tracked manifests of the repository.
+///
+/// # Errors
+///
+/// As [`peer_name`], [`peer_version`] and [`peer_dir`].
+fn peers_of(
+    model: &Model,
+    spec: &Path,
+    metadata: &str,
+    out: &Path,
+) -> anyhow::Result<BTreeMap<String, Peer>> {
+    let mut peers = BTreeMap::new();
+    if model.openers.is_empty() {
+        return Ok(peers);
+    }
+    let text =
+        std::fs::read_to_string(spec).with_context(|| format!("cannot read {}", spec.display()))?;
+    let home = match spec.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    for opener in &model.openers {
+        let ident = &opener.peer_crate;
+        let refused = || format!("`opens = {ident}` on `{}`", opener.method);
+        let name = peer_name(&text, ident).with_context(refused)?;
+        let version = peer_version(metadata, ident).with_context(refused)?;
+        let dir = peer_dir(home, &name).with_context(refused)?;
+        let link = file_link(out, &dir)?;
+        peers.insert(
+            ident.clone(),
+            Peer {
+                name,
+                version,
+                link,
+            },
+        );
+    }
+    Ok(peers)
+}
+
+/// The one typescript package common to the surfaces of the SPEC `text` that
+/// have a typescript target and whose rust packages hold the crate `ident`.
+///
+/// # Errors
+///
+/// A SPEC without front matter or `sdk_surfaces`; a crate no surface lists;
+/// surfaces that have no or several typescript packages in common.
+fn peer_name(text: &str, ident: &str) -> anyhow::Result<String> {
+    let surfaces = sdk_surfaces(text)?;
+    let mut common: Option<std::collections::BTreeSet<&str>> = None;
+    for entry in surfaces.values() {
+        let packages = |target: &str| {
+            entry["targets"][target]["packages"]
+                .as_sequence()
+                .into_iter()
+                .flatten()
+                .filter_map(|package| package.as_str())
+        };
+        if entry["targets"].get("typescript").is_none()
+            || !packages("rust").any(|package| package.replace('-', "_") == ident)
+        {
+            continue;
+        }
+        let typescript: std::collections::BTreeSet<&str> = packages("typescript").collect();
+        common = Some(match common {
+            Some(before) => &before & &typescript,
+            None => typescript,
+        });
+    }
+    let common = common.ok_or_else(|| anyhow!("no sdk_surfaces entry lists the crate for rust"))?;
+    let names: Vec<&str> = common.into_iter().collect();
+    let [one] = names.as_slice() else {
+        return Err(anyhow!(
+            "the surfaces of the crate have {} typescript packages in common, not one: {}",
+            names.len(),
+            names.join(", ")
+        ));
+    };
+    Ok((*one).to_owned())
+}
+
+/// The version of the workspace crate `ident` in the `cargo metadata`
+/// document `metadata`.
+///
+/// # Errors
+///
+/// A document that is not JSON or lists no such crate.
+fn peer_version(metadata: &str, ident: &str) -> anyhow::Result<String> {
+    let document: serde_json::Value =
+        serde_json::from_str(metadata).context("`cargo metadata` did not answer JSON")?;
+    document["packages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|package| {
+            package["name"]
+                .as_str()
+                .is_some_and(|name| name.replace('-', "_") == ident)
+        })
+        .and_then(|package| package["version"].as_str())
+        .map(str::to_owned)
+        .ok_or_else(|| anyhow!("the workspace has no crate of that name"))
+}
+
+/// The directory of the one git-tracked `package.json` named `name` in the
+/// repository that holds `home`.
+///
+/// # Errors
+///
+/// A `git` that fails, and no or several manifests of that name.
+fn peer_dir(home: &Path, name: &str) -> anyhow::Result<std::path::PathBuf> {
+    let git = |dir: &Path, args: &[&str]| -> anyhow::Result<String> {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .context("cannot start `git`")?;
+        ensure!(
+            output.status.success(),
+            "`git {}` failed in {}: {}",
+            args[0],
+            dir.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    };
+    let top = std::path::PathBuf::from(git(home, &["rev-parse", "--show-toplevel"])?.trim_end());
+    let listed = git(
+        &top,
+        &["ls-files", "-z", "--", "package.json", "*/package.json"],
+    )?;
+    let found: Vec<&str> = listed
+        .split('\0')
+        .filter(|path| !path.is_empty() && !path.split('/').any(|part| part == "node_modules"))
+        .filter(|path| {
+            std::fs::read_to_string(top.join(path))
+                .ok()
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                .is_some_and(|manifest| manifest["name"] == name)
+        })
+        .collect();
+    let [one] = found.as_slice() else {
+        return Err(anyhow!(
+            "{} tracked package.json files are named `{name}`, not one: {}",
+            found.len(),
+            found.join(", ")
+        ));
+    };
+    Ok(top
+        .join(one)
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| top.clone()))
 }
 
 /// What the SPEC and the Layer 2 crate say about the one package of a uniffi
@@ -289,17 +451,23 @@ pub(crate) fn ffi_package(spec: &Path, lang: FfiLanguage) -> anyhow::Result<Stri
     ffi_package_in(&text, lang)
 }
 
-pub(crate) fn ffi_package_in(text: &str, lang: FfiLanguage) -> anyhow::Result<String> {
+/// The `sdk_surfaces` mapping of the front matter of the SPEC `text`.
+fn sdk_surfaces(text: &str) -> anyhow::Result<serde_yaml::Mapping> {
     let front = text
         .strip_prefix("---\n")
         .and_then(|rest| rest.split("\n---").next())
         .ok_or_else(|| anyhow!("the SPEC has no front matter"))?;
     let document: serde_yaml::Value = serde_yaml::from_str(front)?;
-    let surfaces = document["sdk_surfaces"]
+    document["sdk_surfaces"]
         .as_mapping()
-        .ok_or_else(|| anyhow!("the SPEC lists no sdk_surfaces"))?;
+        .cloned()
+        .ok_or_else(|| anyhow!("the SPEC lists no sdk_surfaces"))
+}
+
+pub(crate) fn ffi_package_in(text: &str, lang: FfiLanguage) -> anyhow::Result<String> {
+    let surfaces = sdk_surfaces(text)?;
     let mut names = std::collections::BTreeSet::new();
-    for (_, entry) in surfaces {
+    for (_, entry) in &surfaces {
         for package in entry["targets"][lang.key()]["packages"]
             .as_sequence()
             .into_iter()
@@ -590,6 +758,82 @@ mod tests {
         REGISTRY_RUNTIME_JSON, RUNTIME_JSON, TEST_REGISTRY, runtime_at, scratch,
     };
     use crate::wrapper_ts::RUNTIME_FLOOR;
+
+    #[test]
+    fn a_peer_is_the_one_typescript_package_common_to_the_surfaces_of_the_crate() {
+        let spec = |surfaces: &[&str]| {
+            let entries: String = surfaces
+                .iter()
+                .enumerate()
+                .map(|(n, targets)| format!("  s{n}:\n    targets: {targets}\n"))
+                .collect();
+            format!("---\nsdk_surfaces:\n{entries}---\n")
+        };
+        let surface = |typescript: &str| {
+            format!("{{rust: {{packages: [peer-sdk]}}, typescript: {{packages: [{typescript}]}}}}")
+        };
+        let both = surface("\"@x/peer\", \"@x/runtime\"");
+        let alone = surface("\"@x/peer\"");
+        let other = surface("\"@x/other\"");
+        assert_eq!(
+            super::peer_name(&spec(&[&both, &alone]), "peer_sdk").expect("name"),
+            "@x/peer"
+        );
+        let rust_only = "{rust: {packages: [peer-sdk]}}".to_owned();
+        assert_eq!(
+            super::peer_name(&spec(&[&alone, &rust_only]), "peer_sdk").expect("name"),
+            "@x/peer"
+        );
+        let refused = |text: &str, ident: &str| {
+            super::peer_name(text, ident)
+                .expect_err("refused")
+                .to_string()
+        };
+        assert!(refused(&spec(&[&alone]), "other").contains("no sdk_surfaces entry"));
+        assert!(refused(&spec(&[&alone, &other]), "peer_sdk").contains("0 typescript packages"));
+        assert!(refused(&spec(&[&both]), "peer_sdk").contains("2 typescript packages"));
+        assert!(refused("no front matter", "peer_sdk").contains("front matter"));
+        assert!(refused("---\nservice: svc\n---\n", "peer_sdk").contains("no sdk_surfaces"));
+        let metadata = r#"{"packages":[{"name":"peer-sdk","version":"1.2.3"}]}"#;
+        assert_eq!(
+            super::peer_version(metadata, "peer_sdk").expect("version"),
+            "1.2.3"
+        );
+        assert!(super::peer_version(metadata, "other").is_err());
+    }
+
+    #[test]
+    fn a_peer_directory_is_that_of_the_one_tracked_manifest_of_its_name() {
+        let repo = scratch("peer-dir").canonicalize().expect("root");
+        let add = |dir: &str| {
+            let dir = repo.join(dir);
+            std::fs::create_dir_all(&dir).expect("dir");
+            std::fs::write(dir.join("package.json"), r#"{"name":"@x/peer"}"#).expect("manifest");
+            let status = Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(["add", "-f", "-A"])
+                .status()
+                .expect("git runs");
+            assert!(status.success(), "git add");
+        };
+        track_manifest(&repo, "@x/root");
+        let refused = || {
+            super::peer_dir(&repo, "@x/peer")
+                .expect_err("refused")
+                .to_string()
+        };
+        assert!(refused().starts_with("0 tracked"));
+        add("node_modules/@x/peer");
+        assert!(refused().starts_with("0 tracked"));
+        add("sdk/peer");
+        assert_eq!(
+            super::peer_dir(&repo, "@x/peer").expect("dir"),
+            repo.join("sdk/peer")
+        );
+        add("sdk/copy");
+        assert!(refused().starts_with("2 tracked"));
+    }
 
     const SPEC: &str = "---\nservice: svc\nsdk_surfaces:\n  s:\n    targets:\n      typescript:\n        packages: [\"@x/y\"]\n---\n";
 
@@ -1028,6 +1272,7 @@ mod tests {
             listed: BTreeMap::new(),
             wasm_sha256: String::new(),
             catalogs: Catalogs::default(),
+            peers: BTreeMap::new(),
         };
         for (surface, endpoints) in surfaces {
             package.spec.surfaces.insert((*surface).to_owned());

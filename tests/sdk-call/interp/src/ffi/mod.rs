@@ -59,9 +59,11 @@ const EXPORTS: [&str; 21] = [
 /// The exports of the surface this backend never calls: the session pair and
 /// the browser-host members run only in the browser lane; the credential
 /// objects, held or pinned, and the host interface surfaces are not carried over
-/// the FFI, and the background watch is the Node transport's.
+/// the FFI, the SQL session runs only over the Node transport, as does the
+/// background watch, and a root member is
+/// a member of the TypeScript entry that the FFI does not export.
 #[cfg(test)]
-const UNCALLED: [&str; 16] = [
+const UNCALLED: [&str; 22] = [
     "api_bones__EventsClient__background_watch",
     "api_bones__HeldCredential__subject",
     "api_bones__LabelWatch__read",
@@ -72,12 +74,18 @@ const UNCALLED: [&str; 16] = [
     "api_bones__SessionClient__hold_pinned_credential",
     "api_bones__SessionClient__open_session",
     "api_bones__SessionClient__who_am_i",
+    "api_bones__SqlSession__connect_sql",
+    "api_bones__SqlSession__end_sql",
+    "api_bones__SqlSession__query_sql",
     "api_bones__WidgetsClient__claim_widget",
     "api_bones__WidgetsClient__draft",
+    "api_bones__WidgetsClient__move_page_to",
     "api_bones__WidgetsClient__recalled_widget_name",
     "api_bones__WidgetsClient__remember_draft",
     "api_bones__WidgetsClient__unclaim_widget",
     "api_bones__WidgetsClient__watch_labels",
+    "api_bones__entry_digits__halved",
+    "api_bones__sql_fixtures__sql_session",
 ];
 
 /// The methods of the surface under test, by export.

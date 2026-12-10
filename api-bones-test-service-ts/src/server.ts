@@ -331,7 +331,7 @@ class SdkCallServer {
   /** The sessions opened so far; each takes the next number as its id. */
   #sessions = 0;
 
-  async #admit(requestHeader: Headers, pageSize = 0): Promise<void> {
+  async #admit(rpc: DescMethodUnary | DescMethodServerStreaming, requestHeader: Headers, pageSize = 0): Promise<void> {
     const carried = requestHeader.get(SCENARIO_TOKEN_HEADER);
     if (carried !== null && carried !== this.#token) {
       // A closed scenario's late request is refused here, before any handler body runs: it is not
@@ -340,6 +340,7 @@ class SdkCallServer {
       throw new ConnectError("the scenario that sent this request is closed", Code.Aborted);
     }
     this.seen.push({
+      method: `${rpc.parent.name}/${rpc.name}`,
       traceparent: requestHeader.get("traceparent") ?? "",
       baggage: requestHeader.get("baggage") ?? undefined,
       // `*` is what Node's fetch states when its caller names no language.
@@ -408,7 +409,7 @@ class SdkCallServer {
       routes: (router) => {
         const openSession = method<DescMethodUnary>(session, "OpenSession");
         router.rpc(openSession, async (_request, context) => {
-          await this.#admit(context.requestHeader);
+          await this.#admit(openSession, context.requestHeader);
           const opened = `s${++this.#sessions}`;
           context.responseHeader.set("set-cookie", `bw_session=${opened}; HttpOnly; SameSite=Lax; Path=/`);
           context.responseHeader.set("x-csrf-token", `csrf-${opened}`);
@@ -416,7 +417,7 @@ class SdkCallServer {
         });
         const whoAmI = method<DescMethodUnary>(session, "WhoAmI");
         router.rpc(whoAmI, async (_request, context) => {
-          await this.#admit(context.requestHeader);
+          await this.#admit(whoAmI, context.requestHeader);
           const named = /(?:^|;\s*)bw_session=([^;]*)/.exec(context.requestHeader.get("cookie") ?? "")?.[1] ?? "";
           return create(whoAmI.output, { session: named } as never);
         });
@@ -427,7 +428,7 @@ class SdkCallServer {
           const call = { method: "WidgetsService/GetWidget" };
           const abandoned = (): void => narrate("call-aborted", call);
           context.signal.addEventListener("abort", abandoned, { once: true });
-          await this.#admit(context.requestHeader);
+          await this.#admit(getWidget, context.requestHeader);
           await this.#switchIfScripted();
           if (this.widgetDelayMs > 0) await delay(this.widgetDelayMs, undefined, { signal: context.signal });
           context.signal.removeEventListener("abort", abandoned);
@@ -441,7 +442,7 @@ class SdkCallServer {
         const batch = method<DescMethodUnary>(widgets, "BatchGetWidgets");
         router.rpc(batch, async (request, context) => {
           const asked = request as unknown as { ids: string[] };
-          await this.#admit(context.requestHeader);
+          await this.#admit(batch, context.requestHeader);
           await this.#switchIfScripted();
           const results = asked.ids.map((id) => {
             const name = this.widgets.get(id);
@@ -454,7 +455,7 @@ class SdkCallServer {
         const listParts = method<DescMethodUnary>(widgets, "ListWidgetParts");
         router.rpc(listParts, async (request, context) => {
           const asked = request as unknown as { widgetId: string; page?: { cursor: string; pageSize: number } };
-          await this.#admit(context.requestHeader, asked.page?.pageSize ?? 0);
+          await this.#admit(listParts, context.requestHeader, asked.page?.pageSize ?? 0);
           if (!this.widgets.has(asked.widgetId)) throw new ConnectError("no such widget", Code.NotFound);
           const cursor = asked.page?.cursor ?? "";
           if (this.#unchanged(cursor, context.requestHeader)) {
@@ -472,7 +473,7 @@ class SdkCallServer {
           const began = performance.now();
           const asked = { cursor, listCache: context.requestHeader.get("bones-list-cache"), ifNoneMatch: context.requestHeader.get("if-none-match") };
           context.signal.addEventListener("abort", () => narrate("list-aborted",{ ...asked, ms: Math.round(performance.now() - began) }), { once: true });
-          await this.#admit(context.requestHeader, page?.pageSize ?? 0);
+          await this.#admit(list, context.requestHeader, page?.pageSize ?? 0);
           if (this.#unchanged(cursor, context.requestHeader)) {
             context.responseHeader.set("bones-not-modified", "1");
             narrate("list", { ...asked, answer: "not-modified", ms: Math.round(performance.now() - began) });
@@ -544,7 +545,7 @@ class SdkCallServer {
     signal.addEventListener("abort", () => narrate("watch-aborted",{ ms: elapsed() }), { once: true });
     let sent = 0;
     try {
-      await this.#admit(requestHeader);
+      await this.#admit(watch, requestHeader);
       for (let next = 0; next < count; next += 1) {
         await delay(this.tickMs);
         if (signal.aborted) return;

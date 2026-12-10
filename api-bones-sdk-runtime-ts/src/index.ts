@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-export { BonesError, PageError, isCursorRejected, wireFactsLine, type BonesErrorInit, type CertificateFault, type ErrorArg, type PageDetail, type PageErrorKind, type PresentedIdentity, type Violation, type WireErrorCode, type WireFacts, type WireStage } from "./errors.js";
+export { BonesError, PageError, isCursorRejected, wireFactsLine, type BonesErrorInit, type CertificateFault, type ErrorArg, type HopHeader, type PageDetail, type PageErrorKind, type PresentedIdentity, type Violation, type WireErrorCode, type WireFacts, type WireStage } from "./errors.js";
 export type { ListCall, Page, PagedList, PageOptions, Total } from "./list-call.js";
 export { iterableOf, type ErrorMapper, type Handle } from "./iterable.js";
 export { FormatErrorOptionError, makeErrorFormatter, type FormatErrorBinding, type FormatErrorOptions, type FormattableError, type FormattedError, type ResolveInput, type Resolved } from "./format-error.js";

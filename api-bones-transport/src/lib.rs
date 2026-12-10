@@ -204,8 +204,8 @@ pub use policy::PeerPolicy;
 pub use transport::HttpTransport;
 #[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
 pub use wire::{
-    CertificateFault, PresentedIdentity, TlsVersion, WireErrorCode, WireFacts, WireRecorder,
-    WireStage, stream_was_reset, wire_facts,
+    CertificateFault, HopHeader, PresentedIdentity, TlsVersion, WireErrorCode, WireFacts,
+    WireRecorder, WireStage, hop_headers, stream_was_reset, wire_facts,
 };
 #[cfg(feature = "testkit")]
 pub use zeroize::Zeroizing;

@@ -160,6 +160,16 @@ sdk_surfaces:
       rust:
         delivery: package
         packages: [api-bones-protos]
+  # The field option `bones.v1.omit_from_print`, read back from a descriptor:
+  # the mark that leaves a `debug_redact` field out of printed output. The
+  # artefact is the shipped `bones/v1` proto, which no TypeScript package wraps
+  # as a reader -- so this surface is Rust alone, the same way docs-public is.
+  print-redaction:
+    contract: tests/features/print_redaction.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones-protos]
   # The shared value messages `bones.v1.PostalAddress`,
   # `bones.v1.StructuredDataFragment` and `bones.v1.StructuredEvent` (the
   # event's typed twin: identity, timing, capacity, status, the series it
@@ -626,6 +636,18 @@ sdk_surfaces:
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-sdk-runtime"]
+  # The exchange's `sqlConnect`, `sqlQuery` and `sqlEnd`, which a wasm core
+  # reaches Postgres through, and the test service's `sqlSession` over them.
+  # This is the wasm-on-Node host surface: the Postgres exchange exists only
+  # when the Rust core runs as wasm on Node. A native process has no exchange
+  # and answers `UNAVAILABLE` (`SqlError::Unavailable`) by contract, so the
+  # surface targets TypeScript alone. Codegen still emits every language.
+  sdk-runtime-sql:
+    contract: tests/sdk-call/features/sdk_runtime_sql.feature
+    targets:
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-test-service-sdk"]
   # The wasm load and boundary are TS alone; Rust unit tests private.rs
   # check_boundary + macro golden cover the native side. A native Rust client
   # compiles together with its core, so no wasm module can differ from its
@@ -773,6 +795,15 @@ sdk_surfaces:
     targets:
       rust: {delivery: package, packages: [api-bones-test-service-l2]}
       typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
+  # An export hands the host an address to move its page to only when a browser
+  # would read it as http or https: Rust through the navigator of its
+  # `CallEnv`, TypeScript through `SdkSession.hostIo.navigate`. Kotlin, Swift,
+  # Dart, Python and Go are not targets.
+  sdk-host-navigation:
+    contract: tests/sdk-call/features/sdk_host_navigation.feature
+    targets:
+      rust: {delivery: package, packages: [api-bones-test-service-l2]}
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
   # The browser host is TypeScript alone: the session client and the exports
   # that read the stores of the page belong to this surface and appear in no
   # other wrapper.
@@ -832,6 +863,56 @@ sdk_surfaces:
     contract: tests/sdk-call/features/sdk_credential_peers.feature
     targets:
       rust: {delivery: package, packages: [api-bones-test-service-l2, api-bones-sdk]}
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
+  # An export answers a peer SDK opened on its credential object; Kotlin,
+  # Swift, Dart, Python, Go are not targets. The rust package list names the
+  # opener alone: the peer of a crate is the typescript package its surfaces share.
+  sdk-peer-opener:
+    contract: tests/sdk-call/features/sdk_peer_opener.feature
+    targets:
+      rust: {delivery: package, packages: [api-bones-test-service-opener]}
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-opener", "@brefwiz/api-bones-test-service-sdk"]}
+  # An export runs as an npm bin of the TypeScript package; Rust calls the same
+  # function. Kotlin, Swift, Dart, Python and Go are not targets.
+  sdk-npm-bin:
+    contract: tests/sdk-call/features/sdk_npm_bin.feature
+    targets:
+      rust: {delivery: package, packages: [api-bones-test-service-opener]}
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-opener"]}
+  # A static object is exported by name, and its sync method answers an
+  # optional scalar. Kotlin, Swift, Dart, Python and Go are not targets.
+  sdk-static-object:
+    contract: tests/sdk-call/features/sdk_static_object.feature
+    targets:
+      rust: {delivery: package, packages: [api-bones-test-service-opener]}
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-opener"]}
+  # A `pub` field of an object type that holds another object is a read-only
+  # property of the TypeScript class; Rust reads the field. Refused: a field
+  # that is not a `#[client(object)]` type with an impl, and a Kotlin or Swift
+  # package.
+  sdk-object-property:
+    contract: tests/sdk-call/features/sdk_object_property.feature
+    targets:
+      rust: {delivery: package, packages: [api-bones-test-service-opener]}
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-opener"]}
+  # A synchronous export with no receiver may end in a `CallEnv`, taken by
+  # value: the TypeScript function has no such parameter and passes the page's
+  # own browser session. It has no native binding and no lane twin. Refused:
+  # elsewhere in a signature, and a Kotlin or Swift package that carries it.
+  sdk-call-env:
+    contract: tests/sdk-call/features/sdk_call_env.feature
+    targets:
+      rust: {delivery: package, packages: [api-bones-test-service-opener]}
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-opener"]}
+  # `#[client(.., root)]` on a module makes its functions members of the
+  # TypeScript entry's result, not top-level exports; Rust calls the module.
+  # Refused: `root` off a module, an async export in it, a crate with no entry,
+  # a member name the result already holds, and a Kotlin or Swift package
+  # unless each export takes `ffi = false`.
+  sdk-root-members:
+    contract: tests/sdk-call/features/sdk_root_members.feature
+    targets:
+      rust: {delivery: package, packages: [api-bones-test-service-l2]}
       typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
   # A function of a client module answers on every target: Rust calls the
   # module, TypeScript the package's top-level export, and the lane twin
@@ -1064,6 +1145,14 @@ internal_behavior_owners:
       - api-bones-sdk-gen/src/wrapper_swift.rs
       - api-bones-sdk-gen/src/wrapper_common.rs
     feature: tests/internal-bdd/tests/features/sdk_wrapper_swift.feature
+  # The Node exchange's own contract behind `sqlConnect`, `sqlQuery` and
+  # `sqlEnd`: the `ABORTED` code and the `AbortSignal` it takes, the label a
+  # connection echoes, `CLOSED` after an end and `UNAVAILABLE` where `pg` is not
+  # installed. The core folds `ABORTED` into `CLOSED`, consumes a connection it
+  # ends and cannot uninstall a package, so no SDK call can state these. Proof:
+  # api-bones-sdk-runtime-ts/test/node-exchange.test.ts (`the Postgres members`).
+  - paths: [api-bones-sdk-runtime-ts/src/node-exchange.ts]
+    feature: tests/sdk-call/features/sdk_runtime_sql.feature
 # api-bones-sdk-gen, api-bones-sdk-testkit and api-bones-sdk-call-gen are proprietary: private brefwiz registry only.
 library_crates:
   - api-bones
@@ -1179,6 +1268,31 @@ How a field of an args message becomes a parameter, in every generated wrapper:
 | proto `optional` | in the options (TypeScript) or defaulted (Kotlin, Swift) |
 | declared oneof | one discriminated parameter at the first member's position, named by the oneof in lower camel case: the protobuf-es `{ case, value }` shape, a Kotlin sealed class, a Swift enum |
 | any other oneof use (client options, host interface arguments, a list's page size, a clashing name) | generation error |
+
+A TypeScript package has a `<service>Sdk` entry and its `<Service>SdkOptions`
+only when its crate has an instance `#[client]`. A crate of module clients and
+objects alone has neither.
+
+`#[export(opens = <crate>)]` on a free `async fn` of a `#[client]` module
+answers, in TypeScript, the peer SDK's `<service>Sdk` opened on the credential
+object the function returns. The function returns a
+`#[client(object, credential)]` type with `#[export(sync)] fn base_url`. The
+peer is the one typescript package common to the typescript `packages` of every
+`sdk_surfaces` entry that has a typescript target and whose rust `packages`
+hold the crate, found at the one tracked `package.json` of that name; the
+package declares it as a peer dependency from the peer crate's version and as a
+`file:` dev dependency. Generation fails when any of these does not hold, when a
+crate opens two peers or has its own entry, and when the function takes a value
+named `opts`.
+
+`#[export(bin = "<name>")]` on a free `async fn` of a `#[client]` module makes the
+TypeScript package run it as the npm bin `<name>`. It takes one `Vec<String>`, the
+arguments, and returns `Result<api_bones_sdk::BinOutcome, E>`; the script writes
+`stdout` and `stderr`, exits with `exit_code`, and answers a rejection with its
+message on stderr and exit 1. The function is not exported by the package entry.
+The contract's descriptor set carries `bones/sdk/v1/boundary.proto`. A name outside
+`^[a-z0-9][a-z0-9-]*$`, a repeated name, `sync`, `test_only` or another shape fails
+generation.
 
 ### Typed error readers in Rust
 

@@ -9,7 +9,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::model::{Client, Export, Model, Param};
-use crate::names::{NameError, export_name, typescript_name};
+use crate::names::{NameError, export_name};
 use crate::ty::{HandleKind, Return};
 
 /// The schema id of the document.
@@ -66,7 +66,8 @@ impl SpecL2Methods {
     /// dropped, and that no carried export returns or accepts, is none of the
     /// result either.
     ///
-    /// A host interface no carried export takes is none of the result.
+    /// A host interface no carried export takes is none of the result, and
+    /// neither is a `pub` field whose type or held type is none of it.
     #[must_use]
     pub fn scope(&self, model: &Model) -> Model {
         self.reduce(model, false)
@@ -125,11 +126,41 @@ impl SpecL2Methods {
                 .iter()
                 .any(|client| client.object && client.ty == name && !client.exports.is_empty())
         };
-        let objects = model
+        let objects: Vec<String> = model
             .objects
             .iter()
             .filter(|name| !unreached.contains(name))
             .filter(|name| reached.contains(name.as_str()) || !had_exports(name))
+            .cloned()
+            .collect();
+        let openers = model
+            .openers
+            .iter()
+            .filter(|opener| holds(&clients, &opener.client, &opener.method))
+            .cloned()
+            .collect();
+        let bins = model
+            .bins
+            .iter()
+            .filter(|bin| holds(&clients, &bin.client, &bin.method))
+            .cloned()
+            .collect();
+        let statics = model
+            .statics
+            .iter()
+            .filter(|held| objects.contains(&held.ty))
+            .cloned()
+            .collect();
+        let object_fields = model
+            .object_fields
+            .iter()
+            .filter(|field| objects.contains(&field.ty) && objects.contains(&field.of))
+            .cloned()
+            .collect();
+        let env_exports = model
+            .env_exports
+            .iter()
+            .filter(|(ty, method)| holds(&clients, ty, method))
             .cloned()
             .collect();
         Model {
@@ -137,6 +168,11 @@ impl SpecL2Methods {
             objects,
             credential_objects,
             hosts,
+            openers,
+            bins,
+            statics,
+            object_fields,
+            env_exports,
             ..model.clone()
         }
     }
@@ -214,6 +250,10 @@ pub struct L2Method {
     pub kind: L2Kind,
     /// The endpoints the method calls, `pkg.Svc/Method`, sorted.
     pub endpoints: Vec<String>,
+    /// The npm bin the method is bound to by `#[export(bin = "...")]`; absent
+    /// for an export that is no bin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bin: Option<String>,
 }
 
 /// The document.
@@ -436,7 +476,7 @@ pub fn l2_methods(
                 export: export_name(service, &client.ty, &export.method)?,
                 ty: client.ty.clone(),
                 rust: export.method.clone(),
-                typescript: typescript_name(&export.method),
+                typescript: export.typescript_name(),
                 surface: export.surface.clone(),
                 kind: if export.sync {
                     L2Kind::Sync
@@ -444,6 +484,11 @@ pub fn l2_methods(
                     L2Kind::of(&export.ret)
                 },
                 endpoints,
+                bin: model
+                    .bins
+                    .iter()
+                    .find(|bin| bin.client == client.ty && bin.method == export.method)
+                    .map(|bin| bin.name.clone()),
             });
         }
     }
@@ -513,6 +558,13 @@ fn listed_endpoints(
     Ok(listed)
 }
 
+/// Whether `clients` hold the export `method` of the type `ty`.
+fn holds(clients: &[Client], ty: &str, method: &str) -> bool {
+    clients
+        .iter()
+        .any(|client| client.ty == ty && client.exports.iter().any(|e| e.method == method))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -525,6 +577,33 @@ mod tests {
                 #[export] async fn fetch(&self) -> Result<generated::p::v1::R, Error> { body() }
                 #[export(surface = "t")] async fn other(&self) -> Result<generated::p::v1::R, Error> { body() }
 "#;
+
+    #[test]
+    fn a_pub_field_is_carried_only_with_both_of_its_objects() {
+        let model = Model::from_source(
+            r#"#[client(object)] pub struct Sdk { pub auth: Auth, pub admin: Admin }
+            #[client(object)] pub struct Auth;
+            #[client(object)] pub struct Admin;
+            #[client(object, surface = "s")]
+            impl Sdk { #[export] async fn fetch(&self) -> Result<generated::p::v1::R, Error> { body() } }
+            #[client(object, surface = "s")]
+            impl Auth { #[export] async fn login(&self) -> Result<generated::p::v1::R, Error> { body() } }
+            #[client(object, surface = "t")]
+            impl Admin { #[export] async fn purge(&self) -> Result<generated::p::v1::R, Error> { body() } }"#,
+        )
+        .expect("a model");
+        let held = |carried: &[&str]| -> Vec<String> {
+            SpecL2Methods::carrying(&model, carried.iter().copied())
+                .scope(&model)
+                .object_fields
+                .into_iter()
+                .map(|field| field.name)
+                .collect()
+        };
+        assert_eq!(held(&["s", "t"]), ["auth", "admin"]);
+        assert_eq!(held(&["s"]), ["auth"]);
+        assert_eq!(held(&["t"]), Vec::<String>::new());
+    }
 
     /// Each entry is (surface, endpoint, Rust names the endpoint lists).
     fn spec(entries: &[(&str, &str, &[&str])]) -> SpecL2Methods {
@@ -570,6 +649,28 @@ mod tests {
             #[export] async fn watch_all(&self) -> Stream<generated::p::v1::R> { body() }
         }
     "#;
+
+    #[test]
+    fn a_bin_export_carries_its_bin_name_and_other_exports_omit_it() {
+        let source = r#"
+            #[client(surface = "s", proto = generated::p::v1)]
+            pub mod tools {
+                #[export(local, bin = "do-it")]
+                pub async fn run_it(args: Vec<String>) -> Result<api_bones_sdk::BinOutcome, Error> { body() }
+                #[export(local)]
+                pub async fn plain(args: Vec<String>) -> Result<api_bones_sdk::BinOutcome, Error> { body() }
+            }
+        "#;
+        let document = build(source, &spec(&[])).expect("local exports need no endpoint");
+        let bins: Vec<_> = document
+            .methods
+            .iter()
+            .map(|m| (m.rust.as_str(), m.bin.as_deref()))
+            .collect();
+        assert_eq!(bins, [("plain", None), ("run_it", Some("do-it"))]);
+        let text = document.to_json();
+        assert_eq!(text.matches("\"bin\"").count(), 1, "{text}");
+    }
 
     #[test]
     fn a_sync_method_a_static_function_and_a_constant_are_listed_with_no_endpoint() {

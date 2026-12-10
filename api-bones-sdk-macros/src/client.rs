@@ -23,6 +23,30 @@ pub(crate) fn expand(args: TokenStream, item: TokenStream) -> TokenStream {
     expand_for(service::resolve(), args, item)
 }
 
+/// `#[export]` outside a `#[client]` item: a `pub static` of an object type,
+/// kept as written, with the wasm function that answers a handle of a copy.
+pub(crate) fn export(args: TokenStream, item: TokenStream) -> TokenStream {
+    export_for(service::resolve(), args, item)
+}
+
+fn export_for(service: syn::Result<String>, args: TokenStream, item: TokenStream) -> TokenStream {
+    let Ok(held) = syn::parse2::<syn::ItemStatic>(item.clone()) else {
+        return crate::common::misplaced_export(args, &item);
+    };
+    let attr: syn::Attribute = if args.is_empty() {
+        syn::parse_quote!(#[export])
+    } else {
+        syn::parse_quote!(#[export(#args)])
+    };
+    let glue = service.and_then(|service| {
+        let read = api_bones_sdk_model::static_object(&held, &attr)?;
+        wasm::static_class(&service, &read)
+    });
+    let mut expanded = item;
+    expanded.extend(glue.unwrap_or_else(|error| error.to_compile_error()));
+    expanded
+}
+
 pub(crate) fn expand_for(
     service: syn::Result<String>,
     args: TokenStream,
@@ -140,7 +164,12 @@ fn object_type(service: &str, args: TokenStream, item: &ItemStruct) -> syn::Resu
     } else {
         TokenStream::new()
     };
+    let fields = api_bones_sdk_model::object_fields(item)?
+        .iter()
+        .map(|field| wasm::field_class(service, field))
+        .collect::<syn::Result<Vec<_>>>()?;
     Ok(quote! {
+        #(#fields)*
         impl ::api_bones_sdk::ObjectType for #ty {
             const NAME: &'static str = #name;
         }
@@ -318,6 +347,8 @@ fn object_types(client: &Client, functions: &[Member]) -> Vec<syn::Type> {
                     Some(output.clone())
                 }
             });
+            // The assertion stands outside the impl, where `Self` is unbound.
+            let written = written.filter(|ty| ty.to_token_stream().to_string() != "Self");
             if let Some(ty) = written.or_else(|| syn::parse_str(name).ok()) {
                 add(ty);
             }
@@ -394,6 +425,34 @@ mod tests {
 
     fn run(args: TokenStream, item: &str) -> TokenStream {
         expand_for(Ok("svc".to_owned()), args, item.parse().expect("tokens"))
+    }
+
+    #[test]
+    fn an_exported_static_stays_and_mints_a_handle_of_a_copy() {
+        let expanded = flat(&export_for(
+            Ok("svc".to_owned()),
+            TokenStream::new(),
+            "pub static TOKEN_STORE: Store = Store;"
+                .parse()
+                .expect("tokens"),
+        ));
+        for part in [
+            "pub static TOKEN_STORE : Store = Store ;",
+            "copied_object :: < Store > ()",
+            "js_name = \"svc__Store__static_TOKEN_STORE\"",
+            "let __out = TOKEN_STORE ;",
+        ] {
+            assert!(
+                expanded.contains(&flat(&part.parse().expect("tokens"))),
+                "{part}"
+            );
+        }
+        let refused = flat(&export_for(
+            Ok("svc".to_owned()),
+            TokenStream::new(),
+            "static A: Store = Store;".parse().expect("tokens"),
+        ));
+        assert!(refused.contains("compile_error"));
     }
 
     fn sample() -> TokenStream {
@@ -849,6 +908,23 @@ mod tests {
     }
 
     #[test]
+    fn an_object_static_and_a_fluent_method_name_the_type_outside_the_impl() {
+        let text = flat(&run(
+            quote!(object, surface = "s"),
+            "impl W { #[export(sync, js_name = \"of\")] pub fn make() -> Self { body() } #[export(sync)] pub fn with(&self) -> Result<Self, Error> { body() } }",
+        ));
+        assert!(!text.contains("compile_error"), "{text}");
+        assert!(text.contains("object::<W>();"), "{text}");
+        assert!(!text.contains("object::<Self>"), "{text}");
+        assert!(text.contains("<W>::make()"), "{text}");
+        syn::parse2::<syn::File>(run(
+            quote!(object, surface = "s"),
+            "impl W { #[export(sync)] pub fn make() -> Self { body() } }",
+        ))
+        .expect("a file");
+    }
+
+    #[test]
     fn a_stream_of_a_client_holds_no_object() {
         let text = flat(&run(
             quote!(surface = "s", proto = generated::contract::sdk::v1),
@@ -1021,10 +1097,10 @@ mod tests {
     #[test]
     fn a_module_that_breaks_a_rule_is_reported_with_the_module_kept() {
         let text = flat(&run(
-            quote!(surface = "s"),
-            "mod m { #[export] pub async fn f() -> Result<(), Error> { body() } }",
+            quote!(surface = "s", proto = generated::contract::sdk::v1),
+            "mod m { #[export] pub async fn f() -> Stream<generated::contract::sdk::v1::R> { body() } }",
         ));
-        assert!(text.contains("anasyncexporttakes`&self`"), "{text}");
+        assert!(text.contains("belongsonamethod"), "{text}");
         assert!(text.contains("modm{"), "{text}");
     }
 

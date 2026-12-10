@@ -188,7 +188,7 @@ describe("hostOf host I/O", () => {
 
   it("has no store, channel or resume signal when the entry supplies no default", () => {
     const host = hostOf({ credential: "anonymous" }, new JsSpanSink());
-    expect([host.durableStore, host.tabStore, host.channel, host.onResume]).toEqual([null, null, null, null]);
+    expect([host.durableStore, host.tabStore, host.channel, host.onResume, host.navigate]).toEqual([null, null, null, null, null]);
   });
 
   it("takes the default of the entry for an omitted member, the caller's for a named one and none for null", () => {

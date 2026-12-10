@@ -711,8 +711,10 @@ fn method_kt(
             call_kt(contract, wire, &call, &request, false)?
         }
         Return::Unit => (false, String::new(), guarded(&request, &call)),
+        Return::Optional(_) => anyhow::bail!("{at}: Kotlin has no optional return"),
     };
-    let body = if client.object || !objects.is_empty() {
+    let held = client.object && export.shape == Shape::Method;
+    let body = if held || !objects.is_empty() {
         body.replace(GUARD, GUARD_OBJECT)
     } else {
         body
@@ -722,6 +724,20 @@ fn method_kt(
         text: format!("    {lead} {name}({params}){ret} {{\n{body}    }}\n"),
         signature: format!("{lead} {name}({params}){ret}"),
     })
+}
+
+/// The companion object that holds the statics of an object class, each
+/// indented one level below a member.
+fn companion_kt(statics: &[String]) -> String {
+    let body: String = statics
+        .join("\n")
+        .lines()
+        .map(|line| match line {
+            "" => "\n".to_owned(),
+            line => format!("    {line}\n"),
+        })
+        .collect();
+    format!("    companion object {{\n{body}    }}\n")
 }
 
 /// `request`, then `statement` inside the guard that turns a failed native
@@ -808,11 +824,13 @@ fn generate(
     contract: &Contract,
     bindings: &Bindings,
 ) -> anyhow::Result<Vec<File>> {
-    package.verify(model)?;
+    // A shape this language cannot hold is named before the listing is held to
+    // the exports, so no `l2_methods` entry is asked for an export it refuses.
     let scoped = package.spec.scope(model);
+    refuse_credential_objects(&scoped, "Kotlin")?;
+    refuse_ffi_unsupported(&scoped, "Kotlin")?;
+    package.verify(model)?;
     let model = &scoped;
-    refuse_credential_objects(model, "Kotlin")?;
-    refuse_host_interfaces(model, "Kotlin")?;
     option_fields(contract, model)?;
     let document = l2_methods(
         model,
@@ -837,6 +855,8 @@ fn generate(
     for client in &model.clients {
         let mut members = Vec::new();
         let mut signatures = Vec::new();
+        let mut companion = Vec::new();
+        let mut companion_signatures = String::new();
         for export in &client.exports {
             let method = method_kt(
                 contract,
@@ -849,6 +869,9 @@ fn generate(
             if export.shape == Shape::Method {
                 members.push(method.text);
                 signatures.push(format!("    {}\n", method.signature));
+            } else if client.object {
+                companion.push(method.text);
+                let _ = writeln!(companion_signatures, "        {}", method.signature);
             } else {
                 let dedented: String = method
                     .text
@@ -864,6 +887,12 @@ fn generate(
         }
         let ffi = format!("{}Ffi", client.ty);
         if client.object {
+            if !companion.is_empty() {
+                members.push(companion_kt(&companion));
+                signatures.push(format!(
+                    "    companion object {{\n{companion_signatures}    }}\n"
+                ));
+            }
             imports.insert(bindings.import(&ffi)?);
             let _ = write!(
                 classes,
@@ -1044,6 +1073,18 @@ pub(crate) fn args_kt(out: &mut String, owner: &str, emitter: &str, code: &Code,
     );
 }
 
+/// The enum of the codes of `error` and the function that reads which of them a
+/// failure carries.
+fn code_of_kt(out: &mut String, error: &ErrorCodes, service: &str) {
+    let (owner, emitter) = (&error.name, &error.emitter);
+    let codes: Vec<&str> = error.codes.iter().map(|code| code.code.as_str()).collect();
+    let _ = write!(
+        out,
+        "\n/** A code `{owner}` declares. */\nenum class {owner}Code {{\n    {};\n\n    companion object\n}}\n\n/** The code of `{owner}` that `error` carries; null for another emitter or an undeclared code. */\nfun {owner}Code.Companion.of(error: Throwable): {owner}Code? {{\n    val call = (error as? {service}Error)?.call ?: return null\n    if (call.emitter != \"{emitter}\") return null\n    return {owner}Code.values().firstOrNull {{ it.name == call.code }}\n}}\n",
+        codes.join(", ")
+    );
+}
+
 fn errors_kt(
     model: &Model,
     errors: &[ErrorCodes],
@@ -1086,6 +1127,7 @@ fn errors_kt(
             );
         }
         out.push_str("}\n");
+        code_of_kt(&mut out, error, service);
         for code in error.codes.iter().filter(|code| !code.args.is_empty()) {
             args_kt(&mut out, &error.name, &error.emitter, code, service);
         }
@@ -1283,6 +1325,28 @@ internal fun <T> batchesOf(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_code_with_no_arguments_has_a_checked_reader() {
+        let error = super::ErrorCodes {
+            name: "SeatError".to_owned(),
+            emitter: "seats".to_owned(),
+            codes: vec![super::Code {
+                code: "FULL".to_owned(),
+                args: Vec::new(),
+            }],
+        };
+        let mut out = String::new();
+        super::code_of_kt(&mut out, &error, "Svc");
+        for wanted in [
+            "enum class SeatErrorCode {\n    FULL;",
+            "fun SeatErrorCode.Companion.of(error: Throwable): SeatErrorCode? {",
+            "call.emitter != \"seats\"",
+            "firstOrNull { it.name == call.code }",
+        ] {
+            assert!(out.contains(wanted), "{wanted}\n{out}");
+        }
+    }
+
     use super::*;
     use crate::wrapper_common::testkit::{export_of, message_wire, param_of};
     use prost_reflect::DescriptorPool;
@@ -1882,6 +1946,34 @@ mod tests {
             &mut BTreeSet::new(),
         )
         .expect("a member")
+    }
+
+    #[test]
+    fn a_static_of_an_object_is_a_member_of_its_companion() {
+        let contract = contract_of("message Args { string id = 1; }");
+        let made = member_on(
+            &contract,
+            "WidgetView",
+            true,
+            &Export {
+                shape: Shape::Function,
+                sync: true,
+                ..export_of(
+                    "standard",
+                    &[],
+                    Wire::Empty,
+                    object_return("WidgetView", None),
+                )
+            },
+        );
+        assert_eq!(made.signature, "fun standard(): WidgetView");
+        assert!(!made.text.contains("ffi,"), "{}", made.text);
+        let held = super::companion_kt(&[made.text]);
+        assert!(
+            held.starts_with("    companion object {\n        fun standard(): WidgetView {\n"),
+            "{held}"
+        );
+        assert!(held.ends_with("        }\n    }\n"), "{held}");
     }
 
     fn object_return(name: &str, error: Option<api_bones_sdk_model::ErrorRef>) -> Return {

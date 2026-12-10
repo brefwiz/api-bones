@@ -66,6 +66,8 @@ export interface SdkHostIo {
   readonly channel?: ((name: string) => SdkChannel) | null;
   /** Default in a Window: `visibilitychange` to visible, `resume` and `pageshow`. Returns the unsubscribe. */
   readonly onResume?: ((listener: () => void) => () => void) | null;
+  /** Default in a Window: `location.assign`. */
+  readonly navigate?: ((href: string) => void) | null;
 }
 
 /** The bytes of a session's cookie jar, as the core reads and writes them. Both members are synchronous. */
@@ -135,7 +137,7 @@ export interface SdkSession {
   readonly credential: CredentialSource;
   /** Called when a server refused the credential as unauthenticated and a renewed one did not cure it. */
   readonly onUnauthenticated?: () => void;
-  /** The host I/O of the core: stores, channel and resume signal. Omitted members take the entry's defaults. */
+  /** The host I/O of the core: stores, channel, resume signal and navigation. Omitted members take the entry's defaults. */
   readonly hostIo?: SdkHostIo;
   /** The browser session this host calls as, outside a browser. A client refuses a base address that is not at the jar's page origin. */
   readonly cookieJar?: SdkCookieJar;
@@ -174,6 +176,7 @@ export interface SdkHost {
   readonly tabStore: KeyValueStore | null;
   readonly channel: ((name: string) => SdkChannel) | null;
   readonly onResume: ((listener: () => void) => () => void) | null;
+  readonly navigate: ((href: string) => void) | null;
   /** The bytes of the session's cookie jar; `null` when it names none. */
   readonly cookieJar: SdkJarStore | null;
   /** The certificate the session calls with; `null` when it names none. */
@@ -183,13 +186,14 @@ export interface SdkHost {
 }
 
 /** The raw I/O of `session`: a member it names, else the default of the entry, else none. */
-function ioOf(session: SdkSession): Pick<SdkHost, "durableStore" | "tabStore" | "channel" | "onResume"> {
+function ioOf(session: SdkSession): Pick<SdkHost, "durableStore" | "tabStore" | "channel" | "onResume" | "navigate"> {
   const own = session.hostIo ?? {};
   return {
     durableStore: own.durableStore === undefined ? (hostIoDefaults.durableStore ?? null) : own.durableStore,
     tabStore: own.tabStore === undefined ? (hostIoDefaults.tabStore ?? null) : own.tabStore,
     channel: own.channel === undefined ? (hostIoDefaults.channel ?? null) : own.channel,
     onResume: own.onResume === undefined ? (hostIoDefaults.onResume ?? null) : own.onResume,
+    navigate: own.navigate === undefined ? (hostIoDefaults.navigate ?? null) : own.navigate,
   };
 }
 

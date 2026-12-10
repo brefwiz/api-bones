@@ -108,6 +108,7 @@ impl Socket {
             presented: observed.presented.clone(),
             certificate: (error_code == WireErrorCode::CertificateRefused)
                 .then(|| observed.certificate.unwrap_or(CertificateFault::Other)),
+            hop_headers: Vec::new(),
         }
     }
 

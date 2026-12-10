@@ -5,7 +5,7 @@ import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { CallOptions, ListOptions } from "./src/generated/types.js";
 import type { WatchArgs, WatchArgsSchema } from "./src/generated/proto/contract/sdk/v1/events_pb.js";
 import type { ClampArgs, ClampArgsSchema, DoubledArgs, DoubledArgsSchema, EightFields, EightFieldsSchema, ListNumbersArgs, ListNumbersArgsSchema, Number as contract_sdk_v1_Number, NumberSchema as contract_sdk_v1_NumberSchema, NumbersOptions, NumbersOptionsSchema } from "./src/generated/proto/contract/sdk/v1/numbers_pb.js";
-import type { BatchGetWidgetsArgs, BatchGetWidgetsArgsSchema, ClaimWidgetArgs, ClaimWidgetArgsSchema, GetWidgetArgs, GetWidgetArgsSchema, HoldCredentialArgs, HoldCredentialArgsSchema, HoldPinnedCredentialArgs, HoldPinnedCredentialArgsSchema, KindIsArgs, KindIsArgsSchema, ListWidgetPartsArgs, ListWidgetPartsArgsSchema, OpenViewArgs, OpenViewArgsSchema, ReadArgs, ReadArgsSchema, ReadCardArgs, ReadCardArgsSchema, ReadWithinArgs, ReadWithinArgsSchema, RecalledWidgetNameArgs, RecalledWidgetNameArgsSchema, RememberDraftArgs, RememberDraftArgsSchema, RememberWidgetArgs, RememberWidgetArgsSchema, RepinArgs, RepinArgsSchema, UnclaimWidgetArgs, UnclaimWidgetArgsSchema, WidgetPart, WidgetPartSchema } from "./src/generated/proto/contract/sdk/v1/widgets_pb.js";
+import type { BatchGetWidgetsArgs, BatchGetWidgetsArgsSchema, ClaimWidgetArgs, ClaimWidgetArgsSchema, ConnectSqlArgs, ConnectSqlArgsSchema, GetWidgetArgs, GetWidgetArgsSchema, HoldCredentialArgs, HoldCredentialArgsSchema, HoldPinnedCredentialArgs, HoldPinnedCredentialArgsSchema, KindIsArgs, KindIsArgsSchema, ListWidgetPartsArgs, ListWidgetPartsArgsSchema, MovePageToArgs, MovePageToArgsSchema, OpenViewArgs, OpenViewArgsSchema, QuerySqlArgs, QuerySqlArgsSchema, ReadArgs, ReadArgsSchema, ReadCardArgs, ReadCardArgsSchema, ReadWithinArgs, ReadWithinArgsSchema, RecalledWidgetNameArgs, RecalledWidgetNameArgsSchema, RememberDraftArgs, RememberDraftArgsSchema, RememberWidgetArgs, RememberWidgetArgsSchema, RepinArgs, RepinArgsSchema, SqlCells, SqlCellsSchema, SqlOutcome, SqlOutcomeSchema, UnclaimWidgetArgs, UnclaimWidgetArgsSchema, WidgetPart, WidgetPartSchema } from "./src/generated/proto/contract/sdk/v1/widgets_pb.js";
 import type { Tick, TickSchema } from "./src/generated/proto/contract/v1/events_pb.js";
 import type { Widget, WidgetSchema } from "./src/generated/proto/contract/v1/widgets_pb.js";
 import type { Empty, EmptySchema } from "@bufbuild/protobuf/wkt";
@@ -45,6 +45,7 @@ export interface ApiBonesSdk {
   readonly widgetsClient: WidgetsClient;
   readonly eventsClient: EventsClient;
   readonly sessionClient: SessionClient;
+  halved(value: number): number;
 }
 
 export declare class NumbersClient {
@@ -59,6 +60,7 @@ export declare class WidgetsClient {
   recalledWidgetName(id: string): string;
   rememberDraft(text: string): void;
   draft(): string;
+  movePageTo(href: string): void;
   claimWidget(claims: WidgetClaims, widgetId: string): boolean;
   unclaimWidget(claims: WidgetClaims, widgetId: string): boolean;
   watchLabels(labels: WidgetLabels): LabelWatch;
@@ -130,6 +132,15 @@ export declare class SessionClient {
   whoAmI(opts?: CallOptions): Promise<string>;
 }
 
+export declare class SqlSession {
+  private constructor();
+  free(): void;
+  [Symbol.dispose](): void;
+  connectSql(url: string, label: string, opts?: CallOptions): Promise<SqlOutcome>;
+  querySql(sql: string, params: MessageInitShape<typeof SqlCellsSchema>, withinMs: number, opts?: CallOptions): Promise<SqlOutcome>;
+  endSql(opts?: CallOptions): Promise<SqlOutcome>;
+}
+
 /** Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
 export declare function maxPageSize(): number;
 
@@ -138,6 +149,9 @@ export declare function clamp(value: number, low: number, high: number): number;
 
 /** Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
 export declare function echoFields(name: string, quantity: number, active: boolean, ratio: number, offset: bigint, note: string, limit: number, serial: bigint): EightFields;
+
+/** Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
+export declare function sqlSession(): SqlSession;
 
 /** Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
 export declare function doubled(value: number): number;

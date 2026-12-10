@@ -12,7 +12,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, anyhow, ensure};
-use api_bones_sdk_model::{Client, Export, HandleKind, Input, Model, Param, Return};
+use api_bones_sdk_model::{
+    Client, Export, FfiUnsupported, HandleKind, Input, Model, Param, Return,
+};
 use prost_reflect::{DescriptorPool, FieldDescriptor, MessageDescriptor, OneofDescriptor};
 
 use crate::wrapper_files::File;
@@ -35,7 +37,7 @@ pub(crate) mod prelude {
     pub(crate) use super::{
         Binding, Contract, Oneof, bound_fields, exported_oneofs, header, lower_first, merge_option,
         object_params, object_type, option_fields, pascal, read_bindings, read_inputs,
-        refuse_credential_objects, refuse_host_interfaces, service_pascal, yaml_header,
+        refuse_credential_objects, refuse_ffi_unsupported, service_pascal, yaml_header,
     };
     pub(crate) use crate::wrapper_files::{File, write};
     pub(crate) use crate::wrapper_package::{FfiLanguage, FfiWrapper as Package};
@@ -335,17 +337,71 @@ pub(crate) fn refuse_credential_objects(model: &Model, language: &str) -> anyhow
     Ok(())
 }
 
-/// Refuses a model with an export that has a host interface parameter, for a
-/// wrapper of `language`, which has no way to implement one: the export is
-/// never skipped or stubbed. `model` is the one scoped to the package, so an
+/// Refuses a model with an export that has no native binding, for a wrapper of
+/// `language`: the export is never skipped or stubbed. `model` is the one scoped to the package, so an
 /// export of a surface that does not list the package refuses nothing.
 ///
 /// # Errors
 ///
-/// A model that has such an export, naming the interface and the export.
-pub(crate) fn refuse_host_interfaces(model: &Model, language: &str) -> anyhow::Result<()> {
+/// A model that has such an export, naming the export and the reason.
+pub(crate) fn refuse_ffi_unsupported(model: &Model, language: &str) -> anyhow::Result<()> {
+    if let Some(held) = model.statics.first() {
+        anyhow::bail!(
+            "static object {}: the {language} wrapper does not generate an exported static, and \
+             {language} is not a declared target of it",
+            held.name
+        );
+    }
+    if let Some(field) = model.object_fields.first() {
+        anyhow::bail!(
+            "object property {} of `{}`: the {language} wrapper does not generate a property, and \
+             {language} is not a declared target of it",
+            field.name,
+            field.ty
+        );
+    }
     for client in &model.clients {
+        if let Some(export) = client.exports.iter().find(|e| e.js_name.is_some()) {
+            anyhow::bail!(
+                "`js_name` on {}: the {language} wrapper does not rename an export, and \
+                 {language} is not a declared target of it",
+                export.method
+            );
+        }
+        if model.roots.contains(&client.ty)
+            && let Some(export) = client.exports.first()
+        {
+            anyhow::bail!(
+                "root member {}: the {language} wrapper has no generated entry to hold it, and \
+                 {language} is not a declared target of it",
+                export.method
+            );
+        }
+        if let Some((_, method)) = model.env_exports.iter().find(|(ty, method)| {
+            *ty == client.ty && client.exports.iter().any(|export| export.method == *method)
+        }) {
+            anyhow::bail!(
+                "`CallEnv` parameter of {method}: the {language} wrapper has no env to pass it, \
+                 and {language} is not a declared target of it"
+            );
+        }
         for export in &client.exports {
+            if export.ffi_unsupported() == Some(FfiUnsupported::AsyncFunction) {
+                anyhow::bail!(
+                    "async function {} of `{}`: the {language} wrapper does not generate an async \
+                     function with no receiver, and {language} is not a declared target of it",
+                    export.method,
+                    client.ty
+                );
+            }
+            if export.ffi_unsupported() == Some(FfiUnsupported::OptionalReturn) {
+                anyhow::bail!(
+                    "optional return of {} of `{}`: the {language} wrapper does not generate an \
+                     optional return, and {language} is not a declared target of it",
+                    export.method,
+                    client.ty
+                );
+            }
             if let Some(host) = export.input.params().iter().find_map(Param::host_name) {
                 anyhow::bail!(
                     "host interface {host} on {} of `{}`: the {language} wrapper does not generate \
@@ -727,9 +783,26 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn kotlin_and_swift_refuse_an_async_module_function_naming_it() {
+        let model = api_bones_sdk_model::Model::from_source(
+            "#[client(surface = \"s\")] mod m { #[export] pub async fn go() -> Result<(), Error> { body() } }",
+        )
+        .expect("a model");
+        for language in ["Kotlin", "Swift"] {
+            let refused = super::refuse_ffi_unsupported(&model, language)
+                .expect_err("refused")
+                .to_string();
+            assert!(
+                refused.contains("async function go of `m`") && refused.contains(language),
+                "{refused}"
+            );
+        }
+    }
+
+    #[test]
     fn kotlin_and_swift_refuse_a_host_interface_naming_it_and_the_export() {
         for language in ["Kotlin", "Swift"] {
-            super::refuse_host_interfaces(&api_bones_sdk_model::Model::default(), language)
+            super::refuse_ffi_unsupported(&api_bones_sdk_model::Model::default(), language)
                 .expect("a model with no host interface");
             let model = api_bones_sdk_model::Model::from_source(
                 r#"
@@ -740,7 +813,7 @@ mod tests {
                 "#,
             )
             .expect("a model");
-            let refused = super::refuse_host_interfaces(&model, language)
+            let refused = super::refuse_ffi_unsupported(&model, language)
                 .expect_err("refused")
                 .to_string();
             assert!(
@@ -835,6 +908,7 @@ mod tests {
             args,
             ret: Return::Unit,
             gate: None,
+            js_name: None,
         }
     }
 
@@ -1121,6 +1195,19 @@ mod tests {
             ..Model::default()
         };
         (contract_of(contract), model)
+    }
+
+    #[test]
+    fn a_native_wrapper_refuses_a_call_env_parameter() {
+        let model = Model::from_source(
+            "#[client(surface = \"s\", proto = generated::c::v1)] mod m { \
+             #[export(sync)] pub fn ready(env: CallEnv) -> bool { body() } }",
+        )
+        .expect("model");
+        for language in ["Kotlin", "Swift"] {
+            let refused = refuse_ffi_unsupported(&model, language).expect_err("refused");
+            assert!(refused.to_string().contains("`CallEnv` parameter of ready"));
+        }
     }
 
     fn refusal(contract: &str, message: &str) -> String {

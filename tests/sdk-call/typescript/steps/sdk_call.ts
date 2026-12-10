@@ -180,6 +180,8 @@ export class SdkCallWorld extends World {
   hostBare = false;
   /** What the last static function or constant the caller used answered. */
   staticAnswer: number | undefined;
+  /** What a store answered when read back after it was given a value; `undefined` until read. */
+  storeHeld: string | null | undefined;
   /** The session the server answered to the last `WhoAmI` of a client built for it. */
   answeredSession: string | undefined;
   /** What the claims export answered. */

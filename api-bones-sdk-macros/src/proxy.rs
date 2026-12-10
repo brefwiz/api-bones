@@ -523,7 +523,12 @@ fn carried<'a>(
     client: &'a Client,
     members: &'a [Member],
 ) -> impl Iterator<Item = (&'a Export, &'a Member)> {
-    client.exports.iter().zip(members)
+    // A `CallEnv` does not cross a lane, so its export has no twin.
+    client
+        .exports
+        .iter()
+        .zip(members)
+        .filter(|(_, member)| !member.takes_env())
 }
 
 /// The proxy of the object type `ty`: its type and nothing else; its exports
@@ -845,7 +850,7 @@ impl Shell<'_> {
                     .bytes(#raw)
                     .and_then(|__bytes| #decode(&__bytes))
             },
-            Return::Unit | Return::Value(_) => quote! {
+            Return::Unit | Return::Value(_) | Return::Optional(_) => quote! {
                 __remote
                     .bytes(#raw)
                     .and_then(|__bytes| #decode(&__bytes))
@@ -945,6 +950,10 @@ impl Shell<'_> {
         match &self.export.ret {
             Return::Unit => Ok(quote!(#private::decode_empty)),
             Return::Value(wire) => decode_of(self.messages, wire, self.member.output.as_ref()),
+            Return::Optional(_) => {
+                let item = self.argument();
+                Ok(quote!(#private::decode_optional::<#item>))
+            }
             Return::Result { ok, .. } => decode_of(self.messages, ok, self.argument().as_ref()),
             Return::Handle { kind, item } => {
                 let each = decode_of(self.messages, item, self.argument().as_ref())?;

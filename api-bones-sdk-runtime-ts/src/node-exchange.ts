@@ -112,6 +112,23 @@ export interface ExchangeResponse {
   readonly body: ReadableStream<Uint8Array>;
 }
 
+/** A connection {@link Exchange.sqlConnect} opened, opaque to the core. */
+export type SqlConnection = Readonly<{ label: string }>;
+
+export interface SqlConnectOptions {
+  readonly applicationName: string | null;
+  readonly connectTimeoutMs: number | null;
+  /** Names the connection in the line a lost connection writes to stderr. */
+  readonly label: string;
+}
+
+/** Every cell is the Postgres text form of its value, or `null`. */
+export interface SqlRows {
+  readonly columns: string[];
+  readonly rows: Array<Array<string | null>>;
+  readonly affected: number | null;
+}
+
 /** The function installed in {@link EXCHANGE_SLOT}. */
 export interface Exchange {
   (request: ExchangeRequest): Promise<ExchangeResponse>;
@@ -132,6 +149,20 @@ export interface Exchange {
    * whose `code` is `CONNECT`, `IO`, `TOO_LONG`, `CLOSED` or `ABORTED`.
    */
   unixLine(path: string, line: Uint8Array, maxLine: number, signal: AbortSignal): Promise<string>;
+  /**
+   * Opens a Postgres connection through the optional `pg` peer. Rejects with an
+   * error whose `code` is the SQLSTATE of a server refusal, `UNAVAILABLE` when
+   * `pg` cannot be loaded, or `CONNECT`.
+   */
+  sqlConnect(url: string, options: SqlConnectOptions): Promise<SqlConnection>;
+  /**
+   * Runs one statement on the connection. `signal` ends the call and closes the
+   * connection. Rejects with an error whose `code` is the SQLSTATE of a server
+   * refusal, `CLOSED`, `ABORTED` or `IO`.
+   */
+  sqlQuery(connection: SqlConnection, sql: string, params: ReadonlyArray<string | null>, signal: AbortSignal): Promise<SqlRows>;
+  /** Ends the connection and answers the message of its first loss, or `null`. */
+  sqlEnd(connection: SqlConnection): Promise<string | null>;
 }
 
 /** An exchange with its own session pool. */
@@ -734,6 +765,104 @@ function unixLine(path: string, line: Uint8Array, maxLine: number, signal: Abort
   });
 }
 
+interface PgClient {
+  readonly connection: { readonly stream: { destroy(): void } };
+  connect(): Promise<unknown>;
+  query(config: object): Promise<{ fields: Array<{ name: string }>; rows: Array<Array<string | null>>; rowCount: number | null }>;
+  end(): Promise<void>;
+  on(event: "error", listener: (error: Error) => void): void;
+}
+
+interface SqlState {
+  readonly client: PgClient;
+  lost: string | null;
+}
+
+const sqlStates = new WeakMap<SqlConnection, SqlState>();
+
+function sqlFailure(code: string, message: string): Error {
+  return Object.assign(new Error(message), { code });
+}
+
+// Only a server's answer carries a severity; a socket error's `code` is no SQLSTATE.
+function serverAnswer(error: unknown): { code: string; severity: string } | null {
+  const { code, severity } = error as { code?: unknown; severity?: unknown };
+  return typeof code === "string" && typeof severity === "string" ? { code, severity } : null;
+}
+
+function lose(connection: SqlConnection, state: SqlState, message: string): void {
+  if (state.lost !== null) return;
+  state.lost = message;
+  process.stderr.write(`[pg-connection] ${connection.label} lost: ${message}\n`);
+}
+
+async function sqlConnect(url: string, options: SqlConnectOptions): Promise<SqlConnection> {
+  let Client: new (config: object) => PgClient;
+  try {
+    // Loaded on first use: `pg` is an optional peer.
+    Client = (await import("pg" as string)).default.Client;
+  } catch (cause) {
+    throw sqlFailure("UNAVAILABLE", (cause as Error).message);
+  }
+  const connection: SqlConnection = Object.freeze({ label: options.label });
+  try {
+    const client = new Client({
+      connectionString: url,
+      application_name: options.applicationName ?? undefined,
+      connectionTimeoutMillis: options.connectTimeoutMs ?? 0,
+    });
+    const state: SqlState = { client, lost: null };
+    client.on("error", (error) => lose(connection, state, error.message));
+    await client.connect();
+    sqlStates.set(connection, state);
+    return connection;
+  } catch (cause) {
+    throw sqlFailure(serverAnswer(cause)?.code ?? "CONNECT", (cause as Error).message);
+  }
+}
+
+async function sqlQuery(connection: SqlConnection, sql: string, params: ReadonlyArray<string | null>, signal: AbortSignal): Promise<SqlRows> {
+  const state = sqlStates.get(connection);
+  if (state === undefined || state.lost !== null) throw sqlFailure("CLOSED", state?.lost ?? "the connection is closed");
+  const aborted = () => sqlFailure("ABORTED", "the call was aborted");
+  if (signal.aborted) throw aborted();
+  const onAbort = () => {
+    lose(connection, state, aborted().message);
+    state.client.connection.stream.destroy();
+  };
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    const result = await state.client.query({
+      text: sql,
+      values: params,
+      rowMode: "array",
+      // One statement per call, with or without parameters.
+      queryMode: "extended",
+      // Every cell stays the text the server sent.
+      types: { getTypeParser: () => (value: string) => value },
+    });
+    return { columns: result.fields.map((field) => field.name), rows: result.rows, affected: result.rowCount };
+  } catch (cause) {
+    if (signal.aborted) throw aborted();
+    const message = (cause as Error).message;
+    const answer = serverAnswer(cause);
+    if (answer === null) throw sqlFailure(state.lost === null ? "IO" : "CLOSED", message);
+    if (answer.severity === "FATAL" || answer.severity === "PANIC") lose(connection, state, message);
+    throw sqlFailure(answer.code, message);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
+async function sqlEnd(connection: SqlConnection): Promise<string | null> {
+  const state = sqlStates.get(connection);
+  if (state === undefined) return null;
+  sqlStates.delete(connection);
+  // A connection already gone has nothing left to end; its loss is the answer.
+  await state.client.end().catch(() => undefined);
+  return state.lost;
+}
+
 /** A fresh exchange with its own session pool. */
 export function createNodeExchange(): NodeExchange {
   const groups = new Map<string, Group>();
@@ -812,7 +941,7 @@ export function createNodeExchange(): NodeExchange {
     }
   };
   // Frozen: what is installed in the slot, `release` included, cannot be replaced.
-  const exchange: Exchange = Object.freeze(Object.assign(call, { release, keysPeers: true as const, readText, readEnv, isSocket, unixLine }));
+  const exchange: Exchange = Object.freeze(Object.assign(call, { release, keysPeers: true as const, readText, readEnv, isSocket, unixLine, sqlConnect, sqlQuery, sqlEnd }));
 
   return {
     exchange,

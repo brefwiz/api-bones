@@ -159,6 +159,33 @@
       ]
     },
     {
+      "export": "api_bones__SqlSession__connect_sql",
+      "type": "SqlSession",
+      "rust": "connect_sql",
+      "typescript": "connectSql",
+      "surface": "sdk-runtime-sql",
+      "kind": "unary",
+      "endpoints": []
+    },
+    {
+      "export": "api_bones__SqlSession__end_sql",
+      "type": "SqlSession",
+      "rust": "end_sql",
+      "typescript": "endSql",
+      "surface": "sdk-runtime-sql",
+      "kind": "unary",
+      "endpoints": []
+    },
+    {
+      "export": "api_bones__SqlSession__query_sql",
+      "type": "SqlSession",
+      "rust": "query_sql",
+      "typescript": "querySql",
+      "surface": "sdk-runtime-sql",
+      "kind": "unary",
+      "endpoints": []
+    },
+    {
       "export": "api_bones__WidgetView__close_watches",
       "type": "WidgetView",
       "rust": "close_watches",
@@ -277,6 +304,15 @@
       "endpoints": []
     },
     {
+      "export": "api_bones__WidgetsClient__move_page_to",
+      "type": "WidgetsClient",
+      "rust": "move_page_to",
+      "typescript": "movePageTo",
+      "surface": "sdk-host-navigation",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
       "export": "api_bones__WidgetsClient__open_view",
       "type": "WidgetsClient",
       "rust": "open_view",
@@ -360,6 +396,24 @@
       "rust": "doubled",
       "typescript": "doubled",
       "surface": "sdk-client-module",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
+      "export": "api_bones__entry_digits__halved",
+      "type": "entry_digits",
+      "rust": "halved",
+      "typescript": "halved",
+      "surface": "sdk-root-members",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
+      "export": "api_bones__sql_fixtures__sql_session",
+      "type": "sql_fixtures",
+      "rust": "sql_session",
+      "typescript": "sqlSession",
+      "surface": "sdk-runtime-sql",
       "kind": "sync",
       "endpoints": []
     }

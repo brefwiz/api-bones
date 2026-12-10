@@ -275,6 +275,7 @@ interface SdkHostIo {
   readonly tabStore?: KeyValueStore | null;                              // default in a Window: sessionStorage
   readonly channel?: ((name: string) => SdkChannel) | null;              // default in a Window or Worker: BroadcastChannel
   readonly onResume?: ((listener: () => void) => () => void) | null;     // default in a Window: visibilitychange to visible, resume, pageshow
+  readonly navigate?: ((href: string) => void) | null;                    // default in a Window: location.assign
 }
 interface SdkSession { /* sdk-call fields unchanged */ readonly hostIo?: SdkHostIo }
 ```
@@ -317,6 +318,7 @@ TypeScript, browser host only:
 | tab store | `sessionStorage`; access that throws is no store | none | none |
 | channel | `BroadcastChannel` | `BroadcastChannel` | none |
 | resume | `visibilitychange` to `visible`, `resume`, `pageshow` with `persisted` | none | none |
+| navigation | `location.assign` | none | none |
 | cookie session | the browser's jar under credentials `include` | same | n/a |
 | base address | the page origin | `self.location.origin` | S78 refusal |
 

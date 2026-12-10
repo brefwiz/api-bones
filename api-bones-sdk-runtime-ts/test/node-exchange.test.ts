@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { randomUUID, X509Certificate } from "node:crypto";
 import * as tls from "node:tls";
 import { promisify } from "node:util";
+import ts from "typescript";
 import * as v8 from "node:v8";
 import * as vm from "node:vm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -1451,5 +1452,70 @@ describe("the exchange over TLS", () => {
     } finally {
       await peer.stop();
     }
+  });
+});
+
+describe("the Postgres members", () => {
+  const { exchange } = createNodeExchange();
+  const signal = new AbortController().signal;
+
+  const open = () => {
+    const url = process.env.DATABASE_URL;
+    if (url === undefined) throw new Error("DATABASE_URL names the Postgres server these cases run against");
+    return exchange.sqlConnect(url, { applicationName: "exchange-suite", connectTimeoutMs: 5000, label: "suite" });
+  };
+
+  it("answers column names, text cells, null and the affected count", async () => {
+    const connection = await open();
+    expect(connection.label).toBe("suite");
+    await expect(exchange.sqlQuery(connection, "SELECT $1::int AS n, $2::text AS none, true AS yes", ["7", null], signal)).resolves.toEqual({
+      columns: ["n", "none", "yes"],
+      rows: [["7", null, "t"]],
+      affected: 1,
+    });
+    await expect(exchange.sqlQuery(connection, "BEGIN", [], signal)).resolves.toEqual({ columns: [], rows: [], affected: null });
+    await expect(exchange.sqlQuery(connection, "SELECT 1; SELECT 2", [], signal)).rejects.toMatchObject({ code: "42601" });
+    await expect(exchange.sqlEnd(connection)).resolves.toBeNull();
+    await expect(exchange.sqlQuery(connection, "SELECT 1", [], signal)).rejects.toMatchObject({ code: "CLOSED" });
+  });
+
+  it("closes the connection of an aborted call and reports it as lost", async () => {
+    const connection = await open();
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    const controller = new AbortController();
+    const asleep = exchange.sqlQuery(connection, "SELECT pg_sleep(30)", [], controller.signal);
+    controller.abort();
+    await expect(asleep).rejects.toMatchObject({ code: "ABORTED" });
+    expect(stderr).toHaveBeenCalledWith("[pg-connection] suite lost: the call was aborted\n");
+    stderr.mockRestore();
+    await expect(exchange.sqlEnd(connection)).resolves.toBe("the call was aborted");
+  });
+
+  // The source transpiled away from every `node_modules` is the module of a
+  // consumer without the peer; a plain `node` resolves its imports.
+  it("states UNAVAILABLE where the pg package is not installed", async () => {
+    const source = readFileSync(new URL("../src/node-exchange.ts", import.meta.url), "utf8");
+    const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } });
+    const directory = mkdtempSync(join(tmpdir(), "sdk-runtime-no-pg-"));
+    try {
+      writeFileSync(join(directory, "node-exchange.mjs"), outputText);
+      writeFileSync(
+        join(directory, "connect.mjs"),
+        `import { createNodeExchange } from "./node-exchange.mjs";
+const { exchange } = createNodeExchange();
+await exchange
+  .sqlConnect("postgres://postgres@127.0.0.1:1/postgres", { applicationName: null, connectTimeoutMs: 5000, label: "suite" })
+  .catch((error) => process.stdout.write(String(error.code)));
+`,
+      );
+      const { stdout } = await promisify(execFile)(process.execPath, [join(directory, "connect.mjs")]);
+      expect(stdout).toBe("UNAVAILABLE");
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("states CONNECT when no server listens", async () => {
+    await expect(exchange.sqlConnect("postgres://postgres@127.0.0.1:1/postgres", { applicationName: null, connectTimeoutMs: 5000, label: "suite" })).rejects.toMatchObject({ code: "CONNECT" });
   });
 });

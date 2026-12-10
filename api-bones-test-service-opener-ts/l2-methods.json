@@ -1,0 +1,72 @@
+{
+  "schema": "api-bones.l2-methods/v1",
+  "service": "api-bones",
+  "crate": "api-bones-test-service-opener",
+  "package": "@brefwiz/api-bones-test-service-opener",
+  "methods": [
+    {
+      "export": "api_bones__EmptyStore__get",
+      "type": "EmptyStore",
+      "rust": "get",
+      "typescript": "get",
+      "surface": "sdk-static-object",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
+      "export": "api_bones__EmptyStore__set",
+      "type": "EmptyStore",
+      "rust": "set",
+      "typescript": "set",
+      "surface": "sdk-static-object",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
+      "export": "api_bones__OpenedCredential__base_url",
+      "type": "OpenedCredential",
+      "rust": "base_url",
+      "typescript": "baseUrl",
+      "surface": "sdk-peer-opener",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
+      "export": "api_bones__StoreRack__is_empty",
+      "type": "StoreRack",
+      "rust": "is_empty",
+      "typescript": "isEmpty",
+      "surface": "sdk-object-property",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
+      "export": "api_bones__fixtures__echo_bin",
+      "type": "fixtures",
+      "rust": "echo_bin",
+      "typescript": "echoBin",
+      "surface": "sdk-npm-bin",
+      "kind": "unary",
+      "endpoints": [],
+      "bin": "api-bones-test-echo"
+    },
+    {
+      "export": "api_bones__fixtures__env_answer",
+      "type": "fixtures",
+      "rust": "env_answer",
+      "typescript": "envAnswer",
+      "surface": "sdk-call-env",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
+      "export": "api_bones__fixtures__open_session_as",
+      "type": "fixtures",
+      "rust": "open_session_as",
+      "typescript": "openSessionAs",
+      "surface": "sdk-peer-opener",
+      "kind": "unary",
+      "endpoints": []
+    }
+  ]
+}

@@ -672,6 +672,7 @@ mod tests {
             "FieldReference references = 5102378;",
             "string guard_factory = 5102383;",
             "bool permission_key = 5102385;",
+            "bool omit_from_print = 5102387;",
             "bool output_only = 5102379;",
             "repeated ErrorArgDeclaration error_args = 5102380;",
         ] {
@@ -705,7 +706,7 @@ mod tests {
             numbers,
             [
                 5_102_360, 5_102_365, 5_102_368, 5_102_370, 5_102_372, 5_102_373, 5_102_377,
-                5_102_378, 5_102_383, 5_102_385
+                5_102_378, 5_102_383, 5_102_385, 5_102_387
             ]
         );
     }

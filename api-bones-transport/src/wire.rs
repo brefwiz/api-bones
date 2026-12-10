@@ -2,8 +2,9 @@
 //! The socket facts of a failed call, recorded by the transport where the
 //! failure arose and read back from the failure's `source()` chain.
 //!
-//! Absent for a server-answered error, for a refusal made before any dial,
-//! and always in a browser, whose `fetch` exposes no socket.
+//! Absent for a server-answered error and for a refusal made before any dial.
+//! A browser's `fetch` exposes no socket, so there the only facts are those of
+//! a non-Connect HTTP 5xx.
 
 use std::error::Error;
 use std::fmt::{self, Write as _};
@@ -559,6 +560,51 @@ pub struct PresentedIdentity {
     pub not_after: SystemTime,
 }
 
+/// The response headers [`hop_headers`] keeps, besides every `x-envoy-*`.
+const HOP_HEADERS: [&str; 4] = ["server", "via", "content-type", "x-request-id"];
+
+const HOP_HEADER_FAMILY: &str = "x-envoy-";
+
+/// The most headers [`hop_headers`] keeps.
+const MAX_HOP_HEADERS: usize = 16;
+
+/// The most characters of a name or value [`hop_headers`] keeps.
+const MAX_HOP_TEXT: usize = 256;
+
+/// A response header naming a hop on the path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HopHeader {
+    /// The name, in lower case.
+    pub name: String,
+    /// The value, without control characters.
+    pub value: String,
+}
+
+/// The headers of a response that name the hops it crossed: `server`, `via`,
+/// `content-type`, `x-request-id` and `x-envoy-*`, at most 16 of at most 256
+/// characters each, without control characters. Every other header is left
+/// out.
+#[must_use]
+pub fn hop_headers(headers: &http::HeaderMap) -> Vec<HopHeader> {
+    let bounded = |text: &str| {
+        text.chars()
+            .filter(|c| !c.is_control())
+            .take(MAX_HOP_TEXT)
+            .collect::<String>()
+    };
+    headers
+        .iter()
+        .filter(|(name, _)| {
+            HOP_HEADERS.contains(&name.as_str()) || name.as_str().starts_with(HOP_HEADER_FAMILY)
+        })
+        .take(MAX_HOP_HEADERS)
+        .map(|(name, value)| HopHeader {
+            name: bounded(name.as_str()),
+            value: bounded(&String::from_utf8_lossy(value.as_bytes())),
+        })
+        .collect()
+}
+
 /// The socket facts of one failed attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WireFacts {
@@ -581,6 +627,28 @@ pub struct WireFacts {
     /// Why the certificate was refused; set only when `error_code` is
     /// [`WireErrorCode::CertificateRefused`].
     pub certificate: Option<CertificateFault>,
+    /// The [`hop_headers`] of a non-Connect HTTP 5xx; empty for any other
+    /// failure.
+    pub hop_headers: Vec<HopHeader>,
+}
+
+impl WireFacts {
+    /// The facts of a hop's answer, from its response headers alone.
+    #[must_use]
+    pub fn of_hop_answer(headers: &http::HeaderMap) -> Self {
+        Self {
+            remote: None,
+            stage: WireStage::AfterResponseHead,
+            tls_version: None,
+            alpn: None,
+            bytes_written: None,
+            bytes_read: None,
+            error_code: WireErrorCode::Other,
+            presented: None,
+            certificate: None,
+            hop_headers: hop_headers(headers),
+        }
+    }
 }
 
 impl fmt::Display for WireFacts {
@@ -734,6 +802,7 @@ mod tests {
             error_code: WireErrorCode::ConnectionRefused,
             presented: None,
             certificate: None,
+            hop_headers: Vec::new(),
         };
         assert_eq!(
             facts.to_string(),
@@ -788,6 +857,7 @@ mod tests {
             error_code: WireErrorCode::H2InternalError,
             presented: None,
             certificate: None,
+            hop_headers: Vec::new(),
         };
         let failure = || connectrpc::ConnectError::unavailable("closed");
         let reset = Carried::of_stream(failure(), facts.clone(), true);
@@ -808,6 +878,7 @@ mod tests {
             error_code: WireErrorCode::CertificateRefused,
             presented: None,
             certificate: None,
+            hop_headers: Vec::new(),
         };
         let caused = connectrpc::ConnectError::unavailable("refused")
             .with_source(std::io::Error::other("the issuer is revoked"));
@@ -961,6 +1032,7 @@ mod tests {
             error_code: WireErrorCode::Canceled,
             presented: None,
             certificate: None,
+            hop_headers: Vec::new(),
         };
         recorder.record(facts.clone());
         assert_eq!(recorder.recorded(), Some(facts.clone()));

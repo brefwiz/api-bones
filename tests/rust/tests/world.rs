@@ -1736,6 +1736,18 @@ pub struct RequestGuardFactoriesWorld {
 
 brefwiz_cucumber_steps::refusal_ledger!(RequestGuardFactoriesWorld, refusals);
 
+/// The message fields a scenario declares, and whether each is left out of
+/// printed output once read back.
+#[derive(Debug, Default, cucumber::World)]
+pub struct PrintRedactionWorld {
+    pub fields: String,
+    pub omitted: Option<std::collections::BTreeMap<String, bool>>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
+}
+
+brefwiz_cucumber_steps::refusal_ledger!(PrintRedactionWorld, refusals);
+
 /// The contract a scenario declares and the shared message its field is
 /// typed with, once read back.
 #[derive(Debug, Default, cucumber::World)]

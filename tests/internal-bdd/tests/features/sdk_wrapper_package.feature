@@ -385,3 +385,1095 @@ Feature: A Layer 2 crate generates the wrapper of the package its manifest names
     Given a Layer 2 crate that has no Cargo.lock
     When the features of that crate are checked
     Then the generation is refused with "needs an up-to-date Cargo.lock"
+
+  @state:error
+  Scenario: An object and a message of one name are refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(object)]
+      pub struct Empty;
+      #[client(object, surface = "s-alpha")]
+      impl Empty {
+          #[export(sync)]
+          pub fn label_of(&self) -> String { body() }
+      }
+      #[client(surface = "s-alpha")]
+      impl Device {
+          #[export]
+          pub async fn make(&self) -> Result<generated::acme::v1::Empty, Error> { body() }
+      }
+      """
+    And the surface "s-alpha" serves the endpoint "acme.v1.Device/Make" through "make"
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "`acme.v1.Empty` and the exported object `Empty` are both named `Empty`"
+
+  @state:error
+  Scenario: An object property that holds no object type is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(object)]
+      pub struct Holder {
+          pub held: Other,
+      }
+      #[client(object, surface = "s-alpha")]
+      impl Holder {
+          #[export(sync)]
+          pub fn label_of(&self) -> String { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "the `pub` field `held` of `Holder`: both it and `Other` are `#[client(object)]` types"
+
+  @state:error
+  Scenario: An object property that is not a bare name is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(object)]
+      pub struct Holder {
+          pub held: Vec<Other>,
+      }
+      #[client(object, surface = "s-alpha")]
+      impl Holder {
+          #[export(sync)]
+          pub fn label_of(&self) -> String { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "a `pub` field of a `#[client(object)]` type is named and holds"
+
+  @state:error
+  Scenario Outline: A native wrapper refuses an object property
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(object)]
+      pub struct Holder {
+          pub held: Other,
+      }
+      #[client(object)]
+      pub struct Other;
+      #[client(object, surface = "s-alpha")]
+      impl Holder {
+          #[export(sync)]
+          pub fn label_of(&self) -> String { body() }
+      }
+      #[client(object, surface = "s-alpha")]
+      impl Other {
+          #[export(sync)]
+          pub fn label_of(&self) -> String { body() }
+      }
+      """
+    When the "<language>" wrapper of the crate "alpha" is generated over its bindings
+    Then the generation is refused with "object property held of `Holder`: the <name> wrapper does not generate a property"
+
+    Examples:
+      | language | name   |
+      | kotlin   | Kotlin |
+      | swift    | Swift  |
+
+  @state:error
+  Scenario: A CallEnv outside the last parameter of a sync function is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod tools {
+          #[export(sync)]
+          pub fn here(env: CallEnv, id: String) -> String { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "a `CallEnv` is taken by value, as the last parameter of a synchronous export with no receiver"
+
+  @state:error
+  Scenario Outline: A native wrapper refuses a CallEnv parameter
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha")]
+      pub mod tools {
+          #[export(sync)]
+          pub fn here(env: CallEnv) -> String { body() }
+      }
+      """
+    When the "<language>" wrapper of the crate "alpha" is generated over its bindings
+    Then the generation is refused with "`CallEnv` parameter of here: the <name> wrapper has no env to pass it"
+
+    Examples:
+      | language | name   |
+      | kotlin   | Kotlin |
+      | swift    | Swift  |
+
+  @state:error
+  Scenario: Root members off a module are refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha", root)]
+      impl Device {
+          #[export(sync)]
+          pub fn label(&self) -> String { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "`root` goes on a `#[client]` module"
+
+  @state:error
+  Scenario: An async root member is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha")]
+      impl Device {
+          #[export(sync)]
+          pub fn label(&self) -> String { body() }
+      }
+      #[client(surface = "s-alpha", root)]
+      pub mod tools {
+          #[export]
+          pub async fn ping() -> Result<generated::acme::v1::Empty, Error> { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "`root`: `ping` is async, and a member of the entry's result is `sync`"
+
+  @state:error
+  Scenario: Root members in a crate with no entry are refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha", root)]
+      pub mod tools {
+          #[export(sync)]
+          pub fn ping() -> String { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "`root` on `tools`: the crate has no instance `#[client]`, so no entry"
+
+  @state:error
+  Scenario: Root members in a package that carries no instance client are refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha")]
+      impl Device {
+          #[export(sync)]
+          pub fn label(&self) -> String { body() }
+      }
+      #[client(surface = "other-alpha", root)]
+      pub mod tools {
+          #[export(sync)]
+          pub fn ping() -> String { body() }
+      }
+      """
+    And the SPEC moves the surface "s-alpha" to the package "@acme/elsewhere"
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "`root`: the crate has no instance `#[client]`, so no entry"
+
+  @state:error
+  Scenario: A contract error code that spells no identifier is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the contract of the crate "alpha" also declares
+      """
+      enum AcmeError {
+        ACME_ERROR_UNSPECIFIED = 0;
+        ACME_ERROR_2FA = 1;
+      }
+      service Alpha {
+        rpc Verify(Empty) returns (Empty) {
+          option (bones.v1.errors) = "2FA";
+        }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "`AcmeError`: code `2FA` spells no identifier"
+
+  @state:error
+  Scenario: A root member under a name the entry's result holds is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha")]
+      impl Device {
+          #[export(sync)]
+          pub fn label(&self) -> String { body() }
+      }
+      #[client(surface = "s-alpha", root)]
+      pub mod tools {
+          #[export(sync)]
+          pub fn device() -> String { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "the root member `device` is `device`, which `AcmeSdk` already holds"
+
+  @state:error
+  Scenario Outline: A native wrapper refuses root members
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha")]
+      impl Device {
+          #[export(sync)]
+          pub fn label(&self) -> String { body() }
+      }
+      #[client(surface = "s-alpha", root)]
+      pub mod tools {
+          #[export(sync)]
+          pub fn ping() -> String { body() }
+      }
+      """
+    When the "<language>" wrapper of the crate "alpha" is generated over its bindings
+    Then the generation is refused with "root member ping: the <name> wrapper has no generated entry to hold it"
+
+    Examples:
+      | language | name   |
+      | kotlin   | Kotlin |
+      | swift    | Swift  |
+
+  @state:error
+  Scenario: An opener that is not an async module function is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(object, credential)]
+      pub struct Session;
+      #[client(object, surface = "s-alpha")]
+      impl Session {
+          #[export(sync)]
+          pub fn base_url(&self) -> String { body() }
+      }
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod fixtures {
+          #[export(sync, opens = peer_sdk)]
+          pub fn session_client() -> Session { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "`opens` goes on a free `async fn` of a `#[client]` module"
+
+  @state:error
+  Scenario: An opener that names a path is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(object, credential)]
+      pub struct Session;
+      #[client(object, surface = "s-alpha")]
+      impl Session {
+          #[export(sync)]
+          pub fn base_url(&self) -> String { body() }
+      }
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod fixtures {
+          #[export(opens = peer::sdk)]
+          pub async fn session_client(origin: String) -> Result<Session, Error> { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "`opens` names a crate, not a path"
+
+  @state:error
+  Scenario: An opener that answers no credential object is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(object)]
+      pub struct Session;
+      #[client(object, surface = "s-alpha")]
+      impl Session {
+          #[export(sync)]
+          pub fn base_url(&self) -> String { body() }
+      }
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod fixtures {
+          #[export(opens = peer_sdk)]
+          pub async fn session_client(origin: String) -> Result<Session, Error> { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "`opens` on `session_client`: it answers a `#[client(object, credential)]` type of this crate"
+
+  @state:error
+  Scenario: An opener whose credential tells no base URL is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(object, credential)]
+      pub struct Session;
+      #[client(object, surface = "s-alpha")]
+      impl Session {
+          #[export(sync)]
+          pub fn label_of(&self) -> String { body() }
+      }
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod fixtures {
+          #[export(opens = peer_sdk)]
+          pub async fn session_client(origin: String) -> Result<Session, Error> { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "`Session` has no `#[export(sync)] fn base_url(&self) -> String`"
+
+  @state:error
+  Scenario: A peer crate no surface lists is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the contract of the crate "alpha" also declares
+      """
+      message SessionClientArgs { string origin = 1; }
+      """
+    And the crate "alpha" has the source
+      """
+      #[client(object, credential)]
+      pub struct Session;
+      #[client(object, surface = "s-alpha")]
+      impl Session {
+          #[export(sync)]
+          pub fn base_url(&self) -> String { body() }
+      }
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod fixtures {
+          #[export(opens = peer_sdk)]
+          pub async fn session_client(origin: String) -> Result<Session, Error> { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "no sdk_surfaces entry lists the crate for rust"
+
+  @state:error
+  Scenario: A peer crate outside the workspace is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the contract of the crate "alpha" also declares
+      """
+      message SessionClientArgs { string origin = 1; }
+      """
+    And the SPEC lists the peer crate "peer-sdk" for the TypeScript package "@acme/peer"
+    And the crate "alpha" has the source
+      """
+      #[client(object, credential)]
+      pub struct Session;
+      #[client(object, surface = "s-alpha")]
+      impl Session {
+          #[export(sync)]
+          pub fn base_url(&self) -> String { body() }
+      }
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod fixtures {
+          #[export(opens = peer_sdk)]
+          pub async fn session_client(origin: String) -> Result<Session, Error> { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "the workspace has no crate of that name"
+
+  @state:error
+  Scenario: A peer package no tracked manifest names is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the contract of the crate "alpha" also declares
+      """
+      message SessionClientArgs { string origin = 1; }
+      """
+    And the service directory is a git repository
+    And the workspace of the crate "alpha" holds the peer crate "peer-sdk"
+    And the SPEC lists the peer crate "peer-sdk" for the TypeScript package "@acme/peer"
+    And the crate "alpha" has the source
+      """
+      #[client(object, credential)]
+      pub struct Session;
+      #[client(object, surface = "s-alpha")]
+      impl Session {
+          #[export(sync)]
+          pub fn base_url(&self) -> String { body() }
+      }
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod fixtures {
+          #[export(opens = peer_sdk)]
+          pub async fn session_client(origin: String) -> Result<Session, Error> { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "0 tracked package.json files are named `@acme/peer`, not one"
+
+  @state:error
+  Scenario: Two peers opened by one crate are refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the contract of the crate "alpha" also declares
+      """
+      message SessionClientArgs { string origin = 1; }
+      """
+    And the contract of the crate "alpha" also declares
+      """
+      message OtherClientArgs { string origin = 1; }
+      """
+    And the service directory is a git repository
+    And the workspace of the crate "alpha" holds the peer crate "peer-sdk"
+    And the SPEC lists the peer crate "peer-sdk" for the TypeScript package "@acme/peer"
+    And the service repository tracks the package.json of the peer "@acme/peer" at "peers/peer-sdk"
+    And the workspace of the crate "alpha" holds the peer crate "other-sdk"
+    And the SPEC lists the peer crate "other-sdk" for the TypeScript package "@acme/other"
+    And the service repository tracks the package.json of the peer "@acme/other" at "peers/other-sdk"
+    And the crate "alpha" has the source
+      """
+      #[client(object, credential)]
+      pub struct Session;
+      #[client(object, surface = "s-alpha")]
+      impl Session {
+          #[export(sync)]
+          pub fn base_url(&self) -> String { body() }
+      }
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod fixtures {
+          #[export(opens = peer_sdk)]
+          pub async fn session_client(origin: String) -> Result<Session, Error> { body() }
+          #[export(opens = other_sdk)]
+          pub async fn other_client(origin: String) -> Result<Session, Error> { body() }
+      }
+      """
+    And the surface "s-alpha" serves the endpoint "acme.v1.Fixtures/SessionClient" through "session_client"
+    And the surface "s-alpha" serves the endpoint "acme.v1.Fixtures/OtherClient" through "other_client"
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "`opens` names more than one peer SDK: other_sdk, peer_sdk"
+
+  @state:error
+  Scenario: A peer opened by a crate with its own entry is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the contract of the crate "alpha" also declares
+      """
+      message SessionClientArgs { string origin = 1; }
+      """
+    And the service directory is a git repository
+    And the workspace of the crate "alpha" holds the peer crate "peer-sdk"
+    And the SPEC lists the peer crate "peer-sdk" for the TypeScript package "@acme/peer"
+    And the service repository tracks the package.json of the peer "@acme/peer" at "peers/peer-sdk"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha")]
+      impl Device {
+          #[export(sync)]
+          pub fn label(&self) -> String { body() }
+      }
+      #[client(object, credential)]
+      pub struct Session;
+      #[client(object, surface = "s-alpha")]
+      impl Session {
+          #[export(sync)]
+          pub fn base_url(&self) -> String { body() }
+      }
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod fixtures {
+          #[export(opens = peer_sdk)]
+          pub async fn session_client(origin: String) -> Result<Session, Error> { body() }
+      }
+      """
+    And the surface "s-alpha" serves the endpoint "acme.v1.Fixtures/SessionClient" through "session_client"
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "`opens`: the crate has an instance `#[client]`, so it has its own `acmeSdk` entry"
+
+  @state:error
+  Scenario: An opener that takes a value named opts is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the contract of the crate "alpha" also declares
+      """
+      message SessionClientArgs { string opts = 1; }
+      """
+    And the service directory is a git repository
+    And the workspace of the crate "alpha" holds the peer crate "peer-sdk"
+    And the SPEC lists the peer crate "peer-sdk" for the TypeScript package "@acme/peer"
+    And the service repository tracks the package.json of the peer "@acme/peer" at "peers/peer-sdk"
+    And the crate "alpha" has the source
+      """
+      #[client(object, credential)]
+      pub struct Session;
+      #[client(object, surface = "s-alpha")]
+      impl Session {
+          #[export(sync)]
+          pub fn base_url(&self) -> String { body() }
+      }
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod fixtures {
+          #[export(opens = peer_sdk)]
+          pub async fn session_client(opts: String) -> Result<Session, Error> { body() }
+      }
+      """
+    And the surface "s-alpha" serves the endpoint "acme.v1.Fixtures/SessionClient" through "session_client"
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "parameter `opts` takes a name the generated body owns"
+
+  @state:error
+  Scenario: A bin name outside the npm spelling is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod tools {
+          #[export(bin = "Run_It")]
+          pub async fn run(args: Vec<String>) -> Result<api_bones_sdk::BinOutcome, Error> { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "a `bin` name matches `^[a-z0-9][a-z0-9-]*$`"
+
+  @state:error
+  Scenario: A repeated bin name is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod tools {
+          #[export(bin = "run")]
+          pub async fn run(args: Vec<String>) -> Result<api_bones_sdk::BinOutcome, Error> { body() }
+          #[export(bin = "run")]
+          pub async fn again(args: Vec<String>) -> Result<api_bones_sdk::BinOutcome, Error> { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "`bin` on `again`: the name is already the bin of another export"
+
+  @state:error
+  Scenario: A sync bin is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod tools {
+          #[export(sync, bin = "run")]
+          pub fn run(args: Vec<String>) -> Result<api_bones_sdk::BinOutcome, Error> { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "`bin` goes on a free `async fn` of a `#[client]` module"
+
+  @state:error
+  Scenario: A test_only bin is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod tools {
+          #[export(test_only, bin = "run")]
+          pub async fn run(args: Vec<String>) -> Result<api_bones_sdk::BinOutcome, Error> { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "a `bin` export is not `test_only`"
+
+  @state:error
+  Scenario: A bin that takes anything but the arguments is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod tools {
+          #[export(bin = "run")]
+          pub async fn run(args: String) -> Result<api_bones_sdk::BinOutcome, Error> { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "a `bin` export takes exactly one `Vec<String>`, the arguments"
+
+  @state:error
+  Scenario: A bin that answers anything but a BinOutcome is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod tools {
+          #[export(bin = "run")]
+          pub async fn run(args: Vec<String>) -> Result<generated::acme::v1::Empty, Error> { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "`bin` on `run`: it returns `Result<api_bones_sdk::BinOutcome, _>`"
+
+  @state:error
+  Scenario: A static inside a client module is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(object)]
+      pub struct View;
+      #[client(object, surface = "s-alpha")]
+      impl View {
+          #[export(sync)]
+          pub fn label_of(&self) -> String { body() }
+      }
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod tools {
+          #[export]
+          pub static VIEW: View = View;
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "an `#[export] static` goes outside a `#[client]` module"
+
+  @state:error
+  Scenario: A static whose export takes arguments is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(object)]
+      pub struct View;
+      #[client(object, surface = "s-alpha")]
+      impl View {
+          #[export(sync)]
+          pub fn label_of(&self) -> String { body() }
+      }
+      #[export(sync)]
+      pub static VIEW: View = View;
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "a static takes a bare `#[export]`"
+
+  @state:error
+  Scenario: A mutable static is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(object)]
+      pub struct View;
+      #[client(object, surface = "s-alpha")]
+      impl View {
+          #[export(sync)]
+          pub fn label_of(&self) -> String { body() }
+      }
+      #[export]
+      pub static mut VIEW: View = View;
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "it is a `pub static`, never `mut`"
+
+  @state:error
+  Scenario: A private static is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(object)]
+      pub struct View;
+      #[client(object, surface = "s-alpha")]
+      impl View {
+          #[export(sync)]
+          pub fn label_of(&self) -> String { body() }
+      }
+      #[export]
+      static VIEW: View = View;
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "it is a `pub static`, never `mut`"
+
+  @state:error
+  Scenario: A static not named in screaming snake case is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(object)]
+      pub struct View;
+      #[client(object, surface = "s-alpha")]
+      impl View {
+          #[export(sync)]
+          pub fn label_of(&self) -> String { body() }
+      }
+      #[export]
+      pub static View_one: View = View;
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "the name is `SCREAMING_SNAKE`"
+
+  @state:error
+  Scenario: A static of a path type is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(object)]
+      pub struct View;
+      #[client(object, surface = "s-alpha")]
+      impl View {
+          #[export(sync)]
+          pub fn label_of(&self) -> String { body() }
+      }
+      #[export]
+      pub static VIEW: crate::View = View;
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "its type is the bare name of a `#[client(object)]` type"
+
+  @state:error
+  Scenario: A static of a reference type is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(object)]
+      pub struct View;
+      #[client(object, surface = "s-alpha")]
+      impl View {
+          #[export(sync)]
+          pub fn label_of(&self) -> String { body() }
+      }
+      #[export]
+      pub static VIEW: &View = &View;
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "its type is the bare name of a `#[client(object)]` type"
+
+  @state:error
+  Scenario: A static of a type with no class is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha")]
+      impl Device {
+          #[export(sync)]
+          pub fn label_of(&self) -> String { body() }
+      }
+      #[export]
+      pub static VIEW: Other = Other;
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "`#[export]` on the static `VIEW`: `Other` is not a `#[client(object)]` type"
+
+  @state:error
+  Scenario: A static function of an object type that returns another value is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(object)]
+      pub struct View;
+      #[client(object, surface = "s-alpha")]
+      impl View {
+          #[export(sync)]
+          pub fn text() -> String { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "a static of an object type is an `#[export(sync)]` function that returns `Self`"
+
+  @state:error
+  Scenario: A static that takes a TypeScript name the package uses is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(object)]
+      pub struct View;
+      #[client(object, surface = "s-alpha")]
+      impl View {
+          #[export(sync)]
+          pub fn label_of(&self) -> String { body() }
+      }
+      #[export]
+      pub static INIT: View = View;
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "the static `INIT` is the TypeScript const `init`"
+
+  @state:error
+  Scenario Outline: A native wrapper refuses an exported static
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(object)]
+      pub struct View;
+      #[client(object, surface = "s-alpha")]
+      impl View {
+          #[export(sync)]
+          pub fn label_of(&self) -> String { body() }
+      }
+      #[export]
+      pub static VIEW: View = View;
+      """
+    When the "<language>" wrapper of the crate "alpha" is generated over its bindings
+    Then the generation is refused with "static object VIEW: the <name> wrapper does not generate an exported static"
+
+    Examples:
+      | language | name   |
+      | kotlin   | Kotlin |
+      | swift    | Swift  |
+
+  @state:error
+  Scenario: A js_name that is not camel case is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha")]
+      impl Device {
+          #[export(sync, js_name = "Other")]
+          pub fn label(&self) -> String { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "a `js_name` matches `^[a-z][A-Za-z0-9]*$`"
+
+  @state:error
+  Scenario: A js_name on a constant is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha")]
+      impl Device {
+          #[export(sync, js_name = "top")]
+          pub const LIMIT: u32 = 1;
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "a constant export takes no `js_name`"
+
+  @state:error
+  Scenario: A js_name on a host interface method is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(host, proto = generated::acme::v1)]
+      pub trait Claims {
+          #[export(sync, js_name = "other")]
+          fn claim_it(&self) -> bool;
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "a host interface method takes no `js_name`"
+
+  @state:error
+  Scenario: A js_name that is a reserved word on a free function is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod tools {
+          #[export(sync, js_name = "default")]
+          pub fn standard() -> String { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "`js_name` `default` is a reserved word, which a free function cannot be named"
+
+  @state:error
+  Scenario: A js_name that is a member the class already has is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha")]
+      impl Device {
+          #[export(sync, js_name = "constructor")]
+          pub fn label(&self) -> String { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "`js_name` `constructor` is a member the class already has"
+
+  @state:error
+  Scenario Outline: A native wrapper refuses a renamed export
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha")]
+      impl Device {
+          #[export(sync, js_name = "other")]
+          pub fn label(&self) -> String { body() }
+      }
+      """
+    When the "<language>" wrapper of the crate "alpha" is generated over its bindings
+    Then the generation is refused with "`js_name` on label: the <name> wrapper does not rename an export"
+
+    Examples:
+      | language | name   |
+      | kotlin   | Kotlin |
+      | swift    | Swift  |
+
+  @state:error
+  Scenario: A client argument given twice is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha", root, root)]
+      pub mod tools {
+          #[export(sync)]
+          pub fn ping() -> String { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "this argument is given twice"
+
+  @state:error
+  Scenario: A bin with a js_name is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod tools {
+          #[export(bin = "run", js_name = "other")]
+          pub async fn run(args: Vec<String>) -> Result<api_bones_sdk::BinOutcome, Error> { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "a `bin` export takes no `js_name`"
+
+  @state:error
+  Scenario: A bin that opens a peer is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod tools {
+          #[export(bin = "run", opens = peer_sdk)]
+          pub async fn run(args: Vec<String>) -> Result<api_bones_sdk::BinOutcome, Error> { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "a `bin` export answers a `BinOutcome`, so it takes no `opens`"
+
+  @state:error
+  Scenario: The Kotlin wrapper refuses an async module function
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha")]
+      pub mod tools {
+          #[export]
+          pub async fn go() -> Result<generated::acme::v1::Empty, Error> { body() }
+      }
+      """
+    When the "kotlin" wrapper of the crate "alpha" is generated over its bindings
+    Then the generation is refused with "async function go of `tools`: the Kotlin wrapper does not generate an async function"
+
+
+  @state:error
+  Scenario: The Swift wrapper refuses an async module function
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha")]
+      pub mod tools {
+          #[export]
+          pub async fn go() -> Result<generated::acme::v1::Empty, Error> { body() }
+      }
+      """
+    When the "swift" wrapper of the crate "alpha" is generated over its bindings
+    Then the generation is refused with "async function go of `tools`: the Swift wrapper does not generate an async function"
+
+
+  @state:error
+  Scenario: The Kotlin wrapper refuses an optional return
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha")]
+      impl Device {
+          #[export(sync)]
+          pub fn nick(&self) -> Option<String> { body() }
+      }
+      """
+    When the "kotlin" wrapper of the crate "alpha" is generated over its bindings
+    Then the generation is refused with "optional return of nick of `Device`: the Kotlin wrapper does not generate an optional return"
+
+  @state:error
+  Scenario: The Swift wrapper refuses an optional return
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha")]
+      impl Device {
+          #[export(sync)]
+          pub fn nick(&self) -> Option<String> { body() }
+      }
+      """
+    When the "swift" wrapper of the crate "alpha" is generated over its bindings
+    Then the generation is refused with "optional return of nick of `Device`: the Swift wrapper does not generate an optional return"
+
+  @state:error
+  Scenario: An optional return of two types is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha")]
+      impl Device {
+          #[export(sync)]
+          pub fn nick(&self) -> Option<String, String> { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "Option takes exactly one type"
+
+  @state:error
+  Scenario: An optional return of a message is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha")]
+      impl Device {
+          #[export(sync)]
+          pub fn nick(&self) -> Option<generated::acme::v1::Empty> { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "an optional return is of a scalar"
+
+  @state:error
+  Scenario: An error enum that yields no code is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[error(emitter = "svc")]
+      pub enum CoreError {}
+      #[client(surface = "s-alpha")]
+      impl Device {
+          #[export(sync)]
+          pub fn label(&self) -> String { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "`CoreError` yields no error code"
+
+  @state:error
+  Scenario: A peer crate whose surfaces have two TypeScript packages is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the contract of the crate "alpha" also declares
+      """
+      message SessionClientArgs { string origin = 1; }
+      """
+    And the SPEC lists the peer crate "peer-sdk" for the TypeScript package "@acme/peer"
+    And the SPEC lists the peer crate "peer-sdk" for the TypeScript package "@acme/other"
+    And the crate "alpha" has the source
+      """
+      #[client(object, credential)]
+      pub struct Session;
+      #[client(object, surface = "s-alpha")]
+      impl Session {
+          #[export(sync)]
+          pub fn base_url(&self) -> String { body() }
+      }
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod fixtures {
+          #[export(opens = peer_sdk)]
+          pub async fn session_client(origin: String) -> Result<Session, Error> { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "the surfaces of the crate have 2 typescript packages in common, not one: @acme/other, @acme/peer"
+
+  @state:error
+  Scenario: A peer opened outside a git repository is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the contract of the crate "alpha" also declares
+      """
+      message SessionClientArgs { string origin = 1; }
+      """
+    And the workspace of the crate "alpha" holds the peer crate "peer-sdk"
+    And the SPEC lists the peer crate "peer-sdk" for the TypeScript package "@acme/peer"
+    And the crate "alpha" has the source
+      """
+      #[client(object, credential)]
+      pub struct Session;
+      #[client(object, surface = "s-alpha")]
+      impl Session {
+          #[export(sync)]
+          pub fn base_url(&self) -> String { body() }
+      }
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod fixtures {
+          #[export(opens = peer_sdk)]
+          pub async fn session_client(origin: String) -> Result<Session, Error> { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "`git rev-parse` failed in"

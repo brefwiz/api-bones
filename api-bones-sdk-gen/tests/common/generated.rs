@@ -34,10 +34,21 @@ pub fn assert_golden(found: &str, fixture: &str, golden: &str) {
 /// `api-bones-sdk-gen wrapper <language> --crate <the test service crate>
 /// --spec <spec> --descriptor <descriptor> --out <out>`.
 pub fn wrapper(language: &str, spec: &Path, descriptor: &Path, out: &Path) -> Command {
+    wrapper_of(&repo().join("tests/l2"), language, spec, descriptor, out)
+}
+
+/// As [`wrapper`], for the Layer 2 crate at `crate_dir`.
+pub fn wrapper_of(
+    crate_dir: &Path,
+    language: &str,
+    spec: &Path,
+    descriptor: &Path,
+    out: &Path,
+) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_api-bones-sdk-gen"));
     command
         .args(["wrapper", language, "--crate"])
-        .arg(repo().join("tests/l2"))
+        .arg(crate_dir)
         .arg("--spec")
         .arg(spec)
         .arg("--descriptor")

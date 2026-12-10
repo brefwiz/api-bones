@@ -2,6 +2,8 @@
 
 /** What one request carried. */
 export interface Seen {
+  /** `Service/Method`, without the package. */
+  method: string;
   traceparent: string;
   /** The `baggage` header; absent when the request carried none. */
   baggage?: string;

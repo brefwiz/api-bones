@@ -32,6 +32,17 @@ pub struct ClientArgs {
     /// `ffi = false`, only beside `object`: no export of the impl has a native
     /// binding.
     pub ffi_off: bool,
+    /// Where the TypeScript package holds the functions of a client module.
+    pub placement: Placement,
+}
+
+/// Where the TypeScript package holds the functions of a client module.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    /// Top-level exports of the package.
+    TopLevel,
+    /// Members of the entry's result. Written as a bare `root`.
+    Entry,
 }
 
 /// Which packages an export is part of.
@@ -61,6 +72,14 @@ pub struct ExportArgs {
     pub args: Option<String>,
     /// `ffi = false`: the export has no native binding.
     pub ffi_off: bool,
+    /// `opens = <crate ident>`: the peer SDK crate whose entry the export
+    /// opens on the credential object it answers.
+    pub opens: Option<String>,
+    /// `bin = "..."`: the npm bin the TypeScript package runs the export as.
+    pub bin: Option<String>,
+    /// `js_name = "..."`: the TypeScript name of the export, in place of the
+    /// camel case of the Rust name.
+    pub js_name: Option<String>,
     /// [`ExportAudience::TestOnly`] when the export is marked `test_only`.
     pub audience: ExportAudience,
 }
@@ -237,8 +256,15 @@ impl ClientArgs {
         let span = args.clone();
         let mut object = false;
         let mut host = false;
+        let mut root = false;
         syn::meta::parser(|meta| {
-            if meta.path.is_ident("host") {
+            if meta.path.is_ident("root") {
+                if root {
+                    return Err(meta.error("this argument is given twice"));
+                }
+                root = true;
+                Ok(())
+            } else if meta.path.is_ident("host") {
                 if host {
                     return Err(meta.error("this argument is given twice"));
                 }
@@ -286,6 +312,11 @@ impl ClientArgs {
             object,
             host,
             ffi_off,
+            placement: if root {
+                Placement::Entry
+            } else {
+                Placement::TopLevel
+            },
         })
     }
 }
@@ -302,6 +333,9 @@ impl ExportArgs {
         let mut parsed = Self::default();
         let mut surface = None;
         let mut args_path = None;
+        let mut opens = None;
+        let mut bin = None;
+        let mut js_name = None;
         let span = args.clone();
         syn::meta::parser(|meta| {
             if meta.path.is_ident("sync") {
@@ -328,9 +362,15 @@ impl ExportArgs {
                 path_arg(&meta, &mut args_path)
             } else if meta.path.is_ident("ffi") {
                 ffi_arg(&meta, &mut parsed.ffi_off)
+            } else if meta.path.is_ident("opens") {
+                path_arg(&meta, &mut opens)
+            } else if meta.path.is_ident("bin") {
+                string_arg(&meta, &mut bin)
+            } else if meta.path.is_ident("js_name") {
+                string_arg(&meta, &mut js_name)
             } else {
                 Err(meta.error(
-                    "unknown argument, expected `sync`, `local`, `test_only`, `surface = \"...\"`, `args = <message path>` or `ffi = false`",
+                    "unknown argument, expected `sync`, `local`, `test_only`, `surface = \"...\"`, `args = <message path>`, `opens = <crate>`, `bin = \"...\"`, `js_name = \"...\"` or `ffi = false`",
                 ))
             }
         })
@@ -341,8 +381,21 @@ impl ExportArgs {
                 "`local` marks an async export: a `sync` export already sends nothing",
             ));
         }
+        if let Some(name) = &js_name {
+            let camel = name.starts_with(|c: char| c.is_ascii_lowercase())
+                && name.chars().all(|c| c.is_ascii_alphanumeric());
+            if !camel {
+                return Err(syn::Error::new_spanned(
+                    span,
+                    "a `js_name` matches `^[a-z][A-Za-z0-9]*$`",
+                ));
+            }
+        }
+        parsed.js_name = js_name;
         parsed.surface = surface;
         parsed.args = args_path;
+        parsed.opens = opens;
+        parsed.bin = bin;
         Ok(parsed)
     }
 }
@@ -407,6 +460,20 @@ mod tests {
     fn attr(text: &str) -> Attribute {
         let item: syn::ItemFn = syn::parse_str(&format!("{text} fn f() {{}}")).expect("an item");
         item.attrs.into_iter().next().expect("an attribute")
+    }
+
+    #[test]
+    fn export_reads_a_camel_case_js_name_once() {
+        let parsed = ExportArgs::parse(stream("sync, js_name = \"default\"")).expect("ok");
+        assert_eq!(parsed.js_name.as_deref(), Some("default"));
+        for refused in ["", "Default", "a-b", "a_b", "9a"] {
+            let error =
+                ExportArgs::parse(stream(&format!("js_name = \"{refused}\""))).expect_err(refused);
+            assert!(error.to_string().contains("a `js_name` matches"), "{error}");
+        }
+        let twice =
+            ExportArgs::parse(stream("js_name = \"a\", js_name = \"b\"")).expect_err("twice");
+        assert!(twice.to_string().contains("given twice"), "{twice}");
     }
 
     #[test]

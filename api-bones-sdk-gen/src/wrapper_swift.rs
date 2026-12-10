@@ -734,6 +734,7 @@ fn method_swift(ctx: &Ctx<'_>, client: &Client, export: &Export) -> anyhow::Resu
     let wire = match &export.ret {
         Return::Value(wire) | Return::Result { ok: wire, .. } => Some(wire),
         Return::Unit | Return::Handle { .. } | Return::Object { .. } => None,
+        Return::Optional(_) => anyhow::bail!("{at}: Swift has no optional return"),
     };
     let is_async = !export.sync;
     let read = match (&export.ret, wire) {
@@ -1078,11 +1079,20 @@ fn errors_swift(errors: &[ErrorCodes], module: &str, error: &str, license: &str)
             );
         }
         out.push_str("}\n");
+        code_of_swift(&mut out, &declared.name, &declared.emitter, error);
         for code in declared.codes.iter().filter(|code| !code.args.is_empty()) {
             args_swift(&mut out, &declared.name, &declared.emitter, code, error);
         }
     }
     out
+}
+
+/// The initializer that reads which code of `owner` an error carries.
+fn code_of_swift(out: &mut String, owner: &str, emitter: &str, error: &str) {
+    let _ = write!(
+        out,
+        "\nextension {owner}Code {{\n    /// `nil` for another emitter or a code `{owner}` does not declare.\n    public init?(_ error: Error) {{\n        guard let failure = error as? {error},\n            case let .call(call, _) = failure,\n            call.emitter == \"{emitter}\"\n        else {{\n            return nil\n        }}\n        self.init(rawValue: call.code)\n    }}\n}}\n"
+    );
 }
 
 /// The type of the arguments of `code`, made from the error that carries them.
@@ -1647,11 +1657,13 @@ fn generate(
     contract: &Contract,
     bindings: &[File],
 ) -> anyhow::Result<Vec<File>> {
-    verify(model, package)?;
+    // A shape this language cannot hold is named before the listing is held to
+    // the exports, so no `l2_methods` entry is asked for an export it refuses.
     let scoped = package.spec.scope(model);
+    refuse_credential_objects(&scoped, "Swift")?;
+    refuse_ffi_unsupported(&scoped, "Swift")?;
+    verify(model, package)?;
     let model = &scoped;
-    refuse_credential_objects(model, "Swift")?;
-    refuse_host_interfaces(model, "Swift")?;
     let document = l2_methods(
         model,
         &package.spec,
@@ -1705,6 +1717,20 @@ fn generate(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_code_with_no_arguments_has_a_checked_reader() {
+        let mut out = String::new();
+        super::code_of_swift(&mut out, "SeatError", "seats", "SvcError");
+        for wanted in [
+            "extension SeatErrorCode {",
+            "error as? SvcError",
+            "call.emitter == \"seats\"",
+            "self.init(rawValue: call.code)",
+        ] {
+            assert!(out.contains(wanted), "{wanted}\n{out}");
+        }
+    }
+
     use super::*;
     use crate::wrapper_common::testkit::{compile, scratch};
     use api_bones_sdk_model::{Input, Param, ProtoRef};
@@ -2396,6 +2422,31 @@ impl NumbersClient {
     }
 
     #[test]
+    fn a_static_of_an_object_is_a_static_func_and_a_fluent_method_is_not() {
+        let model = Model::from_source(&crate::wrapper_common::testkit::objects_source(
+            "",
+            "    #[export(sync)]\n    pub fn standard() -> Self { body() }\n    #[export(sync)]\n    pub fn refreshed(&self) -> Self { body() }\n",
+        ))
+        .expect("a model");
+        let contract = compile(OBJECT_PROTO);
+        let signature = |name: &str| {
+            let (client, export) = object_export(&model, "WidgetView", name);
+            method_swift(&objects_ctx(&contract), client, export)
+                .expect("a method")
+                .signature
+        };
+        let made = signature("standard");
+        assert!(
+            made.starts_with("    public static func standard("),
+            "{made}"
+        );
+        assert!(made.ends_with("-> WidgetView\n"), "{made}");
+        let fluent = signature("refreshed");
+        assert!(fluent.starts_with("    public func refreshed("), "{fluent}");
+        assert!(fluent.ends_with("-> WidgetView\n"), "{fluent}");
+    }
+
+    #[test]
     fn an_object_method_returns_the_class_of_the_object_it_answers() {
         assert_eq!(
             object_method("Widgets", "open_view").signature,
@@ -2488,6 +2539,7 @@ impl NumbersClient {
             surface: "s".to_owned(),
             kind,
             endpoints: Vec::new(),
+            bin: None,
         };
         let unary = api_bones_sdk_model::L2Kind::Unary;
         let document = api_bones_sdk_model::L2Methods {

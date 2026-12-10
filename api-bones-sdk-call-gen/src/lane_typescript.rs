@@ -139,6 +139,9 @@ fn render(
             ))
         },
         |client, export| {
+            if on_entry(&model.roots, client) {
+                return Ok(String::new());
+            }
             let arm = gated_arm(
                 contract,
                 &methods.service,
@@ -196,6 +199,13 @@ fn wrapper_entry(model: &Model, package: &str) -> String {
     } else {
         format!("\"{package}\"")
     }
+}
+
+/// Whether `client` is a root module. Its functions are members of the entry's
+/// result, which the dispatch does not open: they get no arm, so a call of one
+/// is answered `unsupported`.
+fn on_entry(roots: &[String], client: &Client) -> bool {
+    roots.contains(&client.ty)
 }
 
 /// `arm` as it is where the published package declares what it names
@@ -423,6 +433,8 @@ fn answer(wire: &Wire, call: &str) -> String {
 enum Slot {
     /// A field of the args message: its name and whether it is optional.
     Data(String, bool),
+    /// A required message field of the args message, by its name.
+    Message(String),
     /// A oneof of the args message, by its parameter name.
     Oneof(String),
     /// An object the command carries, by its type.
@@ -463,6 +475,13 @@ fn call_values(export: &Export, params: &[Slot]) -> String {
                 ));
                 continue;
             }
+            // An unset message field is `undefined`, which a required
+            // parameter does not take: it is the default message, as the
+            // Kotlin lane reads it.
+            Slot::Message(name) => {
+                values.push(format!("a.{name} ?? {{}}"));
+                continue;
+            }
             Slot::Data(name, optional) => (name, optional),
         };
         if list && name == "pageSize" {
@@ -487,6 +506,15 @@ fn call_values(export: &Export, params: &[Slot]) -> String {
         values.push(format!("{{ {} }}", options.join(", ")));
     }
     values.join(", ")
+}
+
+/// The JSON names of the fields of `message` that hold one message.
+fn message_fields(message: &prost_reflect::MessageDescriptor) -> BTreeSet<String> {
+    message
+        .fields()
+        .filter(|f| f.kind().as_message().is_some() && !f.is_list() && !f.is_map())
+        .map(|f| f.json_name().to_owned())
+        .collect()
 }
 
 /// The arm of `call` that runs `export`: it decodes the args message, passes
@@ -535,9 +563,11 @@ fn call_arm(
             .map(|(name, optional)| Slot::Data(name, optional))
             .collect(),
     };
-    let declares_oneof = contract
-        .message(export.args.full_name())
+    let args = contract.message(export.args.full_name());
+    let declares_oneof = args
+        .as_ref()
         .is_ok_and(|message| message.oneofs().any(|oneof| !oneof.is_synthetic()));
+    let messages = args.as_ref().map(message_fields).unwrap_or_default();
     let oneofs = if declares_oneof {
         oneof_params(contract, export)?
     } else {
@@ -553,12 +583,13 @@ fn call_arm(
             match oneofs.iter().find(|o| o.members.contains(&name)) {
                 Some(oneof) if oneof.slot == name => Some(Slot::Oneof(oneof.name.clone())),
                 Some(_) => None,
+                None if !optional && messages.contains(&name) => Some(Slot::Message(name)),
                 None => Some(Slot::Data(name, optional)),
             }
         })
         .collect();
     let values = call_values(export, &params);
-    let member = typescript_name(&export.method);
+    let member = export.typescript_name();
     let call = if export.shape == Shape::Method {
         format!("this.cl<Pkg.{}>(c).{member}({values})", client.ty)
     } else {
@@ -579,6 +610,10 @@ fn call_arm(
         Return::Result { ok, .. } if !export.sync => answer(ok, &format!("await {call}")),
         Return::Result { ok: wire, .. } | Return::Value(wire) => answer(wire, &call),
         Return::Unit => answer(&Wire::Empty, &call),
+        Return::Optional(wire) => format!(
+            "const found = {call};\n        if (found === null) {{\n          return unit();\n        }}\n        {}",
+            answer(wire, "found")
+        ),
         Return::Object { .. } if !export.sync => format!("return this.object(c, await {call});"),
         Return::Object { .. } => format!("return this.object(c, {call});"),
     };
@@ -622,7 +657,8 @@ mod tests {
             "syntax = \"proto3\";\npackage t.v1;\n\
              message Whole { string display_name = 1; optional uint32 limit = 2; uint64 serial = 3; }\n\
              message Other { string id = 1; }\n\
-             message Pick { string id = 1; oneof grant_target { string delegation_id = 2; uint64 serial = 3; } }\n",
+             message Pick { string id = 1; oneof grant_target { string delegation_id = 2; uint64 serial = 3; } }\n\
+             message Nested { Other other = 1; repeated Other more = 2; }\n",
         )
     }
 
@@ -739,6 +775,13 @@ mod tests {
     }
 
     #[test]
+    fn only_the_modules_named_as_roots_hang_on_the_entry() {
+        let roots = ["reads".to_owned()];
+        assert!(on_entry(&roots, &client_of("reads", vec![])));
+        assert!(!on_entry(&roots, &client_of("Things", vec![])));
+    }
+
+    #[test]
     fn a_static_calls_the_wrapper_and_a_scalar_is_wrapped_for_the_report() {
         let constant = Export {
             sync: true,
@@ -769,6 +812,16 @@ mod tests {
             arm(&whole),
             "      case \"svc__Things__echo\": {\n        const a = fromBinary(W.WholeSchema, c.args);\n        this.cl<Pkg.Things>(c).echo(a.displayName, a.serial, { ...(a.limit === undefined ? {} : { limit: a.limit }) });\n        return unit();\n      }\n"
         );
+    }
+
+    #[test]
+    fn a_required_message_parameter_left_unset_is_the_default_message() {
+        let nest = with_params(
+            export_of("nest", &[], message("Nested"), Return::Unit),
+            vec![param_of("other"), param_of("more")],
+        );
+        let arm = arm(&nest);
+        assert!(arm.contains(".nest(a.other ?? {}, a.more);"), "{arm}");
     }
 
     #[test]

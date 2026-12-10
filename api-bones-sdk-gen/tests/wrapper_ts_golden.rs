@@ -14,7 +14,7 @@ mod generated;
 
 use api_bones_descriptor_support::shipped_descriptor;
 use common::{descriptor, repo};
-use generated::{assert_golden, read, wrapper};
+use generated::{assert_golden, read, wrapper, wrapper_of};
 
 /// The digest the generator is told the module has; the golden `init.ts`
 /// states it.
@@ -29,6 +29,9 @@ const GOLDEN_PAGES: &str = include_str!("fixtures/wrapper-ts/pages.ts.golden");
 const TRACKED_METHODS: &str = include_str!("../../api-bones-test-service-sdk-ts/l2-methods.json");
 const TRACKED_SURFACE: &str = include_str!("../../api-bones-test-service-sdk-ts/api-surface.d.ts");
 const TRACKED_MANIFEST: &str = include_str!("../../api-bones-test-service-sdk-ts/package.json");
+const OPENER_METHODS: &str = include_str!("../../api-bones-test-service-opener-ts/l2-methods.json");
+const OPENER_SURFACE: &str =
+    include_str!("../../api-bones-test-service-opener-ts/api-surface.d.ts");
 
 fn generate(name: &str) -> PathBuf {
     generate_from(name, &repo().join("SPEC.md"))
@@ -96,6 +99,19 @@ fn generate_from(name: &str, spec: &Path) -> PathBuf {
     out
 }
 
+/// Runs `command` with the module digest and requires it to succeed.
+fn assert_generates(command: &mut Command) {
+    let output = command
+        .args(["--wasm-sha256", STAMP])
+        .output()
+        .expect("the generator runs");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[test]
 fn the_client_written_is_the_golden_one() {
     let out = generate("client");
@@ -140,20 +156,12 @@ fn the_snapshot_and_manifest_written_are_the_tracked_ones() {
     ));
     let _ = fs::remove_dir_all(&out);
     track_manifest(&out, PACKAGE);
-    let output = wrapper(
+    assert_generates(&mut wrapper(
         "typescript",
         &repo().join("SPEC.md"),
         shipped_descriptor(),
         &out,
-    )
-    .args(["--wasm-sha256", STAMP])
-    .output()
-    .expect("the generator runs");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    ));
     assert_eq!(read(&out, "l2-methods.json"), TRACKED_METHODS);
     assert_eq!(read(&out, "api-surface.d.ts"), TRACKED_SURFACE);
     let (written, written_runtime) = without_runtime(&read(&out, "package.json"));
@@ -179,6 +187,26 @@ fn the_snapshot_and_manifest_written_are_the_tracked_ones() {
             .expect("the runtime package")
     );
     assert!(written_runtime.starts_with("file:"), "{written_runtime}");
+    fs::remove_dir_all(&out).expect("cleaned");
+}
+
+#[test]
+fn the_opener_snapshot_and_surface_written_are_the_tracked_ones() {
+    let out = std::env::temp_dir().join(format!(
+        "api-bones-sdk-gen-wrapper-{}-opener",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&out);
+    track_manifest(&out, "@brefwiz/api-bones-test-service-opener");
+    assert_generates(&mut wrapper_of(
+        &repo().join("tests/l2-opener"),
+        "typescript",
+        &repo().join("SPEC.md"),
+        shipped_descriptor(),
+        &out,
+    ));
+    assert_eq!(read(&out, "l2-methods.json"), OPENER_METHODS);
+    assert_eq!(read(&out, "api-surface.d.ts"), OPENER_SURFACE);
     fs::remove_dir_all(&out).expect("cleaned");
 }
 

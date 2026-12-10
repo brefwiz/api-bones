@@ -66,8 +66,9 @@ pub fn l2(input: TokenStream) -> TokenStream {
 }
 
 /// A method, function or const of a `#[client]` impl or module. `#[client]`
-/// consumes it, so the macro only runs for an item outside one.
+/// consumes it, so the macro only runs for an item outside one: a
+/// `pub static` object, or a refusal.
 #[proc_macro_attribute]
 pub fn export(args: TokenStream, item: TokenStream) -> TokenStream {
-    common::misplaced_export(args.into(), &item.into()).into()
+    client::export(args.into(), item.into()).into()
 }

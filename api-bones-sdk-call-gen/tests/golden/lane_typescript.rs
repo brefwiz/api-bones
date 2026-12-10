@@ -23,7 +23,7 @@ fn lane() -> Lane {
         indent: "  ",
         listed: |export| format!("  [\"{export}\", \""),
         arms,
-        unarmed: &[],
+        unarmed: &["api_bones__entry_digits__halved"],
         test_only: &["api_bones__NumbersClient__seeded_page_size"],
     }
 }

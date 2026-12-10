@@ -64,3 +64,8 @@ api-bones-test-service-sdk-ts/*
 !api-bones-test-service-sdk-ts/l2-methods.json
 !api-bones-test-service-sdk-ts/api-surface.d.ts
 !api-bones-test-service-sdk-ts/LICENSE
+api-bones-test-service-opener-ts/*
+!api-bones-test-service-opener-ts/package.json
+!api-bones-test-service-opener-ts/package-lock.json
+!api-bones-test-service-opener-ts/l2-methods.json
+!api-bones-test-service-opener-ts/api-surface.d.ts

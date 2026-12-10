@@ -1,17 +1,25 @@
 // SPDX-License-Identifier: MIT
 //! What a client core takes from the machine it runs on: a file, an
-//! environment variable and a unix socket.
+//! environment variable, a unix socket and, on `wasm32`, a Postgres
+//! connection.
 //!
 //! A native build asks the operating system itself. On `wasm32` the Node host
 //! exchange answers through its `readText`, `readEnv`, `isSocket` and
 //! `unixLine` members; a host without the exchange or the member, a browser
 //! among them, answers `None`, `false` or [`UnixLineError::Unavailable`].
+//! `sql_connect` asks its `sqlConnect`, `sqlQuery` and `sqlEnd` members; a
+//! native build brings its own Postgres client.
 //!
 //! Every call asks again, and no value is logged or kept.
 
 use std::time::Duration;
 
 use zeroize::Zeroizing;
+
+#[cfg(target_arch = "wasm32")]
+mod sql;
+#[cfg(target_arch = "wasm32")]
+pub use sql::{SqlConn, SqlError, SqlOpts, SqlRows, sql_connect};
 
 /// Why [`unix_line`] has no answer line.
 #[derive(Clone, Debug, PartialEq, Eq)]

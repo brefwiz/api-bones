@@ -23,7 +23,7 @@ import { listCall } from "./pages.js";
 import type { CallOptions, ListOptions } from "./types.js";
 import { WatchArgsSchema, type WatchArgs } from "./proto/contract/sdk/v1/events_pb.js";
 import { ClampArgsSchema, DoubledArgsSchema, EightFieldsSchema, ListNumbersArgsSchema, NumberSchema as contract_sdk_v1_NumberSchema, NumbersOptionsSchema, type ClampArgs, type DoubledArgs, type EightFields, type ListNumbersArgs, type Number as contract_sdk_v1_Number, type NumbersOptions } from "./proto/contract/sdk/v1/numbers_pb.js";
-import { BatchGetWidgetsArgsSchema, ClaimWidgetArgsSchema, GetWidgetArgsSchema, HoldCredentialArgsSchema, HoldPinnedCredentialArgsSchema, KindIsArgsSchema, ListWidgetPartsArgsSchema, OpenViewArgsSchema, ReadArgsSchema, ReadCardArgsSchema, ReadWithinArgsSchema, RecalledWidgetNameArgsSchema, RememberDraftArgsSchema, RememberWidgetArgsSchema, RepinArgsSchema, UnclaimWidgetArgsSchema, WidgetPartSchema, type BatchGetWidgetsArgs, type ClaimWidgetArgs, type GetWidgetArgs, type HoldCredentialArgs, type HoldPinnedCredentialArgs, type KindIsArgs, type ListWidgetPartsArgs, type OpenViewArgs, type ReadArgs, type ReadCardArgs, type ReadWithinArgs, type RecalledWidgetNameArgs, type RememberDraftArgs, type RememberWidgetArgs, type RepinArgs, type UnclaimWidgetArgs, type WidgetPart } from "./proto/contract/sdk/v1/widgets_pb.js";
+import { BatchGetWidgetsArgsSchema, ClaimWidgetArgsSchema, ConnectSqlArgsSchema, GetWidgetArgsSchema, HoldCredentialArgsSchema, HoldPinnedCredentialArgsSchema, KindIsArgsSchema, ListWidgetPartsArgsSchema, MovePageToArgsSchema, OpenViewArgsSchema, QuerySqlArgsSchema, ReadArgsSchema, ReadCardArgsSchema, ReadWithinArgsSchema, RecalledWidgetNameArgsSchema, RememberDraftArgsSchema, RememberWidgetArgsSchema, RepinArgsSchema, SqlCellsSchema, SqlOutcomeSchema, UnclaimWidgetArgsSchema, WidgetPartSchema, type BatchGetWidgetsArgs, type ClaimWidgetArgs, type ConnectSqlArgs, type GetWidgetArgs, type HoldCredentialArgs, type HoldPinnedCredentialArgs, type KindIsArgs, type ListWidgetPartsArgs, type MovePageToArgs, type OpenViewArgs, type QuerySqlArgs, type ReadArgs, type ReadCardArgs, type ReadWithinArgs, type RecalledWidgetNameArgs, type RememberDraftArgs, type RememberWidgetArgs, type RepinArgs, type SqlCells, type SqlOutcome, type UnclaimWidgetArgs, type WidgetPart } from "./proto/contract/sdk/v1/widgets_pb.js";
 import { TickSchema, type Tick } from "./proto/contract/v1/events_pb.js";
 import { WidgetSchema, type Widget } from "./proto/contract/v1/widgets_pb.js";
 import { EmptySchema, type Empty } from "@bufbuild/protobuf/wkt";
@@ -82,6 +82,7 @@ export interface ApiBonesSdk {
   readonly widgetsClient: WidgetsClient;
   readonly eventsClient: EventsClient;
   readonly sessionClient: SessionClient;
+  halved(value: number): number;
 }
 
 const OBJECT_HANDLES = ((globalThis as unknown as Record<symbol, WeakMap<object, Uint8Array>>)[Symbol.for("@brefwiz/api-bones-sdk/object-handles")] ??= new WeakMap<object, Uint8Array>());
@@ -165,6 +166,15 @@ export class WidgetsClient {
     try {
       const bytes = this.#wasm.api_bones__WidgetsClient__draft(request);
       return fromBinary(StringValueSchema, bytes).value;
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
+
+  movePageTo(href: string): void {
+    const request = toBinary(MovePageToArgsSchema, create(MovePageToArgsSchema, { href }));
+    try {
+      this.#wasm.api_bones__WidgetsClient__move_page_to(request);
     } catch (rejection) {
       throw mapError(rejection);
     }
@@ -644,6 +654,69 @@ export class SessionClient {
   }
 }
 
+const SqlSessionFinalizer = new FinalizationRegistry<Uint8Array>((handle) => {
+  try {
+    loaded().api_bones__SqlSession.__api_bones_sdk_free(handle);
+  } catch {
+    // A finalizer has no caller to tell.
+  }
+});
+
+export class SqlSession {
+  /** Built by the export that returns it; not for callers. */
+  constructor(handle: Uint8Array) {
+    OBJECT_HANDLES.set(this, handle);
+    SqlSessionFinalizer.register(this, handle, this);
+  }
+
+  /** Releases the object; releasing twice is harmless and a later call on it throws `HANDLE_RELEASED`. */
+  free(): void {
+    SqlSessionFinalizer.unregister(this);
+    try {
+      loaded().api_bones__SqlSession.__api_bones_sdk_free(handleOf(this));
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
+
+  [Symbol.dispose](): void {
+    this.free();
+  }
+
+  async connectSql(url: string, label: string, opts?: CallOptions): Promise<SqlOutcome> {
+    const ctx = callCtx(opts?.signal);
+    const request = toBinary(ConnectSqlArgsSchema, create(ConnectSqlArgsSchema, { url, label }));
+    try {
+      const bytes = await loaded().api_bones__SqlSession.api_bones__SqlSession__connect_sql(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
+      return fromBinary(SqlOutcomeSchema, bytes);
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
+
+  async querySql(sql: string, params: MessageInitShape<typeof SqlCellsSchema>, withinMs: number, opts?: CallOptions): Promise<SqlOutcome> {
+    const ctx = callCtx(opts?.signal);
+    const request = toBinary(QuerySqlArgsSchema, create(QuerySqlArgsSchema, { sql, params, withinMs }));
+    try {
+      const bytes = await loaded().api_bones__SqlSession.api_bones__SqlSession__query_sql(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
+      return fromBinary(SqlOutcomeSchema, bytes);
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
+
+  async endSql(opts?: CallOptions): Promise<SqlOutcome> {
+    const ctx = callCtx(opts?.signal);
+    const request = toBinary(EmptySchema, create(EmptySchema));
+    try {
+      const bytes = await loaded().api_bones__SqlSession.api_bones__SqlSession__end_sql(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
+      return fromBinary(SqlOutcomeSchema, bytes);
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
+}
+
 /** Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
 export function maxPageSize(): number {
   const request = toBinary(EmptySchema, create(EmptySchema));
@@ -678,6 +751,17 @@ export function echoFields(name: string, quantity: number, active: boolean, rati
 }
 
 /** Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
+export function sqlSession(): SqlSession {
+  const request = toBinary(EmptySchema, create(EmptySchema));
+  try {
+    const bytes = loaded().api_bones__sql_fixtures.api_bones__sql_fixtures__sql_session(request);
+    return new SqlSession(bytes);
+  } catch (rejection) {
+    throw mapError(rejection);
+  }
+}
+
+/** Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
 export function doubled(value: number): number {
   const request = toBinary(DoubledArgsSchema, create(DoubledArgsSchema, { value }));
   try {
@@ -699,6 +783,15 @@ export async function apiBonesSdk(session: SdkSession, opts?: ApiBonesSdkOptions
       widgetsClient: new WidgetsClient(wasm.api_bones__WidgetsClient.api_bones__WidgetsClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),
       eventsClient: new EventsClient(wasm.api_bones__EventsClient.api_bones__EventsClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),
       sessionClient: new SessionClient(wasm.api_bones__SessionClient.api_bones__SessionClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),
+  halved(value: number): number {
+    const request = toBinary(DoubledArgsSchema, create(DoubledArgsSchema, { value }));
+    try {
+      const bytes = loaded().api_bones__entry_digits.api_bones__entry_digits__halved(request);
+      return fromBinary(UInt32ValueSchema, bytes).value;
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  },
     };
   } catch (rejection) {
     throw mapError(rejection);

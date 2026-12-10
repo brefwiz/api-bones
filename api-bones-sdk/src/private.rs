@@ -244,6 +244,30 @@ pub fn encode_wrapped<T: Wrapped>(value: &T) -> Vec<u8> {
     value.wrap().encode_to_vec()
 }
 
+/// An optional scalar: no bytes for `None`, else the byte `1` and then the
+/// wrapper, whose own encoding of a zero value is empty.
+pub fn encode_optional<T: Wrapped>(value: Option<&T>) -> Vec<u8> {
+    value.map_or_else(Vec::new, |value| {
+        let mut bytes = vec![1];
+        bytes.extend(encode_wrapped(value));
+        bytes
+    })
+}
+
+/// The inverse of [`encode_optional`].
+///
+/// # Errors
+/// `invalid_argument` when `bytes` is not what [`encode_optional`] writes.
+pub fn decode_optional<T: Wrapped>(bytes: &[u8]) -> Result<Option<T>, Error> {
+    match bytes.split_first() {
+        None => Ok(None),
+        Some((1, wrapped)) => decode_wrapped(wrapped).map(Some),
+        Some(_) => Err(Error::invalid_argument(
+            "this result is not an optional value",
+        )),
+    }
+}
+
 /// The handle of a list opened as soon as its export is called. `open` reads
 /// the arguments and makes the call; its refusal is what the handle's first
 /// read fails with. When the abort signal had already fired, `open` never runs

@@ -640,6 +640,13 @@ impl WidgetsClient {
         Ok(store.get(DRAFT_KEY)?.unwrap_or_default())
     }
 
+    /// Takes the host's page to `href`, as an export that sends the caller
+    /// away to sign in does. Nothing is sent.
+    #[export(sync, surface = "sdk-host-navigation", ffi = false)]
+    pub fn move_page_to(&self, href: String) -> Result<(), Error> {
+        self.0.env.navigate(&href)
+    }
+
     /// Whether `claims` takes the claim of widget `widget_id`. Nothing is
     /// sent.
     #[export(sync, surface = "sdk-host-interface")]
@@ -1189,6 +1196,204 @@ impl SessionClient {
     }
 }
 
+/// The client core's end of a Postgres connection, which only a wasm core
+/// opens through its host.
+#[cfg(target_arch = "wasm32")]
+mod sql_link {
+    use std::sync::{Arc, Mutex, PoisonError};
+    use std::time::Duration;
+
+    use api_bones_transport::host::{SqlConn, SqlError, SqlOpts, SqlRows, sql_connect};
+
+    use super::generated::contract::sdk::v1::{SqlCell, SqlCells, SqlOutcome};
+
+    #[derive(Default)]
+    pub(super) struct SqlLink(Mutex<Option<Arc<SqlConn>>>);
+
+    impl SqlLink {
+        fn held(&self) -> Option<Arc<SqlConn>> {
+            self.0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        }
+
+        fn replace(&self, conn: Option<SqlConn>) -> Option<Arc<SqlConn>> {
+            let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            std::mem::replace(&mut *held, conn.map(Arc::new))
+        }
+    }
+
+    pub(super) async fn connect(link: &SqlLink, url: &str, label: &str) -> SqlOutcome {
+        let opts = SqlOpts {
+            application_name: Some("sdk-runtime-contract".to_owned()),
+            connect_timeout: Some(Duration::from_secs(5)),
+            label: label.to_owned(),
+        };
+        match sql_connect(url, &opts).await {
+            Ok(conn) => {
+                link.replace(Some(conn));
+                SqlOutcome::default()
+            }
+            Err(error) => refused(error),
+        }
+    }
+
+    pub(super) async fn query(
+        link: &SqlLink,
+        sql: &str,
+        params: &SqlCells,
+        within: Duration,
+    ) -> SqlOutcome {
+        let Some(conn) = link.held() else {
+            return refused(SqlError::Io("no connection was opened".to_owned()));
+        };
+        let params: Vec<Option<&str>> = params
+            .cells
+            .iter()
+            .map(|cell| cell.text.as_deref())
+            .collect();
+        match conn.query(sql, &params, within).await {
+            Ok(rows) => answered(rows),
+            Err(error) => refused(error),
+        }
+    }
+
+    pub(super) async fn end(link: &SqlLink) -> SqlOutcome {
+        let Some(conn) = link.replace(None).and_then(Arc::into_inner) else {
+            return refused(SqlError::Io("no idle connection to end".to_owned()));
+        };
+        SqlOutcome {
+            lost: conn.end().await,
+            ..Default::default()
+        }
+    }
+
+    fn answered(answer: SqlRows) -> SqlOutcome {
+        let row = |cells: Vec<Option<String>>| SqlCells {
+            cells: cells
+                .into_iter()
+                .map(|text| SqlCell {
+                    text,
+                    ..Default::default()
+                })
+                .collect(),
+            ..Default::default()
+        };
+        SqlOutcome {
+            columns: answer.columns,
+            rows: answer.rows.into_iter().map(row).collect(),
+            affected: answer.affected,
+            ..Default::default()
+        }
+    }
+
+    fn refused(error: SqlError) -> SqlOutcome {
+        let (failure, detail) = match error {
+            SqlError::Server { sqlstate, message } => (sqlstate, message),
+            SqlError::Connect(cause) => ("CONNECT".to_owned(), cause),
+            SqlError::Closed(cause) => ("CLOSED".to_owned(), cause),
+            SqlError::Timeout => ("TIMEOUT".to_owned(), String::new()),
+            SqlError::Io(cause) => ("IO".to_owned(), cause),
+            SqlError::Unavailable => ("UNAVAILABLE".to_owned(), String::new()),
+        };
+        SqlOutcome {
+            failure,
+            detail,
+            ..Default::default()
+        }
+    }
+}
+
+/// A native process brings its own Postgres client, so every call is refused
+/// `UNAVAILABLE`.
+#[cfg(not(target_arch = "wasm32"))]
+mod sql_link {
+    use std::future::{Ready, ready};
+    use std::time::Duration;
+
+    use super::generated::contract::sdk::v1::{SqlCells, SqlOutcome};
+
+    #[derive(Default)]
+    pub(super) struct SqlLink;
+
+    pub(super) fn connect(_link: &SqlLink, _url: &str, _label: &str) -> Ready<SqlOutcome> {
+        unavailable()
+    }
+
+    pub(super) fn query(
+        _link: &SqlLink,
+        _sql: &str,
+        _params: &SqlCells,
+        _within: Duration,
+    ) -> Ready<SqlOutcome> {
+        unavailable()
+    }
+
+    pub(super) fn end(_link: &SqlLink) -> Ready<SqlOutcome> {
+        unavailable()
+    }
+
+    fn unavailable() -> Ready<SqlOutcome> {
+        ready(SqlOutcome {
+            failure: "UNAVAILABLE".to_owned(),
+            ..Default::default()
+        })
+    }
+}
+
+/// One Postgres connection of the client core, held across calls.
+#[client(object, ffi = false)]
+#[derive(Default)]
+pub struct SqlSession {
+    link: sql_link::SqlLink,
+}
+
+#[client(object, surface = "sdk-runtime-sql", proto = generated::contract::sdk::v1, ffi = false)]
+impl SqlSession {
+    /// Opens the connection to the server at `url`, named `label` in the
+    /// host's loss reports.
+    #[export(local)]
+    pub async fn connect_sql(
+        &self,
+        url: String,
+        label: String,
+    ) -> Result<generated::contract::sdk::v1::SqlOutcome, Error> {
+        Ok(sql_link::connect(&self.link, &url, &label).await)
+    }
+
+    /// Runs one statement, giving up after `within_ms` milliseconds.
+    #[export(local)]
+    pub async fn query_sql(
+        &self,
+        sql: String,
+        params: &generated::contract::sdk::v1::SqlCells,
+        within_ms: u32,
+    ) -> Result<generated::contract::sdk::v1::SqlOutcome, Error> {
+        let within = std::time::Duration::from_millis(within_ms.into());
+        Ok(sql_link::query(&self.link, &sql, params, within).await)
+    }
+
+    /// Ends the connection and answers why it was lost, when it was.
+    #[export(local)]
+    pub async fn end_sql(&self) -> Result<generated::contract::sdk::v1::SqlOutcome, Error> {
+        Ok(sql_link::end(&self.link).await)
+    }
+}
+
+/// The door to [`SqlSession`]: a module of functions.
+#[client(surface = "sdk-runtime-sql", proto = generated::contract::sdk::v1)]
+pub mod sql_fixtures {
+    use super::SqlSession;
+
+    /// A session holding no connection yet. Nothing is sent.
+    #[export(sync, ffi = false)]
+    #[must_use]
+    pub fn sql_session() -> SqlSession {
+        SqlSession::default()
+    }
+}
+
 /// Arithmetic that needs no client: a module of functions.
 #[client(surface = "sdk-client-module", proto = generated::contract::sdk::v1)]
 pub mod digits {
@@ -1203,6 +1408,17 @@ pub mod digits {
         value
             .checked_mul(2)
             .ok_or_else(|| Error::invalid_argument(format!("twice {value} does not fit a u32")))
+    }
+}
+
+/// Arithmetic the package answers from its entry's result.
+#[client(surface = "sdk-root-members", proto = generated::contract::sdk::v1, root)]
+pub mod entry_digits {
+    /// Half of `value`, rounded down.
+    #[export(sync, args = generated::contract::sdk::v1::DoubledArgs, ffi = false)]
+    #[must_use]
+    pub fn halved(value: u32) -> u32 {
+        value / 2
     }
 }
 
@@ -1229,6 +1445,11 @@ mod tests {
         let size = NumbersClient::MAX_PAGE_SIZE;
         assert_eq!(NumbersClient::clamp(size, 1, size), size);
         assert_eq!(NumbersClient::clamp(size + 1, 1, size), size);
+    }
+
+    #[test]
+    fn the_root_module_halves_a_value_rounding_down() {
+        assert_eq!(entry_digits::halved(43), 21);
     }
 
     #[test]
@@ -1577,6 +1798,23 @@ mod tests {
         let other = stored("http://localhost:8081", &durable, &tab);
         assert_eq!(other.recalled_widget_name("w1".to_owned()).unwrap(), "");
         assert_eq!(other.draft().unwrap(), "");
+    }
+
+    #[test]
+    fn a_native_sql_session_answers_every_call_unavailable() {
+        let session = sql_fixtures::sql_session();
+        let url = "postgres://localhost:5432/postgres".to_owned();
+        let connected = session.connect_sql(url, "native".to_owned()).now_or_never();
+        let queried = session
+            .query_sql("SELECT 1".to_owned(), &Default::default(), 1_000)
+            .now_or_never();
+        let ended = session.end_sql().now_or_never();
+        for answer in [connected, queried, ended] {
+            let outcome = answer
+                .expect("a native answer is immediate")
+                .expect("a refusal travels in the outcome");
+            assert_eq!(outcome.failure, "UNAVAILABLE");
+        }
     }
 
     #[test]

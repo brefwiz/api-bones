@@ -10,6 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use cucumber::gherkin::Step;
 use cucumber::{World, given, then, when};
 
 #[path = "common/generator.rs"]
@@ -68,6 +69,10 @@ struct WrapperWorld {
     /// The crates whose export retains a host interface that declares no
     /// supertrait.
     host_retained: BTreeSet<String>,
+    /// Peer SDK crates the SPEC lists, each with its TypeScript packages.
+    peer_listed: BTreeMap<String, Vec<String>>,
+    /// Messages a crate's contract declares beyond what other steps write.
+    declared: BTreeMap<String, String>,
 }
 
 /// The fields of the eight-field message.
@@ -148,6 +153,12 @@ impl WrapperWorld {
                     "  other-{name}:\n    targets:\n      typescript:\n        packages: [\"{package}\"]\n"
                 ));
             }
+        }
+        for (krate, packages) in &self.peer_listed {
+            let packages = packages.join("\", \"");
+            spec.push_str(&format!(
+                "  s-{krate}:\n    targets:\n      rust:\n        packages: [\"{krate}\"]\n      typescript:\n        packages: [\"{packages}\"]\n"
+            ));
         }
         spec.push_str("---\n");
         let root = self.root();
@@ -295,7 +306,7 @@ impl WrapperWorld {
 
     /// The messages the crate's exports take, beyond its options.
     fn messages(&self, name: &str) -> String {
-        let mut text = String::new();
+        let mut text = self.declared.get(name).cloned().unwrap_or_default();
         if !self.optional_exports.is_empty() {
             text.push_str("message OptionalArgs {\n  optional string label = 1;\n}\n");
         }
@@ -355,16 +366,26 @@ impl WrapperWorld {
         let descriptor = root.join("contract.fds");
         let protos = root.join("proto");
         fs::create_dir_all(protos.join("acme/v1")).expect("a proto directory");
+        let messages = self.messages(name);
+        let vocabulary = if messages.contains("(bones.v1.") {
+            "import \"bones/v1/annotations.proto\";\n"
+        } else {
+            ""
+        };
         fs::write(
             protos.join("acme/v1/acme.proto"),
             format!(
-                "syntax = \"proto3\";\npackage acme.v1;\nimport \"google/protobuf/empty.proto\";\nimport \"google/protobuf/wrappers.proto\";\nmessage Empty {{}}\n{}{}",
+                "syntax = \"proto3\";\npackage acme.v1;\nimport \"google/protobuf/empty.proto\";\nimport \"google/protobuf/wrappers.proto\";\n{vocabulary}message Empty {{}}\n{}{messages}",
                 self.options.get(name).map_or("", String::as_str),
-                self.messages(name)
             ),
         )
         .expect("a proto");
-        let mut compiler = protox::Compiler::new([&protos]).expect("include paths");
+        let shipped = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../api-bones-protos/proto"
+        ));
+        let mut compiler =
+            protox::Compiler::new([protos.as_path(), shipped]).expect("include paths");
         compiler.include_imports(true);
         compiler
             .open_file("acme/v1/acme.proto")
@@ -415,6 +436,82 @@ fn track_in_output(world: &mut WrapperWorld, name: &str, relative: &str, text: &
     fs::create_dir_all(target.parent().expect("a parent")).expect("a directory");
     fs::write(&target, text).expect("a file");
     WrapperWorld::git(&out, &["add", relative]);
+}
+
+/// The docstring of `step`, as written in the feature.
+fn docstring(step: &Step) -> &str {
+    step.docstring.as_deref().expect("a docstring")
+}
+
+#[given(expr = "the crate {string} has the source")]
+fn given_source(world: &mut WrapperWorld, name: String, step: &Step) {
+    let path = world.root().join("crates").join(name).join("src/lib.rs");
+    fs::write(path, docstring(step)).expect("a source");
+}
+
+#[given(expr = "the contract of the crate {string} also declares")]
+fn given_declared(world: &mut WrapperWorld, name: String, step: &Step) {
+    let text = format!("{}\n", docstring(step).trim());
+    world.declared.entry(name).or_default().push_str(&text);
+}
+
+#[given(expr = "the workspace of the crate {string} holds the peer crate {string}")]
+fn given_peer_crate(world: &mut WrapperWorld, name: String, peer: String) {
+    let dir = world.root().join("crates").join(name);
+    let member = dir.join(&peer);
+    fs::create_dir_all(member.join("src")).expect("a peer crate");
+    fs::write(
+        member.join("Cargo.toml"),
+        format!("[package]\nname = \"{peer}\"\nversion = \"1.2.3\"\nedition = \"2024\"\n"),
+    )
+    .expect("a peer manifest");
+    fs::write(member.join("src/lib.rs"), "").expect("a peer source");
+    let cargo = dir.join("Cargo.toml");
+    let mut text = fs::read_to_string(&cargo).expect("a crate manifest");
+    if !text.contains("[dependencies]") {
+        text.push_str("[dependencies]\n");
+    }
+    text.push_str(&format!("{peer} = {{ path = \"{peer}\" }}\n"));
+    // A path dependency is a workspace member only under a `[workspace]`.
+    if !text.contains("[workspace]") {
+        text = format!("[workspace]\n{text}");
+    }
+    fs::write(&cargo, text).expect("a crate manifest");
+    lock(&dir);
+}
+
+#[given(expr = "the SPEC lists the peer crate {string} for the TypeScript package {string}")]
+fn given_peer_listed(world: &mut WrapperWorld, peer: String, package: String) {
+    world.peer_listed.entry(peer).or_default().push(package);
+}
+
+#[given("the service directory is a git repository")]
+fn given_service_repository(world: &mut WrapperWorld) {
+    let root = world.root();
+    WrapperWorld::git(&root, &["init", "-q"]);
+}
+
+#[given(expr = "the service repository tracks the package.json of the peer {string} at {string}")]
+fn given_peer_manifest(world: &mut WrapperWorld, package: String, directory: String) {
+    let root = world.root();
+    fs::create_dir_all(root.join(&directory)).expect("a peer directory");
+    let manifest = format!("{directory}/package.json");
+    fs::write(root.join(&manifest), format!("{{\"name\":\"{package}\"}}")).expect("a manifest");
+    WrapperWorld::git(&root, &["add", &manifest]);
+}
+
+#[when(expr = "the {string} wrapper of the crate {string} is generated over its bindings")]
+fn when_native(world: &mut WrapperWorld, language: String, name: String) {
+    let (file, text, package) = match language.as_str() {
+        "kotlin" => (
+            "acme.kt",
+            "package uniffi.acme\n\nclass FfiHandle\n",
+            "com.acme.alpha",
+        ),
+        "swift" => ("acme.swift", "public class FfiHandle {}\n", "AcmeAlpha"),
+        other => panic!("no native wrapper `{other}`"),
+    };
+    generate_native(world, &language, &name, file, text, package);
 }
 
 #[given(expr = "the output of the crate {string} tracks the hand-written file {string}")]
@@ -635,6 +732,19 @@ fn when_leaked(world: &mut WrapperWorld, language: String, name: String) {
         ),
         other => panic!("no native wrapper `{other}`"),
     };
+    generate_native(world, &language, &name, file, text, package);
+}
+
+/// Generates the `language` wrapper of the crate `name`, listed as `package`,
+/// over one bindings file.
+fn generate_native(
+    world: &mut WrapperWorld,
+    language: &str,
+    name: &str,
+    file: &str,
+    text: &str,
+    package: &str,
+) {
     let root = world.root();
     let bindings = root.join("bindings");
     fs::create_dir_all(&bindings).expect("a bindings directory");
@@ -647,7 +757,7 @@ fn when_leaked(world: &mut WrapperWorld, language: String, name: String) {
         ),
     )
     .expect("a SPEC");
-    // The leak is refused before the descriptor set is held to the exports.
+    // Each refusal comes before the descriptor set is held to the exports.
     let protos = root.join("leak-proto");
     fs::create_dir_all(&protos).expect("a proto directory");
     fs::write(
@@ -660,8 +770,8 @@ fn when_leaked(world: &mut WrapperWorld, language: String, name: String) {
     let descriptor = root.join("leak.binpb");
     fs::write(&descriptor, compiler.encode_file_descriptor_set()).expect("a descriptor set");
     let output = generator_command()
-        .args(["wrapper", &language, "--crate"])
-        .arg(root.join("crates").join(&name))
+        .args(["wrapper", language, "--crate"])
+        .arg(root.join("crates").join(name))
         .arg("--spec")
         .arg(&spec)
         .arg("--descriptor")
@@ -673,7 +783,7 @@ fn when_leaked(world: &mut WrapperWorld, language: String, name: String) {
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
         .output()
         .expect("the generator runs");
-    world.outcomes.insert(name, output);
+    world.outcomes.insert(name.to_owned(), output);
 }
 
 /// Every file at or under `path`.
@@ -969,7 +1079,9 @@ fn then_refused(world: &mut WrapperWorld, message: String) {
     let output = world.outcomes.values().next().expect("a generation ran");
     assert!(!output.status.success(), "the generation succeeded");
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains(&message), "{stderr}");
+    // The backtrace would push the other failures out of the kept log tail.
+    let error = stderr.split("Stack backtrace:").next().unwrap_or_default();
+    assert!(stderr.contains(&message), "{error}");
 }
 
 #[then(expr = "the refusal names {string}")]
