@@ -110,6 +110,18 @@ export class NumbersClient {
       sink,
     });
   }
+
+  /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. */
+  static async open(session: SdkSession, opts?: ApiBonesSdkOptions): Promise<NumbersClient> {
+    const baseUrl = opts?.baseUrl ?? pageOrigin();
+    const wasm = await init();
+    try {
+      const host = hostOf(session, sink);
+      return new NumbersClient(wasm.api_bones__NumbersClient.api_bones__NumbersClient__new(baseUrl, host, toBinary(NumbersOptionsSchema, create(NumbersOptionsSchema, { defaultPageSize: opts?.defaultPageSize })), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
 }
 
 export class WidgetsClient {
@@ -271,6 +283,18 @@ export class WidgetsClient {
       (bytes) => decodeBatchChunk(bytes, WidgetSchema),
       mapError,
     );
+  }
+
+  /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. */
+  static async open(session: SdkSession, opts?: ApiBonesSdkOptions): Promise<WidgetsClient> {
+    const baseUrl = opts?.baseUrl ?? pageOrigin();
+    const wasm = await init();
+    try {
+      const host = hostOf(session, sink);
+      return new WidgetsClient(wasm.api_bones__WidgetsClient.api_bones__WidgetsClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
   }
 }
 
@@ -494,6 +518,18 @@ export class EventsClient {
       mapError,
     );
   }
+
+  /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. */
+  static async open(session: SdkSession, opts?: ApiBonesSdkOptions): Promise<EventsClient> {
+    const baseUrl = opts?.baseUrl ?? pageOrigin();
+    const wasm = await init();
+    try {
+      const host = hostOf(session, sink);
+      return new EventsClient(wasm.api_bones__EventsClient.api_bones__EventsClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
 }
 
 const HeldCredentialFinalizer = new FinalizationRegistry<Uint8Array>((handle) => {
@@ -648,6 +684,18 @@ export class SessionClient {
     try {
       const bytes = await this.#wasm.api_bones__SessionClient__who_am_i(request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
       return fromBinary(StringValueSchema, bytes).value;
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
+
+  /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. */
+  static async open(session: SdkSession, opts?: ApiBonesSdkOptions): Promise<SessionClient> {
+    const baseUrl = opts?.baseUrl ?? pageOrigin();
+    const wasm = await init();
+    try {
+      const host = hostOf(session, sink);
+      return new SessionClient(wasm.api_bones__SessionClient.api_bones__SessionClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));
     } catch (rejection) {
       throw mapError(rejection);
     }

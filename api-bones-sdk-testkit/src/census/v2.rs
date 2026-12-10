@@ -10,7 +10,7 @@
 //! scenario with the operations it must execute and the idioms the target must
 //! have passed; [`render_manifest`] writes it from the compiled program.
 //!
-//! A target is green only when all seven rules hold (checked by
+//! A target is green only when all eight rules hold (checked by
 //! `scripts/sdk-evidence-check.py` here and by the closure runner):
 //!
 //! 1. `run.target` and `run.package` equal the declared target and the
@@ -22,6 +22,8 @@
 //! 6. Every canary is red at its designated operation by assertion, and
 //!    nothing else failed.
 //! 7. `run.manifest_sha256` is the SHA-256 of the committed manifest.
+//! 8. Each When block of the manifest lists exactly one export call, and the
+//!    evidence passed that operation at its index.
 //!
 //! Missing evidence, an empty discovery or a skip is red.
 
@@ -36,7 +38,7 @@ use crate::program::{By, Op};
 pub const EVIDENCE_SCHEMA: &str = "bones.sdk.evidence.v2";
 
 /// The schema of the manifest.
-pub const MANIFEST_SCHEMA: &str = "bones.sdk.manifest.v1";
+pub const MANIFEST_SCHEMA: &str = "bones.sdk.manifest.v2";
 
 /// The kind of every suite that writes this evidence.
 pub const LANE_KIND: &str = "generated-native";
@@ -627,6 +629,12 @@ pub struct ManifestOp {
     pub kind: OpKind,
     /// The idiom it exercises, when it exercises one.
     pub idiom: Option<String>,
+    /// The index of its step inside the scenario.
+    pub step: usize,
+    /// The When block of its step, when it is in one.
+    pub when_block: Option<usize>,
+    /// Whether it is the export call its When block counts.
+    pub call: bool,
 }
 
 /// A scenario of the manifest.
@@ -655,6 +663,15 @@ pub enum ManifestError {
     Designated(String),
     /// An operation names an idiom outside [`required_idioms`].
     Idiom(String),
+    /// A When block does not hold exactly one export call.
+    WhenCalls {
+        /// `feature/slug`.
+        at: String,
+        /// The ordinal of the block in its scenario.
+        block: usize,
+        /// The export calls it holds.
+        n: usize,
+    },
 }
 
 impl fmt::Display for ManifestError {
@@ -664,6 +681,10 @@ impl fmt::Display for ManifestError {
             Self::Silent(at) => write!(f, "{at} holds no sdk operation"),
             Self::Designated(at) => write!(f, "{at} designates no expect operation"),
             Self::Idiom(idiom) => write!(f, "{idiom} is not an idiom the manifest requires"),
+            Self::WhenCalls { at, block, n } => write!(
+                f,
+                "{at}: When block {block} makes {n} export calls, not exactly one"
+            ),
         }
     }
 }
@@ -735,6 +756,15 @@ pub fn render_manifest_scoped(
         {
             return Err(ManifestError::Designated(at));
         }
+        let mut calls = std::collections::BTreeMap::new();
+        for op in &scenario.ops {
+            if let Some(block) = op.when_block {
+                *calls.entry(block).or_insert(0) += usize::from(op.call);
+            }
+        }
+        if let Some((&block, &n)) = calls.iter().find(|&(_, &n)| n != 1) {
+            return Err(ManifestError::WhenCalls { at, block, n });
+        }
         let mut ops = Vec::new();
         for op in &scenario.ops {
             if let Some(idiom) = &op.idiom
@@ -743,10 +773,14 @@ pub fn render_manifest_scoped(
                 return Err(ManifestError::Idiom(idiom.clone()));
             }
             ops.push(format!(
-                "{{\"op\": {}, \"kind\": {}, \"idiom\": {}}}",
+                "{{\"op\": {}, \"kind\": {}, \"idiom\": {}, \"step\": {}, \"when_block\": {}, \"call\": {}}}",
                 json(&op.op),
                 json(op.kind.as_str()),
                 opt(op.idiom.as_deref()),
+                op.step,
+                op.when_block
+                    .map_or_else(|| "null".to_owned(), |block| block.to_string()),
+                op.call,
             ));
         }
         let canary = scenario
@@ -775,7 +809,7 @@ pub fn render_manifest_scoped(
 #[must_use]
 pub fn idiom_of(op: &Op) -> Option<&'static str> {
     Some(match op {
-        Op::Call { .. } | Op::ObjectOpen { .. } => "await",
+        Op::Call { .. } | Op::CallUntilRefused { .. } | Op::ObjectOpen { .. } => "await",
         Op::CallConcurrent { .. } => "concurrent",
         Op::ListOpen { .. } | Op::ListNext { .. } => "list",
         Op::ListFirstPage { .. } => "first_page",
@@ -1089,7 +1123,38 @@ mod tests {
             op: op.into(),
             kind,
             idiom: idiom.map(str::to_owned),
+            step: 0,
+            when_block: None,
+            call: false,
         }
+    }
+
+    #[test]
+    fn a_when_block_that_does_not_make_exactly_one_export_call_is_refused() {
+        let within = |call| ManifestOp {
+            when_block: Some(0),
+            call,
+            ..mop("call", OpKind::Sdk, None)
+        };
+        let render = |ops| render_manifest(&[mscenario("s", ops, None)]);
+        for (ops, n) in [
+            (vec![within(false)], 0),
+            (vec![within(true), within(true)], 2),
+        ] {
+            assert_eq!(
+                render(ops),
+                Err(ManifestError::WhenCalls {
+                    at: "sdk_call/s".into(),
+                    block: 0,
+                    n
+                })
+            );
+        }
+        let text = render(vec![within(false), within(true)]).expect("one call");
+        assert!(
+            text.contains("\"step\": 0, \"when_block\": 0, \"call\": true}"),
+            "{text}"
+        );
     }
 
     fn mscenario(slug: &str, ops: Vec<ManifestOp>, canary: Option<usize>) -> ManifestScenario {
@@ -1117,7 +1182,7 @@ mod tests {
         assert_eq!(one, render_manifest(&[a, b]).expect("manifest"));
         assert!(
             one.starts_with(
-                "{\n  \"schema\": \"bones.sdk.manifest.v1\",\n  \"idioms\": [\"await\""
+                "{\n  \"schema\": \"bones.sdk.manifest.v2\",\n  \"idioms\": [\"await\""
             )
         );
         assert!(one.ends_with("  ]\n}\n"));

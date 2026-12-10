@@ -267,11 +267,30 @@ impl SpanSink for Recorder {
 /// The clients of the test service, opened from one caller's env. They are the
 /// lane proxies, so each call crosses the installed lane and runs on the real
 /// client where none is installed.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Sdk {
-    numbers: NumbersClientProxy,
-    widgets: WidgetsClientProxy,
-    events: EventsClientProxy,
+    numbers: Option<NumbersClientProxy>,
+    widgets: Option<WidgetsClientProxy>,
+    events: Option<EventsClientProxy>,
+}
+
+impl Sdk {
+    fn numbers(&self) -> Result<&NumbersClientProxy, Error> {
+        self.numbers.as_ref().ok_or_else(|| unopened("numbers"))
+    }
+
+    fn widgets(&self) -> Result<&WidgetsClientProxy, Error> {
+        self.widgets.as_ref().ok_or_else(|| unopened("widgets"))
+    }
+
+    fn events(&self) -> Result<&EventsClientProxy, Error> {
+        self.events.as_ref().ok_or_else(|| unopened("events"))
+    }
+}
+
+/// The refusal of a call to a client that was not opened.
+fn unopened(client: &str) -> Error {
+    Error::invalid_argument(format!("the {client} client was not opened"))
 }
 
 /// A list the backend holds: the two lists of the test service.
@@ -520,11 +539,11 @@ async fn in_trace<F: Future>(traceparent: Option<&str>, future: F) -> F::Output 
 async fn unary(sdk: Sdk, client: Client, method: String, args: Value) -> Result<Outcome, Error> {
     match (client, method.as_str()) {
         (Client::Widgets, "get_widget") => {
-            let widget = Box::pin(sdk.widgets.get_widget(text(&args, "id")?)).await?;
+            let widget = Box::pin(sdk.widgets()?.get_widget(text(&args, "id")?)).await?;
             Ok(widget_value(&widget))
         }
         (Client::Widgets, "live_views") => Ok(Outcome::Static {
-            value: json!(sdk.widgets.live_views()),
+            value: json!(sdk.widgets()?.live_views()),
         }),
         _ => Err(Error::invalid_argument(format!(
             "`{method}` of {client:?} is not a unary call of the surface"
@@ -722,6 +741,17 @@ impl DirectBackend {
         base: Base,
         default_page_size: Option<u32>,
     ) -> Result<Outcome, Error> {
+        let url = self.url_of(base)?;
+        Ok(self.hold_opened(id, self.open_clients(url, default_page_size)))
+    }
+
+    /// Opens the one client `client` at `base` and holds it as the SDK `id`.
+    fn open_client(&self, id: &OpId, base: Base, client: Client) -> Result<Outcome, Error> {
+        let url = self.url_of(base)?;
+        Ok(self.hold_opened(id, self.open_one(url, client)))
+    }
+
+    fn url_of(&self, base: Base) -> Result<&str, Error> {
         let url = match base {
             Base::Server => Some(self.base_url.as_str()),
             Base::Alt => Some(self.alt_base_url.as_str()),
@@ -729,8 +759,12 @@ impl DirectBackend {
             Base::FleetHttps => Some(FLEET_HTTPS),
             Base::None => None,
         };
-        let url = url.ok_or_else(|| Error::invalid_argument("no page origin; pass baseUrl"))?;
-        match self.open_clients(url, default_page_size) {
+        url.ok_or_else(|| Error::invalid_argument("no page origin; pass baseUrl"))
+    }
+
+    /// Keeps the SDK `id`, or the refusal its calls answer.
+    fn hold_opened(&self, id: &OpId, opened: Result<Sdk, Error>) -> Outcome {
+        match opened {
             Ok(sdk) => {
                 locked(&self.held).remove(id);
                 locked(&self.sdks).insert(id.clone(), sdk);
@@ -740,7 +774,18 @@ impl DirectBackend {
                 locked(&self.held).insert(id.clone(), Held::Refused(error));
             }
         }
-        Ok(Outcome::Opened)
+        Outcome::Opened
+    }
+
+    fn open_one(&self, url: &str, client: Client) -> Result<Sdk, Error> {
+        let env = self.env();
+        let mut sdk = Sdk::default();
+        match client {
+            Client::Numbers => sdk.numbers = Some(NumbersClientProxy::new(url, env)?),
+            Client::Widgets => sdk.widgets = Some(WidgetsClientProxy::new(url, env)?),
+            Client::Events => sdk.events = Some(EventsClientProxy::new(url, env)?),
+        }
+        Ok(sdk)
     }
 
     /// The clients of the test service at `url`. The constructors refuse a
@@ -751,15 +796,16 @@ impl DirectBackend {
             default_page_size,
             ..NumbersOptions::default()
         };
+        let numbers = NumbersClientProxy::new(url, env.clone())?.with_options(
+            &options,
+            |client, options| {
+                Ok::<_, Error>(client.with_default_page_size(options.default_page_size))
+            },
+        )?;
         let sdk = Sdk {
-            numbers: NumbersClientProxy::new(url, env.clone())?.with_options(
-                &options,
-                |client, options| {
-                    Ok::<_, Error>(client.with_default_page_size(options.default_page_size))
-                },
-            )?,
-            widgets: WidgetsClientProxy::new(url, env.clone())?,
-            events: EventsClientProxy::new(url, env)?,
+            numbers: Some(numbers),
+            widgets: Some(WidgetsClientProxy::new(url, env.clone())?),
+            events: Some(EventsClientProxy::new(url, env)?),
         };
         Ok(sdk)
     }
@@ -834,9 +880,14 @@ impl DirectBackend {
             ..CallCtx::current()
         };
         let pages = CallCtx::with(ctx, || match (client, method.as_str()) {
-            (Client::Numbers, "list") => Ok(Pages::Numbers(Arc::new(sdk.numbers.list(*page_size)))),
-            (Client::Widgets, "list_widget_parts") => text(args, "widget_id").map(|widget| {
-                Pages::Parts(Arc::new(sdk.widgets.list_widget_parts(widget, *page_size)))
+            (Client::Numbers, "list") => sdk
+                .numbers()
+                .map(|numbers| Pages::Numbers(Arc::new(numbers.list(*page_size)))),
+            (Client::Widgets, "list_widget_parts") => sdk.widgets().and_then(|widgets| {
+                let widget = text(args, "widget_id")?;
+                Ok(Pages::Parts(Arc::new(
+                    widgets.list_widget_parts(widget, *page_size),
+                )))
             }),
             _ => Err(Error::invalid_argument(format!(
                 "`{method}` of {client:?} is not a list of the surface"
@@ -879,7 +930,7 @@ impl DirectBackend {
     async fn stream(&self, op: &Op) -> Result<Outcome, Error> {
         match op {
             Op::BatchOpen { id, sdk, ids } => {
-                let batch = self.sdk(sdk)?.widgets.batch_get_widgets(ids.clone());
+                let batch = self.sdk(sdk)?.widgets()?.batch_get_widgets(ids.clone());
                 Ok(self.keep(id, Held::Batch(Arc::new(batch))))
             }
             Op::BatchRead { of, .. } => match self.held(of)? {
@@ -887,7 +938,7 @@ impl DirectBackend {
                 _ => Err(Error::invalid_argument(format!("`{of}` is not a batch"))),
             },
             Op::WatchOpen { id, sdk, ticks } => {
-                let events = self.sdk(sdk)?.events;
+                let events = self.sdk(sdk)?.events()?.clone();
                 let trace = self.trace_of(None);
                 let watch = Box::pin(in_trace(trace.as_deref(), events.watch(*ticks))).await;
                 Ok(self.keep(id, Held::Watch(Arc::new(watch))))
@@ -928,7 +979,7 @@ impl DirectBackend {
                     (Client::Widgets, "open_view") => {
                         Box::pin(in_trace(
                             trace.as_deref(),
-                            sdk.widgets.open_view(text(args, "id")?),
+                            sdk.widgets()?.open_view(text(args, "id")?),
                         ))
                         .await?
                     }
@@ -1059,7 +1110,7 @@ impl DirectBackend {
             (Held::View(view), "watch_view") => {
                 let ticks = number(args, "ticks")?;
                 let trace = self.trace_of(None);
-                let watching = sdk.widgets.watch_view(&view, ticks);
+                let watching = sdk.widgets()?.watch_view(&view, ticks);
                 let watch = Box::pin(in_trace(trace.as_deref(), watching)).await;
                 Ok(self.keep(id, Held::Watch(Arc::new(watch))))
             }
@@ -1083,7 +1134,7 @@ impl DirectBackend {
         };
         match (client, method, self.object(first)?, self.object(second)?) {
             (Client::Widgets, "same_widget", Held::View(a), Held::View(b)) => Ok(Outcome::Static {
-                value: json!(sdk.widgets.same_widget(&a, &b)),
+                value: json!(sdk.widgets()?.same_widget(&a, &b)),
             }),
             _ => Err(Error::invalid_argument(format!(
                 "`{method}` of {client:?} does not take these objects"
@@ -1137,6 +1188,7 @@ impl DirectBackend {
                 base,
                 default_page_size,
             } => self.open(id, *base, *default_page_size),
+            Op::OpenClient { id, base, client } => self.open_client(id, *base, *client),
             Op::Call { .. } | Op::CallConcurrent { .. } => Box::pin(self.call(op)).await,
             Op::Sync { function, args, .. } => sync(*function, args),
             Op::HostRemember { sdk, widget, .. } => {
@@ -1144,7 +1196,7 @@ impl DirectBackend {
                 // the export is refused with `HOST_CAPABILITY_UNAVAILABLE`
                 // before it sends anything.
                 let sdk = self.sdk(sdk)?;
-                let widget = Box::pin(sdk.widgets.remember_widget(widget.clone())).await?;
+                let widget = Box::pin(sdk.widgets()?.remember_widget(widget.clone())).await?;
                 Ok(widget_value(&widget))
             }
             Op::ListOpen { .. } => self.open_list(op),
@@ -2376,6 +2428,7 @@ mod tests {
             title: "s".to_owned(),
             line: 1,
             steps: vec![api_bones_sdk_testkit::program::StepProgram {
+                when_block: None,
                 text: "a step".to_owned(),
                 kind: api_bones_sdk_testkit::program::Kind::Sdk,
                 ops,

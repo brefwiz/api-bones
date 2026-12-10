@@ -1,8 +1,8 @@
 {
   "schema": "bones.sdk.golden.v1",
   "recorded_by": "direct",
-  "program_sha256": "5d87489f2810da9f5bf8ba7eb7fd8c62421a202eb5236d4c78cdfb544078f999",
-  "fixture_sha256": "12f4964fd7c963bfd0dce5c374ab2663360fe1b83562ff0e1ab4939458921ce1",
+  "program_sha256": "7029e035966fd3bcf3b69b53f6166a1067dcbba47fc2313963fde9c21a5be69f",
+  "fixture_sha256": "ad76c361a7954596b29acc01ce4f296d31269f3aba8453fceee6da45991a9e71",
   "feature": "sdk_error_catalogs",
   "line": 29,
   "title": "A service code its catalog does not carry renders from its platform code",

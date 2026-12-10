@@ -176,6 +176,23 @@ fn batch_holds(got: &Outcome, want: &Value, in_order: bool) -> Result<(), String
     Ok(())
 }
 
+/// Every call of `all` holds `each`. With `answered`, exactly that many calls
+/// were answered and the one after them, the last, was refused.
+fn calls_hold(all: &[Outcome], each: &Value, answered: Option<u32>) -> Result<(), String> {
+    let held = match answered {
+        None => all,
+        Some(count) => match all.split_last() {
+            Some((last, before)) if last.refusal().is_some() => {
+                same("calls before the refusal", &before.len(), &(count as usize))?;
+                before
+            }
+            _ => return Err(format!("the last call was not refused: {all:?}")),
+        },
+    };
+    held.iter()
+        .try_for_each(|one| fields_hold(value_fields(one, "a call")?, each))
+}
+
 /// Judges `op` when it is an expectation over outcomes alone; `None` when it
 /// is not one (the interpreter judges the rest, or runs it).
 #[must_use]
@@ -185,11 +202,9 @@ pub fn judge(op: &Op, state: &State) -> Option<Result<(), String>> {
             .outcome(of)
             .and_then(|o| value_fields(o, of))
             .and_then(|got| fields_hold(got, fields)),
-        Op::ExpectValues { of, each } => state.outcome(of).and_then(|o| match o {
-            Outcome::Values { of: all } => all
-                .iter()
-                .try_for_each(|one| fields_hold(value_fields(one, "a call")?, each)),
-            other => Err(format!("not concurrent calls: {other:?}")),
+        Op::ExpectValues { of, each, answered } => state.outcome(of).and_then(|o| match o {
+            Outcome::Values { of: all } => calls_hold(all, each, *answered),
+            other => Err(format!("not a list of calls: {other:?}")),
         }),
         Op::ExpectStatic { of, eq } => state.outcome(of).and_then(|o| match o {
             Outcome::Static { value } => same("static answer", value, eq),
@@ -605,6 +620,7 @@ mod judgement_tests {
                 &Op::ExpectValues {
                     of: of.into(),
                     each,
+                    answered: None,
                 },
                 &state,
             )
@@ -616,11 +632,30 @@ mod judgement_tests {
         );
         assert_eq!(
             each("one", json!({})),
-            Err(format!("not concurrent calls: {:?}", state.outcomes["one"]))
+            Err(format!("not a list of calls: {:?}", state.outcomes["one"]))
         );
         assert_eq!(
             each("bad", json!({})),
             Err("`a call` was refused: BUSY".to_owned())
+        );
+
+        let answered = |of: &str, count: u32| {
+            verdict(
+                &Op::ExpectValues {
+                    of: of.into(),
+                    each: json!({}),
+                    answered: Some(count),
+                },
+                &state,
+            )
+        };
+        assert_eq!(answered("bad", 0), Ok(()));
+        assert_eq!(
+            answered("bad", 1),
+            Err("calls before the refusal: expected 1, got 0".to_owned())
+        );
+        assert!(
+            answered("all", 2).is_err_and(|red| red.starts_with("the last call was not refused: "))
         );
     }
 

@@ -879,5 +879,8 @@ ci-sdk-autogenerate: ts-types-generate ## Generate canonical TypeScript typed-fi
 	: 'writes on build once connect is built.'
 	cd api-bones-connect-ts && npm install --no-audit --no-fund && npm run build
 	cd api-bones-test-service-ts && npm install --no-audit --no-fund && npm run build
-	$(SDK_GEN) wrapper build-ts --crate tests/l2 --descriptor api-bones-test-service-ts/dist/contract.binpb --out api-bones-test-service-sdk-ts
-	$(SDK_GEN) wrapper build-ts --crate tests/l2-opener --descriptor api-bones-test-service-ts/dist/contract.binpb --out api-bones-test-service-opener-ts
+	: 'Both wrappers build even when one is refused, so one run states every size record to commit.'
+	rc=0; \
+	$(SDK_GEN) wrapper build-ts --crate tests/l2 --descriptor api-bones-test-service-ts/dist/contract.binpb --out api-bones-test-service-sdk-ts || rc=1; \
+	$(SDK_GEN) wrapper build-ts --crate tests/l2-opener --descriptor api-bones-test-service-ts/dist/contract.binpb --out api-bones-test-service-opener-ts || rc=1; \
+	exit $$rc

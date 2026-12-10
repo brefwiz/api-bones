@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Proves the evidence check goes red for each of the seven rules, and stays
+"""Proves the evidence check goes red for each of the eight rules, and stays
 green on evidence that holds them all."""
 
 import copy
@@ -115,6 +115,24 @@ class RulesTest(unittest.TestCase):
     def test_rule_7_the_manifest_is_the_committed_one(self) -> None:
         self.assert_red(run(mutate(evidence(), "run", manifest_sha256="00")), "rule 7")
         self.assert_red(run(evidence(), text=TEXT + " "), "rule 7")
+
+    def test_rule_8_each_when_block_passes_its_one_export_call(self) -> None:
+        def blocked(*calls: bool) -> tuple[dict[str, Any], str]:
+            manifest = copy.deepcopy(MANIFEST)
+            for op, call in zip(manifest["scenarios"][0]["ops"], calls):
+                op.update(when_block=0, call=call)
+            return manifest, json.dumps(manifest, indent=2) + "\n"
+
+        def judge(lines: list[dict[str, Any]], *calls: bool) -> list[str]:
+            manifest, text = blocked(*calls)
+            lines = mutate(lines, "run", manifest_sha256=hashlib.sha256(text.encode()).hexdigest())
+            return run(lines, manifest=manifest, text=text)
+
+        self.assertEqual(judge(evidence(), True, False), [])
+        self.assert_red(judge(evidence(), False, False), "rule 8: a When block 0 lists 0 export calls")
+        self.assert_red(judge(evidence(), True, True), "rule 8: a When block 0 lists 2 export calls")
+        for fields in ({"op": "walk"}, {"result": "fail"}, {"op_index": 7}):
+            self.assert_red(judge(mutate(evidence(), "op", **fields), True, False), "rule 8: a When block 0 did not pass its call")
 
     def test_the_summary_and_malformed_lines_are_held_too(self) -> None:
         self.assert_red(run(mutate(evidence(), "summary", passed=1)), "the summary")

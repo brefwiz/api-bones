@@ -56,9 +56,10 @@
 # `SDK targets`, 7; SPEC.md blob be2f217d8425d51cde7d0133c735937273620beb,
 # re-pinned 2026-12-06 from a453667a with no row changed).
 # rust has no emitter and no table (direct backend, cucumber); each of the
-# six others has one table. kotlin, swift, python and go carry the 57 row keys;
-# typescript and dart carry 55, with no `list_call.close` and no
-# `idiom.scoped_close` (C5 B2: no scoped close member). java has no target
+# six others has one table. kotlin, swift, python and go carry the 60 row keys;
+# typescript carries 58 and dart 55, with no `list_call.close` and no
+# `idiom.scoped_close` (C5 B2: no scoped close member); dart has no
+# `open.<client>` row until its own lock. java has no target
 # (G3) and is owed to A4.
 
 schema = "bones.sdk.members.v1"
@@ -96,6 +97,21 @@ src = "C1"
 member = "defaultPageSize"
 sig = "`data class ApiBonesSdkOptions(val defaultPageSize: UInt? = null)`"
 src = "C1"
+
+[kotlin."open.widgets"]
+member = "WidgetsClient.open"
+sig = "`fun open(host, baseUrl, options)`"
+src = "C10"
+
+[kotlin."open.numbers"]
+member = "NumbersClient.open"
+sig = "`fun open(host, baseUrl, options)`"
+src = "C10"
+
+[kotlin."open.events"]
+member = "EventsClient.open"
+sig = "`fun open(host, baseUrl, options)`"
+src = "C10"
 
 [kotlin."client.numbers"]
 member = "numbersClient"
@@ -390,6 +406,21 @@ member = "defaultPageSize"
 sig = "`apiBonesSdk(session, { baseUrl?, defaultPageSize? })`"
 src = "C1"
 
+[typescript."open.widgets"]
+member = "WidgetsClient.open"
+sig = "`static async open(session, opts?)`"
+src = "C10"
+
+[typescript."open.numbers"]
+member = "NumbersClient.open"
+sig = "`static async open(session, opts?)`"
+src = "C10"
+
+[typescript."open.events"]
+member = "EventsClient.open"
+sig = "`static async open(session, opts?)`"
+src = "C10"
+
 [typescript."client.numbers"]
 member = "numbersClient"
 sig = "`readonly numbersClient`"
@@ -667,6 +698,21 @@ src = "C1"
 member = "defaultPageSize"
 sig = "`struct ApiBonesSdkOptions: Sendable { var defaultPageSize: UInt32? }`"
 src = "C1"
+
+[swift."open.widgets"]
+member = "WidgetsClient.open"
+sig = "`static func open(host:baseUrl:options:)`"
+src = "C10"
+
+[swift."open.numbers"]
+member = "NumbersClient.open"
+sig = "`static func open(host:baseUrl:options:)`"
+src = "C10"
+
+[swift."open.events"]
+member = "EventsClient.open"
+sig = "`static func open(host:baseUrl:options:)`"
+src = "C10"
 
 [swift."client.numbers"]
 member = "numbersClient"
@@ -1248,6 +1294,21 @@ member = "default_page_size"
 sig = "default_page_size: Optional[int] = None"
 src = "C1"
 
+[python."open.widgets"]
+member = "WidgetsClientFfi"
+sig = "`WidgetsClientFfi(base_url, host, options)`"
+src = "C10"
+
+[python."open.numbers"]
+member = "NumbersClientFfi"
+sig = "`NumbersClientFfi(base_url, host, options)`"
+src = "C10"
+
+[python."open.events"]
+member = "EventsClientFfi"
+sig = "`EventsClientFfi(base_url, host, options)`"
+src = "C10"
+
 [python."client.numbers"]
 member = "numbers_client"
 sig = "Python attributes `numbers_client`, `widgets_client`, `events_client`"
@@ -1546,6 +1607,21 @@ src = "C1"
 member = "WithDefaultPageSize"
 sig = "`WithDefaultPageSize(uint32) ClientOption`"
 src = "C1"
+
+[go."open.widgets"]
+member = "NewWidgetsClientFfi"
+sig = "`NewWidgetsClientFfi(baseUrl, host, options)`"
+src = "C10"
+
+[go."open.numbers"]
+member = "NewNumbersClientFfi"
+sig = "`NewNumbersClientFfi(baseUrl, host, options)`"
+src = "C10"
+
+[go."open.events"]
+member = "NewEventsClientFfi"
+sig = "`NewEventsClientFfi(baseUrl, host, options)`"
+src = "C10"
 
 [go."client.numbers"]
 member = "NumbersClient"

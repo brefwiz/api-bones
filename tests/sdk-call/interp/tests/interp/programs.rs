@@ -1206,7 +1206,7 @@ fn an_expectation_of_the_wrong_kind_of_outcome_says_what_it_found() {
         ),
         (
             json!([{"op": "expect.values", "of": "o1", "each": {}}]),
-            "not concurrent calls: Opened",
+            "not a list of calls: Opened",
         ),
     ];
     for (ops, text) in &cases {

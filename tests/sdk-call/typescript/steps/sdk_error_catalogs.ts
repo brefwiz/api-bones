@@ -10,12 +10,17 @@
  * loaded. `freshInstance` reports every module the instance imports below its
  * entry; the loading contract judges the `error-catalogs/<emitter>/<locale>`
  * chunks among them. No runtime member exists for observation.
+ *
+ * A load that has to stay pending is held at its chunks: each held chunk
+ * awaits the hold before it evaluates, so the load cannot settle until the
+ * step releases it, however the event loop is scheduled.
  */
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
 
-import { Before, Given, Then, When } from "@cucumber/cucumber";
+import { After, Before, Given, Then, When } from "@cucumber/cucumber";
 
 import { freshInstance } from "@brefwiz/fresh-instance";
 import { settle } from "./sdk_call.ts";
@@ -28,6 +33,49 @@ Before({ tags: "@sdk-call" }, function (this: SdkCallWorld, { pickle }) {
 });
 
 // --- a fresh module instance of the package, and the record of its chunk imports ---
+
+/** The URL of a locale chunk: its emitter, then its locale. */
+const CHUNK = /\/error-catalogs\/([^/]+)\/([^/]+?)\.generated\./;
+
+/** Held chunks: `chunks` counts them, `release` lets them evaluate. */
+interface ChunkHold {
+  readonly release: () => void;
+  /** Releases the chunks and takes the hook out. */
+  readonly end: () => void;
+  chunks: number;
+}
+
+const HOLD = "api-bones.catalog-chunk-hold";
+let chunkHold: ChunkHold | undefined;
+
+/** Holds every chunk of `locale` loaded from now on. */
+function holdChunksOf(locale: string): void {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  (globalThis as Record<symbol, unknown>)[Symbol.for(HOLD)] = promise;
+  const hooks = registerHooks({
+    load(url, context, nextLoad) {
+      const loaded = nextLoad(url, context);
+      if (CHUNK.exec(url)?.[2] !== locale) return loaded;
+      hold.chunks += 1;
+      const source = typeof loaded.source === "string" ? loaded.source : new TextDecoder().decode(loaded.source as Uint8Array);
+      return { ...loaded, source: `await globalThis[Symbol.for("${HOLD}")];\n${source}`, shortCircuit: true };
+    },
+  });
+  const hold: ChunkHold = {
+    release: resolve,
+    end: () => {
+      resolve();
+      hooks.deregister();
+    },
+    chunks: 0,
+  };
+  chunkHold = hold;
+}
+
+After({ tags: "@sdk-call" }, function () {
+  chunkHold?.end();
+  chunkHold = undefined;
+});
 
 async function instanceOf(this: SdkCallWorld): Promise<CatalogPackage> {
   if (this.catalogModule === undefined) {
@@ -45,7 +93,7 @@ async function importedChunks(world: SdkCallWorld): Promise<Record<string, numbe
   await instanceOf.call(world);
   const counts: Record<string, number> = {};
   for (const url of world.catalogImports) {
-    const named = /\/error-catalogs\/([^/]+)\/([^/]+?)\.generated\./.exec(url);
+    const named = CHUNK.exec(url);
     if (named === null) continue;
     const key = `${named[1]}/${named[2]}`;
     counts[key] = (counts[key] ?? 0) + 1;
@@ -181,9 +229,25 @@ When("the caller loads the error catalog {string}", async function (this: SdkCal
   assert.ok(answered.ok, `the load was refused: ${String(answered.ok ? "" : answered.error)}`);
 });
 
-When("the caller loads the error catalog {string} twice at once", async function (this: SdkCallWorld, locale: string) {
+Given("the caller is loading the error catalog {string}", async function (this: SdkCallWorld, locale: string) {
   const module = await instanceOf.call(this);
-  const answers = await Promise.all([settle(module.loadErrorCatalog(locale)), settle(module.loadErrorCatalog(locale))]);
+  holdChunksOf(locale);
+  this.catalogs.pending = settle(module.loadErrorCatalog(locale));
+});
+
+When("the caller loads the error catalog {string} while that load is pending", async function (this: SdkCallWorld, locale: string) {
+  const module = await instanceOf.call(this);
+  const first = this.catalogs.pending;
+  const hold = chunkHold;
+  assert.ok(first && hold, "a Given started a load held at its chunks");
+  const second = settle(module.loadErrorCatalog(locale));
+  const idle = Symbol("pending");
+  for (const load of [first, second]) {
+    assert.equal(await Promise.race([load, Promise.resolve(idle)]), idle, "both loads are pending at once");
+  }
+  hold.release();
+  const answers = await Promise.all([first, second]);
+  assert.ok(hold.chunks > 0, "the loads waited on held chunks");
   for (const answered of answers) assert.ok(answered.ok, `a load was refused: ${String(answered.ok ? "" : answered.error)}`);
   this.catalogs.loaded = { ok: true };
 });

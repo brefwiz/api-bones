@@ -52,6 +52,9 @@ const KNOWN_ROWS: &[&str] = &[
     "open",
     "open.options",
     "open.default_page_size",
+    "open.widgets",
+    "open.numbers",
+    "open.events",
     "client.numbers",
     "client.widgets",
     "client.events",
@@ -340,6 +343,7 @@ impl Members {
             call,
             Op::Call { .. }
                 | Op::CallConcurrent { .. }
+                | Op::CallUntilRefused { .. }
                 | Op::ListOpen { .. }
                 | Op::BatchOpen { .. }
                 | Op::WatchOpen { .. }
@@ -555,6 +559,10 @@ fn call_rows(rows: &mut Vec<String>, op: &Op) {
                 push(rows, "open.default_page_size");
             }
         }
+        Op::OpenClient { client, .. } => {
+            push(rows, &format!("client.{}", tag(client)));
+            push(rows, &format!("open.{}", tag(client)));
+        }
         Op::Call {
             client,
             method,
@@ -567,6 +575,11 @@ fn call_rows(rows: &mut Vec<String>, op: &Op) {
             if trace.is_some() {
                 trace_rows(rows);
             }
+        }
+        Op::CallUntilRefused { client, method, .. } => {
+            push(rows, "idiom.unary");
+            push(rows, &format!("client.{}", tag(client)));
+            push(rows, &format!("call.{method}"));
         }
         Op::CallConcurrent { client, method, .. } => {
             push(rows, "idiom.unary");
@@ -1100,11 +1113,18 @@ src = "C1"
                 })
                 .filter(|key| matches!(members.cell(target, key), Cell::Missing))
                 .collect();
-            let closed = ["dart", "typescript"].contains(&target);
-            let expected: &[&str] = if closed {
-                &["list_call.close", "idiom.scoped_close"]
-            } else {
-                &[]
+            let closed = target == "typescript";
+            // Dart's per-client open waits on its own lock.
+            let expected: &[&str] = match target {
+                "dart" => &[
+                    "open.widgets",
+                    "open.numbers",
+                    "open.events",
+                    "list_call.close",
+                    "idiom.scoped_close",
+                ],
+                _ if closed => &["list_call.close", "idiom.scoped_close"],
+                _ => &[],
             };
             assert_eq!(missing, expected, "{target}");
             assert!(
@@ -1177,6 +1197,17 @@ src = "C1"
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), KNOWN_ROWS.len());
+    }
+
+    #[test]
+    fn a_client_opened_alone_needs_its_member_and_its_open() {
+        let op = Op::OpenClient {
+            id: "o0".into(),
+            base: api_bones_sdk_testkit::program::Base::Server,
+            client: Client::Widgets,
+        };
+        let rows = required_rows(&members(), &op, None).unwrap();
+        assert_eq!(rows, ["client.widgets", "open.widgets"]);
     }
 
     #[test]

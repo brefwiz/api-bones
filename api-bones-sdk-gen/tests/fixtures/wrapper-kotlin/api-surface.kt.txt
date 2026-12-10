@@ -9,6 +9,9 @@ fun clamp(value: UInt, low: UInt, high: UInt): UInt
 fun echoFields(name: String, quantity: UInt, active: Boolean, ratio: Double, offset: Long, note: String, limit: Int, serial: ULong): contract.sdk.v1.Numbers.EightFields
 class NumbersClient {
     fun list(pageSize: UInt? = null, prefetch: UInt? = null, trace: CallTrace? = null): ListCall<contract.sdk.v1.Numbers.Number>
+    companion object {
+        fun open(host: FfiHost, baseUrl: String?, options: ApiBonesSdkOptions = ApiBonesSdkOptions()): NumbersClient
+    }
 }
 class WidgetsClient {
     suspend fun getWidget(id: String, trace: CallTrace? = null): contract.v1.Widgets.Widget
@@ -19,6 +22,9 @@ class WidgetsClient {
     fun liveViews(): UInt
     fun listWidgetParts(widgetId: String, pageSize: UInt? = null, prefetch: UInt? = null, trace: CallTrace? = null): ListCall<contract.sdk.v1.Widgets.WidgetPart>
     fun batchGetWidgets(ids: List<String>, trace: CallTrace? = null): Flow<List<BatchItem<contract.v1.Widgets.Widget>>>
+    companion object {
+        fun open(host: FfiHost, baseUrl: String?): WidgetsClient
+    }
 }
 class WidgetView : AutoCloseable {
     override fun close()
@@ -35,4 +41,7 @@ class Label : AutoCloseable {
 }
 class EventsClient {
     fun watch(ticks: UInt, trace: CallTrace? = null): Flow<contract.v1.Events.Tick>
+    companion object {
+        fun open(host: FfiHost, baseUrl: String?): EventsClient
+    }
 }

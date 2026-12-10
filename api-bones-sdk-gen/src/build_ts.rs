@@ -18,6 +18,9 @@
 //! The SHA-256 of the module as `wasm-opt` leaves it is stamped into the
 //! generated `init.ts`; the loader reads no digest of its own except when the
 //! run collects evidence.
+//!
+//! The built module and glue are held to the sizes the package records in
+//! `sdk-size.json`.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -27,6 +30,7 @@ use std::process::Command;
 use anyhow::{Context, ensure};
 use sha2::{Digest, Sha256};
 
+use crate::size;
 use crate::wrapper_common::Contract;
 use crate::wrapper_files;
 use crate::wrapper_package;
@@ -320,24 +324,45 @@ pub fn build(
         .flat_map(|client| &client.exports)
         .filter_map(|export| export.gate.clone())
         .collect();
-    if gates.is_empty() {
-        return Ok(());
+    if !gates.is_empty() {
+        let features = gates.iter().fold("wasm,sdk-all".to_owned(), |all, gate| {
+            format!("{all},{gate}")
+        });
+        // The published module is bound by now, so this build may take its
+        // place in the target directory.
+        package.wasm_sha256 = module(
+            tools,
+            krate,
+            target_dir,
+            &glue,
+            &features,
+            &out.join(TEST_ONLY_DIR).join(SOURCE_DIR),
+        )?;
+        let files = wrapper_ts::generate_test_only(&model, &package, contract)?;
+        compile_test_only(tools, out, &glue, path, &files)?;
     }
-    let features = gates.iter().fold("wasm,sdk-all".to_owned(), |all, gate| {
-        format!("{all},{gate}")
-    });
-    // The published module is bound by now, so this build may take its place in
-    // the target directory.
-    package.wasm_sha256 = module(
-        tools,
-        krate,
-        target_dir,
-        &glue,
-        &features,
-        &out.join(TEST_ONLY_DIR).join(SOURCE_DIR),
+    // Last, so a size refusal still leaves the whole package built.
+    hold_to_record(tools, out, &glue, &package.crate_name)
+}
+
+/// Holds the published module and glue of the package at `out` to the sizes it
+/// records, and reports every size.
+fn hold_to_record(
+    tools: &dyn Tools,
+    out: &Path,
+    glue: &str,
+    crate_name: &str,
+) -> anyhow::Result<()> {
+    let source = out.join(SOURCE_DIR);
+    let measured = size::document_of(
+        &tools.read(&source.join(format!("{glue}_bg.wasm")))?,
+        &tools.read(&source.join(format!("{glue}.js")))?,
+        &source,
+        crate_name,
     )?;
-    let files = wrapper_ts::generate_test_only(&model, &package, contract)?;
-    compile_test_only(tools, out, &glue, path, &files)
+    size::check(out, &measured)?;
+    eprint!("{measured}");
+    Ok(())
 }
 
 /// Writes `files`, the sources of the test-only entry of the package at `out`,
@@ -455,9 +480,17 @@ mod tests {
             .is_ok_and(|text| text.contains("\"version\""))
     }
 
+    /// A lockfile, and the size record of what the recorded tools read back.
     fn with_lockfile(out: &Path) {
-        std::fs::create_dir_all(out).expect("a directory");
+        std::fs::create_dir_all(out.join(SOURCE_DIR)).expect("a directory");
         std::fs::write(out.join("package-lock.json"), "").expect("a lockfile");
+        let source = out.join("measured");
+        std::fs::create_dir_all(&source).expect("a directory");
+        std::fs::write(source.join("a.ts"), "").expect("a source");
+        let record =
+            size::document_of(OPTIMISED, OPTIMISED, &source, "recorded").expect("a document");
+        std::fs::remove_dir_all(&source).expect("cleaned");
+        size::record(out, &record).expect("a record");
     }
 
     /// A git work tree at `out` that tracks the `package.json` of the test
@@ -850,9 +883,11 @@ mod tests {
                 out.join(TEST_ONLY_DIR)
                     .join(SOURCE_DIR)
                     .join("api_bones_test_service_l2_bg.wasm"),
+                published.join("api_bones_test_service_l2_bg.wasm"),
+                published.join("api_bones_test_service_l2.js"),
             ],
-            "each module is read once, after wasm-opt, from where wasm-opt wrote it, and \
-             the published declarations are read for a leak"
+            "each module is read after wasm-opt, from where wasm-opt wrote it, the published \
+             declarations for a leak, and the published module and glue for their size"
         );
         let init = std::fs::read_to_string(out.join(SOURCE_DIR).join("init.ts")).expect("init.ts");
         assert!(
@@ -861,6 +896,22 @@ mod tests {
                 sha256_hex(OPTIMISED)
             )),
             "{init}"
+        );
+        std::fs::remove_dir_all(&out).expect("cleaned");
+    }
+
+    #[test]
+    fn a_build_without_a_size_record_is_refused_after_the_package_is_built() {
+        let out = scratch("unrecorded");
+        with_lockfile(&out);
+        std::fs::remove_file(out.join(size::RECORD)).expect("removed");
+        let tools = Recorder::new(None);
+        let refused = build_with(&tools, &out).expect_err("no record").to_string();
+        assert!(refused.contains(size::RECORD), "{refused}");
+        assert!(refused.contains(size::SCHEMA), "{refused}");
+        assert_eq!(
+            tools.whats().last(),
+            Some(&"the module of the test-only entry")
         );
         std::fs::remove_dir_all(&out).expect("cleaned");
     }

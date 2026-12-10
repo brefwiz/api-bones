@@ -160,6 +160,8 @@ struct Shared {
     unauthenticated: AtomicUsize,
     /// Requests the server still throttles as resource exhausted.
     exhausted: AtomicUsize,
+    /// Requests the server still admits before it starts throttling.
+    admitted: AtomicUsize,
     /// The whole seconds each throttle names in its `retry-after`.
     retry_after_s: AtomicU64,
     /// Requests the server still fails as internal.
@@ -296,7 +298,7 @@ impl Shared {
         if spend(&self.failing) {
             return Err(ConnectError::internal("the server failed"));
         }
-        if spend(&self.exhausted) {
+        if !spend(&self.admitted) && spend(&self.exhausted) {
             let retry_after = HeaderValue::from(self.retry_after_s.load(Ordering::SeqCst));
             let mut headers = HeaderMap::new();
             headers.insert(http::header::RETRY_AFTER, retry_after);
@@ -579,7 +581,7 @@ impl NumbersService for NumbersServer {
     }
 }
 
-/// The widgets client of the SDK the caller opened, shown by what it is.
+/// A widgets client the caller opened, shown by what it is.
 struct OpenedWidgets {
     client: api_bones_test_service_l2::WidgetsClient,
 }
@@ -658,6 +660,8 @@ pub struct SdkCallWorld {
     /// The numbers client of the SDK the scenario opened from the caller's
     /// session.
     opened_numbers: Option<OpenedNumbers>,
+    /// The widgets client the scenario opened without the other clients.
+    widgets_alone: Option<OpenedWidgets>,
     shared: Arc<Shared>,
     address: Option<SocketAddr>,
     server: Option<tokio::task::JoinHandle<()>>,
@@ -952,6 +956,15 @@ fn given_throttled(world: &mut SdkCallWorld, refusals: usize, seconds: u64) {
     world.shared.exhausted.store(refusals, Ordering::SeqCst);
 }
 
+#[given(
+    expr = "the widgets server admits {int} requests then refuses the rest as resource exhausted with a Retry-After of {int} seconds"
+)]
+fn given_rate_limit(world: &mut SdkCallWorld, admitted: usize, seconds: u64) {
+    world.shared.retry_after_s.store(seconds, Ordering::SeqCst);
+    world.shared.admitted.store(admitted, Ordering::SeqCst);
+    world.shared.exhausted.store(usize::MAX, Ordering::SeqCst);
+}
+
 #[given(expr = "the SDK caller is {string} of organization {string}")]
 fn given_caller(world: &mut SdkCallWorld, subject: String, org: String) {
     *lock(&world.shared.credential) = Credential {
@@ -1173,9 +1186,18 @@ async fn when_read_through_session(world: &mut SdkCallWorld) {
 
 #[when(expr = "the caller gets the widget {string} through the SDK")]
 async fn when_get(world: &mut SdkCallWorld, id: String) {
-    match api_bones_test_service_l2::WidgetsClient::new(&base_url(world), call_env(world)) {
+    match widgets_client(world) {
         Ok(client) => get_widget_through(world, &client, id).await,
         Err(error) => world.refusal = Some(error),
+    }
+}
+
+/// The widgets client the caller reads with: the one opened alone, else one
+/// of the lane's server.
+fn widgets_client(world: &SdkCallWorld) -> Result<api_bones_test_service_l2::WidgetsClient, Error> {
+    match &world.widgets_alone {
+        Some(alone) => Ok(alone.client.clone()),
+        None => api_bones_test_service_l2::WidgetsClient::new(&base_url(world), call_env(world)),
     }
 }
 
@@ -1200,6 +1222,42 @@ async fn when_get_concurrently(world: &mut SdkCallWorld, id: String, calls: usiz
         .expect("the lane's server address is a URI");
     world.concurrent =
         futures_util::future::join_all((0..calls).map(|_| client.get_widget(id.clone()))).await;
+}
+
+#[when(
+    expr = "the caller gets the widget {string} through the SDK until one call is refused, at most {int} times"
+)]
+async fn when_get_until_refused(world: &mut SdkCallWorld, id: String, most: usize) {
+    let client = api_bones_test_service_l2::WidgetsClient::new(&base_url(world), call_env(world))
+        .expect("the lane's server address is a URI");
+    world.concurrent = Vec::new();
+    for _ in 0..most {
+        match client.get_widget(id.clone()).await {
+            Ok(widget) => world.concurrent.push(Ok(widget)),
+            Err(error) => {
+                world.refusal = Some(error);
+                break;
+            }
+        }
+    }
+}
+
+#[then(
+    expr = "the {int} calls before the refusal each answered the widget {string} named {string}"
+)]
+fn then_answered_before_the_refusal(
+    world: &mut SdkCallWorld,
+    count: usize,
+    id: String,
+    name: String,
+) {
+    assert!(world.refusal.is_some(), "a call was refused");
+    assert_eq!(world.concurrent.len(), count);
+    for outcome in &world.concurrent {
+        let widget = outcome.as_ref().expect("the call succeeded");
+        assert_eq!(widget.id, id);
+        assert_eq!(widget.name, name);
+    }
 }
 
 #[given(expr = "the server answers with the baggage {string}")]
@@ -1307,10 +1365,20 @@ fn open_sdk(world: &mut SdkCallWorld, base: Option<&str>) {
     }
 }
 
-#[when("the caller opens the Api Bones SDK from the caller's session at the address of the server")]
+#[given(
+    "the caller has opened the Api Bones SDK from the caller's session at the address of the server"
+)]
 fn when_open_at_server(world: &mut SdkCallWorld) {
     let url = base_url(world);
     open_sdk(world, Some(&url));
+}
+
+#[given("the caller has opened the widgets client alone")]
+fn given_widgets_alone(world: &mut SdkCallWorld) {
+    let url = base_url(world);
+    let client = api_bones_test_service_l2::WidgetsClient::open(&call_env(world), Some(&url))
+        .expect("the lane's server address is a URI");
+    world.widgets_alone = Some(OpenedWidgets { client });
 }
 
 #[when("the caller opens the Api Bones SDK from the caller's session without a base address")]
@@ -1392,6 +1460,7 @@ fn then_asked_page_sizes(world: &mut SdkCallWorld, first: u32, second: u32) {
     assert_eq!(asked, [first, second]);
 }
 
+#[given(expr = "the caller has got the widget {string} through the opened SDK")]
 #[given(expr = "the caller gets the widget {string} through the opened SDK")]
 #[when(expr = "the caller gets the widget {string} through the opened SDK")]
 async fn when_get_opened(world: &mut SdkCallWorld, id: String) {
@@ -1769,7 +1838,6 @@ async fn given_read_reached_server(world: &mut SdkCallWorld, requests: usize) {
 
 /// Starts a widget call the caller does not wait for, which the server does
 /// not answer within the scenario, and returns once the server has it.
-#[given(expr = "a call of the widget {string} has reached the server as request {int}")]
 async fn given_call_reached_server(world: &mut SdkCallWorld, id: String, requests: usize) {
     world.shared.widget_delay_ms.store(10_000, Ordering::SeqCst);
     let client = api_bones_test_service_l2::WidgetsClient::new(&base_url(world), call_env(world))
@@ -1778,8 +1846,11 @@ async fn given_call_reached_server(world: &mut SdkCallWorld, id: String, request
     await_requests(world, requests).await;
 }
 
-#[when("the caller abandons the pending call")]
-fn when_abandons_call(world: &mut SdkCallWorld) {
+#[when(
+    expr = "the caller calls the widget {string} and abandons the call once it has reached the server as request {int}"
+)]
+async fn when_calls_and_abandons(world: &mut SdkCallWorld, id: String, requests: usize) {
+    given_call_reached_server(world, id, requests).await;
     world
         .pending_call
         .as_ref()
@@ -1865,8 +1936,11 @@ async fn when_list_cancelled(world: &mut SdkCallWorld) {
 
 /// A dropped list is cancelled: the pending read holds the handle until it
 /// ends.
-#[when("the caller drops the list")]
-async fn when_list_dropped(world: &mut SdkCallWorld) {
+#[when(
+    expr = "the caller reads the next page of the list and drops the list once that read has reached the server as request {int}"
+)]
+async fn when_list_dropped(world: &mut SdkCallWorld, requests: usize) {
+    given_read_reached_server(world, requests).await;
     cancel_list(world);
     world.list = None;
     settle_pending_read(world).await;

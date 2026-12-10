@@ -94,9 +94,31 @@ const SURFACE: &str = include_str!("../../../../../api-bones-test-service-sdk-ts
 /// The clients one `open` makes.
 #[derive(Clone)]
 struct Sdk {
-    numbers: Arc<l2::NumbersClientFfi>,
-    widgets: Arc<l2::WidgetsClientFfi>,
-    events: Arc<l2::EventsClientFfi>,
+    numbers: Option<Arc<l2::NumbersClientFfi>>,
+    widgets: Option<Arc<l2::WidgetsClientFfi>>,
+    events: Option<Arc<l2::EventsClientFfi>>,
+}
+
+impl Sdk {
+    fn numbers(&self) -> Result<Arc<l2::NumbersClientFfi>, Box<Outcome>> {
+        self.numbers.clone().ok_or_else(|| unopened("numbers"))
+    }
+
+    fn widgets(&self) -> Result<Arc<l2::WidgetsClientFfi>, Box<Outcome>> {
+        self.widgets.clone().ok_or_else(|| unopened("widgets"))
+    }
+
+    fn events(&self) -> Result<Arc<l2::EventsClientFfi>, Box<Outcome>> {
+        self.events.clone().ok_or_else(|| unopened("events"))
+    }
+}
+
+/// The refusal of a call to a client that was not opened.
+fn unopened(client: &str) -> Box<Outcome> {
+    Box::new(refused(local(
+        "NOT_OPEN",
+        format!("the {client} client was not opened"),
+    )))
 }
 
 /// The export an op names and what it is called with.
@@ -304,25 +326,72 @@ impl FfiBackend {
     }
 
     fn open(&self, id: &str, base: Base, default_page_size: Option<u32>) -> Outcome {
-        let url = match base {
+        let url = self.url_of(base);
+        let host: Arc<dyn FfiHost> = self.host.clone();
+        let opened = (|| {
+            Ok::<_, FfiError>(Sdk {
+                numbers: Some(l2::NumbersClientFfi::new(
+                    url.clone(),
+                    host.clone(),
+                    args::numbers_options(default_page_size),
+                )?),
+                widgets: Some(l2::WidgetsClientFfi::new(
+                    url.clone(),
+                    host.clone(),
+                    Vec::new(),
+                )?),
+                events: Some(l2::EventsClientFfi::new(
+                    url.clone(),
+                    host.clone(),
+                    Vec::new(),
+                )?),
+            })
+        })();
+        self.hold_opened(id, url.is_none(), opened)
+    }
+
+    /// Opens the one client `client` at `base` and holds it as the SDK `id`.
+    fn open_client(&self, id: &str, base: Base, client: Client) -> Outcome {
+        let url = self.url_of(base);
+        let host: Arc<dyn FfiHost> = self.host.clone();
+        let opened = (|| {
+            let mut sdk = Sdk {
+                numbers: None,
+                widgets: None,
+                events: None,
+            };
+            match client {
+                Client::Numbers => {
+                    sdk.numbers = Some(l2::NumbersClientFfi::new(
+                        url.clone(),
+                        host,
+                        args::numbers_options(None),
+                    )?);
+                }
+                Client::Widgets => {
+                    sdk.widgets = Some(l2::WidgetsClientFfi::new(url.clone(), host, Vec::new())?);
+                }
+                Client::Events => {
+                    sdk.events = Some(l2::EventsClientFfi::new(url.clone(), host, Vec::new())?);
+                }
+            }
+            Ok::<_, FfiError>(sdk)
+        })();
+        self.hold_opened(id, url.is_none(), opened)
+    }
+
+    fn url_of(&self, base: Base) -> Option<String> {
+        match base {
             Base::Server => Some(self.server.clone()),
             Base::Alt => Some(self.alt.clone()),
             Base::FleetHttp => Some(FLEET_HTTP.to_owned()),
             Base::FleetHttps => Some(FLEET_HTTPS.to_owned()),
             Base::None => None,
-        };
-        let host: Arc<dyn FfiHost> = self.host.clone();
-        let opened = (|| {
-            Ok::<_, FfiError>(Sdk {
-                numbers: l2::NumbersClientFfi::new(
-                    url.clone(),
-                    host.clone(),
-                    args::numbers_options(default_page_size),
-                )?,
-                widgets: l2::WidgetsClientFfi::new(url.clone(), host.clone(), Vec::new())?,
-                events: l2::EventsClientFfi::new(url.clone(), host.clone(), Vec::new())?,
-            })
-        })();
+        }
+    }
+
+    /// Keeps the SDK `id`, or the refusal its calls answer.
+    fn hold_opened(&self, id: &str, no_base: bool, opened: Result<Sdk, FfiError>) -> Outcome {
         match opened {
             Ok(sdk) => {
                 locked(&self.held).remove(id);
@@ -332,7 +401,7 @@ impl FfiBackend {
             // A native caller has no page origin: a missing base address is
             // refused at open, as the direct lane refuses it, and the id
             // keeps what it held before.
-            Err(error) if url.is_none() => refused(failed(error)),
+            Err(error) if no_base => refused(failed(error)),
             Err(error) => {
                 locked(&self.sdks).remove(id);
                 locked(&self.held).insert(id.to_owned(), Held::Refused(Box::new(failed(error))));
@@ -357,7 +426,10 @@ impl FfiBackend {
         match (client, method) {
             (Client::Widgets, "get_widget") => {
                 let (outcome, refused_with) = Box::pin(get_widget_kept(
-                    sdk.widgets,
+                    match sdk.widgets() {
+                        Ok(client) => client,
+                        Err(outcome) => return *outcome,
+                    },
                     args::get_widget(args),
                     ctx(&self.host, trace.map(str::to_owned), None),
                 ))
@@ -381,7 +453,10 @@ impl FfiBackend {
         };
         let args = args::get_widget(&json!({"id": widget}));
         match Box::pin(l2::api_bones_widgetsclient_remember_widget(
-            sdk.widgets,
+            match sdk.widgets() {
+                Ok(client) => client,
+                Err(outcome) => return *outcome,
+            },
             args,
             ctx(&self.host, None, None),
         ))
@@ -417,10 +492,14 @@ impl FfiBackend {
         if (client, method) != (Client::Widgets, "get_widget") {
             return unsupported(format!("the concurrent call {client:?}.{method}"));
         }
+        let widgets = match sdk.widgets() {
+            Ok(client) => client,
+            Err(outcome) => return *outcome,
+        };
         let tasks: Vec<_> = (0..n)
             .map(|_| {
                 tokio::spawn(get_widget(
-                    sdk.widgets.clone(),
+                    widgets.clone(),
                     args::get_widget(args),
                     ctx(&self.host, None, None),
                 ))
@@ -494,12 +573,22 @@ impl FfiBackend {
         let ctx = ctx(&self.host, trace.clone(), *prefetch);
         let (opened, item) = match (client, method.as_str()) {
             (Client::Numbers, "list") => (
-                l2::api_bones_numbersclient_list(sdk.numbers, args::list_numbers(page_size), ctx),
+                l2::api_bones_numbersclient_list(
+                    match sdk.numbers() {
+                        Ok(client) => client,
+                        Err(outcome) => return *outcome,
+                    },
+                    args::list_numbers(page_size),
+                    ctx,
+                ),
                 Item::Number,
             ),
             (Client::Widgets, "list_widget_parts") => (
                 l2::api_bones_widgetsclient_list_widget_parts(
-                    sdk.widgets,
+                    match sdk.widgets() {
+                        Ok(client) => client,
+                        Err(outcome) => return *outcome,
+                    },
                     args::list_widget_parts(args, page_size),
                     ctx,
                 ),
@@ -591,7 +680,10 @@ impl FfiBackend {
             Err(outcome) => return *outcome,
         };
         match l2::api_bones_widgetsclient_batch_get_widgets(
-            sdk.widgets,
+            match sdk.widgets() {
+                Ok(client) => client,
+                Err(outcome) => return *outcome,
+            },
             args::batch_get_widgets(ids),
             ctx(&self.host, None, None),
         ) {
@@ -634,7 +726,10 @@ impl FfiBackend {
             Err(outcome) => return *outcome,
         };
         match Box::pin(l2::api_bones_eventsclient_watch(
-            sdk.events,
+            match sdk.events() {
+                Ok(client) => client,
+                Err(outcome) => return *outcome,
+            },
             args::watch(ticks),
             ctx(&self.host, None, None),
         ))
@@ -831,7 +926,10 @@ impl FfiBackend {
             return unsupported(format!("`{method}` of {client:?}, which opens no object"));
         }
         let opened = Box::pin(l2::api_bones_widgetsclient_open_view(
-            sdk.widgets,
+            match sdk.widgets() {
+                Ok(client) => client,
+                Err(outcome) => return *outcome,
+            },
             args::open_view(args),
             ctx(&self.host, trace.map(str::to_owned), None),
         ))
@@ -841,12 +939,14 @@ impl FfiBackend {
 
     /// Calls a method of an SDK or of a held object.
     async fn object_call(&self, id: &str, of: &str, method: &str, args: &Value) -> Outcome {
-        let sdk = locked(&self.sdks).get(of).cloned();
-        if let Some(sdk) = sdk {
+        let widgets = locked(&self.sdks)
+            .get(of)
+            .and_then(|sdk| sdk.widgets.clone());
+        if let Some(widgets) = widgets {
             return match method {
                 "live_views" => self.scalar(
                     id,
-                    l2::api_bones_widgetsclient_live_views(sdk.widgets, Vec::new()),
+                    l2::api_bones_widgetsclient_live_views(widgets, Vec::new()),
                     as_count,
                 ),
                 _ => unsupported(format!("`{method}` of the SDK `{of}`")),
@@ -938,7 +1038,10 @@ impl FfiBackend {
             return unsupported(format!("a watch taking `{object}` with no `ticks`"));
         };
         match Box::pin(l2::api_bones_widgetsclient_watch_view(
-            sdk.widgets,
+            match sdk.widgets() {
+                Ok(client) => client,
+                Err(outcome) => return *outcome,
+            },
             args::watch(ticks),
             ctx(&self.host, None, None),
             view,
@@ -989,7 +1092,15 @@ impl FfiBackend {
         match (client, method, first, second) {
             (Client::Widgets, "same_widget", Held::View(a), Held::View(b)) => self.scalar(
                 id,
-                l2::api_bones_widgetsclient_same_widget(sdk.widgets, Vec::new(), a, b),
+                l2::api_bones_widgetsclient_same_widget(
+                    match sdk.widgets() {
+                        Ok(client) => client,
+                        Err(outcome) => return *outcome,
+                    },
+                    Vec::new(),
+                    a,
+                    b,
+                ),
                 as_flag,
             ),
             _ => unsupported(format!(
@@ -1095,6 +1206,7 @@ impl Backend for FfiBackend {
                 base,
                 default_page_size,
             } => self.open(id, *base, *default_page_size),
+            Op::OpenClient { id, base, client } => self.open_client(id, *base, *client),
             Op::Call {
                 id,
                 sdk,

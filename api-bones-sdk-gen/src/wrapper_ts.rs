@@ -454,6 +454,19 @@ fn published_files(exports: &serde_json::Value) -> Vec<String> {
     out.into_iter().collect()
 }
 
+/// The modules of a built package a bundler must keep when nothing is imported
+/// from them: the wasm-bindgen glue, the loader, the error catalog chunks and
+/// the glue's JS snippets. Every other module is free to be dropped.
+fn side_effects(glue: &str) -> [String; 4] {
+    let root = "./dist/generated-l2";
+    [
+        format!("{root}/{glue}.js"),
+        format!("{root}/init.js"),
+        format!("{root}/{CATALOG_DIR}/*"),
+        format!("{root}/snippets/**"),
+    ]
+}
+
 /// The manifest of the package. The runtime is a peer dependency, so the app
 /// and the wrapper share one runtime instance. Built inside the api-bones tree
 /// (`runtime` is a `file:` link) the link is a dev dependency and the peer range
@@ -502,6 +515,7 @@ fn manifest(package: &Package, model: &Model, glue: &str, runtime: &str) -> Stri
         "types": types,
         "files": published_files(&exports),
         "exports": exports,
+        "sideEffects": side_effects(glue),
         "scripts": { "build": format!("tsc -p tsconfig.json && node -e \"{}\"", copy_module_script("", glue)) },
         "dependencies": dependencies,
         "peerDependencies": peers,
@@ -2105,6 +2119,17 @@ fn opened(method: Method, object: &str, entry: &str, sdk: &str) -> Method {
     }
 }
 
+/// The static `open` of the client class `ty` and its signature: that client
+/// alone, constructed by `built` as the entry constructs it.
+fn client_opener(ty: &str, options_ty: &str, built: &str) -> (String, String) {
+    let signature = format!("static open(session: SdkSession, opts?: {options_ty}): Promise<{ty}>");
+    let text = format!(
+        "\n  /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. */\n  static async {} {{\n    const baseUrl = opts?.baseUrl ?? pageOrigin();\n    const wasm = await init();\n    try {{\n      const host = hostOf(session, sink);\n      return {built};\n    }} catch (rejection) {{\n      throw mapError(rejection);\n    }}\n  }}\n",
+        signature.trim_start_matches("static ")
+    );
+    (text, format!("  {signature};\n"))
+}
+
 /// `client.ts`, with what the other generated files need of it.
 ///
 /// # Errors
@@ -2371,9 +2396,6 @@ fn client_ts(
         );
         classes.push_str(&members);
         surface_classes.push_str(&surface_members);
-        classes.push_str("}\n");
-        surface_classes.push_str("}\n");
-        let _ = writeln!(fields, "  readonly {}: {ty};", lower_first(ty));
         let options = match options_name(client) {
             None => "new Uint8Array(0)".to_owned(),
             Some(full) => {
@@ -2389,11 +2411,17 @@ fn client_ts(
                 )
             }
         };
-        let _ = writeln!(
-            construct,
-            "      {}: new {ty}(wasm.{class}.{class}__new(baseUrl, host, {options}, WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),",
-            lower_first(ty)
+        // The one construction of the client: its own `open` and the entry.
+        let built = format!(
+            "new {ty}(wasm.{class}.{class}__new(baseUrl, host, {options}, WRAPPER_BOUNDARY, RUNTIME_BOUNDARY))"
         );
+        let (opener, opener_signature) = client_opener(ty, &options_ty, &built);
+        classes.push_str(&opener);
+        surface_classes.push_str(&opener_signature);
+        classes.push_str("}\n");
+        surface_classes.push_str("}\n");
+        let _ = writeln!(fields, "  readonly {}: {ty};", lower_first(ty));
+        let _ = writeln!(construct, "      {}: {built},", lower_first(ty));
     }
     let mut held_objects = String::new();
     for held in &model.statics {
@@ -3249,6 +3277,35 @@ mod tests {
     }
 
     #[test]
+    fn every_side_effect_the_manifest_lists_is_part_of_the_built_package() {
+        let files = generated(WIDGETS, PROTO).expect("generated");
+        let manifest: serde_json::Value =
+            serde_json::from_str(&files["package.json"]).expect("json");
+        let listed = manifest["sideEffects"].as_array().expect("a list");
+        assert_eq!(listed.len(), 4);
+        let build = manifest["scripts"]["build"].as_str().expect("a script");
+        for path in listed.iter().map(|path| path.as_str().expect("a path")) {
+            let built = path
+                .strip_prefix("./dist/generated-l2/")
+                .expect("under the compiled entry");
+            let exists = match built {
+                // wasm-bindgen writes the glue and its snippets beside the
+                // sources; the build script copies both into `dist`.
+                "c.js" => files["src/generated/init.ts"].contains("./c.js"),
+                "snippets/**" => build.contains("dist/generated-l2/snippets"),
+                "error-catalogs/*" => files
+                    .keys()
+                    .any(|file| file.starts_with("src/generated/error-catalogs/")),
+                module => {
+                    let source = module.replace(".js", ".ts");
+                    files.contains_key(&format!("src/generated/{source}"))
+                }
+            };
+            assert!(exists, "`{path}` names nothing the package holds");
+        }
+    }
+
+    #[test]
     fn the_manifest_is_private_exactly_when_the_crate_does_not_publish() {
         for runtime in [">=0.2.0", "file:../rt"] {
             let private = read_manifest(&package_for(true), runtime);
@@ -3304,6 +3361,12 @@ mod tests {
                 "import": "./dist/generated-l2/index.js"
             } },
             "files": ["dist"],
+            "sideEffects": [
+                "./dist/generated-l2/c.js",
+                "./dist/generated-l2/init.js",
+                "./dist/generated-l2/error-catalogs/*",
+                "./dist/generated-l2/snippets/**"
+            ],
             "scripts": { "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs');for (const f of ['c.js','c_bg.wasm']) fs.copyFileSync('src/generated/'+f,'dist/generated-l2/'+f);const s='src/generated/snippets';if(fs.existsSync(s))fs.cpSync(s,'dist/generated-l2/snippets',{recursive:true})\"" },
             "dependencies": {
                 "@bufbuild/protobuf": PROTOBUF_ES_RANGE,
@@ -5430,6 +5493,22 @@ impl C {
         assert!(client.contains(
             "c: new C(wasm.svc__C.svc__C__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),"
         ));
+    }
+
+    #[test]
+    fn each_client_opens_alone_with_the_options_of_the_entry() {
+        let files = generated(OPTIONED, PROTO).expect("generated");
+        let client = &files["src/generated/client.ts"];
+        assert!(client.contains(
+            "  static async open(session: SdkSession, opts?: SvcSdkOptions): Promise<B> {\n    const baseUrl = opts?.baseUrl ?? pageOrigin();"
+        ));
+        assert!(client.contains(
+            "      return new B(wasm.svc__B.svc__B__new(baseUrl, host, toBinary(OtherOptionsSchema, create(OtherOptionsSchema, { tenant: opts?.tenant })), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));"
+        ));
+        assert!(
+            files["api-surface.d.ts"]
+                .contains("  static open(session: SdkSession, opts?: SvcSdkOptions): Promise<B>;")
+        );
     }
 
     #[test]

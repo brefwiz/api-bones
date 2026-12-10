@@ -93,6 +93,10 @@ pub enum Wrapper {
         /// The crate it was built from
         #[arg(long = "crate-name")]
         crate_name: String,
+        /// Write the document to `sdk-size.json` in this package, the record
+        /// `build-ts` holds the module and glue to, instead of printing it
+        #[arg(long, value_name = "PACKAGE")]
+        record: Option<PathBuf>,
     },
 }
 
@@ -130,11 +134,13 @@ pub fn cmd_wrapper(command: Wrapper) -> anyhow::Result<()> {
             glue,
             typescript,
             crate_name,
+            record,
         } => {
-            print!(
-                "{}",
-                size::document(&wasm, &glue, &typescript, &crate_name)?
-            );
+            let document = size::document(&wasm, &glue, &typescript, &crate_name)?;
+            match record {
+                Some(package) => size::record(&package, &document)?,
+                None => print!("{document}"),
+            }
             Ok(())
         }
     }

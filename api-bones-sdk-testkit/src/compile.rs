@@ -26,13 +26,13 @@ pub const SKIP_TAGS: [&str; 3] = ["wip", "skip", "ignore"];
 /// The features the table does not compile: the object, credential-object,
 /// client-identity, cookie-jar, error-violation, typed-error, list-collect,
 /// host-interface, host-navigation, static-object, root-member,
-/// object-property, call-env, enum-name and test-only contracts, whose stateful handles,
+/// object-property, call-env, enum-name, opener-size and test-only contracts, whose stateful handles,
 /// caller-implemented interfaces and test-only exports are driven through
 /// literal steps (the Rust lane through its cucumber targets, the TypeScript
 /// lane through `tests/sdk-call/typescript`, and for `sdk_host_interface` and
 /// `sdk_test_only` through the Rust cucumber target over its wire). No program
 /// is compiled for them, no golden is recorded and no generator plans them.
-pub const LITERAL_STEP_FEATURES: [&str; 25] = [
+pub const LITERAL_STEP_FEATURES: [&str; 26] = [
     "sdk_client_identity",
     "sdk_client_identity_fault",
     "sdk_cookie_jar",
@@ -44,6 +44,7 @@ pub const LITERAL_STEP_FEATURES: [&str; 25] = [
     "sdk_host_navigation",
     "sdk_list_collect",
     "sdk_npm_bin",
+    "sdk_opener_size",
     "sdk_peer_opener",
     "sdk_root_members",
     "sdk_runtime_sql",
@@ -670,6 +671,28 @@ pub struct Compiled {
     pub used: Vec<Vec<usize>>,
 }
 
+/// The When block of each of `steps`, given as `(keyword, text)`: a `When`
+/// opens the next block, `And`/`But` stay in the running one, `Given` and
+/// `Then` end it.
+fn when_blocks(steps: &[(String, String)]) -> Vec<Option<usize>> {
+    let mut next = 0;
+    let mut running = None;
+    steps
+        .iter()
+        .map(|(keyword, _)| {
+            match keyword.as_str() {
+                "When" => {
+                    running = Some(next);
+                    next += 1;
+                }
+                "Given" | "Then" => running = None,
+                _ => {}
+            }
+            running
+        })
+        .collect()
+}
+
 /// Compiles the feature `text` named `feature`.
 ///
 /// # Errors
@@ -686,6 +709,7 @@ pub fn compile_feature(feature: &str, text: &str) -> Result<Compiled, CompileErr
         let mut regs = Regs::default();
         let mut steps = Vec::new();
         let mut rows_used = Vec::new();
+        let mut blocks = when_blocks(&parsed.steps).into_iter();
         for (keyword, step) in &parsed.steps {
             regs.in_when = keyword == "When";
             let found: Vec<(usize, crate::table::Captures)> = patterns
@@ -708,6 +732,7 @@ pub fn compile_feature(feature: &str, text: &str) -> Result<Compiled, CompileErr
             steps.push(StepProgram {
                 text: step.clone(),
                 kind: row.kind,
+                when_block: blocks.next().flatten(),
                 ops,
             });
             rows_used.push(index);
@@ -872,6 +897,20 @@ pub fn validate_feature(compiled: &Compiled) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_when_block_runs_from_its_when_to_the_next_given_or_then() {
+        let steps: Vec<(String, String)> = [
+            "Given", "When", "And", "But", "Then", "And", "When", "When", "Given", "And",
+        ]
+        .map(|keyword| (keyword.to_owned(), String::new()))
+        .into();
+        let (a, b, c) = (Some(0), Some(1), Some(2));
+        assert_eq!(
+            when_blocks(&steps),
+            [None, a, a, a, None, None, b, c, None, None]
+        );
+    }
     use crate::program::HostSessionMember;
 
     const SDK_CALL: &str = include_str!("../../tests/sdk-call/features/sdk_call.feature");
@@ -1147,7 +1186,7 @@ mod tests {
     #[test]
     fn the_sdk_call_feature_compiles_and_validates() {
         let compiled = compile_feature("sdk_call", SDK_CALL).expect("every step has a row");
-        assert_eq!(compiled.program.scenarios.len(), 121);
+        assert_eq!(compiled.program.scenarios.len(), 122);
         let problems = validate_feature(&compiled);
         assert!(problems.is_empty(), "{problems:#?}");
     }
@@ -1192,7 +1231,7 @@ mod tests {
         assert_eq!(compiled[5].program.scenarios.len(), 1);
         assert_eq!(compiled[6].program.scenarios.len(), 12);
         assert_eq!(compiled[7].program.scenarios.len(), 2);
-        assert_eq!(compiled[8].program.scenarios.len(), 2);
+        assert_eq!(compiled[8].program.scenarios.len(), 3);
         assert_eq!(compiled[9].program.scenarios.len(), 3);
         let table = rows();
         let mut used = vec![false; table.len()];
@@ -1412,7 +1451,9 @@ mod tests {
     fn a_load_is_one_op_and_a_concurrent_load_is_two_spawned_loads_joined() {
         let ops = lowered("  When the caller loads the error catalog \"fr\"\n");
         assert!(matches!(ops.as_slice(), [Op::CatalogLoad { locale }] if locale == "fr"));
-        let ops = lowered("  When the caller loads the error catalog \"de\" twice at once\n");
+        let ops = lowered(
+            "  Given the caller is loading the error catalog \"de\"\n  When the caller loads the error catalog \"de\" while that load is pending\n",
+        );
         let spawned = ops
             .iter()
             .filter(|op| {
@@ -1888,6 +1929,7 @@ mod tests {
                 title: "S".to_owned(),
                 line: 1,
                 steps: vec![StepProgram {
+                    when_block: None,
                     text: "the server is up".to_owned(),
                     kind: Kind::Fixture,
                     ops: vec![Op::Open {

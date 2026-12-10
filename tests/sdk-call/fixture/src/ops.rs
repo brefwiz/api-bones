@@ -85,10 +85,13 @@ pub enum Op {
     Unprocessed,
     /// The first `first` requests, to `service` or to every service, are
     /// refused as `kind`; a `resource_exhausted` refusal names a retry after
-    /// of `retry_after_s` seconds.
+    /// of `retry_after_s` seconds. The first `after` of those requests are
+    /// admitted before the refusals start.
     Refuse {
         kind: Refusal,
         first: usize,
+        #[serde(default)]
+        after: usize,
         #[serde(default)]
         service: Option<Service>,
         #[serde(default)]
@@ -407,10 +410,11 @@ impl Op {
             Self::Refuse {
                 kind,
                 first,
+                after,
                 service,
                 retry_after_s,
             } => {
-                scenario.owe(service, kind, first, retry_after_s);
+                scenario.owe(service, kind, first, after, retry_after_s);
                 Ok(None)
             }
             Self::RefuseStreamAfterTick => {

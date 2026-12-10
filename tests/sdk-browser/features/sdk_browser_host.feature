@@ -46,8 +46,8 @@ Feature: The TypeScript browser host provides storage, the cookie session and se
 
   @state:happy
   Scenario: A BFF cookie set by one call goes with the next call to the page origin
-    When the caller opens a session
-    And the caller asks who they are
+    Given the caller has opened a session
+    When the caller asks who they are
     Then the answer is the session that was opened
     And the second request carried the "bw_session" cookie
     And the second request carried no "Authorization" header
@@ -75,10 +75,9 @@ Feature: The TypeScript browser host provides storage, the cookie session and se
     Given tabs A and B each hold an SDK on the same cookie session
     And tab B is frozen
     And the server revoked that session
-    When tab A asks who it is
+    When tab A asks who it is and tab B is then set active and made visible
     Then the call is refused as unauthenticated
-    When tab B is set active and made visible
-    Then the unauthenticated notice of tab B was called 1 time(s)
+    And the unauthenticated notice of tab B was called 1 time(s)
 
   @state:happy
   Scenario: A store the caller passes replaces the browser's
@@ -92,8 +91,8 @@ Feature: The TypeScript browser host provides storage, the cookie session and se
   @state:happy
   Scenario: A backend-for-frontend session in a browser uses the browser's own cookies
     Given the SDK is opened with a backend-for-frontend session
-    When the caller opens a session
-    And the caller asks who they are
+    And the caller has opened a session
+    When the caller asks who they are
     Then the answer is the session that was opened
     And the second request carried the "bw_session" cookie
     And the second request carried no "Authorization" header

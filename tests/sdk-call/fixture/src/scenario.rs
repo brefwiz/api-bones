@@ -92,6 +92,8 @@ struct Owed {
     service: Option<Service>,
     kind: Refusal,
     left: usize,
+    /// The requests still admitted before the first refusal.
+    after: usize,
     retry_after_s: u64,
 }
 
@@ -377,12 +379,14 @@ impl Scenario {
         self.with(|state| state.faults.push(text));
     }
 
-    /// Owes `first` refusals of `kind`, to `service` alone or to every one.
+    /// Owes `first` refusals of `kind`, to `service` alone or to every one,
+    /// after admitting `after` requests.
     pub(crate) fn owe(
         &self,
         service: Option<Service>,
         kind: Refusal,
         first: usize,
+        after: usize,
         retry_after_s: u64,
     ) {
         self.with(|state| {
@@ -390,6 +394,7 @@ impl Scenario {
                 service,
                 kind,
                 left: first,
+                after,
                 retry_after_s,
             });
         });
@@ -683,6 +688,10 @@ impl State {
         for i in order {
             let owed = &mut self.owed[i];
             if owed.left > 0 && owed.service.is_none_or(|s| s == service) {
+                if owed.after > 0 {
+                    owed.after -= 1;
+                    continue;
+                }
                 owed.left -= 1;
                 return Some((owed.kind, owed.retry_after_s));
             }

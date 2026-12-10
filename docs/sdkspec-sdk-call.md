@@ -872,6 +872,22 @@ to `UInt` / `UInt32` (Kotlin/Swift), range-checked `int` (Dart, Python) and
 `ticks`, `prefetch` below 0) is a representability error (`ValueError` /
 `OverflowError`; Go's unsigned types), never `VALIDATION_FAILED`.
 
+Each client also opens alone, from the same session and options vocabulary as
+the SDK entry, reading only its own options and the base address: TypeScript
+`static async open(session, opts?)`, Kotlin `fun open(host, baseUrl, options)`
+on the client's companion object, Swift `static func open(host:baseUrl:options:)`
+(Kotlin and Swift take `options` only where the client declares an options
+message), Rust `open(env, base_url)` with `new` kept. A missing base address is
+refused as for the entry. The entry stays and constructs each client as its own
+`open` does. Python, Go and Dart already construct per client: Python
+`WidgetsClientFfi(base_url, host, options)`,
+`NumbersClientFfi(base_url, host, options)` and
+`EventsClientFfi(base_url, host, options)`, Go
+`NewWidgetsClientFfi(baseUrl, host, options)`,
+`NewNumbersClientFfi(baseUrl, host, options)` and
+`NewEventsClientFfi(baseUrl, host, options)`. A bundle of one TypeScript client
+holds no other client class and none of their schemas.
+
 ### C11. Dart over Pigeon
 
 `api-bones-sdk-gen wrapper pigeon` emits `pigeons/api_bones_test_service.dart`
@@ -1098,7 +1114,7 @@ title, line, steps:[{text, kind, ops}]}]}`, `program_sha256` over canonical
 JSON); the generator links the crate and compiles the features itself, so the
 program is never committed. 26 ops, each op with an outcome carrying an `id`:
 `open` (base server|alt|none, `default_page_size?`), `call`,
-`call.concurrent`, `sync` (clamp|echo_fields|max_page_size), `list.open`
+`call.concurrent`, `call.until_refused`, `sync` (clamp|echo_fields|max_page_size), `list.open`
 (sends nothing), `list.next`, `list.first_page`, `list.with_prefetch{pages}`,
 `list.cancel`, `list.span`, `walk` (by pages|items, `leave_after?`; no scoped
 variant, B2), `batch.open{ids}`, `batch.read`, `watch.open{ticks}`,

@@ -176,15 +176,31 @@ impl ApiBonesSdk {
     /// # Errors
     /// `invalid_argument` when `base_url` is missing or is not a URI.
     pub fn open(env: &CallEnv, base_url: Option<&str>) -> Result<Self, Error> {
-        let base_url =
-            base_url.ok_or_else(|| Error::invalid_argument("no page origin; pass baseUrl"))?;
         Ok(Self {
-            numbers_client: NumbersClient::new(base_url, env.clone())?,
-            widgets_client: WidgetsClient::new(base_url, env.clone())?,
-            events_client: EventsClient::new(base_url, env.clone())?,
-            session_client: SessionClient::new(base_url, env.clone())?,
+            numbers_client: NumbersClient::open(env, base_url)?,
+            widgets_client: WidgetsClient::open(env, base_url)?,
+            events_client: EventsClient::open(env, base_url)?,
+            session_client: SessionClient::open(env, base_url)?,
         })
     }
+}
+
+/// Gives a client its `open`: that client alone, opened as [`ApiBonesSdk::open`]
+/// opens it.
+macro_rules! open_alone {
+    ($name:ident) => {
+        impl $name {
+            /// This client alone, opened from `env` at `base_url`.
+            ///
+            /// # Errors
+            /// `invalid_argument` when `base_url` is missing or is not a URI.
+            pub fn open(env: &CallEnv, base_url: Option<&str>) -> Result<Self, Error> {
+                let base_url = base_url
+                    .ok_or_else(|| Error::invalid_argument("no page origin; pass baseUrl"))?;
+                Self::new(base_url, env.clone())
+            }
+        }
+    };
 }
 
 /// The wasm constructor of a client: the host says how to authenticate and
@@ -410,6 +426,8 @@ impl NumbersClient {
     }
 }
 
+open_alone!(NumbersClient);
+
 #[client(surface = "sdk-call", proto = generated::contract::sdk::v1)]
 impl NumbersClient {
     /// The wasm constructor: the host says how to authenticate and where to
@@ -593,6 +611,8 @@ impl WidgetsClient {
         Conn::at(base_url, env).map(Self)
     }
 }
+
+open_alone!(WidgetsClient);
 
 from_host!(WidgetsClient);
 from_ffi_host!(WidgetsClient);
@@ -978,6 +998,8 @@ impl EventsClient {
     }
 }
 
+open_alone!(EventsClient);
+
 from_host!(EventsClient);
 from_ffi_host!(EventsClient);
 
@@ -1132,6 +1154,8 @@ impl SessionClient {
         Conn::at(base_url, env).map(Self)
     }
 }
+
+open_alone!(SessionClient);
 
 from_host!(SessionClient);
 from_ffi_host!(SessionClient);

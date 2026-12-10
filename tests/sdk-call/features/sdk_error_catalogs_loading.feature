@@ -27,8 +27,8 @@ Feature: The TypeScript package loads each non-English error catalog lazily
   @state:happy
   Scenario Outline: Loading a locale imports exactly that locale's chunks and renders it
     Given the widgets server refuses the widget "w1" as "WIDGET_LOCKED" with the holder "ada"
-    When the caller gets the widget "w1" through the SDK
-    And the caller loads the error catalog "<locale>"
+    And the caller has got the widget "w1" through the SDK
+    When the caller loads the error catalog "<locale>"
     Then the catalog chunks imported are the "bones" and "api-bones-test-service" chunks of "<locale>" and nothing else
     And the refusal renders in "<locale>" as the catalog title of "WIDGET_LOCKED" with the holder "ada"
 
@@ -65,13 +65,14 @@ Feature: The TypeScript package loads each non-English error catalog lazily
 
   @state:happy
   Scenario: Concurrent loads of one locale share one import
-    When the caller loads the error catalog "de" twice at once
+    Given the caller is loading the error catalog "de"
+    When the caller loads the error catalog "de" while that load is pending
     Then each catalog chunk of "de" was imported once
 
   @state:happy
   Scenario: A locale tag loads its negotiated platform locale
     Given the widgets server refuses the widget "w1" as "WIDGET_LOCKED" with the holder "ada"
-    When the caller gets the widget "w1" through the SDK
-    And the caller loads the error catalog "fr-CA"
+    And the caller has got the widget "w1" through the SDK
+    When the caller loads the error catalog "fr-CA"
     Then the catalog chunks imported are the "bones" and "api-bones-test-service" chunks of "fr" and nothing else
     And the refusal renders in "fr-CA" as "Widget verrouillé par ada" with the hint "Demandez à ada de le libérer."

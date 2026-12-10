@@ -21,6 +21,7 @@ module.exports = {
       "../features/sdk_npm_bin.feature",
       "../features/sdk_object.feature",
       "../features/sdk_peer_opener.feature",
+      "../features/sdk_opener_size.feature",
       "../features/sdk_object_credential.feature",
       "../features/sdk_object_hold.feature",
       "../features/sdk_object_release.feature",

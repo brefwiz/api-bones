@@ -1,0 +1,182 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "8f1b91953d42bc5d7db6fd422076623fe9b37128fc6c243b7e1b4f7d50ee36c6",
+  "fixture_sha256": "ad76c361a7954596b29acc01ce4f296d31269f3aba8453fceee6da45991a9e71",
+  "feature": "sdk_call",
+  "line": 178,
+  "title": "Calls asked past the rate limit answer up to it and are then refused",
+  "steps": [
+    {
+      "text": "the widgets server has the widget \"w1\" named \"Anvil\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "id": "w1",
+            "name": "Anvil",
+            "op": "widget"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the widgets server admits 2 requests then refuses the rest as resource exhausted with a Retry-After of 6 seconds",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "after": 2,
+            "first": 4294967295,
+            "kind": "resource_exhausted",
+            "op": "refuse",
+            "retry_after_s": 6,
+            "service": "widgets"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller gets the widget \"w1\" through the SDK until one call is refused, at most 5 times",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "call.until_refused",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "widgets",
+          "method": "get_widget",
+          "args": {
+            "id": "w1"
+          },
+          "max": 5
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "values",
+          "of": [
+            {
+              "fields": {
+                "id": "w1",
+                "kind": "",
+                "name": "Anvil"
+              },
+              "kind": "value",
+              "message": "contract.v1.Widget"
+            },
+            {
+              "fields": {
+                "id": "w1",
+                "kind": "",
+                "name": "Anvil"
+              },
+              "kind": "value",
+              "message": "contract.v1.Widget"
+            },
+            {
+              "kind": "refused",
+              "refusal": {
+                "class": "call",
+                "code": "RATE_LIMITED",
+                "connect": "resource_exhausted",
+                "formatted": {
+                  "en": {
+                    "hint": "You're going too fast. Please slow down and try again.",
+                    "text": "Too many requests"
+                  },
+                  "fr": {
+                    "hint": "Vous allez trop vite. Veuillez ralentir et réessayer.",
+                    "text": "Trop de requêtes"
+                  }
+                },
+                "message": "the server is throttling",
+                "platform": "RATE_LIMITED",
+                "retryable": true,
+                "wait_ms": 6000
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "text": "the 2 calls before the refusal each answered the widget \"w1\" named \"Anvil\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.values",
+          "of": "o2",
+          "each": {
+            "id": "w1",
+            "name": "Anvil"
+          },
+          "answered": 2
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the call is refused with the platform code \"RATE_LIMITED\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.error",
+          "of": "o2",
+          "platform": "RATE_LIMITED"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the refusal names a wait of 6000 ms",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.error",
+          "of": "o2",
+          "wait_ms": 6000
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the server saw 3 request(s)",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": 3,
+            "op": "count"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

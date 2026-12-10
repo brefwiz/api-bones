@@ -923,6 +923,7 @@ mod tests {
                     steps: vec![Step {
                         index: 0,
                         text: "a step".into(),
+                        when_block: None,
                         ops: ops
                             .into_iter()
                             .enumerate()
@@ -977,6 +978,7 @@ mod tests {
             .map(|(index, (text, ops))| Step {
                 index,
                 text: text.into(),
+                when_block: None,
                 ops,
             })
             .collect();

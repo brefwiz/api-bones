@@ -14,6 +14,12 @@
   "files": [
     "dist"
   ],
+  "sideEffects": [
+    "./dist/generated-l2/api_bones_test_service_l2.js",
+    "./dist/generated-l2/init.js",
+    "./dist/generated-l2/error-catalogs/*",
+    "./dist/generated-l2/snippets/**"
+  ],
   "scripts": {
     "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs');for (const f of ['api_bones_test_service_l2.js','api_bones_test_service_l2_bg.wasm']) fs.copyFileSync('src/generated/'+f,'dist/generated-l2/'+f);const s='src/generated/snippets';if(fs.existsSync(s))fs.cpSync(s,'dist/generated-l2/snippets',{recursive:true})\""
   },

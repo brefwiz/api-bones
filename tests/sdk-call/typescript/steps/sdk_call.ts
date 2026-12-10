@@ -26,7 +26,7 @@ import type { ReadableSpan, SpanProcessor } from "@opentelemetry/sdk-trace-base"
 import type { Credential, CredentialAsk, SdkSession } from "@brefwiz/api-bones-sdk-runtime";
 import type { Patch } from "@brefwiz/api-bones-test-service";
 import { apiBonesSdk, clamp, echoFields, init, maxPageSize, widgetColorName, widgetColorValue } from "@brefwiz/api-bones-test-service-sdk";
-import type { LabelWatch, WidgetColorName } from "@brefwiz/api-bones-test-service-sdk";
+import type { LabelWatch, WidgetColorName, WidgetsClient } from "@brefwiz/api-bones-test-service-sdk";
 
 import { Provider } from "./provider_process.ts";
 import type { CallerChange } from "./provider_process.ts";
@@ -121,6 +121,8 @@ export class SdkCallWorld extends World {
 
   /** The SDK the scenario opened from the caller's session, once it needs one. */
   opened: Sdk | undefined;
+  /** The widgets client the scenario opened without the other clients of its service. */
+  widgetsAlone: WidgetsClient | undefined;
   /** An SDK of the same server at another address. */
   other: Sdk | undefined;
 
@@ -153,8 +155,6 @@ export class SdkCallWorld extends World {
   abort: AbortController | undefined;
   pending: Promise<Settled<IteratorResult<NumbersPage>>> | undefined;
   /** Abandons the call the caller left pending. */
-  callAbort: AbortController | undefined;
-  pendingCall: Promise<Settled<unknown>> | undefined;
   pagesRead: number[][] = [];
   pagesCached: boolean[] = [];
   partPages: string[][] = [];
@@ -560,9 +560,10 @@ Given("the caller dropped every page and the host collected its garbage", async 
 
 async function getWidget(world: SdkCallWorld, id: string): Promise<void> {
   try {
-    const sdk = world.opened ?? (await apiBonesSdk(world.session(), { baseUrl: world.openAt ?? world.provider.url, defaultPageSize: world.defaultPageSize }));
-    world.opened = sdk;
-    world.widget = world.trace === undefined ? await sdk.widgetsClient.getWidget(id) : await context.with(world.trace, () => sdk.widgetsClient.getWidget(id));
+    const widgets =
+      world.widgetsAlone ??
+      (world.opened ??= await apiBonesSdk(world.session(), { baseUrl: world.openAt ?? world.provider.url, defaultPageSize: world.defaultPageSize })).widgetsClient;
+    world.widget = world.trace === undefined ? await widgets.getWidget(id) : await context.with(world.trace, () => widgets.getWidget(id));
   } catch (error) {
     world.refusal = error;
   }
@@ -571,6 +572,17 @@ async function getWidget(world: SdkCallWorld, id: string): Promise<void> {
 When("the caller gets the widget {string} through the SDK", async function (this: SdkCallWorld, id: string) {
   await getWidget(this, id);
 });
+
+Given("the caller has got the widget {string} through the SDK", async function (this: SdkCallWorld, id: string) {
+  await getWidget(this, id);
+});
+
+Given(
+  "the widgets server admits {int} requests then refuses the rest as resource exhausted with a Retry-After of {int} seconds",
+  async function (this: SdkCallWorld, admitted: number, seconds: number) {
+    await this.provider.configure({ exhausted: { after: admitted, count: Number.MAX_SAFE_INTEGER, retryAfterSeconds: seconds } });
+  },
+);
 
 Given("the caller got the widget {string} once", async function (this: SdkCallWorld, id: string) {
   await getWidget(this, id);
@@ -583,9 +595,22 @@ When("the caller gets the widget {string} through the SDK in {int} concurrent ca
   this.concurrent = await Promise.allSettled(Array.from({ length: calls }, () => sdk.widgetsClient.getWidget(id)));
 });
 
+When("the caller gets the widget {string} through the SDK until one call is refused, at most {int} times", async function (this: SdkCallWorld, id: string, most: number) {
+  const sdk = this.opened ?? (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize }));
+  this.opened = sdk;
+  this.concurrent = [];
+  while (this.concurrent.length < most && this.refusal === undefined) {
+    try {
+      this.concurrent.push({ status: "fulfilled", value: await sdk.widgetsClient.getWidget(id) });
+    } catch (error) {
+      this.refusal = error;
+    }
+  }
+});
+
 // --- the SDK opened from the caller's session ---
 
-When("the caller opens the Api Bones SDK from the caller's session at the address of the server", async function (this: SdkCallWorld) {
+Given("the caller has opened the Api Bones SDK from the caller's session at the address of the server", async function (this: SdkCallWorld) {
   try {
     this.opened = await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize });
   } catch (error) {
@@ -636,11 +661,14 @@ Then("the server was asked for pages of {int} and then of {int}", async function
   assert.deepEqual((await seenRequests(this)).map((request) => request.pageSize), [first, then]);
 });
 
-When("the caller gets the widget {string} through the opened SDK", async function (this: SdkCallWorld, id: string) {
-  assert.ok(this.opened, "a When opened the SDK");
+async function getThroughOpened(this: SdkCallWorld, id: string): Promise<void> {
+  assert.ok(this.opened, "an earlier step opened the SDK");
   this.widget = undefined;
   await getWidget(this, id);
-});
+}
+
+Given("the caller has got the widget {string} through the opened SDK", getThroughOpened);
+When("the caller gets the widget {string} through the opened SDK", getThroughOpened);
 
 When("the caller lists the numbers through the opened SDK", async function (this: SdkCallWorld) {
   assert.ok(this.opened, "a When opened the SDK");
@@ -967,33 +995,35 @@ Given("a read of the next page of the list is pending", async function (this: Sd
 });
 
 /** The same read, once the server has its request: `requests` counts the pages read before it too. */
+async function readReachesServer(world: SdkCallWorld, requests: number): Promise<void> {
+  assert.ok(world.walk, "a Given opened the list");
+  world.pending = settle(world.walk.next());
+  await until(`the server has request ${requests}`, async () => (await world.provider.seen()).length >= requests);
+  world.walkSpan ??= world.list?.span;
+}
+
 Given("a read of the next page of the list has reached the server as request {int}", async function (this: SdkCallWorld, requests: number) {
-  assert.ok(this.walk, "a Given opened the list");
-  this.pending = settle(this.walk.next());
-  await until(`the server has request ${requests}`, async () => (await this.provider.seen()).length >= requests);
-  this.walkSpan ??= this.list?.span;
+  await readReachesServer(this, requests);
 });
 
-/** Starts a widget call the caller does not wait for, which the server does not answer within the scenario, and returns once the server has it. */
-Given("a call of the widget {string} has reached the server as request {int}", async function (this: SdkCallWorld, id: string, requests: number) {
+/** Calls the widget on a server that does not answer within the scenario, and abandons the call once the server has it. */
+When("the caller calls the widget {string} and abandons the call once it has reached the server as request {int}", async function (this: SdkCallWorld, id: string, requests: number) {
   await this.provider.configure({ widgetDelayMs: 10_000 });
   const sdk = this.opened ?? (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize }));
   this.opened = sdk;
-  this.callAbort = new AbortController();
-  this.pendingCall = settle(sdk.widgetsClient.getWidget(id, { signal: this.callAbort.signal }));
-  await until(`the server has request ${requests}`, async () => (await this.provider.seen()).length >= requests);
+  const abort = new AbortController();
+  const abandoned = until(`the server has request ${requests}`, async () => (await this.provider.seen()).length >= requests).then(() => abort.abort());
+  try {
+    this.widget = await sdk.widgetsClient.getWidget(id, { signal: abort.signal });
+  } catch (error) {
+    this.refusal = error;
+  }
+  await abandoned;
 });
 
-When("the caller abandons the pending call", function (this: SdkCallWorld) {
-  assert.ok(this.callAbort, "a Given left a call pending");
-  this.callAbort.abort();
-});
-
-Then("the pending call ends abandoned", async function (this: SdkCallWorld) {
-  assert.ok(this.pendingCall, "a Given left a call pending");
-  const outcome = await this.pendingCall;
-  assert.ok(!outcome.ok, "the pending call was not abandoned");
-  assert.equal((outcome.error as Refusal).code, "CANCELED");
+Then("the pending call ends abandoned", function (this: SdkCallWorld) {
+  assert.ok(this.refusal, "the pending call was not abandoned");
+  assert.equal((this.refusal as Refusal).code, "CANCELED");
 });
 
 Then("the server saw the call to {string} aborted before it answered", async function (this: SdkCallWorld, method: string) {
@@ -1003,7 +1033,8 @@ Then("the server saw the call to {string} aborted before it answered", async fun
 });
 
 /** A dropped list is cancelled and its handles are let go. */
-When("the caller drops the list", function (this: SdkCallWorld) {
+When("the caller reads the next page of the list and drops the list once that read has reached the server as request {int}", async function (this: SdkCallWorld, requests: number) {
+  await readReachesServer(this, requests);
   assert.ok(this.list, "a Given opened the list");
   this.list.cancel();
   this.list = undefined;
@@ -1230,6 +1261,16 @@ Then("the response is the widget {string} named {string}", function (this: SdkCa
   assert.ok(this.widget, "the call succeeded");
   assert.equal(this.widget.id, id);
   assert.equal(this.widget.name, name);
+});
+
+Then("the {int} calls before the refusal each answered the widget {string} named {string}", function (this: SdkCallWorld, count: number, id: string, name: string) {
+  assert.notEqual(this.refusal, undefined, "a call was refused");
+  assert.equal(this.concurrent.length, count);
+  for (const outcome of this.concurrent) {
+    assert.ok(outcome.status === "fulfilled", "the call succeeded");
+    assert.equal(outcome.value.id, id);
+    assert.equal(outcome.value.name, name);
+  }
 });
 
 Then("every concurrent call answered the widget {string} named {string}", function (this: SdkCallWorld, id: string, name: string) {

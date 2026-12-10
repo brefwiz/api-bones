@@ -293,28 +293,30 @@ impl<B: Backend, F: Fixture> Interp<B, F> {
                 tokio::time::sleep(std::time::Duration::from_millis(*ms)).await;
                 Ok(None)
             }
-            Op::Spawn { id, run } => {
-                let (backend, inner) = (Arc::clone(&self.backend), (**run).clone());
-                let task = tokio::spawn({
-                    let inner = inner.clone();
-                    async move { backend.run(&inner).await }
-                });
-                self.spawned.insert(id.clone(), (inner, task));
-                Ok(Some((id.clone(), Outcome::Pending)))
+            Op::Spawn { id, run } => Ok(Some(self.spawn(id, run))),
+            Op::CallUntilRefused {
+                id,
+                sdk,
+                client,
+                method,
+                args,
+                max,
+            } => {
+                let call = Op::Call {
+                    id: id.clone(),
+                    sdk: sdk.clone(),
+                    client: *client,
+                    method: method.clone(),
+                    args: args.clone(),
+                    trace: None,
+                };
+                let out = self.until_refused(&call, *max).await;
+                Ok(Some(self.record(op, None, out)))
             }
             Op::CallAbort { of } => self.abort(of).map(|()| None),
             Op::Join { id, of } => self.join(id, of).await.map(Some),
-            Op::HostCaller {
-                subject,
-                org,
-                bearer,
-            } => {
-                if bearer.is_none() {
-                    self.caller = Some(Identity {
-                        subject: subject.clone(),
-                        org: org.clone(),
-                    });
-                }
+            Op::HostCaller { .. } => {
+                self.note_caller(op);
                 self.unrefused(op).await.map(|()| None)
             }
             Op::ListWithPrefetch { .. }
@@ -367,6 +369,46 @@ impl<B: Backend, F: Fixture> Interp<B, F> {
                 }
             }
         }
+    }
+
+    /// Runs `run` on its own task, pending under `id`.
+    fn spawn(&mut self, id: &OpId, run: &Op) -> (OpId, Outcome) {
+        let (backend, inner) = (Arc::clone(&self.backend), run.clone());
+        let task = tokio::spawn({
+            let inner = inner.clone();
+            async move { backend.run(&inner).await }
+        });
+        self.spawned.insert(id.clone(), (inner, task));
+        (id.clone(), Outcome::Pending)
+    }
+
+    /// Keeps the caller `op` signed in on the host; a bearer caller is none.
+    fn note_caller(&mut self, op: &Op) {
+        if let Op::HostCaller {
+            subject,
+            org,
+            bearer: None,
+        } = op
+        {
+            self.caller = Some(Identity {
+                subject: subject.clone(),
+                org: org.clone(),
+            });
+        }
+    }
+
+    /// Asks `call` until it is refused, at most `max` times.
+    async fn until_refused(&self, call: &Op, max: u32) -> Outcome {
+        let mut of = Vec::new();
+        for _ in 0..max {
+            let out = self.backend.run(call).await;
+            let refused = out.refusal().is_some();
+            of.push(out);
+            if refused {
+                break;
+            }
+        }
+        Outcome::Values { of }
     }
 
     /// Keeps what the SDK `op` opened was opened with.
@@ -728,7 +770,7 @@ mod tests {
                     refusal: None,
                     elapsed_ms: 0,
                 },
-                Op::Open { .. } | Op::ListOpen { .. } => Outcome::Opened,
+                Op::Open { .. } | Op::OpenClient { .. } | Op::ListOpen { .. } => Outcome::Opened,
                 Op::WatchCollect { .. } => Outcome::Ticks {
                     ticks: vec![],
                     refusal: None,
@@ -1114,6 +1156,7 @@ mod scripted_tests {
             line: 12,
             steps: vec![
                 StepProgram {
+                    when_block: None,
                     text: "a server".to_owned(),
                     kind: Kind::Fixture,
                     ops: vec![
@@ -1128,6 +1171,7 @@ mod scripted_tests {
                     ],
                 },
                 StepProgram {
+                    when_block: None,
                     text: "an sdk".to_owned(),
                     kind: Kind::Sdk,
                     ops: vec![open("o1"), call("o2")],
@@ -1174,6 +1218,7 @@ mod scripted_tests {
             title: "t".to_owned(),
             line: 1,
             steps: vec![StepProgram {
+                when_block: None,
                 text: "the value holds".to_owned(),
                 kind: Kind::Sdk,
                 ops: vec![Op::ExpectValue {

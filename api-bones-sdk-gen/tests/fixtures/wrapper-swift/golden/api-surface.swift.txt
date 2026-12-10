@@ -14,6 +14,7 @@ public struct ApiBonesSdk: Sendable {
 }
 
 public final class NumbersClient: Sendable {
+    public static func open(host: FfiHost, baseUrl: String?, options: ApiBonesSdkOptions = ApiBonesSdkOptions()) throws -> NumbersClient
     public func list(pageSize: UInt32? = nil, prefetch: UInt8? = nil, trace: CallTrace? = nil) -> ListCall<Contract_Sdk_V1_Number>
     public static var maxPageSize: UInt32 { get throws }
     public static func clamp(value: UInt32, low: UInt32, high: UInt32) throws -> UInt32
@@ -21,6 +22,7 @@ public final class NumbersClient: Sendable {
 }
 
 public final class WidgetsClient: Sendable {
+    public static func open(host: FfiHost, baseUrl: String?) throws -> WidgetsClient
     public func getWidget(id: String, trace: CallTrace? = nil) async throws -> Contract_V1_Widget
     public func rememberWidget(id: String, trace: CallTrace? = nil) async throws -> Contract_V1_Widget
     public func openView(id: String, trace: CallTrace? = nil) async throws -> WidgetView
@@ -45,6 +47,7 @@ public final class Label: Sendable {
 }
 
 public final class EventsClient: Sendable {
+    public static func open(host: FfiHost, baseUrl: String?) throws -> EventsClient
     public func watch(ticks: UInt32, trace: CallTrace? = nil) -> AsyncThrowingStream<Contract_V1_Tick, Error>
 }
 

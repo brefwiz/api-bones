@@ -1,0 +1,95 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "a48f9c1e46949184178c0b64ac7577c5a4b8c836beafeb11685b1e5466b2b429",
+  "fixture_sha256": "ad76c361a7954596b29acc01ce4f296d31269f3aba8453fceee6da45991a9e71",
+  "feature": "sdk_client_module",
+  "line": 21,
+  "title": "A client opened alone answers its call",
+  "steps": [
+    {
+      "text": "the caller is anonymous",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.anonymous"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the widgets server has the widget \"w1\" named \"Anvil\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "id": "w1",
+            "name": "Anvil",
+            "op": "widget"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller has opened the widgets client alone",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open.client",
+          "id": "o1",
+          "base": "server",
+          "client": "widgets"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        }
+      }
+    },
+    {
+      "text": "the caller gets the widget \"w1\" through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "call",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "widgets",
+          "method": "get_widget",
+          "args": {
+            "id": "w1"
+          }
+        }
+      ],
+      "outcome": {
+        "o2": {
+          "fields": {
+            "id": "w1",
+            "kind": "",
+            "name": "Anvil"
+          },
+          "kind": "value",
+          "message": "contract.v1.Widget"
+        }
+      }
+    },
+    {
+      "text": "the response is the widget \"w1\" named \"Anvil\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.value",
+          "of": "o2",
+          "fields": {
+            "id": "w1",
+            "name": "Anvil"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}

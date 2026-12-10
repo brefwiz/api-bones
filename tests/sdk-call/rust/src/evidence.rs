@@ -10,7 +10,7 @@ use api_bones_sdk_testkit::census::v2::{
     FailureKind, ManifestError, ManifestOp, ManifestScenario, OpKind, OpLine, OpResult, Recorder,
     idiom_of, render_manifest,
 };
-use api_bones_sdk_testkit::program::{Op, OpKind as ProgramKind};
+use api_bones_sdk_testkit::program::{Op, OpKind as ProgramKind, call_flags};
 use serde_json::Value;
 
 use crate::corpus::{Corpus, Entry};
@@ -72,6 +72,11 @@ pub fn manifest(corpus: &Corpus) -> Result<String, ManifestError> {
         .entries()
         .map(|entry| {
             let ops = ops_of(entry);
+            let blocked: Vec<(Option<usize>, &Op)> = ops
+                .iter()
+                .map(|&(at, _, op)| (entry.program.steps[at].when_block, op))
+                .collect();
+            let calls = call_flags(&blocked);
             ManifestScenario {
                 feature: entry.feature.clone(),
                 slug: entry.program.slug.clone(),
@@ -79,12 +84,16 @@ pub fn manifest(corpus: &Corpus) -> Result<String, ManifestError> {
                 canary: entry.canary.then(|| ops.len().saturating_sub(1)),
                 ops: ops
                     .iter()
-                    .map(|(_, _, op)| {
+                    .zip(blocked.iter().zip(calls))
+                    .map(|(&(step, _, op), (&(when_block, _), call))| {
                         let described = describe(op);
                         ManifestOp {
                             op: described.name,
                             kind: described.kind,
                             idiom: described.idiom,
+                            step,
+                            when_block,
+                            call,
                         }
                     })
                     .collect(),

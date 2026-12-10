@@ -8,12 +8,18 @@ import type { BrowserWorld } from "../support/host.ts";
 const pages = pageBridge(import.meta.url, "./pages.ts");
 
 Before(async function (this: BrowserWorld) {
-  await this.beginScenario("eed07944b991441d258aa4b66f8cfd3b0fcf611d6fff79a15aff730a6ba967d7");
+  await this.beginScenario("d20970a00e9cca6dfe8d5edf93f6971622093d48af3a33d33f0b37eff28cba65");
 });
 
 Given(/^tab A asks who it is$/, async function (this: BrowserWorld) {
   this.mark = this.requests("page").length;
   this.answer(await pages.run(this.tab("A"), "who_am_i_page"));
+});
+
+Given(/^tab A asks who it is and tab B is then set active and made visible$/, async function (this: BrowserWorld) {
+  this.mark = this.requests("page").length;
+  this.answer(await pages.run(this.tab("A"), "who_am_i_page"));
+  await this.activate("B");
 });
 
 Given(/^tab A reloads$/, async function (this: BrowserWorld) {
@@ -34,10 +40,6 @@ Given(/^tab B is frozen$/, async function (this: BrowserWorld) {
 
 Given(/^tab B is opened afterwards$/, async function (this: BrowserWorld) {
   await this.openTab("B");
-});
-
-Given(/^tab B is set active and made visible$/, async function (this: BrowserWorld) {
-  await this.activate("B");
 });
 
 Given(/^tabs A and B each hold an SDK on the same cookie session$/, async function (this: BrowserWorld) {
@@ -103,23 +105,16 @@ Given(/^the caller asks who they are through an SDK opened at the public path of
 });
 
 Given(/^the caller has opened a session$/, async function (this: BrowserWorld) {
-  await pages.run(this.tab("A"), "open_page");
-  this.hold("A", "page");
-  this.answer(await pages.run(this.tab("A"), "open_session_page"));
-  this.keepSession();
-});
-
-Given(/^the caller is anonymous in a new browser context$/, async function (this: BrowserWorld) {
-  assert.deepEqual(await this.context.cookies(), [], "an anonymous caller holds no cookie");
-});
-
-Given(/^the caller opens a session$/, async function (this: BrowserWorld) {
   if (!this.holds("A", "page")) {
     await pages.run(this.tab("A"), "open_page");
     this.hold("A", "page");
   }
   this.answer(await pages.run(this.tab("A"), "open_session_page"));
   this.keepSession();
+});
+
+Given(/^the caller is anonymous in a new browser context$/, async function (this: BrowserWorld) {
+  assert.deepEqual(await this.context.cookies(), [], "an anonymous caller holds no cookie");
 });
 
 Given(/^the caller opens the SDK with a session naming a client identity$/, async function (this: BrowserWorld) {
