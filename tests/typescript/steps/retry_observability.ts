@@ -12,7 +12,7 @@ import assert from "node:assert/strict";
 
 import { Given, Then, When, World } from "@cucumber/cucumber";
 
-import type { RetryEvent } from "@brefwiz/api-bones-connect";
+import { encodeErrorInfo, errorInfoOf, type RetryEvent } from "@brefwiz/api-bones-connect";
 import { configureConnectTransport } from "@brefwiz/api-bones-connect/web";
 
 import { CONNECT_CODE_NAMES, connectCodeOf, unaryMethodFixture, unaryPolicyDoc } from "./support.ts";
@@ -23,6 +23,7 @@ const RPC_METHOD = "Method";
 interface RetryObservabilityWorld extends World {
   failuresBeforeSuccess: number;
   retryable: boolean;
+  throttleCode?: string;
   events: RetryEvent[];
   succeeded: boolean;
 }
@@ -86,6 +87,37 @@ Given(
   },
 );
 
+/** Refuses the first call as rate limited with `code` in its details, then succeeds. */
+function throttledOnceFetch(code: string): typeof fetch {
+  let calls = 0;
+  const value = Buffer.from(encodeErrorInfo({ code, emitter: "limiter" })).toString("base64");
+  return async () => {
+    if (calls++ === 0) {
+      const body = {
+        code: "resource_exhausted",
+        message: "slow down",
+        details: [{ type: "bones.v1.ErrorInfo", value }],
+      };
+      return new Response(JSON.stringify(body), {
+        status: 429,
+        headers: { "content-type": "application/json", "retry-after": "0" },
+      });
+    }
+    return new Response(new Uint8Array(), {
+      status: 200,
+      headers: { "content-type": "application/proto" },
+    });
+  };
+}
+
+Given(
+  "a throttled method refused once with the error code {string}",
+  function (this: RetryObservabilityWorld, code: string) {
+    this.throttleCode = code;
+    this.retryable = false;
+  },
+);
+
 async function sendCall(world: RetryObservabilityWorld, onRetry: (event: RetryEvent) => void) {
   const transport = configureConnectTransport({
     baseUrl: "https://svc",
@@ -93,7 +125,10 @@ async function sendCall(world: RetryObservabilityWorld, onRetry: (event: RetryEv
     policy: policyDoc(world.retryable),
     retry: { initialDelayMs: 0, maxDelayMs: 0 },
     onRetry,
-    fetch: flakyFetch(world.failuresBeforeSuccess),
+    fetch:
+      world.throttleCode === undefined
+        ? flakyFetch(world.failuresBeforeSuccess)
+        : throttledOnceFetch(world.throttleCode),
   });
   try {
     await transport.unary(method(), undefined, undefined, undefined, { value: "x" });
@@ -137,5 +172,14 @@ Then(
     assert.ok(event, `no event recorded for attempt ${attempt}`);
     assert.equal(event.attempt, attempt);
     assert.equal(CONNECT_CODE_NAMES.get(event.code), expectedCode);
+  },
+);
+
+Then(
+  "recorded attempt {int} carries the error code {string}",
+  function (this: RetryObservabilityWorld, attempt: number, code: string) {
+    const event = this.events[attempt - 1];
+    assert.ok(event, `no event recorded for attempt ${attempt}`);
+    assert.equal(errorInfoOf(event.error)?.code, code);
   },
 );

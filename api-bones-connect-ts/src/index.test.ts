@@ -516,6 +516,7 @@ describe("retry interceptor observability", () => {
         code: Code.Unavailable,
         message: "down",
         delayMs: expect.any(Number),
+        error: expect.any(ConnectError),
       },
       {
         method: "/pkg.v1.Svc/Method",
@@ -523,6 +524,7 @@ describe("retry interceptor observability", () => {
         code: Code.Unavailable,
         message: "down",
         delayMs: expect.any(Number),
+        error: expect.any(ConnectError),
       },
     ]);
     for (const event of events) {
@@ -654,6 +656,25 @@ describe("throttle-aware retry", () => {
     expect(limited).toBeInstanceOf(RateLimitedError);
     expect(limited).toBeInstanceOf(ConnectError);
     expect(ConnectError.from(limited)).toBe(limited);
+  });
+
+  it("keeps the refusal's details on the observed attempt and the final rejection", async () => {
+    const refused = refusal("0");
+    refused.details.push({ type: StringValueSchema.typeName, value: new Uint8Array([10, 1, 120]) });
+    const events: RetryEvent[] = [];
+    const interceptor = makeRetryInterceptor({
+      policyByRpc: new Map(),
+      sleep: () => Promise.resolve(),
+      onRetry: (event) => events.push(event),
+    });
+    const send = interceptor(() => Promise.reject(refused));
+
+    const err = ConnectError.from(await send(requestAt("https://svc")).catch((e: unknown) => e));
+
+    expect(err).toBeInstanceOf(RateLimitedError);
+    expect(err.findDetails(StringValueSchema).map((detail) => detail.value)).toEqual(["x"]);
+    expect(events.length).toBeGreaterThan(0);
+    expect(events[0].error).toBe(refused);
   });
 
   const requestAt = (url: string | undefined) =>

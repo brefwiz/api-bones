@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import type { DescMethodUnary } from "@bufbuild/protobuf";
 import { EmptySchema, StringValueSchema } from "@bufbuild/protobuf/wkt";
-import { Code } from "@connectrpc/connect";
+import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -239,6 +239,7 @@ describe("retry observability wiring", () => {
         code: Code.Unavailable,
         message: "network down",
         delayMs: 0,
+        error: expect.any(ConnectError),
       },
     ]);
     expect(calls).toBe(2);

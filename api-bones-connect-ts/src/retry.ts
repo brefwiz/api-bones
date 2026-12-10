@@ -92,7 +92,8 @@ const THROTTLE_JITTER_FRACTION = 0.25;
  * A call the server refused for rate limiting and that was not served.
  *
  * It is a `ResourceExhausted` error, never `Unauthenticated`: the caller's
- * session is intact and only needs to try again after `retryAfterMs`.
+ * session is intact and only needs to try again after `retryAfterMs`. It
+ * carries the refusal's details, so `findDetails` reads them from it.
  */
 export class RateLimitedError extends ConnectError {
   /**
@@ -112,6 +113,8 @@ export class RateLimitedError extends ConnectError {
     cause: ConnectError,
   ) {
     super(cause.rawMessage, Code.ResourceExhausted, cause.metadata, undefined, cause);
+    // The constructor takes only outgoing details; the refusal's are as received.
+    this.details = cause.details;
   }
 }
 
@@ -183,7 +186,7 @@ export function isRetryableMethod(policy: GeneratedMethodPolicy | undefined): bo
  */
 export function serverPushbackMs(err: ConnectError, now: number = Date.now()): number | null {
   const raw = err.metadata?.get("retry-after");
-  if (raw === null || raw === undefined || raw.trim() === "") return null;
+  if (!raw?.trim()) return null;
 
   const seconds = Number(raw);
   if (Number.isFinite(seconds)) return seconds >= 0 ? Math.round(seconds * 1000) : null;
@@ -209,6 +212,8 @@ export interface RetryEvent {
   readonly code: Code;
   readonly message?: string;
   readonly delayMs: number;
+  /** The failure of the attempt as received, for `findDetails` and its metadata. */
+  readonly error: ConnectError;
 }
 
 export interface RetryInterceptorOptions {
@@ -317,6 +322,7 @@ function reportRetry(
       code: err.code,
       message: err.rawMessage,
       delayMs,
+      error: err,
     });
   } catch {
     // Instrumentation is not allowed to affect the call it observes.
