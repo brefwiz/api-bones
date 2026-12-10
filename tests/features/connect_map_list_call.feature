@@ -38,3 +38,16 @@ Feature: A list call adapted to domain types
     Given a source of pages "1,2" "3" served through a list call whose second page fails
     When the caller maps each item to its doubled value and reads the items
     Then the read ends with a page error after 1 pages and 2 items
+
+  Scenario: A mapped list resumed at a former cursor yields the mapped items from it
+    Given a source of pages "1,2" "3" served through a list call
+    When the caller maps each item to its doubled value, resumes at the cursor "1" and reads the items
+    Then the mapped items are "6"
+    And the server was asked for 1 page
+
+  Scenario: Cancelling a mapped list cancels the list it maps
+    Given a source of pages "1,2" "3" served through a list call
+    When the caller maps each item to its doubled value, reads one page and cancels the mapped list
+    Then the read ends with a page error after 1 pages and 2 items
+    And the failure is a cancellation
+    And the server was asked for 1 page

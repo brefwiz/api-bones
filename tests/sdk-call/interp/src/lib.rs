@@ -146,6 +146,9 @@ pub struct Failure {
     pub text: String,
 }
 
+/// How long one operation runs before it is reported as still running.
+const STALL_REPORT: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Runs the scenarios of one program against one backend.
 pub struct Interp<B: Backend, F: Fixture> {
     backend: Arc<B>,
@@ -195,7 +198,22 @@ impl<B: Backend, F: Fixture> Interp<B, F> {
         for step in &scenario.steps {
             let mut outcome = BTreeMap::new();
             for op in &step.ops {
-                let produced = self.op(op).await.map_err(|text| Failure {
+                // A scenario cut off by its time limit names only its last
+                // step: say which operation is still running.
+                let shown = format!("{op:?}");
+                let mut running = std::pin::pin!(self.op(op));
+                let mut waited = 0;
+                let ran = loop {
+                    if let Ok(ran) = tokio::time::timeout(STALL_REPORT, running.as_mut()).await {
+                        break ran;
+                    }
+                    waited += STALL_REPORT.as_secs();
+                    eprintln!(
+                        "sdk-call-interp: `{}` step `{}` still running after {waited} s: {shown}",
+                        scenario.slug, step.text
+                    );
+                };
+                let produced = ran.map_err(|text| Failure {
                     step: step.text.clone(),
                     text,
                 })?;

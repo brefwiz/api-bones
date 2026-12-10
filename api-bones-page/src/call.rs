@@ -333,9 +333,12 @@ impl<Req: PagedRequest, Resp: PagedResponse> ListCall<Req, Resp> {
 
     /// Start the walk at `cursor`, as a former page named it; empty = the
     /// first page. A walk started at a non-empty cursor neither reads nor
-    /// writes the revision cache.
+    /// writes the revision cache, and a held first page is not delivered.
     #[must_use]
     pub fn resume_at(mut self, cursor: String) -> Self {
+        if !cursor.is_empty() {
+            self.first = None;
+        }
         self.start = cursor;
         self
     }

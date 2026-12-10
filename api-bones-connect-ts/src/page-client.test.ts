@@ -146,6 +146,94 @@ describe("list prefetch choice", () => {
   });
 });
 
+describe("list resumed at a former cursor", () => {
+  const config = { method: "/paging.v1.Widgets/ListWidgets", paging };
+  const cursorOf = (request: Record<string, unknown>) => String((request.page as { cursor: string }).cursor);
+  const server = () => vi.fn(async (request: Record<string, unknown>, _call: { headers: Headers }) => {
+    const cursor = cursorOf(request);
+    return { widgets: [{ id: cursor || "first" }], page: { revision: "r1", nextCursor: cursor === "" ? "c2" : "" } };
+  });
+  const sent = (fetchPage: ReturnType<typeof server>) => fetchPage.mock.calls.map(([request]) => cursorOf(request));
+
+  it("sends the cursor on the first request and leaves the revision cache alone", async () => {
+    const fetchPage = server();
+    const cache = new RevisionCache(() => "alice/acme");
+    const list = listCall<{ id: string }>(fetchPage as never, { page: {} }, { ...config, cache }).resumeAt("c2");
+    await expect(list.collectAll()).resolves.toEqual([{ id: "c2" }]);
+    expect(sent(fetchPage)).toEqual(["c2"]);
+    expect(fetchPage.mock.calls[0]![1].headers.get("bones-list-cache")).toBeNull();
+    expect(cache.isEmpty()).toBe(true);
+  });
+
+  it("an empty cursor starts at the first page whatever the request named, and survives withPrefetch", async () => {
+    const fetchPage = server();
+    const list = listCall<{ id: string }>(fetchPage as never, { page: { cursor: "c2" } }, config).resumeAt("").withPrefetch(0);
+    await expect(list.collectAll()).resolves.toEqual([{ id: "first" }, { id: "c2" }]);
+    expect(sent(fetchPage)).toEqual(["", "c2"]);
+  });
+
+  it("changes nothing once reading started", async () => {
+    const fetchPage = server();
+    const list = listCall<{ id: string }>(fetchPage as never, { page: {} }, config, { prefetch: 0 });
+    await list.firstPage();
+    await expect(list.resumeAt("c2").withPrefetch(0).resumeAt("c2").collectAll()).resolves.toHaveLength(2);
+    expect(sent(fetchPage)).toEqual(["", "", "c2"]);
+  });
+
+  it("drops a held first page and its next cursor", async () => {
+    const fetchPage = server();
+    const held = { items: [{ id: "held" }], revision: "r0", fromCache: false, hasNext: true };
+    const list = listCall<{ id: string }>(fetchPage as never, { page: {} }, { ...config, initialPage: held, nextCursor: "c9" }).resumeAt("c2");
+    await expect(list.collectAll()).resolves.toEqual([{ id: "c2" }]);
+    expect(sent(fetchPage)).toEqual(["c2"]);
+  });
+
+  it("fails with a PageError when the server refuses the cursor", async () => {
+    const fetchPage = vi.fn(async () => { throw new ConnectError("cursor expired", Code.FailedPrecondition); });
+    await expect(listCall(fetchPage, { page: {} }, config).resumeAt("c2").firstPage())
+      .rejects.toMatchObject({ name: "PageError", deliveredPages: 0, cause: { code: Code.FailedPrecondition } });
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("list cancelled", () => {
+  const config = { method: "/paging.v1.Widgets/ListWidgets", paging };
+  const answer = () => vi.fn(async () => ({ widgets: [{ id: "w1" }, { id: "w2" }], page: { revision: "r1", nextCursor: "c2" } }));
+
+  it("ends the walk between pages and sends nothing for a later read", async () => {
+    const fetchPage = answer();
+    const list = listCall<{ id: string }>(fetchPage, { page: {} }, config, { prefetch: 0 });
+    const reading = list.withPrefetch(0).pages()[Symbol.asyncIterator]();
+    await reading.next();
+    list.cancel();
+    list.cancel();
+    await expect(reading.next()).rejects.toMatchObject({ name: "PageError", deliveredPages: 1, cause: { code: Code.Canceled } });
+    await expect(list.firstPage()).rejects.toMatchObject({ cause: { code: Code.Canceled } });
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives no further item of a page already delivered", async () => {
+    const list = listCall<{ id: string }>(answer(), { page: {} }, config);
+    const reading = list.items()[Symbol.asyncIterator]();
+    await reading.next();
+    list.cancel();
+    await expect(reading.next()).rejects.toMatchObject({ name: "PageError", deliveredItems: 1, cause: { code: Code.Canceled } });
+  });
+
+  it("aborts the request a pending read is waiting on", async () => {
+    let signal: AbortSignal | undefined;
+    const list = listCall(async (_request, call) => {
+      signal = call.signal;
+      return new Promise((_resolve, reject) => call.signal!.addEventListener("abort", () => reject(new ConnectError("aborted", Code.Canceled))));
+    }, { page: {} }, config);
+    const first = list.firstPage();
+    await vi.waitFor(() => expect(signal).toBeDefined());
+    list.cancel();
+    await expect(first).rejects.toMatchObject({ cause: { code: Code.Canceled } });
+    expect(signal!.aborted).toBe(true);
+  });
+});
+
 describe("list collected whole", () => {
   const config = { method: "/paging.v1.Widgets/ListWidgets", paging };
   const answer = (id: string, nextCursor: string) => ({ widgets: [{ id }], page: { revision: "r1", nextCursor } });

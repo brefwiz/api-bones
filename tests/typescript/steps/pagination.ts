@@ -8,7 +8,7 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import { create, fromBinary, fromJson, toBinary, toJson } from "@bufbuild/protobuf";
 import { TotalSchema, type TotalMessage as Total } from "@brefwiz/api-bones-connect";
 import { After, Given, Then, When } from "@cucumber/cucumber";
-import { createPlatformClient, encodeErrorInfo, isCursorRejected, listCall, pagedClient, PageError, RevisionCache, type Page, type PagedList, type ListConfig, type PageFetch } from "@brefwiz/api-bones-connect";
+import { createPlatformClient, encodeErrorInfo, isCursorRejected, listCall, pagedClient, PageError, RevisionCache, type ListCall, type Page, type PagedList, type ListConfig, type PageFetch } from "@brefwiz/api-bones-connect";
 import { storedWidgetOwner, storedWidgetParts, lockWidgetReads, unlockWidgetReads, waitForBlockedWidgetRead, startWidgetsListener, stopWidgetsListener } from "../provider/widgets.ts";
 import { prepareBatch, state, split, type BatchState, type BatchWorld } from "./batch.ts";
 import { CONNECT_CODE_NAMES } from "./support.ts";
@@ -321,6 +321,30 @@ When("the consumer reads every item through the platform list call from a reques
   const call = client[methodName(this)] as unknown as PartList;
   const result = await collectIteration(call({ widgetId: PARENT, page: { cursor } }).items());
   this.pagingItems = result.values; this.pagingPages = []; this.pagingError = result.error;
+});
+When("the consumer reads every item through the platform list call resumed at the cursor {string}", async function (this: PagingWorld, cursor: string) {
+  const s = await prepareBatch(this);
+  const client = createPlatformClient(s.service!, s.transport!, s.policy!);
+  const call = client[methodName(this)] as unknown as (...args: Parameters<PartList>) => ListCall<string>;
+  const result = await collectIteration(call({ widgetId: PARENT }).resumeAt(cursor).items());
+  this.pagingItems = result.values; this.pagingPages = []; this.pagingError = result.error;
+});
+When("the consumer reads one page of the platform list call and cancels it", async function (this: PagingWorld) {
+  const s = await prepareBatch(this);
+  const client = createPlatformClient(s.service!, s.transport!, s.policy!);
+  const call = client[methodName(this)] as unknown as (...args: Parameters<PartList>) => ListCall<string>;
+  const list = call({ widgetId: PARENT }).withPrefetch(0);
+  const iterator = list.pages()[Symbol.asyncIterator]();
+  const first = await iterator.next(); assert.equal(first.done, false);
+  list.cancel();
+  this.pagingPages = [first.value!]; this.pagingItems = [...first.value!.items]; this.pagingError = undefined;
+  try { await iterator.next(); }
+  catch (error) { assert.ok(error instanceof PageError); this.pagingError = error; }
+});
+Then("the cancelled list delivers no further page", function (this: PagingWorld) {
+  assert.ok(this.pagingError, "the next pull after cancel fails");
+  assert.equal((this.pagingError.cause as ConnectError).code, Code.Canceled);
+  assert.equal(this.pagingPages.length, 1);
 });
 When("the consumer reads every page", async function (this: PagingWorld) {
   const prepared = await preparePageFetch(this);

@@ -2,7 +2,7 @@
 import { getExtension, type DescMessage, type DescMethod, type DescService } from "@bufbuild/protobuf";
 import type { BatchedClient } from "./batch.js";
 import { Code, ConnectError, type CallOptions, type Client } from "@connectrpc/connect";
-import type { Page, PagedList, PageErrorKind, PageOptions, Total } from "@brefwiz/api-bones-sdk-runtime";
+import type { ListCall, Page, PagedList, PageErrorKind, PageOptions, Total } from "@brefwiz/api-bones-sdk-runtime";
 import { trace, SpanKind, SpanStatusCode, type Span } from "@opentelemetry/api";
 import { BonesError } from "./error-info.js";
 import { assertSupportedPolicySchema, indexGeneratedPolicy, type GeneratedMethodPolicyDocument, type GeneratedPagingPolicy } from "./policy.js";
@@ -31,7 +31,7 @@ export function hasPagingShape(method: DescMethod): boolean {
     method.output.fields.filter(field => field.fieldKind === "list").length === 1;
 }
 
-export type { PagedList, Page, PageErrorKind, PageOptions, Total };
+export type { ListCall, PagedList, Page, PageErrorKind, PageOptions, Total };
 export class PageError extends BonesError {
   override name = "PageError";
   readonly kind: PageErrorKind;
@@ -45,7 +45,7 @@ export function isCursorRejected(error: unknown): boolean {
 }
 
 /** Lazily map each item of a list call; page metadata, cache flags and the iteration span pass through unchanged. */
-export function mapListCall<T, U>(call: PagedList<T>, f: (item: T) => U): PagedList<U> {
+export function mapListCall<T, U>(call: ListCall<T>, f: (item: T) => U): ListCall<U> {
   const mapPage = (page: Page<T>): Page<U> => ({ ...page, items: page.items.map((item) => f(item)) });
   return {
     get span() { return call.span; },
@@ -54,6 +54,8 @@ export function mapListCall<T, U>(call: PagedList<T>, f: (item: T) => U): PagedL
     async collectAll() { return (await call.collectAll()).map((item) => f(item)); },
     async firstPage() { return mapPage(await call.firstPage()); },
     withPrefetch: (pages) => mapListCall(call.withPrefetch(pages), f),
+    resumeAt: (from) => mapListCall(call.resumeAt(from), f),
+    cancel: () => call.cancel(),
   };
 }
 
@@ -87,14 +89,29 @@ function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+/** State shared by every list over one walk, so `withPrefetch` keeps the cursor and the cancellation. */
+interface Walk {
+  /** The cursor `resumeAt` named; absent = the request's own. */
+  from?: string;
+  started: boolean;
+  readonly abandoned: AbortController;
+}
+
 /** Bind one generated unary method; transport owns retry policy. */
-export function listCall<T>(fetchPage: PageFetch, request: Record<string, unknown>, config: ListConfig<T>, options: PageOptions = {}): PagedList<T> {
+export function listCall<T>(fetchPage: PageFetch, request: Record<string, unknown>, config: ListConfig<T>, options: PageOptions = {}): ListCall<T> {
+  return walkList(fetchPage, request, config, options, { started: false, abandoned: new AbortController() });
+}
+function walkList<T>(fetchPage: PageFetch, request: Record<string, unknown>, config: ListConfig<T>, options: PageOptions, walk: Walk): ListCall<T> {
   let activeSpan: Span | undefined;
   async function* iterate(prefetch: 0 | 1, retain: boolean): AsyncGenerator<Page<T>> {
+    walk.started = true;
     const controller = new AbortController();
     const abort = () => controller.abort(options.signal?.reason);
+    const abandon = () => controller.abort();
     options.signal?.addEventListener("abort", abort, { once: true });
+    walk.abandoned.signal.addEventListener("abort", abandon, { once: true });
     if (options.signal?.aborted) abort();
+    if (walk.abandoned.signal.aborted) abandon();
     const started = performance.now();
     const span = trace.getTracer("@brefwiz/api-bones-connect").startSpan("bones.list", { kind: SpanKind.CLIENT, attributes: { "rpc.method": config.method } });
     activeSpan = span;
@@ -110,7 +127,8 @@ export function listCall<T>(fetchPage: PageFetch, request: Record<string, unknow
     const basePage = { ...inputPage, cursor: "", pageSize: pageSize ?? 0 };
     const base = { ...request, [pageField]: basePage };
     let key: string | undefined;
-    const cache = options.cache === "bypass" || config.initialPage || inputPage.cursor ? undefined : config.cache;
+    const start = walk.from ?? String(inputPage.cursor ?? "");
+    const cache = options.cache === "bypass" || config.initialPage || start ? undefined : config.cache;
     let hash = "";
     // A source that cannot answer ends the walk as `unavailable` and drops the
     // cache the caller held; only a different caller reads as a changed identity.
@@ -156,10 +174,11 @@ export function listCall<T>(fetchPage: PageFetch, request: Record<string, unknow
       const locale = activeLocale();
       hash = `${await requestHash(base)}:${locale ?? ""}`;
       key = resolveKey();
-      const cached = key && !inputPage.cursor && !config.initialPage ? cache?.replay<T>(key) : undefined;
+      const cached = key ? cache?.replay<T>(key) : undefined;
       if (key) cache?.begin(key);
-      let cursor = config.nextCursor ?? String(inputPage.cursor ?? "");
-      let seed = config.initialPage;
+      // A held first page and its next cursor do not apply to a list resumed elsewhere.
+      let cursor = walk.from || (config.nextCursor ?? start);
+      let seed = walk.from ? undefined : config.initialPage;
       if (!seed) pending = fetch(cursor, cached?.[0]?.revision);
       for (;;) {
         if (controller.signal.aborted) throw new ConnectError("list cancelled", Code.Canceled);
@@ -212,6 +231,7 @@ export function listCall<T>(fetchPage: PageFetch, request: Record<string, unknow
     } finally {
       controller.abort();
       options.signal?.removeEventListener("abort", abort);
+      walk.abandoned.signal.removeEventListener("abort", abandon);
       const attributes = {
         "rpc.method": config.method,
         "bones.list.pages": count,
@@ -229,7 +249,7 @@ export function listCall<T>(fetchPage: PageFetch, request: Record<string, unknow
       activeSpan = undefined;
     }
   }
-  const list: PagedList<T> = {
+  const list: ListCall<T> = {
     get span() { return activeSpan; },
     pages: () => iterate(options.prefetch ?? 1, true),
     async *items() {
@@ -238,7 +258,7 @@ export function listCall<T>(fetchPage: PageFetch, request: Record<string, unknow
       for await (const page of iterate(options.prefetch ?? 1, false)) {
         deliveredPages++;
         for (const item of page.items) {
-          if (options.signal?.aborted) {
+          if (options.signal?.aborted || walk.abandoned.signal.aborted) {
             throw new PageError(new ConnectError("list cancelled", Code.Canceled), deliveredPages, deliveredItems);
           }
           yield item;
@@ -255,7 +275,12 @@ export function listCall<T>(fetchPage: PageFetch, request: Record<string, unknow
       for await (const page of iterate(0, true)) return page;
       throw new PageError(new ConnectError("list returned no page", Code.Internal), 0, 0);
     },
-    withPrefetch: (pages) => listCall(fetchPage, request, config, { ...options, prefetch: pages }),
+    withPrefetch: (pages) => walkList(fetchPage, request, config, { ...options, prefetch: pages }, walk),
+    resumeAt(from) {
+      if (!walk.started) walk.from = from;
+      return list;
+    },
+    cancel: () => walk.abandoned.abort(),
   };
   return list;
 }
@@ -273,9 +298,9 @@ type ListItem<R> = { [K in MessageField<R>]: NonNullable<R[K]> extends readonly 
 type HasPage<R> = Extract<R[keyof R], { nextCursor: string; revision: string }> extends never ? false : true;
 export type PagedClient<S extends DescService, C = Client<S>> = {
   [K in keyof C]: C[K] extends (request: infer R, ...args: never[]) => Promise<infer O>
-    ? HasPage<O> extends true ? (request: R, options?: PageOptions) => PagedList<ListItem<O>> : C[K]
+    ? HasPage<O> extends true ? (request: R, options?: PageOptions) => ListCall<ListItem<O>> : C[K]
     : C[K] extends (request: infer R, ...args: never[]) => AsyncIterable<infer O>
-      ? HasPage<O> extends true ? (request: R, options?: PageOptions) => PagedList<ListItem<O>> : C[K]
+      ? HasPage<O> extends true ? (request: R, options?: PageOptions) => ListCall<ListItem<O>> : C[K]
       : C[K];
 };
 export function pagedClient<S extends DescService, C extends Client<S> | BatchedClient<S> = Client<S>>(client: C, policy: GeneratedMethodPolicyDocument, cache?: RevisionCache): PagedClient<S, C> {

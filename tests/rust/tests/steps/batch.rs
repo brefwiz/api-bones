@@ -2449,6 +2449,66 @@ async fn when_continue_group(world: &mut BatchWorld, position: usize) {
     world.groups[position - 1].error = refusal;
 }
 
+#[when(expr = "the consumer resumes parts group {int} at the cursor {string}")]
+async fn when_resume_group(world: &mut BatchWorld, position: usize, cursor: String) {
+    let call = world
+        .group_calls
+        .get_mut(position - 1)
+        .expect("seeded group")
+        .take()
+        .expect("seeded group call")
+        .resume_at(cursor);
+    let (parts, refusal) = drain_parts(call.items()).await;
+    world.groups[position - 1].items = parts;
+    world.groups[position - 1].error = refusal;
+}
+
+#[given(expr = "the widget {string} has since passed to {string}")]
+async fn given_widget_passed(world: &mut BatchWorld, id: String, owner: String) {
+    // Only the fields this transfer needs are touched: the group calls the
+    // batch-listing step holds must survive to the resume that follows.
+    let identity = world
+        .credential
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .identity
+        .clone();
+    let issuers = &world.issuers;
+    let writer = writer_credential(issuers, &identity.subject, &identity.org).await;
+    let served = world.served.as_ref().expect("the real service was called");
+    let (items, _) = served
+        .db
+        .parts_snapshot(&identity.org, &id)
+        .await
+        .expect("stored widget");
+    world
+        .client
+        .as_ref()
+        .expect("the batch-listing step built the client")
+        .raw()
+        .update_widget_parts_with_options(
+            UpdateWidgetPartsRequest {
+                widget_id: id,
+                items,
+                owner: Some(owner),
+                ..Default::default()
+            },
+            credential_options(&writer),
+        )
+        .await
+        .expect("authorized owner transfer");
+}
+
+#[then(expr = "resumed parts group {int} ends with {string} and no parts")]
+fn then_resumed_refused(world: &mut BatchWorld, position: usize, expected: String) {
+    let group = &world.groups[position - 1];
+    assert_eq!(
+        group.error.as_ref().map(|error| error.code),
+        Some(code_named(&expected))
+    );
+    assert!(group.items.is_empty());
+}
+
 #[when("the consumer continues the list call of parts group 1")]
 async fn when_continue_group_call(world: &mut BatchWorld) {
     let call = world

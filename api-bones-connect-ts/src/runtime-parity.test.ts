@@ -7,7 +7,7 @@ import type {
   isCursorRejected as runtimeIsCursorRejected,
 } from "@brefwiz/api-bones-sdk-runtime";
 import type { PageResponse } from "./generated/bones/v1/pagination_pb.js";
-import { PageError, isCursorRejected, type PagedClient, type PagedList } from "./page.js";
+import { PageError, isCursorRejected, type PagedClient, type ListCall } from "./page.js";
 
 /** `true` only when each type is assignable to the other. */
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
@@ -35,7 +35,7 @@ type WidgetsClient = { listWidgets(request: { cursor: string }, options?: CallOp
 describe("a paged client types each list by its item", () => {
   it("lists the repeated field's item, without the unknown fields or undefined", () => {
     type Listed = ReturnType<PagedClient<DescService, WidgetsClient>["listWidgets"]>;
-    const item: Same<Listed, PagedList<Widget>> = true;
+    const item: Same<Listed, ListCall<Widget>> = true;
     expect(item).toBe(true);
   });
 });

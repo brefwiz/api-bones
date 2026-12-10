@@ -12,7 +12,7 @@ import { After, AfterAll, Given, Then, When, World } from "@cucumber/cucumber";
 import { startWidgetsProvider, stopWidgetsProvider, stopWidgetPostgres, storedWidgetOwner, type WidgetDatabase } from "../provider/widgets.ts";
 import { trace } from "@opentelemetry/api";
 import { BasicTracerProvider } from "@opentelemetry/sdk-trace-base";
-import { batchedClient, createPlatformClient, errorInfoOf, PageError, serveBatchRequest, type BatchResults, type GeneratedMethodPolicyDocument, type PagedList } from "@brefwiz/api-bones-connect";
+import { batchedClient, createPlatformClient, errorInfoOf, PageError, serveBatchRequest, type BatchResults, type GeneratedMethodPolicyDocument, type ListCall, type PagedList } from "@brefwiz/api-bones-connect";
 import { configureConnectTransport } from "@brefwiz/api-bones-connect/web";
 import { contractRegistry } from "@brefwiz/api-bones-test-service";
 import { listSpans } from "./list-observability.ts";
@@ -49,12 +49,12 @@ export type Result = BatchResults<Widget>[number];
 type Session = { subject: string; org: string; serial: string };
 type CredentialFault = "missing bearer" | "missing relay" | "malformed bearer" | "malformed relay";
 type Seen = { rpc: string; ids: string[]; trace: string; authorization: string; cursor: string; pageSize?: number; bytes: number; timeout: string | null; cache: string | null; revision: string | null; lane: string };
-export type BatchClient = { getWidget(request: { id: string; kind?: string }, options?: CallOptions): Promise<Widget>; batchGetWidgets(ids: readonly string[], template?: object, options?: CallOptions): Promise<BatchResults<Widget>>; batchDescribeWidgets(items: readonly { id: string; note: string }[], template?: object, options?: CallOptions): Promise<BatchResults<Widget & { note: string }>>; batchListWidgetParts(ids: readonly string[], template?: object, options?: CallOptions): Promise<readonly { parentId: string; call?: PagedList<string>; error?: ConnectError }[]> };
+export type BatchClient = { getWidget(request: { id: string; kind?: string }, options?: CallOptions): Promise<Widget>; batchGetWidgets(ids: readonly string[], template?: object, options?: CallOptions): Promise<BatchResults<Widget>>; batchDescribeWidgets(items: readonly { id: string; note: string }[], template?: object, options?: CallOptions): Promise<BatchResults<Widget & { note: string }>>; batchListWidgetParts(ids: readonly string[], template?: object, options?: CallOptions): Promise<readonly { parentId: string; call?: ListCall<string>; error?: ConnectError }[]> };
 export interface BatchState extends WidgetDatabase {
   fixtures: { org: string; id: string; parts: string[]; owner?: string }[]; generated: string[];
   session: Session; permissions: string[]; expires: number; keyPair: { privateKey: KeyObject; publicKey: KeyObject }; requests: Seen[];
   groups: { parentId: string; items: string[]; error?: ConnectError }[];
-  groupCalls?: (PagedList<string> | undefined)[];
+  groupCalls?: (ListCall<string> | undefined)[];
   events: EventEmitter; delay: number; active: number; peak: number; pageSize: number;
   reverse: boolean; failures: { carrying?: string; code: Code; remaining: number }[];
   authorizationFault?: { id: string; message: string };
@@ -294,6 +294,32 @@ When("the consumer continues parts group {int}", async function (this: BatchWorl
   const s = this.batch!; const call = s.groupCalls![position - 1]!;
   s.groupCalls![position - 1] = undefined;
   Object.assign(s.groups[position - 1], await drainParts(call.items()));
+});
+When("the consumer resumes parts group {int} at the cursor {string}", async function (this: BatchWorld, position: number, cursor: string) {
+  const s = this.batch!; const call = s.groupCalls![position - 1]!;
+  s.groupCalls![position - 1] = undefined;
+  const drained = await drainParts(call.resumeAt(cursor).items());
+  s.groups[position - 1].items = drained.items;
+  s.groups[position - 1].error = drained.error;
+});
+Given("the widget {string} has since passed to {string}", async function (this: BatchWorld, id: string, owner: string) {
+  // Hand on only the fields the transfer needs, never the whole batch state:
+  // the group calls the batch-listing step holds must survive to the resume.
+  const s = this.batch!; const org = s.session.org; const service = s.service!; const transport = s.transport!;
+  const stored = s.fixtures.find(row => row.org === org && row.id === id);
+  assert.ok(stored, "seeded widget");
+  const granted = s.permissions; s.permissions = [...granted, "widgets:write"];
+  try { await createPlatformClient(service, transport).updateWidgetParts({ widgetId: id, items: stored.parts, owner }); }
+  finally { s.permissions = granted; }
+});
+Then("resumed parts group {int} ends with {string} and no parts", function (this: BatchWorld, position: number, code: string) {
+  // The batch listing itself delivered the group and held its call: the
+  // refusal belongs to the resume alone.
+  assert.equal(this.batchGroups![position - 1].error, undefined);
+  assert.ok(this.batchGroups![position - 1].call, "the batch listing held the group's call");
+  const group = this.batch!.groups[position - 1];
+  assert.equal(group.error?.code, codes[code]);
+  assert.deepEqual(group.items, []);
 });
 function holdPreparedCalls(s: BatchState) {
   s.release = () => { s.release = undefined; s.events.emit("release"); };

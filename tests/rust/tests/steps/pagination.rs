@@ -812,6 +812,48 @@ async fn when_platform_items_from_cursor(world: &mut PagingWorld, cursor: String
     world.ended = true;
 }
 
+#[when(
+    expr = "the consumer reads every item through the platform list call resumed at the cursor {string}"
+)]
+async fn when_platform_items_resumed(world: &mut PagingWorld, cursor: String) {
+    use api_bones_contract_rust::WidgetsServiceLists;
+
+    let client = super::batch::client(&mut world.batch).await;
+    let call = client.list_widget_parts(request()).resume_at(cursor);
+    let results = api_bones_page::ListCall::items(call).collect().await;
+    let (items, error) = split_results(results);
+    world.items = items;
+    world.error = error;
+    world.ended = true;
+}
+
+#[when("the consumer reads one page of the platform list call and cancels it")]
+async fn when_platform_cancelled(world: &mut PagingWorld) {
+    use api_bones_contract_rust::WidgetsServiceLists;
+
+    let client = super::batch::client(&mut world.batch).await;
+    let call = client
+        .list_widget_parts(request())
+        .options(without_prefetch());
+    let mut stream = Box::pin(api_bones_page::ListCall::pages(call));
+    let first = stream
+        .next()
+        .await
+        .expect("first result")
+        .expect("first page");
+    // Dropping the stream is how a Rust caller cancels a list.
+    drop(stream);
+    world.latest = Vec::from([first]);
+    world.error = None;
+    record_pages(world);
+}
+
+#[then("the cancelled list delivers no further page")]
+fn then_cancelled_list(world: &mut PagingWorld) {
+    assert_eq!(world.latest.len(), 1);
+    assert!(world.error.is_none());
+}
+
 #[when("the consumer reads every item through the platform list call")]
 async fn when_platform_items(world: &mut PagingWorld) {
     use api_bones_contract_rust::WidgetsServiceLists;
