@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.4] - 2026-12-10
+
+### Other
+
+- Merge pull request 'fix(sdk-gen): nullable setter shape, derived runtime floor and the optional pg peer' (#404) from feat/sdk-gen-host-ports into rc
+
 ## [0.16.3] - 2026-12-10
 
 ### Other

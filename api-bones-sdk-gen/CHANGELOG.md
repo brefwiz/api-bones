@@ -3,6 +3,12 @@
 All notable changes to `api-bones-sdk-gen` are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [20.0.4] - 2026-12-10
+
+### Other
+
+- Merge pull request 'fix(sdk-gen): nullable setter shape, derived runtime floor and the optional pg peer' (#404) from feat/sdk-gen-host-ports into rc
+
 ## [20.0.3] - 2026-12-10
 
 ### Other
