@@ -33,6 +33,7 @@ interface RateLimitWorld extends World {
   retryAfter?: string;
   retryAfterInTrailers?: boolean;
   errorCode?: string;
+  refusalEncoding?: string;
   arrivals: number[];
   served: boolean;
   elapsedMs: number;
@@ -88,6 +89,10 @@ Given("the refusal carries the error code {string}", function (this: RateLimitWo
   this.errorCode = code;
 });
 
+Given("the server compresses its refusals with {string}", function (this: RateLimitWorld, encoding: string) {
+  this.refusalEncoding = encoding;
+});
+
 /** The `details` member of the refusal body, when the scenario names an error code. */
 function refusalDetails(code: string | undefined) {
   if (code === undefined) return {};
@@ -119,6 +124,8 @@ async function sendThrottledCall(world: RateLimitWorld, signal?: AbortSignal, ba
         status: 429,
         headers: {
           "content-type": "application/json",
+          // `fetch` hands on a decompressed body and keeps the header naming how it travelled.
+          ...(world.refusalEncoding === undefined ? {} : { "content-encoding": world.refusalEncoding }),
           ...(world.retryAfter === undefined
             ? {}
             : { [world.retryAfterInTrailers ? "trailer-retry-after" : "retry-after"]: world.retryAfter }),

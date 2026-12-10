@@ -1324,6 +1324,8 @@ pub struct RateLimitWorld {
     pub retry_after_in_trailers: bool,
     /// The `ErrorInfo` code the refusal carries in its details, if any.
     pub error_code: Option<String>,
+    /// The content encoding the server compresses its refusals with, if any.
+    pub refusal_encoding: Option<String>,
     pub arrivals: Arc<Mutex<Vec<std::time::Instant>>>,
     pub server: Option<tokio::task::JoinHandle<()>>,
     pub outcome: Option<Result<(), ConnectError>>,

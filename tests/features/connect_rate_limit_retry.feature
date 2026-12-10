@@ -38,6 +38,18 @@ Feature: Connect waits out a rate-limit refusal
     Then the throttled call succeeds on attempt 2
     And the replay arrived at least 1000 ms after the refusal
 
+  Scenario Outline: A compressed refusal is waited out like a plain one
+    Given a throttled method declared "NO_SIDE_EFFECTS"
+    And the server compresses its refusals with "<encoding>"
+    And the server refuses it 1 times with Retry-After "0"
+    When the throttled call is sent through a generated client straight over the throttle retry transport
+    Then the throttled call succeeds on attempt 2
+
+    Examples:
+      | encoding |
+      | gzip     |
+      | zstd     |
+
   Scenario: A write refused without Retry-After is not replayed
     Given a throttled method declared "UNSPECIFIED"
     And the server refuses it 1 times without Retry-After
