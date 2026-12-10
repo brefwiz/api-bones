@@ -12,7 +12,7 @@ class SdkCallTest {
     companion object {
         @JvmStatic
         @BeforeClass
-        fun pin() = SdkCallKit.pin("1c762deed5828cd086c739da38b33ca1ff20005044ba49a15c0debde2d8c2e35", "057a9d6e9646dda6cb61db0a04cd6cfc8e91d9cf56e65673517a3345a7674341")
+        fun pin() = SdkCallKit.pin("a017c7fbadde025ca283e178c9fb5fb52ff57d9fd83cbad94e39742425569e0a", "aee1447fb4dede46cf8d62375b3399ee0b5c447368ec87891e94544b4f794521")
     }
 
     @Test
@@ -1216,6 +1216,143 @@ class SdkCallTest {
         }
         op(OpRef(step = 5, stepText = "the list ends after its first page", index = 10, op = "expect.over", kind = "expect")) { Judge.over(out, "o2") }
         fixture(OpRef(step = 6, stepText = "the server saw 1 request(s)", index = 11, op = "fixture", kind = "fixture"), "{\"eq\":1,\"op\":\"count\"}")
+    }
+
+    @Test
+    fun a_list_resumed_at_a_former_cursor_starts_at_that_page() = SdkCallKit.scenario(
+        title = "A list resumed at a former cursor starts at that page",
+        slug = "a_list_resumed_at_a_former_cursor_starts_at_that_page",
+        opsExpected = 11,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list(prefetch = 0u) }
+            t.value?.let { out.handle(it) }
+            out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o2 by Held(r_o2Opened)
+        val r_o3 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
+            val started = System.nanoTime()
+            val t = taken { r_o2.span }
+            out.took(started)
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            t
+        }
+        op(OpRef(step = 3, stepText = "the caller has resumed the opened list at the cursor \"c1\"", index = 5, op = "list.resume_at", kind = "sdk", member = "resumeAt", idiom = "resume_at")) { r_o2 = r_o2.resumeAt("c1") }
+        val r_o4 = op(OpRef(step = 4, stepText = "the caller reads the first page of the opened list", index = 6, op = "list.first_page", kind = "sdk", member = "firstPage", idiom = "first_page")) {
+            val started = System.nanoTime()
+            val t = taken { r_o2.firstPage() }
+            out.took(started)
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true}}", "o2")
+            t
+        }
+        fixture(OpRef(step = 5, stepText = "the server has been quiet for 200 ms", index = 7, op = "gate.settle", kind = "fixture"), "{\"op\":\"settle\",\"quiet_ms\":200}")
+        op(OpRef(step = 6, stepText = "the first page holds the numbers \"3,4\"", index = 8, op = "expect.page", kind = "expect")) { Judge.page(out, "o4", "[3,4]", null) }
+        op(OpRef(step = 7, stepText = "the first page says a next page follows", index = 9, op = "expect.page", kind = "expect")) { Judge.page(out, "o4", null, true) }
+        fixture(OpRef(step = 8, stepText = "the server saw 1 request(s)", index = 10, op = "fixture", kind = "fixture"), "{\"eq\":1,\"op\":\"count\"}")
+    }
+
+    @Test
+    fun a_list_resumed_at_a_cursor_the_server_refuses_as_expired_is_refused_with_a_pageerror() = SdkCallKit.scenario(
+        title = "A list resumed at a cursor the server refuses as expired is refused with a PageError",
+        slug = "a_list_resumed_at_a_cursor_the_server_refuses_as_expired_is_refused_with_a_pageerror",
+        opsExpected = 10,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
+        fixture(OpRef(step = 1, stepText = "the numbers server refuses the cursor of page 2 as expired", index = 1, op = "fixture", kind = "fixture"), "{\"op\":\"expire_cursor\",\"page\":2,\"service\":\"numbers\"}")
+        op(OpRef(step = 2, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 2, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        val r_o1Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 3, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 4, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list(prefetch = 0u) }
+            t.value?.let { out.handle(it) }
+            out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o2 by Held(r_o2Opened)
+        val r_o3 = op(OpRef(step = 3, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 5, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
+            val started = System.nanoTime()
+            val t = taken { r_o2.span }
+            out.took(started)
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            t
+        }
+        op(OpRef(step = 4, stepText = "the caller has resumed the opened list at the cursor \"c1\"", index = 6, op = "list.resume_at", kind = "sdk", member = "resumeAt", idiom = "resume_at")) { r_o2 = r_o2.resumeAt("c1") }
+        val r_o4 = op(OpRef(step = 5, stepText = "the caller reads the first page of the opened list", index = 7, op = "list.first_page", kind = "sdk", member = "firstPage", idiom = "first_page")) {
+            val started = System.nanoTime()
+            val t = taken { r_o2.firstPage() }
+            out.took(started)
+            out.record("o4", Projector.of(t, listOf<String>("en", "fr")) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"refused\",\"refusal\":{\"class\":\"page\",\"code\":\"CURSOR_EXPIRED\",\"connect\":\"invalid_argument\",\"delivered_items\":0,\"delivered_pages\":0,\"emitter\":\"bones\",\"formatted\":{\"en\":{\"hint\":\"Please review the highlighted fields and try again.\",\"text\":\"Validation failed\"},\"fr\":{\"hint\":\"Veuillez vérifier les champs indiqués et réessayer.\",\"text\":\"Échec de la validation\"}},\"message\":\"the list cursor expired\",\"page_kind\":\"cursor_expired\",\"platform\":\"VALIDATION_FAILED\",\"retryable\":false}}", "o2")
+            t
+        }
+        op(OpRef(step = 6, stepText = "the walk is refused with a PageError of kind \"cursor_expired\" after 0 pages and 0 items", index = 8, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o4", "{\"class\":\"page\",\"items\":0,\"kind\":\"cursor_expired\",\"pages\":0}") }
+        fixture(OpRef(step = 7, stepText = "the server saw 1 request(s)", index = 9, op = "fixture", kind = "fixture"), "{\"eq\":1,\"op\":\"count\"}")
+    }
+
+    @Test
+    fun a_list_resumed_after_a_read_began_changes_nothing() = SdkCallKit.scenario(
+        title = "A list resumed after a read began changes nothing",
+        slug = "a_list_resumed_after_a_read_began_changes_nothing",
+        opsExpected = 11,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the numbers server has the pages \"1,2|3,4|5\"", index = 0, op = "fixture", kind = "fixture"), "{\"op\":\"pages\",\"pages\":[[1,2],[3,4],[5]]}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        val r_o1Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 2, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 3, op = "list.open", kind = "sdk", member = "list", idiom = "list")) {
+            val t = taken { r_o1.numbersClient.list(prefetch = 0u) }
+            t.value?.let { out.handle(it) }
+            out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o2 by Held(r_o2Opened)
+        val r_o3 = op(OpRef(step = 2, stepText = "the caller has opened a list of the numbers without fetching ahead through the SDK", index = 4, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
+            val started = System.nanoTime()
+            val t = taken { r_o2.span }
+            out.took(started)
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            t
+        }
+        val r_o4 = op(OpRef(step = 3, stepText = "the caller has read the first page of the list", index = 5, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
+            val started = System.nanoTime()
+            val t = taken { r_o2.next() }
+            out.took(started)
+            out.record("o4", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[1,2],\"revision\":true}}", "o2")
+            t
+        }
+        op(OpRef(step = 4, stepText = "the caller has resumed the opened list at the cursor \"c2\"", index = 6, op = "list.resume_at", kind = "sdk", member = "resumeAt", idiom = "resume_at")) { r_o2 = r_o2.resumeAt("c2") }
+        val r_o5 = op(OpRef(step = 5, stepText = "the caller reads the next page of the list", index = 7, op = "list.next", kind = "sdk", member = "next", idiom = "list")) {
+            val started = System.nanoTime()
+            val t = taken { r_o2.next() }
+            out.took(started)
+            out.record("o5", Projector.of(t, listOf<String>()) { if (it == null) Projector.unit("end") else Projector.page(it.items, it.hasNext, it.fromCache, it.revision != null, "value") }, "{\"kind\":\"page\",\"page\":{\"from_cache\":false,\"has_next\":true,\"items\":[3,4],\"revision\":true}}", "o2")
+            t
+        }
+        fixture(OpRef(step = 6, stepText = "the server has been quiet for 200 ms", index = 8, op = "gate.settle", kind = "fixture"), "{\"op\":\"settle\",\"quiet_ms\":200}")
+        op(OpRef(step = 7, stepText = "the caller received the pages \"1,2|3,4\"", index = 9, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o2", "[[1,2],[3,4]]") }
+        fixture(OpRef(step = 8, stepText = "the server saw 2 request(s)", index = 10, op = "fixture", kind = "fixture"), "{\"eq\":2,\"op\":\"count\"}")
     }
 
     @Test

@@ -529,6 +529,14 @@ pub enum Op {
         /// The pages to fetch ahead.
         pages: u8,
     },
+    /// Starts a list at a cursor.
+    #[serde(rename = "list.resume_at")]
+    ListResumeAt {
+        /// The list.
+        of: OpId,
+        /// The cursor a former page named.
+        cursor: String,
+    },
     /// Cancels a list.
     #[serde(rename = "list.cancel")]
     ListCancel {
@@ -1178,6 +1186,7 @@ impl Op {
             | Op::ListNext { .. }
             | Op::ListFirstPage { .. }
             | Op::ListWithPrefetch { .. }
+            | Op::ListResumeAt { .. }
             | Op::ListCancel { .. }
             | Op::ListSpan { .. }
             | Op::Walk { .. }

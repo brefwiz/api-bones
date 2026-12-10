@@ -399,6 +399,11 @@ void uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_leave(uint64_t ptr, RustCall
 uint64_t uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_next(uint64_t ptr
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_FN_METHOD_FFILISTCALL_RESUME_AT
+#define UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_FN_METHOD_FFILISTCALL_RESUME_AT
+void uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_resume_at(uint64_t ptr, RustBuffer cursor, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_FN_METHOD_FFILISTCALL_SPAN
 #define UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_FN_METHOD_FFILISTCALL_SPAN
 RustBuffer uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_span(uint64_t ptr, RustCallStatus *_Nonnull out_status
@@ -767,6 +772,12 @@ uint16_t uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_leave(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_CHECKSUM_METHOD_FFILISTCALL_NEXT
 #define UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_CHECKSUM_METHOD_FFILISTCALL_NEXT
 uint16_t uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_next(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_CHECKSUM_METHOD_FFILISTCALL_RESUME_AT
+#define UNIFFI_FFIDEF_UNIFFI_API_BONES_SDK_FFI_CHECKSUM_METHOD_FFILISTCALL_RESUME_AT
+uint16_t uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_resume_at(void
     
 );
 #endif

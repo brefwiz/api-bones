@@ -14,6 +14,7 @@ trait Source: Send + Sync {
     fn next(&self) -> BoxFuture<'_, Result<Option<Vec<u8>>, Error>>;
     fn first_page(&self) -> BoxFuture<'_, Result<Vec<u8>, Error>>;
     fn set_prefetch(&self, pages: u8);
+    fn resume_at(&self, cursor: String);
     fn cancel(&self);
     fn leave(&self);
     fn span(&self) -> Option<String>;
@@ -40,6 +41,10 @@ where
 
     fn set_prefetch(&self, pages: u8) {
         self.list.set_prefetch(pages);
+    }
+
+    fn resume_at(&self, cursor: String) {
+        self.list.set_resume_at(cursor);
     }
 
     fn cancel(&self) {
@@ -109,6 +114,13 @@ impl FfiListCall {
     /// changes nothing.
     pub fn with_prefetch(&self, pages: u8) {
         self.source.set_prefetch(pages);
+    }
+
+    /// Starts the walk at `cursor`, as a former page named it; empty = the
+    /// first page. A non-empty cursor neither reads nor writes the revision
+    /// cache. Once any read has begun it changes nothing.
+    pub fn resume_at(&self, cursor: String) {
+        self.source.resume_at(cursor);
     }
 
     /// Ends the walk, abandoning a pending read; idempotent. A `next` asked
@@ -189,6 +201,15 @@ mod tests {
     fn code_of(error: FfiError) -> String {
         let FfiError::Call { bytes } = error;
         decode_call_error(&bytes).expect("decodes").code
+    }
+
+    #[tokio::test]
+    async fn a_resumed_list_reads_from_its_cursor() {
+        let (list, fetched) = numbers();
+        list.resume_at("c2".to_owned());
+        assert_eq!(list.next().await.expect("one"), Some(vec![3]));
+        assert_eq!(list.next().await.expect("end"), None);
+        assert_eq!(fetched.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

@@ -968,13 +968,7 @@ impl Call {
         };
         let record = walk.recorded_traceparent().is_some();
         let ctx = child_ctx(&walk, &self.ctx);
-        let options = PageOptions {
-            prefetch: self
-                .ctx
-                .prefetch
-                .map_or(options.prefetch, |pages| pages.min(1)),
-            ..options
-        };
+        let options = with_chosen_prefetch(options, self.ctx.prefetch);
         let Self {
             env, route, abort, ..
         } = self;
@@ -1034,46 +1028,51 @@ impl Call {
         let ahead = Arc::new(AtomicU8::new(options.prefetch.min(1)));
         let (env, identity, abort) = checks;
         let (own_env, own_identity) = (env.clone(), Arc::clone(&identity));
-        let pages = handle::opened_late(Arc::clone(&ahead), move |reading| {
-            // The walk's language is read here, as its first page is
-            // requested, so what it caches is keyed by what it asks for.
-            let language = own_identity.language(own_env.locale.as_ref());
-            let key = cache_key(&own_env, route, language, &request);
-            let call = match (cache, key) {
-                (Some(cache), Some(key)) => {
-                    let revalidating: MetadataFetch<Req, Resp> =
-                        Arc::new(move |request, list| fetch(request, Some(list)));
-                    PageCall::generated(
+        let start = handle::StartCell::default();
+        let pages = handle::opened_late(
+            Arc::clone(&ahead),
+            Arc::clone(&start),
+            move |reading, from| {
+                // The walk's language is read here, as its first page is
+                // requested, so what it caches is keyed by what it asks for.
+                let language = own_identity.language(own_env.locale.as_ref());
+                let key = cache_key(&own_env, route, language, &request);
+                let call = match (cache, key) {
+                    (Some(cache), Some(key)) => {
+                        let revalidating: MetadataFetch<Req, Resp> =
+                            Arc::new(move |request, list| fetch(request, Some(list)));
+                        PageCall::generated(
+                            route.method,
+                            idempotency,
+                            revalidating,
+                            request,
+                            cache,
+                            cache_identity,
+                            &key,
+                        )
+                        .refusals(Arc::new(move |error: &ConnectError| {
+                            run::refused_credential(&*credentials, error)
+                                || refusal::is_identity_changed(error)
+                        }))
+                    }
+                    _ => PageCall::new(
                         route.method,
                         idempotency,
-                        revalidating,
+                        Arc::new(move |request| {
+                            let page = fetch(request, None);
+                            Box::pin(async move { page.await.map(|answer| answer.body) })
+                        }),
                         request,
-                        cache,
-                        cache_identity,
-                        &key,
-                    )
-                    .refusals(Arc::new(move |error: &ConnectError| {
-                        run::refused_credential(&*credentials, error)
-                            || refusal::is_identity_changed(error)
-                    }))
+                    ),
                 }
-                _ => PageCall::new(
-                    route.method,
-                    idempotency,
-                    Arc::new(move |request| {
-                        let page = fetch(request, None);
-                        Box::pin(async move { page.await.map(|answer| answer.body) })
-                    }),
-                    request,
-                ),
-            }
-            .options(options);
-            let pages = handle::read_pages(call, reading);
-            Box::pin(stream::once(started(own_env, own_identity, abort, pages)).flatten())
-        });
+                .options(options);
+                let pages = handle::read_pages(call, reading, from);
+                Box::pin(stream::once(started(own_env, own_identity, abort, pages)).flatten())
+            },
+        );
         // A page fetched ahead was fetched as whoever the caller was then.
         Handle::new(identity::checked(pages, env, identity), walk)
-            .reading_ahead(ahead)
+            .reading_ahead(ahead, start)
             .recording(latest)
     }
 
@@ -1105,6 +1104,15 @@ impl Call {
             None => items,
         };
         Handle::new(items, walk).recording(latest)
+    }
+}
+
+/// `options` with the prefetch the caller chose, when it chose one, held to one
+/// page.
+fn with_chosen_prefetch(options: PageOptions, chosen: Option<u8>) -> PageOptions {
+    PageOptions {
+        prefetch: chosen.map_or(options.prefetch, |pages| pages.min(1)),
+        ..options
     }
 }
 

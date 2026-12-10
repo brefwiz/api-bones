@@ -1123,6 +1123,13 @@ impl Backend for FfiBackend {
                 }
                 Err(outcome) => *outcome,
             },
+            Op::ListResumeAt { of, cursor } => match self.list(of) {
+                Ok((list, _)) => {
+                    list.resume_at(cursor.clone());
+                    Outcome::Unit
+                }
+                Err(outcome) => *outcome,
+            },
             Op::ListCancel { of } => match self.held(of) {
                 Ok(Held::List(list, _)) => {
                     list.cancel();

@@ -34,13 +34,14 @@ pub const DIRECT: &str = "direct";
 
 /// The idioms every foreign lane must carry: awaiting a call, walking a list,
 /// reading a batch, reading a stream, reading ahead, reading the first page
-/// alone, cancelling, abandoning a call in flight, reading a span, dropping a
+/// alone, resuming a list at a cursor, cancelling, abandoning a call in flight, reading a span, dropping a
 /// handle, collecting garbage and the five calls the host answers.
-pub const IDIOMS: [&str; 16] = [
+pub const IDIOMS: [&str; 17] = [
     "await",
     "list",
     "prefetch",
     "first_page",
+    "resume_at",
     "batch",
     "stream",
     "cancel",

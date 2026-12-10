@@ -1627,6 +1627,12 @@ async fn given_walk_refused(world: &mut SdkCallWorld) {
     assert!(refusal.is_some(), "the walk was not refused");
 }
 
+#[given(expr = "the caller has resumed the opened list at the cursor {string}")]
+async fn given_list_resumed_at(world: &mut SdkCallWorld, cursor: String) {
+    let list = world.list.as_ref().expect("a Given opened the list");
+    list.set_resume_at(cursor);
+}
+
 #[when("the caller reads the first page of the opened list")]
 async fn when_first_page_of_opened_list(world: &mut SdkCallWorld) {
     let list = world.list.clone().expect("a Given opened the list");

@@ -1341,6 +1341,16 @@ impl Syntax for TypeScript {
         }))
     }
 
+    fn list_resume_at(&self, at: At<'_>, of: &str, cursor: &str) -> anyhow::Result<Rendered> {
+        let At { p, reference, .. } = at;
+        Ok(Rendered::Lines(vec![format!(
+            "await sc.op({reference}, () => {{ {list} = {list}.{}({}); }});",
+            p.row("list_call.resume_at")?,
+            serde_json::to_string(cursor)?,
+            list = var(of)
+        )]))
+    }
+
     fn list_cancel(&self, at: At<'_>, of: &str) -> anyhow::Result<Rendered> {
         let At { p, reference, .. } = at;
         Ok(Rendered::Lines(vec![format!(

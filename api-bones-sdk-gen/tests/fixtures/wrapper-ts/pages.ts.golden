@@ -7,6 +7,7 @@ export interface ListWalk {
   next(): Promise<Uint8Array | undefined>;
   firstPage(): Promise<Uint8Array>;
   setPrefetch(pages: number): void;
+  resumeAt(cursor: string): void;
   cancel(): void;
   leave(): void;
   span(): string | undefined;
@@ -117,6 +118,10 @@ export function listCall<T>(source: ListSource<T>): ListCall<T> {
     },
     withPrefetch(pages) {
       walk.setPrefetch(pages);
+      return call;
+    },
+    resumeAt(cursor) {
+      walk.resumeAt(cursor);
       return call;
     },
     cancel(): void {

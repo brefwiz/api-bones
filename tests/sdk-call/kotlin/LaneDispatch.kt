@@ -57,6 +57,7 @@ private val IDIOMS = listOf(
     "list",
     "prefetch",
     "first_page",
+    "resume_at",
     "batch",
     "stream",
     "cancel",
@@ -196,6 +197,10 @@ private class Walk<T : MessageLite>(private val call: ListCall<T>) : Entry {
 
     fun withPrefetch(pages: UInt) {
         call.withPrefetch(pages)
+    }
+
+    fun resumeAt(cursor: String) {
+        call.resumeAt(cursor)
     }
 
     override suspend fun cancel() = call.cancel()
@@ -366,6 +371,12 @@ private class Lane(private val h: LaneHarness, private val scope: CoroutineScope
                 unit()
             } else {
                 unsupported("prefetch")
+            }
+            Wire.HandleOp.Kind.KIND_RESUME_AT -> if (entry is Walk<*>) {
+                entry.resumeAt(o.cursor)
+                unit()
+            } else {
+                unsupported("resume_at")
             }
             Wire.HandleOp.Kind.KIND_FIRST_PAGE -> if (entry is Walk<*>) item(entry.firstPage()) else unsupported("first page")
             else -> unsupported("handle op ${o.kind}")

@@ -12,7 +12,7 @@ class CanaryTest {
     companion object {
         @JvmStatic
         @BeforeClass
-        fun pin() = SdkCallKit.pin("1c762deed5828cd086c739da38b33ca1ff20005044ba49a15c0debde2d8c2e35", "057a9d6e9646dda6cb61db0a04cd6cfc8e91d9cf56e65673517a3345a7674341")
+        fun pin() = SdkCallKit.pin("a017c7fbadde025ca283e178c9fb5fb52ff57d9fd83cbad94e39742425569e0a", "aee1447fb4dede46cf8d62375b3399ee0b5c447368ec87891e94544b4f794521")
     }
 
     @Test

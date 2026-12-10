@@ -1217,6 +1217,16 @@ fn opened_list_rows() -> Vec<Row> {
         ),
         row!(
             Sdk,
+            "the caller has resumed the opened list at the cursor {string}",
+            |c, r| {
+                Ok(vec![Op::ListResumeAt {
+                    of: Regs::need(&r.list, "the list")?,
+                    cursor: c.s(0),
+                }])
+            }
+        ),
+        row!(
+            Sdk,
             "the caller has read the first page of the list",
             read_next
         ),

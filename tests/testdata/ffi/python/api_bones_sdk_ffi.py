@@ -510,6 +510,8 @@ def _uniffi_check_api_checksums(lib):
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_next() != 62524:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    if lib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_resume_at() != 20359:
+        raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_span() != 59000:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_with_prefetch() != 61053:
@@ -918,6 +920,12 @@ _UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_next.argtypes = (
     ctypes.c_uint64,
 )
 _UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_next.restype = ctypes.c_uint64
+_UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_resume_at.argtypes = (
+    ctypes.c_uint64,
+    _UniffiRustBuffer,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_resume_at.restype = None
 _UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_span.argtypes = (
     ctypes.c_uint64,
     ctypes.POINTER(_UniffiRustCallStatus),
@@ -977,6 +985,9 @@ _UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_leave.restype = 
 _UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_next.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_next.restype = ctypes.c_uint16
+_UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_resume_at.argtypes = (
+)
+_UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_resume_at.restype = ctypes.c_uint16
 _UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_span.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_span.restype = ctypes.c_uint16
@@ -1915,6 +1926,13 @@ class FfiListCallProtocol(typing.Protocol):
         was abandoned by `cancel`, or the walk's own failure.
 """
         raise NotImplementedError
+    def resume_at(self, cursor: str) -> None:
+        """
+        Starts the walk at `cursor`, as a former page named it; empty = the
+        first page. A non-empty cursor neither reads nor writes the revision
+        cache. Once any read has begun it changes nothing.
+"""
+        raise NotImplementedError
     def span(self, ) -> typing.Optional[str]:
         """
         The `traceparent` of the span covering the walk; none when it is not
@@ -2039,6 +2057,26 @@ class FfiListCall(FfiListCallProtocol):
             _uniffi_lift_return,
             _uniffi_error_converter,
         )
+    def resume_at(self, cursor: str) -> None:
+        """
+        Starts the walk at `cursor`, as a former page named it; empty = the
+        first page. A non-empty cursor neither reads nor writes the revision
+        cache. Once any read has begun it changes nothing.
+"""
+        
+        _UniffiFfiConverterString.check_lower(cursor)
+        _uniffi_lowered_args = (
+            self._uniffi_clone_handle(),
+            _UniffiFfiConverterString.lower(cursor),
+        )
+        _uniffi_lift_return = lambda val: None
+        _uniffi_error_converter = None
+        _uniffi_ffi_result = _uniffi_rust_call_with_error(
+            _uniffi_error_converter,
+            _UniffiLib.uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_resume_at,
+            *_uniffi_lowered_args,
+        )
+        return _uniffi_lift_return(_uniffi_ffi_result)
     def span(self, ) -> typing.Optional[str]:
         """
         The `traceparent` of the span covering the walk; none when it is not

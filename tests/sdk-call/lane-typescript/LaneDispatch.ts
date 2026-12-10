@@ -128,6 +128,7 @@ const IDIOMS: readonly string[] = [
   "list",
   "prefetch",
   "first_page",
+  "resume_at",
   "batch",
   "stream",
   "cancel",
@@ -532,6 +533,10 @@ class Walk<D extends DescMessage> implements Entry {
 
   withPrefetch(pages: 0 | 1): void {
     this.#list = this.#list.withPrefetch(pages);
+  }
+
+  resumeAt(cursor: string): void {
+    this.#list = this.#list.resumeAt(cursor);
   }
 
   cancel(): Promise<void> {
@@ -1170,6 +1175,10 @@ class Lane {
           if (!(entry instanceof Walk)) return unsupported("prefetch");
           if (o.arg !== 0 && o.arg !== 1) return unsupported(`prefetch ${o.arg}`);
           entry.withPrefetch(o.arg);
+          return unit();
+        case HandleOp_Kind.RESUME_AT:
+          if (!(entry instanceof Walk)) return unsupported("resume_at");
+          entry.resumeAt(o.cursor);
           return unit();
         case HandleOp_Kind.FIRST_PAGE:
           return entry instanceof Walk ? item(await entry.firstPage()) : unsupported("first page");

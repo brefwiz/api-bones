@@ -1191,6 +1191,13 @@ public protocol FfiListCallProtocol: AnyObject, Sendable {
     func next() async throws  -> Data?
     
     /**
+     * Starts the walk at `cursor`, as a former page named it; empty = the
+     * first page. A non-empty cursor neither reads nor writes the revision
+     * cache. Once any read has begun it changes nothing.
+     */
+    func resumeAt(cursor: String) 
+    
+    /**
      * The `traceparent` of the span covering the walk; none when it is not
      * recording.
      */
@@ -1337,6 +1344,19 @@ open func next()async throws  -> Data?  {
             liftFunc: FfiConverterOptionData.lift,
             errorHandler: FfiConverterTypeFfiError_lift
         )
+}
+    
+    /**
+     * Starts the walk at `cursor`, as a former page named it; empty = the
+     * first page. A non-empty cursor neither reads nor writes the revision
+     * cache. Once any read has begun it changes nothing.
+     */
+open func resumeAt(cursor: String)  {try! rustCall() {
+    uniffi_api_bones_sdk_ffi_fn_method_ffilistcall_resume_at(
+            self.uniffiCloneHandle(),
+        FfiConverterString.lower(cursor),$0
+    )
+}
 }
     
     /**
@@ -1821,6 +1841,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_next() != 62524) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_resume_at() != 20359) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_api_bones_sdk_ffi_checksum_method_ffilistcall_span() != 59000) {

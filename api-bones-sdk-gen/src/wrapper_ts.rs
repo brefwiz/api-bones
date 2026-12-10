@@ -305,7 +305,7 @@ pub(crate) const RUNTIME_PACKAGE: &str = "@brefwiz/api-bones-sdk-runtime";
 
 /// The lowest runtime release the emitted code runs against. Raised when the
 /// emitted code uses a runtime export a lower release lacks.
-pub(crate) const RUNTIME_FLOOR: &str = "0.14.0";
+pub(crate) const RUNTIME_FLOOR: &str = "0.17.0";
 
 /// The runtime dependency of the package written to `out`: a `file:` link to
 /// the runtime package next to the SPEC when `spec_dir` holds it, the floor
@@ -2634,6 +2634,7 @@ export interface ListWalk {
   next(): Promise<Uint8Array | undefined>;
   firstPage(): Promise<Uint8Array>;
   setPrefetch(pages: number): void;
+  resumeAt(cursor: string): void;
   cancel(): void;
   leave(): void;
   span(): string | undefined;
@@ -2744,6 +2745,10 @@ export function listCall<T>(source: ListSource<T>): ListCall<T> {
     },
     withPrefetch(pages) {
       walk.setPrefetch(pages);
+      return call;
+    },
+    resumeAt(cursor) {
+      walk.resumeAt(cursor);
       return call;
     },
     cancel(): void {

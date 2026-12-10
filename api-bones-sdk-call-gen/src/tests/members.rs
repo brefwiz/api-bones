@@ -76,6 +76,7 @@ const KNOWN_ROWS: &[&str] = &[
     "list_call.next",
     "list_call.first_page",
     "list_call.with_prefetch",
+    "list_call.resume_at",
     "list_call.cancel",
     "list_call.close",
     "list_call.span",
@@ -608,6 +609,7 @@ fn call_rows(rows: &mut Vec<String>, op: &Op) {
             page_rows(rows);
         }
         Op::ListWithPrefetch { .. } => push(rows, "list_call.with_prefetch"),
+        Op::ListResumeAt { .. } => push(rows, "list_call.resume_at"),
         Op::ListCancel { .. } => push(rows, "list_call.cancel"),
         Op::ListSpan { .. } => push(rows, "list_call.span"),
         Op::Walk {

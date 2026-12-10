@@ -143,11 +143,14 @@ message HandleOp {
     // Releases an object at once; `handle` is the object. Releasing it again
     // is a no-op, and a call on it afterwards is refused by the wrapper.
     KIND_RELEASE = 7;
+    // Starts a list at `cursor`, before its first read.
+    KIND_RESUME_AT = 8;
   }
 
   uint64 handle = 1;
   Kind kind = 2;
   uint32 arg = 3;
+  string cursor = 4;
 }
 
 // Collects the garbage of the foreign runtime. With `objects` the lane first

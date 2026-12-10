@@ -1,6 +1,6 @@
 {
   "schema": "bones.sdk.manifest.v1",
-  "idioms": ["await", "list", "prefetch", "first_page", "batch", "stream", "cancel", "span", "drop", "gc", "host.credential", "host.anonymous", "host.unauthenticated", "host.span_start", "host.span_end", "pages", "items", "leave", "error.class", "error.format", "concurrent", "spawn", "cache", "host.remember"],
+  "idioms": ["await", "list", "prefetch", "first_page", "resume_at", "batch", "stream", "cancel", "span", "drop", "gc", "host.credential", "host.anonymous", "host.unauthenticated", "host.span_start", "host.span_end", "pages", "items", "leave", "error.class", "error.format", "concurrent", "spawn", "cache", "host.remember"],
   "scope": {"sdk_browser_host": ["typescript"]},
   "scenarios": [
     {"feature": "sdk_browser_host", "slug": "a_backend_for_frontend_session_in_a_browser_uses_the_browser_s_own_cookies", "title": "A backend-for-frontend session in a browser uses the browser's own cookies", "ops_expected": 9, "sdk_ops": 3, "canary": null,

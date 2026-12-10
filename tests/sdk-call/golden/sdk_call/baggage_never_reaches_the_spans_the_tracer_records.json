@@ -1,10 +1,10 @@
 {
   "schema": "bones.sdk.golden.v1",
   "recorded_by": "direct",
-  "program_sha256": "c001235c26b79875ff08c77bd530829f0e216daec187309e519e59e37d9edf83",
+  "program_sha256": "3870b2793fb60f59184c4f80fa4db5e2866456bf4c062d9a4edcb694d4a7de35",
   "fixture_sha256": "12f4964fd7c963bfd0dce5c374ab2663360fe1b83562ff0e1ab4939458921ce1",
   "feature": "sdk_call",
-  "line": 1154,
+  "line": 1189,
   "title": "Baggage never reaches the spans the tracer records",
   "steps": [
     {

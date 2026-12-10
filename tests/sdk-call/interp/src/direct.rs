@@ -344,6 +344,13 @@ impl Pages {
         }
     }
 
+    fn set_resume_at(&self, cursor: String) {
+        match self {
+            Self::Numbers(list) => list.set_resume_at(cursor),
+            Self::Parts(list) => list.set_resume_at(cursor),
+        }
+    }
+
     fn span(&self) -> Option<String> {
         match self {
             Self::Numbers(list) => list.span(),
@@ -851,6 +858,10 @@ impl DirectBackend {
                 self.pages(of)?.set_prefetch(*pages);
                 Outcome::Unit
             }
+            Op::ListResumeAt { of, cursor } => {
+                self.pages(of)?.set_resume_at(cursor.clone());
+                Outcome::Unit
+            }
             Op::ListCancel { of } => {
                 self.pages(of)?.cancel();
                 Outcome::Unit
@@ -1140,6 +1151,7 @@ impl DirectBackend {
             Op::ListNext { .. }
             | Op::ListFirstPage { .. }
             | Op::ListWithPrefetch { .. }
+            | Op::ListResumeAt { .. }
             | Op::ListCancel { .. }
             | Op::ListSpan { .. }
             | Op::Walk {

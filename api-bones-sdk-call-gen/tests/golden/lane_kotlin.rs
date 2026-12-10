@@ -119,6 +119,7 @@ fn the_idioms_the_harness_counts_are_carried_and_a_list_answers_its_span_and_pre
         "list",
         "prefetch",
         "first_page",
+        "resume_at",
         "batch",
         "stream",
         "cancel",
