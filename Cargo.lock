@@ -105,7 +105,7 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "api-bones"
-version = "42.1.1"
+version = "42.2.0"
 dependencies = [
  "api-bones-i18n",
  "api-bones-rt",
@@ -166,7 +166,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-batch"
-version = "0.28.2"
+version = "0.28.3"
 dependencies = [
  "api-bones",
  "api-bones-page",
@@ -364,7 +364,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-page"
-version = "0.28.2"
+version = "0.28.3"
 dependencies = [
  "api-bones",
  "api-bones-rt",
@@ -398,7 +398,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-reqwest"
-version = "38.0.2"
+version = "38.0.3"
 dependencies = [
  "api-bones",
  "mockito",
@@ -435,7 +435,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "api-bones",
  "api-bones-batch",
@@ -517,7 +517,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk-call-gen"
-version = "0.16.2"
+version = "0.16.3"
 dependencies = [
  "anyhow",
  "api-bones-descriptor-support",
@@ -533,7 +533,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk-ffi"
-version = "0.18.2"
+version = "0.18.3"
 dependencies = [
  "api-bones",
  "api-bones-batch",
@@ -552,7 +552,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk-gen"
-version = "20.0.2"
+version = "20.0.3"
 dependencies = [
  "anyhow",
  "api-bones-descriptor-support",
@@ -611,7 +611,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk-macros"
-version = "0.18.2"
+version = "0.18.3"
 dependencies = [
  "api-bones-sdk",
  "api-bones-sdk-model",
@@ -639,7 +639,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-sdk-testkit"
-version = "0.15.2"
+version = "0.15.3"
 dependencies = [
  "api-bones-batch",
  "api-bones-protos",
@@ -674,7 +674,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-test"
-version = "39.0.2"
+version = "39.0.3"
 dependencies = [
  "api-bones",
  "async-nats",
@@ -696,7 +696,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-test-service-l2"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "api-bones",
  "api-bones-batch",
@@ -737,7 +737,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-tower"
-version = "28.0.2"
+version = "28.0.3"
 dependencies = [
  "api-bones",
  "http",
@@ -752,7 +752,7 @@ dependencies = [
 
 [[package]]
 name = "api-bones-transport"
-version = "0.23.2"
+version = "0.23.3"
 dependencies = [
  "api-bones",
  "api-bones-rt",
