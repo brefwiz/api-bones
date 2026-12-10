@@ -59,8 +59,8 @@ suspend fun <T> taken(block: suspend () -> T): Taken<T> = try {
 
 /**
  * The projection of what the SDK gave onto the shape the direct lane records.
- * A message becomes its fields by proto name, every field present, 64-bit
- * integers as strings; the member names an outcome needs are those of the
+ * A message becomes its fields by proto name, an unset `optional` enum
+ * absent and every other field present, 64-bit integers as strings; the member names an outcome needs are those of the
  * members file and are written where the projection is called.
  */
 object Projector {
@@ -93,6 +93,7 @@ object Projector {
     internal fun fields(message: MessageOrBuilder): Map<String, Any?> {
         val out = linkedMapOf<String, Any?>()
         for (field in message.descriptorForType.fields) {
+            if (field.type == FieldDescriptor.Type.ENUM && field.toProto().proto3Optional && !message.hasField(field)) continue
             val raw = message.getField(field)
             out[field.name] = if (field.isRepeated) (raw as List<*>).map { scalar(field, it) } else scalar(field, raw)
         }

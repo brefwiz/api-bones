@@ -126,12 +126,12 @@ e2e-sdk-call-rust: export CUCUMBER_OUT_JUNIT := $(CURDIR)/target/cucumber-junit-
 e2e-sdk-call-rust: ## Compile the sdk-call contract package, record every artifact to commit, run its test targets
 	cargo test --locked --no-run --timings -p api-bones-sdk-call-contract-rust --tests
 	@mkdir -p target && rm -f target/sdk-goldens.tar.gz
-	@set -u; status=0; \
-	SDK_CALL_GOLDEN=record cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call_direct || status=1; \
-	if [ -d $(SDK_CALL_ROOT)/golden ]; then tar -czf target/sdk-goldens.tar.gz -C $(SDK_CALL_ROOT) golden || status=1; fi; \
-	SDK_CALL_MANIFEST=record cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --lib the_committed_manifest_is_what_the_corpus_renders || status=1; \
-	$(MAKE) --no-print-directory sdk-call-record || status=1; \
-	exit $$status
+	@set -u; failed=""; \
+	SDK_CALL_GOLDEN=record cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call_direct || failed="$$failed direct-goldens"; \
+	if [ -d $(SDK_CALL_ROOT)/golden ]; then tar -czf target/sdk-goldens.tar.gz -C $(SDK_CALL_ROOT) golden || failed="$$failed goldens-tar"; fi; \
+	SDK_CALL_MANIFEST=record cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --lib the_committed_manifest_is_what_the_corpus_renders || failed="$$failed manifest"; \
+	$(MAKE) --no-print-directory sdk-call-record || failed="$$failed sdk-call-record"; \
+	[ -z "$$failed" ] || { echo "e2e-sdk-call-rust: FAILED:$$failed" >&2; exit 1; }
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call_direct
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test ffi_call
 	cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_call_ffi

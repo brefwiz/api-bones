@@ -13,7 +13,7 @@ export { BatchGetWidgetsArgsSchema, ClaimWidgetArgsSchema, ConnectSqlArgsSchema,
 export type { Tick } from "./proto/contract/v1/events_pb.js";
 export { TickSchema } from "./proto/contract/v1/events_pb.js";
 export type { Widget } from "./proto/contract/v1/widgets_pb.js";
-export { WidgetSchema } from "./proto/contract/v1/widgets_pb.js";
+export { WidgetColor, WidgetSchema } from "./proto/contract/v1/widgets_pb.js";
 export type { Empty } from "@bufbuild/protobuf/wkt";
 export { EmptySchema } from "@bufbuild/protobuf/wkt";
 export type { BoolValue, BytesValue, StringValue, UInt32Value } from "@bufbuild/protobuf/wkt";
@@ -26,3 +26,4 @@ export * from "./errors.js";
 export { init, SdkNotInitializedError, sdkBuildInfo } from "./init.js";
 export { FormatErrorOptionError, formatError, loadErrorCatalog } from "./catalogs.js";
 export type { FormatErrorOptions, FormattedError } from "./catalogs.js";
+export * from "./enums.js";

@@ -245,7 +245,15 @@ fn render(model: &Model, package: &Package, contract: &Contract) -> anyhow::Resu
         &error_codes(model, contract, &package.service)?,
         &package.license,
     );
-    let index = index_ts(model, &rendered, &namespaces, &errors, &package.license)?;
+    let enums = enums_ts(&rendered.imports, &package.license);
+    let index = index_ts(
+        model,
+        &rendered,
+        &namespaces,
+        &errors,
+        enums.as_deref(),
+        &package.license,
+    )?;
     let mut files = vec![
         (
             "package.json".to_owned(),
@@ -272,6 +280,7 @@ fn render(model: &Model, package: &Package, contract: &Contract) -> anyhow::Resu
             surface_dts(&rendered, &namespaces, &package.license),
         ),
     ];
+    files.extend(enums.map(|text| (format!("{SOURCE_DIR}/enums.ts"), text)));
     for namespace in namespaces.values() {
         if let Namespace::Package {
             package: proto,
@@ -586,6 +595,8 @@ struct Imports {
     /// Each message or enum by full name: its file, its protobuf-es name and
     /// the name it is imported as.
     named: BTreeMap<String, Imported>,
+    /// The descriptor of each enum of `named`, by full name.
+    enums: BTreeMap<String, prost_reflect::EnumDescriptor>,
     /// The names taken, and by which full name.
     taken: BTreeMap<String, String>,
     /// The messages whose fields were walked for enums.
@@ -668,6 +679,8 @@ impl Imports {
     }
 
     fn enumeration(&mut self, value: &prost_reflect::EnumDescriptor) -> String {
+        self.enums
+            .insert(value.full_name().to_owned(), value.clone());
         self.add(
             value.full_name(),
             value.package_name(),
@@ -700,6 +713,8 @@ impl Imports {
         for field in message.fields() {
             match field.kind() {
                 Kind::Enum(value) => {
+                    self.enums
+                        .insert(value.full_name().to_owned(), value.clone());
                     self.add(
                         value.full_name(),
                         value.package_name(),
@@ -787,6 +802,74 @@ impl Imports {
         }
         out
     }
+}
+
+/// `enums.ts`: the proto value names of every enum a signature reaches, as a
+/// string union with the lookups to and from the numeric enum. It imports the
+/// protobuf-es output for types alone, so a view that imports it loads no
+/// descriptor. `None` when no signature reaches an enum.
+fn enums_ts(imports: &Imports, license: &str) -> Option<String> {
+    if imports.enums.is_empty() {
+        return None;
+    }
+    let mut files: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let mut body = String::new();
+    for (full, descriptor) in &imports.enums {
+        let imported = &imports.named[full];
+        let alias = &imported.alias;
+        files
+            .entry(imported.file.as_str())
+            .or_default()
+            .push(spell(&imported.es, alias));
+        body.push_str(&enum_names_ts(alias, descriptor));
+    }
+    let mut out = header(license);
+    for (file, mut names) in files {
+        names.sort();
+        let specifier = proto_specifier(file, "./");
+        let _ = writeln!(
+            out,
+            "import type {{ {} }} from \"{specifier}\";",
+            names.join(", ")
+        );
+    }
+    out.push_str(&body);
+    Some(out)
+}
+
+/// The union and the two lookups of the enum imported as `alias`. A number two
+/// values share is named by the first declared, as prost's `as_str_name` does.
+fn enum_names_ts(alias: &str, descriptor: &prost_reflect::EnumDescriptor) -> String {
+    let proto = descriptor.enum_descriptor_proto();
+    let values: Vec<(&str, i32)> = proto
+        .value
+        .iter()
+        .map(|value| (value.name(), value.number()))
+        .collect();
+    let mut chars = alias.chars();
+    let lower = chars.next().map_or_else(String::new, |first| {
+        format!("{}{}", first.to_ascii_lowercase(), chars.as_str())
+    });
+    let union: Vec<String> = values
+        .iter()
+        .map(|(name, _)| format!("\"{name}\""))
+        .collect();
+    let mut seen = BTreeSet::new();
+    let by_number: Vec<String> = values
+        .iter()
+        .filter(|(_, number)| seen.insert(*number))
+        .map(|(name, number)| format!("  [{number}, \"{name}\"],\n"))
+        .collect();
+    let by_name: Vec<String> = values
+        .iter()
+        .map(|(name, number)| format!("  {name}: {number},\n"))
+        .collect();
+    format!(
+        "\n/** The proto names of the values of `{alias}`. */\nexport type {alias}Name = {};\n\nconst NAMES_{alias}: ReadonlyMap<number, {alias}Name> = new Map<number, {alias}Name>([\n{}]);\n\nconst VALUES_{alias}: Readonly<Record<{alias}Name, {alias}>> = {{\n{}}};\n\n/** The proto name of `v`; `undefined` for a number this SDK does not know. */\nexport function {lower}Name(v: {alias}): {alias}Name | undefined {{\n  return NAMES_{alias}.get(v);\n}}\n\n/** The value named `n`. */\nexport function {lower}Value(n: {alias}Name): {alias} {{\n  return VALUES_{alias}[n];\n}}\n",
+        union.join(" | "),
+        by_number.concat(),
+        by_name.concat(),
+    )
 }
 
 /// `name`, or `name as alias` when the two differ.
@@ -2477,6 +2560,7 @@ fn index_ts(
     rendered: &Rendered,
     namespaces: &BTreeMap<String, Namespace>,
     errors: &str,
+    enums: Option<&str>,
     license: &str,
 ) -> anyhow::Result<String> {
     let mut out = header(license);
@@ -2514,6 +2598,17 @@ fn index_ts(
     let mut taken = exported_names(&out);
     taken.extend(exported_names(&tail));
     taken.extend(exported_names(errors));
+    if let Some(enums) = enums {
+        let declared = exported_names(enums);
+        let clashes: Vec<&str> = declared.intersection(&taken).map(String::as_str).collect();
+        ensure!(
+            clashes.is_empty(),
+            "the enum lookups would be named {}, which the package already exports",
+            clashes.join(", ")
+        );
+        taken.extend(declared);
+        tail.push_str("export * from \"./enums.js\";\n");
+    }
     if let Some((name, namespace)) = namespaces.iter().find(|(name, _)| taken.contains(*name)) {
         return Err(anyhow!(
             "{} would be the namespace `{name}`, a name the package already exports",
@@ -3499,6 +3594,22 @@ impl Widgets {
 
     fn model_of(source: &str) -> Model {
         Model::from_source(source).expect("a model")
+    }
+
+    #[test]
+    fn an_enum_whose_name_union_is_another_signature_type_is_refused() {
+        let message = refused(
+            "#[client(surface = \"s\", proto = generated::t::v1)] impl Widgets { \
+             #[export] pub async fn read(&self, foo: Foo) -> Result<generated::t::v1::FooName, Error> { body() } }",
+            "syntax = \"proto3\";\npackage t.v1;\n\
+             enum Foo { FOO_UNSPECIFIED = 0; }\n\
+             message FooName { string id = 1; }\n\
+             message ReadArgs { Foo foo = 1; }\n",
+        );
+        assert!(
+            message.contains("the enum lookups would be named FooName"),
+            "{message}"
+        );
     }
 
     fn spec_of(model: &Model) -> SpecL2Methods {

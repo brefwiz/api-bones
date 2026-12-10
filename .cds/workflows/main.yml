@@ -407,6 +407,13 @@ jobs:
           python3 /opt/ci-workflows/ci-scripts/ts-command.py \
             --kind build --timeout-seconds 1800 --log-file /tmp/ci-ts.log \
             -- make ci-ts
+      # The Node-exchange suite's whole output, runner exit status included.
+      - id: upload-node-exchange-log
+        if: ${{ always() }}
+        uses: actions/uploadArtifact
+        with:
+          path: "target/ci-node-exchange-test.log"
+          if-no-files-found: warn
       # The TypeScript lane's evidence (`lane typescript --check` runs first, so a
       # dispatch that drifted from its generator uploads the expected file with
       # it): the lane writes the tarball whether it passed or not.

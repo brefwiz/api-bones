@@ -61,6 +61,8 @@ export interface Patch {
   widgets?: Record<string, string>;
   /** The kind of each widget, by widget id; a widget with none has the empty kind. */
   kinds?: Record<string, string>;
+  /** The color number of each widget, by widget id; a widget with none has color `0`. A number the contract does not name is answered as is. */
+  colors?: Record<string, number>;
   /** How long the server takes to answer each widget, in milliseconds. */
   widgetDelayMs?: number;
   /** The `baggage` header every answer carries. */

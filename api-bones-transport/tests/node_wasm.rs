@@ -27,8 +27,8 @@ use api_bones_transport::identity::{
     UNUSABLE_PEER_IDENTITY, WORKLOAD_IDENTITY_UNAVAILABLE,
 };
 use api_bones_transport::{
-    Background, ClientIdentity, ClientPresentation, CookieJar, HttpTransport, PeerPin, PeerPolicy,
-    WireErrorCode, WireFacts, WireRecorder, WireStage, host, wire_facts,
+    Background, ClientIdentity, ClientPresentation, CookieJar, Deadline, HttpTransport, PeerPin,
+    PeerPolicy, WireErrorCode, WireFacts, WireRecorder, WireStage, host, wire_facts,
 };
 use buffa_types::google::protobuf::StringValue;
 use connectrpc::client::{
@@ -58,6 +58,12 @@ const PROCEDURE: &str = "/bones.test.v1.Fetch/Read";
 const PLATFORM_SOCKET: &str = "/var/run/brefwiz/workload-api/default/socket/agent.sock";
 
 type Text = <StringValue as HasMessageView>::View<'static>;
+
+/// Names the running test in the runner's output, so a run that stops without a
+/// summary still says which tests had begun.
+fn started(test: &str) {
+    wasm_bindgen_test::console_log!("start {test}");
+}
 
 /// The host the tests install: a recorder in the exchange slot that answers
 /// every call with `responder`. The returned handle keeps the log (`seen`), the
@@ -452,6 +458,7 @@ fn assert_refused(error: &ConnectError, code: &str, class: ErrorCode) {
 
 #[wasm_bindgen_test]
 async fn a_public_url_is_fetched_as_stated_and_never_reaches_the_exchange() {
+    started("a_public_url_is_fetched_as_stated_and_never_reaches_the_exchange");
     // The spy empties the slot, so it goes in before the host fills it.
     let spy = Function::new_no_args(FETCH_SPY)
         .call0(&JsValue::NULL)
@@ -485,6 +492,7 @@ async fn a_public_url_is_fetched_as_stated_and_never_reaches_the_exchange() {
 
 #[wasm_bindgen_test]
 async fn an_exchange_call_is_dialed_at_its_literal_host_and_scheme_default_port() {
+    started("an_exchange_call_is_dialed_at_its_literal_host_and_scheme_default_port");
     let host = Host::install();
     host.set("outcome", "reset");
     let transport = anchored(&[CA_A]);
@@ -532,6 +540,7 @@ async fn an_exchange_call_is_dialed_at_its_literal_host_and_scheme_default_port(
 
 #[wasm_bindgen_test]
 async fn the_exchange_is_told_which_requests_are_background() {
+    started("the_exchange_is_told_which_requests_are_background");
     let host = Host::install();
     host.set("outcome", "reset");
     let transport = anchored(&[CA_A]);
@@ -560,6 +569,7 @@ async fn the_exchange_is_told_which_requests_are_background() {
 
 #[wasm_bindgen_test]
 async fn a_base_url_that_is_not_http_or_https_is_refused_before_the_host_is_called() {
+    started("a_base_url_that_is_not_http_or_https_is_refused_before_the_host_is_called");
     let host = Host::install();
     for base in ["ftp://example.com", "ws://example.com"] {
         let error = call(base).await.expect_err("refused");
@@ -571,6 +581,7 @@ async fn a_base_url_that_is_not_http_or_https_is_refused_before_the_host_is_call
 
 #[wasm_bindgen_test]
 async fn a_port_is_no_part_of_the_fleet_label_of_a_url() {
+    started("a_port_is_no_part_of_the_fleet_label_of_a_url");
     let host = Host::install();
     let error = call("http://quorumauth-origin:8080")
         .await
@@ -588,6 +599,7 @@ async fn a_port_is_no_part_of_the_fleet_label_of_a_url() {
 
 #[wasm_bindgen_test]
 async fn a_host_without_the_slot_fails_the_call_and_never_falls_back_to_fetch() {
+    started("a_host_without_the_slot_fails_the_call_and_never_falls_back_to_fetch");
     let spy = Function::new_no_args(FETCH_SPY)
         .call0(&JsValue::NULL)
         .expect("the spy installs");
@@ -609,6 +621,7 @@ async fn a_host_without_the_slot_fails_the_call_and_never_falls_back_to_fetch() 
 
 #[wasm_bindgen_test]
 async fn a_rejection_of_the_host_maps_to_its_connect_class() {
+    started("a_rejection_of_the_host_maps_to_its_connect_class");
     let host = Host::install();
     let bound = anchored(&[CA_A]);
     let rejected = || call_over(&bound, "https://example.com", CallOptions::default());
@@ -679,6 +692,7 @@ async fn a_rejection_of_the_host_maps_to_its_connect_class() {
 
 #[wasm_bindgen_test]
 async fn an_in_fleet_call_is_made_with_the_workload_identity_or_refused() {
+    started("an_in_fleet_call_is_made_with_the_workload_identity_or_refused");
     let host = Host::install();
     host.set("outcome", "peer-check");
 
@@ -878,6 +892,7 @@ fn workload_token_of(request: &JsValue) -> Option<String> {
 
 #[wasm_bindgen_test]
 async fn the_workload_api_call_alone_carries_the_token_the_host_reads() {
+    started("the_workload_api_call_alone_carries_the_token_the_host_reads");
     let host = Host::install();
     let token = format!("dummy-{}", js_sys::Math::random());
     // No `readText`, an empty file, text that is no header value, then a token.
@@ -912,6 +927,7 @@ async fn the_workload_api_call_alone_carries_the_token_the_host_reads() {
 
 #[wasm_bindgen_test]
 fn the_environment_is_what_the_host_answers() {
+    started("the_environment_is_what_the_host_answers");
     let _host = Host::install();
     assert!(host::env("PRESENT").is_none(), "no readEnv");
     Function::new_no_args(
@@ -927,6 +943,7 @@ fn the_environment_is_what_the_host_answers() {
 
 #[wasm_bindgen_test]
 async fn unix_sockets_are_what_the_host_answers() {
+    started("unix_sockets_are_what_the_host_answers");
     let _host = Host::install();
     let within = Duration::from_secs(2);
     let ask = |path: &'static str| async move {
@@ -1018,6 +1035,7 @@ impl Drop for WithoutCrypto {
 
 #[wasm_bindgen_test]
 fn a_host_that_loses_crypto_after_load_has_no_random_source() {
+    started("a_host_that_loses_crypto_after_load_has_no_random_source");
     let mut bytes = [0_u8; 16];
     assert_eq!(fill_random(&mut bytes), Ok(()));
     {
@@ -1045,6 +1063,9 @@ fn text_of(value: &JsValue, path: &str) -> Option<String> {
 #[wasm_bindgen_test]
 async fn an_anchored_call_that_is_not_https_without_userinfo_is_refused_before_the_host_is_called()
 {
+    started(
+        "an_anchored_call_that_is_not_https_without_userinfo_is_refused_before_the_host_is_called",
+    );
     let host = Host::install();
     let transport = anchored(&[CA_A]);
     for base in ["http://peer.test", "https://user:secret@peer.test"] {
@@ -1063,6 +1084,9 @@ async fn an_anchored_call_that_is_not_https_without_userinfo_is_refused_before_t
 #[wasm_bindgen_test]
 async fn an_anchored_call_on_a_host_without_the_exchange_is_refused_and_never_falls_back_to_fetch()
 {
+    started(
+        "an_anchored_call_on_a_host_without_the_exchange_is_refused_and_never_falls_back_to_fetch",
+    );
     let spy = Function::new_no_args(FETCH_SPY)
         .call0(&JsValue::NULL)
         .expect("the spy installs");
@@ -1080,6 +1104,9 @@ async fn an_anchored_call_on_a_host_without_the_exchange_is_refused_and_never_fa
 #[wasm_bindgen_test]
 async fn an_anchored_call_hands_the_host_the_anchor_alone_and_a_changed_anchor_is_a_new_generation()
 {
+    started(
+        "an_anchored_call_hands_the_host_the_anchor_alone_and_a_changed_anchor_is_a_new_generation",
+    );
     let host = Host::install();
     host.set("outcome", "reset");
     let base = "https://rotate.peer.test:4431";
@@ -1135,6 +1162,7 @@ async fn an_anchored_call_hands_the_host_the_anchor_alone_and_a_changed_anchor_i
 
 #[wasm_bindgen_test]
 async fn an_anchored_calls_destination_check_refuses_loopback_and_admits_a_pod_address() {
+    started("an_anchored_calls_destination_check_refuses_loopback_and_admits_a_pod_address");
     let host = Host::install();
     let transport = anchored(&[CA_A]);
     host.set("outcome", "destination");
@@ -1163,6 +1191,9 @@ async fn an_anchored_calls_destination_check_refuses_loopback_and_admits_a_pod_a
 #[wasm_bindgen_test]
 async fn an_anchored_calls_chain_check_names_the_url_host_and_a_failed_verification_is_a_refused_peer()
  {
+    started(
+        "an_anchored_calls_chain_check_names_the_url_host_and_a_failed_verification_is_a_refused_peer",
+    );
     let host = Host::install();
     host.set("leaf", LEAF_OF_A);
     host.set("outcome", "chain");
@@ -1200,6 +1231,9 @@ async fn an_anchored_calls_chain_check_names_the_url_host_and_a_failed_verificat
 #[wasm_bindgen_test]
 async fn a_presented_identity_admits_any_one_expected_peer_id_and_refuses_a_leaf_with_none_of_them()
 {
+    started(
+        "a_presented_identity_admits_any_one_expected_peer_id_and_refuses_a_leaf_with_none_of_them",
+    );
     let host = Host::install();
     host.set("leaf", LEAF_OF_B_ID);
     host.set("outcome", "chain");
@@ -1325,6 +1359,7 @@ fn assert_admitted(host: &Host, error: &ConnectError) {
 
 #[wasm_bindgen_test]
 async fn a_policy_admits_an_accepted_spiffe_id_in_place_of_the_host_name() {
+    started("a_policy_admits_an_accepted_spiffe_id_in_place_of_the_host_name");
     let host = Host::install();
     host.set("leaf", LEAF_B);
     host.set("outcome", "chain");
@@ -1337,6 +1372,7 @@ async fn a_policy_admits_an_accepted_spiffe_id_in_place_of_the_host_name() {
 
 #[wasm_bindgen_test]
 async fn a_policy_refuses_another_spiffe_id_and_an_empty_set_refuses_a_named_host() {
+    started("a_policy_refuses_another_spiffe_id_and_an_empty_set_refuses_a_named_host");
     let host = Host::install();
     host.set("outcome", "chain");
     for (leaf, base, accepted) in [
@@ -1360,6 +1396,7 @@ async fn a_policy_refuses_another_spiffe_id_and_an_empty_set_refuses_a_named_hos
 
 #[wasm_bindgen_test]
 async fn the_refusal_of_a_policy_is_the_refusal_of_the_call() {
+    started("the_refusal_of_a_policy_is_the_refusal_of_the_call");
     let host = Host::install();
     host.set("leaf", LEAF_B);
     host.set("outcome", "chain");
@@ -1379,6 +1416,7 @@ async fn the_refusal_of_a_policy_is_the_refusal_of_the_call() {
 
 #[wasm_bindgen_test]
 async fn a_policy_cannot_admit_what_the_transport_refuses() {
+    started("a_policy_cannot_admit_what_the_transport_refuses");
     let host = Host::install();
     let policy = Fixed::accepting(ID_OF_B);
     let transport = policed(&policy);
@@ -1409,6 +1447,7 @@ async fn a_policy_cannot_admit_what_the_transport_refuses() {
 
 #[wasm_bindgen_test]
 async fn a_policy_is_required_beside_the_expected_ids_and_told_the_callers_own_id() {
+    started("a_policy_is_required_beside_the_expected_ids_and_told_the_callers_own_id");
     let host = Host::install();
     host.set("leaf", LEAF_B);
     host.set("outcome", "chain");
@@ -1433,6 +1472,7 @@ async fn a_policy_is_required_beside_the_expected_ids_and_told_the_callers_own_i
 
 #[wasm_bindgen_test]
 async fn rebuilding_a_policed_transport_leaves_no_owner_behind() {
+    started("rebuilding_a_policed_transport_leaves_no_owner_behind");
     let host = Host::install();
     host.set("outcome", "reset");
     let base = "https://release.peer.test";
@@ -1455,6 +1495,7 @@ async fn rebuilding_a_policed_transport_leaves_no_owner_behind() {
 
 #[wasm_bindgen_test]
 async fn the_calls_of_a_policed_transport_share_a_session_with_no_other_transport() {
+    started("the_calls_of_a_policed_transport_share_a_session_with_no_other_transport");
     let host = Host::install();
     host.set("outcome", "reset");
     let base = "https://pool.peer.test";
@@ -1485,6 +1526,7 @@ async fn the_calls_of_a_policed_transport_share_a_session_with_no_other_transpor
 
 #[wasm_bindgen_test]
 async fn a_request_presentation_never_takes_the_policy_off_a_transport() {
+    started("a_request_presentation_never_takes_the_policy_off_a_transport");
     let host = Host::install();
     host.set("leaf", LEAF_B);
     host.set("outcome", "chain");
@@ -1519,6 +1561,7 @@ const FLEET: &str = "https://billing.prod.svc";
 
 #[wasm_bindgen_test]
 async fn an_ambient_policy_stands_in_place_of_the_url_label_and_is_asked_with_each_identity() {
+    started("an_ambient_policy_stands_in_place_of_the_url_label_and_is_asked_with_each_identity");
     let host = Host::install();
     workload_showing_b(&host);
     let policy = Fixed::accepting(ID_OF_B);
@@ -1550,6 +1593,7 @@ async fn an_ambient_policy_stands_in_place_of_the_url_label_and_is_asked_with_ea
 
 #[wasm_bindgen_test]
 async fn an_ambient_transport_names_the_identity_current_now() {
+    started("an_ambient_transport_names_the_identity_current_now");
     let host = Host::install();
     workload_showing_b(&host);
     let transport = HttpTransport::ambient_with(shared(&Fixed::accepting(ID_OF_B)));
@@ -1569,6 +1613,7 @@ async fn an_ambient_transport_names_the_identity_current_now() {
 
 #[wasm_bindgen_test]
 async fn an_expired_workload_identity_names_no_workload_and_makes_no_call() {
+    started("an_expired_workload_identity_names_no_workload_and_makes_no_call");
     let host = Host::install();
     workload_showing_b(&host);
     host.set("own", DECOY);
@@ -1594,6 +1639,7 @@ async fn an_expired_workload_identity_names_no_workload_and_makes_no_call() {
 #[cfg(feature = "testkit")]
 #[wasm_bindgen_test]
 async fn an_ambient_transport_at_a_socket_reads_the_workload_api_there() {
+    started("an_ambient_transport_at_a_socket_reads_the_workload_api_there");
     const SOCKET: &str = "/run/lane/agent.sock";
     let host = Host::install();
     workload_showing_b(&host);
@@ -1613,6 +1659,7 @@ async fn an_ambient_transport_at_a_socket_reads_the_workload_api_there() {
 
 #[wasm_bindgen_test]
 async fn an_ambient_policy_only_adds_refusals() {
+    started("an_ambient_policy_only_adds_refusals");
     let host = Host::install();
     workload_showing_b(&host);
     let refused = Fixed::accepting(ID_OF_B);
@@ -1669,6 +1716,7 @@ async fn an_ambient_policy_only_adds_refusals() {
 
 #[wasm_bindgen_test]
 async fn rebuilding_an_ambient_transport_leaves_no_owner_behind() {
+    started("rebuilding_an_ambient_transport_leaves_no_owner_behind");
     let host = Host::install();
     workload_showing_b(&host);
     host.set("outcome", "reset");
@@ -1685,6 +1733,7 @@ async fn rebuilding_an_ambient_transport_leaves_no_owner_behind() {
 
 #[wasm_bindgen_test]
 async fn the_calls_of_an_ambient_policy_share_a_session_with_no_other_transport() {
+    started("the_calls_of_an_ambient_policy_share_a_session_with_no_other_transport");
     let host = Host::install();
     workload_showing_b(&host);
     host.set("outcome", "reset");
@@ -1804,6 +1853,7 @@ async fn shows_only_the_proven_path(
 
 #[wasm_bindgen_test]
 async fn an_anchored_policy_is_shown_only_the_proven_path() {
+    started("an_anchored_policy_is_shown_only_the_proven_path");
     let host = Host::install();
     host.set("outcome", "chain");
     let anchor = root_anchor();
@@ -1815,6 +1865,7 @@ async fn an_anchored_policy_is_shown_only_the_proven_path() {
 
 #[wasm_bindgen_test]
 async fn an_ambient_policy_is_shown_only_the_proven_path() {
+    started("an_ambient_policy_is_shown_only_the_proven_path");
     let host = Host::install();
     workload_showing_b(&host);
     shows_only_the_proven_path(&host, FLEET, HttpTransport::ambient_with).await;
@@ -1843,6 +1894,7 @@ async fn refuses_p384_by_name(
 
 #[wasm_bindgen_test]
 async fn an_anchored_refusal_names_an_unsupported_signature_algorithm() {
+    started("an_anchored_refusal_names_an_unsupported_signature_algorithm");
     let host = Host::install();
     host.set("outcome", "chain");
     let pem = format!("-----BEGIN CERTIFICATE-----\n{ROOT_P384}\n-----END CERTIFICATE-----\n");
@@ -1854,6 +1906,7 @@ async fn an_anchored_refusal_names_an_unsupported_signature_algorithm() {
 
 #[wasm_bindgen_test]
 async fn an_ambient_refusal_names_an_unsupported_signature_algorithm() {
+    started("an_ambient_refusal_names_an_unsupported_signature_algorithm");
     let host = Host::install();
     workload_showing_b(&host);
     host.set("bundle", ROOT_P384);
@@ -1865,6 +1918,7 @@ async fn an_ambient_refusal_names_an_unsupported_signature_algorithm() {
 
 #[wasm_bindgen_test]
 async fn an_ambient_policy_is_not_asked_about_a_chain_without_a_usable_identity_bundle() {
+    started("an_ambient_policy_is_not_asked_about_a_chain_without_a_usable_identity_bundle");
     let host = Host::install();
     workload_showing_b(&host);
     // Framed as a certificate in the identity, but none.
@@ -1918,6 +1972,7 @@ fn sent_header(request: &JsValue, name: &str) -> Option<String> {
 
 #[wasm_bindgen_test]
 async fn a_jars_session_is_carried_through_the_exchange_and_a_new_token_replayed_once() {
+    started("a_jars_session_is_carried_through_the_exchange_and_a_new_token_replayed_once");
     let host = Host::install();
     let jar = fleet_jar(&host).await;
     host.set("outcome", "csrf");
@@ -1936,6 +1991,7 @@ async fn a_jars_session_is_carried_through_the_exchange_and_a_new_token_replayed
 
 #[wasm_bindgen_test]
 async fn a_send_that_never_ran_spends_the_one_replay_of_a_jarred_request() {
+    started("a_send_that_never_ran_spends_the_one_replay_of_a_jarred_request");
     let host = Host::install();
     let jar = fleet_jar(&host).await;
     host.set("outcome", "unran-then-csrf");
@@ -1946,6 +2002,7 @@ async fn a_send_that_never_ran_spends_the_one_replay_of_a_jarred_request() {
 
 #[wasm_bindgen_test]
 async fn a_jarred_fetch_is_replayed_once_only_for_a_refused_stream() {
+    started("a_jarred_fetch_is_replayed_once_only_for_a_refused_stream");
     let global: JsValue = js_sys::global().into();
     let key = JsValue::from_str("fetch");
     let real = Reflect::get(&global, &key).expect("fetch");
@@ -1990,6 +2047,7 @@ async fn a_jarred_fetch_is_replayed_once_only_for_a_refused_stream() {
 
 #[wasm_bindgen_test]
 async fn a_host_that_is_a_browser_refuses_a_jar_before_anything_is_sent() {
+    started("a_host_that_is_a_browser_refuses_a_jar_before_anything_is_sent");
     let host = Host::install();
     let key = JsValue::from_str("window");
     let global: JsValue = js_sys::global().into();
@@ -2007,6 +2065,7 @@ async fn a_host_that_is_a_browser_refuses_a_jar_before_anything_is_sent() {
 
 #[wasm_bindgen_test]
 async fn a_host_that_is_a_browser_makes_no_call_under_an_ambient_policy() {
+    started("a_host_that_is_a_browser_makes_no_call_under_an_ambient_policy");
     let host = Host::install();
     let key = JsValue::from_str("window");
     let global: JsValue = js_sys::global().into();
@@ -2080,6 +2139,7 @@ async fn post_presenting(base: &str, presented: &ClientPresentation) -> ConnectE
 
 #[wasm_bindgen_test]
 async fn an_anchored_transport_refuses_a_request_presenting_another_anchor_or_identity() {
+    started("an_anchored_transport_refuses_a_request_presenting_another_anchor_or_identity");
     let host = Host::install();
     host.set("outcome", "reset");
     let base = "https://present.peer.test:4432";
@@ -2102,21 +2162,31 @@ async fn an_anchored_transport_refuses_a_request_presenting_another_anchor_or_id
 
 /// Sends one request carrying a presentation policed by each of three policies
 /// over the transport `transport_for` gives, and holds the peer check to the
-/// policy: only the admitted server is served.
+/// policy: only the admitted server is served. A leaf with no URI name is
+/// refused before the policy is asked, whatever host it names.
 async fn assert_presented_policy_decides(
     host: &Host,
     transport_for: impl Fn(&ClientPresentation, &Arc<Fixed>) -> HttpTransport,
 ) {
     host.set("outcome", "checked");
     let served = || get(&host.state(), "served").as_f64().unwrap_or(0.0);
-    for (leaf, base, accepted, chain, admitted) in [
-        (LEAF_B, "https://policy.peer.test", ID_OF_B, Ok(()), true),
-        // The leaf names this host: only the policy refuses it.
+    for (leaf, base, accepted, chain, asked, admitted) in [
+        (
+            LEAF_B,
+            "https://policy.peer.test",
+            ID_OF_B,
+            Ok(()),
+            true,
+            true,
+        ),
+        // The leaf names this host but no SPIFFE ID: it is refused before the
+        // policy is asked, so the host name admits nothing.
         (
             LEAF_OK,
             "https://ok.peer.test",
             "spiffe://prod/ns/a/svc/other",
             Ok(()),
+            false,
             false,
         ),
         (
@@ -2124,6 +2194,7 @@ async fn assert_presented_policy_decides(
             "https://policy.peer.test",
             ID_OF_B,
             Err(Refusal::PeerIdentityRefused),
+            true,
             false,
         ),
     ] {
@@ -2136,7 +2207,12 @@ async fn assert_presented_policy_decides(
             .expect("request");
         let before = served();
         let outcome = transport_for(&presented, &policy).send(request).await;
-        assert!(!policy.owns().is_empty(), "the policy was not asked");
+        assert_eq!(
+            !policy.owns().is_empty(),
+            asked,
+            "whether the policy was asked about {base}, error: {:?}",
+            outcome.as_ref().err()
+        );
         if admitted {
             assert_eq!(outcome.expect("served").status().as_u16(), 200);
             assert_eq!(served(), before + 1.0);
@@ -2150,6 +2226,7 @@ async fn assert_presented_policy_decides(
 
 #[wasm_bindgen_test]
 async fn a_policy_naming_the_chain_rule_ends_the_verdict_and_the_error_with_it() {
+    started("a_policy_naming_the_chain_rule_ends_the_verdict_and_the_error_with_it");
     let host = Host::install();
     host.set("outcome", "checked");
     host.set("leaf", LEAF_B);
@@ -2178,12 +2255,14 @@ async fn a_policy_naming_the_chain_rule_ends_the_verdict_and_the_error_with_it()
 
 #[wasm_bindgen_test]
 async fn a_policed_presentation_is_enforced_by_a_transport_without_an_anchor() {
+    started("a_policed_presentation_is_enforced_by_a_transport_without_an_anchor");
     let host = Host::install();
     assert_presented_policy_decides(&host, |_, _| HttpTransport::fetch()).await;
 }
 
 #[wasm_bindgen_test]
 async fn a_policed_presentation_is_enforced_by_a_transport_anchored_with_its_policy() {
+    started("a_policed_presentation_is_enforced_by_a_transport_anchored_with_its_policy");
     let host = Host::install();
     assert_presented_policy_decides(&host, |presented, policy| {
         HttpTransport::presenting_with(presented.anchor(), presented.identity(), shared(policy))
@@ -2193,6 +2272,7 @@ async fn a_policed_presentation_is_enforced_by_a_transport_anchored_with_its_pol
 
 #[wasm_bindgen_test]
 async fn an_anchored_transport_not_enforcing_the_presented_policy_refuses_the_request() {
+    started("an_anchored_transport_not_enforcing_the_presented_policy_refuses_the_request");
     let host = Host::install();
     host.set("outcome", "reset");
     let (policy, other) = (Fixed::accepting(ID_OF_B), Fixed::accepting(ID_OF_B));
@@ -2206,6 +2286,7 @@ async fn an_anchored_transport_not_enforcing_the_presented_policy_refuses_the_re
 
 #[wasm_bindgen_test]
 async fn a_presented_identity_reaches_the_host_and_another_one_is_a_new_generation() {
+    started("a_presented_identity_reaches_the_host_and_another_one_is_a_new_generation");
     let host = Host::install();
     host.set("outcome", "reset");
     let base = "https://present.peer.test:4432";
@@ -2238,6 +2319,7 @@ async fn a_presented_identity_reaches_the_host_and_another_one_is_a_new_generati
 
 #[wasm_bindgen_test]
 async fn a_pinned_request_sends_the_carried_value_and_nothing_on_the_public_path() {
+    started("a_pinned_request_sends_the_carried_value_and_nothing_on_the_public_path");
     let host = Host::install();
     host.set("outcome", "reset");
     let base = "https://carried.peer.test:4435";
@@ -2270,6 +2352,7 @@ async fn a_pinned_request_sends_the_carried_value_and_nothing_on_the_public_path
 
 #[wasm_bindgen_test]
 async fn another_expected_peer_set_is_a_new_generation_so_no_pooled_session_crosses_peers() {
+    started("another_expected_peer_set_is_a_new_generation_so_no_pooled_session_crosses_peers");
     let host = Host::install();
     host.set("outcome", "reset");
     let base = "https://pool.peer.test:4434";
@@ -2313,6 +2396,7 @@ async fn another_expected_peer_set_is_a_new_generation_so_no_pooled_session_cros
 
 #[wasm_bindgen_test]
 async fn a_host_that_is_a_browser_refuses_a_client_identity_before_anything_is_sent() {
+    started("a_host_that_is_a_browser_refuses_a_client_identity_before_anything_is_sent");
     let host = Host::install();
     let presented = presentation();
     let base = "https://browser.peer.test";
@@ -2344,7 +2428,9 @@ fn payload(stage: &str) -> String {
 /// A POST carrying `recorder`, its budget short enough to expire unanswered.
 fn recorded_request(recorder: &WireRecorder) -> http::Request<connectrpc::client::ClientBody> {
     http::Request::post(format!("{WIRE_BASE}{PROCEDURE}"))
-        .header("connect-timeout-ms", "50")
+        .extension(Deadline(
+            api_bones_rt::Instant::now() + Duration::from_millis(50),
+        ))
         .extension(recorder.clone())
         .body(full_body(bytes::Bytes::from_static(b"{}")))
         .expect("request")
@@ -2400,6 +2486,7 @@ fn assert_canceled_at(facts: &WireFacts, stage: WireStage) {
 
 #[wasm_bindgen_test]
 async fn an_aborted_call_carries_the_facts_the_host_records_as_canceled() {
+    started("an_aborted_call_carries_the_facts_the_host_records_as_canceled");
     let (error, recorded) = aborted_with(&format!("[{}]", payload("after_request_write"))).await;
     let recorded = recorded.expect("the sink recorded");
     assert_canceled_at(&recorded, WireStage::AfterRequestWrite);
@@ -2408,6 +2495,7 @@ async fn an_aborted_call_carries_the_facts_the_host_records_as_canceled() {
 
 #[wasm_bindgen_test]
 async fn a_cancelled_body_records_the_facts_of_the_host_as_canceled() {
+    started("a_cancelled_body_records_the_facts_of_the_host_as_canceled");
     let recorded = cancelled_with(&format!("[{}]", payload("after_response_head")))
         .await
         .expect("the sink recorded");
@@ -2416,6 +2504,7 @@ async fn a_cancelled_body_records_the_facts_of_the_host_as_canceled() {
 
 #[wasm_bindgen_test]
 async fn the_first_record_of_an_attempt_wins() {
+    started("the_first_record_of_an_attempt_wins");
     let wires = format!(
         "[{},{}]",
         payload("after_response_head"),
@@ -2427,6 +2516,7 @@ async fn the_first_record_of_an_attempt_wins() {
 
 #[wasm_bindgen_test]
 async fn a_malformed_wire_is_dropped_whole() {
+    started("a_malformed_wire_is_dropped_whole");
     let malformed = [
         r#"[{"stage":"half_way"}]"#,
         r#"[{"remoteAddress":"203.0.113.7","remotePort":443}]"#,
@@ -2445,6 +2535,7 @@ async fn a_malformed_wire_is_dropped_whole() {
 
 #[wasm_bindgen_test]
 async fn a_host_that_never_records_gives_no_facts() {
+    started("a_host_that_never_records_gives_no_facts");
     let (error, recorded) = aborted_with("[]").await;
     assert_eq!(recorded, None);
     assert_eq!(wire_facts(&error), None, "{error:?}");
@@ -2453,6 +2544,7 @@ async fn a_host_that_never_records_gives_no_facts() {
 
 #[wasm_bindgen_test]
 async fn only_a_request_with_a_recorder_hands_the_host_a_sink() {
+    started("only_a_request_with_a_recorder_hands_the_host_a_sink");
     let host = Host::install();
     host.set("outcome", "open-body");
     let recorder = WireRecorder::default();
@@ -2507,6 +2599,7 @@ async fn workload_beside_b(host: &Host) {
 
 #[wasm_bindgen_test]
 async fn a_pinned_set_outside_the_trust_domain_of_the_workload_is_never_dialed() {
+    started("a_pinned_set_outside_the_trust_domain_of_the_workload_is_never_dialed");
     let host = Host::install();
     workload_showing_b(&host);
     // The workload is `spiffe://new/...`: another domain, and one that only
@@ -2525,17 +2618,18 @@ async fn a_pinned_set_outside_the_trust_domain_of_the_workload_is_never_dialed()
 
 #[wasm_bindgen_test]
 async fn a_pinned_set_to_a_public_url_is_refused_before_anything_is_dialed() {
+    started("a_pinned_set_to_a_public_url_is_refused_before_anything_is_dialed");
     let host = Host::install();
     workload_showing_b(&host);
     let base = "https://api.example.com";
     let error = post_pinned(&HttpTransport::fetch(), base, &[ID_OF_B]).await;
     assert_refused(&error, PEER_SET_UNANCHORED, ErrorCode::FailedPrecondition);
     assert!(host.take().is_empty());
-    end_workload(&host).await;
 }
 
 #[wasm_bindgen_test]
 async fn a_pinned_set_admits_its_member_in_place_of_the_url_label() {
+    started("a_pinned_set_admits_its_member_in_place_of_the_url_label");
     let host = Host::install();
     workload_beside_b(&host).await;
     let error = post_pinned(&HttpTransport::fetch(), FLEET, &[ID_OF_B]).await;
@@ -2546,6 +2640,7 @@ async fn a_pinned_set_admits_its_member_in_place_of_the_url_label() {
 
 #[wasm_bindgen_test]
 async fn a_pinned_set_refuses_a_server_outside_it_at_the_handshake() {
+    started("a_pinned_set_refuses_a_server_outside_it_at_the_handshake");
     let host = Host::install();
     workload_beside_b(&host).await;
     let other = "spiffe://prod/ns/a/svc/other";
@@ -2562,6 +2657,7 @@ async fn a_pinned_set_refuses_a_server_outside_it_at_the_handshake() {
 
 #[wasm_bindgen_test]
 async fn an_ambient_policy_refuses_a_member_of_the_pinned_set() {
+    started("an_ambient_policy_refuses_a_member_of_the_pinned_set");
     let host = Host::install();
     workload_beside_b(&host).await;
     let policy = Fixed::accepting("spiffe://prod/ns/a/svc/other");
@@ -2575,6 +2671,7 @@ async fn an_ambient_policy_refuses_a_member_of_the_pinned_set() {
 
 #[wasm_bindgen_test]
 async fn two_pinned_sets_over_a_plain_fetch_transport_are_two_sessions() {
+    started("two_pinned_sets_over_a_plain_fetch_transport_are_two_sessions");
     let host = Host::install();
     workload_beside_b(&host).await;
     host.set("outcome", "reset");
@@ -2628,6 +2725,9 @@ fn page_token(origin: &str, token: &JsValue) -> Option<String> {
         .as_string()
 }
 
+/// The request body of `Write`: a `StringValue` in JSON is a bare string.
+const WRITTEN: &str = r#""draft""#;
+
 /// The tokens of the fetches `recorder` saw since the last call.
 fn tokens_sent(recorder: &JsValue) -> Vec<Option<String>> {
     let sent: js_sys::Array = get(recorder, "sent").unchecked_into();
@@ -2636,8 +2736,10 @@ fn tokens_sent(recorder: &JsValue) -> Vec<Option<String>> {
     tokens
 }
 
+/// `message` is the JSON of the procedure's request.
 async fn session_call(
     procedure: &'static str,
+    message: &'static str,
     jar: Option<&CookieJar>,
 ) -> Result<(), ConnectError> {
     let mut request = http::Request::post(format!("{}{procedure}", server()))
@@ -2647,7 +2749,7 @@ async fn session_call(
         request = request.extension(jar.clone());
     }
     let request = request
-        .body(full_body(bytes::Bytes::from_static(b"{}")))
+        .body(full_body(bytes::Bytes::from_static(message.as_bytes())))
         .expect("request");
     let answer = HttpTransport::fetch().send(request).await?;
     match answer.status().as_u16() {
@@ -2659,6 +2761,7 @@ async fn session_call(
 
 #[wasm_bindgen_test]
 async fn the_csrf_tokens_of_two_callers_under_node_never_cross() {
+    started("the_csrf_tokens_of_two_callers_under_node_never_cross");
     let origin = server();
     page_token(&origin, &JsValue::NULL);
     let recorder = Function::new_with_args("", CSRF_RECORDER)
@@ -2666,7 +2769,7 @@ async fn the_csrf_tokens_of_two_callers_under_node_never_cross() {
         .expect("the recorder installs");
 
     // The first caller is handed a token; the process keeps none of it.
-    session_call("/bones.test.v1.Fetch/Session", None)
+    session_call("/bones.test.v1.Fetch/Session", "{}", None)
         .await
         .expect("the first caller's session call succeeds");
     assert_eq!(page_token(&origin, &JsValue::UNDEFINED), None);
@@ -2674,7 +2777,7 @@ async fn the_csrf_tokens_of_two_callers_under_node_never_cross() {
 
     // The second caller sends none, and the refusal's token is neither
     // replayed nor kept.
-    let refused = session_call("/bones.test.v1.Fetch/Write", None)
+    let refused = session_call("/bones.test.v1.Fetch/Write", WRITTEN, None)
         .await
         .expect_err("a write with no token is refused");
     assert_eq!(refused.code, ErrorCode::PermissionDenied, "{refused}");
@@ -2686,7 +2789,7 @@ async fn the_csrf_tokens_of_two_callers_under_node_never_cross() {
     page_token(&origin, &JsValue::from_str("another-callers-token"));
     let elsewhere = CookieJar::new(PAGE).expect("origin");
     for jar in [None, Some(&elsewhere)] {
-        let refused = session_call("/bones.test.v1.Fetch/Write", jar)
+        let refused = session_call("/bones.test.v1.Fetch/Write", WRITTEN, jar)
             .await
             .expect_err("a write with no token is refused");
         assert_eq!(refused.code, ErrorCode::PermissionDenied, "{refused}");
@@ -2706,6 +2809,7 @@ async fn the_csrf_tokens_of_two_callers_under_node_never_cross() {
 
 #[wasm_bindgen_test]
 async fn a_node_without_get_set_cookie_refuses_a_jarred_call_before_sending_it() {
+    started("a_node_without_get_set_cookie_refuses_a_jarred_call_before_sending_it");
     let taken = Function::new_with_args(
         "",
         r#"
@@ -2727,7 +2831,7 @@ return {
     .expect("the host loses getSetCookie");
     let jar = CookieJar::new(&server()).expect("origin");
 
-    let refused = session_call("/bones.test.v1.Fetch/Session", Some(&jar)).await;
+    let refused = session_call("/bones.test.v1.Fetch/Session", "{}", Some(&jar)).await;
     let sent = tokens_sent(&taken);
     let restore: Function = get(&taken, "restore").unchecked_into();
     restore.call0(&taken).expect("the host is restored");
@@ -2739,6 +2843,7 @@ return {
 
 #[wasm_bindgen_test]
 async fn a_redirect_under_node_is_handed_back_unfollowed() {
+    started("a_redirect_under_node_is_handed_back_unfollowed");
     let other = call_unary::<_, buffa_types::google::protobuf::Empty, Text>(
         &HttpTransport::fetch(),
         &ClientConfig::new(server().parse::<Uri>().expect("a URI")),
@@ -2769,6 +2874,9 @@ async fn a_redirect_under_node_is_handed_back_unfollowed() {
 
 #[wasm_bindgen_test]
 async fn a_bootstrap_call_to_the_fleet_hands_the_host_the_anchor_alone_and_refuses_credentials() {
+    started(
+        "a_bootstrap_call_to_the_fleet_hands_the_host_the_anchor_alone_and_refuses_credentials",
+    );
     let host = Host::install();
     host.set("outcome", "reset");
     let anchor = ServerAnchor::from_pem(CA_A.as_bytes()).expect("a usable anchor");
@@ -2797,6 +2905,7 @@ async fn a_bootstrap_call_to_the_fleet_hands_the_host_the_anchor_alone_and_refus
 
 #[wasm_bindgen_test]
 async fn a_bootstrap_call_under_a_policy_reaches_the_fleet_with_no_credential() {
+    started("a_bootstrap_call_under_a_policy_reaches_the_fleet_with_no_credential");
     let host = Host::install();
     host.set("leaf", LEAF_B);
     host.set("outcome", "chain");
@@ -2817,6 +2926,7 @@ async fn a_bootstrap_call_under_a_policy_reaches_the_fleet_with_no_credential() 
 
 #[wasm_bindgen_test]
 async fn a_bootstrap_call_is_refused_when_its_policy_refuses_the_chain() {
+    started("a_bootstrap_call_is_refused_when_its_policy_refuses_the_chain");
     let host = Host::install();
     host.set("leaf", LEAF_B);
     host.set("outcome", "chain");
@@ -2833,6 +2943,7 @@ async fn a_bootstrap_call_is_refused_when_its_policy_refuses_the_chain() {
 
 #[wasm_bindgen_test]
 async fn a_host_that_is_a_browser_makes_no_bootstrap_call() {
+    started("a_host_that_is_a_browser_makes_no_bootstrap_call");
     let host = Host::install();
     let anchor = ServerAnchor::from_pem(CA_A.as_bytes()).expect("a usable anchor");
     let transport = HttpTransport::bootstrap(&anchor, "spiffe://prod/ns/a/svc/b");
@@ -2851,6 +2962,7 @@ async fn a_host_that_is_a_browser_makes_no_bootstrap_call() {
 
 #[wasm_bindgen_test]
 async fn an_anchored_transport_without_a_client_certificate_dials_no_workload_of_the_fleet() {
+    started("an_anchored_transport_without_a_client_certificate_dials_no_workload_of_the_fleet");
     let host = Host::install();
     let policy = Fixed::accepting(ID_OF_B);
     for transport in [anchored(&[CA_A]), policed(&policy)] {
@@ -2871,6 +2983,7 @@ async fn an_anchored_transport_without_a_client_certificate_dials_no_workload_of
 
 #[wasm_bindgen_test]
 async fn a_client_certificate_of_the_transport_or_the_request_reaches_the_fleet() {
+    started("a_client_certificate_of_the_transport_or_the_request_reaches_the_fleet");
     let host = Host::install();
     host.set("outcome", "reset");
     let presented = presentation();
@@ -2951,6 +3064,7 @@ async fn sql_cell(
 
 #[wasm_bindgen_test]
 async fn values_cross_to_postgres_and_back_as_text() {
+    started("values_cross_to_postgres_and_back_as_text");
     let (_exchange, url) = RealExchange::install().await;
     let connection = sql_open(&url).await;
     let answer = connection
@@ -2991,6 +3105,7 @@ async fn values_cross_to_postgres_and_back_as_text() {
 
 #[wasm_bindgen_test]
 async fn an_advisory_lock_stays_with_its_connection_until_that_is_lost() {
+    started("an_advisory_lock_stays_with_its_connection_until_that_is_lost");
     let (_exchange, url) = RealExchange::install().await;
     let holder = sql_open(&url).await;
     let other = sql_open(&url).await;
@@ -3016,6 +3131,7 @@ async fn an_advisory_lock_stays_with_its_connection_until_that_is_lost() {
 
 #[wasm_bindgen_test]
 async fn a_statement_out_of_time_closes_the_connection() {
+    started("a_statement_out_of_time_closes_the_connection");
     let (_exchange, url) = RealExchange::install().await;
     let connection = sql_open(&url).await;
     let slow = connection
@@ -3027,6 +3143,7 @@ async fn a_statement_out_of_time_closes_the_connection() {
 
 #[wasm_bindgen_test]
 async fn a_host_without_a_postgres_client_is_unavailable() {
+    started("a_host_without_a_postgres_client_is_unavailable");
     let _host = Host::install();
     let opts = host::SqlOpts::default();
     let absent = host::sql_connect("postgres://nowhere", &opts).await;
