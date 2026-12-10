@@ -21,6 +21,7 @@
 
 use bytes::Bytes;
 use connectrpc::client::{BoxFuture, ClientBody, ClientTransport, full_body};
+use connectrpc::compression::CompressionRegistry;
 use connectrpc::{ConnectError, ErrorCode, Protocol};
 use core::time::Duration;
 use http::{HeaderValue, Method, Request, Response, StatusCode};
@@ -40,7 +41,7 @@ const CONNECT_TIMEOUT: &str = "connect-timeout-ms";
 /// The name a unary Connect answer carries its `retry-after` trailer under.
 const TRAILER_RETRY_AFTER: &str = "trailer-retry-after";
 
-/// The most bytes of a `429` body read to learn its code.
+/// The most bytes of a `429` body read to learn its code, compressed or not.
 const MAX_REFUSAL_BYTES: usize = 4 * 1024 * 1024;
 
 /// The most digits `connect-timeout-ms` may carry.
@@ -61,11 +62,11 @@ const MAX_TIMEOUT_DIGITS: usize = 10;
 /// - a due repeat on a host with no secure random source to jitter its wait
 ///   ends the call as `failed_precondition`, never sent unjittered.
 ///
-/// A refusal with no `retry-after`, a `429` that is not an uncompressed
-/// Connect `resource_exhausted` error (an ingress limiter's page, say), any
-/// other answer, any transport failure,
-/// and every streaming call pass through unchanged; a streaming request body
-/// is never buffered.
+/// A refusal may be compressed with gzip or zstd. A refusal with no
+/// `retry-after`, a `429` that is not a Connect `resource_exhausted` error (an
+/// ingress limiter's page, say, or a body that does not unpack within the size
+/// cap), any other answer, any transport failure, and every streaming call
+/// pass through unchanged; a streaming request body is never buffered.
 ///
 /// Wrap it outermost, so every repeat passes through the wrapped transports
 /// again. A call made through an `api-bones-sdk` call type already retries a
@@ -140,7 +141,7 @@ fn stated_timeout(request: &http::request::Parts) -> Option<Duration> {
 /// Read `response` as a refusal: the wait it names when it is a throttle.
 ///
 /// Only a `429` in JSON that names a wait has its body read; it is handed on
-/// as read. Every other answer is untouched.
+/// as received, still compressed. Every other answer is untouched.
 async fn read_refusal<B>(
     response: Response<B>,
 ) -> Result<(Response<Either<Full<Bytes>, B>>, Option<Duration>), ConnectError>
@@ -154,7 +155,6 @@ where
         .or_else(|| headers.get(TRAILER_RETRY_AFTER))
         .filter(|_| {
             response.status() == StatusCode::TOO_MANY_REQUESTS
-                && !headers.contains_key(http::header::CONTENT_ENCODING)
                 && headers
                     .get(http::header::CONTENT_TYPE)
                     .is_some_and(|found| found.as_bytes().starts_with(b"application/json"))
@@ -164,17 +164,37 @@ where
         return Ok((response.map(Either::Right), None));
     };
     let (parts, body) = response.into_parts();
+    let encoding = parts
+        .headers
+        .get(http::header::CONTENT_ENCODING)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_owned);
     let payload = Limited::new(body, MAX_REFUSAL_BYTES)
         .collect()
         .await
         .map_err(|error| ConnectError::unavailable(format!("unreadable refusal: {error}")))?
         .to_bytes();
-    let mut refusal = ConnectError::new(refusal_code(&payload), "");
+    let code = refusal_code(&unpacked(encoding.as_deref(), &payload));
+    let mut refusal = ConnectError::new(code, "");
     refusal
         .response_headers_mut()
         .insert(http::header::RETRY_AFTER, named);
     let response = Response::from_parts(parts, Either::Left(Full::new(payload)));
     Ok((response, throttle_wait(&refusal)))
+}
+
+/// `payload` with its content encoding undone, never past
+/// [`MAX_REFUSAL_BYTES`]. A body that does not unpack is returned as it came:
+/// compressed bytes state no code, and a transport that already decompressed
+/// the body (a browser's fetch) leaves plain JSON under the encoding's name.
+fn unpacked(encoding: Option<&str>, payload: &Bytes) -> Bytes {
+    encoding
+        .and_then(|encoding| {
+            CompressionRegistry::default()
+                .decompress_with_limit(encoding, payload.clone(), MAX_REFUSAL_BYTES)
+                .ok()
+        })
+        .unwrap_or_else(|| payload.clone())
 }
 
 /// The code a Connect error body states; `Unknown` when it states none.
@@ -403,6 +423,68 @@ mod tests {
             assert_eq!(script.sent().len(), 1, "{content_type} {body}");
             let handed = response.into_body().collect().await.expect("body");
             assert_eq!(handed.to_bytes(), body);
+        }
+    }
+
+    const REFUSAL: &[u8] = b"{\"code\":\"resource_exhausted\"}";
+
+    fn encoded(encoding: &str, body: Bytes) -> Response<Body> {
+        let mut response = throttled("0");
+        response.headers_mut().insert(
+            http::header::CONTENT_ENCODING,
+            HeaderValue::from_str(encoding).expect("a header value"),
+        );
+        *response.body_mut() = Full::new(body);
+        response
+    }
+
+    fn compressed(encoding: &str, body: &[u8]) -> Bytes {
+        CompressionRegistry::default()
+            .compress(encoding, body)
+            .expect("compresses")
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_compressed_throttle_is_sent_again() {
+        for encoding in ["gzip", "zstd"] {
+            let refused = encoded(encoding, compressed(encoding, REFUSAL));
+            let script = Script::new(vec![refused, ok()]);
+            let response = send(&script, unary(None)).await.expect("answered");
+            assert_eq!(response.status(), StatusCode::OK, "{encoding}");
+            assert_eq!(script.sent().len(), 2, "{encoding}");
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_compressed_throttle_handed_back_is_as_received() {
+        let wire = compressed("zstd", REFUSAL);
+        let mut refused = encoded("zstd", wire.clone());
+        refused
+            .headers_mut()
+            .insert(http::header::RETRY_AFTER, HeaderValue::from_static("6"));
+        let script = Script::new(vec![refused]);
+        let response = send(&script, unary(None)).await.expect("answered");
+        assert_eq!(response.headers()["content-encoding"], "zstd");
+        let handed = response.into_body().collect().await.expect("body");
+        assert_eq!(handed.to_bytes(), wire);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refusal_that_does_not_unpack_within_the_cap_passes_through() {
+        let mut oversize = REFUSAL.to_vec();
+        oversize.resize(MAX_REFUSAL_BYTES + 1, b' ');
+        for encoding in ["gzip", "zstd"] {
+            for wire in [
+                compressed(encoding, &oversize),
+                Bytes::from_static(b"not a compressed stream"),
+            ] {
+                let script = Script::new(vec![encoded(encoding, wire.clone())]);
+                let response = send(&script, unary(None)).await.expect("answered");
+                assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+                assert_eq!(script.sent().len(), 1, "{encoding}");
+                let handed = response.into_body().collect().await.expect("body");
+                assert_eq!(handed.to_bytes(), wire);
+            }
         }
     }
 

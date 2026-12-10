@@ -7,6 +7,7 @@
 //! and the `WidgetsService` service whose batch glue the batch steps drive.
 
 pub mod batch_descriptor;
+pub mod compressing_peer;
 #[cfg(test)]
 mod error_arg_interop;
 #[cfg(test)]

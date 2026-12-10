@@ -20,6 +20,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use api_bones::connect::{ErrorInfo, ThrottleRetryTransport, error_info, with_error_info};
 use api_bones_batch::{Batched, CallHeaders};
+use api_bones_contract_rust::compressing_peer::serve_compressing;
 use api_bones_contract_rust::{
     BatchGetWidgetsRequest, BatchGetWidgetsResponse, GetWidgetRequest, GetWidgetResponse,
     ListIdempotentRequest, ListIdempotentResponse, ListNoSideEffectsRequest,
@@ -37,6 +38,7 @@ use connectrpc::{
 use cucumber::{given, then, when};
 use futures_util::TryStreamExt;
 use futures_util::future::{Either, select};
+use tokio::net::TcpListener;
 
 use super::support::{batch_response, unserved_widget_methods};
 use crate::world::RateLimitWorld;
@@ -193,10 +195,10 @@ async fn serve(
     world: &mut RateLimitWorld,
     register: impl FnOnce(Throttle) -> Router,
 ) -> ClientConfig {
-    let bound = Server::bind("127.0.0.1:0")
+    let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("the throttle server binds");
-    let address = bound
+    let address = listener
         .local_addr()
         .expect("the throttle server has an address");
     let router = register(Throttle {
@@ -206,10 +208,17 @@ async fn serve(
         error_code: world.error_code.clone(),
         arrivals: world.arrivals.clone(),
     });
+    let service = ConnectRpcService::new(router);
+    let encoding = world.refusal_encoding.clone();
     world.server = Some(tokio::spawn(async move {
-        let _ = bound
-            .serve_with_service(ConnectRpcService::new(router))
-            .await;
+        match encoding {
+            Some(encoding) => serve_compressing(listener, service, encoding).await,
+            None => {
+                let _ = Server::from_listener(listener)
+                    .serve_with_service(service)
+                    .await;
+            }
+        }
     }));
     ClientConfig::new(format!("http://{address}").parse().expect("a loopback uri"))
 }
@@ -398,6 +407,11 @@ fn given_refuses_in_trailers(world: &mut RateLimitWorld, refusals: usize, retry_
 fn given_refuses_without(world: &mut RateLimitWorld, refusals: usize) {
     world.refused_attempts = refusals;
     world.retry_after = None;
+}
+
+#[given(expr = "the server compresses its refusals with {string}")]
+fn given_compresses(world: &mut RateLimitWorld, encoding: String) {
+    world.refusal_encoding = Some(encoding);
 }
 
 #[when("the throttled call is sent")]
