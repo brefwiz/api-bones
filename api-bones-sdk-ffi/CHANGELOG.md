@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-10
+
+### Added
+
+- *(sdk)* [**breaking**] resume a ListCall at a former cursor
+
 ## [0.17.0] - 2026-12-10
 
 ### Other
