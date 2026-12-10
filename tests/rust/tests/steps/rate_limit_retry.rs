@@ -8,11 +8,17 @@
 //! deadline go through the generated list client of the paged call type; calls
 //! with a deadline or an abort go through the batch runtime's coalesced get,
 //! which owns the call's deadline and the cancellation of its wire request.
+//!
+//! The call a scenario sends through a generated client straight over the
+//! transport, and every call of a binary that sets [`THROUGH_TRANSPORT`], goes
+//! through a generated client built over `ThrottleRetryTransport`, with no call
+//! type above it: the deadline is the client's own call timeout.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use api_bones::connect::{ErrorInfo, error_info, with_error_info};
+use api_bones::connect::{ErrorInfo, ThrottleRetryTransport, error_info, with_error_info};
 use api_bones_batch::{Batched, CallHeaders};
 use api_bones_contract_rust::{
     BatchGetWidgetsRequest, BatchGetWidgetsResponse, GetWidgetRequest, GetWidgetResponse,
@@ -23,7 +29,7 @@ use api_bones_contract_rust::{
 };
 use api_bones_page::{ListCall, PageError, PageErrorKind};
 use api_bones_transport::HttpTransport;
-use connectrpc::client::ClientConfig;
+use connectrpc::client::{CallOptions, ClientConfig};
 use connectrpc::{
     ConnectError, ConnectRpcService, ErrorCode, RequestContext, Response, Router, Server,
     ServiceRequest, ServiceResult,
@@ -34,6 +40,10 @@ use futures_util::future::{Either, select};
 
 use super::support::{batch_response, unserved_widget_methods};
 use crate::world::RateLimitWorld;
+
+/// Set by a binary that runs the contract through `ThrottleRetryTransport`
+/// under a bare generated client, not through a call type.
+pub static THROUGH_TRANSPORT: AtomicBool = AtomicBool::new(false);
 
 /// How long a step waits for the first refusal to arrive before it gives up.
 const FIRST_ATTEMPT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -230,6 +240,46 @@ async fn numbers(world: &mut RateLimitWorld) -> Batched<NumbersServiceClient<Htt
         .expect("a list-only client binds without a batch method")
 }
 
+/// The generated numbers client over `transport` alone, with no call type above it.
+async fn numbers_over_transport(
+    world: &mut RateLimitWorld,
+    transport: ThrottleRetryTransport<HttpTransport>,
+) -> NumbersServiceClient<ThrottleRetryTransport<HttpTransport>> {
+    let config = serve(world, |throttle| {
+        NumbersServiceExt::register(Arc::new(throttle), Router::new())
+    })
+    .await;
+    NumbersServiceClient::new(transport, config)
+}
+
+/// One unary call of the method the scenario declared, through the bare
+/// generated client, bounded by the scenario's deadline as the call timeout.
+async fn call_over_transport(
+    client: &NumbersServiceClient<ThrottleRetryTransport<HttpTransport>>,
+    idempotency: &str,
+    deadline_ms: Option<u64>,
+) -> Result<(), ConnectError> {
+    let options = match deadline_ms {
+        Some(millis) => CallOptions::default().with_timeout(Duration::from_millis(millis)),
+        None => CallOptions::default(),
+    };
+    match idempotency {
+        "NO_SIDE_EFFECTS" => client
+            .list_no_side_effects_with_options(ListNoSideEffectsRequest::default(), options)
+            .await
+            .map(drop),
+        "IDEMPOTENT" => client
+            .list_idempotent_with_options(ListIdempotentRequest::default(), options)
+            .await
+            .map(drop),
+        "UNSPECIFIED" => client
+            .list_with_options(ListRequest::default(), options)
+            .await
+            .map(drop),
+        other => panic!("the contract declares no method for idempotency {other}"),
+    }
+}
+
 impl RateLimitWorld {
     /// The wait the server asked for.
     fn retry_after_ms(&self) -> u64 {
@@ -352,59 +402,114 @@ fn given_refuses_without(world: &mut RateLimitWorld, refusals: usize) {
 
 #[when("the throttled call is sent")]
 async fn when_sent(world: &mut RateLimitWorld) {
-    let started = Instant::now();
-    world.outcome = Some(match world.deadline_ms {
-        Some(millis) => {
-            let client = widgets(world).await;
-            let headers = CallHeaders::new().timeout(Duration::from_millis(millis));
-            client
-                .get_widget_with_options(widget_request(), headers)
-                .await
-                .map(drop)
-        }
-        None => {
-            let client = numbers(world).await;
-            match world.idempotency.as_str() {
-                "NO_SIDE_EFFECTS" => ListCall::items(
-                    client.list_no_side_effects(ListNoSideEffectsRequest::default()),
-                )
-                .try_collect::<Vec<_>>()
-                .await
-                .map(drop)
-                .map_err(refusal_of),
-                "IDEMPOTENT" => {
-                    ListCall::items(client.list_idempotent(ListIdempotentRequest::default()))
-                        .try_collect::<Vec<_>>()
-                        .await
-                        .map(drop)
-                        .map_err(refusal_of)
-                }
-                "UNSPECIFIED" => ListCall::items(client.list(ListRequest::default()))
+    if THROUGH_TRANSPORT.load(Ordering::SeqCst) {
+        let transport = ThrottleRetryTransport::new(HttpTransport::h2c());
+        let client = numbers_over_transport(world, transport).await;
+        let started = Instant::now();
+        world.outcome =
+            Some(call_over_transport(&client, &world.idempotency, world.deadline_ms).await);
+        world.elapsed = started.elapsed();
+    } else {
+        let started = Instant::now();
+        world.outcome = Some(match world.deadline_ms {
+            Some(millis) => {
+                let client = widgets(world).await;
+                let headers = CallHeaders::new().timeout(Duration::from_millis(millis));
+                client
+                    .get_widget_with_options(widget_request(), headers)
+                    .await
+                    .map(drop)
+            }
+            None => {
+                let client = numbers(world).await;
+                match world.idempotency.as_str() {
+                    "NO_SIDE_EFFECTS" => ListCall::items(
+                        client.list_no_side_effects(ListNoSideEffectsRequest::default()),
+                    )
                     .try_collect::<Vec<_>>()
                     .await
                     .map(drop)
                     .map_err(refusal_of),
-                other => panic!("the contract declares no method for idempotency {other}"),
+                    "IDEMPOTENT" => {
+                        ListCall::items(client.list_idempotent(ListIdempotentRequest::default()))
+                            .try_collect::<Vec<_>>()
+                            .await
+                            .map(drop)
+                            .map_err(refusal_of)
+                    }
+                    "UNSPECIFIED" => ListCall::items(client.list(ListRequest::default()))
+                        .try_collect::<Vec<_>>()
+                        .await
+                        .map(drop)
+                        .map_err(refusal_of),
+                    other => panic!("the contract declares no method for idempotency {other}"),
+                }
             }
-        }
-    });
+        });
+        world.elapsed = started.elapsed();
+    }
+}
+
+#[when(
+    "the throttled call is sent through a generated client straight over the throttle retry transport"
+)]
+async fn when_sent_over_transport(world: &mut RateLimitWorld) {
+    assert_eq!(
+        world.idempotency, "NO_SIDE_EFFECTS",
+        "this step sends the method declared NO_SIDE_EFFECTS"
+    );
+    let config = serve(world, |throttle| {
+        NumbersServiceExt::register(Arc::new(throttle), Router::new())
+    })
+    .await;
+    // Called through the client's absolute path: no trait method in scope can
+    // stand in for the generated RPC, as it can under `client.method(..)`.
+    let client = ::api_bones_contract_rust::NumbersServiceClient::new(
+        ThrottleRetryTransport::new(HttpTransport::h2c()),
+        config,
+    );
+    let started = Instant::now();
+    world.outcome = Some(
+        ::api_bones_contract_rust::NumbersServiceClient::list_no_side_effects(
+            &client,
+            ListNoSideEffectsRequest::default(),
+        )
+        .await
+        .map(drop),
+    );
     world.elapsed = started.elapsed();
 }
 
 #[when("the throttled call is sent and abandoned during the wait")]
 async fn when_abandoned(world: &mut RateLimitWorld) {
-    let client = widgets(world).await;
-    let started = Instant::now();
-    let call = Box::pin(async { client.get_widget(widget_request()).await });
-    let waited = Box::pin(into_the_wait(world.arrivals.clone()));
-    world.outcome = match select(call, waited).await {
-        Either::Left((finished, _)) => Some(finished.map(drop)),
-        Either::Right((_, call)) => {
-            drop(call);
-            None
-        }
-    };
-    world.elapsed = started.elapsed();
+    if THROUGH_TRANSPORT.load(Ordering::SeqCst) {
+        let transport = ThrottleRetryTransport::new(HttpTransport::h2c());
+        let client = numbers_over_transport(world, transport).await;
+        let started = Instant::now();
+        let call = Box::pin(call_over_transport(&client, &world.idempotency, None));
+        let waited = Box::pin(into_the_wait(world.arrivals.clone()));
+        world.outcome = match select(call, waited).await {
+            Either::Left((finished, _)) => Some(finished),
+            Either::Right((_, call)) => {
+                drop(call);
+                None
+            }
+        };
+        world.elapsed = started.elapsed();
+    } else {
+        let client = widgets(world).await;
+        let started = Instant::now();
+        let call = Box::pin(async { client.get_widget(widget_request()).await });
+        let waited = Box::pin(into_the_wait(world.arrivals.clone()));
+        world.outcome = match select(call, waited).await {
+            Either::Left((finished, _)) => Some(finished.map(drop)),
+            Either::Right((_, call)) => {
+                drop(call);
+                None
+            }
+        };
+        world.elapsed = started.elapsed();
+    }
 }
 
 #[then(expr = "the throttled call succeeds on attempt {int}")]

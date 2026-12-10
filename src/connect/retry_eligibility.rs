@@ -96,7 +96,7 @@ pub const fn retries_for(idempotency: Idempotency) -> u8 {
 /// A limiter refuses before the handler runs, so replaying the call cannot
 /// repeat a side effect. It draws on the same attempt count as every other
 /// retry, so a call is never attempted more than `max(retries, 3) + 1` times.
-const THROTTLE_RETRIES: u8 = 3;
+pub(super) const THROTTLE_RETRIES: u8 = 3;
 
 /// The longest server-named wait a call sits out. A longer retry-after
 /// returns the refusal to the caller, who owns the decision to wait that long.
@@ -104,6 +104,57 @@ const MAX_THROTTLE_WAIT: Duration = Duration::from_secs(5);
 
 /// The first backoff step; each later step doubles it.
 const BACKOFF_BASE: Duration = Duration::from_millis(50);
+
+/// Why a due retry is not taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Stop {
+    /// The wait would reach the call's deadline: the call ends as
+    /// `DeadlineExceeded` without sleeping.
+    PastDeadline,
+    /// The server named a wait longer than [`MAX_THROTTLE_WAIT`]: the refusal
+    /// goes back to the caller.
+    TooLong,
+}
+
+/// The backoff schedule every retry of a call draws on.
+pub(super) fn backoff_policy(retries: u8) -> RetryPolicy {
+    RetryPolicy::exponential(u32::from(retries.max(THROTTLE_RETRIES)), BACKOFF_BASE)
+}
+
+/// The wait before repeat number `attempt + 1`: the server's wait plus the
+/// policy's jittered backoff, unless it reaches the remaining `deadline`
+/// (checked first) or the server's wait passes [`MAX_THROTTLE_WAIT`].
+pub(super) fn next_wait(
+    policy: &RetryPolicy,
+    attempt: u8,
+    server_wait: Duration,
+    deadline: Option<api_bones_rt::Instant>,
+    jitter: f64,
+) -> Result<Duration, Stop> {
+    let wait = server_wait.saturating_add(policy.next_delay_jittered(u32::from(attempt), jitter));
+    if deadline.is_some_and(|at| wait >= at.saturating_duration_since(api_bones_rt::Instant::now()))
+    {
+        return Err(Stop::PastDeadline);
+    }
+    if server_wait > MAX_THROTTLE_WAIT {
+        return Err(Stop::TooLong);
+    }
+    Ok(wait)
+}
+
+/// The failure of a call whose next wait would pass its deadline.
+pub(super) fn past_deadline() -> ConnectError {
+    ConnectError::new(
+        ErrorCode::DeadlineExceeded,
+        "the retry wait would pass the call deadline",
+    )
+}
+
+/// The failure of a due retry on a host with no secure random source to
+/// jitter its wait: the retry is refused, never run without jitter.
+pub(super) fn no_jitter(refusal: api_bones_rt::NoRandomSource) -> ConnectError {
+    ConnectError::failed_precondition(refusal.to_string())
+}
 
 /// Run a Connect fetch through the retry policy.
 ///
@@ -151,7 +202,7 @@ where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<Resp, ConnectError>>,
 {
-    let policy = RetryPolicy::exponential(u32::from(retries.max(THROTTLE_RETRIES)), BACKOFF_BASE);
+    let policy = backoff_policy(retries);
     let mut attempt = 0_u8;
     loop {
         let error = match fetch().await {
@@ -170,21 +221,12 @@ where
             return Err(handed_back(error, server_wait));
         }
         let server_wait = server_wait.unwrap_or_default();
-        let jitter =
-            draw().map_err(|refusal| ConnectError::failed_precondition(refusal.to_string()))?;
-        let wait =
-            server_wait.saturating_add(policy.next_delay_jittered(u32::from(attempt), jitter));
-        if deadline
-            .is_some_and(|at| wait >= at.saturating_duration_since(api_bones_rt::Instant::now()))
-        {
-            return Err(ConnectError::new(
-                ErrorCode::DeadlineExceeded,
-                "the retry wait would pass the call deadline",
-            ));
-        }
-        if server_wait > MAX_THROTTLE_WAIT {
-            return Err(handed_back(error, Some(server_wait)));
-        }
+        let jitter = draw().map_err(no_jitter)?;
+        let wait = match next_wait(&policy, attempt, server_wait, deadline, jitter) {
+            Ok(wait) => wait,
+            Err(Stop::PastDeadline) => return Err(past_deadline()),
+            Err(Stop::TooLong) => return Err(handed_back(error, Some(server_wait))),
+        };
         api_bones_rt::sleep(wait).await;
         attempt += 1;
     }
@@ -196,12 +238,16 @@ where
 /// other refusal is returned unchanged.
 fn handed_back(mut error: ConnectError, wait: Option<Duration>) -> ConnectError {
     if let Some(wait) = wait {
-        let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
-        error
-            .response_headers_mut()
-            .insert(http::header::RETRY_AFTER, http::HeaderValue::from(seconds));
+        state_whole_seconds(error.response_headers_mut(), wait);
     }
     error
+}
+
+/// Write `wait` as the `retry-after` of `headers`, in whole seconds rounded
+/// up, so a caller never waits less than the server named.
+pub(super) fn state_whole_seconds(headers: &mut http::HeaderMap, wait: Duration) {
+    let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+    headers.insert(http::header::RETRY_AFTER, http::HeaderValue::from(seconds));
 }
 
 /// The wait a server named when it throttled a call.
@@ -209,7 +255,7 @@ fn handed_back(mut error: ConnectError, wait: Option<Duration>) -> ConnectError 
 /// Only a `ResourceExhausted` that carries a parseable `retry-after` (seconds
 /// or an HTTP-date, in the headers or the trailers) is a throttle. Any other
 /// refusal names no moment the server will be ready, so it is not replayed.
-fn throttle_wait(error: &ConnectError) -> Option<Duration> {
+pub(super) fn throttle_wait(error: &ConnectError) -> Option<Duration> {
     if error.code != ErrorCode::ResourceExhausted {
         return None;
     }
@@ -217,6 +263,12 @@ fn throttle_wait(error: &ConnectError) -> Option<Duration> {
         .response_headers()
         .get(http::header::RETRY_AFTER)
         .or_else(|| error.trailers().get(http::header::RETRY_AFTER))?;
+    named_wait(value)
+}
+
+/// The wait a `retry-after` value names: delay-seconds, or the time left
+/// until an HTTP-date (zero once it has passed). Anything else names none.
+pub(super) fn named_wait(value: &http::HeaderValue) -> Option<Duration> {
     match value.to_str().ok()?.parse::<RetryAfter>().ok()? {
         RetryAfter::Delay(delay) => Some(delay),
         RetryAfter::Date(at) => Some(
@@ -228,7 +280,7 @@ fn throttle_wait(error: &ConnectError) -> Option<Duration> {
 }
 
 /// A uniform draw in `[0, 1)` from the platform's secure random source.
-fn random_sample() -> Result<f64, api_bones_rt::NoRandomSource> {
+pub(super) fn random_sample() -> Result<f64, api_bones_rt::NoRandomSource> {
     random_sample_from(api_bones_rt::fill_random)
 }
 

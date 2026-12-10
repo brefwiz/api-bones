@@ -135,7 +135,7 @@ connect = ["tls-native-roots"]
 ## The Connect client surface without a TLS root source or the native client.
 ## On wasm32 enable it alone; elsewhere enable it only through `tls-native-roots`
 ## or `tls-webpki-roots`, because on its own it does not compile there.
-connect-core = ["dep:api-bones-rt", "dep:api-bones-stream", "dep:connectrpc", "dep:tokio", "dep:buffa", "dep:buffa-types", "dep:tracing", "dep:serde", "dep:serde_json", "dep:base64", "dep:bytes", "dep:futures-core", "dep:http-body-util", "uuid", "chrono", "http", "std"]
+connect-core = ["dep:api-bones-rt", "dep:api-bones-stream", "dep:connectrpc", "dep:tokio", "dep:buffa", "dep:buffa-types", "dep:tracing", "dep:serde", "dep:serde_json", "dep:base64", "dep:bytes", "dep:futures-core", "dep:http-body", "dep:http-body-util", "uuid", "chrono", "http", "std"]
 ## Trust the operating system root store (honours `SSL_CERT_FILE`/`SSL_CERT_DIR`).
 ## Takes precedence over `tls-webpki-roots` when both are enabled.
 tls-native-roots = ["connect-core", "dep:rustls-native-certs", "connectrpc/client", "connectrpc/client-tls", "connectrpc/gzip", "connectrpc/zstd"]
@@ -187,6 +187,7 @@ schemars = { version = "1", optional = true }
 base64 = { version = "0.23", default-features = false, features = ["alloc"], optional = true }
 bytes = { version = "1", optional = true }
 futures-core = { version = "0.3", optional = true }
+http-body = { version = "1", optional = true }
 http-body-util = { version = "0.1", optional = true }
 hmac = { version = "0.13", optional = true }
 sha2 = { version = "0.11", optional = true }

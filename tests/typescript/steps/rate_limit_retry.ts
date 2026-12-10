@@ -9,6 +9,7 @@
 
 import assert from "node:assert/strict";
 
+import { createClient } from "@connectrpc/connect";
 import { Given, Then, When, World } from "@cucumber/cucumber";
 
 import { Code, ConnectError, encodeErrorInfo, errorInfoOf, RateLimitedError } from "@brefwiz/api-bones-connect";
@@ -94,8 +95,21 @@ function refusalDetails(code: string | undefined) {
   return { details: [{ type: "bones.v1.ErrorInfo", value }] };
 }
 
+/** The generated client of the one throttled method: its member is `method`. */
+interface ThrottledClient {
+  method(input: { value: string }, options: { signal?: AbortSignal | undefined; timeoutMs?: number | undefined }): Promise<unknown>;
+}
+
+/** The one-method service a generated client is built from, its method bound to it. */
+function throttledService(): Parameters<typeof createClient>[0] {
+  const method = unaryMethodFixture(RPC_TYPE_NAME, RPC_METHOD);
+  const described = { kind: "service", typeName: RPC_TYPE_NAME, methods: [method], method: { [method.localName]: method } };
+  Object.assign(method, { parent: described });
+  return described as unknown as Parameters<typeof createClient>[0];
+}
+
 /** Sends the one throttled call and records how it ended and how long it took. */
-async function sendThrottledCall(world: RateLimitWorld, signal?: AbortSignal): Promise<void> {
+async function sendThrottledCall(world: RateLimitWorld, signal?: AbortSignal, bareClient = false): Promise<void> {
   world.arrivals = [];
   const fetchImpl: typeof fetch = async () => {
     world.arrivals.push(Date.now());
@@ -124,13 +138,18 @@ async function sendThrottledCall(world: RateLimitWorld, signal?: AbortSignal): P
   });
   const started = Date.now();
   try {
-    await transport.unary(
-      unaryMethodFixture(RPC_TYPE_NAME, RPC_METHOD),
-      signal,
-      world.deadlineMs,
-      undefined,
-      { value: "x" },
-    );
+    if (bareClient) {
+      const client = createClient(throttledService(), transport) as unknown as ThrottledClient;
+      await client.method({ value: "x" }, { signal, timeoutMs: world.deadlineMs });
+    } else {
+      await transport.unary(
+        unaryMethodFixture(RPC_TYPE_NAME, RPC_METHOD),
+        signal,
+        world.deadlineMs,
+        undefined,
+        { value: "x" },
+      );
+    }
     world.served = true;
   } catch (err) {
     world.served = false;
@@ -142,6 +161,10 @@ async function sendThrottledCall(world: RateLimitWorld, signal?: AbortSignal): P
 
 When("the throttled call is sent", async function (this: RateLimitWorld) {
   await sendThrottledCall(this);
+});
+
+When("the throttled call is sent through a generated client straight over the throttle retry transport", async function (this: RateLimitWorld) {
+  await sendThrottledCall(this, undefined, true);
 });
 
 When("the throttled call is sent and abandoned during the wait", async function (this: RateLimitWorld) {

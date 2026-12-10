@@ -475,6 +475,7 @@ e2e-contract-rust: ## The Gherkin contracts of api-bones-contract-rust (gate-e2e
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_call_credential_refusals
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_paged_without_batch
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_rate_limit_retry
+	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_rate_limit_retry_transport
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_retry_after
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test typed_fields
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test request_guard_factories

@@ -280,7 +280,8 @@ sdk_surfaces:
         packages: ["@brefwiz/api-bones-connect"]
   # A refused call's wait, its bound by the call's deadline and abort, and its
   # typed rejection. Rust runs the one retry policy in api-bones under the page
-  # and batch call types; TypeScript runs it in the retry interceptor. Both
+  # and batch call types, and under a bare generated client through
+  # `ThrottleRetryTransport`; TypeScript runs it in the retry interceptor. Both
   # packages answer the one contract.
   connect-rate-limit-retry:
     contract: tests/features/connect_rate_limit_retry.feature
@@ -865,13 +866,14 @@ sdk_surfaces:
       rust: {delivery: package, packages: [api-bones-test-service-l2, api-bones-sdk]}
       typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
   # An export answers a peer SDK opened on its credential object; Kotlin,
-  # Swift, Dart, Python, Go are not targets. The rust package list names the
-  # opener alone: the peer of a crate is the typescript package its surfaces share.
+  # Swift, Dart, Python, Go are not targets. Each package list names the
+  # opener alone: the steps reach the peer SDK only through what the opener
+  # returns, so the lane imports the opener and no other wrapper.
   sdk-peer-opener:
     contract: tests/sdk-call/features/sdk_peer_opener.feature
     targets:
       rust: {delivery: package, packages: [api-bones-test-service-opener]}
-      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-opener", "@brefwiz/api-bones-test-service-sdk"]}
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-opener"]}
   # An export runs as an npm bin of the TypeScript package; Rust calls the same
   # function. Kotlin, Swift, Dart, Python and Go are not targets.
   sdk-npm-bin:

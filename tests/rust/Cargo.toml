@@ -153,6 +153,10 @@ name = "connect_rate_limit_retry"
 harness = false
 
 [[test]]
+name = "connect_rate_limit_retry_transport"
+harness = false
+
+[[test]]
 name = "connect_retry_after"
 harness = false
 
