@@ -1,6 +1,6 @@
 [package]
 name = "api-bones-sdk-gen"
-version = "20.0.0"
+version = "20.0.1"
 publish = ["brefwiz"]
 edition = "2024"
 authors = ["Gregoire Salingue"]
@@ -34,6 +34,6 @@ serde_yaml = "0.9"
 
 [dev-dependencies]
 # Its version is the macros line the generator supports.
-api-bones-sdk-macros = { path = "../api-bones-sdk-macros", version = "0.18.0", registry = "brefwiz" }
+api-bones-sdk-macros = { path = "../api-bones-sdk-macros", version = "0.18.1", registry = "brefwiz" }
 api-bones-descriptor-support = { path = "../api-bones-descriptor-support" }
 protox = "0.9"

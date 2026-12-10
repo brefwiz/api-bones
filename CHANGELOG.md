@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [42.1.0] - 2026-12-10
+
+### Added
+
+- *(connect)* add ThrottleRetryTransport for bare generated clients
+
 ## [42.0.0] - 2026-12-10
 
 ### Added
