@@ -298,6 +298,29 @@ Feature: Batched reads
     And the single list requests carried the cursors "c2,c4"
     And group continuation requests omit revision cache headers and preserve ordinary metadata
 
+  Scenario: A group resumed at a former cursor starts at that page, not at the batch's first page
+    Given the organization "acme" has the widget "w1" with parts "a,b,c,d,e"
+    And the part lists page 2 at a time
+    And the caller is "ada" of organization "acme"
+    And the caller has batch-listed the parts of "w1"
+    When the consumer resumes parts group 1 at the cursor "c4"
+    Then group 1 is for "w1" and lists the parts "e"
+    And the server received 1 "BatchListWidgetParts" request
+    And the single list requests carried the cursors "c4"
+
+  @db
+  Scenario: A group resumed at a refused cursor ends with the error and delivers none of its held page
+    Given the organization "acme" has the widget "w1" with parts "a,b,c,d,e"
+    And the part lists page 2 at a time
+    And the caller is "ada" of organization "acme"
+    And the caller has batch-listed the parts of "w1"
+    And the widget "w1" has since passed to "bob"
+    When the consumer resumes parts group 1 at the cursor "c4"
+    Then resumed parts group 1 ends with "permission_denied" and no parts
+    And the stored owner of widget "w1" is "bob"
+    And the server received 1 "BatchListWidgetParts" request
+    And the single list requests carried the cursors "c4"
+
   Scenario: An unknown parent yields a not_found group while the other groups succeed
     Given the organization "acme" has the widget "w1" with parts "a"
     And the organization "acme" has the widget "w2" with parts "b"

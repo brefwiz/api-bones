@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it } from "vitest";
 
-import { mapListCall, type PagedList, type Page } from "./page.js";
+import { mapListCall, type ListCall, type Page } from "./page.js";
 
 const page = (items: number[], hasNext: boolean): Page<number> => ({
   items, revision: "r1", fromCache: false, hasNext, total: { value: 5n, kind: "exact" },
 });
 
-function source(pagesOut: Page<number>[], fail?: Error, chosen?: (pages: 0 | 1) => void): PagedList<number> & { pulled: number } {
+function source(pagesOut: Page<number>[], fail?: Error, chosen?: (pages: 0 | 1) => void, steered: string[] = []): ListCall<number> & { pulled: number } {
   const state = { pulled: 0 };
   async function* gen() {
     for (const p of pagesOut) { state.pulled++; yield p; }
@@ -21,6 +21,8 @@ function source(pagesOut: Page<number>[], fail?: Error, chosen?: (pages: 0 | 1) 
     collectAll: async () => { const all: number[] = []; for await (const p of gen()) all.push(...p.items); return all; },
     firstPage: async () => pagesOut[0]!,
     withPrefetch(pages) { chosen?.(pages); return this; },
+    resumeAt(from) { steered.push(`resumeAt:${from}`); return this; },
+    cancel() { steered.push("cancel"); },
   };
 }
 
@@ -60,6 +62,14 @@ describe("mapListCall", () => {
     const mapped = mapListCall(source([page([1], false)], undefined, (pages) => chosen.push(pages)), (n) => `v${n}`).withPrefetch(0);
     expect(chosen).toEqual([0]);
     expect((await mapped.firstPage()).items).toEqual(["v1"]);
+  });
+
+  it("hands resume and cancel to the source list and maps the resumed one", async () => {
+    const steered: string[] = [];
+    const mapped = mapListCall(source([page([1], false)], undefined, undefined, steered), (n) => `v${n}`).resumeAt("c2");
+    expect((await mapped.firstPage()).items).toEqual(["v1"]);
+    mapped.cancel();
+    expect(steered).toEqual(["resumeAt:c2", "cancel"]);
   });
 
   it("is lazy and does not buffer", async () => {

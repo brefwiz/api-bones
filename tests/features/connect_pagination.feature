@@ -55,6 +55,29 @@ Feature: Paginated lists
     And the server saw the cursors "c2"
     And the stored widget owner is "bob"
 
+  Scenario: A platform list resumed at a former cursor starts at that page
+    Given a list of pages "1,2" "3,4" "5"
+    When the consumer reads every item through the platform list call resumed at the cursor "c2"
+    Then the consumer receives items "3,4,5"
+    And the server saw the cursors "c2,c4"
+    And the stream ended without an error
+
+  Scenario: A platform list refused at its resumed cursor ends with the error and does not restart
+    Given a list of pages "1,2" "3,4" "5"
+    And the owner transfers the stored widget to "bob"
+    When the consumer reads every item through the platform list call resumed at the cursor "c2"
+    Then the stream ended with an error after 0 pages and 0 items
+    And the error is an RPC failure with code "permission_denied"
+    And the server saw the cursors "c2"
+    And the stored widget owner is "bob"
+
+  Scenario: A cancelled platform list delivers no further page and requests no more
+    Given a list of pages "1,2" "3,4" "5"
+    When the consumer reads one page of the platform list call and cancels it
+    Then the consumer receives pages "1,2"
+    And the cancelled list delivers no further page
+    And the server saw 1 request
+
   Scenario: The pages keep their boundaries and their revision
     Given a list of pages "1,2" "3,4" "5"
     And the current stored list revision is remembered as "r1.abc"

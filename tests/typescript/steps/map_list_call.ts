@@ -10,11 +10,11 @@ import assert from "node:assert/strict";
 
 import { Given, Then, When, World } from "@cucumber/cucumber";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { listCall, mapListCall, PageError, Total_Kind, type PagedList, type Page } from "@brefwiz/api-bones-connect";
+import { listCall, mapListCall, PageError, Total_Kind, type ListCall, type PagedList, type Page } from "@brefwiz/api-bones-connect";
 
 interface MapWorld extends World {
   served: number;
-  source?: PagedList<number>;
+  source?: ListCall<number>;
   mappedItems?: number[];
   mappedPages?: Page<number>[];
   mappedSpans?: unknown[];
@@ -67,6 +67,19 @@ When("the caller maps each item to its doubled value and reads the items", async
   const result = await collect(mapListCall(this.source!, double).items());
   this.mappedItems = result.values;
   this.failure = result.error;
+});
+When("the caller maps each item to its doubled value, resumes at the cursor {string} and reads the items", async function (this: MapWorld, cursor: string) {
+  const result = await collect(mapListCall(this.source!, double).resumeAt(cursor).items());
+  this.mappedItems = result.values;
+  this.failure = result.error;
+});
+When("the caller maps each item to its doubled value, reads one page and cancels the mapped list", async function (this: MapWorld) {
+  const mapped = mapListCall(this.source!, double);
+  const iterator = mapped.pages()[Symbol.asyncIterator]();
+  assert.equal((await iterator.next()).done, false);
+  mapped.cancel();
+  try { await iterator.next(); }
+  catch (error) { this.failure = error; }
 });
 /** Reads every page, noting the mapped and source spans live at each delivery. */
 async function readPages(mapped: PagedList<number>, source: PagedList<number>) {
@@ -129,4 +142,8 @@ Then("the read ends with a page error after {int} pages and {int} items", functi
   assert.ok(this.failure instanceof PageError, "the failure is a page error");
   assert.equal(this.failure.deliveredPages, pages);
   assert.equal(this.failure.deliveredItems, items);
+});
+Then("the failure is a cancellation", function (this: MapWorld) {
+  assert.ok(this.failure instanceof PageError, "the failure is a page error");
+  assert.equal((this.failure.cause as ConnectError).code, Code.Canceled);
 });
