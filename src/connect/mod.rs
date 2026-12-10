@@ -79,6 +79,8 @@ mod retry_eligibility;
 mod scoped;
 mod sends_through;
 pub mod stream_control;
+#[cfg(not(target_arch = "wasm32"))]
+mod throttle_retry;
 mod timestamp;
 #[cfg(any(feature = "tls-native-roots", feature = "tls-webpki-roots"))]
 pub mod transport;
@@ -127,6 +129,8 @@ pub use stream_control::{
     STREAM_KEEPALIVE_HEADER_VALUE, STREAM_KEEPALIVE_INTERVAL, STREAM_KEEPALIVE_PAYLOAD,
     StreamControl, is_keepalive_payload,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use throttle_retry::ThrottleRetryTransport;
 pub use timestamp::{chrono_opt_to_timestamp, chrono_to_timestamp};
 #[cfg(any(feature = "tls-native-roots", feature = "tls-webpki-roots"))]
 pub use transport::{

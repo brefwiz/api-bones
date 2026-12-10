@@ -125,6 +125,7 @@ dependencies = [
  "h2",
  "hmac 0.13.0",
  "http",
+ "http-body",
  "http-body-util",
  "icalendar",
  "mockito",

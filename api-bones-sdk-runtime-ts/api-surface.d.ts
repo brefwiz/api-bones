@@ -73,9 +73,15 @@ export interface PresentedIdentity {
     readonly leafSha256: string;
     readonly notAfter: Date;
 }
+/** A response header naming a hop on the path. */
+export interface HopHeader {
+    readonly name: string;
+    readonly value: string;
+}
 /**
  * The socket facts of a failed call. Only the Node transport states them: a
- * browser's `fetch` exposes no socket, so there they are always absent.
+ * browser's `fetch` exposes no socket, so there they are present only for a
+ * non-Connect HTTP 5xx.
  */
 export interface WireFacts {
     /** An IP literal without brackets; present exactly with `remotePort`. */
@@ -92,6 +98,8 @@ export interface WireFacts {
     readonly presented?: PresentedIdentity;
     /** Present only when `errorCode` is `certificate_refused`. */
     readonly certificate?: CertificateFault;
+    /** The hop headers of a non-Connect HTTP 5xx; absent for any other failure. */
+    readonly hopHeaders?: readonly HopHeader[];
 }
 /** The log line of `facts`, byte-identical to the Rust `Display` of the same facts. */
 export declare function wireFactsLine(facts: WireFacts): string;
@@ -371,6 +379,12 @@ export type WireFacts = Message<"bones.sdk.v1.WireFacts"> & {
      * @generated from field: bones.sdk.v1.WireFacts.CertificateFault certificate = 10;
      */
     certificate: WireFacts_CertificateFault;
+    /**
+     * The hop headers of a non-Connect HTTP 5xx; empty for any other failure.
+     *
+     * @generated from field: repeated bones.sdk.v1.HopHeader hop_headers = 11;
+     */
+    hopHeaders: HopHeader[];
 };
 /**
  * Describes the message bones.sdk.v1.WireFacts.
@@ -600,6 +614,26 @@ export declare enum WireFacts_CertificateFault {
  * Describes the enum bones.sdk.v1.WireFacts.CertificateFault.
  */
 export declare const WireFacts_CertificateFaultSchema: GenEnum<WireFacts_CertificateFault>;
+/**
+ * A response header naming a hop on the path.
+ *
+ * @generated from message bones.sdk.v1.HopHeader
+ */
+export type HopHeader = Message<"bones.sdk.v1.HopHeader"> & {
+    /**
+     * @generated from field: string name = 1;
+     */
+    name: string;
+    /**
+     * @generated from field: string value = 2;
+     */
+    value: string;
+};
+/**
+ * Describes the message bones.sdk.v1.HopHeader.
+ * Use `create(HopHeaderSchema)` to create a new message.
+ */
+export declare const HopHeaderSchema: GenMessage<HopHeader>;
 /**
  * @generated from message bones.sdk.v1.PresentedIdentity
  */
@@ -1205,6 +1239,30 @@ export type CookieJarState_Cookie = Message<"bones.sdk.v1.CookieJarState.Cookie"
  * Use `create(CookieJarState_CookieSchema)` to create a new message.
  */
 export declare const CookieJarState_CookieSchema: GenMessage<CookieJarState_Cookie>;
+/**
+ * What an export run as a command line tool writes and exits with.
+ *
+ * @generated from message bones.sdk.v1.BinOutcome
+ */
+export type BinOutcome = Message<"bones.sdk.v1.BinOutcome"> & {
+    /**
+     * @generated from field: string stdout = 1;
+     */
+    stdout: string;
+    /**
+     * @generated from field: string stderr = 2;
+     */
+    stderr: string;
+    /**
+     * @generated from field: int32 exit_code = 3;
+     */
+    exitCode: number;
+};
+/**
+ * Describes the message bones.sdk.v1.BinOutcome.
+ * Use `create(BinOutcomeSchema)` to create a new message.
+ */
+export declare const BinOutcomeSchema: GenMessage<BinOutcome>;
 // ===== ./generated/bones/v1/annotations_pb.d.ts =====
 import type { GenEnum, GenExtension, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import type { EnumValueOptions, FieldOptions, MessageOptions, MethodOptions, ServiceOptions } from "@bufbuild/protobuf/wkt";
@@ -2522,6 +2580,15 @@ export declare const guard_factory: GenExtension<FieldOptions, string>;
  */
 export declare const permission_key: GenExtension<FieldOptions, boolean>;
 /**
+ * A `debug_redact` field also marked with this is left out of printed output
+ * altogether, no key and no placeholder, in generated TypeScript only.
+ * Generated Rust `Debug` prints the field as `[REDACTED]`. It has no effect on
+ * a field without `debug_redact`.
+ *
+ * @generated from extension: bool omit_from_print = 5102387;
+ */
+export declare const omit_from_print: GenExtension<FieldOptions, boolean>;
+/**
  * This enum value is output-only: the service reports it, but no request
  * may set it. A consumer that builds or validates a request, such as a
  * Terraform provider's schema or a conformance sampler, leaves it out of
@@ -2915,7 +2982,7 @@ export type OffsetPageResponse = Message<"bones.v1.OffsetPageResponse"> & {
  */
 export declare const OffsetPageResponseSchema: GenMessage<OffsetPageResponse>;
 // ===== ./index.d.ts =====
-export { BonesError, PageError, isCursorRejected, wireFactsLine, type BonesErrorInit, type CertificateFault, type ErrorArg, type PageDetail, type PageErrorKind, type PresentedIdentity, type Violation, type WireErrorCode, type WireFacts, type WireStage } from "./errors.js";
+export { BonesError, PageError, isCursorRejected, wireFactsLine, type BonesErrorInit, type CertificateFault, type ErrorArg, type HopHeader, type PageDetail, type PageErrorKind, type PresentedIdentity, type Violation, type WireErrorCode, type WireFacts, type WireStage } from "./errors.js";
 export type { ListCall, Page, PagedList, PageOptions, Total } from "./list-call.js";
 export { iterableOf, type ErrorMapper, type Handle } from "./iterable.js";
 export { FormatErrorOptionError, makeErrorFormatter, type FormatErrorBinding, type FormatErrorOptions, type FormattableError, type FormattedError, type ResolveInput, type Resolved } from "./format-error.js";
@@ -3105,7 +3172,9 @@ export interface ExchangeResponse {
     readonly body: ReadableStream<Uint8Array>;
 }
 /** A connection {@link Exchange.sqlConnect} opened, opaque to the core. */
-export type SqlConnection = Readonly<{ label: string }>;
+export type SqlConnection = Readonly<{
+    label: string;
+}>;
 export interface SqlConnectOptions {
     readonly applicationName: string | null;
     readonly connectTimeoutMs: number | null;
@@ -3175,11 +3244,13 @@ export * from "./index.js";
 export { cookieJar };
 export type { Exchange, ExchangeConnect, ExchangeRequest, ExchangeResponse, ExchangeWire, NodeExchange, TlsMaterial } from "./node-exchange.js";
 // ===== ./redact.d.ts =====
-/** One member of a message: its property, the property of the declared oneof that holds it, if one does, and whether it is repeated or a map. */
+/** One member of a message: its property, the property of the declared oneof that holds it, if one does, whether it is repeated or a map, and whether print leaves it out. */
 export interface RedactionMember {
     readonly name: string;
     readonly oneof?: string;
     readonly shape?: "list" | "map";
+    /** A redacted member that print leaves out instead of showing a placeholder. */
+    readonly omit?: boolean;
 }
 /** The members of one message type that are redacted, and those that nest a message holding a redacted field. */
 export interface RedactedMessage {
@@ -3190,7 +3261,8 @@ export interface RedactedMessage {
 export type Redactions = Readonly<Record<string, RedactedMessage>>;
 /**
  * Answers `message` itself, which `JSON.stringify` and Node's `util.inspect`
- * then print with every redacted field, here and in nested messages, replaced.
+ * then print with every redacted field, here and in nested messages, replaced,
+ * or left out where its member says `omit`.
  * `JSON.stringify` writes each `bigint` as its decimal string.
  * The hooks are not enumerable, so the binary encoding and equality are those
  * of the message without them, and every field still reads as its value. A

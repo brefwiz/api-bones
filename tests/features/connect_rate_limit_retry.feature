@@ -9,6 +9,8 @@ Feature: Connect waits out a rate-limit refusal
   or its abort. A call that is not served rejects as a rate limit carrying how
   long to wait, which is never mistaken for a signed-out session. A rate limit
   is a refusal with the resource-exhausted code that carries a retry-after.
+  A generated client built straight over the transport, with no call type
+  above it, waits the same way.
 
   Scenario: A read refused once is served on the next attempt
     Given a throttled method declared "NO_SIDE_EFFECTS"
@@ -26,6 +28,13 @@ Feature: Connect waits out a rate-limit refusal
     Given a throttled method declared "UNSPECIFIED"
     And the server refuses it 1 times with Retry-After "1"
     When the throttled call is sent
+    Then the throttled call succeeds on attempt 2
+    And the replay arrived at least 1000 ms after the refusal
+
+  Scenario: A generated client with no call type above its transport waits out a refusal the same way
+    Given a throttled method declared "NO_SIDE_EFFECTS"
+    And the server refuses it 1 times with Retry-After "1"
+    When the throttled call is sent through a generated client straight over the throttle retry transport
     Then the throttled call succeeds on attempt 2
     And the replay arrived at least 1000 ms after the refusal
 
