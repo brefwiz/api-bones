@@ -25,8 +25,8 @@ import type { Context, Span } from "@opentelemetry/api";
 import type { ReadableSpan, SpanProcessor } from "@opentelemetry/sdk-trace-base";
 import type { Credential, CredentialAsk, SdkSession } from "@brefwiz/api-bones-sdk-runtime";
 import type { Patch } from "@brefwiz/api-bones-test-service";
-import { apiBonesSdk, clamp, echoFields, init, maxPageSize } from "@brefwiz/api-bones-test-service-sdk";
-import type { LabelWatch } from "@brefwiz/api-bones-test-service-sdk";
+import { apiBonesSdk, clamp, echoFields, init, maxPageSize, widgetColorName, widgetColorValue } from "@brefwiz/api-bones-test-service-sdk";
+import type { LabelWatch, WidgetColorName } from "@brefwiz/api-bones-test-service-sdk";
 
 import { Provider } from "./provider_process.ts";
 import type { CallerChange } from "./provider_process.ts";
@@ -290,6 +290,10 @@ Given("the server redirects to a second server", async function (this: SdkCallWo
 Then("the second server saw {int} request\\(s)", function (count: number) {
   assert.ok(secondServer, "a Given started the second server");
   assert.equal(secondServer.connections, count);
+});
+
+Given("the widgets server answers the widget {string} named {string} with color number {int}", async function (this: SdkCallWorld, id: string, name: string, color: number) {
+  await this.provider.configure({ widgets: { [id]: name }, colors: { [id]: color } });
 });
 
 After({ tags: "@sdk-call" }, async function (this: SdkCallWorld) {
@@ -1206,6 +1210,21 @@ When("the caller reads the next tick of the watch", async function (this: SdkCal
 });
 
 // --- what the caller got ---
+
+Then("the color of the widget reads {string}", function (this: SdkCallWorld, name: string) {
+  assert.ok(this.widget, "the call succeeded");
+  assert.equal(widgetColorName(this.widget.color), name);
+});
+
+Then("the color named {string} is the color of the widget", function (this: SdkCallWorld, name: string) {
+  assert.ok(this.widget, "the call succeeded");
+  assert.equal(widgetColorValue(name as WidgetColorName), this.widget.color);
+});
+
+Then("the color of the widget has no name", function (this: SdkCallWorld) {
+  assert.ok(this.widget, "the call succeeded");
+  assert.equal(widgetColorName(this.widget.color), undefined);
+});
 
 Then("the response is the widget {string} named {string}", function (this: SdkCallWorld, id: string, name: string) {
   assert.ok(this.widget, "the call succeeded");

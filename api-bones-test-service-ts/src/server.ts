@@ -170,6 +170,8 @@ class SdkCallServer {
   readonly widgets = new Map<string, string>();
   /** The kind of each widget, by widget id. */
   readonly kinds = new Map<string, string>();
+  /** The color number of each widget, by widget id. */
+  readonly colors = new Map<string, number>();
   /** How long the server takes to answer each widget, in milliseconds. */
   widgetDelayMs = 0;
   answerBaggage: string | undefined;
@@ -237,6 +239,7 @@ class SdkCallServer {
     this.#token = undefined;
     this.widgets.clear();
     this.kinds.clear();
+    this.colors.clear();
     this.widgetDelayMs = 0;
     this.answerBaggage = undefined;
     this.redirectTo = undefined;
@@ -287,6 +290,7 @@ class SdkCallServer {
     scenario = patch.scenario ?? scenario;
     for (const [id, name] of Object.entries(patch.widgets ?? {})) this.widgets.set(id, name);
     for (const [id, kind] of Object.entries(patch.kinds ?? {})) this.kinds.set(id, kind);
+    for (const [id, color] of Object.entries(patch.colors ?? {})) this.colors.set(id, color);
     if (patch.widgetDelayMs !== undefined) this.widgetDelayMs = patch.widgetDelayMs;
     if (patch.answerBaggage !== undefined) this.answerBaggage = patch.answerBaggage;
     if (patch.redirectTo !== undefined) this.redirectTo = patch.redirectTo;
@@ -437,7 +441,7 @@ class SdkCallServer {
           if (refusal !== undefined) throw widgetRefusal(refusal);
           const name = this.widgets.get(asked.id);
           if (name === undefined) throw new ConnectError("no such widget", Code.NotFound);
-          return create(getWidget.output, { widget: { id: asked.id, name, kind: this.kinds.get(asked.id) ?? "" } } as never);
+          return create(getWidget.output, { widget: { id: asked.id, name, kind: this.kinds.get(asked.id) ?? "", color: this.colors.get(asked.id) ?? 0 } } as never);
         });
         const batch = method<DescMethodUnary>(widgets, "BatchGetWidgets");
         router.rpc(batch, async (request, context) => {

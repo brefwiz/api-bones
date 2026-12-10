@@ -22,6 +22,7 @@ const STAMP: &str = "abababababababababababababababababababababababababababababa
 
 const GOLDEN_CLIENT: &str = include_str!("fixtures/wrapper-ts/client.ts.golden");
 const GOLDEN_TYPES: &str = include_str!("fixtures/wrapper-ts/types.ts.golden");
+const GOLDEN_ENUMS: &str = include_str!("fixtures/wrapper-ts/enums.ts.golden");
 const GOLDEN_ERRORS: &str = include_str!("fixtures/wrapper-ts/errors.ts.golden");
 const GOLDEN_INDEX: &str = include_str!("fixtures/wrapper-ts/index.ts.golden");
 const GOLDEN_INIT: &str = include_str!("fixtures/wrapper-ts/init.ts.golden");
@@ -328,6 +329,7 @@ fn the_support_files_written_are_the_golden_ones() {
     let out = generate("files");
     for (file, golden) in [
         ("types.ts", GOLDEN_TYPES),
+        ("enums.ts", GOLDEN_ENUMS),
         ("errors.ts", GOLDEN_ERRORS),
         ("index.ts", GOLDEN_INDEX),
         ("init.ts", GOLDEN_INIT),

@@ -27,6 +27,7 @@ module.exports = {
       "../features/sdk_error_catalogs.feature",
       "../features/sdk_error_catalogs_loading.feature",
       "../features/sdk_error_violations.feature",
+      "../features/sdk_enum_names.feature",
       "../features/sdk_list_collect.feature",
       "../features/sdk_locale.feature",
       "../features/sdk_locale_fault.feature",

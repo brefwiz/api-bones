@@ -126,20 +126,24 @@ ci-wasm-test: ## Run the api-bones-rt, fetch-transport and SDK wasm-bindgen-test
 	# the module under Node when no browser is requested.
 	cargo build --locked --keep-going -p api-bones-wasm-test-server
 	$(start_wasm_test_server) \
-	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-rt --test wasm; \
-	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-transport --test fetch_wasm; \
-	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-sdk --features wasm --test call_wasm; \
+	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-rt --test wasm && \
+	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-transport --test fetch_wasm && \
+	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-sdk --features wasm --test call_wasm && \
 	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-sdk --features wasm,testkit --test call_wasm -- relay::
 
 ci-node-exchange-test: ## Run the Node-exchange wasm-bindgen-test suite against Postgres (CI)
 	cargo build --locked --keep-going -p api-bones-wasm-test-server
 	# The SQL cases run the runtime's own Node exchange, against the Postgres
-	# server DATABASE_URL names.
+	# server DATABASE_URL names. The runner exits 0 when a test never settles, so
+	# only the summary line proves the suite ran to its end.
 	cd api-bones-sdk-runtime-ts && npm ci --ignore-scripts --no-audit --no-fund && \
 		npx tsc src/node-exchange.ts --outDir dist --module nodenext --target es2022 --types node --skipLibCheck
 	$(start_wasm_test_server) \
 	export API_BONES_NODE_EXCHANGE="$(CURDIR)/api-bones-sdk-runtime-ts/dist/node-exchange.js"; \
-	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-transport --features node-exchange,testkit --test node_wasm
+	{ status=0; CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-transport --features node-exchange,testkit --test node_wasm -- --nocapture 2>&1 || status=$$?; echo "ci-node-exchange-test: cargo test and its runner exited with status $$status"; [ "$$status" = 0 ] || : >"$$dir/failed"; } | tee "$$dir/out"; \
+	mkdir -p "$(CURDIR)/target" && cp "$$dir/out" "$(CURDIR)/target/ci-node-exchange-test.log"; \
+	grep -q '^test result: ok\.' "$$dir/out" || { echo "ci-node-exchange-test: no 'test result: ok' line, a test failed or the runner exited before every test finished" >&2; exit 1; }; \
+	[ ! -e "$$dir/failed" ]
 
 # The uniffi binding of the test service, generated from the built library and
 # compared with the tracked goldens, one directory per language. A golden that

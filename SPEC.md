@@ -725,6 +725,13 @@ sdk_surfaces:
     contract: tests/sdk-call/features/sdk_test_only.feature
     targets:
       rust: {delivery: package, packages: [api-bones-test-service-l2]}
+  # The TypeScript package names the values of every enum a signature reaches
+  # without loading a descriptor. Rust reads them off the generated enum
+  # itself, so this surface is TS alone.
+  sdk-enum-names:
+    contract: tests/sdk-call/features/sdk_enum_names.feature
+    targets:
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
   sdk-error-catalogs-loading:
     contract: tests/sdk-call/features/sdk_error_catalogs_loading.feature
     targets:

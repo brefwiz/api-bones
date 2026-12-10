@@ -19,6 +19,7 @@ interface DescField {
   readonly localName: string;
   readonly fieldKind: "scalar" | "enum" | "message" | "list" | "map";
   readonly oneof?: { readonly localName: string };
+  readonly presence?: number;
   readonly message?: DescMessage;
   readonly scalar?: number;
   readonly mapKey?: number;
@@ -63,9 +64,9 @@ const isObject = (value: unknown): value is Obj => typeof value === "object" && 
 
 /**
  * The projection of what the SDK gave onto the shape the direct lane records.
- * A message becomes its fields by proto name, every field present, 64-bit
- * integers as strings, bytes as base64 and enums by name; an unset field
- * projects as its default. A map is the list of its entries, as protobuf's
+ * A message becomes its fields by proto name, 64-bit integers as strings,
+ * bytes as base64 and enums by name; an unset `optional` enum is absent and
+ * any other unset field projects as its default. A map is the list of its entries, as protobuf's
  * reflection reads it. The member names an outcome needs are those of the
  * members file and are written where the projection is called.
  */
@@ -109,7 +110,11 @@ export class Projector {
 
   static fields(message: Obj, schema: DescMessage): Obj {
     const out: Obj = {};
-    for (const field of schema.fields) out[field.name] = Projector.#field(message, field);
+    for (const field of schema.fields) {
+      // Presence 1 is explicit; outside a oneof that is the `optional` keyword.
+      if (field.fieldKind === "enum" && field.presence === 1 && field.oneof === undefined && message[field.localName] === undefined) continue;
+      out[field.name] = Projector.#field(message, field);
+    }
     return out;
   }
 

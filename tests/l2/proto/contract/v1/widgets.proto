@@ -13,11 +13,18 @@ import "bones/v1/annotations.proto";
 import "bones/v1/batch.proto";
 import "bones/v1/pagination.proto";
 
+enum WidgetColor {
+  WIDGET_COLOR_UNSPECIFIED = 0;
+  WIDGET_COLOR_RED = 1;
+}
+
 message Widget {
   string id = 1;
   string name = 2;
   // Echo of the request's `kind`, so a caller sees which request was answered.
   string kind = 3;
+  // A widget with no color states none.
+  optional WidgetColor color = 4;
 }
 
 message GetWidgetRequest {
