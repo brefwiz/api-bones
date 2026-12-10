@@ -37,6 +37,17 @@ fn generate(name: &str) -> PathBuf {
     generate_from(name, &repo().join("SPEC.md"))
 }
 
+/// The floor a wrapper declares: `>=` the release the floor lane pins.
+fn runtime_floor() -> String {
+    let lane: serde_json::Value =
+        serde_json::from_str(include_str!("../../tests/typescript-floor/package.json"))
+            .expect("the floor lane manifest");
+    let pinned = lane["devDependencies"]["@brefwiz/api-bones-sdk-runtime"]
+        .as_str()
+        .expect("a pinned runtime");
+    format!(">={pinned}")
+}
+
 /// The package the SPEC lists for the test service's Layer 2 crate.
 const PACKAGE: &str = "@brefwiz/api-bones-test-service-sdk";
 
@@ -169,9 +180,20 @@ fn the_snapshot_and_manifest_written_are_the_tracked_ones() {
     assert_eq!(written, tracked);
     assert_eq!(
         written["peerDependencies"]["@brefwiz/api-bones-sdk-runtime"],
-        ">=0.17.0"
+        runtime_floor()
     );
     assert!(written.get("private").is_none());
+    let runtime: serde_json::Value =
+        serde_json::from_str(include_str!("../../api-bones-sdk-runtime-ts/package.json"))
+            .expect("the runtime manifest");
+    assert_eq!(
+        written["peerDependencies"]["pg"],
+        runtime["peerDependencies"]["pg"]
+    );
+    assert_eq!(
+        written["peerDependenciesMeta"],
+        serde_json::json!({ "pg": { "optional": true } })
+    );
     let link = tracked_runtime
         .strip_prefix("file:")
         .expect("a tracked file: link");
@@ -288,7 +310,7 @@ fn a_published_wrapper_without_the_runtime_publishes_to_its_tracked_registry() {
     );
     assert_eq!(
         manifest["peerDependencies"]["@brefwiz/api-bones-sdk-runtime"],
-        ">=0.17.0"
+        runtime_floor()
     );
     assert!(
         manifest["devDependencies"]

@@ -77,6 +77,9 @@ pub(crate) struct Package {
     /// The peer SDK packages the `opens` exports name, by Rust crate
     /// identifier.
     pub(crate) peers: BTreeMap<String, Peer>,
+    /// The Layer 2 crate opens Postgres through the Node host, so the package
+    /// declares the optional `pg` peer.
+    pub(crate) host_sql: bool,
 }
 
 /// A peer SDK package whose entry an `opens` export answers.
@@ -221,7 +224,7 @@ pub(crate) fn refuse_leak<'a>(
 /// sources of the entry at `root`, empty or ending in `/`.
 pub(crate) fn copy_module_script(root: &str, glue: &str) -> String {
     format!(
-        "const fs=require('fs');for (const f of ['{glue}.js','{glue}_bg.wasm']) fs.copyFileSync('{root}{SOURCE_DIR}/'+f,'{root}dist/generated-l2/'+f)"
+        "const fs=require('fs');for (const f of ['{glue}.js','{glue}_bg.wasm']) fs.copyFileSync('{root}{SOURCE_DIR}/'+f,'{root}dist/generated-l2/'+f);const s='{root}{SOURCE_DIR}/snippets';if(fs.existsSync(s))fs.cpSync(s,'{root}dist/generated-l2/snippets',{{recursive:true}})"
     )
 }
 
@@ -303,9 +306,14 @@ fn render(model: &Model, package: &Package, contract: &Contract) -> anyhow::Resu
 /// The npm name of the runtime package every wrapper imports.
 pub(crate) const RUNTIME_PACKAGE: &str = "@brefwiz/api-bones-sdk-runtime";
 
-/// The lowest runtime release the emitted code runs against. Raised when the
-/// emitted code uses a runtime export a lower release lacks.
-pub(crate) const RUNTIME_FLOOR: &str = "0.17.0";
+/// The lowest runtime release the emitted code runs against: the release the
+/// floor contract lane compiles and bundles the generated wrapper against, read
+/// from that lane's manifest.
+pub(crate) const RUNTIME_FLOOR: &str = env!("API_BONES_SDK_RUNTIME_FLOOR");
+
+/// The `pg` releases the runtime's Node host connects with, read from the
+/// runtime package's own peer range.
+pub(crate) const PG_RANGE: &str = env!("API_BONES_SDK_PG_RANGE");
 
 /// The runtime dependency of the package written to `out`: a `file:` link to
 /// the runtime package next to the SPEC when `spec_dir` holds it, the floor
@@ -470,6 +478,9 @@ fn manifest(package: &Package, model: &Model, glue: &str, runtime: &str) -> Stri
             dev.insert(sdk.name.clone(), sdk.link.clone().into());
         }
     }
+    if package.host_sql {
+        peers.insert("pg".to_owned(), PG_RANGE.into());
+    }
     let entry = format!("./{COMPILED_ENTRY}");
     let types = "./dist/generated-l2/index.d.ts";
     let exports = serde_json::json!({ ".": { "types": types, "import": entry } });
@@ -487,6 +498,9 @@ fn manifest(package: &Package, model: &Model, glue: &str, runtime: &str) -> Stri
         "peerDependencies": peers,
         "devDependencies": dev
     });
+    if package.host_sql {
+        document["peerDependenciesMeta"] = serde_json::json!({ "pg": { "optional": true } });
+    }
     if !model.bins.is_empty() {
         document["bin"] = model
             .bins
@@ -1016,9 +1030,6 @@ struct Arg {
     ty: String,
     /// A field declared `optional` in proto: it goes in the trailing options.
     optional: bool,
-    /// The `optional` field of a setter: positional, and `null` leaves it
-    /// unset.
-    nullable: bool,
     /// A `repeated` field: the parameter is read-only, the message init's
     /// array is not, so the request copies it.
     list: bool,
@@ -1051,13 +1062,11 @@ fn args_of(
                         .unwrap_or(false),
                     name: field.json_name().to_owned(),
                     slot: field.json_name().to_owned(),
-                    nullable: false,
                 },
                 Binding::Oneof(oneof) => Arg {
                     ty: oneof_ts(imports, oneof)?,
                     list: false,
                     optional: false,
-                    nullable: false,
                     name: oneof.name.clone(),
                     slot: oneof.slot.clone(),
                 },
@@ -1274,8 +1283,6 @@ fn request_ts(export: &Export, schema: &str, args: &[Arg]) -> String {
         .map(|arg| {
             if in_options(export, arg) {
                 format!("{0}: opts?.{0}", arg.name)
-            } else if arg.nullable {
-                format!("{0}: {0} ?? undefined", arg.name)
             } else if arg.list {
                 format!("{0}: [...{0}]", arg.name)
             } else {
@@ -1502,18 +1509,7 @@ fn method_ts(
         takes_env,
     } = calling;
     let name = export.typescript_name();
-    let mut args = args_of(contract, imports, export)?;
-    // A sync export with a single optional argument and no return value is a
-    // setter: `null` is its argument, not an option left out.
-    if export.sync
-        && export.ret == Return::Unit
-        && let [arg] = args.as_mut_slice()
-        && arg.optional
-    {
-        arg.optional = false;
-        arg.nullable = true;
-        arg.ty = format!("{} | null", arg.ty);
-    }
+    let args = args_of(contract, imports, export)?;
     let objects = object_params(export);
     let hosts = host_params(export);
     for own in objects.iter().chain(&hosts).map(|param| param.json_name()) {
@@ -3097,8 +3093,39 @@ mod tests {
             listed: BTreeMap::new(),
             wasm_sha256: String::new(),
             catalogs: Catalogs::default(),
+            host_sql: false,
             peers: BTreeMap::new(),
         }
+    }
+
+    #[test]
+    fn a_sync_export_takes_its_one_optional_argument_in_the_options() {
+        let contract = testkit::compile(
+            "syntax = \"proto3\";\npackage t.v1;\n\
+             message ForgetArgs { optional string org_id = 1; }\n",
+        );
+        let mut export = testkit::export_of(
+            "forget",
+            &["org_id"],
+            testkit::message_wire("ForgetArgs"),
+            Return::Unit,
+        );
+        export.sync = true;
+        let calling = Calling {
+            receiver: "this.#wasm",
+            lead: "",
+            wasm_name: "svc__Things__forget",
+            owner: "",
+            takes_env: false,
+        };
+        let method =
+            method_ts(&contract, &mut Imports::default(), &export, calling).expect("a method");
+        assert_eq!(method.signature, "  forget(opts?: ForgetOptions): void;\n");
+        assert!(
+            method.text.contains("{ orgId: opts?.orgId }"),
+            "{}",
+            method.text
+        );
     }
 
     #[test]
@@ -3182,7 +3209,7 @@ mod tests {
                 "import": "./dist/generated-l2/index.js"
             } },
             "files": ["dist"],
-            "scripts": { "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs');for (const f of ['c.js','c_bg.wasm']) fs.copyFileSync('src/generated/'+f,'dist/generated-l2/'+f)\"" },
+            "scripts": { "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs');for (const f of ['c.js','c_bg.wasm']) fs.copyFileSync('src/generated/'+f,'dist/generated-l2/'+f);const s='src/generated/snippets';if(fs.existsSync(s))fs.cpSync(s,'dist/generated-l2/snippets',{recursive:true})\"" },
             "dependencies": {
                 "@bufbuild/protobuf": PROTOBUF_ES_RANGE,
                 "@opentelemetry/api": ">=1.9.0 <1.10.0"

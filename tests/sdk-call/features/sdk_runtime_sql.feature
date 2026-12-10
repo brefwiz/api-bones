@@ -15,6 +15,13 @@ Feature: The core reaches Postgres through the Node exchange
     Then the core's call succeeds
 
   @state:happy
+  Scenario: The package names the Postgres client its exchange loads as an optional peer
+    Given a Postgres session holding no connection
+    When the core opens a Postgres connection labelled "contract" to the server
+    Then the core's call succeeds
+    And the package declares "pg" as an optional peer
+
+  @state:happy
   Scenario: A statement answers its column names, text cells, null and count
     Given an open Postgres connection
     When the core runs "SELECT $1::int AS n, $2::text AS none, true AS yes" with the parameters '["7", null]'

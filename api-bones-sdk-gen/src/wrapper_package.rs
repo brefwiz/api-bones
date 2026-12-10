@@ -98,6 +98,7 @@ pub(crate) fn package_of(spec: &Path, krate: &Path, out: &Path) -> anyhow::Resul
         listed,
         wasm_sha256: String::new(),
         catalogs: Catalogs::of(krate)?,
+        host_sql: crate::features::links_host_sql(krate)?,
     };
     verify(&model, &package)?;
     Ok(package)
@@ -1272,6 +1273,7 @@ mod tests {
             listed: BTreeMap::new(),
             wasm_sha256: String::new(),
             catalogs: Catalogs::default(),
+            host_sql: false,
             peers: BTreeMap::new(),
         };
         for (surface, endpoints) in surfaces {

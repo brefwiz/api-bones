@@ -658,7 +658,8 @@ mod tests {
              message Whole { string display_name = 1; optional uint32 limit = 2; uint64 serial = 3; }\n\
              message Other { string id = 1; }\n\
              message Pick { string id = 1; oneof grant_target { string delegation_id = 2; uint64 serial = 3; } }\n\
-             message Nested { Other other = 1; repeated Other more = 2; }\n",
+             message Nested { Other other = 1; repeated Other more = 2; }\n\
+             message Forget { optional string org_id = 1; }\n",
         )
     }
 
@@ -708,6 +709,22 @@ mod tests {
         assert_eq!(
             arm(&export),
             "      case \"svc__Things__get_one\": {\n        const a = fromBinary(W.GetOneArgsSchema, c.args);\n        return ok(toBinary(W.OneSchema, await this.cl<Pkg.Things>(c).getOne(a.theId, { ...(a.limit === undefined ? {} : { limit: a.limit }), signal })));\n      }\n"
+        );
+    }
+
+    /// The shape `wrapper typescript` declares for it:
+    /// `forget(opts?: ForgetOptions): void`.
+    #[test]
+    fn a_sync_export_is_passed_its_one_optional_argument_in_the_options_object() {
+        let mut export = with_params(
+            export_of("forget", &[], message("Forget"), Return::Unit),
+            vec![optional("org_id")],
+        );
+        export.sync = true;
+        let arm = arm(&export);
+        assert!(
+            arm.contains(".forget({ ...(a.orgId === undefined ? {} : { orgId: a.orgId }) });"),
+            "{arm}"
         );
     }
 

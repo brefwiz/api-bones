@@ -15,6 +15,10 @@ export * as contractSdkV1 from "./src/generated/ns/contract_sdk_v1.js";
 export * as contractV1 from "./src/generated/ns/contract_v1.js";
 export * as refusalsV1 from "./src/generated/proto/api_bones/v1/refusals_pb.js";
 import type { ApiBonesSdk } from "@brefwiz/api-bones-test-service-sdk";
+export type SetOptions = CallOptions & {
+  readonly value?: string;
+};
+
 
 export declare class OpenedCredential {
   private constructor();
@@ -30,7 +34,7 @@ export declare class EmptyStore {
   free(): void;
   [Symbol.dispose](): void;
   get(): string | null;
-  set(value: string | null): void;
+  set(opts?: SetOptions): void;
 }
 
 export declare class StoreRack {

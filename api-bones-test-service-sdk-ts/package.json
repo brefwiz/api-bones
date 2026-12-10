@@ -15,14 +15,20 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs');for (const f of ['api_bones_test_service_l2.js','api_bones_test_service_l2_bg.wasm']) fs.copyFileSync('src/generated/'+f,'dist/generated-l2/'+f)\""
+    "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs');for (const f of ['api_bones_test_service_l2.js','api_bones_test_service_l2_bg.wasm']) fs.copyFileSync('src/generated/'+f,'dist/generated-l2/'+f);const s='src/generated/snippets';if(fs.existsSync(s))fs.cpSync(s,'dist/generated-l2/snippets',{recursive:true})\""
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.2.0",
     "@opentelemetry/api": ">=1.9.0 <1.10.0"
   },
   "peerDependencies": {
-    "@brefwiz/api-bones-sdk-runtime": ">=0.17.0"
+    "@brefwiz/api-bones-sdk-runtime": ">=0.17.0",
+    "pg": ">=8.16.0"
+  },
+  "peerDependenciesMeta": {
+    "pg": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@brefwiz/api-bones-sdk-runtime": "file:../api-bones-sdk-runtime-ts",

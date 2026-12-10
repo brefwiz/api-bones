@@ -7,6 +7,7 @@
  */
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import { After, Given, Then, When, type World } from "@cucumber/cucumber";
 import { init, sqlSession, type SqlOutcome, type SqlSession } from "@brefwiz/api-bones-test-service-sdk";
@@ -99,8 +100,16 @@ When("the core ends the connection", async function (this: SqlWorld) {
 });
 
 Then("the core's call succeeds", function (this: SqlWorld) {
-  const { failure, detail } = answer(this);
-  assert.equal(failure, "", detail);
+  assert.ok(this.outcome, "a When made a call");
+  assert.equal(this.outcome.failure, "", this.outcome.detail);
+});
+
+Then("the package declares {string} as an optional peer", function (peer: string) {
+  const manifest = JSON.parse(
+    readFileSync(new URL("../node_modules/@brefwiz/api-bones-test-service-sdk/package.json", import.meta.url), "utf8"),
+  ) as { peerDependencies?: Record<string, string>; peerDependenciesMeta?: Record<string, { optional?: boolean }> };
+  assert.ok(manifest.peerDependencies?.[peer], `the package declares no peer ${peer}`);
+  assert.equal(manifest.peerDependenciesMeta?.[peer]?.optional, true);
 });
 
 Then("the statement answers {string}", function (this: SqlWorld, expected: string) {
