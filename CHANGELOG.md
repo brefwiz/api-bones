@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [42.3.0] - 2026-12-10
+
+### Added
+
+- *(sdk-gen)* descriptor-free enum name unions for the TypeScript wrapper
+
+### Other
+
+- *(release)* metadata for rc at de5949590da8
+
 ## [42.2.0] - 2026-12-10
 
 ### Added

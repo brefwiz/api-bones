@@ -3,6 +3,12 @@
 All notable changes to `api-bones-sdk-gen` are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [20.1.0] - 2026-12-10
+
+### Added
+
+- *(sdk-gen)* descriptor-free enum name unions for the TypeScript wrapper
+
 ## [20.0.4] - 2026-12-10
 
 ### Other

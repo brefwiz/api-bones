@@ -43,9 +43,9 @@ all = ["page", "batch", "stream", "retry", "gzip", "node-identity", "second-serv
 
 [dependencies]
 api-bones-rt = { path = "../../api-bones-rt", version = "0.3.0", registry = "brefwiz" }
-api-bones-transport = { path = "../../api-bones-transport", version = "0.23.3", registry = "brefwiz" }
-api-bones = { path = "../..", version = "^42.2.0", registry = "brefwiz", default-features = false, features = ["connect-core"], optional = true }
-api-bones-batch = { path = "../../api-bones-batch", version = "0.28.3", registry = "brefwiz", optional = true }
+api-bones-transport = { path = "../../api-bones-transport", version = "0.23.4", registry = "brefwiz" }
+api-bones = { path = "../..", version = "^42.3.0", registry = "brefwiz", default-features = false, features = ["connect-core"], optional = true }
+api-bones-batch = { path = "../../api-bones-batch", version = "0.28.4", registry = "brefwiz", optional = true }
 api-bones-stream = { path = "../../api-bones-stream", version = "0.3.0", registry = "brefwiz", optional = true }
 buffa = { version = "0.9", features = ["json"] }
 buffa-types = { version = "0.9", features = ["json"] }
@@ -61,7 +61,7 @@ wasm-bindgen-futures = "0.4.78"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # A native build trusts a root store; the wasm32 build has none.
-api-bones = { path = "../..", version = "^42.2.0", registry = "brefwiz", default-features = false, features = ["tls-webpki-roots"] }
+api-bones = { path = "../..", version = "^42.3.0", registry = "brefwiz", default-features = false, features = ["tls-webpki-roots"] }
 brotli = { version = "8", default-features = false, features = ["std"] }
 flate2 = "1"
 
