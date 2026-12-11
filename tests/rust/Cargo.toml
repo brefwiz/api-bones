@@ -210,6 +210,10 @@ name = "print_redaction"
 harness = false
 
 [[test]]
+name = "translatable_fields"
+harness = false
+
+[[test]]
 name = "shared_value_types"
 harness = false
 

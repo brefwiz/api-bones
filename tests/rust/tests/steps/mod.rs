@@ -38,6 +38,7 @@ mod error_info;
 mod error_localization;
 mod failure_reach;
 mod field_labels;
+mod field_marks;
 mod fleet_connect_bound;
 #[path = "../../../shared/keyed_write_contract.rs"]
 mod keyed_write_contract;
@@ -61,6 +62,7 @@ mod stream_keepalive;
 mod stream_rotation;
 mod support;
 mod tracing_fields;
+mod translatable_fields;
 mod wire_facts;
 
 use crate::world::RetryWorld;

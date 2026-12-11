@@ -172,6 +172,6 @@ export interface CatalogsHeld {
   rendering: { ok: true; value: Rendered } | { ok: false; error: unknown } | undefined;
   /** What the last load step answered. */
   loaded: { ok: true } | { ok: false; error: unknown } | undefined;
-  /** A load a step started and left for the next one to join. */
-  pending?: Promise<Settled<unknown>>;
+  /** The locale a Given says the caller is loading. */
+  loading?: string;
 }

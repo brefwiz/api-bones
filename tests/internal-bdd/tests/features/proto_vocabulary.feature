@@ -348,6 +348,7 @@ Feature: Proto vocabulary shipped to contract authors
       | bones.v1.enforced_permissions | 5102384 |
       | bones.v1.permission_key       | 5102385 |
       | bones.v1.default_roles        | 5102386 |
+      | bones.v1.translatable         | 5102388 |
 
   Scenario: Default roles are shipped vocabulary a product declares on a service
     Given a contract declaring the default role "billing:front-desk" labelled "Front desk" over "billing.orders, billing.payments"

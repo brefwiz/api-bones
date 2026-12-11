@@ -1750,6 +1750,18 @@ pub struct PrintRedactionWorld {
 
 brefwiz_cucumber_steps::refusal_ledger!(PrintRedactionWorld, refusals);
 
+/// The message fields a scenario declares, and whether each is marked for
+/// translation once read back.
+#[derive(Debug, Default, cucumber::World)]
+pub struct TranslatableFieldsWorld {
+    pub fields: String,
+    pub translatable: Option<std::collections::BTreeMap<String, bool>>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
+}
+
+brefwiz_cucumber_steps::refusal_ledger!(TranslatableFieldsWorld, refusals);
+
 /// The contract a scenario declares and the shared message its field is
 /// typed with, once read back.
 #[derive(Debug, Default, cucumber::World)]

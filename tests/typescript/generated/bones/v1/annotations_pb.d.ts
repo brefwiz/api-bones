@@ -2402,6 +2402,14 @@ export declare const permission_key: GenExtension<FieldOptions, boolean>;
 export declare const omit_from_print: GenExtension<FieldOptions, boolean>;
 
 /**
+ * This string field is user-facing text to translate. On a repeated field it
+ * applies to each element. Absent or false means the field is not marked.
+ *
+ * @generated from extension: bool translatable = 5102388;
+ */
+export declare const translatable: GenExtension<FieldOptions, boolean>;
+
+/**
  * This enum value is output-only: the service reports it, but no request
  * may set it. A consumer that builds or validates a request, such as a
  * Terraform provider's schema or a conformance sampler, leaves it out of
