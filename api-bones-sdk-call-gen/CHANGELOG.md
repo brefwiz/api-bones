@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-11
+
+### Fixed
+
+- *(sdk-gen)* [**breaking**] a bin's function is no export of its package
+
 ## [0.18.0] - 2026-12-11
 
 ### Fixed

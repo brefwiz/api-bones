@@ -3,6 +3,12 @@
 All notable changes to `api-bones-sdk-gen` are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [23.0.0] - 2026-12-11
+
+### Fixed
+
+- *(sdk-gen)* [**breaking**] a bin's function is no export of its package
+
 ## [22.0.0] - 2026-12-11
 
 ### Fixed
