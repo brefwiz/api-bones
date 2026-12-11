@@ -3,6 +3,12 @@
 All notable changes to `api-bones-sdk-gen` are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [24.0.0] - 2026-12-11
+
+### Added
+
+- *(sdk-gen)* [**breaking**] a client opened over a shared client
+
 ## [23.0.0] - 2026-12-11
 
 ### Fixed
