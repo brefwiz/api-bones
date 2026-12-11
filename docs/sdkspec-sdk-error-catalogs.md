@@ -32,10 +32,10 @@ the implementation, the architecture or the QA verdict.
   - `docs/sdkspec-language-scoped-features.md` C5 names this lock's two features
     and their scope.
   - Every rule of those locks applies unless a section below names a difference.
-- Mobile architecture, brefwiz-architecture@a7597443428f8504ca5366c4ecfd49d8f627b017:
+- Mobile architecture, brefwiz-architecture@f34bbca426472558f7f6b797170185574e325982:
   - `atlas/adr/keys-substrate-plumbing.md` § sdk-surfaces-and-gherkin-closure,
     decision 17 (wasm for TypeScript; UniFFI for Kotlin and Swift; Pigeon over
-    the native cores for Dart; intl-messageformat in TypeScript is the only
+    the native cores for Dart; `formatMessage` of `@brefwiz/api-bones-i18n` in TypeScript is the only
     rendering decision 17 exempts) and decision 7 (closure per declared target).
   - `atlas/adr/delivery-products-engineering.md` § new:mobile-app-factory,
     decisions 1 and 2. Dart is declared, so the mobile gate applies.
@@ -227,7 +227,7 @@ How each member is built:
   `loadErrorCatalog` from the package root, bound to the package's wasm module.
   - `api-bones-sdk-runtime-ts` provides `makeErrorFormatter(binding)`.
     `formatError` calls `resolve_error` and formats the patterns with
-    `intl-messageformat` (tag, args, `timeZone`, default `UTC`).
+    `@brefwiz/api-bones-i18n` `formatMessage` (tag, args, `timeZone`, default `UTC`).
   - The rest of `format-error.ts` is removed: `registerErrorCatalog`, the
     catalog store and the fallback chain written in TypeScript.
   - TypeScript's `formatError` gains the optional third argument. The two-

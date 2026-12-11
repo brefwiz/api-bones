@@ -522,7 +522,7 @@ Feature: A Layer 2 crate generates the wrapper of the package its manifest names
       }
       """
     When the wrapper is generated for the crate "alpha"
-    Then the generation is refused with "a `CallEnv` is taken by value, as the last parameter of a synchronous export with no receiver"
+    Then the generation is refused with "a `CallEnv` is taken by value, as the last parameter of an export with no receiver"
 
   @state:error
   Scenario Outline: A native wrapper refuses a CallEnv parameter
@@ -938,6 +938,54 @@ Feature: A Layer 2 crate generates the wrapper of the package its manifest names
     And the surface "s-alpha" serves the endpoint "acme.v1.Fixtures/SessionClient" through "session_client"
     When the wrapper is generated for the crate "alpha"
     Then the generation is refused with "parameter `opts` takes a name the generated body owns"
+
+  @state:happy
+  Scenario: The function of a bin is no export of the package
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the contract of the crate "alpha" also declares
+      """
+      message RunDoArgs { repeated string args = 1; }
+      message Ran { bones.sdk.v1.BinOutcome outcome = 1; }
+      """
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod tools {
+          #[export(bin = "do-it")]
+          pub async fn run_do(args: Vec<String>) -> Result<api_bones_sdk::BinOutcome, Error> { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then every generation succeeded
+    And the package of the crate "alpha" runs the bin "do-it"
+    And neither the entry nor the surface of the crate "alpha" names "runDo"
+    And the snapshot of the crate "alpha" has no method of the surface "s-alpha"
+
+  @state:happy
+  Scenario: A root module holds the async function of a bin
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the contract of the crate "alpha" also declares
+      """
+      message RunDoArgs { repeated string args = 1; }
+      message Ran { bones.sdk.v1.BinOutcome outcome = 1; }
+      """
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha")]
+      impl Device {
+          #[export(sync)]
+          pub fn label(&self) -> String { body() }
+      }
+      #[client(surface = "s-alpha", proto = generated::acme::v1, root)]
+      pub mod tools {
+          #[export(bin = "do-it")]
+          pub async fn run_do(args: Vec<String>) -> Result<api_bones_sdk::BinOutcome, Error> { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then every generation succeeded
+    And the package of the crate "alpha" runs the bin "do-it"
+    And neither the entry nor the surface of the crate "alpha" names "runDo"
 
   @state:error
   Scenario: A bin name outside the npm spelling is refused

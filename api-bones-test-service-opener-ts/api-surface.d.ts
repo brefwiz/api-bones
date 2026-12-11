@@ -4,10 +4,11 @@ import type { BatchItem, ListCall, SdkSession } from "@brefwiz/api-bones-sdk-run
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { CallOptions, ListOptions } from "./src/generated/types.js";
 import type { BinOutcome, BinOutcomeSchema } from "./src/generated/proto/bones/sdk/v1/boundary_pb.js";
-import type { EchoBinArgs, EchoBinArgsSchema, OpenSessionAsArgs, OpenSessionAsArgsSchema, SetArgs, SetArgsSchema } from "./src/generated/proto/contract/sdk/v1/opener_pb.js";
+import type { EchoBinArgs, EchoBinArgsSchema, OpenSessionAsArgs, OpenSessionAsArgsSchema, OpenSessionOverArgs, OpenSessionOverArgsSchema, SetArgs, SetArgsSchema } from "./src/generated/proto/contract/sdk/v1/opener_pb.js";
 import type { Empty, EmptySchema } from "@bufbuild/protobuf/wkt";
 import type { BoolValue, BoolValueSchema, StringValue, StringValueSchema, UInt32Value, UInt32ValueSchema } from "@bufbuild/protobuf/wkt";
 import { credentialAnswer, credentialPeers } from "@brefwiz/api-bones-sdk-runtime";
+import type { SdkCookieJar } from "@brefwiz/api-bones-sdk-runtime";
 
 export * as bonesSdkV1 from "./src/generated/ns/bones_sdk_v1.js";
 export * as bonesV1 from "./src/generated/ns/bones_v1.js";
@@ -17,6 +18,14 @@ export * as refusalsV1 from "./src/generated/proto/api_bones/v1/refusals_pb.js";
 import type { ApiBonesSdk } from "@brefwiz/api-bones-test-service-sdk";
 export type SetOptions = CallOptions & {
   readonly value?: string;
+};
+
+export type EnvAnswerOptions = CallOptions & {
+  readonly cookieJar?: SdkCookieJar;
+};
+
+export type OpenSessionOverOptions = CallOptions & {
+  readonly cookieJar?: SdkCookieJar;
 };
 
 
@@ -46,14 +55,13 @@ export declare class StoreRack {
 }
 
 /** Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
-export declare function envAnswer(): number;
+export declare function envAnswer(opts?: EnvAnswerOptions): number;
 
 /** Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
 export declare function openSessionAs(baseUrl: string, subject: string, org: string, opts?: CallOptions): Promise<ApiBonesSdk>;
 
-// Run by the package's bin; not exported by the entry.
 /** Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
-export declare function echoBin(args: readonly (string)[], opts?: CallOptions): Promise<BinOutcome>;
+export declare function openSessionOver(baseUrl: string, opts?: OpenSessionOverOptions): Promise<string>;
 
 export declare const emptyStore: EmptyStore;
 

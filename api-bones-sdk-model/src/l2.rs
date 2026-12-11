@@ -250,10 +250,6 @@ pub struct L2Method {
     pub kind: L2Kind,
     /// The endpoints the method calls, `pkg.Svc/Method`, sorted.
     pub endpoints: Vec<String>,
-    /// The npm bin the method is bound to by `#[export(bin = "...")]`; absent
-    /// for an export that is no bin.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bin: Option<String>,
 }
 
 /// The document.
@@ -426,8 +422,8 @@ impl From<NameError> for L2Error {
 /// ([`SpecL2Methods::unlisted`]) is left out. Every `#[export(sync)]` (a
 /// method taking `&self`, a static function or a constant) is listed with
 /// kind `sync` and no endpoints; an `#[export(local)]` is listed with its call
-/// kind and no endpoints; the constructor and build info are no export and are
-/// not listed. A `rust` entry lists an export when it is `Type.method` of the
+/// kind and no endpoints; the constructor, build info and a function that backs
+/// an `#[export(bin = "...")]` are no export and are not listed. A `rust` entry lists an export when it is `Type.method` of the
 /// export or its bare method name.
 ///
 /// # Errors
@@ -454,7 +450,7 @@ pub fn l2_methods(
                     surface: export.surface.clone(),
                 });
             }
-            if !spec.lists(&export.surface) {
+            if !spec.lists(&export.surface) || model.is_bin(&client.ty, &export.method) {
                 continue;
             }
             let listed = listed_endpoints(model, spec, &client.ty, export)?;
@@ -484,11 +480,6 @@ pub fn l2_methods(
                     L2Kind::of(&export.ret)
                 },
                 endpoints,
-                bin: model
-                    .bins
-                    .iter()
-                    .find(|bin| bin.client == client.ty && bin.method == export.method)
-                    .map(|bin| bin.name.clone()),
             });
         }
     }
@@ -651,25 +642,21 @@ mod tests {
     "#;
 
     #[test]
-    fn a_bin_export_carries_its_bin_name_and_other_exports_omit_it() {
+    fn the_function_of_a_bin_is_no_method_of_the_document() {
         let source = r#"
             #[client(surface = "s", proto = generated::p::v1)]
             pub mod tools {
                 #[export(local, bin = "do-it")]
                 pub async fn run_it(args: Vec<String>) -> Result<api_bones_sdk::BinOutcome, Error> { body() }
+                #[export(bin = "do-that")]
+                pub async fn run_that(args: Vec<String>) -> Result<api_bones_sdk::BinOutcome, Error> { body() }
                 #[export(local)]
                 pub async fn plain(args: Vec<String>) -> Result<api_bones_sdk::BinOutcome, Error> { body() }
             }
         "#;
         let document = build(source, &spec(&[])).expect("local exports need no endpoint");
-        let bins: Vec<_> = document
-            .methods
-            .iter()
-            .map(|m| (m.rust.as_str(), m.bin.as_deref()))
-            .collect();
-        assert_eq!(bins, [("plain", None), ("run_it", Some("do-it"))]);
-        let text = document.to_json();
-        assert_eq!(text.matches("\"bin\"").count(), 1, "{text}");
+        let rust: Vec<&str> = document.methods.iter().map(|m| m.rust.as_str()).collect();
+        assert_eq!(rust, ["plain"]);
     }
 
     #[test]

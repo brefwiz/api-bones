@@ -43,7 +43,14 @@ import {
   type ProblemJson,
   type Violation,
 } from "@brefwiz/api-bones-connect";
-import { canonicalTag, FORMAT_LOCALES, matchLocale, pickContentLocale } from "@brefwiz/api-bones-i18n";
+import {
+  canonicalTag,
+  FORMAT_LOCALES,
+  formatMessage,
+  matchLocale,
+  MessageFormatError,
+  pickContentLocale,
+} from "@brefwiz/api-bones-i18n";
 
 import {
   ErrorInfoSchema,
@@ -77,6 +84,8 @@ interface LocalizationWorld extends World {
   contentCase?: ContentLocaleCase;
   contentResult?: string | null;
   matched?: { locale: string | undefined };
+  message?: { pattern: string; values: Record<string, unknown> };
+  formatted?: { text: string } | { refusal: MessageFormatError };
 }
 
 /** Expand `repeat(<text>,<n>)` and `\uXXXX` the way the feature defines them. */
@@ -472,4 +481,51 @@ When("the tag {string} is matched to a platform locale", function (this: Localiz
 Then("the matched locale is {string}", function (this: LocalizationWorld, expected: string) {
   assert.ok(this.matched, "no tag was matched");
   assert.equal(this.matched.locale, expected === "(none)" ? undefined : expected);
+});
+
+/** The value `formatMessage` takes for an argument, a timestamp being a `Date`. */
+const messageValue = (arg: ErrorArg): unknown =>
+  arg.kind === "timestamp" ? new Date(Number(arg.seconds) * 1000) : arg.value;
+
+Given("the message pattern {string} with args {string}", function (this: LocalizationWorld, pattern: string, args: string) {
+  const values = Object.fromEntries(parseArgs(args).map(([key, arg]) => [key, messageValue(arg)]));
+  this.message = { pattern, values };
+});
+
+When(
+  "the message is formatted for {string} in time zone {string} under the catalog rules",
+  function (this: LocalizationWorld, locale: string, zone: string) {
+    assert.ok(this.message, "no message pattern given");
+    try {
+      const text = formatMessage(this.message.pattern, locale, this.message.values, { timeZone: zone, strict: true });
+      this.formatted = { text };
+    } catch (error) {
+      if (!(error instanceof MessageFormatError)) throw error;
+      this.formatted = { refusal: error };
+    }
+  },
+);
+
+When(
+  "the message is formatted for {string} in time zone {string} outside the catalog rules",
+  function (this: LocalizationWorld, locale: string, zone: string) {
+    assert.ok(this.message, "no message pattern given");
+    try {
+      const text = formatMessage(this.message.pattern, locale, this.message.values, { timeZone: zone, strict: false });
+      this.formatted = { text };
+    } catch (error) {
+      if (!(error instanceof MessageFormatError)) throw error;
+      this.formatted = { refusal: error };
+    }
+  },
+);
+
+Then("the formatted message is {string}", function (this: LocalizationWorld, expected: string) {
+  assert.ok(this.formatted && "text" in this.formatted, `not formatted: ${this.formatted && "refusal" in this.formatted ? this.formatted.refusal.message : "nothing was formatted"}`);
+  assert.equal(folded(this.formatted.text), folded(expected));
+});
+
+Then("the message is refused", function (this: LocalizationWorld) {
+  assert.ok(this.formatted && "refusal" in this.formatted, "the message was not refused");
+  assert.ok(this.formatted.refusal instanceof MessageFormatError, "the refusal is no MessageFormatError");
 });

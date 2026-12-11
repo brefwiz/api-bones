@@ -2,12 +2,14 @@
 /**
  * The TypeScript answer to `tests/sdk-call/features/sdk_cookie_jar.feature`:
  * each caller holds a cookie jar of its own, which every SDK of the generated
- * wrapper built for them is given, against the lane's server.
+ * wrapper built for them is given, against the lane's server. The opener
+ * package opens a session over the same jar.
  */
 
 import assert from "node:assert/strict";
 
 import { After, Before, Given, Then, When } from "@cucumber/cucumber";
+import { init as initOpener, openSessionOver } from "@brefwiz/api-bones-test-service-opener";
 import { apiBonesSdk, cookieJar } from "@brefwiz/api-bones-test-service-sdk";
 import { Agent, getGlobalDispatcher, Pool, setGlobalDispatcher, type Dispatcher } from "undici";
 
@@ -43,12 +45,13 @@ function sessionOver(jar: Jar): Parameters<typeof apiBonesSdk>[0] {
 let replaced: { global: Dispatcher; installed: Agent } | undefined;
 
 /**
- * Under each scenario of this feature the application's global dispatcher
+ * Under each scenario of this feature and of `sdk_call_env.feature` the application's global dispatcher
  * speaks cleartext HTTP/2 to the lane's server, on which a stream can be
  * refused unprocessed; the server's control endpoint stays on HTTP/1.1.
  */
-Before({ tags: "@sdk-call" }, function (this: SdkCallWorld, { pickle }) {
-  if (!pickle.uri.endsWith("sdk_cookie_jar.feature")) return;
+Before({ tags: "@sdk-call" }, async function (this: SdkCallWorld, { pickle }) {
+  if (!/sdk_(cookie_jar|call_env)\.feature$/.test(pickle.uri)) return;
+  await initOpener();
   const served = new URL(this.provider.url).origin;
   // `useH2c` reaches a pool's connector only through its `connect` options.
   const installed = new Agent({
@@ -117,6 +120,11 @@ async function opensASession(this: SdkCallWorld, name: string): Promise<void> {
 When("{string} opens a session through the SDK", opensASession);
 
 When("{string} opens a session through the SDK over the jar taken from the SDK package", opensASession);
+
+Given("{string} has opened a session through the opener package", async function (this: SdkCallWorld, name: string) {
+  const opened = await openSessionOver(this.provider.url, { cookieJar: jarOf(this, name) });
+  this.jarOpened.set(name, opened);
+});
 
 When("the server asks the next session request for a new CSRF token", async function (this: SdkCallWorld) {
   await this.provider.configure({ staleCsrf: 1 });

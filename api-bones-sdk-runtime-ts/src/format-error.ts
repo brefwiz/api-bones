@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { IntlMessageFormat } from "intl-messageformat";
+import { formatMessage } from "@brefwiz/api-bones-i18n";
 import type { BonesError, Violation } from "./errors.js";
 
 /** What {@link FormatErrorBinding.resolve_error} answers: the patterns of the first catalog key that resolves, in the locale Rust negotiated. */
@@ -71,7 +71,7 @@ function checkTimeZone(timeZone: string): void {
 }
 
 /**
- * Binds `formatError` to a package's wasm module. Rust negotiates the locale, walks the key chain and checks the arguments; this only formats the patterns it answers with `intl-messageformat`. No locale rule, key chain or catalog text lives here.
+ * Binds `formatError` to a package's wasm module. Rust negotiates the locale, walks the key chain and checks the arguments; this only formats the patterns it answers with `formatMessage`. No locale rule, key chain or catalog text lives here.
  */
 export function makeErrorFormatter(
   binding: FormatErrorBinding,
@@ -89,15 +89,7 @@ export function makeErrorFormatter(
     const render = (pattern: string | undefined): string | undefined => {
       if (pattern === undefined || pattern === "") return undefined;
       try {
-        const format = new IntlMessageFormat(pattern, resolved.formatTag, undefined, {
-          formatters: {
-            // The message-format option type admits `trailingZeroDisplay` values newer than this build's lib typing; the runtime honors them.
-            getNumberFormat: (l, o) => new Intl.NumberFormat(l, o as Intl.NumberFormatOptions | undefined),
-            getPluralRules: (_, o) => new Intl.PluralRules(resolved.pluralTag, o),
-            getDateTimeFormat: (l, o) => new Intl.DateTimeFormat(l, { ...o, timeZone }),
-          },
-        });
-        return String(format.format({ ...error.args }));
+        return formatMessage(pattern, resolved.formatTag, { ...error.args }, { timeZone, pluralLocale: resolved.pluralTag });
       } catch {
         return undefined;
       }

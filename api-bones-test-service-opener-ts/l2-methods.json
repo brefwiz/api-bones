@@ -41,16 +41,6 @@
       "endpoints": []
     },
     {
-      "export": "api_bones__fixtures__echo_bin",
-      "type": "fixtures",
-      "rust": "echo_bin",
-      "typescript": "echoBin",
-      "surface": "sdk-npm-bin",
-      "kind": "unary",
-      "endpoints": [],
-      "bin": "api-bones-test-echo"
-    },
-    {
       "export": "api_bones__fixtures__env_answer",
       "type": "fixtures",
       "rust": "env_answer",
@@ -65,6 +55,15 @@
       "rust": "open_session_as",
       "typescript": "openSessionAs",
       "surface": "sdk-peer-opener",
+      "kind": "unary",
+      "endpoints": []
+    },
+    {
+      "export": "api_bones__fixtures__open_session_over",
+      "type": "fixtures",
+      "rust": "open_session_over",
+      "typescript": "openSessionOver",
+      "surface": "sdk-call-env",
       "kind": "unary",
       "endpoints": []
     }

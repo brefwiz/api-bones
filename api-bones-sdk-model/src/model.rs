@@ -472,6 +472,16 @@ impl Model {
         self.credential_objects.iter().any(|object| object == name)
     }
 
+    /// Whether the function `method` of the client module `client` backs an
+    /// npm bin. Such a function is no export of its package: only the bin's
+    /// script calls it.
+    #[must_use]
+    pub fn is_bin(&self, client: &str, method: &str) -> bool {
+        self.bins
+            .iter()
+            .any(|bin| bin.client == client && bin.method == method)
+    }
+
     /// Whether `name` is a `#[client(object)]` type.
     #[must_use]
     pub fn is_object(&self, name: &str) -> bool {
@@ -1071,8 +1081,12 @@ fn module_client(item: &ItemMod, env: &Env) -> syn::Result<Client> {
         exports.push(export(&member, &args, env, true)?);
     }
     refuse_gated_block(&item.attrs, &exports)?;
+    // A bin's function is no member of the entry's result.
+    let bins = bins(item)?;
     if args.placement == Placement::Entry
-        && let Some(export) = exports.iter().find(|export| !export.sync)
+        && let Some(export) = exports
+            .iter()
+            .find(|export| !export.sync && !bins.iter().any(|bin| bin.method == export.method))
     {
         return Err(syn::Error::new_spanned(
             &item.ident,
@@ -1368,7 +1382,7 @@ fn env_exports<'a>(
 
 /// An export's parameters, and the types of those that are neither an object
 /// nor a host interface. A `CallEnv` is neither listed: it is the last
-/// parameter of a synchronous function with no receiver.
+/// parameter of a function with no receiver.
 fn export_params<'a>(
     sig: &'a Signature,
     sync: bool,
@@ -1383,11 +1397,11 @@ fn export_params<'a>(
         };
         if is_call_env(&typed.ty) {
             let last = index + 1 == sig.inputs.len();
-            if !(sync && free && last) || matches!(*typed.ty, Type::Reference(_)) {
+            if !(free && last) || matches!(*typed.ty, Type::Reference(_)) {
                 return Err(syn::Error::new_spanned(
                     typed,
-                    "a `CallEnv` is taken by value, as the last parameter of a synchronous \
-                     export with no receiver",
+                    "a `CallEnv` is taken by value, as the last parameter of an export with \
+                     no receiver",
                 ));
             }
             continue;
@@ -2929,7 +2943,7 @@ mod tests {
     }
 
     #[test]
-    fn a_call_env_ends_a_sync_free_export_and_is_not_among_its_parameters() {
+    fn a_call_env_ends_a_free_export_and_is_not_among_its_parameters() {
         let read = |export: &str| {
             Model::from_source(&format!(
                 "#[client(surface = \"s\", proto = generated::c::v1)] mod m {{ {export} }}"
@@ -2939,9 +2953,13 @@ mod tests {
             read("#[export(sync)] pub fn ready(env: CallEnv) -> bool { body() }").expect("model");
         assert_eq!(model.env_exports, [("m".to_owned(), "ready".to_owned())]);
         assert_eq!(model.clients[0].exports[0].input.params(), []);
+        let model =
+            read("#[export] pub async fn ready(env: CallEnv) -> Result<(), Error> { body() }")
+                .expect("model");
+        assert_eq!(model.env_exports, [("m".to_owned(), "ready".to_owned())]);
+        assert_eq!(model.clients[0].exports[0].input.params(), []);
         for refused in [
             "#[export(sync)] pub fn ready(env: &CallEnv) -> bool { body() }",
-            "#[export] pub async fn ready(env: CallEnv) -> Result<(), Error> { body() }",
             "#[export(sync, args = generated::c::v1::A)] pub fn ready(env: CallEnv, a: u32) -> bool { body() }",
         ] {
             assert!(read(refused).is_err(), "{refused}");

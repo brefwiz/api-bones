@@ -714,3 +714,46 @@ fn then_matched(world: &mut LocalizationWorld, expected: String) {
     let expected = (expected != "(none)").then_some(expected.as_str());
     assert_eq!(world.matched.expect("no tag was matched"), expected);
 }
+
+#[given(expr = "the message pattern {string} with args {string}")]
+fn given_message(world: &mut LocalizationWorld, pattern: String, args: String) {
+    let args = api_bones_i18n::Args::from_entries(parse_args(&args)).expect("arguments in bounds");
+    world.message = Some((pattern, args));
+}
+
+#[when(
+    expr = "the message is formatted for {string} in time zone {string} under the catalog rules"
+)]
+fn when_message_formatted(world: &mut LocalizationWorld, locale: String, zone: String) {
+    let (pattern, args) = world.message.as_ref().expect("no message pattern given");
+    let zone = jiff::tz::TimeZone::get(&zone).expect("an IANA time zone");
+    world.formatted = Some(
+        api_bones_i18n::Message::parse(pattern)
+            .map_err(|error| format!("{error:?}"))
+            .and_then(|message| {
+                message
+                    .render(args, &locale, &zone)
+                    .map_err(|error| error.to_string())
+            }),
+    );
+}
+
+#[then(expr = "the formatted message is {string}")]
+fn then_formatted_message(world: &mut LocalizationWorld, expected: String) {
+    let text = world
+        .formatted
+        .as_ref()
+        .expect("the message was not formatted")
+        .as_ref()
+        .expect("the message was refused");
+    assert_eq!(white_space_folded(text), white_space_folded(&expected));
+}
+
+#[then(expr = "the message is refused")]
+fn then_message_refused(world: &mut LocalizationWorld) {
+    let formatted = world
+        .formatted
+        .as_ref()
+        .expect("the message was not formatted");
+    assert!(formatted.is_err(), "formatted: {formatted:?}");
+}

@@ -2571,7 +2571,6 @@ impl NumbersClient {
             surface: "s".to_owned(),
             kind,
             endpoints: Vec::new(),
-            bin: None,
         };
         let unary = api_bones_sdk_model::L2Kind::Unary;
         let document = api_bones_sdk_model::L2Methods {

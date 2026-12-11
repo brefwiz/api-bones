@@ -184,6 +184,10 @@ pub struct LocalizationWorld {
     pub content_result: Option<Option<String>>,
     /// The platform locale one tag selected, or `None` for none.
     pub matched: Option<Option<&'static str>>,
+    /// The pattern and arguments a formatting scenario names.
+    pub message: Option<(String, api_bones_i18n::Args)>,
+    /// What formatting the message returned, or why it was refused.
+    pub formatted: Option<Result<String, String>>,
     /// Refusals recorded by attempt steps and not yet asserted.
     pub refusals: brefwiz_cucumber_steps::Refusals,
 }

@@ -17,7 +17,7 @@ import {
   type SdkSession,
 } from "@brefwiz/api-bones-sdk-runtime";
 import { sealRedacted, type Redactions } from "@brefwiz/api-bones-sdk-runtime";
-import type * as glue from "./api_bones_test_service_l2.js";
+import { api_bones__EventsClient, api_bones__HeldCredential, api_bones__HeldCredential__api_bones_sdk_credential, api_bones__Label, api_bones__LabelWatch, api_bones__NumbersClient, api_bones__PinnedCredential, api_bones__PinnedCredential__api_bones_sdk_credential, api_bones__SessionClient, api_bones__SqlSession, api_bones__WidgetView, api_bones__WidgetsClient, api_bones__digits, api_bones__entry_digits, api_bones__sql_fixtures } from "./api_bones_test_service_l2.js";
 import { init, loaded, WRAPPER_BOUNDARY } from "./init.js";
 import { listCall } from "./pages.js";
 import type { CallOptions, ListOptions } from "./types.js";
@@ -92,10 +92,10 @@ function handleOf(object: object): Uint8Array {
 }
 
 export class NumbersClient {
-  readonly #wasm: glue.api_bones__NumbersClient;
+  readonly #wasm: api_bones__NumbersClient;
 
   /** Built by `apiBonesSdk`; not for callers. */
-  constructor(wasm: glue.api_bones__NumbersClient) {
+  constructor(wasm: api_bones__NumbersClient) {
     this.#wasm = wasm;
   }
 
@@ -113,11 +113,11 @@ export class NumbersClient {
 
   /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
   static open(session: SdkSession, opts?: ApiBonesSdkOptions): NumbersClient {
-    const wasm = loaded();
+    loaded();
     const baseUrl = opts?.baseUrl ?? pageOrigin();
     try {
       const host = hostOf(session, sink);
-      return new NumbersClient(wasm.api_bones__NumbersClient.api_bones__NumbersClient__new(baseUrl, host, toBinary(NumbersOptionsSchema, create(NumbersOptionsSchema, { defaultPageSize: opts?.defaultPageSize })), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));
+      return new NumbersClient(api_bones__NumbersClient.api_bones__NumbersClient__new(baseUrl, host, toBinary(NumbersOptionsSchema, create(NumbersOptionsSchema, { defaultPageSize: opts?.defaultPageSize })), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));
     } catch (rejection) {
       throw mapError(rejection);
     }
@@ -125,10 +125,10 @@ export class NumbersClient {
 }
 
 export class WidgetsClient {
-  readonly #wasm: glue.api_bones__WidgetsClient;
+  readonly #wasm: api_bones__WidgetsClient;
 
   /** Built by `apiBonesSdk`; not for callers. */
-  constructor(wasm: glue.api_bones__WidgetsClient) {
+  constructor(wasm: api_bones__WidgetsClient) {
     this.#wasm = wasm;
   }
 
@@ -287,11 +287,11 @@ export class WidgetsClient {
 
   /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
   static open(session: SdkSession, opts?: ApiBonesSdkOptions): WidgetsClient {
-    const wasm = loaded();
+    loaded();
     const baseUrl = opts?.baseUrl ?? pageOrigin();
     try {
       const host = hostOf(session, sink);
-      return new WidgetsClient(wasm.api_bones__WidgetsClient.api_bones__WidgetsClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));
+      return new WidgetsClient(api_bones__WidgetsClient.api_bones__WidgetsClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));
     } catch (rejection) {
       throw mapError(rejection);
     }
@@ -300,7 +300,7 @@ export class WidgetsClient {
 
 const LabelWatchFinalizer = /*#__PURE__*/ new FinalizationRegistry<Uint8Array>((handle) => {
   try {
-    loaded().api_bones__LabelWatch.__api_bones_sdk_free(handle);
+    (loaded(), api_bones__LabelWatch).__api_bones_sdk_free(handle);
   } catch {
     // A finalizer has no caller to tell.
   }
@@ -317,7 +317,7 @@ export class LabelWatch {
   free(): void {
     LabelWatchFinalizer.unregister(this);
     try {
-      loaded().api_bones__LabelWatch.__api_bones_sdk_free(handleOf(this));
+      (loaded(), api_bones__LabelWatch).__api_bones_sdk_free(handleOf(this));
     } catch (rejection) {
       throw mapError(rejection);
     }
@@ -331,7 +331,7 @@ export class LabelWatch {
     const ctx = callCtx(opts?.signal);
     const request = toBinary(ReadArgsSchema, create(ReadArgsSchema, { widgetId }));
     try {
-      const bytes = await loaded().api_bones__LabelWatch.api_bones__LabelWatch__read(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
+      const bytes = await (loaded(), api_bones__LabelWatch).api_bones__LabelWatch__read(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
       return fromBinary(BytesValueSchema, bytes).value;
     } catch (rejection) {
       throw mapError(rejection);
@@ -342,7 +342,7 @@ export class LabelWatch {
     const ctx = callCtx(opts?.signal);
     const request = toBinary(ReadWithinArgsSchema, create(ReadWithinArgsSchema, { widgetId, millis }));
     try {
-      const bytes = await loaded().api_bones__LabelWatch.api_bones__LabelWatch__read_within(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
+      const bytes = await (loaded(), api_bones__LabelWatch).api_bones__LabelWatch__read_within(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
       return fromBinary(BytesValueSchema, bytes).value;
     } catch (rejection) {
       throw mapError(rejection);
@@ -353,7 +353,7 @@ export class LabelWatch {
     const ctx = callCtx(opts?.signal);
     const request = toBinary(ReadCardArgsSchema, create(ReadCardArgsSchema, { widgetId }));
     try {
-      const bytes = await loaded().api_bones__LabelWatch.api_bones__LabelWatch__read_card(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
+      const bytes = await (loaded(), api_bones__LabelWatch).api_bones__LabelWatch__read_card(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
       return fromBinary(WidgetSchema, bytes);
     } catch (rejection) {
       throw mapError(rejection);
@@ -363,7 +363,7 @@ export class LabelWatch {
 
 const WidgetViewFinalizer = /*#__PURE__*/ new FinalizationRegistry<Uint8Array>((handle) => {
   try {
-    loaded().api_bones__WidgetView.__api_bones_sdk_free(handle);
+    (loaded(), api_bones__WidgetView).__api_bones_sdk_free(handle);
   } catch {
     // A finalizer has no caller to tell.
   }
@@ -380,7 +380,7 @@ export class WidgetView {
   free(): void {
     WidgetViewFinalizer.unregister(this);
     try {
-      loaded().api_bones__WidgetView.__api_bones_sdk_free(handleOf(this));
+      (loaded(), api_bones__WidgetView).__api_bones_sdk_free(handleOf(this));
     } catch (rejection) {
       throw mapError(rejection);
     }
@@ -393,7 +393,7 @@ export class WidgetView {
   name(): string {
     const request = toBinary(EmptySchema, create(EmptySchema));
     try {
-      const bytes = loaded().api_bones__WidgetView.api_bones__WidgetView__name(handleOf(this), request);
+      const bytes = (loaded(), api_bones__WidgetView).api_bones__WidgetView__name(handleOf(this), request);
       return fromBinary(StringValueSchema, bytes).value;
     } catch (rejection) {
       throw mapError(rejection);
@@ -403,7 +403,7 @@ export class WidgetView {
   label(): Label {
     const request = toBinary(EmptySchema, create(EmptySchema));
     try {
-      const bytes = loaded().api_bones__WidgetView.api_bones__WidgetView__label(handleOf(this), request);
+      const bytes = (loaded(), api_bones__WidgetView).api_bones__WidgetView__label(handleOf(this), request);
       return new Label(bytes);
     } catch (rejection) {
       throw mapError(rejection);
@@ -413,7 +413,7 @@ export class WidgetView {
   kindIs(kind: string): boolean {
     const request = toBinary(KindIsArgsSchema, create(KindIsArgsSchema, { kind }));
     try {
-      const bytes = loaded().api_bones__WidgetView.api_bones__WidgetView__kind_is(handleOf(this), request);
+      const bytes = (loaded(), api_bones__WidgetView).api_bones__WidgetView__kind_is(handleOf(this), request);
       return fromBinary(BoolValueSchema, bytes).value;
     } catch (rejection) {
       throw mapError(rejection);
@@ -424,7 +424,7 @@ export class WidgetView {
     const ctx = callCtx(opts?.signal);
     const request = toBinary(EmptySchema, create(EmptySchema));
     try {
-      const bytes = await loaded().api_bones__WidgetView.api_bones__WidgetView__reload(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
+      const bytes = await (loaded(), api_bones__WidgetView).api_bones__WidgetView__reload(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
       return new WidgetView(bytes);
     } catch (rejection) {
       throw mapError(rejection);
@@ -435,7 +435,7 @@ export class WidgetView {
     const ctx = callCtx(opts?.signal);
     const request = toBinary(WatchArgsSchema, create(WatchArgsSchema, { ticks }));
     return iterableOf<Tick>(
-      () => loaded().api_bones__WidgetView.api_bones__WidgetView__watch(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal),
+      () => (loaded(), api_bones__WidgetView).api_bones__WidgetView__watch(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal),
       (bytes) => fromBinary(TickSchema, bytes),
       mapError,
     );
@@ -444,7 +444,7 @@ export class WidgetView {
   closeWatches(): void {
     const request = toBinary(EmptySchema, create(EmptySchema));
     try {
-      loaded().api_bones__WidgetView.api_bones__WidgetView__close_watches(handleOf(this), request);
+      (loaded(), api_bones__WidgetView).api_bones__WidgetView__close_watches(handleOf(this), request);
     } catch (rejection) {
       throw mapError(rejection);
     }
@@ -453,7 +453,7 @@ export class WidgetView {
 
 const LabelFinalizer = /*#__PURE__*/ new FinalizationRegistry<Uint8Array>((handle) => {
   try {
-    loaded().api_bones__Label.__api_bones_sdk_free(handle);
+    (loaded(), api_bones__Label).__api_bones_sdk_free(handle);
   } catch {
     // A finalizer has no caller to tell.
   }
@@ -470,7 +470,7 @@ export class Label {
   free(): void {
     LabelFinalizer.unregister(this);
     try {
-      loaded().api_bones__Label.__api_bones_sdk_free(handleOf(this));
+      (loaded(), api_bones__Label).__api_bones_sdk_free(handleOf(this));
     } catch (rejection) {
       throw mapError(rejection);
     }
@@ -483,7 +483,7 @@ export class Label {
   text(): string {
     const request = toBinary(EmptySchema, create(EmptySchema));
     try {
-      const bytes = loaded().api_bones__Label.api_bones__Label__text(handleOf(this), request);
+      const bytes = (loaded(), api_bones__Label).api_bones__Label__text(handleOf(this), request);
       return fromBinary(StringValueSchema, bytes).value;
     } catch (rejection) {
       throw mapError(rejection);
@@ -492,10 +492,10 @@ export class Label {
 }
 
 export class EventsClient {
-  readonly #wasm: glue.api_bones__EventsClient;
+  readonly #wasm: api_bones__EventsClient;
 
   /** Built by `apiBonesSdk`; not for callers. */
-  constructor(wasm: glue.api_bones__EventsClient) {
+  constructor(wasm: api_bones__EventsClient) {
     this.#wasm = wasm;
   }
 
@@ -521,11 +521,11 @@ export class EventsClient {
 
   /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
   static open(session: SdkSession, opts?: ApiBonesSdkOptions): EventsClient {
-    const wasm = loaded();
+    loaded();
     const baseUrl = opts?.baseUrl ?? pageOrigin();
     try {
       const host = hostOf(session, sink);
-      return new EventsClient(wasm.api_bones__EventsClient.api_bones__EventsClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));
+      return new EventsClient(api_bones__EventsClient.api_bones__EventsClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));
     } catch (rejection) {
       throw mapError(rejection);
     }
@@ -534,7 +534,7 @@ export class EventsClient {
 
 const HeldCredentialFinalizer = /*#__PURE__*/ new FinalizationRegistry<Uint8Array>((handle) => {
   try {
-    loaded().api_bones__HeldCredential.__api_bones_sdk_free(handle);
+    (loaded(), api_bones__HeldCredential).__api_bones_sdk_free(handle);
   } catch {
     // A finalizer has no caller to tell.
   }
@@ -552,7 +552,7 @@ export const HeldCredential = /*#__PURE__*/ (() =>
   free(): void {
     HeldCredentialFinalizer.unregister(this);
     try {
-      loaded().api_bones__HeldCredential.__api_bones_sdk_free(handleOf(this));
+      (loaded(), api_bones__HeldCredential).__api_bones_sdk_free(handleOf(this));
     } catch (rejection) {
       throw mapError(rejection);
     }
@@ -565,7 +565,7 @@ export const HeldCredential = /*#__PURE__*/ (() =>
   subject(): string {
     const request = toBinary(EmptySchema, create(EmptySchema));
     try {
-      const bytes = loaded().api_bones__HeldCredential.api_bones__HeldCredential__subject(handleOf(this), request);
+      const bytes = (loaded(), api_bones__HeldCredential).api_bones__HeldCredential__subject(handleOf(this), request);
       return fromBinary(StringValueSchema, bytes).value;
     } catch (rejection) {
       throw mapError(rejection);
@@ -573,14 +573,14 @@ export const HeldCredential = /*#__PURE__*/ (() =>
   }
 
   [credentialAnswer](refresh: boolean, signal: AbortSignal): Promise<Uint8Array> {
-    return (loaded().api_bones__HeldCredential__api_bones_sdk_credential.answer(handleOf(this), refresh, signal) as Promise<Uint8Array>).catch((rejection: unknown) => {
+    return ((loaded(), api_bones__HeldCredential__api_bones_sdk_credential).answer(handleOf(this), refresh, signal) as Promise<Uint8Array>).catch((rejection: unknown) => {
       throw mapError(rejection);
     });
   }
 
   [credentialPeers](): Uint8Array {
     try {
-      return loaded().api_bones__HeldCredential__api_bones_sdk_credential.peers(handleOf(this)) as Uint8Array;
+      return (loaded(), api_bones__HeldCredential__api_bones_sdk_credential).peers(handleOf(this)) as Uint8Array;
     } catch (rejection) {
       throw mapError(rejection);
     }
@@ -590,7 +590,7 @@ export type HeldCredential = InstanceType<typeof HeldCredential>;
 
 const PinnedCredentialFinalizer = /*#__PURE__*/ new FinalizationRegistry<Uint8Array>((handle) => {
   try {
-    loaded().api_bones__PinnedCredential.__api_bones_sdk_free(handle);
+    (loaded(), api_bones__PinnedCredential).__api_bones_sdk_free(handle);
   } catch {
     // A finalizer has no caller to tell.
   }
@@ -608,7 +608,7 @@ export const PinnedCredential = /*#__PURE__*/ (() =>
   free(): void {
     PinnedCredentialFinalizer.unregister(this);
     try {
-      loaded().api_bones__PinnedCredential.__api_bones_sdk_free(handleOf(this));
+      (loaded(), api_bones__PinnedCredential).__api_bones_sdk_free(handleOf(this));
     } catch (rejection) {
       throw mapError(rejection);
     }
@@ -621,21 +621,21 @@ export const PinnedCredential = /*#__PURE__*/ (() =>
   repin(peers: readonly (string)[]): void {
     const request = toBinary(RepinArgsSchema, create(RepinArgsSchema, { peers: [...peers] }));
     try {
-      loaded().api_bones__PinnedCredential.api_bones__PinnedCredential__repin(handleOf(this), request);
+      (loaded(), api_bones__PinnedCredential).api_bones__PinnedCredential__repin(handleOf(this), request);
     } catch (rejection) {
       throw mapError(rejection);
     }
   }
 
   [credentialAnswer](refresh: boolean, signal: AbortSignal): Promise<Uint8Array> {
-    return (loaded().api_bones__PinnedCredential__api_bones_sdk_credential.answer(handleOf(this), refresh, signal) as Promise<Uint8Array>).catch((rejection: unknown) => {
+    return ((loaded(), api_bones__PinnedCredential__api_bones_sdk_credential).answer(handleOf(this), refresh, signal) as Promise<Uint8Array>).catch((rejection: unknown) => {
       throw mapError(rejection);
     });
   }
 
   [credentialPeers](): Uint8Array {
     try {
-      return loaded().api_bones__PinnedCredential__api_bones_sdk_credential.peers(handleOf(this)) as Uint8Array;
+      return (loaded(), api_bones__PinnedCredential__api_bones_sdk_credential).peers(handleOf(this)) as Uint8Array;
     } catch (rejection) {
       throw mapError(rejection);
     }
@@ -644,10 +644,10 @@ export const PinnedCredential = /*#__PURE__*/ (() =>
 export type PinnedCredential = InstanceType<typeof PinnedCredential>;
 
 export class SessionClient {
-  readonly #wasm: glue.api_bones__SessionClient;
+  readonly #wasm: api_bones__SessionClient;
 
   /** Built by `apiBonesSdk`; not for callers. */
-  constructor(wasm: glue.api_bones__SessionClient) {
+  constructor(wasm: api_bones__SessionClient) {
     this.#wasm = wasm;
   }
 
@@ -695,11 +695,11 @@ export class SessionClient {
 
   /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
   static open(session: SdkSession, opts?: ApiBonesSdkOptions): SessionClient {
-    const wasm = loaded();
+    loaded();
     const baseUrl = opts?.baseUrl ?? pageOrigin();
     try {
       const host = hostOf(session, sink);
-      return new SessionClient(wasm.api_bones__SessionClient.api_bones__SessionClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));
+      return new SessionClient(api_bones__SessionClient.api_bones__SessionClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));
     } catch (rejection) {
       throw mapError(rejection);
     }
@@ -708,7 +708,7 @@ export class SessionClient {
 
 const SqlSessionFinalizer = /*#__PURE__*/ new FinalizationRegistry<Uint8Array>((handle) => {
   try {
-    loaded().api_bones__SqlSession.__api_bones_sdk_free(handle);
+    (loaded(), api_bones__SqlSession).__api_bones_sdk_free(handle);
   } catch {
     // A finalizer has no caller to tell.
   }
@@ -725,7 +725,7 @@ export class SqlSession {
   free(): void {
     SqlSessionFinalizer.unregister(this);
     try {
-      loaded().api_bones__SqlSession.__api_bones_sdk_free(handleOf(this));
+      (loaded(), api_bones__SqlSession).__api_bones_sdk_free(handleOf(this));
     } catch (rejection) {
       throw mapError(rejection);
     }
@@ -739,7 +739,7 @@ export class SqlSession {
     const ctx = callCtx(opts?.signal);
     const request = toBinary(ConnectSqlArgsSchema, create(ConnectSqlArgsSchema, { url, label }));
     try {
-      const bytes = await loaded().api_bones__SqlSession.api_bones__SqlSession__connect_sql(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
+      const bytes = await (loaded(), api_bones__SqlSession).api_bones__SqlSession__connect_sql(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
       return fromBinary(SqlOutcomeSchema, bytes);
     } catch (rejection) {
       throw mapError(rejection);
@@ -750,7 +750,7 @@ export class SqlSession {
     const ctx = callCtx(opts?.signal);
     const request = toBinary(QuerySqlArgsSchema, create(QuerySqlArgsSchema, { sql, params, withinMs }));
     try {
-      const bytes = await loaded().api_bones__SqlSession.api_bones__SqlSession__query_sql(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
+      const bytes = await (loaded(), api_bones__SqlSession).api_bones__SqlSession__query_sql(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
       return fromBinary(SqlOutcomeSchema, bytes);
     } catch (rejection) {
       throw mapError(rejection);
@@ -761,7 +761,7 @@ export class SqlSession {
     const ctx = callCtx(opts?.signal);
     const request = toBinary(EmptySchema, create(EmptySchema));
     try {
-      const bytes = await loaded().api_bones__SqlSession.api_bones__SqlSession__end_sql(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
+      const bytes = await (loaded(), api_bones__SqlSession).api_bones__SqlSession__end_sql(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
       return fromBinary(SqlOutcomeSchema, bytes);
     } catch (rejection) {
       throw mapError(rejection);
@@ -773,7 +773,7 @@ export class SqlSession {
 export function maxPageSize(): number {
   const request = toBinary(EmptySchema, create(EmptySchema));
   try {
-    const bytes = loaded().api_bones__NumbersClient.api_bones__NumbersClient__MAX_PAGE_SIZE(request);
+    const bytes = (loaded(), api_bones__NumbersClient).api_bones__NumbersClient__MAX_PAGE_SIZE(request);
     return fromBinary(UInt32ValueSchema, bytes).value;
   } catch (rejection) {
     throw mapError(rejection);
@@ -784,7 +784,7 @@ export function maxPageSize(): number {
 export function clamp(value: number, low: number, high: number): number {
   const request = toBinary(ClampArgsSchema, create(ClampArgsSchema, { value, low, high }));
   try {
-    const bytes = loaded().api_bones__NumbersClient.api_bones__NumbersClient__clamp(request);
+    const bytes = (loaded(), api_bones__NumbersClient).api_bones__NumbersClient__clamp(request);
     return fromBinary(UInt32ValueSchema, bytes).value;
   } catch (rejection) {
     throw mapError(rejection);
@@ -795,7 +795,7 @@ export function clamp(value: number, low: number, high: number): number {
 export function echoFields(name: string, quantity: number, active: boolean, ratio: number, offset: bigint, note: string, limit: number, serial: bigint): EightFields {
   const request = toBinary(EightFieldsSchema, create(EightFieldsSchema, { name, quantity, active, ratio, offset, note, limit, serial }));
   try {
-    const bytes = loaded().api_bones__NumbersClient.api_bones__NumbersClient__echo_fields(request);
+    const bytes = (loaded(), api_bones__NumbersClient).api_bones__NumbersClient__echo_fields(request);
     return sealRedacted(REDACTIONS, fromBinary(EightFieldsSchema, bytes));
   } catch (rejection) {
     throw mapError(rejection);
@@ -806,7 +806,7 @@ export function echoFields(name: string, quantity: number, active: boolean, rati
 export function sqlSession(): SqlSession {
   const request = toBinary(EmptySchema, create(EmptySchema));
   try {
-    const bytes = loaded().api_bones__sql_fixtures.api_bones__sql_fixtures__sql_session(request);
+    const bytes = (loaded(), api_bones__sql_fixtures).api_bones__sql_fixtures__sql_session(request);
     return new SqlSession(bytes);
   } catch (rejection) {
     throw mapError(rejection);
@@ -817,7 +817,7 @@ export function sqlSession(): SqlSession {
 export function doubled(value: number): number {
   const request = toBinary(DoubledArgsSchema, create(DoubledArgsSchema, { value }));
   try {
-    const bytes = loaded().api_bones__digits.api_bones__digits__doubled(request);
+    const bytes = (loaded(), api_bones__digits).api_bones__digits__doubled(request);
     return fromBinary(UInt32ValueSchema, bytes).value;
   } catch (rejection) {
     throw mapError(rejection);
@@ -827,18 +827,18 @@ export function doubled(value: number): number {
 /** Opens every client of the service as `session` says, all over one host; the base address is the page's own origin when omitted. */
 export async function apiBonesSdk(session: SdkSession, opts?: ApiBonesSdkOptions): Promise<ApiBonesSdk> {
   const baseUrl = opts?.baseUrl ?? pageOrigin();
-  const wasm = await init();
+  await init();
   try {
     const host = hostOf(session, sink);
     return {
-      numbersClient: new NumbersClient(wasm.api_bones__NumbersClient.api_bones__NumbersClient__new(baseUrl, host, toBinary(NumbersOptionsSchema, create(NumbersOptionsSchema, { defaultPageSize: opts?.defaultPageSize })), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),
-      widgetsClient: new WidgetsClient(wasm.api_bones__WidgetsClient.api_bones__WidgetsClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),
-      eventsClient: new EventsClient(wasm.api_bones__EventsClient.api_bones__EventsClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),
-      sessionClient: new SessionClient(wasm.api_bones__SessionClient.api_bones__SessionClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),
+      numbersClient: new NumbersClient(api_bones__NumbersClient.api_bones__NumbersClient__new(baseUrl, host, toBinary(NumbersOptionsSchema, create(NumbersOptionsSchema, { defaultPageSize: opts?.defaultPageSize })), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),
+      widgetsClient: new WidgetsClient(api_bones__WidgetsClient.api_bones__WidgetsClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),
+      eventsClient: new EventsClient(api_bones__EventsClient.api_bones__EventsClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),
+      sessionClient: new SessionClient(api_bones__SessionClient.api_bones__SessionClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),
   halved(value: number): number {
     const request = toBinary(DoubledArgsSchema, create(DoubledArgsSchema, { value }));
     try {
-      const bytes = loaded().api_bones__entry_digits.api_bones__entry_digits__halved(request);
+      const bytes = (loaded(), api_bones__entry_digits).api_bones__entry_digits__halved(request);
       return fromBinary(UInt32ValueSchema, bytes).value;
     } catch (rejection) {
       throw mapError(rejection);

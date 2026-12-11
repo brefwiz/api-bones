@@ -105,9 +105,16 @@ describe("static import graph", () => {
   it("loads neither Connect nor protobuf to render an error", () => {
     expect(builtPackageImports(join(src, "error-localization.ts"))).toEqual([
       "@brefwiz/api-bones-i18n",
-      "@formatjs/icu-messageformat-parser",
-      "intl-messageformat",
     ]);
+  });
+
+  it("depends on no third-party message formatter", () => {
+    const pkg = JSON.parse(readFileSync(join(src, "..", "package.json"), "utf8")) as Record<string, object | undefined>;
+    for (const section of ["dependencies", "peerDependencies", "devDependencies"]) {
+      const names = Object.keys(pkg[section] ?? {});
+      expect(names).not.toContain("intl-messageformat");
+      expect(names).not.toContain("@formatjs/icu-messageformat-parser");
+    }
   });
 
   it("keeps every catalog but English out of the barrel's eager graph", () => {
@@ -123,6 +130,6 @@ describe("static import graph", () => {
     const graph = (entry: string) => staticGraph(join(i18nSrc, entry), i18nSrc);
     expect(graph("locale.ts")).toEqual(["locale.ts"]);
     expect(graph("negotiate.ts")).toEqual(["locale.ts", "negotiate.ts"]);
-    expect(graph("index.ts")).toEqual(["index.ts", "locale.ts", "negotiate.ts"]);
+    expect(graph("index.ts")).toEqual(["format.ts", "index.ts", "locale.ts", "negotiate.ts"]);
   });
 });

@@ -26,6 +26,7 @@ sdk-m-env_answer = []
 sdk-m-get = []
 sdk-m-is_empty = []
 sdk-m-open_session_as = []
+sdk-m-open_session_over = []
 sdk-m-set = []
 sdk-sdk-call-env = []
 sdk-sdk-npm-bin = []
@@ -41,12 +42,13 @@ testkit = ["api-bones-sdk/testkit"]
 api-bones-batch = { path = "../../api-bones-batch" }
 api-bones-sdk = { path = "../../api-bones-sdk" }
 api-bones-sdk-macros = { path = "../../api-bones-sdk-macros" }
+# The peer SDK a Rust caller opens on the credential object, and whose session
+# client this module calls through. Without its `wasm` feature a wasm wrapper
+# links no export of the peer: TypeScript opens the peer's package.
+api-bones-test-service-l2 = { path = "../l2" }
 buffa = "0.9"
 
-# The peer SDK a Rust caller opens on the credential object. A wasm wrapper
-# links no other crate's exports: TypeScript opens the peer's package.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-api-bones-test-service-l2 = { path = "../l2" }
 api-bones-sdk-ffi = { path = "../../api-bones-sdk-ffi", optional = true }
 uniffi = { version = "0.31", features = ["tokio"], optional = true }
 

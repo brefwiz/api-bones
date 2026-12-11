@@ -73,10 +73,9 @@ fn a_testkit_command_runs_only_a_testkit_export_on_an_object_the_lane_keeps() {
     ] {
         assert!(method.contains(refusal), "{refusal}: {method}");
     }
-    assert!(
-        method.find("o.export)) return") < method.find("W.init()"),
-        "{method}"
-    );
+    let refused = method.find("o.export)) return").expect("the refusal");
+    let loaded = method.find("await laneGlue()").expect("the module load");
+    assert!(refused < loaded, "{method}");
 }
 
 #[test]
@@ -212,10 +211,12 @@ fn reset_replaces_the_wrapper_instance_and_answers_unit() {
     ));
     assert!(committed.contains("        case \"reset\":\n          return await this.reset();"));
     assert!(
-        committed
-            .contains("(await W.init()) as unknown as { __testkit_clear_revisions: () => void };")
+        committed.contains(
+            "(await laneGlue()) as unknown as { __testkit_clear_revisions: () => void };"
+        )
     );
     assert!(committed.contains("glue.__testkit_clear_revisions();"));
+    assert!(committed.contains("  await W.init();\n  for (const url of chunkUrls) {\n"));
 }
 
 #[test]

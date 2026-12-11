@@ -725,9 +725,19 @@ async function renewInstance(): Promise<void> {
   const imported: string[] = [];
   chunkUrls = imported;
   W = await freshInstance<typeof Pkg>(@ENTRY@, { onImport: (url) => imported.push(url) });
-  // `init` hands back the wasm module of this instance. The one call outside the declared surface: the export exists only in the module built for the lane.
-  const glue = (await W.init()) as unknown as { __testkit_clear_revisions: () => void };
+  // The one call outside the declared surface: the export exists only in the module built for the lane.
+  const glue = (await laneGlue()) as unknown as { __testkit_clear_revisions: () => void };
   glue.__testkit_clear_revisions();
+}
+
+/** The wasm module of the current instance, loaded: of the modules the instance imported, the one that exports what the module built for the lane adds. `init` and the declared surface hand it to no caller. */
+async function laneGlue(): Promise<Record<string, unknown>> {
+  await W.init();
+  for (const url of chunkUrls) {
+    const module = (await import(url)) as Record<string, unknown>;
+    if (typeof module["__testkit_clear_revisions"] === "function") return module;
+  }
+  throw new Error("no module of the wrapper instance exports `__testkit_clear_revisions`");
 }
 
 /** The catalog chunks the current instance imported, counted by `<emitter>/<locale>`. */
@@ -939,7 +949,7 @@ async function importedChunks(): Promise<Record<string, number>> {
     const found = this.#objects.has(o.object) ? this.#clients.get(o.object) : undefined;
     if (found === undefined) return unsupported(`testkit object ${o.object}`);
     if (!/^__testkit_[a-z0-9_]+$/.test(o.export)) return unsupported(`testkit export ${o.export}`);
-    const glue = (await W.init()) as unknown as Record<string, unknown>;
+    const glue = await laneGlue();
     const run = glue[o.export];
     const handles = (globalThis as unknown as Record<symbol, WeakMap<object, Uint8Array> | undefined>)[Symbol.for("@brefwiz/api-bones-sdk/object-handles")];
     const handle = handles?.get(found.client as object);

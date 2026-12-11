@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering}
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
-use api_bones::connect::{ErrorInfo, with_error_info};
+use api_bones::connect::{ConnectCode, ErrorInfo, with_error_info};
 use api_bones_batch::{Credential, CredentialAsk, Identity};
 use api_bones_contract_rust::{
     BatchGetWidgetsRequest, BatchGetWidgetsResponse, EventsServiceExt, GetWidgetRequest,
@@ -41,6 +41,7 @@ use connectrpc::{
 };
 use cucumber::{given, then, when};
 use http::{HeaderMap, HeaderValue};
+use serde_json::Value;
 
 #[path = "steps/catalogs.rs"]
 mod catalogs;
@@ -50,6 +51,8 @@ mod first_page;
 mod fleet;
 #[path = "steps/host_capability.rs"]
 mod host_capability;
+#[path = "steps/jar.rs"]
+mod jar;
 #[path = "steps/list_collect.rs"]
 mod list_collect;
 #[path = "steps/locale.rs"]
@@ -743,6 +746,8 @@ pub struct SdkCallWorld {
     fleet_base: Option<String>,
     /// Refusals recorded by attempt steps and not yet asserted.
     pub refusals: brefwiz_cucumber_steps::Refusals,
+    /// The fixture server of a call refused over a cookie jar.
+    jar: jar::JarServer,
 }
 
 brefwiz_cucumber_steps::refusal_ledger!(SdkCallWorld, refusals);
@@ -2754,6 +2759,54 @@ fn when_asks_with_env(world: &mut SdkCallWorld) {
     world.static_answer = Some(api_bones_test_service_opener::fixtures::env_answer(
         api_bones_sdk::call::CallEnv::anonymous(),
     ));
+}
+
+#[when(
+    expr = "the caller asks the package a question that takes its env over a cookie jar of the page origin {string}"
+)]
+fn when_asks_with_env_over_a_jar(world: &mut SdkCallWorld, origin: String) {
+    let jar = api_bones_sdk::call::CookieJar::new(&origin).expect("the origin takes a jar");
+    world.static_answer = Some(api_bones_test_service_opener::fixtures::env_answer(
+        CallEnv::anonymous().with_cookie_jar(Some(jar)),
+    ));
+}
+
+#[when(
+    expr = "{string} asks through the opener package to open a session over a jar of the page origin {string}"
+)]
+async fn when_asks_the_opener_off_the_jars_origin(
+    world: &mut SdkCallWorld,
+    _name: String,
+    origin: String,
+) {
+    let base_url = world.jar.base_url().await;
+    world.refusal = api_bones_test_service_opener::fixtures::open_session_over(
+        base_url,
+        jar::env_over_a_jar(&origin),
+    )
+    .await
+    .err();
+}
+
+#[then(expr = "{string} is refused the opener session as invalid_argument")]
+fn is_refused_the_opener_session(world: &mut SdkCallWorld, _name: String) {
+    let refused = world.refusal.as_ref().expect("the client is refused");
+    assert_eq!(refused.connect_code, ConnectCode::InvalidArgument);
+}
+
+#[then(expr = "the refused opener session of {string} names the page origin {string}")]
+fn the_refused_opener_session_names_the_page_origin(
+    world: &mut SdkCallWorld,
+    _name: String,
+    origin: String,
+) {
+    let message = &world.refusal.as_ref().expect("a refusal").message;
+    assert!(message.contains(&origin), "{message}");
+}
+
+#[then(expr = "no request reached the server behind the refused opener session")]
+async fn no_request_reached_the_openers_server(world: &mut SdkCallWorld) {
+    assert_eq!(world.jar.seen().await, Vec::<Value>::new());
 }
 
 #[when(expr = "the caller halves {int} through the SDK entry")]

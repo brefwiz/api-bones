@@ -91,6 +91,13 @@ pub trait Tools {
     ///
     /// A file that cannot be read.
     fn read(&self, path: &Path) -> anyhow::Result<Vec<u8>>;
+
+    /// Replaces the file at `path` with `bytes`.
+    ///
+    /// # Errors
+    ///
+    /// A file that cannot be written.
+    fn write(&self, path: &Path, bytes: &[u8]) -> anyhow::Result<()>;
 }
 
 /// The toolchain installed on this machine.
@@ -108,6 +115,10 @@ impl Tools for System {
 
     fn read(&self, path: &Path) -> anyhow::Result<Vec<u8>> {
         std::fs::read(path).with_context(|| format!("cannot read {}", path.display()))
+    }
+
+    fn write(&self, path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+        std::fs::write(path, bytes).with_context(|| format!("cannot write {}", path.display()))
     }
 }
 
@@ -172,6 +183,52 @@ pub fn run_build(
     )
 }
 
+/// The glue as wasm-bindgen wrote it, made droppable by a bundler, so a class a
+/// page does not import goes with its finalizer registry: `[Symbol.dispose]`,
+/// assigned to the prototype after the class, is declared in the class body,
+/// and the registry's construction is marked pure.
+fn droppable(glue: &str) -> anyhow::Result<String> {
+    let mut disposable = BTreeSet::new();
+    let mut kept = Vec::new();
+    for line in glue.split_inclusive('\n') {
+        match disposed_class(line.trim_end()) {
+            Some(class) => {
+                disposable.insert(class);
+            }
+            None => kept.push(line),
+        }
+    }
+    let mut out = String::with_capacity(glue.len());
+    for line in kept {
+        out.push_str(&line.replace(
+            ": new FinalizationRegistry(",
+            ": /*#__PURE__*/ new FinalizationRegistry(",
+        ));
+        let declared = line
+            .trim_end()
+            .trim_start_matches("export ")
+            .strip_prefix("class ")
+            .and_then(|rest| rest.strip_suffix(" {"));
+        if declared.is_some_and(|class| disposable.remove(class)) {
+            out.push_str("    [Symbol.dispose]() { this.free(); }\n");
+        }
+    }
+    ensure!(
+        disposable.is_empty(),
+        "the glue disposes of classes it does not declare: {}",
+        disposable.into_iter().collect::<Vec<_>>().join(", ")
+    );
+    Ok(out)
+}
+
+/// The class whose `[Symbol.dispose]` `line` assigns after its declaration.
+fn disposed_class(line: &str) -> Option<&str> {
+    let (class, assigned) = line
+        .strip_prefix("if (Symbol.dispose) ")?
+        .split_once(".prototype[Symbol.dispose] = ")?;
+    (assigned.strip_suffix(".prototype.free;") == Some(class)).then_some(class)
+}
+
 /// Compiles the wasm module of `krate` with `features` on, binds it into
 /// `source` and optimises it; answers the digest of the module.
 fn module(
@@ -227,6 +284,9 @@ fn module(
         ],
         dir: None,
     })?;
+    let script = source.join(format!("{glue}.js"));
+    let written = String::from_utf8(tools.read(&script)?).context("the glue is not UTF-8")?;
+    tools.write(&script, droppable(&written)?.as_bytes())?;
     // A missing wasm-opt is a failed build, never a skipped step: the module
     // that ships is the one the size probe built.
     let bound = source.join(format!("{glue}_bg.wasm"));
@@ -472,6 +532,10 @@ mod tests {
             }
             Ok(OPTIMISED.to_vec())
         }
+
+        fn write(&self, _path: &Path, _bytes: &[u8]) -> anyhow::Result<()> {
+            Ok(())
+        }
     }
 
     /// The generator replaced the tracked manifest with the one it writes.
@@ -623,6 +687,39 @@ mod tests {
         let refused = built.expect_err("leaked").to_string();
         assert!(refused.contains("`svc__Widgets__seed_state`"), "{refused}");
         assert!(!out.join(SOURCE_DIR).join("client.ts").exists());
+    }
+
+    #[test]
+    fn the_glue_declares_dispose_in_the_class_and_marks_its_registry_pure() {
+        let written = "export class a__B {\n    free() {}\n}\nif (Symbol.dispose) a__B.prototype[Symbol.dispose] = a__B.prototype.free;\n\nclass C {\n}\nconst a__BFinalization = (typeof FinalizationRegistry === 'undefined')\n    ? { register: () => {}, unregister: () => {} }\n    : new FinalizationRegistry(ptr => wasm.__wbg_b_free(ptr, 1));\n";
+        assert_eq!(
+            droppable(written).expect("glue"),
+            "export class a__B {\n    [Symbol.dispose]() { this.free(); }\n    free() {}\n}\n\nclass C {\n}\nconst a__BFinalization = (typeof FinalizationRegistry === 'undefined')\n    ? { register: () => {}, unregister: () => {} }\n    : /*#__PURE__*/ new FinalizationRegistry(ptr => wasm.__wbg_b_free(ptr, 1));\n"
+        );
+    }
+
+    #[test]
+    fn a_dispose_of_a_class_the_glue_does_not_declare_fails_the_build() {
+        let refused = droppable(
+            "if (Symbol.dispose) Gone.prototype[Symbol.dispose] = Gone.prototype.free;\n",
+        )
+        .expect_err("no class");
+        assert!(refused.to_string().ends_with(": Gone"), "{refused}");
+    }
+
+    #[test]
+    fn the_system_writes_a_file_and_names_one_it_cannot() {
+        let dir = scratch("write");
+        std::fs::create_dir_all(&dir).expect("a directory");
+        let file = dir.join("glue.js");
+        System.write(&file, b"glue").expect("written");
+        assert_eq!(System.read(&file).expect("read"), b"glue");
+        let refused = System.write(&dir, b"glue").expect_err("a directory");
+        assert!(
+            refused.to_string().starts_with("cannot write "),
+            "{refused}"
+        );
+        std::fs::remove_dir_all(&dir).expect("cleaned");
     }
 
     #[test]
@@ -877,17 +974,22 @@ mod tests {
         assert_eq!(
             tools.read.borrow().as_slice(),
             [
+                published.join("api_bones_test_service_l2.js"),
                 published.join("api_bones_test_service_l2_bg.wasm"),
                 published.join("api_bones_test_service_l2.js"),
                 published.join("api_bones_test_service_l2.d.ts"),
+                out.join(TEST_ONLY_DIR)
+                    .join(SOURCE_DIR)
+                    .join("api_bones_test_service_l2.js"),
                 out.join(TEST_ONLY_DIR)
                     .join(SOURCE_DIR)
                     .join("api_bones_test_service_l2_bg.wasm"),
                 published.join("api_bones_test_service_l2_bg.wasm"),
                 published.join("api_bones_test_service_l2.js"),
             ],
-            "each module is read after wasm-opt, from where wasm-opt wrote it, the published \
-             declarations for a leak, and the published module and glue for their size"
+            "each glue is read after wasm-bindgen, each module after wasm-opt, from where it \
+             wrote it, the published declarations for a leak, and the published module and \
+             glue for their size"
         );
         let init = std::fs::read_to_string(out.join(SOURCE_DIR).join("init.ts")).expect("init.ts");
         assert!(

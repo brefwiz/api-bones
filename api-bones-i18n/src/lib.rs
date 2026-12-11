@@ -15,6 +15,7 @@ mod format;
 mod frames;
 mod locale;
 mod localize;
+mod parse;
 pub mod states;
 #[cfg(test)]
 mod test_support;
