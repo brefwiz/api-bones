@@ -529,10 +529,15 @@ export class Judge {
     Judge.#holds(`\`${of}\``, Judge.#fieldsOf(out, of), JSON.parse(fields));
   }
 
-  static values(out: Outcomes, of: string, each: string): void {
+  /** With `answered`, that many calls were answered and the one after them, the last, was refused. */
+  static values(out: Outcomes, of: string, each: string, answered?: number): void {
     const all = out.shown(of)["of"] as Obj[] | undefined;
-    if (!Array.isArray(all)) throw new AssertionError({ message: `\`${of}\` is not concurrent calls` });
-    for (const one of all) Judge.#holds(`\`${of}\``, one["fields"], JSON.parse(each));
+    if (!Array.isArray(all)) throw new AssertionError({ message: `\`${of}\` is not a list of calls` });
+    if (answered !== undefined) {
+      if (all.at(-1)?.["kind"] !== "refused") throw new AssertionError({ message: `the last call of \`${of}\` was not refused` });
+      Judge.#same("calls before the refusal", all.length - 1, answered);
+    }
+    for (const one of all.slice(0, answered)) Judge.#holds(`\`${of}\``, one["fields"], JSON.parse(each));
   }
 
   static static(out: Outcomes, of: string, eq: string): void {

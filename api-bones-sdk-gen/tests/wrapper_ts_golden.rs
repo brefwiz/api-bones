@@ -523,12 +523,33 @@ fn size_reports_the_schema_and_the_byte_count() {
         .arg(dir.join("ts"))
         .output()
         .expect("the generator runs");
-    fs::remove_dir_all(&dir).expect("cleaned");
     assert!(
         output.status.success(),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    let recorded = Command::new(env!("CARGO_BIN_EXE_api-bones-sdk-gen"))
+        .args(["wrapper", "size", "--crate-name", "numbers", "--wasm"])
+        .arg(dir.join("m.wasm"))
+        .arg("--glue")
+        .arg(dir.join("glue.js"))
+        .arg("--typescript")
+        .arg(dir.join("ts"))
+        .arg("--record")
+        .arg(&dir)
+        .output()
+        .expect("the generator runs");
+    assert!(
+        recorded.status.success(),
+        "{}",
+        String::from_utf8_lossy(&recorded.stderr)
+    );
+    assert!(recorded.stdout.is_empty());
+    assert_eq!(
+        fs::read(dir.join("sdk-size.json")).expect("a record"),
+        output.stdout
+    );
+    fs::remove_dir_all(&dir).expect("cleaned");
     let document: serde_json::Value =
         serde_json::from_slice(&output.stdout).expect("a JSON document");
     assert_eq!(document["schema"], "api-bones.sdk-size/v1");

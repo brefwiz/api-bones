@@ -808,6 +808,32 @@ fn directory(package: &str) -> String {
     package.replace('.', "/")
 }
 
+/// Where the `open` of the client `ty` goes in its class.
+fn opener_mark(ty: &str) -> String {
+    format!("@OPEN {ty}@")
+}
+
+/// The `open` of the client `ty` and its surface lines: that client alone,
+/// with the entry's options `options_ty` when it has options of its own.
+fn client_opener_kt(
+    ty: &str,
+    ffi: &str,
+    options_ty: Option<&str>,
+    bytes: &str,
+) -> (String, String) {
+    let options = options_ty.map_or_else(String::new, |options_ty| {
+        format!(", options: {options_ty} = {options_ty}()")
+    });
+    let signature = format!("fun open(host: FfiHost, baseUrl: String?{options}): {ty}");
+    let text = format!(
+        "\n    companion object {{\n        /** This client alone, opened against `baseUrl` as the entry opens it. */\n        {signature} =\n            try {{ {ty}({ffi}(baseUrl, GuardedHost(host), {bytes})) }} catch (e: FfiException) {{ throw e.toError() }}\n    }}\n"
+    );
+    (
+        text,
+        format!("    companion object {{\n        {signature}\n    }}\n"),
+    )
+}
+
 /// Every file of the package, in path order. An export of a surface that does
 /// not list the package, and a client left with no other export, are not part
 /// of it.
@@ -910,15 +936,17 @@ fn generate(
         }
         let _ = write!(
             classes,
-            "\nclass {} internal constructor(private val ffi: {ffi}) {{\n{}}}\n",
+            "\nclass {} internal constructor(private val ffi: {ffi}) {{\n{}{}}}\n",
             client.ty,
-            members.join("\n")
+            members.join("\n"),
+            opener_mark(&client.ty)
         );
         let _ = write!(
             surface,
-            "class {} {{\n{}}}\n",
+            "class {} {{\n{}{}}}\n",
             client.ty,
-            signatures.concat()
+            signatures.concat(),
+            opener_mark(&client.ty)
         );
         let options = match &client.options {
             Some(options) => {
@@ -972,6 +1000,14 @@ fn generate(
             "\n    val {property}: {ty} = try {{ {ty}({ffi}(baseUrl, hostGuard, {bytes})) }} catch (e: FfiException) {{ throw e.toError() }}"
         );
         let _ = writeln!(entry_surface, "    val {property}: {ty}");
+    }
+    for (_, ty, ffi, options) in &entry_clients {
+        let own = options.as_ref().map(|_| options_ty.as_str());
+        let bytes = options.as_deref().unwrap_or("ByteArray(0)");
+        let (text, signature) = client_opener_kt(ty, ffi, own, bytes);
+        let mark = opener_mark(ty);
+        classes = classes.replacen(&mark, &text, 1);
+        surface = surface.replacen(&mark, &signature, 1);
     }
     entry_surface.push_str("}\n");
     surface.insert_str(0, &format!("{options_surface}{entry_surface}"));

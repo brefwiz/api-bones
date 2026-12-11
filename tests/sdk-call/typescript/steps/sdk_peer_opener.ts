@@ -5,6 +5,7 @@
  */
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import { Given, Then, When } from "@cucumber/cucumber";
 import { init, openSessionAs } from "@brefwiz/api-bones-test-service-opener";
@@ -57,4 +58,14 @@ Then("the server read the bearer of {string} in {string} on {string}", async fun
 
 Then("the opener is refused with the platform code {string}", function (this: SdkCallWorld, platform: string) {
   assert.equal((this.refusal as { platform?: string } | undefined)?.platform, platform, `refused with ${String(this.refusal)}`);
+});
+
+Then("the opener package ships a module within 1 percent of the size it commits", function () {
+  const opener = new URL("../../../../api-bones-test-service-opener-ts/", import.meta.url);
+  const record = JSON.parse(readFileSync(new URL("sdk-size.json", opener), "utf8")) as { wasm: { raw: number } };
+  const shipped = readFileSync(new URL("dist/generated-l2/api_bones_test_service_opener_bg.wasm", opener)).length;
+  assert.ok(
+    Math.abs(shipped - record.wasm.raw) * 100 <= record.wasm.raw,
+    `the module ships ${shipped} bytes and sdk-size.json commits ${record.wasm.raw}`,
+  );
 });

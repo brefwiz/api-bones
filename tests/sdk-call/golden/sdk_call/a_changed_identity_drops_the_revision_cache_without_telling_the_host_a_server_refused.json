@@ -1,10 +1,10 @@
 {
   "schema": "bones.sdk.golden.v1",
   "recorded_by": "direct",
-  "program_sha256": "3870b2793fb60f59184c4f80fa4db5e2866456bf4c062d9a4edcb694d4a7de35",
-  "fixture_sha256": "12f4964fd7c963bfd0dce5c374ab2663360fe1b83562ff0e1ab4939458921ce1",
+  "program_sha256": "8f1b91953d42bc5d7db6fd422076623fe9b37128fc6c243b7e1b4f7d50ee36c6",
+  "fixture_sha256": "ad76c361a7954596b29acc01ce4f296d31269f3aba8453fceee6da45991a9e71",
   "feature": "sdk_call",
-  "line": 584,
+  "line": 595,
   "title": "A changed identity drops the revision cache without telling the host a server refused",
   "steps": [
     {

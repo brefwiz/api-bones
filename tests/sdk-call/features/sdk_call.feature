@@ -175,6 +175,17 @@ Feature: Every Layer 2 call runs through one helper
     And the server saw 1 request(s)
 
   @state:error
+  Scenario: Calls asked past the rate limit answer up to it and are then refused
+    Given the widgets server has the widget "w1" named "Anvil"
+    And the widgets server admits 2 requests then refuses the rest as resource exhausted with a Retry-After of 6 seconds
+    And the SDK caller is "ada" of organization "acme"
+    When the caller gets the widget "w1" through the SDK until one call is refused, at most 5 times
+    Then the 2 calls before the refusal each answered the widget "w1" named "Anvil"
+    And the call is refused with the platform code "RATE_LIMITED"
+    And the refusal names a wait of 6000 ms
+    And the server saw 3 request(s)
+
+  @state:error
   Scenario: A failure that is not transient is not asked again
     Given the widgets server has the widget "w1" named "Anvil"
     And the widgets server fails the first 2 requests as internal
@@ -917,9 +928,9 @@ Feature: Every Layer 2 call runs through one helper
     Given the widgets server has the widget "w1" named "Anvil"
     And the numbers server has the pages "1,2|3"
     And the SDK caller is "ada" of organization "acme"
-    When the caller opens the Api Bones SDK from the caller's session at the address of the server
-    And the caller gets the widget "w1" through the opened SDK
-    And the caller lists the numbers through the opened SDK
+    And the caller has opened the Api Bones SDK from the caller's session at the address of the server
+    And the caller has got the widget "w1" through the opened SDK
+    When the caller lists the numbers through the opened SDK
     Then the response is the widget "w1" named "Anvil"
     And the caller received the pages "1,2|3"
     And every request the server saw carried the caller's credential
@@ -1014,8 +1025,7 @@ Feature: Every Layer 2 call runs through one helper
     And the caller has opened a list of the numbers without fetching ahead through the SDK
     And the caller has read the first page of the list
     And the numbers server takes 10000 ms to answer each page
-    And a read of the next page of the list has reached the server as request 2
-    When the caller drops the list
+    When the caller reads the next page of the list and drops the list once that read has reached the server as request 2
     Then the pending read is refused with the code "CANCELED"
     And the server saw the request for cursor "c1" aborted before it answered
     And the server saw 2 request(s)
@@ -1024,8 +1034,7 @@ Feature: Every Layer 2 call runs through one helper
   Scenario: A call abandoned while the server holds it is aborted at the server
     Given the widgets server has the widget "w1" named "Anvil"
     And the SDK caller is "ada" of organization "acme"
-    And a call of the widget "w1" has reached the server as request 1
-    When the caller abandons the pending call
+    When the caller calls the widget "w1" and abandons the call once it has reached the server as request 1
     Then the pending call ends abandoned
     And the server saw the call to "WidgetsService/GetWidget" aborted before it answered
     And the server saw 1 request(s)

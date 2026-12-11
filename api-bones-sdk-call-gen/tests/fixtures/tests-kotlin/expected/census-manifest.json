@@ -1,11 +1,11 @@
 {
-  "schema": "bones.sdk.manifest.v1",
+  "schema": "bones.sdk.manifest.v2",
   "idioms": ["await", "list", "prefetch", "first_page", "resume_at", "batch", "stream", "cancel", "span", "drop", "gc", "host.credential", "host.anonymous", "host.unauthenticated", "host.span_start", "host.span_end", "pages", "items", "leave", "error.class", "error.format", "concurrent", "spawn", "cache"],
   "scope": {"f": ["kotlin", "rust"]},
   "scenarios": [
     {"feature": "f", "slug": "the_value_of_a_response_can_be_refuted", "title": "The value of a response can be refuted", "ops_expected": 5, "sdk_ops": 2, "canary": null,
-     "ops": [{"op": "fixture", "kind": "fixture", "idiom": null}, {"op": "host.caller", "kind": "host", "idiom": "host.credential"}, {"op": "open", "kind": "sdk", "idiom": null}, {"op": "call", "kind": "sdk", "idiom": "await"}, {"op": "expect.value", "kind": "expect", "idiom": null}]},
+     "ops": [{"op": "fixture", "kind": "fixture", "idiom": null, "step": 0, "when_block": null, "call": false}, {"op": "host.caller", "kind": "host", "idiom": "host.credential", "step": 1, "when_block": null, "call": false}, {"op": "open", "kind": "sdk", "idiom": null, "step": 2, "when_block": 0, "call": false}, {"op": "call", "kind": "sdk", "idiom": "await", "step": 2, "when_block": 0, "call": true}, {"op": "expect.value", "kind": "expect", "idiom": null, "step": 3, "when_block": null, "call": false}]},
     {"feature": "f", "slug": "the_value_of_a_response_is_read", "title": "The value of a response is read", "ops_expected": 5, "sdk_ops": 2, "canary": null,
-     "ops": [{"op": "fixture", "kind": "fixture", "idiom": null}, {"op": "host.caller", "kind": "host", "idiom": "host.credential"}, {"op": "open", "kind": "sdk", "idiom": null}, {"op": "call", "kind": "sdk", "idiom": "await"}, {"op": "expect.value", "kind": "expect", "idiom": null}]}
+     "ops": [{"op": "fixture", "kind": "fixture", "idiom": null, "step": 0, "when_block": null, "call": false}, {"op": "host.caller", "kind": "host", "idiom": "host.credential", "step": 1, "when_block": null, "call": false}, {"op": "open", "kind": "sdk", "idiom": null, "step": 2, "when_block": 0, "call": false}, {"op": "call", "kind": "sdk", "idiom": "await", "step": 2, "when_block": 0, "call": true}, {"op": "expect.value", "kind": "expect", "idiom": null, "step": 3, "when_block": null, "call": false}]}
   ]
 }

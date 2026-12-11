@@ -228,8 +228,8 @@ fn no_wrapper_api_takes_roots_pins_or_a_verifier() {
         .collect();
     assert_eq!(
         CLIENT.matches("baseUrl: String?").count(),
-        clients.len() + 1,
-        "the entry and each client of {clients:?} take the address once"
+        2 * clients.len() + 1,
+        "the entry, and each client of {clients:?} in its initializer and its `open`, take the address"
     );
 }
 

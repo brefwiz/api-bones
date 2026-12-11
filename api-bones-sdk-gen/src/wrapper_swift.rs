@@ -863,6 +863,9 @@ fn client_swift(
             ));
         } else if !client.module {
             blocks.push(init_swift(ctx, client, &options_ty)?);
+            let (text, signature) = opener_swift(client, &options_ty);
+            blocks.push(text);
+            surface.push_str(&signature);
         }
         for export in &client.exports {
             let wasm_name = export_name(ctx.service, ty, &export.method)?;
@@ -949,6 +952,26 @@ fn client_swift(
     let mut surface = ctx.header.clone();
     let _ = write!(surface, "\n{}", surface_blocks.join("\n"));
     Ok(Rendered { client, surface })
+}
+
+/// The static `open` of a client and its surface line: that client alone, with
+/// the entry's options `options_ty` when it has options of its own.
+fn opener_swift(client: &Client, options_ty: &str) -> (String, String) {
+    let ty = &client.ty;
+    let (param, argument) = if client.options.is_some() {
+        (
+            format!(", options: {options_ty} = {options_ty}()"),
+            ", options: options",
+        )
+    } else {
+        (String::new(), "")
+    };
+    let header =
+        format!("public static func open(host: FfiHost, baseUrl: String?{param}) throws -> {ty}");
+    let text = format!(
+        "    /// This client alone, opened against `baseUrl` as the entry opens it.\n    {header} {{\n        try {ty}(baseUrl: baseUrl, host: host{argument})\n    }}\n"
+    );
+    (text, format!("    {header}\n"))
 }
 
 /// The constructor of a client: the server's address and the host go to the

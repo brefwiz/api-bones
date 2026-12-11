@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Holds one generated native suite to the seven rules of green.
+"""Holds one generated native suite to the eight rules of green.
 
 Reads the `bones.sdk.evidence.v2` file a suite wrote and the committed
 `census-manifest.json` of its target, and prints every rule that does not hold.
@@ -16,7 +16,7 @@ import sys
 from typing import Any
 
 EVIDENCE_SCHEMA = "bones.sdk.evidence.v2"
-MANIFEST_SCHEMA = "bones.sdk.manifest.v1"
+MANIFEST_SCHEMA = "bones.sdk.manifest.v2"
 LANE_KIND = "generated-native"
 
 
@@ -111,6 +111,21 @@ def failures_of(text: str, manifest: dict[str, Any], manifest_text: str, target:
     digest = hashlib.sha256(manifest_text.encode()).hexdigest()
     if run.get("manifest_sha256") != digest:
         failures.append(f"rule 7: the run used the manifest {run.get('manifest_sha256')}, the committed one is {digest}")
+    # 8
+    lined = {(op.get("slug"), op.get("op_index")): op for op in lines["op"]}
+    for (_, slug), listed in canonical.items():
+        blocks = collections.defaultdict(list)
+        for index, op in enumerate(listed["ops"]):
+            if op.get("when_block") is not None:
+                blocks[op["when_block"]].append((index, op))
+        for block, ops in sorted(blocks.items()):
+            calls = [(index, op) for index, op in ops if op["call"]]
+            if len(calls) != 1:
+                failures.append(f"rule 8: {slug} When block {block} lists {len(calls)} export calls, not one")
+            for index, op in calls:
+                line = lined.get((slug, index))
+                if line is None or line["op"] != op["op"] or line["result"] != "pass":
+                    failures.append(f"rule 8: {slug} When block {block} did not pass its call {op['op']} at op {index}")
     # summary
     if len(lines["summary"]) != 1:
         failures.append(f"the evidence holds {len(lines['summary'])} summary lines, not one")

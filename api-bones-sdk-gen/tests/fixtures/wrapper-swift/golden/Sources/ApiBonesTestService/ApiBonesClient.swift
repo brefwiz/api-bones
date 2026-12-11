@@ -40,6 +40,11 @@ public final class NumbersClient: Sendable {
         }
     }
 
+    /// This client alone, opened against `baseUrl` as the entry opens it.
+    public static func open(host: FfiHost, baseUrl: String?, options: ApiBonesSdkOptions = ApiBonesSdkOptions()) throws -> NumbersClient {
+        try NumbersClient(baseUrl: baseUrl, host: host, options: options)
+    }
+
     public func list(pageSize: UInt32? = nil, prefetch: UInt8? = nil, trace: CallTrace? = nil) -> ListCall<Contract_Sdk_V1_Number> {
         let ffi = self.ffi
         return ListCall(
@@ -107,6 +112,11 @@ public final class WidgetsClient: Sendable {
         } catch {
             throw ApiBonesError.mapped(error)
         }
+    }
+
+    /// This client alone, opened against `baseUrl` as the entry opens it.
+    public static func open(host: FfiHost, baseUrl: String?) throws -> WidgetsClient {
+        try WidgetsClient(baseUrl: baseUrl, host: host)
     }
 
     public func getWidget(id: String, trace: CallTrace? = nil) async throws -> Contract_V1_Widget {
@@ -305,6 +315,11 @@ public final class EventsClient: Sendable {
         } catch {
             throw ApiBonesError.mapped(error)
         }
+    }
+
+    /// This client alone, opened against `baseUrl` as the entry opens it.
+    public static func open(host: FfiHost, baseUrl: String?) throws -> EventsClient {
+        try EventsClient(baseUrl: baseUrl, host: host)
     }
 
     public func watch(ticks: UInt32, trace: CallTrace? = nil) -> AsyncThrowingStream<Contract_V1_Tick, Error> {

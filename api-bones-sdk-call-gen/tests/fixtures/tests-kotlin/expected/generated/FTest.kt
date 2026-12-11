@@ -12,7 +12,7 @@ class FTest {
     companion object {
         @JvmStatic
         @BeforeClass
-        fun pin() = SdkCallKit.pin("e2139be0c5140601ee0b5fb2f87acc88f8863f0d212c4787d1ae99018573dbf6", "829910c32e0036188441424c51857715e5f3dc7aa62386567ca1f321d6460151")
+        fun pin() = SdkCallKit.pin("47d707dd3613dd7e7fcf051586ae455b13af7bcf3415a0905ef5d1db2a1ad487", "06dda820d4a64b033940cfced5fda10cd2946161fb11a0aabc5d927eb7834d57")
     }
 
     @Test

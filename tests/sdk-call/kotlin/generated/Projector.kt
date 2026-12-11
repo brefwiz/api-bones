@@ -411,10 +411,15 @@ object Judge {
 
     fun value(out: Outcomes, of: String, fields: String) = holds("`$of`", fieldsOf(out, of), Json.parse(fields))
 
-    fun values(out: Outcomes, of: String, each: String) {
+    /** With `answered`, that many calls were answered and the one after them, the last, was refused. */
+    fun values(out: Outcomes, of: String, each: String, answered: Int? = null) {
         val shown = out.shown(of)
-        val all = shown["of"] as? List<*> ?: throw AssertionError("`$of` is not concurrent calls")
-        all.forEach { holds("`$of`", objectAt("a call of `$of`", it)["fields"], Json.parse(each)) }
+        val all = shown["of"] as? List<*> ?: throw AssertionError("`$of` is not a list of calls")
+        if (answered != null) {
+            if (objectAt("the last call of `$of`", all.lastOrNull())["kind"] != "refused") throw AssertionError("the last call of `$of` was not refused")
+            same("calls before the refusal", all.size - 1, answered)
+        }
+        all.take(answered ?: all.size).forEach { holds("`$of`", objectAt("a call of `$of`", it)["fields"], Json.parse(each)) }
     }
 
     fun static(out: Outcomes, of: String, eq: String) = same("static answer", out.shown(of)["value"], Json.parse(eq))

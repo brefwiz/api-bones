@@ -80,8 +80,8 @@ export interface Patch {
   unauthenticated?: number;
   /** Refuse a watch as unauthenticated once its first tick is delivered; the refusal ends the stream. */
   unauthenticatedAfterTick?: boolean;
-  /** Answer the next `count` requests as resource exhausted, naming `retryAfterSeconds` whole seconds in `retry-after`. */
-  exhausted?: { count: number; retryAfterSeconds: number };
+  /** Answer the next `count` requests as resource exhausted, naming `retryAfterSeconds` whole seconds in `retry-after`; the first `after` requests are admitted before them. */
+  exhausted?: { count: number; retryAfterSeconds: number; after?: number };
   /** Answer the next `count` requests as an internal failure, which the SDK never retries; a whole number. */
   failing?: number;
   /** Refuse the next `count` requests for want of a new CSRF token, handing over `csrf-rotated`. */

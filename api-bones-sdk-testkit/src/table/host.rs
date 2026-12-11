@@ -290,6 +290,7 @@ pub(super) fn browser_rows() -> Vec<Row> {
     rows.extend(session_rows());
     rows.extend(browser_session_member_rows());
     rows.extend(tab_and_signal_rows());
+    rows.extend(freeze_rows());
     rows
 }
 
@@ -466,7 +467,6 @@ fn recalled(r: &mut Regs, ops: &mut Vec<Op>, sdk: OpId, widget: &str, name: &str
 
 fn session_rows() -> Vec<Row> {
     vec![
-        row("the caller opens a session", Kind::Sdk, open_session),
         row("the caller has opened a session", Kind::Sdk, open_session),
         row("the caller asks who they are", Kind::Sdk, |_, r| {
             let mut ops = Vec::new();
@@ -633,13 +633,25 @@ fn tab_and_signal_rows() -> Vec<Row> {
                 Ok(ops)
             },
         ),
+    ]
+}
+
+fn freeze_rows() -> Vec<Row> {
+    vec![
         row("tab {word} is frozen", Kind::Host, |c, _| {
             Ok(tab_action(c.s(0), TabAction::Freeze))
         }),
         row(
-            "tab {word} is set active and made visible",
-            Kind::Host,
-            |c, _| Ok(tab_action(c.s(0), TabAction::Activate)),
+            "tab {word} asks who it is and tab {word} is then set active and made visible",
+            Kind::Sdk,
+            |c, r| {
+                let mut ops = Vec::new();
+                let tab = c.s(0);
+                into_tab(r, &mut ops, &tab);
+                asks(r, &mut ops, &tab)?;
+                ops.extend(tab_action(c.s(1), TabAction::Activate));
+                Ok(ops)
+            },
         ),
     ]
 }
@@ -877,7 +889,7 @@ mod tests {
         for text in [
             "the page reloads",
             "the caller asks who they are",
-            "the caller opens a session",
+            "the caller has opened a session",
             "the SDK is opened with an in-memory durable store",
             "the remembered name of the widget \"w1\" is \"x\"",
         ] {
@@ -1113,7 +1125,7 @@ mod tests {
     #[test]
     fn a_session_is_opened_and_asked_about_through_the_tabs_sdk() {
         let mut regs = in_browser();
-        let opened = lower(&mut regs, "the caller opens a session");
+        let opened = lower(&mut regs, "the caller has opened a session");
         assert_eq!(
             opened,
             vec![
@@ -1437,11 +1449,15 @@ mod tests {
             }]
         );
         assert_eq!(
-            lower(&mut regs, "tab B is set active and made visible"),
-            vec![Op::BrowserTab {
+            lower(
+                &mut regs,
+                "tab A asks who it is and tab B is then set active and made visible"
+            )
+            .last(),
+            Some(&Op::BrowserTab {
                 tab: "B".into(),
                 action: TabAction::Activate
-            }]
+            })
         );
     }
 

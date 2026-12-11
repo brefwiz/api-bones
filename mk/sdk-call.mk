@@ -5,7 +5,7 @@
 # (`api-bones-sdk-call-gen tests <lang>`), compiled against the packaged artifact and
 # run serially against the one fixture server every lane shares. It writes
 # $(SDK_CALL_EVIDENCE)/<lang>/sdk-provenance.jsonl, and the evidence check
-# holds that file and the committed manifest to the seven rules of green. The
+# holds that file and the committed manifest to the eight rules of green. The
 # evidence is tarred to target/sdk-call-evidence-<lang>.tar.gz whether the run
 # passed or not, so the CI step that uploads it always finds a file.
 #
@@ -314,6 +314,7 @@ sdk-call-run-typescript:
 	fresh=$$(node -p "require('$$suite_lock/package.json').devDependencies['@brefwiz/fresh-instance']"); \
 	( cd $(SDK_CALL_WORK)/typescript/suite && npm pkg set "dependencies.@brefwiz/fresh-instance=$$fresh" ); \
 	node scripts/sdk-install-packed.mjs $(SDK_CALL_WORK)/typescript/suite "$$rt" "$$suite_lock" -- "$$tarball" "$$runtime"; \
+	node scripts/sdk-bundle-probe.mjs $(SDK_CALL_WORK)/typescript/suite "$$suite_lock"; \
 	$(call SDK_CALL_ENV,typescript) SDK_CALL_ARTIFACT_KIND=npm-tarball SDK_CALL_ARTIFACT_SHA256=$$(sha256sum "$$tarball" | cut -d' ' -f1) \
 		SDK_CALL_GENERATED_SHA256=$$(cat $$(find $(SDK_CALL_ROOT)/typescript/generated -type f | LC_ALL=C sort) | sha256sum | cut -d' ' -f1) \
 		node --expose-gc --test --test-force-exit --test-isolation=none --test-concurrency=1 --test-timeout=90000 $(SDK_CALL_WORK)/typescript/suite/*.test.ts

@@ -349,10 +349,17 @@ fn no_written_file_names_a_root_pin_or_verifier() {
         }
     }
     let client = &files[0];
+    let clients = client.matches("Client internal constructor(").count();
+    assert_eq!(
+        client
+            .matches("fun open(host: FfiHost, baseUrl: String?")
+            .count(),
+        clients
+    );
     assert_eq!(
         client.matches("baseUrl: String?").count(),
-        1,
-        "the address is taken only by the entry's constructor"
+        clients + 1,
+        "the address is taken only by the entry's constructor and each client's `open`"
     );
     assert!(
         client.contains("class ApiBonesSdk(baseUrl: String?, host: FfiHost"),

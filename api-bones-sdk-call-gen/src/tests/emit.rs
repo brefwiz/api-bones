@@ -239,6 +239,14 @@ pub(super) trait Syntax {
         let expr = Self::open_expr(p, base, default_page_size)?;
         Ok(Rendered::Lines(Self::opening(p, reference, name, &expr)))
     }
+    /// The open of one client of the SDK at `base`, without the others.
+    fn open_client(&self, at: At<'_>, _base: Base, _client: Client) -> anyhow::Result<Rendered> {
+        bail!(
+            "the {} emitter does not render `{}`",
+            Self::LANGUAGE,
+            at.p.name
+        )
+    }
     /// The export that needs the host's durable store, called on the widgets
     /// client of `sdk` with the widget `widget`.
     fn remember(&self, at: At<'_>, _sdk: &str, _widget: &str) -> anyhow::Result<Rendered> {
@@ -284,6 +292,12 @@ pub(super) trait Syntax {
     }
     fn call(&self, at: At<'_>, run: Invocation<'_>) -> anyhow::Result<Rendered>;
     fn call_concurrent(&self, at: At<'_>, run: Invocation<'_>, n: u32) -> anyhow::Result<Rendered>;
+    fn call_until_refused(
+        &self,
+        at: At<'_>,
+        run: Invocation<'_>,
+        max: u32,
+    ) -> anyhow::Result<Rendered>;
     fn sync(&self, at: At<'_>, function: SyncFn, args: &Value) -> anyhow::Result<Rendered>;
     fn list_with_prefetch(&self, at: At<'_>, of: &str, pages: u8) -> anyhow::Result<Rendered>;
     fn list_resume_at(&self, at: At<'_>, of: &str, cursor: &str) -> anyhow::Result<Rendered>;
@@ -748,7 +762,7 @@ fn kind_of(kind: OpKind) -> &'static str {
 
 /// The row an op's evidence line names: the first that is not a support row.
 fn member_of(p: &Planned) -> Option<&str> {
-    const SUPPORT: [&str; 8] = [
+    const SUPPORT: [&str; 9] = [
         "idiom.",
         "arg.",
         "trace.",
@@ -756,7 +770,8 @@ fn member_of(p: &Planned) -> Option<&str> {
         "page.",
         "error.",
         "formatted.",
-        "open.",
+        "open.options",
+        "open.default_page_size",
     ];
     p.rows
         .iter()
@@ -968,6 +983,7 @@ fn opens<S: Syntax>(syntax: &S, at: At<'_>) -> anyhow::Result<Option<Rendered>> 
             default_page_size,
             ..
         } => syntax.open(at, *base, *default_page_size)?,
+        Op::OpenClient { base, client, .. } => syntax.open_client(at, *base, *client)?,
         Op::ListOpen {
             sdk,
             client,
@@ -1021,6 +1037,24 @@ fn calls<S: Syntax>(syntax: &S, at: At<'_>) -> anyhow::Result<Option<Rendered>> 
                 trace: None,
             },
             *n,
+        )?,
+        Op::CallUntilRefused {
+            sdk,
+            client,
+            method,
+            args,
+            max,
+            ..
+        } => syntax.call_until_refused(
+            at,
+            Invocation {
+                sdk,
+                client: *client,
+                method,
+                args,
+                trace: None,
+            },
+            *max,
         )?,
         Op::Sync { function, args, .. } => syntax.sync(at, *function, args)?,
         Op::HostRemember { sdk, widget, .. } => syntax.remember(at, sdk, widget)?,
@@ -1147,6 +1181,14 @@ impl Planned {
         self.row(&format!("client.{}", tag(client)))
     }
 
+    /// The member that opens the client `client` alone.
+    pub(super) fn client_open_member(
+        &self,
+        client: &impl serde::Serialize,
+    ) -> anyhow::Result<&str> {
+        self.row(&format!("open.{}", tag(client)))
+    }
+
     /// The member of the static export `function` and its arguments in
     /// parameter order.
     pub(super) fn sync_export(
@@ -1182,7 +1224,11 @@ fn expectation<S: Syntax>(p: &Planned) -> anyhow::Result<Option<Judged>> {
     let host = S::HOST;
     Ok(Some(match &p.op {
         Op::ExpectValue { of, fields } => judge("value", of, &[json_string(fields)]),
-        Op::ExpectValues { of, each } => judge("values", of, &[json_string(each)]),
+        Op::ExpectValues { of, each, answered } => {
+            let mut rest = vec![json_string(each)];
+            rest.extend(answered.map(|count| count.to_string()));
+            judge("values", of, &rest)
+        }
         Op::ExpectStatic { of, eq } => judge("static", of, &[json_string(eq)]),
         Op::ExpectPages { of, eq } => judge("pages", of, &[json_string(eq)]),
         Op::ExpectItems { of, eq } => judge("items", of, &[json_string(eq)]),
@@ -1404,6 +1450,7 @@ pub(super) mod testing {
         suite_with_steps(vec![Step {
             index: 0,
             text: "t".into(),
+            when_block: None,
             ops,
         }])
     }

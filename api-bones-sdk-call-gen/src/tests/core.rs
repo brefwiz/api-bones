@@ -31,7 +31,7 @@ use api_bones_sdk_testkit::compile::{
 };
 use api_bones_sdk_testkit::golden::{self, GOLDEN_SCHEMA, Golden, RECORDER};
 use api_bones_sdk_testkit::program::{
-    Client, ListItem, Op, OpKind, ScenarioProgram, list_item, sha256_hex,
+    Client, ListItem, Op, OpKind, ScenarioProgram, call_flags, list_item, sha256_hex,
 };
 use serde_json::Value;
 
@@ -114,6 +114,8 @@ pub(crate) struct Step {
     pub index: usize,
     /// The text as authored.
     pub text: String,
+    /// The When block of the step, when it is in one.
+    pub when_block: Option<usize>,
     /// The ops the step lowers to.
     pub ops: Vec<Planned>,
 }
@@ -190,19 +192,32 @@ impl Suite {
     /// The scenarios as the census manifest lists them.
     pub(crate) fn census(&self) -> Vec<ManifestScenario> {
         self.scenarios()
-            .map(|scenario| ManifestScenario {
-                feature: scenario.feature.clone(),
-                slug: scenario.slug.clone(),
-                title: scenario.title.clone(),
-                ops: scenario
-                    .ops()
-                    .map(|planned| ManifestOp {
-                        op: planned.name.clone(),
-                        kind: manifest_kind(planned.kind),
-                        idiom: planned.idiom.map(str::to_owned),
-                    })
-                    .collect(),
-                canary: scenario.canary,
+            .map(|scenario| {
+                let blocked: Vec<(Option<usize>, &Op)> = scenario
+                    .steps
+                    .iter()
+                    .flat_map(|step| step.ops.iter().map(move |p| (step.when_block, &p.op)))
+                    .collect();
+                let mut calls = call_flags(&blocked).into_iter();
+                ManifestScenario {
+                    feature: scenario.feature.clone(),
+                    slug: scenario.slug.clone(),
+                    title: scenario.title.clone(),
+                    ops: scenario
+                        .steps
+                        .iter()
+                        .flat_map(|step| step.ops.iter().map(move |planned| (step, planned)))
+                        .map(|(step, planned)| ManifestOp {
+                            op: planned.name.clone(),
+                            kind: manifest_kind(planned.kind),
+                            idiom: planned.idiom.map(str::to_owned),
+                            step: step.index,
+                            when_block: step.when_block,
+                            call: calls.next().unwrap_or_default(),
+                        })
+                        .collect(),
+                    canary: scenario.canary,
+                }
             })
             .collect()
     }
@@ -332,7 +347,7 @@ fn synthesized_outcomes(
         }
         let Some(id) = op.id() else { continue };
         let outcome = match op {
-            Op::Open { .. } => serde_json::json!({"kind": "opened"}),
+            Op::Open { .. } | Op::OpenClient { .. } => serde_json::json!({"kind": "opened"}),
             Op::Call { .. } | Op::CatalogRender { .. }
                 if stated.contains_key(id) || rendered.contains(id) =>
             {
@@ -593,6 +608,7 @@ fn plan_scenario(
         steps.push(Step {
             index: at,
             text: authored.1.clone(),
+            when_block: compiled.when_block,
             ops,
         });
     }
@@ -1113,8 +1129,8 @@ mod tests {
             "\n",
             "  Scenario: A catalog title is expected\n",
             "    Given the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"\n",
-            "    When the caller gets the widget \"w1\" through the SDK\n",
             "    And the caller loads the error catalog \"<locale>\"\n",
+            "    When the caller gets the widget \"w1\" through the SDK\n",
             "    Then the refusal renders in \"<locale>\" as the catalog title of \"WIDGET_LOCKED\" with the holder \"ada\"\n",
         )
         .replace("<locale>", locale)
@@ -1486,7 +1502,7 @@ mod tests {
             scope: BTreeMap::new(),
         };
         let manifest: Value = serde_json::from_str(&suite.manifest().unwrap()).unwrap();
-        assert_eq!(manifest["schema"], "bones.sdk.manifest.v1");
+        assert_eq!(manifest["schema"], "bones.sdk.manifest.v2");
         assert_eq!(
             manifest["idioms"].as_array().unwrap().len(),
             manifest_idioms(&[]).len()

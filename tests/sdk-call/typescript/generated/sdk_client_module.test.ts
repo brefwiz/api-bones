@@ -11,7 +11,7 @@ import { Judge, Outcomes, Projector, taken } from "./Projector.ts";
 // The scenarios of the feature `sdk_client_module`: one flat test each, run by the host kit.
 // A scenario of the error catalogs opens its own module instance of the package (`SdkCallKit.freshSdk`).
 // The suite runs as one process (`node --test --test-isolation=none`).
-SdkCallKit.pin("7d5f47106baa3c07b1ba6ecc73b3289828bb609d76d4a30b58facceb355f9334", "ffd3fb3d251768560c724b83c162d7fdf712f67cf02933053d1cff573ce88009");
+SdkCallKit.pin("9ae1c0ee53715edab64ca95b6a8b517ada18f2dc9e671942879bafaf8524b0f5", "db07ddd4b44b5dd9046d5bb2caa32f6ff9b04fd60c95bdf375765e6822080396");
 
 test("A function of a client module answers through the SDK", async () => {
   await SdkCallKit.scenario("A function of a client module answers through the SDK", "a_function_of_a_client_module_answers_through_the_sdk", 3, null, async (sc) => {
@@ -39,5 +39,27 @@ test("A function of a client module refuses a value it cannot answer", async () 
       return t;
     });
     await sc.op({ step: 1, stepText: "the call is refused with the platform code \"VALIDATION_FAILED\"", index: 1, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o1", "{\"platform\":\"VALIDATION_FAILED\"}"));
+  });
+});
+
+test("A client opened alone answers its call", async () => {
+  await SdkCallKit.scenario("A client opened alone answers its call", "a_client_opened_alone_answers_its_call", 5, null, async (sc) => {
+    const out = new Outcomes();
+    await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
+    await sc.fixture({ step: 1, stepText: "the widgets server has the widget \"w1\" named \"Anvil\"", index: 1, op: "fixture", kind: "fixture" }, "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}");
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has opened the widgets client alone", index: 2, op: "open.client", kind: "sdk", member: "WidgetsClient.open" }, async () => {
+      const handle = { widgetsClient: await sdk.WidgetsClient.open(sc.host, { baseUrl: sc.baseUrl }) };
+      out.handle(handle);
+      out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    const r_o2 = await sc.op({ step: 3, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+      const started = performance.now();
+      const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
+      out.took(started);
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.value(v, sdk.WidgetSchema), []), "{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}");
+      return t;
+    });
+    await sc.op({ step: 4, stepText: "the response is the widget \"w1\" named \"Anvil\"", index: 4, op: "expect.value", kind: "expect" }, () => Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}"));
   });
 });

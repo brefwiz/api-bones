@@ -198,6 +198,7 @@ class SdkCallServer {
   /** The throttles the server still answers, and the seconds each names in its `retry-after`. */
   readonly exhausted = { count: 0 };
   exhaustedRetryAfterSeconds = 0;
+  readonly admitted = { count: 0 };
   /** The requests the server still answers as an internal failure. */
   readonly failing = { count: 0 };
   /** The requests the server still refuses for want of a new CSRF token. */
@@ -256,6 +257,7 @@ class SdkCallServer {
     this.unauthenticatedAfterTick = false;
     this.exhausted.count = 0;
     this.exhaustedRetryAfterSeconds = 0;
+    this.admitted.count = 0;
     this.failing.count = 0;
     this.staleCsrf.count = 0;
     this.#sessions = 0;
@@ -314,6 +316,7 @@ class SdkCallServer {
     if (patch.exhausted !== undefined) {
       throttled(patch.exhausted.retryAfterSeconds); // refuses a retry-after no throttle could name
       this.exhausted.count = patch.exhausted.count;
+      this.admitted.count = patch.exhausted.after ?? 0;
       this.exhaustedRetryAfterSeconds = patch.exhausted.retryAfterSeconds;
     }
     if (patch.failing !== undefined) {
@@ -365,7 +368,7 @@ class SdkCallServer {
     }
     if (spend(this.unauthenticated)) throw new ConnectError("the caller is not signed in", Code.Unauthenticated);
     if (spend(this.unavailable)) throw new ConnectError("the server is down", Code.Unavailable);
-    if (spend(this.exhausted)) throw throttled(this.exhaustedRetryAfterSeconds);
+    if (!spend(this.admitted) && spend(this.exhausted)) throw throttled(this.exhaustedRetryAfterSeconds);
     if (spend(this.failing)) throw failing(this.failing.count);
     if (spend(this.staleCsrf)) throw new ConnectError("the CSRF token is stale", Code.PermissionDenied, { "x-csrf-token": "csrf-rotated" });
   }

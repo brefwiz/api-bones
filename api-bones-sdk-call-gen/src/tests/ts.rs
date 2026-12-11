@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use api_bones_sdk_testkit::catalog::loads_before_render;
-use api_bones_sdk_testkit::program::{Base, FLEET_HTTP, FLEET_HTTPS, Op, SyncFn};
+use api_bones_sdk_testkit::program::{Base, Client, FLEET_HTTP, FLEET_HTTPS, Op, SyncFn};
 use serde_json::{Value, json};
 
 use api_bones_sdk_model::Model;
@@ -754,6 +754,27 @@ fn watch_collect(
     Ok(lines)
 }
 
+/// The options entry that names the address `base`, when it names one.
+fn base_entry(base: Base) -> Option<(String, String)> {
+    let url = match base {
+        Base::Server => "sc.baseUrl".to_owned(),
+        Base::Alt => "sc.altBaseUrl".to_owned(),
+        Base::FleetHttp => js_string(FLEET_HTTP),
+        Base::FleetHttps => js_string(FLEET_HTTPS),
+        Base::None => return None,
+    };
+    Some(("baseUrl".to_owned(), url))
+}
+
+/// The options argument after the host, when there is one to pass.
+fn options_argument(entries: &[(String, String)]) -> String {
+    if entries.is_empty() {
+        String::new()
+    } else {
+        format!(", {}", object(entries))
+    }
+}
+
 impl Syntax for TypeScript {
     const TARGET: &'static str = "typescript";
     const LANGUAGE: &'static str = "TypeScript";
@@ -963,23 +984,29 @@ impl Syntax for TypeScript {
         base: Base,
         default_page_size: Option<u32>,
     ) -> anyhow::Result<String> {
-        let mut entries = Vec::new();
-        match base {
-            Base::Server => entries.push(("baseUrl".to_owned(), "sc.baseUrl".to_owned())),
-            Base::Alt => entries.push(("baseUrl".to_owned(), "sc.altBaseUrl".to_owned())),
-            Base::FleetHttp => entries.push(("baseUrl".to_owned(), js_string(FLEET_HTTP))),
-            Base::FleetHttps => entries.push(("baseUrl".to_owned(), js_string(FLEET_HTTPS))),
-            Base::None => {}
-        }
+        let mut entries: Vec<_> = base_entry(base).into_iter().collect();
         if let Some(n) = default_page_size {
             entries.push((p.row("open.default_page_size")?.to_owned(), n.to_string()));
         }
-        let options = if entries.is_empty() {
-            String::new()
-        } else {
-            format!(", {}", object(&entries))
-        };
-        Ok(format!("await sdk.{}(sc.host{options})", p.row("open")?))
+        Ok(format!(
+            "await sdk.{}(sc.host{})",
+            p.row("open")?,
+            options_argument(&entries)
+        ))
+    }
+
+    fn open_client(&self, at: At<'_>, base: Base, client: Client) -> anyhow::Result<Rendered> {
+        let At { p, reference, name } = at;
+        let entries: Vec<_> = base_entry(base).into_iter().collect();
+        // The one client stands where the SDK does, so the calls after it
+        // read the same member.
+        let expr = format!(
+            "{{ {}: await sdk.{}(sc.host{}) }}",
+            p.client_member(&client)?,
+            p.client_open_member(&client)?,
+            options_argument(&entries)
+        );
+        Ok(Rendered::Lines(Self::opening(p, reference, name, &expr)))
     }
 
     fn list_open(
@@ -1142,6 +1169,38 @@ impl Syntax for TypeScript {
             };
             let taken = format!(
                 "taken(() => Promise.all(Array.from({{ length: {n} }}, () => taken(() => {call}))))"
+            );
+            awaiting(
+                p,
+                reference,
+                name,
+                &taken,
+                &format!(
+                    "Projector.values(v.map({} => Projector.of(sdk, one, (w) => {each}, {})))",
+                    member_params(p, "one"),
+                    LOCALES.at(p, "nth")
+                ),
+                None,
+            )
+        }))
+    }
+
+    fn call_until_refused(
+        &self,
+        at: At<'_>,
+        run: Invocation<'_>,
+        max: u32,
+    ) -> anyhow::Result<Rendered> {
+        let At { p, reference, name } = at;
+        Ok(Rendered::Lines({
+            needs(p, "idiom.unary")?;
+            let call = unary_call(&self.model, p, run)?;
+            let first = first_golden(p);
+            let Some(each) = shape(p, &first, "w")? else {
+                return Ok(Rendered::Unsupported(no_message()));
+            };
+            let taken = format!(
+                "taken(async () => {{ const answers = []; while (answers.length < {max}) {{ const one = await taken(() => {call}); answers.push(one); if (one.refusal !== undefined) break; }} return answers; }})"
             );
             awaiting(
                 p,
@@ -1969,6 +2028,36 @@ mod host_capability_tests {
             };
             assert_eq!(TypeScript::host_call(&op).as_deref(), Some(statement));
         }
+    }
+
+    #[test]
+    fn a_client_opened_alone_stands_where_the_sdk_does() {
+        let p = planned(
+            Op::OpenClient {
+                id: "o9".into(),
+                base: Base::Server,
+                client: Client::Widgets,
+            },
+            Some(json!({"kind": "opened"})),
+            &[
+                ("client.widgets", "widgetsClient"),
+                ("open.widgets", "WidgetsClient.open"),
+            ],
+            None,
+        );
+        let rendered = text(
+            TypeScript::new(Model::default(), "MIT".to_owned()).open_client(
+                at(&p),
+                Base::Server,
+                Client::Widgets,
+            ),
+        );
+        assert!(
+            rendered.contains(
+                "{ widgetsClient: await sdk.WidgetsClient.open(sc.host, { baseUrl: sc.baseUrl }) }"
+            ),
+            "{rendered}"
+        );
     }
 
     #[test]

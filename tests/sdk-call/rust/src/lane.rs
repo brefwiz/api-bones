@@ -535,6 +535,7 @@ mod tests {
             steps: texts
                 .iter()
                 .map(|text| StepProgram {
+                    when_block: None,
                     text: (*text).into(),
                     kind: api_bones_sdk_testkit::program::Kind::Sdk,
                     ops: Vec::new(),

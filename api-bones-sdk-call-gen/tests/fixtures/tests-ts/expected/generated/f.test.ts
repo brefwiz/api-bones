@@ -11,7 +11,7 @@ import { Judge, Outcomes, Projector, taken } from "./Projector.ts";
 // The scenarios of the feature `f`: one flat test each, run by the host kit.
 // A scenario of the error catalogs opens its own module instance of the package (`SdkCallKit.freshSdk`).
 // The suite runs as one process (`node --test --test-isolation=none`).
-SdkCallKit.pin("e2139be0c5140601ee0b5fb2f87acc88f8863f0d212c4787d1ae99018573dbf6", "829910c32e0036188441424c51857715e5f3dc7aa62386567ca1f321d6460151");
+SdkCallKit.pin("47d707dd3613dd7e7fcf051586ae455b13af7bcf3415a0905ef5d1db2a1ad487", "06dda820d4a64b033940cfced5fda10cd2946161fb11a0aabc5d927eb7834d57");
 
 test("The value of a response can be refuted", async () => {
   await SdkCallKit.scenario("The value of a response can be refuted", "the_value_of_a_response_can_be_refuted", 5, null, async (sc) => {

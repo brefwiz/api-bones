@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
-//! The program a feature compiles to: `bones.sdk.program.v1`.
+//! The program a feature compiles to: `bones.sdk.program.v2`.
 //!
 //! A program is the list of scenarios of one feature; a scenario is the list of
 //! its steps; a step is the text the author wrote plus the ops it lowers to.
@@ -17,7 +17,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 /// The schema name of a serialised [`Program`].
-pub const PROGRAM_SCHEMA: &str = "bones.sdk.program.v1";
+pub const PROGRAM_SCHEMA: &str = "bones.sdk.program.v2";
 
 /// The name an op gives its outcome; unique within one scenario.
 pub type OpId = String;
@@ -439,6 +439,16 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         default_page_size: Option<u32>,
     },
+    /// Opens one service client against `base`, without the others.
+    #[serde(rename = "open.client")]
+    OpenClient {
+        /// The outcome.
+        id: OpId,
+        /// The address.
+        base: Base,
+        /// The service client.
+        client: Client,
+    },
     /// One unary or batch-less call.
     #[serde(rename = "call")]
     Call {
@@ -471,6 +481,23 @@ pub enum Op {
         args: Value,
         /// How many copies.
         n: u32,
+    },
+    /// One call asked again and again, one after the other, until it is
+    /// refused or has been asked `max` times.
+    #[serde(rename = "call.until_refused")]
+    CallUntilRefused {
+        /// The outcome: a list of outcomes, the refusal last.
+        id: OpId,
+        /// The SDK it goes through.
+        sdk: OpId,
+        /// The service client.
+        client: Client,
+        /// The proto method, in snake case.
+        method: String,
+        /// The request fields, by proto name.
+        args: Value,
+        /// The most times the call is asked.
+        max: u32,
     },
     /// A static export.
     #[serde(rename = "sync")]
@@ -968,6 +995,10 @@ pub enum Op {
         of: OpId,
         /// The fields each outcome carries.
         each: Value,
+        /// For calls asked until refused: how many were answered before the
+        /// last, refused, one. `None` when every call was answered.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answered: Option<u32>,
     },
     /// Judges a static answer.
     #[serde(rename = "expect.static")]
@@ -1165,6 +1196,19 @@ pub struct Identity {
     pub org: String,
 }
 
+/// The part an op plays: what [`Op::kind`] and [`Op::call_weight`] read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Role {
+    /// An export call of the SDK; a spawn is one of what it spawns.
+    ExportCall,
+    /// An op on the SDK that only acts on an export call already made.
+    OnExportCall,
+    Host,
+    Fixture,
+    Gate,
+    Expect,
+}
+
 impl Op {
     /// The op's name and the outcomes it touches.
     ///
@@ -1177,66 +1221,12 @@ impl Op {
     /// What the op is, for evidence and for the validator.
     #[must_use]
     pub fn kind(&self) -> OpKind {
-        match self {
-            Op::Open { .. }
-            | Op::Call { .. }
-            | Op::CallConcurrent { .. }
-            | Op::Sync { .. }
-            | Op::ListOpen { .. }
-            | Op::ListNext { .. }
-            | Op::ListFirstPage { .. }
-            | Op::ListWithPrefetch { .. }
-            | Op::ListResumeAt { .. }
-            | Op::ListCancel { .. }
-            | Op::ListSpan { .. }
-            | Op::Walk { .. }
-            | Op::BatchOpen { .. }
-            | Op::BatchRead { .. }
-            | Op::WatchOpen { .. }
-            | Op::WatchNext { .. }
-            | Op::WatchCollect { .. }
-            | Op::ObjectOpen { .. }
-            | Op::ObjectCall { .. }
-            | Op::ObjectStream { .. }
-            | Op::ObjectSub { .. }
-            | Op::ObjectPass { .. }
-            | Op::ObjectRelease { .. }
-            | Op::ObjectCollect
-            | Op::CatalogRender { .. }
-            | Op::CatalogLoad { .. }
-            | Op::CatalogChunks { .. }
-            | Op::HostRemember { .. }
-            | Op::BrowserOpen { .. }
-            | Op::BrowserOpenBff { .. }
-            | Op::BrowserOpenNaming { .. }
-            | Op::BrowserRecall { .. }
-            | Op::BrowserRememberDraft { .. }
-            | Op::BrowserDraft { .. }
-            | Op::BrowserOpenSession { .. }
-            | Op::BrowserWhoAmI { .. }
-            | Op::Spawn { .. }
-            | Op::CallAbort { .. }
-            | Op::Join { .. }
-            | Op::Release { .. }
-            | Op::Wait { .. } => OpKind::Sdk,
-            Op::HostCaller { .. }
-            | Op::HostAnonymous
-            | Op::FleetBare
-            | Op::HostBare
-            | Op::BrowserTab { .. }
-            | Op::BrowserIn { .. }
-            | Op::BrowserExpect { .. }
-            | Op::HostSource { .. }
-            | Op::HostTrace { .. }
-            | Op::HostBaggage { .. }
-            | Op::HostTracer { .. }
-            | Op::HostForget
-            | Op::HostFault { .. } => OpKind::Host,
-            Op::Fixture { .. } => OpKind::Fixture,
-            Op::GateHold { .. } | Op::GateAwaitHeld | Op::GateRelease | Op::GateSettle { .. } => {
-                OpKind::Gate
-            }
-            _ => OpKind::Expect,
+        match self.role() {
+            Role::ExportCall | Role::OnExportCall => OpKind::Sdk,
+            Role::Host => OpKind::Host,
+            Role::Fixture => OpKind::Fixture,
+            Role::Gate => OpKind::Gate,
+            Role::Expect => OpKind::Expect,
         }
     }
 
@@ -1245,8 +1235,10 @@ impl Op {
     pub fn id(&self) -> Option<&str> {
         match self {
             Op::Open { id, .. }
+            | Op::OpenClient { id, .. }
             | Op::Call { id, .. }
             | Op::CallConcurrent { id, .. }
+            | Op::CallUntilRefused { id, .. }
             | Op::Sync { id, .. }
             | Op::ListOpen { id, .. }
             | Op::ListNext { id, .. }
@@ -1362,8 +1354,180 @@ pub struct StepProgram {
     pub text: String,
     /// The runner of the step.
     pub kind: Kind,
+    /// The ordinal, within its scenario, of the When block the step belongs
+    /// to: a `When` step and the `And`/`But` steps up to the next
+    /// `Given`/`Then`/`When`. `None` outside a When block.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when_block: Option<usize>,
     /// The ops, in order.
     pub ops: Vec<Op>,
+}
+
+impl Op {
+    /// How many export calls the op is to the caller. A construction weighs
+    /// one here and counts only when it is alone in its block, see
+    /// [`call_flags`]; a spawned op weighs what it spawns.
+    #[must_use]
+    pub fn call_weight(&self) -> u8 {
+        match self {
+            Op::Spawn { run, .. } => run.call_weight(),
+            _ => u8::from(self.role() == Role::ExportCall),
+        }
+    }
+
+    /// The part the op plays in a scenario. Every op is named, so a new one
+    /// does not compile until it is classified.
+    fn role(&self) -> Role {
+        match self {
+            Op::Open { .. }
+            | Op::OpenClient { .. }
+            | Op::Call { .. }
+            | Op::CallConcurrent { .. }
+            | Op::CallUntilRefused { .. }
+            | Op::Sync { .. }
+            | Op::ListOpen { .. }
+            | Op::ListNext { .. }
+            | Op::ListFirstPage { .. }
+            | Op::ListCancel { .. }
+            | Op::Walk { .. }
+            | Op::BatchOpen { .. }
+            | Op::BatchRead { .. }
+            | Op::WatchOpen { .. }
+            | Op::WatchNext { .. }
+            | Op::WatchCollect { .. }
+            | Op::ObjectOpen { .. }
+            | Op::ObjectCall { .. }
+            | Op::ObjectStream { .. }
+            | Op::ObjectSub { .. }
+            | Op::ObjectPass { .. }
+            | Op::ObjectRelease { .. }
+            | Op::CatalogRender { .. }
+            | Op::CatalogLoad { .. }
+            | Op::HostRemember { .. }
+            | Op::BrowserOpen { .. }
+            | Op::BrowserOpenBff { .. }
+            | Op::BrowserOpenNaming { .. }
+            | Op::BrowserRecall { .. }
+            | Op::BrowserRememberDraft { .. }
+            | Op::BrowserDraft { .. }
+            | Op::BrowserOpenSession { .. }
+            | Op::BrowserWhoAmI { .. }
+            | Op::Spawn { .. } => Role::ExportCall,
+            Op::ListSpan { .. }
+            | Op::Release { .. }
+            | Op::ObjectCollect
+            | Op::CallAbort { .. }
+            | Op::Wait { .. }
+            | Op::Join { .. }
+            | Op::ListWithPrefetch { .. }
+            | Op::ListResumeAt { .. }
+            | Op::CatalogChunks { .. } => Role::OnExportCall,
+            Op::HostCaller { .. }
+            | Op::HostAnonymous
+            | Op::FleetBare
+            | Op::HostBare
+            | Op::BrowserTab { .. }
+            | Op::BrowserIn { .. }
+            | Op::BrowserExpect { .. }
+            | Op::HostSource { .. }
+            | Op::HostTrace { .. }
+            | Op::HostBaggage { .. }
+            | Op::HostTracer { .. }
+            | Op::HostForget
+            | Op::HostFault { .. } => Role::Host,
+            Op::Fixture { .. } => Role::Fixture,
+            Op::GateHold { .. } | Op::GateAwaitHeld | Op::GateRelease | Op::GateSettle { .. } => {
+                Role::Gate
+            }
+            Op::ExpectValue { .. }
+            | Op::ExpectValues { .. }
+            | Op::ExpectStatic { .. }
+            | Op::ExpectPages { .. }
+            | Op::ExpectItems { .. }
+            | Op::ExpectPage { .. }
+            | Op::ExpectFromCache { .. }
+            | Op::ExpectOver { .. }
+            | Op::ExpectTicks { .. }
+            | Op::ExpectBatch { .. }
+            | Op::ExpectError { .. }
+            | Op::ExpectNoError { .. }
+            | Op::ExpectSpan { .. }
+            | Op::ExpectHost { .. }
+            | Op::ExpectTracer { .. }
+            | Op::ExpectSpansOmit { .. }
+            | Op::ExpectCache { .. }
+            | Op::ExpectSurface { .. } => Role::Expect,
+        }
+    }
+
+    /// Whether the op is a construction of the SDK.
+    fn constructs(&self) -> bool {
+        matches!(
+            self,
+            Op::Open { .. }
+                | Op::OpenClient { .. }
+                | Op::BrowserOpen { .. }
+                | Op::BrowserOpenBff { .. }
+                | Op::BrowserOpenNaming { .. }
+        )
+    }
+
+    /// The lazy handle the op reads, when it reads one.
+    fn reads(&self) -> Option<&str> {
+        match self {
+            Op::Spawn { run, .. } => run.reads(),
+            Op::ListNext { of, .. }
+            | Op::ListFirstPage { of, .. }
+            | Op::ListCancel { of }
+            | Op::Walk { of, .. }
+            | Op::BatchRead { of, .. }
+            | Op::WatchNext { of, .. }
+            | Op::WatchCollect { of, .. } => Some(of),
+            _ => None,
+        }
+    }
+}
+
+/// For each op of a scenario, given with the When block of its step, whether it
+/// is the export call its block counts. Ops outside a When block never are. A
+/// read of a lazy handle opened in the same block is part of that opening, and
+/// a construction counts only when nothing else in its block does.
+#[must_use]
+pub fn call_flags(ops: &[(Option<usize>, &Op)]) -> Vec<bool> {
+    let mut flags: Vec<bool> = ops
+        .iter()
+        .enumerate()
+        .map(|(at, (block, op))| {
+            let chained = op.reads().is_some_and(|of| {
+                ops[..at].iter().any(|(opened_in, opener)| {
+                    opened_in == block
+                        && matches!(
+                            opener,
+                            Op::ListOpen { .. } | Op::BatchOpen { .. } | Op::WatchOpen { .. }
+                        )
+                        && opener.id() == Some(of)
+                })
+            });
+            block.is_some() && !chained && !op.constructs() && op.call_weight() == 1
+        })
+        .collect();
+    let blocks: std::collections::BTreeSet<usize> = ops.iter().filter_map(|(b, _)| *b).collect();
+    for block in blocks {
+        let within: Vec<usize> = (0..ops.len())
+            .filter(|&at| ops[at].0 == Some(block))
+            .collect();
+        if within.iter().any(|&at| flags[at]) {
+            continue;
+        }
+        let constructions: Vec<usize> = within
+            .into_iter()
+            .filter(|&at| ops[at].1.constructs())
+            .collect();
+        if let [only] = constructions[..] {
+            flags[only] = true;
+        }
+    }
+    flags
 }
 
 /// One scenario of a feature.
@@ -1961,6 +2125,7 @@ mod tests {
     #[test]
     fn the_hash_is_independent_of_key_order_and_changes_with_content() {
         let step = |text: &str| StepProgram {
+            when_block: None,
             text: text.into(),
             kind: Kind::Sdk,
             ops: vec![widget_call()],
@@ -1984,5 +2149,61 @@ mod tests {
         );
         assert_eq!(out, r#"{"a":[2,{"c":2,"d":1}],"b":1}"#);
         assert_eq!(program("a").sha256().len(), 64);
+    }
+}
+
+#[cfg(test)]
+mod call_census_tests {
+    use super::*;
+
+    fn open() -> Op {
+        Op::Open {
+            id: "o1".into(),
+            base: Base::Server,
+            default_page_size: None,
+        }
+    }
+
+    fn batch() -> Op {
+        Op::BatchOpen {
+            id: "o2".into(),
+            sdk: "o1".into(),
+            ids: vec!["w1".into()],
+        }
+    }
+
+    fn read() -> Op {
+        Op::BatchRead {
+            id: "o3".into(),
+            of: "o2".into(),
+        }
+    }
+
+    fn flags(ops: &[(Option<usize>, Op)]) -> Vec<bool> {
+        let ops: Vec<(Option<usize>, &Op)> = ops.iter().map(|(b, op)| (*b, op)).collect();
+        call_flags(&ops)
+    }
+
+    #[test]
+    fn a_read_of_a_handle_opened_in_the_block_is_part_of_the_opening() {
+        let spawned = Op::Spawn {
+            id: "o3".into(),
+            run: Box::new(read()),
+        };
+        assert_eq!(
+            flags(&[(Some(0), open()), (Some(0), batch()), (Some(0), spawned)]),
+            [false, true, false]
+        );
+        assert_eq!(flags(&[(None, batch()), (Some(0), read())]), [false, true]);
+    }
+
+    #[test]
+    fn a_construction_counts_only_when_it_is_alone_in_its_block() {
+        assert_eq!(flags(&[(Some(0), open())]), [true]);
+        assert_eq!(
+            flags(&[(Some(0), open()), (Some(0), open())]),
+            [false, false]
+        );
+        assert_eq!(flags(&[(None, open())]), [false]);
     }
 }

@@ -11,7 +11,7 @@ import { Judge, Outcomes, Projector, taken } from "./Projector.ts";
 // The scenarios of the feature `sdk_error_catalogs_loading`: one flat test each, run by the host kit.
 // A scenario of the error catalogs opens its own module instance of the package (`SdkCallKit.freshSdk`).
 // The suite runs as one process (`node --test --test-isolation=none`).
-SdkCallKit.pin("7d5f47106baa3c07b1ba6ecc73b3289828bb609d76d4a30b58facceb355f9334", "ffd3fb3d251768560c724b83c162d7fdf712f67cf02933053d1cff573ce88009");
+SdkCallKit.pin("9ae1c0ee53715edab64ca95b6a8b517ada18f2dc9e671942879bafaf8524b0f5", "db07ddd4b44b5dd9046d5bb2caa32f6ff9b04fd60c95bdf375765e6822080396");
 
 test("English renders with no catalog loaded", async () => {
   await SdkCallKit.scenario("English renders with no catalog loaded", "english_renders_with_no_catalog_loaded", 8, null, async (sc) => {
@@ -87,13 +87,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [fr]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -132,13 +132,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [de]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -177,13 +177,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [es]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -222,13 +222,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [it]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -267,13 +267,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [pt-B
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -312,13 +312,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [nl]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -357,13 +357,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [sv]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -402,13 +402,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [da]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -447,13 +447,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [fi]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -492,13 +492,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [nb]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -537,13 +537,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [pl]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -582,13 +582,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [cs]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -627,13 +627,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [sk]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -672,13 +672,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [sl]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -717,13 +717,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [hr]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -762,13 +762,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [hu]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -807,13 +807,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [ro]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -852,13 +852,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [bg]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -897,13 +897,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [el]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -942,13 +942,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [et]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -987,13 +987,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [lv]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -1032,13 +1032,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [lt]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -1077,13 +1077,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [tr]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -1122,13 +1122,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [ja]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -1167,13 +1167,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [ko]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -1212,13 +1212,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [zh-H
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -1257,13 +1257,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [he]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -1302,13 +1302,13 @@ test("Loading a locale imports exactly that locale's chunks and renders it [ar]"
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);
@@ -1347,33 +1347,33 @@ test("Concurrent loads of one locale share one import", async () => {
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     const r_o1 = taken(() => sdk.loadErrorCatalog("de"));
-    await sc.op({ step: 1, stepText: "the caller loads the error catalog \"de\" twice at once", index: 1, op: "spawn", kind: "sdk", member: "loadErrorCatalog", idiom: "spawn" }, () => out.record("o1", Projector.unit("pending"), null));
+    await sc.op({ step: 1, stepText: "the caller is loading the error catalog \"de\"", index: 1, op: "spawn", kind: "sdk", member: "loadErrorCatalog", idiom: "spawn" }, () => out.record("o1", Projector.unit("pending"), null));
     const r_o2 = taken(() => sdk.loadErrorCatalog("de"));
-    await sc.op({ step: 1, stepText: "the caller loads the error catalog \"de\" twice at once", index: 2, op: "spawn", kind: "sdk", member: "loadErrorCatalog", idiom: "spawn" }, () => out.record("o2", Projector.unit("pending"), null));
-    const r_o3 = await sc.op({ step: 1, stepText: "the caller loads the error catalog \"de\" twice at once", index: 3, op: "join", kind: "sdk", member: "loadErrorCatalog" }, async () => {
+    await sc.op({ step: 2, stepText: "the caller loads the error catalog \"de\" while that load is pending", index: 2, op: "spawn", kind: "sdk", member: "loadErrorCatalog", idiom: "spawn" }, () => out.record("o2", Projector.unit("pending"), null));
+    const r_o3 = await sc.op({ step: 2, stepText: "the caller loads the error catalog \"de\" while that load is pending", index: 3, op: "join", kind: "sdk", member: "loadErrorCatalog" }, async () => {
       const started = performance.now();
       const t = await r_o1;
       out.took(started);
       out.record("o3", await Projector.of(sdk, t, (v) => Projector.unit("unit"), []), null);
       return t;
     });
-    const r_o4 = await sc.op({ step: 1, stepText: "the caller loads the error catalog \"de\" twice at once", index: 4, op: "join", kind: "sdk", member: "loadErrorCatalog" }, async () => {
+    const r_o4 = await sc.op({ step: 2, stepText: "the caller loads the error catalog \"de\" while that load is pending", index: 4, op: "join", kind: "sdk", member: "loadErrorCatalog" }, async () => {
       const started = performance.now();
       const t = await r_o2;
       out.took(started);
       out.record("o4", await Projector.of(sdk, t, (v) => Projector.unit("unit"), []), null);
       return t;
     });
-    await sc.op({ step: 1, stepText: "the caller loads the error catalog \"de\" twice at once", index: 5, op: "expect.no_error", kind: "expect" }, () => Judge.noError(out, "o3"));
-    await sc.op({ step: 1, stepText: "the caller loads the error catalog \"de\" twice at once", index: 6, op: "expect.no_error", kind: "expect" }, () => Judge.noError(out, "o4"));
-    const r_o5 = await sc.op({ step: 2, stepText: "each catalog chunk of \"de\" was imported once", index: 7, op: "catalog.chunks", kind: "sdk" }, async () => {
+    await sc.op({ step: 2, stepText: "the caller loads the error catalog \"de\" while that load is pending", index: 5, op: "expect.no_error", kind: "expect" }, () => Judge.noError(out, "o3"));
+    await sc.op({ step: 2, stepText: "the caller loads the error catalog \"de\" while that load is pending", index: 6, op: "expect.no_error", kind: "expect" }, () => Judge.noError(out, "o4"));
+    const r_o5 = await sc.op({ step: 3, stepText: "each catalog chunk of \"de\" was imported once", index: 7, op: "catalog.chunks", kind: "sdk" }, async () => {
       const started = performance.now();
       const t = await taken(() => SdkCallKit.catalogChunks());
       out.took(started);
       out.record("o5", await Projector.of(sdk, t, (v) => Projector.static(v), []), null);
       return t;
     });
-    await sc.op({ step: 2, stepText: "each catalog chunk of \"de\" was imported once", index: 8, op: "expect.static", kind: "expect" }, () => Judge.static(out, "o5", "{\"api-bones-test-service/de\":1,\"bones/de\":1}"));
+    await sc.op({ step: 3, stepText: "each catalog chunk of \"de\" was imported once", index: 8, op: "expect.static", kind: "expect" }, () => Judge.static(out, "o5", "{\"api-bones-test-service/de\":1,\"bones/de\":1}"));
   });
 });
 
@@ -1383,13 +1383,13 @@ test("A locale tag loads its negotiated platform locale", async () => {
     const sdk: typeof Package = await SdkCallKit.freshSdk();
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server refuses the widget \"w1\" as \"WIDGET_LOCKED\" with the holder \"ada\"", index: 1, op: "fixture", kind: "fixture" }, "{\"code\":\"WIDGET_LOCKED\",\"holder\":\"ada\",\"id\":\"w1\",\"op\":\"refuse_widget\"}");
-    let r_o1 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    let r_o1 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 2, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), null);
       return handle;
     });
-    const r_o2 = await sc.op({ step: 2, stepText: "the caller gets the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
+    const r_o2 = await sc.op({ step: 2, stepText: "the caller has got the widget \"w1\" through the SDK", index: 3, op: "call", kind: "sdk", member: "getWidget", idiom: "await" }, async () => {
       const started = performance.now();
       const t = await taken(() => r_o1.widgetsClient.getWidget("w1"));
       out.took(started);

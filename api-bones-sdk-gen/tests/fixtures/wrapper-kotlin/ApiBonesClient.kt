@@ -76,6 +76,12 @@ class NumbersClient internal constructor(private val ffi: NumbersClientFfi) {
             throw e.toError()
         }
     }
+
+    companion object {
+        /** This client alone, opened against `baseUrl` as the entry opens it. */
+        fun open(host: FfiHost, baseUrl: String?, options: ApiBonesSdkOptions = ApiBonesSdkOptions()): NumbersClient =
+            try { NumbersClient(NumbersClientFfi(baseUrl, GuardedHost(host), contract.sdk.v1.Numbers.NumbersOptions.newBuilder().also { b -> options.defaultPageSize?.let { b.setDefaultPageSize(it.toInt()) } }.build().toByteArray())) } catch (e: FfiException) { throw e.toError() }
+    }
 }
 
 class WidgetsClient internal constructor(private val ffi: WidgetsClientFfi) {
@@ -156,6 +162,12 @@ class WidgetsClient internal constructor(private val ffi: WidgetsClientFfi) {
         builder.addAllIds(ids)
         val request = builder.build().toByteArray()
         return batchesOf({ apiBonesWidgetsclientBatchGetWidgets(ffi, request, callCtx(trace)) }, { contract.v1.Widgets.Widget.parseFrom(it) })
+    }
+
+    companion object {
+        /** This client alone, opened against `baseUrl` as the entry opens it. */
+        fun open(host: FfiHost, baseUrl: String?): WidgetsClient =
+            try { WidgetsClient(WidgetsClientFfi(baseUrl, GuardedHost(host), ByteArray(0))) } catch (e: FfiException) { throw e.toError() }
     }
 }
 
@@ -254,6 +266,12 @@ class EventsClient internal constructor(private val ffi: EventsClientFfi) {
         builder.setTicks(ticks.toInt())
         val request = builder.build().toByteArray()
         return itemsOf({ apiBonesEventsclientWatch(ffi, request, callCtx(trace)) }, { contract.v1.Events.Tick.parseFrom(it) })
+    }
+
+    companion object {
+        /** This client alone, opened against `baseUrl` as the entry opens it. */
+        fun open(host: FfiHost, baseUrl: String?): EventsClient =
+            try { EventsClient(EventsClientFfi(baseUrl, GuardedHost(host), ByteArray(0))) } catch (e: FfiException) { throw e.toError() }
     }
 }
 

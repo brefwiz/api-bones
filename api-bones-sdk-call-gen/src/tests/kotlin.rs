@@ -982,6 +982,35 @@ impl Syntax for Kotlin {
 
     const VALUE: &'static str = "it";
 
+    fn call_until_refused(
+        &self,
+        at: At<'_>,
+        run: Invocation<'_>,
+        max: u32,
+    ) -> anyhow::Result<Rendered> {
+        let At { p, reference, name } = at;
+        Ok(Rendered::Lines({
+            let call = call_expr(&self.model, p, run, None)?;
+            let each = shape(p, kind_of_first(p), "it")?;
+            let asked = format!(
+                "buildList {{ while (size < {max}) {{ val one = taken {{ {call} }}; add(one); if (one.refusal != null) break }} }}"
+            );
+            let taken = format!("taken {{ {} }}", unary(p, &asked)?);
+            reading(
+                p,
+                reference,
+                name,
+                &taken,
+                &format!(
+                    "Projector.values(it.{}one -> Projector.of(one, {}) {{ {each} }} }})",
+                    member_map(p),
+                    LOCALES.at(p, "nth")
+                ),
+                None,
+            )
+        }))
+    }
+
     fn taken(expr: &str) -> String {
         format!("taken {{ {expr} }}")
     }
@@ -1863,6 +1892,20 @@ mod host_capability_tests {
         assert!(
             rendered.contains("r_o1.widgetsClient.rememberWidget(\"w1\")"),
             "{rendered}"
+        );
+    }
+
+    #[test]
+    fn the_open_of_one_client_is_not_rendered() {
+        let p = remember(&[]);
+        assert!(
+            Kotlin::new(Model::default(), "MIT".to_owned())
+                .open_client(
+                    at(&p),
+                    api_bones_sdk_testkit::program::Base::Server,
+                    api_bones_sdk_testkit::program::Client::Widgets,
+                )
+                .is_err()
         );
     }
 

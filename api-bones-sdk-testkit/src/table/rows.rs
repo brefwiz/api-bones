@@ -308,7 +308,8 @@ fn build_table() -> Vec<Row> {
     t.extend(host_and_tracer_rows());
     t.extend(call_rows());
     t.extend(open_rows());
-    t.extend(open_and_static_rows());
+    t.extend(opener_rows());
+    t.extend(static_rows());
     t.extend(list_rows());
     t.extend(opened_list_rows());
     t.extend(first_page_rows());
@@ -384,6 +385,16 @@ fn server_rows() -> Vec<Row> {
                 c.n(0)?,
                 "resource_exhausted",
                 json!({"retry_after_s": c.n::<u64>(1)?})
+            )])
+        ),
+        row!(
+            Fixture,
+            "the widgets server admits {int} requests then refuses the rest as resource exhausted with a Retry-After of {int} seconds",
+            |c, _| Ok(vec![refuse(
+                "widgets",
+                u32::MAX as usize,
+                "resource_exhausted",
+                json!({"after": c.n::<usize>(0)?, "retry_after_s": c.n::<u64>(1)?})
             )])
         ),
         row!(
@@ -813,8 +824,7 @@ fn host_and_tracer_rows() -> Vec<Row> {
     ]
 }
 
-/// A read of the widget that an earlier step made and that succeeded.
-fn got_widget(c: &Captures, r: &mut Regs) -> Ops {
+fn gets_widget(c: &Captures, r: &mut Regs) -> Ops {
     let mut ops = Vec::new();
     let sdk = r.sdk(&mut ops);
     call(
@@ -825,6 +835,26 @@ fn got_widget(c: &Captures, r: &mut Regs) -> Ops {
         Client::Widgets,
         json!({"id": c.s(0)}),
     )?;
+    Ok(ops)
+}
+
+fn gets_widget_through_opened(c: &Captures, r: &mut Regs) -> Ops {
+    let mut ops = Vec::new();
+    let sdk = Regs::need(&r.opened, "the opened SDK")?;
+    call(
+        r,
+        &mut ops,
+        sdk,
+        "get_widget",
+        Client::Widgets,
+        json!({"id": c.s(0)}),
+    )?;
+    Ok(ops)
+}
+
+/// A read of the widget that an earlier step made and that succeeded.
+fn got_widget(c: &Captures, r: &mut Regs) -> Ops {
+    let mut ops = gets_widget(c, r)?;
     let of = Regs::need(&r.value, "the call")?;
     ops.push(Op::ExpectNoError { of });
     Ok(ops)
@@ -870,62 +900,64 @@ fn open_rows() -> Vec<Row> {
     ]
 }
 
+/// The ops of a step that asks one widget read many times: the list of its
+/// outcomes is both the last call and the value in hand.
+fn repeated_read(c: &Captures, r: &mut Regs, op: impl FnOnce(OpId, OpId, Value, u32) -> Op) -> Ops {
+    let mut ops = Vec::new();
+    let sdk = r.sdk(&mut ops);
+    let id = r.fresh();
+    r.last = Some(id.clone());
+    r.value = Some(id.clone());
+    ops.push(op(id, sdk, json!({"id": c.s(0)}), c.n(1)?));
+    Ok(ops)
+}
+
 fn call_rows() -> Vec<Row> {
     vec![
         row!(
             Sdk,
+            "the caller has got the widget {string} through the SDK",
+            gets_widget
+        ),
+        row!(
+            Sdk,
             "the caller gets the widget {string} through the SDK",
-            |c, r| {
-                let mut ops = Vec::new();
-                let sdk = r.sdk(&mut ops);
-                call(
-                    r,
-                    &mut ops,
-                    sdk,
-                    "get_widget",
-                    Client::Widgets,
-                    json!({"id": c.s(0)}),
-                )?;
-                Ok(ops)
-            }
+            gets_widget
         ),
         row!(Sdk, "the caller got the widget {string} once", got_widget),
         row!(
             Sdk,
+            "the caller has got the widget {string} through the opened SDK",
+            gets_widget_through_opened
+        ),
+        row!(
+            Sdk,
             "the caller gets the widget {string} through the opened SDK",
-            |c, r| {
-                let mut ops = Vec::new();
-                let sdk = Regs::need(&r.opened, "the opened SDK")?;
-                call(
-                    r,
-                    &mut ops,
-                    sdk,
-                    "get_widget",
-                    Client::Widgets,
-                    json!({"id": c.s(0)}),
-                )?;
-                Ok(ops)
-            }
+            gets_widget_through_opened
         ),
         row!(
             Sdk,
             "the caller gets the widget {string} through the SDK in {int} concurrent calls",
-            |c, r| {
-                let mut ops = Vec::new();
-                let sdk = r.sdk(&mut ops);
-                let id = r.fresh();
-                r.last = Some(id.clone());
-                r.value = Some(id.clone());
-                ops.push(Op::CallConcurrent {
-                    id,
-                    sdk,
-                    client: Client::Widgets,
-                    method: "get_widget".into(),
-                    args: json!({"id": c.s(0)}),
-                    n: c.n(1)?,
-                });
-                Ok(ops)
-            }
+            |c, r| repeated_read(c, r, |id, sdk, args, n| Op::CallConcurrent {
+                id,
+                sdk,
+                client: Client::Widgets,
+                method: "get_widget".into(),
+                args,
+                n,
+            })
+        ),
+        row!(
+            Sdk,
+            "the caller gets the widget {string} through the SDK until one call is refused, at most {int} times",
+            |c, r| repeated_read(c, r, |id, sdk, args, max| Op::CallUntilRefused {
+                id,
+                sdk,
+                client: Client::Widgets,
+                method: "get_widget".into(),
+                args,
+                max,
+            })
         ),
         row!(
             Sdk,
@@ -955,9 +987,15 @@ fn call_rows() -> Vec<Row> {
         row!(Sdk, "the caller waits {int} ms", |c, _| Ok(vec![
             Op::Wait { ms: c.n(0)? }
         ])),
-        row!(Sdk, "the caller drops the list", |_, _| Ok(vec![
-            Op::Release { gc: false }
-        ])),
+        row!(
+            Sdk,
+            "the caller reads the next page of the list and drops the list once that read has reached the server as request {int}",
+            |c, r| {
+                let mut ops = held_next_read(r, c.n(0)?, false)?;
+                ops.push(Op::Release { gc: false });
+                Ok(ops)
+            }
+        ),
         row!(
             Sdk,
             "the caller dropped every page and the host collected its garbage",
@@ -966,11 +1004,11 @@ fn call_rows() -> Vec<Row> {
     ]
 }
 
-fn open_and_static_rows() -> Vec<Row> {
+fn opener_rows() -> Vec<Row> {
     vec![
         row!(
             Sdk,
-            "the caller opens the Api Bones SDK from the caller's session at the address of the server",
+            "the caller has opened the Api Bones SDK from the caller's session at the address of the server",
             |_, r| {
                 let id = r.fresh();
                 r.opened = Some(id.clone());
@@ -998,6 +1036,24 @@ fn open_and_static_rows() -> Vec<Row> {
         ),
         row!(
             Sdk,
+            "the caller has opened the widgets client alone",
+            |_, r| {
+                if r.sdk.is_some() {
+                    return Err(CompileError::Build("the SDK is already open".into()));
+                }
+                let id = r.fresh();
+                r.sdk = Some(id.clone());
+                r.opened = Some(id.clone());
+                r.last = Some(id.clone());
+                Ok(vec![Op::OpenClient {
+                    id,
+                    base: Base::Server,
+                    client: Client::Widgets,
+                }])
+            }
+        ),
+        row!(
+            Sdk,
             "the numbers client defaults to the page size {int}",
             |c, r| {
                 if r.sdk.is_some() {
@@ -1007,6 +1063,11 @@ fn open_and_static_rows() -> Vec<Row> {
                 Ok(vec![])
             }
         ),
+    ]
+}
+
+fn static_rows() -> Vec<Row> {
+    vec![
         row!(
             Sdk,
             "the caller clamps {int} between {int} and {int} through the SDK",
@@ -1368,12 +1429,13 @@ fn pending_read_rows() -> Vec<Row> {
         ),
         row!(
             Sdk,
-            "a call of the widget {string} has reached the server as request {int}",
-            |c, r| Ok(held_widget_call(r, &c.s(0), c.n(1)?))
+            "the caller calls the widget {string} and abandons the call once it has reached the server as request {int}",
+            |c, r| {
+                let mut ops = held_widget_call(r, &c.s(0), c.n(1)?);
+                ops.extend(abort_pending(r)?);
+                Ok(ops)
+            }
         ),
-        row!(Sdk, "the caller abandons the pending call", |_, r| {
-            abort_pending(r)
-        }),
         row!(Sdk, "the pending call ends abandoned", |_, r| join_pending(
             r
         )),
@@ -1663,6 +1725,18 @@ fn expectation_rows() -> Vec<Row> {
                 Ok(vec![Op::ExpectValues {
                     of: Regs::need(&r.value, "the concurrent calls")?,
                     each: json!({"id": c.s(0), "name": c.s(1)}),
+                    answered: None,
+                }])
+            }
+        ),
+        row!(
+            Sdk,
+            "the {int} calls before the refusal each answered the widget {string} named {string}",
+            |c, r| {
+                Ok(vec![Op::ExpectValues {
+                    of: Regs::need(&r.value, "the calls asked until refused")?,
+                    each: json!({"id": c.s(1), "name": c.s(2)}),
+                    answered: Some(c.n(0)?),
                 }])
             }
         ),
@@ -2483,19 +2557,34 @@ fn catalog_load_rows() -> Vec<Row> {
         ),
         row!(
             Sdk,
-            "the caller loads the error catalog {string} twice at once",
+            "the caller is loading the error catalog {string}",
             |c, r| {
-                let (first, second) = (r.fresh(), r.fresh());
+                let first = r.fresh();
+                r.pending = Some(Pending {
+                    id: first.clone(),
+                    gated: false,
+                });
+                Ok(vec![Op::Spawn {
+                    id: first,
+                    run: Box::new(Op::CatalogLoad { locale: c.s(0) }),
+                }])
+            }
+        ),
+        row!(
+            Sdk,
+            "the caller loads the error catalog {string} while that load is pending",
+            |c, r| {
+                let first = r
+                    .pending
+                    .take()
+                    .ok_or_else(|| CompileError::Build("no load is pending".into()))?
+                    .id;
+                let second = r.fresh();
                 let (joined_first, joined_second) = (r.fresh(), r.fresh());
-                let load = || Box::new(Op::CatalogLoad { locale: c.s(0) });
                 Ok(vec![
                     Op::Spawn {
-                        id: first.clone(),
-                        run: load(),
-                    },
-                    Op::Spawn {
                         id: second.clone(),
-                        run: load(),
+                        run: Box::new(Op::CatalogLoad { locale: c.s(0) }),
                     },
                     Op::Join {
                         id: joined_first.clone(),

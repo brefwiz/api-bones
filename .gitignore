@@ -57,15 +57,17 @@ api-bones-otel/dist
 *-release-[0-9]*-[0-9]*-*
 api-bones-sdk-runtime-ts/api-surface.generated.d.ts
 
-# The wrapper package of the test service: only package.json, its lockfile, l2-methods.json, api-surface.d.ts and LICENSE are tracked.
+# The wrapper package of the test service: only package.json, its lockfile, l2-methods.json, api-surface.d.ts, sdk-size.json and LICENSE are tracked.
 api-bones-test-service-sdk-ts/*
 !api-bones-test-service-sdk-ts/package.json
 !api-bones-test-service-sdk-ts/package-lock.json
 !api-bones-test-service-sdk-ts/l2-methods.json
 !api-bones-test-service-sdk-ts/api-surface.d.ts
+!api-bones-test-service-sdk-ts/sdk-size.json
 !api-bones-test-service-sdk-ts/LICENSE
 api-bones-test-service-opener-ts/*
 !api-bones-test-service-opener-ts/package.json
 !api-bones-test-service-opener-ts/package-lock.json
 !api-bones-test-service-opener-ts/l2-methods.json
 !api-bones-test-service-opener-ts/api-surface.d.ts
+!api-bones-test-service-opener-ts/sdk-size.json

@@ -881,6 +881,13 @@ sdk_surfaces:
     targets:
       rust: {delivery: package, packages: [api-bones-test-service-opener]}
       typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-opener"]}
+  # The opener package commits the size of the module it ships in its
+  # sdk-size.json. Only a TypeScript package ships that module, so this surface
+  # is TS alone.
+  sdk-opener-size:
+    contract: tests/sdk-call/features/sdk_opener_size.feature
+    targets:
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-opener"]}
   # An export runs as an npm bin of the TypeScript package; Rust calls the same
   # function. Kotlin, Swift, Dart, Python and Go are not targets.
   sdk-npm-bin:
@@ -925,8 +932,9 @@ sdk_surfaces:
       typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
   # A function of a client module answers on every target: Rust calls the
   # module, TypeScript the package's top-level export, and the lane twin
-  # `<module>_proxy` crosses to the installed lane. Kotlin, Swift, Dart, Python
-  # and Go are not targets.
+  # `<module>_proxy` crosses to the installed lane. A service client is such an
+  # export too: it opens without the other clients of its service. Kotlin, Swift,
+  # Dart, Python and Go are not targets.
   sdk-client-module:
     contract: tests/sdk-call/features/sdk_client_module.feature
     targets:
