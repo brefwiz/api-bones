@@ -77,6 +77,8 @@ import type { Call, Catalog, ChildFrame, Command, Gc, HandleOp, HostAnswer, Host
 
 /** Every export the dispatch below calls, with the surface that names it; the harness refuses a run that leaves out an export of a surface it executes or carries one `l2-methods.json` does not list. */
 const EXPORTS: readonly (readonly [string, string])[] = [
+  ["api_bones__DeskClient__over_lobby", "sdk-client-constructor"],
+  ["api_bones__DeskClient__session_in_hand", "sdk-client-constructor"],
   ["api_bones__EventsClient__background_watch", "sdk-node-transport"],
   ["api_bones__EventsClient__watch", "sdk-call"],
   ["api_bones__HeldCredential__subject", "sdk-object-credential"],
@@ -84,6 +86,7 @@ const EXPORTS: readonly (readonly [string, string])[] = [
   ["api_bones__LabelWatch__read_card", "sdk-host-interface"],
   ["api_bones__LabelWatch__read_within", "sdk-host-interface"],
   ["api_bones__Label__text", "sdk-object"],
+  ["api_bones__LobbyClient__enter", "sdk-client-constructor"],
   ["api_bones__NumbersClient__MAX_PAGE_SIZE", "sdk-call"],
   ["api_bones__NumbersClient__clamp", "sdk-call"],
   ["api_bones__NumbersClient__echo_fields", "sdk-call"],
@@ -945,9 +948,13 @@ class Lane {
         return this.keep(o, (await this.build(o, (s, b) => W.apiBonesSdk(s, { ...b }))).eventsClient);
       case "SessionClient":
         return this.keep(o, (await this.build(o, (s, b) => W.apiBonesSdk(s, { ...b }))).sessionClient);
+      case "LobbyClient":
+        return this.keep(o, (await this.build(o, (s, b) => W.apiBonesSdk(s, { ...b }))).lobbyClient);
+      case "DeskClient":
+        return this.keep(o, (await this.build(o, (s, b) => W.apiBonesSdk(s, { ...b }))).deskClient);
       case "ApiBonesSdk": {
         const s = await this.build(o, (session, b) => W.apiBonesSdk(session, b));
-        return this.keepAll(o, { NumbersClient: s.numbersClient, WidgetsClient: s.widgetsClient, EventsClient: s.eventsClient, SessionClient: s.sessionClient });
+        return this.keepAll(o, { NumbersClient: s.numbersClient, WidgetsClient: s.widgetsClient, EventsClient: s.eventsClient, SessionClient: s.sessionClient, LobbyClient: s.lobbyClient, DeskClient: s.deskClient });
       }
       default:
         return unsupported(`open ${o.client}`);
@@ -1098,6 +1105,12 @@ class Lane {
       case "api_bones__SessionClient__who_am_i": {
         return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: await this.cl<Pkg.SessionClient>(c).whoAmI({ signal }) })));
       }
+      case "api_bones__LobbyClient__enter": {
+        return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: await this.cl<Pkg.LobbyClient>(c).enter({ signal }) })));
+      }
+      case "api_bones__DeskClient__session_in_hand": {
+        return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: await this.cl<Pkg.DeskClient>(c).sessionInHand({ signal }) })));
+      }
       case "api_bones__SqlSession__connect_sql": {
         const a = fromBinary(W.ConnectSqlArgsSchema, c.args);
         return ok(toBinary(W.SqlOutcomeSchema, await this.cl<Pkg.SqlSession>(c).connectSql(a.url, a.label, { signal })));
@@ -1115,6 +1128,9 @@ class Lane {
       case "api_bones__digits__doubled": {
         const a = fromBinary(W.DoubledArgsSchema, c.args);
         return ok(toBinary(wkt.UInt32ValueSchema, create(wkt.UInt32ValueSchema, { value: W.doubled(a.value) })));
+      }
+      case "api_bones__DeskClient__over_lobby": {
+        return this.object(c, W.DeskClient.overLobby(this.cl<Pkg.LobbyClient>(c)));
       }
       default:
         return unsupported(`export ${c.export}`);

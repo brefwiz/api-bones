@@ -13,6 +13,8 @@ module.exports = {
   default: {
     paths: [
       "../features/sdk_call.feature",
+      "../features/sdk_client_constructor.feature",
+      "../features/sdk_client_constructor_fault.feature",
       "../features/sdk_client_identity.feature",
       "../features/sdk_client_identity_fault.feature",
       "../features/sdk_client_module.feature",
@@ -44,7 +46,7 @@ module.exports = {
       "../features/sdk_host_interface.feature",
       "../features/sdk_host_interface_fault.feature",
     ],
-    import: ["steps/sdk_call.ts", "steps/sdk_client_identity.ts", "steps/sdk_client_module.ts", "steps/sdk_cookie_jar.ts", "steps/sdk_credential_peers.ts", "steps/sdk_npm_bin.ts", "steps/sdk_root_members.ts", "steps/sdk_object.ts", "steps/sdk_peer_opener.ts", "steps/sdk_static_object.ts", "steps/sdk_object_property.ts", "steps/sdk_call_env.ts", "steps/sdk_object_credential.ts", "steps/sdk_error_catalogs.ts", "steps/sdk_error_violations.ts", "steps/sdk_list_collect.ts", "steps/sdk_locale.ts", "steps/sdk_typed_errors.ts", "steps/sdk_fleet_identity.ts", "steps/sdk_host_capability.ts", "steps/sdk_host_navigation.ts", "steps/sdk_host_interface.ts", "steps/sdk_runtime_sql.ts"],
+    import: ["steps/sdk_call.ts", "steps/sdk_client_constructor.ts", "steps/sdk_client_constructor_fault.ts", "steps/sdk_client_identity.ts", "steps/sdk_client_module.ts", "steps/sdk_cookie_jar.ts", "steps/sdk_credential_peers.ts", "steps/sdk_npm_bin.ts", "steps/sdk_root_members.ts", "steps/sdk_object.ts", "steps/sdk_peer_opener.ts", "steps/sdk_static_object.ts", "steps/sdk_object_property.ts", "steps/sdk_call_env.ts", "steps/sdk_object_credential.ts", "steps/sdk_error_catalogs.ts", "steps/sdk_error_violations.ts", "steps/sdk_list_collect.ts", "steps/sdk_locale.ts", "steps/sdk_typed_errors.ts", "steps/sdk_fleet_identity.ts", "steps/sdk_host_capability.ts", "steps/sdk_host_navigation.ts", "steps/sdk_host_interface.ts", "steps/sdk_runtime_sql.ts"],
     strict: true,
     // The summary formatter on stderr prints each failing scenario and its
     // assertion after the progress dots, which the streamed log otherwise cuts.

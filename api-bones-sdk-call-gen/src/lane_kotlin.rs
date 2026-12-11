@@ -850,6 +850,8 @@ mod tests {
             roots: vec![],
             object_fields: vec![],
             env_exports: vec![],
+            shared: vec![],
+            constructors: vec![],
             clients,
         }
     }

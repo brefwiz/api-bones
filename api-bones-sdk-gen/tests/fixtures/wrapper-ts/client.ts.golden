@@ -17,7 +17,7 @@ import {
   type SdkSession,
 } from "@brefwiz/api-bones-sdk-runtime";
 import { sealRedacted, type Redactions } from "@brefwiz/api-bones-sdk-runtime";
-import { api_bones__EventsClient, api_bones__HeldCredential, api_bones__HeldCredential__api_bones_sdk_credential, api_bones__Label, api_bones__LabelWatch, api_bones__NumbersClient, api_bones__PinnedCredential, api_bones__PinnedCredential__api_bones_sdk_credential, api_bones__SessionClient, api_bones__SqlSession, api_bones__WidgetView, api_bones__WidgetsClient, api_bones__digits, api_bones__entry_digits, api_bones__sql_fixtures } from "./api_bones_test_service_l2.js";
+import { api_bones__DeskClient, api_bones__EventsClient, api_bones__HeldCredential, api_bones__HeldCredential__api_bones_sdk_credential, api_bones__Label, api_bones__LabelWatch, api_bones__LobbyClient, api_bones__NumbersClient, api_bones__PinnedCredential, api_bones__PinnedCredential__api_bones_sdk_credential, api_bones__SessionClient, api_bones__SqlSession, api_bones__WidgetView, api_bones__WidgetsClient, api_bones__digits, api_bones__entry_digits, api_bones__sql_fixtures } from "./api_bones_test_service_l2.js";
 import { init, loaded, WRAPPER_BOUNDARY } from "./init.js";
 import { listCall } from "./pages.js";
 import type { CallOptions, ListOptions } from "./types.js";
@@ -29,6 +29,7 @@ import { WidgetSchema, type Widget } from "./proto/contract/v1/widgets_pb.js";
 import { EmptySchema, type Empty } from "@bufbuild/protobuf/wkt";
 import { BoolValueSchema, BytesValueSchema, StringValueSchema, UInt32ValueSchema, type BoolValue, type BytesValue, type StringValue, type UInt32Value } from "@bufbuild/protobuf/wkt";
 import { credentialAnswer, credentialPeers } from "@brefwiz/api-bones-sdk-runtime";
+import { BonesError } from "@brefwiz/api-bones-sdk-runtime";
 
 const sink = new JsSpanSink();
 
@@ -82,6 +83,8 @@ export interface ApiBonesSdk {
   readonly widgetsClient: WidgetsClient;
   readonly eventsClient: EventsClient;
   readonly sessionClient: SessionClient;
+  readonly lobbyClient: LobbyClient;
+  readonly deskClient: DeskClient;
   halved(value: number): number;
 }
 
@@ -89,6 +92,16 @@ const OBJECT_HANDLES = ((globalThis as unknown as Record<symbol, WeakMap<object,
 
 function handleOf(object: object): Uint8Array {
   return OBJECT_HANDLES.get(object) ?? new Uint8Array(0);
+}
+
+const WASM_OF = /*#__PURE__*/ new WeakMap<object, unknown>();
+
+function shareOf(arg: object): Uint8Array {
+  const wasm = WASM_OF.get(arg) as { __api_bones_sdk_share(): Uint8Array } | undefined;
+  if (wasm === undefined) {
+    throw new BonesError({ code: "HANDLE_FOREIGN", emitter: "bones", platform: "CONFLICT", connectCode: "failed_precondition", message: "this object handle belongs to another module instance" });
+  }
+  return wasm.__api_bones_sdk_share();
 }
 
 export class NumbersClient {
@@ -706,6 +719,80 @@ export class SessionClient {
   }
 }
 
+export class LobbyClient {
+  readonly #wasm: api_bones__LobbyClient;
+
+  /** Built by `apiBonesSdk`; not for callers. */
+  constructor(wasm: api_bones__LobbyClient) {
+    this.#wasm = wasm;
+    WASM_OF.set(this, wasm);
+  }
+
+  async enter(opts?: CallOptions): Promise<string> {
+    const ctx = callCtx(opts?.signal);
+    const request = toBinary(EmptySchema, create(EmptySchema));
+    try {
+      const bytes = await this.#wasm.api_bones__LobbyClient__enter(request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
+      return fromBinary(StringValueSchema, bytes).value;
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
+
+  /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
+  static open(session: SdkSession, opts?: ApiBonesSdkOptions): LobbyClient {
+    loaded();
+    const baseUrl = opts?.baseUrl ?? pageOrigin();
+    try {
+      const host = hostOf(session, sink);
+      return new LobbyClient(api_bones__LobbyClient.api_bones__LobbyClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
+}
+
+export class DeskClient {
+  readonly #wasm: api_bones__DeskClient;
+
+  /** Built by `apiBonesSdk`; not for callers. */
+  constructor(wasm: api_bones__DeskClient) {
+    this.#wasm = wasm;
+  }
+
+  async sessionInHand(opts?: CallOptions): Promise<string> {
+    const ctx = callCtx(opts?.signal);
+    const request = toBinary(EmptySchema, create(EmptySchema));
+    try {
+      const bytes = await this.#wasm.api_bones__DeskClient__session_in_hand(request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal);
+      return fromBinary(StringValueSchema, bytes).value;
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
+
+  /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
+  static open(session: SdkSession, opts?: ApiBonesSdkOptions): DeskClient {
+    loaded();
+    const baseUrl = opts?.baseUrl ?? pageOrigin();
+    try {
+      const host = hostOf(session, sink);
+      return new DeskClient(api_bones__DeskClient.api_bones__DeskClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
+
+  /** This client opened over `lobbyClient`: it shares the connection and the state of `lobbyClient` and keeps working when `lobbyClient` is dropped. Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
+  static overLobby(lobbyClient: LobbyClient): DeskClient {
+    try {
+      return new DeskClient((loaded(), api_bones__DeskClient).api_bones__DeskClient__over_lobby(shareOf(lobbyClient)));
+    } catch (rejection) {
+      throw mapError(rejection);
+    }
+  }
+}
+
 const SqlSessionFinalizer = /*#__PURE__*/ new FinalizationRegistry<Uint8Array>((handle) => {
   try {
     (loaded(), api_bones__SqlSession).__api_bones_sdk_free(handle);
@@ -835,6 +922,8 @@ export async function apiBonesSdk(session: SdkSession, opts?: ApiBonesSdkOptions
       widgetsClient: new WidgetsClient(api_bones__WidgetsClient.api_bones__WidgetsClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),
       eventsClient: new EventsClient(api_bones__EventsClient.api_bones__EventsClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),
       sessionClient: new SessionClient(api_bones__SessionClient.api_bones__SessionClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),
+      lobbyClient: new LobbyClient(api_bones__LobbyClient.api_bones__LobbyClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),
+      deskClient: new DeskClient(api_bones__DeskClient.api_bones__DeskClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),
   halved(value: number): number {
     const request = toBinary(DoubledArgsSchema, create(DoubledArgsSchema, { value }));
     try {

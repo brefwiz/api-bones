@@ -61,6 +61,11 @@ sdk_surfaces:
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-test-service-sdk"]
+  sdk-client-constructor:
+    targets:
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-test-service-sdk"]
   sdk-runtime-sql:
     targets:
       typescript:

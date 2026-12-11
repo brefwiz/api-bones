@@ -6,27 +6,33 @@
 // bundle carries another class, or another class's schema, finalizer or
 // wasm-bindgen glue class. The bundler comes from
 // <tool-dir>'s locked install; the bundled modules resolve from <consumer-dir>.
+//
+// node scripts/sdk-bundle-probe.mjs --bundle <entry> <tool-dir> <exported>
+//
+// Prints the browser bundle of the export clause `<exported>` of the module at
+// <entry>, resolving the bundled modules from the directory of <entry>, and
+// checks nothing: the steps of the sdk-call lane read what a bundle carries
+// from it.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
-const consumer = resolve(process.argv[2]);
-const tools = resolve(process.argv[3]);
+import { bundleOf } from "./sdk-bundle.mjs";
+
+const bundling = process.argv[2] === "--bundle";
+const consumer = resolve(process.argv[bundling ? 3 : 2]);
+const tools = resolve(process.argv[bundling ? 4 : 3]);
 const { build } = createRequire(join(tools, "package.json"))("esbuild");
+
+if (bundling) {
+  const text = await bundleOf({ build }, consumer, dirname(consumer), process.argv[5]);
+  await new Promise((done) => process.stdout.write(text, done));
+  process.exit(0);
+}
+
 const entry = join(consumer, "node_modules/@brefwiz/api-bones-test-service-sdk/dist/generated-l2/index.js");
 
-async function bundle(exported) {
-  const result = await build({
-    stdin: { contents: `export ${exported} from ${JSON.stringify(entry)};`, resolveDir: consumer },
-    bundle: true,
-    format: "esm",
-    platform: "browser",
-    target: "es2022",
-    packages: "external",
-    write: false,
-  });
-  return result.outputFiles[0].text;
-}
+const bundle = (exported) => bundleOf({ build }, entry, consumer, exported);
 
 // A bundled class is `var Name = class` or, when it names itself, `class _Name`.
 const declared = (name) => new RegExp(`\\b(?:class _?|var )${name}\\b`);
@@ -41,7 +47,7 @@ const glueClasses = (text) =>
 // What the widgets client reaches: itself and the objects its methods answer.
 const reached = ["WidgetsClient", "LabelWatch", "WidgetView", "Label"];
 const others = [
-  ...["NumbersClient", "EventsClient", "SessionClient", "HeldCredential", "PinnedCredential", "SqlSession"].map(declared),
+  ...["NumbersClient", "EventsClient", "SessionClient", "LobbyClient", "DeskClient", "HeldCredential", "PinnedCredential", "SqlSession"].map(declared),
   ...[
     "ClampArgs",
     "ConnectSqlArgs",

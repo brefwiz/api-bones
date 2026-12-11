@@ -32,6 +32,9 @@ pub const CATALOG_SURFACE: &str = "sdk-error-catalogs-loading";
 /// The surface whose exports ask interfaces the caller implements.
 pub const HOST_INTERFACE_SURFACE: &str = "sdk-host-interface";
 
+/// The surface whose exports open a client over another client.
+pub const CLIENT_CONSTRUCTOR_SURFACE: &str = "sdk-client-constructor";
+
 /// What a call of an export hands back, which decides the idiom the census
 /// counts for it and for the reads of its handle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,16 +221,21 @@ impl Contract {
     /// The idioms the census of a run owes: those of
     /// [`census::owed_idioms`], except that a lane executing
     /// [`HOST_INTERFACE_SURFACE`] alone owes
-    /// [`census::HOST_INTERFACE_IDIOMS`], the ones that contract exercises, and
-    /// a lane whose surfaces publish no export and owe no catalogs owes `await`
-    /// alone.
+    /// [`census::HOST_INTERFACE_IDIOMS`], the ones that contract exercises, one
+    /// executing [`CLIENT_CONSTRUCTOR_SURFACE`] alone owes
+    /// [`census::CLIENT_CONSTRUCTOR_IDIOMS`], and a lane whose surfaces publish
+    /// no export and owe no catalogs owes `await` alone.
     #[must_use]
     pub fn owed_idioms(&self) -> Vec<&'static str> {
-        let host_interface_alone = self.executed.as_ref().is_some_and(|surfaces| {
-            surfaces.len() == 1 && surfaces.contains(HOST_INTERFACE_SURFACE)
-        });
-        if host_interface_alone {
+        let alone = |surface: &str| {
+            self.executed
+                .as_ref()
+                .is_some_and(|surfaces| surfaces.len() == 1 && surfaces.contains(surface))
+        };
+        if alone(HOST_INTERFACE_SURFACE) {
             census::HOST_INTERFACE_IDIOMS.to_vec()
+        } else if alone(CLIENT_CONSTRUCTOR_SURFACE) {
+            census::CLIENT_CONSTRUCTOR_IDIOMS.to_vec()
         } else if self.executed.is_some() && self.required().is_empty() && !self.catalogs() {
             vec![Shape::Await.idiom()]
         } else {
@@ -988,6 +996,28 @@ mod tests {
         assert_eq!(held(&["run"]), owed_idioms(false));
         assert_eq!(contract().owed_idioms(), owed_idioms(false));
         assert_eq!(catalog_core().contract().owed_idioms(), owed_idioms(true));
+    }
+
+    #[test]
+    fn only_a_lane_of_the_client_constructor_surface_alone_owes_await_alone() {
+        let held = |surfaces: &[&str]| {
+            Contract::surfaced([
+                ("a__enter", Shape::Await, CLIENT_CONSTRUCTOR_SURFACE),
+                ("a__run", Shape::Await, "run"),
+            ])
+            .executing(surfaces.iter().copied())
+            .expect("surfaces")
+            .owed_idioms()
+        };
+        assert_eq!(
+            held(&[CLIENT_CONSTRUCTOR_SURFACE]),
+            census::CLIENT_CONSTRUCTOR_IDIOMS
+        );
+        assert_eq!(
+            held(&[CLIENT_CONSTRUCTOR_SURFACE, "run"]),
+            owed_idioms(false)
+        );
+        assert_eq!(held(&["run"]), owed_idioms(false));
     }
 
     #[test]

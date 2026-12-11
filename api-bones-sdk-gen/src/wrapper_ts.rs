@@ -17,8 +17,8 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::{Context, anyhow, bail, ensure};
 use api_bones_protos::error_args::ErrorArgKind;
 use api_bones_sdk_model::{
-    Bin, Client, Export, HandleKind, HostAnswer, HostArg, HostInterface, HostMethod, Input,
-    L2Methods, Model, ObjectField, Param, Return, Shape, SpecL2Methods, Wire, Wrapper,
+    Bin, Client, Constructor, Export, HandleKind, HostAnswer, HostArg, HostInterface, HostMethod,
+    Input, L2Methods, Model, ObjectField, Param, Return, Shape, SpecL2Methods, Wire, Wrapper,
     credential_class_name, export_name, l2_methods, typescript_name,
 };
 use prost_reflect::{FieldDescriptor, Kind, MessageDescriptor};
@@ -1837,7 +1837,7 @@ const STATIC_DOC: &str =
 
 /// The identifiers `client.ts` and the entry of the package already use, which
 /// a static export cannot take.
-const TAKEN: [&str; 33] = [
+const TAKEN: [&str; 35] = [
     "sealRedacted",
     "Redactions",
     "REDACTIONS",
@@ -1871,6 +1871,8 @@ const TAKEN: [&str; 33] = [
     "OBJECT_HANDLES",
     "STATIC_MINTS",
     "staticObject",
+    "WASM_OF",
+    "shareOf",
 ];
 
 /// The words TypeScript refuses as the name of a function.
@@ -2014,6 +2016,49 @@ function staticObject<T extends object>(type: { readonly prototype: T }, mint: (
   return object;
 }
 "#;
+
+/// The table of the clients a constructor opens another client over: the glue
+/// object of each `shared` client, written only by the constructor of a
+/// `shared` class and read only by the static of a constructor. The module's
+/// own, never a global symbol, so no other package reaches it; `shareOf` asks
+/// the glue object for its handle and raises the typed `HANDLE_FOREIGN` the
+/// core raises for a handle of another module instance, before any wasm call,
+/// for an argument the table does not hold.
+const WASM_OF_TS: &str = r#"
+const WASM_OF = /*#__PURE__*/ new WeakMap<object, unknown>();
+
+function shareOf(arg: object): Uint8Array {
+  const wasm = WASM_OF.get(arg) as { __api_bones_sdk_share(): Uint8Array } | undefined;
+  if (wasm === undefined) {
+    throw new BonesError({ code: "HANDLE_FOREIGN", emitter: "bones", platform: "CONFLICT", connectCode: "failed_precondition", message: "this object handle belongs to another module instance" });
+  }
+  return wasm.__api_bones_sdk_share();
+}
+"#;
+
+/// The static of the constructor `constructor` of the client class `ty`, whose
+/// glue class is `class`, and its signature: `ty` opened over the client
+/// `constructor.arg` shares. The argument is named as a type only; the handle
+/// the core refuses (an argument that is none of the package's, a released or a
+/// foreign one) is a typed error through `mapError`.
+fn constructor_static(
+    service: &str,
+    constructor: &Constructor,
+    class: &str,
+) -> anyhow::Result<(String, String)> {
+    let name = constructor.typescript_name();
+    let arg = lower_first(&constructor.arg);
+    let glue = export_name(service, &constructor.target, &constructor.method)?;
+    let signature = format!(
+        "static {name}({arg}: {}): {}",
+        constructor.arg, constructor.target
+    );
+    let text = format!(
+        "\n  /** This client opened over `{arg}`: it shares the connection and the state of `{arg}` and keeps working when `{arg}` is dropped. {STATIC_DOC} */\n  {signature} {{\n    try {{\n      return new {}((loaded(), {class}).{glue}(shareOf({arg})));\n    }} catch (rejection) {{\n      throw mapError(rejection);\n    }}\n  }}\n",
+        constructor.target
+    );
+    Ok((text, format!("  {signature};\n")))
+}
 
 /// The members through which the runtime asks a credential object for its
 /// answer and its peers, and their signatures in the surface: the bytes of a
@@ -2291,6 +2336,7 @@ fn client_ts(
         "`root`: the crate has no instance `#[client]`, so no entry"
     );
     let shared = shared_options(contract, model)?;
+    let constructed = !model.constructors.is_empty();
     for client in &model.clients {
         let rooted = model.roots.contains(&client.ty);
         let ty = &client.ty;
@@ -2432,9 +2478,14 @@ fn client_ts(
             objects.push(ty.clone());
             continue;
         }
+        let remembered = if constructed && model.is_shared(ty) {
+            "    WASM_OF.set(this, wasm);\n"
+        } else {
+            ""
+        };
         let _ = write!(
             classes,
-            "\nexport class {ty} {{\n  readonly #wasm: {class};\n\n  /** Built by `{entry}`; not for callers. */\n  constructor(wasm: {class}) {{\n    this.#wasm = wasm;\n  }}\n"
+            "\nexport class {ty} {{\n  readonly #wasm: {class};\n\n  /** Built by `{entry}`; not for callers. */\n  constructor(wasm: {class}) {{\n    this.#wasm = wasm;\n{remembered}  }}\n"
         );
         let _ = write!(
             surface_classes,
@@ -2461,10 +2512,15 @@ fn client_ts(
         let built = format!(
             "new {ty}({class}.{class}__new(baseUrl, host, {options}, WRAPPER_BOUNDARY, RUNTIME_BOUNDARY))"
         );
-        glue_imports.insert(class);
         let (opener, opener_signature) = client_opener(ty, &options_ty, &built);
         classes.push_str(&opener);
         surface_classes.push_str(&opener_signature);
+        for constructor in model.constructors_of(ty) {
+            let (text, signature) = constructor_static(&package.service, constructor, &class)?;
+            classes.push_str(&text);
+            surface_classes.push_str(&signature);
+        }
+        glue_imports.insert(class);
         classes.push_str("}\n");
         surface_classes.push_str("}\n");
         let _ = writeln!(fields, "  readonly {}: {ty};", lower_first(ty));
@@ -2542,6 +2598,9 @@ fn client_ts(
     if surface_classes.contains(CREDENTIAL_KEY) {
         client.push_str(CREDENTIAL_IMPORT);
     }
+    if constructed {
+        client.push_str("import { BonesError } from \"@brefwiz/api-bones-sdk-runtime\";\n");
+    }
     client.push_str(
         "\nconst sink = new JsSpanSink();\n\nfunction mapError(rejection: unknown): unknown {\n  return mapCallError(rejection);\n}\n\n",
     );
@@ -2559,6 +2618,9 @@ fn client_ts(
         } else {
             STATIC_HANDLES_TS
         });
+    }
+    if constructed {
+        client.push_str(WASM_OF_TS);
     }
     client.push_str(&classes);
     client.push_str(&held_objects);
@@ -4045,6 +4107,200 @@ impl Widgets {
             "{client}"
         );
         assert!(!client.contains("export function default"), "{client}");
+    }
+
+    const OPENED: &str = r#"
+#[client(surface = "s", proto = generated::t::v1, shared)]
+impl Sessions {
+    #[export(sync)]
+    pub fn count(&self, key: String) -> Result<i64, Error> { body() }
+}
+#[client(surface = "s", proto = generated::t::v1)]
+impl Grants {
+    #[export(sync)]
+    pub fn label(&self, kind: &str, suffix: Option<String>) -> String { body() }
+    #[export(sync, constructor, ffi = false)]
+    pub fn over_sessions(sessions: &Sessions) -> Self { body() }
+}
+"#;
+
+    fn built_over(file: &str) -> String {
+        generated(OPENED, PROTO)
+            .expect("generated")
+            .remove(file)
+            .expect(file)
+    }
+
+    /// The text of the class `name` of `client.ts`: up to the next top-level
+    /// declaration.
+    fn class_text<'a>(client: &'a str, name: &str) -> &'a str {
+        let start = client
+            .find(&format!("export class {name} {{"))
+            .expect("the class");
+        let rest = &client[start + 1..];
+        let end = rest
+            .find("\nexport ")
+            .map_or(client.len(), |at| start + 1 + at);
+        &client[start..end]
+    }
+
+    #[test]
+    fn a_constructor_is_a_static_that_opens_over_the_share_of_its_argument() {
+        let client = built_over("src/generated/client.ts");
+        assert!(
+            client.contains("  static overSessions(sessions: Sessions): Grants {"),
+            "{client}"
+        );
+        assert!(
+            client.contains(
+                "    try {\n      return new Grants((loaded(), svc__Grants).svc__Grants__over_sessions(shareOf(sessions)));\n    } catch (rejection) {\n      throw mapError(rejection);\n    }"
+            ),
+            "{client}"
+        );
+        let surface = built_over("api-surface.d.ts");
+        assert!(
+            surface.contains("  static overSessions(sessions: Sessions): Grants;\n"),
+            "{surface}"
+        );
+        assert!(!surface.contains("__api_bones_sdk_share"), "{surface}");
+        assert!(!surface.contains("WASM_OF"), "{surface}");
+    }
+
+    #[test]
+    fn the_share_table_is_private_and_written_only_by_a_shared_class() {
+        let client = built_over("src/generated/client.ts");
+        assert_eq!(client.matches("const WASM_OF = ").count(), 1, "{client}");
+        assert!(
+            client.contains("const WASM_OF = /*#__PURE__*/ new WeakMap<object, unknown>();"),
+            "{client}"
+        );
+        assert!(
+            !client.contains("Symbol.for(\"@brefwiz/api-bones-sdk/wasm"),
+            "{client}"
+        );
+        assert_eq!(client.matches("WASM_OF.set(").count(), 1, "{client}");
+        assert!(
+            class_text(&client, "Sessions")
+                .contains("    this.#wasm = wasm;\n    WASM_OF.set(this, wasm);\n"),
+            "{client}"
+        );
+        assert!(
+            !class_text(&client, "Grants").contains("WASM_OF"),
+            "{client}"
+        );
+        assert!(
+            client.contains(
+                "function shareOf(arg: object): Uint8Array {\n  const wasm = WASM_OF.get(arg) as { __api_bones_sdk_share(): Uint8Array } | undefined;\n  if (wasm === undefined) {"
+            ),
+            "{client}"
+        );
+    }
+
+    #[test]
+    fn an_argument_with_no_share_entry_raises_handle_foreign_before_any_wasm_call() {
+        let client = built_over("src/generated/client.ts");
+        let share = &client[client.find("function shareOf(").expect("shareOf")..];
+        let share = &share[..share.find("\n}\n").expect("end of shareOf")];
+        let lookup = share.find("WASM_OF.get(arg)").expect("the lookup");
+        let missing = share
+            .find("if (wasm === undefined) {")
+            .expect("the missing entry");
+        let refusal = share
+            .find("throw new BonesError({ code: \"HANDLE_FOREIGN\"")
+            .expect("the refusal");
+        let call = share
+            .find("wasm.__api_bones_sdk_share()")
+            .expect("the share call");
+        assert!(
+            lookup < missing && missing < refusal && refusal < call,
+            "{share}"
+        );
+        assert!(!share.contains("new Uint8Array(0)"), "{share}");
+        assert!(
+            share.contains(
+                "emitter: \"bones\", platform: \"CONFLICT\", connectCode: \"failed_precondition\""
+            ),
+            "{share}"
+        );
+        assert!(
+            client.contains("import { BonesError } from \"@brefwiz/api-bones-sdk-runtime\";\n"),
+            "{client}"
+        );
+        // The refusal of the table is raised inside the static's try, so it
+        // passes through `mapError` like the rejection of the core.
+        assert!(
+            client.contains("    try {\n      return new Grants((loaded(), svc__Grants).svc__Grants__over_sessions(shareOf(sessions)));\n    } catch (rejection) {\n      throw mapError(rejection);"),
+            "{client}"
+        );
+    }
+
+    #[test]
+    fn the_rejection_of_the_core_for_a_released_or_foreign_handle_goes_through_map_error() {
+        // The core rejects a released or empty handle (`HANDLE_RELEASED`) and a
+        // handle of another module instance (`HANDLE_FOREIGN`) with
+        // `CallError` bytes; `mapError` is `mapCallError`, which revives those
+        // bytes into a `BonesError` and gives anything else back unchanged.
+        let client = built_over("src/generated/client.ts");
+        assert!(
+            client.contains("function mapError(rejection: unknown): unknown {\n  return mapCallError(rejection);\n}"),
+            "{client}"
+        );
+        let target = class_text(&client, "Grants");
+        let opening = &target[target.find("static overSessions").expect("the static")..];
+        let attempt = opening.find("try {").expect("try");
+        let share = opening.find("shareOf(sessions)").expect("share");
+        let caught = opening
+            .find("catch (rejection) {\n      throw mapError(rejection);")
+            .expect("catch");
+        assert!(attempt < share && share < caught, "{opening}");
+    }
+
+    #[test]
+    fn the_argument_class_never_names_the_target_and_the_target_names_it_as_a_type() {
+        let client = built_over("src/generated/client.ts");
+        let argument = class_text(&client, "Sessions");
+        assert!(!argument.contains("Grants"), "{argument}");
+        assert!(!argument.contains("overSessions"), "{argument}");
+        let target = class_text(&client, "Grants");
+        let named: Vec<&str> = target
+            .lines()
+            .filter(|line| line.contains("Sessions") && !line.trim_start().starts_with("/**"))
+            .collect();
+        assert_eq!(
+            named,
+            ["  static overSessions(sessions: Sessions): Grants {"],
+            "{target}"
+        );
+        assert!(!target.contains("svc__Sessions"), "{target}");
+    }
+
+    #[test]
+    fn a_package_with_no_constructor_has_no_share_table() {
+        let client = client();
+        for absent in ["WASM_OF", "shareOf", "__api_bones_sdk_share"] {
+            assert!(!client.contains(absent), "{absent}");
+        }
+    }
+
+    #[test]
+    fn the_constructor_is_a_sync_method_of_the_document() {
+        let document = built_over("l2-methods.json");
+        assert!(
+            document.contains("\"export\": \"svc__Grants__over_sessions\""),
+            "{document}"
+        );
+        assert!(
+            document.contains("\"typescript\": \"overSessions\""),
+            "{document}"
+        );
+        assert!(!document.contains("__api_bones_sdk_share"), "{document}");
+    }
+
+    #[test]
+    fn the_names_of_the_share_table_are_not_free_for_a_static_function() {
+        for taken in ["WASM_OF", "shareOf"] {
+            assert!(TAKEN.contains(&taken), "{taken}");
+        }
     }
 
     fn objects_with(methods: &str) -> anyhow::Result<BTreeMap<String, String>> {

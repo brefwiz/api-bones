@@ -60,15 +60,19 @@ const EXPORTS: [&str; 21] = [
 /// the browser-host members run only in the browser lane; the credential
 /// objects, held or pinned, and the host interface surfaces are not carried over
 /// the FFI, the SQL session runs only over the Node transport, as does the
-/// background watch, and a root member is
+/// background watch, a client opened over another client runs in the
+/// client-constructor lanes with its own steps, and a root member is
 /// a member of the TypeScript entry that the FFI does not export.
 #[cfg(test)]
-const UNCALLED: [&str; 22] = [
+const UNCALLED: [&str; 25] = [
+    "api_bones__DeskClient__over_lobby",
+    "api_bones__DeskClient__session_in_hand",
     "api_bones__EventsClient__background_watch",
     "api_bones__HeldCredential__subject",
     "api_bones__LabelWatch__read",
     "api_bones__LabelWatch__read_card",
     "api_bones__LabelWatch__read_within",
+    "api_bones__LobbyClient__enter",
     "api_bones__PinnedCredential__repin",
     "api_bones__SessionClient__hold_credential",
     "api_bones__SessionClient__hold_pinned_credential",

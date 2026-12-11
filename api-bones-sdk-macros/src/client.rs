@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 //! `#[client]`: the impl whose `#[export]` methods are the Layer 2 surface.
 
-use api_bones_sdk_model::attrs::ClientArgs;
+use api_bones_sdk_model::attrs::{ClientArgs, Sharing};
 use api_bones_sdk_model::{Client, Model, Return, Shape};
 use proc_macro2::{TokenStream, TokenTree};
 use quote::{ToTokens, quote};
 use syn::{ImplItem, Item, ItemStruct, TraitItem, parse_quote};
 
-use crate::common::{finish, head, without};
+use crate::common::{Extras, Opened, finish, head, is_constructor, without};
 use crate::proxy;
 use crate::wasm::{Home, Member};
 use crate::{service, uniffi, wasm};
@@ -194,9 +194,14 @@ fn generate(
         out.extend(proxy::host_dispatcher(item, &host)?);
         return Ok((out, TokenStream::new()));
     }
-    let client = read(args.clone(), item)?;
+    let (client, opened) = read(args.clone(), item)?;
     let mut members = members(item);
-    if ClientArgs::parse(args)?.ffi_off {
+    let client_args = ClientArgs::parse(args)?;
+    let extras = Extras {
+        shared: client_args.sharing == Sharing::Shared,
+        constructors: &opened,
+    };
+    if client_args.ffi_off {
         for member in &mut members {
             member.ffi = false;
         }
@@ -206,9 +211,16 @@ fn generate(
     let (exports, inside) = match item {
         Item::Impl(item) => {
             let home = Home::Impl(&item.self_ty);
-            let mut out = wasm::expand(service, &client, &home, &members)?;
+            let mut out = wasm::expand_with(service, &client, &home, &members, &extras)?;
             out.extend(uniffi::expand(service, &client, &home, &members)?);
-            out.extend(proxy::expand(service, &client, &item.self_ty, &members)?);
+            out.extend(proxy::expand_with(
+                service,
+                &client,
+                &item.self_ty,
+                &members,
+                &extras,
+            )?);
+            out.extend(shared_marker(&item.self_ty, &extras));
             (out, TokenStream::new())
         }
         Item::Mod(item) => {
@@ -222,6 +234,26 @@ fn generate(
         _ => return Err(syn::Error::new_spanned(item, "`#[client]` goes on an impl")),
     };
     Ok((quote!(#checks #exports), inside))
+}
+
+/// The marker of a `shared` client, and the compile-time assertion, for each
+/// constructor, that its argument carries it.
+fn shared_marker(ty: &syn::Type, extras: &Extras<'_>) -> TokenStream {
+    let marker = extras.shared.then(|| {
+        quote! {
+            impl ::api_bones_sdk::__private::SharedClient for #ty {}
+        }
+    });
+    let asserted = extras.constructors.iter().map(|opened| {
+        let arg = &opened.arg;
+        quote! {
+            const _: fn() = || {
+                fn shared<T: ::api_bones_sdk::__private::SharedClient>() {}
+                shared::<#arg>();
+            };
+        }
+    });
+    quote!(#marker #(#asserted)*)
 }
 
 /// Refuses an export with more than [`MOST_ARGUMENTS`] parameters, the
@@ -245,8 +277,9 @@ fn argument_counts(client: &Client, members: &[Member]) -> syn::Result<()> {
 
 /// The exported items of the impl or module, in source order.
 fn members(item: &Item) -> Vec<Member> {
-    let marked =
-        |attrs: &[syn::Attribute]| api_bones_sdk_model::attrs::find(attrs, "export").is_some();
+    let marked = |attrs: &[syn::Attribute]| {
+        api_bones_sdk_model::attrs::find(attrs, "export").is_some() && !is_constructor(attrs)
+    };
     match item {
         Item::Impl(item) => Member::of_impl(item),
         Item::Mod(item) => item
@@ -267,7 +300,8 @@ fn members(item: &Item) -> Vec<Member> {
     }
 }
 
-/// The model of this one impl.
+/// The model of this one impl, and its constructors with the path each takes
+/// as written.
 ///
 /// A macro sees one item, so the other types of the crate are unknown to it.
 /// Each name the impl mentions is declared as an error type of a stand-in
@@ -275,7 +309,7 @@ fn members(item: &Item) -> Vec<Member> {
 /// and leaves every other rule to the model. Messages are named by their full
 /// path, which the model reads without declarations. That the names really are
 /// errors is asserted by [`checks`].
-fn read(args: TokenStream, item: &Item) -> syn::Result<Client> {
+fn read(args: TokenStream, item: &Item) -> syn::Result<(Client, Vec<Opened>)> {
     let mut marked = item.clone();
     let attrs = match &mut marked {
         Item::Impl(item) => &mut item.attrs,
@@ -302,11 +336,58 @@ fn read(args: TokenStream, item: &Item) -> syn::Result<Client> {
         items,
     };
     let model = Model::from_files_deferred([&file])?;
-    model
+    let opened = model
+        .constructors
+        .iter()
+        .map(|constructor| {
+            written_argument(item, &constructor.method)
+                .map(|arg| Opened {
+                    constructor: constructor.clone(),
+                    arg,
+                })
+                .ok_or_else(|| {
+                    syn::Error::new_spanned(
+                        item,
+                        format!(
+                            "constructor `{}` takes `&T` of a client type",
+                            constructor.method
+                        ),
+                    )
+                })
+        })
+        .collect::<syn::Result<Vec<_>>>()?;
+    let client = model
         .clients
         .into_iter()
         .next()
-        .ok_or_else(|| syn::Error::new_spanned(item, "`#[client]` goes on an impl"))
+        .ok_or_else(|| syn::Error::new_spanned(item, "`#[client]` goes on an impl"))?;
+    Ok((client, opened))
+}
+
+/// The path of the `&A` parameter of the function `method` of the impl, as
+/// written.
+fn written_argument(item: &Item, method: &str) -> Option<syn::Path> {
+    let Item::Impl(item) = item else {
+        return None;
+    };
+    item.items.iter().find_map(|member| {
+        let ImplItem::Fn(function) = member else {
+            return None;
+        };
+        if function.sig.ident != method {
+            return None;
+        }
+        let syn::FnArg::Typed(typed) = function.sig.inputs.first()? else {
+            return None;
+        };
+        let syn::Type::Reference(reference) = &*typed.ty else {
+            return None;
+        };
+        let syn::Type::Path(path) = &*reference.elem else {
+            return None;
+        };
+        Some(path.path.clone())
+    })
 }
 
 /// Every identifier in `tokens`.
@@ -425,6 +506,87 @@ mod tests {
 
     fn run(args: TokenStream, item: &str) -> TokenStream {
         expand_for(Ok("svc".to_owned()), args, item.parse().expect("tokens"))
+    }
+
+    #[test]
+    fn only_a_shared_client_has_the_marker_and_the_target_asserts_it_of_its_argument() {
+        let shared = crate::common::expand_opened(true);
+        assert!(
+            shared.contains("impl::api_bones_sdk::__private::SharedClientforSessionClient{}"),
+            "{shared}"
+        );
+        assert!(!shared.contains("shared::<"), "{shared}");
+        let target = crate::common::expand_opened(false);
+        assert!(!target.contains("SharedClientforAccessClient"), "{target}");
+        assert!(
+            target.contains(
+                "const_:fn()=||{fnshared<T:::api_bones_sdk::__private::SharedClient>(){}shared::<crate::session::SessionClient>();};"
+            ),
+            "{target}"
+        );
+        let plain = flat(&sample());
+        assert!(!plain.contains("SharedClient"), "{plain}");
+    }
+
+    #[test]
+    fn a_constructor_is_no_export_of_its_client_and_stays_in_the_impl() {
+        let target = crate::common::expand_opened(false);
+        assert!(target.contains("svc__AccessClient__label"), "{target}");
+        assert!(
+            target.contains("pubfnover_session(session:&crate::session::SessionClient)->Self{"),
+            "{target}"
+        );
+        assert!(!target.contains("#[export"), "{target}");
+        assert!(!target.contains("compile_error"), "{target}");
+    }
+
+    #[test]
+    fn a_constructor_that_breaks_a_rule_is_refused_with_the_item_kept() {
+        for (source, why) in [
+            (
+                "pub fn over(&self, s: &SessionClient) -> Self { body() }",
+                "no receiver",
+            ),
+            (
+                "pub async fn over(s: &SessionClient) -> Self { body() }",
+                "not `async`",
+            ),
+            (
+                "pub fn over(s: &SessionClient, t: &SessionClient) -> Self { body() }",
+                "exactly one parameter",
+            ),
+            (
+                "pub fn over(s: SessionClient) -> Self { body() }",
+                "exactly one parameter",
+            ),
+            (
+                "pub fn over(s: &SessionClient) -> u32 { body() }",
+                "returns `Self`",
+            ),
+        ] {
+            let text = flat(&run(
+                quote!(surface = "access"),
+                &format!(
+                    "impl AccessClient {{ #[export(sync, constructor, ffi = false)] {source} }}"
+                ),
+            ));
+            assert!(text.contains("compile_error"), "{source}: {text}");
+            assert!(
+                text.contains(&why.replace(' ', "")),
+                "{source} should say {why}: {text}"
+            );
+            assert!(text.contains("implAccessClient{"), "{source}: {text}");
+        }
+        let without = flat(&run(
+            quote!(surface = "access"),
+            "impl AccessClient { #[export(sync, constructor)] pub fn over(s: &SessionClient) -> Self { body() } }",
+        ));
+        assert!(without.contains("compile_error"), "{without}");
+        let object = flat(&run(
+            quote!(surface = "access", object, shared),
+            "struct W;",
+        ));
+        assert!(object.contains("compile_error"), "{object}");
     }
 
     #[test]

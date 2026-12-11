@@ -32,8 +32,35 @@ pub struct ClientArgs {
     /// `ffi = false`, only beside `object`: no export of the impl has a native
     /// binding.
     pub ffi_off: bool,
+    /// [`Sharing::Shared`] when the client is marked `shared`, only on an
+    /// instance client: other clients of the crate may be opened over this one
+    /// through an `#[export(sync, constructor)]`, and its wrapper shares its
+    /// connection and state.
+    pub sharing: Sharing,
     /// Where the TypeScript package holds the functions of a client module.
     pub placement: Placement,
+}
+
+/// Whether other clients of the crate may be opened over a client.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Sharing {
+    /// No client is opened over it.
+    #[default]
+    Private,
+    /// Written as a bare `shared`.
+    Shared,
+}
+
+/// What an `#[export]` function is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ExportForm {
+    /// A method of the client's surface.
+    #[default]
+    Method,
+    /// Written as a bare `constructor`: `pub fn <name>(arg: &A) -> Self`, a
+    /// client opened over another `shared` client of the crate. Always `sync`
+    /// and `ffi = false`.
+    Constructor,
 }
 
 /// Where the TypeScript package holds the functions of a client module.
@@ -72,6 +99,8 @@ pub struct ExportArgs {
     pub args: Option<String>,
     /// `ffi = false`: the export has no native binding.
     pub ffi_off: bool,
+    /// [`ExportForm::Constructor`] when the export is marked `constructor`.
+    pub form: ExportForm,
     /// `opens = <crate ident>`: the peer SDK crate whose entry the export
     /// opens on the credential object it answers.
     pub opens: Option<String>,
@@ -257,8 +286,15 @@ impl ClientArgs {
         let mut object = false;
         let mut host = false;
         let mut root = false;
+        let mut shared = false;
         syn::meta::parser(|meta| {
-            if meta.path.is_ident("root") {
+            if meta.path.is_ident("shared") {
+                if shared {
+                    return Err(meta.error("this argument is given twice"));
+                }
+                shared = true;
+                Ok(())
+            } else if meta.path.is_ident("root") {
                 if root {
                     return Err(meta.error("this argument is given twice"));
                 }
@@ -284,7 +320,7 @@ impl ClientArgs {
                 ffi_arg(&meta, &mut ffi_off)
             } else {
                 Err(meta.error(
-                    "unknown argument, expected `surface = \"...\"`, `proto = <module path>`, `object`, `host` or `ffi = false`",
+                    "unknown argument, expected `surface = \"...\"`, `proto = <module path>`, `object`, `host`, `shared` or `ffi = false`",
                 ))
             }
         })
@@ -293,6 +329,13 @@ impl ClientArgs {
             return Err(syn::Error::new_spanned(
                 span,
                 "`ffi = false` goes on `#[client(object, ...)]` or on an `#[export]`",
+            ));
+        }
+        if shared && (object || host || root) {
+            return Err(syn::Error::new_spanned(
+                span,
+                "`shared` goes on an instance `#[client(surface = \"...\", shared)]`, not on an \
+                 object, a host interface or a root",
             ));
         }
         let surface = match (host, surface) {
@@ -312,6 +355,11 @@ impl ClientArgs {
             object,
             host,
             ffi_off,
+            sharing: if shared {
+                Sharing::Shared
+            } else {
+                Sharing::Private
+            },
             placement: if root {
                 Placement::Entry
             } else {
@@ -322,7 +370,7 @@ impl ClientArgs {
 }
 
 impl ExportArgs {
-    /// Reads `sync`, `local`, `test_only`, `surface = "..."`,
+    /// Reads `sync`, `local`, `test_only`, `constructor`, `surface = "..."`,
     /// `args = <message path>` and `ffi = false`, all optional.
     ///
     /// # Errors
@@ -338,7 +386,13 @@ impl ExportArgs {
         let mut js_name = None;
         let span = args.clone();
         syn::meta::parser(|meta| {
-            if meta.path.is_ident("sync") {
+            if meta.path.is_ident("constructor") {
+                if parsed.form == ExportForm::Constructor {
+                    return Err(meta.error("this argument is given twice"));
+                }
+                parsed.form = ExportForm::Constructor;
+                Ok(())
+            } else if meta.path.is_ident("sync") {
                 if parsed.sync {
                     return Err(meta.error("this argument is given twice"));
                 }
@@ -370,7 +424,7 @@ impl ExportArgs {
                 string_arg(&meta, &mut js_name)
             } else {
                 Err(meta.error(
-                    "unknown argument, expected `sync`, `local`, `test_only`, `surface = \"...\"`, `args = <message path>`, `opens = <crate>`, `bin = \"...\"`, `js_name = \"...\"` or `ffi = false`",
+                    "unknown argument, expected `sync`, `local`, `test_only`, `surface = \"...\"`, `args = <message path>`, `opens = <crate>`, `bin = \"...\"`, `js_name = \"...\"`, `constructor` or `ffi = false`",
                 ))
             }
         })
@@ -380,6 +434,26 @@ impl ExportArgs {
                 span,
                 "`local` marks an async export: a `sync` export already sends nothing",
             ));
+        }
+        if parsed.form == ExportForm::Constructor {
+            if !parsed.sync || !parsed.ffi_off {
+                return Err(syn::Error::new_spanned(
+                    span,
+                    "a `constructor` export is `#[export(sync, constructor, ffi = false)]`: it is \
+                     synchronous and has no native binding",
+                ));
+            }
+            if parsed.audience == ExportAudience::TestOnly
+                || args_path.is_some()
+                || opens.is_some()
+                || bin.is_some()
+                || js_name.is_some()
+            {
+                return Err(syn::Error::new_spanned(
+                    span,
+                    "a `constructor` export takes only `sync`, `ffi = false` and `surface = \"...\"`",
+                ));
+            }
         }
         if let Some(name) = &js_name {
             let camel = name.starts_with(|c: char| c.is_ascii_lowercase())
@@ -496,6 +570,73 @@ mod tests {
         assert!(twice.to_string().contains("given twice"), "{twice}");
         let not_a_string = ClientArgs::parse(stream("surface = 3")).expect_err("literal");
         assert_ne!(not_a_string.to_string(), "");
+    }
+
+    #[test]
+    fn client_reads_shared_once_and_only_on_an_instance_client() {
+        let parsed = ClientArgs::parse(stream("surface = \"s\", shared")).expect("shared");
+        assert_eq!(parsed.sharing, Sharing::Shared);
+        assert_eq!(
+            ClientArgs::parse(stream("surface = \"s\""))
+                .expect("plain")
+                .sharing,
+            Sharing::Private
+        );
+        let twice =
+            ClientArgs::parse(stream("surface = \"s\", shared, shared")).expect_err("twice");
+        assert!(twice.to_string().contains("given twice"), "{twice}");
+        for refused in [
+            "surface = \"s\", object, shared",
+            "host, shared",
+            "surface = \"s\", root, shared",
+        ] {
+            let error = ClientArgs::parse(stream(refused)).expect_err(refused);
+            assert!(
+                error.to_string().contains("instance `#[client"),
+                "{refused}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn export_reads_a_constructor_only_beside_sync_and_ffi_off() {
+        let parsed = ExportArgs::parse(stream("sync, constructor, ffi = false, surface = \"s\""))
+            .expect("ok");
+        assert!(parsed.form == ExportForm::Constructor && parsed.sync && parsed.ffi_off);
+        assert_eq!(parsed.surface.as_deref(), Some("s"));
+        assert_eq!(
+            ExportArgs::parse(stream("sync")).expect("sync").form,
+            ExportForm::Method
+        );
+        for refused in [
+            "constructor",
+            "sync, constructor",
+            "constructor, ffi = false",
+        ] {
+            let error = ExportArgs::parse(stream(refused)).expect_err(refused);
+            assert!(
+                error
+                    .to_string()
+                    .contains("synchronous and has no native binding"),
+                "{refused}: {error}"
+            );
+        }
+        for refused in [
+            "sync, constructor, ffi = false, test_only",
+            "sync, constructor, ffi = false, js_name = \"a\"",
+            "sync, constructor, ffi = false, bin = \"a\"",
+            "sync, constructor, ffi = false, args = a::B",
+            "sync, constructor, ffi = false, opens = a",
+        ] {
+            let error = ExportArgs::parse(stream(refused)).expect_err(refused);
+            assert!(
+                error.to_string().contains("takes only"),
+                "{refused}: {error}"
+            );
+        }
+        let twice = ExportArgs::parse(stream("sync, constructor, constructor, ffi = false"))
+            .expect_err("twice");
+        assert!(twice.to_string().contains("given twice"), "{twice}");
     }
 
     #[test]

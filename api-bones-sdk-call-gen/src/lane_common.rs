@@ -213,6 +213,13 @@ pub(crate) fn same_exports(model: &Model, methods: &Methods) -> anyhow::Result<(
             crate_side.insert(export_name(&methods.service, &client.ty, &export.method)?);
         }
     }
+    for constructor in &model.constructors {
+        crate_side.insert(export_name(
+            &methods.service,
+            &constructor.target,
+            &constructor.method,
+        )?);
+    }
     let listed: BTreeSet<String> = methods
         .exports
         .iter()
@@ -593,6 +600,45 @@ mod tests {
 
         let refused = format!("{:#}", methods(&[]).scope(&model).expect_err("refused"));
         assert!(refused.contains("lists no export"), "{refused}");
+    }
+
+    #[test]
+    fn a_constructor_is_an_export_of_the_crate_the_document_lists() {
+        let model = Model::from_source(
+            r#"
+            #[client(surface = "s", shared)]
+            impl SessionClient { #[export(sync)] pub fn ready(&self) -> bool { body() } }
+            #[client(surface = "s")]
+            impl AccessClient {
+                #[export(sync)] pub fn label(&self) -> bool { body() }
+                #[export(sync, constructor, ffi = false)]
+                pub fn over_session(session: &SessionClient) -> Self { body() }
+            }
+            #[client(surface = "t")]
+            impl PeerClient {
+                #[export(sync)] pub fn name(&self) -> bool { body() }
+            }
+            "#,
+        )
+        .expect("a model");
+        let methods = |entries: &[&str]| Methods {
+            service: "svc".to_owned(),
+            package: "p.q".to_owned(),
+            exports: entries
+                .iter()
+                .map(|export| ((*export).to_owned(), "s".to_owned()))
+                .collect(),
+        };
+        let listed = methods(&[
+            "svc__SessionClient__ready",
+            "svc__AccessClient__label",
+            "svc__AccessClient__over_session",
+        ]);
+        let scoped = listed.scope(&model).expect("scoped");
+        assert_eq!(scoped.constructors.len(), 1);
+        same_exports(&scoped, &listed).expect("the constructor is listed");
+        let without = methods(&["svc__SessionClient__ready", "svc__AccessClient__label"]);
+        assert!(same_exports(&scoped, &without).is_err());
     }
 
     #[test]

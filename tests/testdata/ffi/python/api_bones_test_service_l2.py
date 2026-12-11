@@ -481,6 +481,8 @@ def _uniffi_check_contract_api_version(lib):
         raise InternalError("UniFFI contract version mismatch: try cleaning and rebuilding your project")
 
 def _uniffi_check_api_checksums(lib):
+    if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_deskclient_session_in_hand() != 13775:
+        raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_digits_doubled() != 37189:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_eventsclient_background_watch() != 14345:
@@ -496,6 +498,8 @@ def _uniffi_check_api_checksums(lib):
     if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read_card() != 11756:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read_within() != 65071:
+        raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_lobbyclient_enter() != 13294:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_clamp() != 40332:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
@@ -547,7 +551,11 @@ def _uniffi_check_api_checksums(lib):
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_test_service_l2_checksum_func_format_error() != 26639:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    if lib.uniffi_api_bones_test_service_l2_checksum_constructor_deskclientffi_new() != 59031:
+        raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_test_service_l2_checksum_constructor_eventsclientffi_new() != 33923:
+        raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    if lib.uniffi_api_bones_test_service_l2_checksum_constructor_lobbyclientffi_new() != 28814:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     if lib.uniffi_api_bones_test_service_l2_checksum_constructor_numbersclientffi_new() != 33740:
         raise InternalError("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
@@ -818,6 +826,16 @@ _UniffiLib.ffi_api_bones_test_service_l2_rust_future_free_void.argtypes = (
     ctypes.c_uint64,
 )
 _UniffiLib.ffi_api_bones_test_service_l2_rust_future_free_void.restype = None
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_clone_deskclientffi.argtypes = (
+    ctypes.c_uint64,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_clone_deskclientffi.restype = ctypes.c_uint64
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_free_deskclientffi.argtypes = (
+    ctypes.c_uint64,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_free_deskclientffi.restype = None
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_clone_eventsclientffi.argtypes = (
     ctypes.c_uint64,
     ctypes.POINTER(_UniffiRustCallStatus),
@@ -858,6 +876,16 @@ _UniffiLib.uniffi_api_bones_test_service_l2_fn_free_labelwatchffi.argtypes = (
     ctypes.POINTER(_UniffiRustCallStatus),
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_free_labelwatchffi.restype = None
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_clone_lobbyclientffi.argtypes = (
+    ctypes.c_uint64,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_clone_lobbyclientffi.restype = ctypes.c_uint64
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_free_lobbyclientffi.argtypes = (
+    ctypes.c_uint64,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_free_lobbyclientffi.restype = None
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_clone_numbersclientffi.argtypes = (
     ctypes.c_uint64,
     ctypes.POINTER(_UniffiRustCallStatus),
@@ -898,6 +926,12 @@ _UniffiLib.uniffi_api_bones_test_service_l2_fn_free_widgetsclientffi.argtypes = 
     ctypes.POINTER(_UniffiRustCallStatus),
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_free_widgetsclientffi.restype = None
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_deskclient_session_in_hand.argtypes = (
+    ctypes.c_uint64,
+    _UniffiRustBuffer,
+    api_bones_sdk_ffi._UniffiRustBuffer,
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_deskclient_session_in_hand.restype = ctypes.c_uint64
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_digits_doubled.argtypes = (
     _UniffiRustBuffer,
     ctypes.POINTER(_UniffiRustCallStatus),
@@ -945,6 +979,12 @@ _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_labelwatch_read_wi
     api_bones_sdk_ffi._UniffiRustBuffer,
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_labelwatch_read_within.restype = ctypes.c_uint64
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_lobbyclient_enter.argtypes = (
+    ctypes.c_uint64,
+    _UniffiRustBuffer,
+    api_bones_sdk_ffi._UniffiRustBuffer,
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_lobbyclient_enter.restype = ctypes.c_uint64
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_numbersclient_clamp.argtypes = (
     _UniffiRustBuffer,
     ctypes.POINTER(_UniffiRustCallStatus),
@@ -1098,6 +1138,13 @@ _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_format_error.argtypes = (
     ctypes.POINTER(_UniffiRustCallStatus),
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_format_error.restype = _UniffiRustBuffer
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_constructor_deskclientffi_new.argtypes = (
+    _UniffiRustBuffer,
+    ctypes.c_uint64,
+    _UniffiRustBuffer,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_constructor_deskclientffi_new.restype = ctypes.c_uint64
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_constructor_eventsclientffi_new.argtypes = (
     _UniffiRustBuffer,
     ctypes.c_uint64,
@@ -1105,6 +1152,13 @@ _UniffiLib.uniffi_api_bones_test_service_l2_fn_constructor_eventsclientffi_new.a
     ctypes.POINTER(_UniffiRustCallStatus),
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_constructor_eventsclientffi_new.restype = ctypes.c_uint64
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_constructor_lobbyclientffi_new.argtypes = (
+    _UniffiRustBuffer,
+    ctypes.c_uint64,
+    _UniffiRustBuffer,
+    ctypes.POINTER(_UniffiRustCallStatus),
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_fn_constructor_lobbyclientffi_new.restype = ctypes.c_uint64
 _UniffiLib.uniffi_api_bones_test_service_l2_fn_constructor_numbersclientffi_new.argtypes = (
     _UniffiRustBuffer,
     ctypes.c_uint64,
@@ -1129,6 +1183,9 @@ _UniffiLib.uniffi_api_bones_test_service_l2_fn_constructor_widgetsclientffi_new.
 _UniffiLib.ffi_api_bones_test_service_l2_uniffi_contract_version.argtypes = (
 )
 _UniffiLib.ffi_api_bones_test_service_l2_uniffi_contract_version.restype = ctypes.c_uint32
+_UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_deskclient_session_in_hand.argtypes = (
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_deskclient_session_in_hand.restype = ctypes.c_uint16
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_digits_doubled.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_digits_doubled.restype = ctypes.c_uint16
@@ -1153,6 +1210,9 @@ _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_r
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read_within.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read_within.restype = ctypes.c_uint16
+_UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_lobbyclient_enter.argtypes = (
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_lobbyclient_enter.restype = ctypes.c_uint16
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_clamp.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_clamp.restype = ctypes.c_uint16
@@ -1228,9 +1288,15 @@ _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_api_bones_widgetview_w
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_format_error.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_func_format_error.restype = ctypes.c_uint16
+_UniffiLib.uniffi_api_bones_test_service_l2_checksum_constructor_deskclientffi_new.argtypes = (
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_checksum_constructor_deskclientffi_new.restype = ctypes.c_uint16
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_constructor_eventsclientffi_new.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_constructor_eventsclientffi_new.restype = ctypes.c_uint16
+_UniffiLib.uniffi_api_bones_test_service_l2_checksum_constructor_lobbyclientffi_new.argtypes = (
+)
+_UniffiLib.uniffi_api_bones_test_service_l2_checksum_constructor_lobbyclientffi_new.restype = ctypes.c_uint16
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_constructor_numbersclientffi_new.argtypes = (
 )
 _UniffiLib.uniffi_api_bones_test_service_l2_checksum_constructor_numbersclientffi_new.restype = ctypes.c_uint16
@@ -1310,6 +1376,82 @@ async def _uniffi_rust_call_async(rust_future, ffi_poll, ffi_complete, ffi_free,
 
 # Public interface members begin here.
 
+
+
+class DeskClientFfiProtocol(typing.Protocol):
+    
+    pass
+
+class DeskClientFfi(DeskClientFfiProtocol):
+    
+    _handle: ctypes.c_uint64
+    def __init__(self, base_url: typing.Optional[str],host: api_bones_sdk_ffi.FfiHost,options: bytes):
+        
+        _UniffiFfiConverterOptionalString.check_lower(base_url)
+
+        api_bones_sdk_ffi._UniffiFfiConverterTypeFfiHost.check_lower(host)
+
+        _UniffiFfiConverterBytes.check_lower(options)
+        _uniffi_lowered_args = (
+            _UniffiFfiConverterOptionalString.lower(base_url),
+            api_bones_sdk_ffi._UniffiFfiConverterTypeFfiHost.lower(host),
+            _UniffiFfiConverterBytes.lower(options),
+        )
+        _uniffi_lift_return = _UniffiFfiConverterTypeDeskClientFfi.lift
+        _uniffi_error_converter = api_bones_sdk_ffi._UniffiFfiConverterTypeFfiError
+        _uniffi_ffi_result = _uniffi_rust_call_with_error(
+            _uniffi_error_converter,
+            _UniffiLib.uniffi_api_bones_test_service_l2_fn_constructor_deskclientffi_new,
+            *_uniffi_lowered_args,
+        )
+        self._handle = _uniffi_ffi_result
+
+    def __del__(self):
+        # In case of partial initialization of instances.
+        handle = getattr(self, "_handle", None)
+        if handle is not None:
+            _uniffi_rust_call(_UniffiLib.uniffi_api_bones_test_service_l2_fn_free_deskclientffi, handle)
+
+    def _uniffi_clone_handle(self):
+        return _uniffi_rust_call(_UniffiLib.uniffi_api_bones_test_service_l2_fn_clone_deskclientffi, self._handle)
+
+    # Used by alternative constructors or any methods which return this type.
+    @classmethod
+    def _uniffi_make_instance(cls, handle):
+        # Lightly yucky way to bypass the usual __init__ logic
+        # and just create a new instance with the required handle.
+        inst = cls.__new__(cls)
+        inst._handle = handle
+        return inst
+
+
+
+
+
+class _UniffiFfiConverterTypeDeskClientFfi:
+    @staticmethod
+    def lift(value: int) -> DeskClientFfi:
+        return DeskClientFfi._uniffi_make_instance(value)
+
+    @staticmethod
+    def check_lower(value: DeskClientFfi):
+        if not isinstance(value, DeskClientFfi):
+            raise TypeError("Expected DeskClientFfi instance, {} found".format(type(value).__name__))
+
+    @staticmethod
+    def lower(value: DeskClientFfi) -> ctypes.c_uint64:
+        return value._uniffi_clone_handle()
+
+    @classmethod
+    def read(cls, buf: _UniffiRustBuffer) -> DeskClientFfi:
+        ptr = buf.read_u64()
+        if ptr == 0:
+            raise InternalError("Raw handle value was null")
+        return cls.lift(ptr)
+
+    @classmethod
+    def write(cls, value: DeskClientFfi, buf: _UniffiRustBuffer):
+        buf.write_u64(cls.lower(value))
 
 
 class EventsClientFfiProtocol(typing.Protocol):
@@ -1562,6 +1704,82 @@ class _UniffiFfiConverterTypeLabelWatchFfi:
 
     @classmethod
     def write(cls, value: LabelWatchFfi, buf: _UniffiRustBuffer):
+        buf.write_u64(cls.lower(value))
+
+
+class LobbyClientFfiProtocol(typing.Protocol):
+    
+    pass
+
+class LobbyClientFfi(LobbyClientFfiProtocol):
+    
+    _handle: ctypes.c_uint64
+    def __init__(self, base_url: typing.Optional[str],host: api_bones_sdk_ffi.FfiHost,options: bytes):
+        
+        _UniffiFfiConverterOptionalString.check_lower(base_url)
+
+        api_bones_sdk_ffi._UniffiFfiConverterTypeFfiHost.check_lower(host)
+
+        _UniffiFfiConverterBytes.check_lower(options)
+        _uniffi_lowered_args = (
+            _UniffiFfiConverterOptionalString.lower(base_url),
+            api_bones_sdk_ffi._UniffiFfiConverterTypeFfiHost.lower(host),
+            _UniffiFfiConverterBytes.lower(options),
+        )
+        _uniffi_lift_return = _UniffiFfiConverterTypeLobbyClientFfi.lift
+        _uniffi_error_converter = api_bones_sdk_ffi._UniffiFfiConverterTypeFfiError
+        _uniffi_ffi_result = _uniffi_rust_call_with_error(
+            _uniffi_error_converter,
+            _UniffiLib.uniffi_api_bones_test_service_l2_fn_constructor_lobbyclientffi_new,
+            *_uniffi_lowered_args,
+        )
+        self._handle = _uniffi_ffi_result
+
+    def __del__(self):
+        # In case of partial initialization of instances.
+        handle = getattr(self, "_handle", None)
+        if handle is not None:
+            _uniffi_rust_call(_UniffiLib.uniffi_api_bones_test_service_l2_fn_free_lobbyclientffi, handle)
+
+    def _uniffi_clone_handle(self):
+        return _uniffi_rust_call(_UniffiLib.uniffi_api_bones_test_service_l2_fn_clone_lobbyclientffi, self._handle)
+
+    # Used by alternative constructors or any methods which return this type.
+    @classmethod
+    def _uniffi_make_instance(cls, handle):
+        # Lightly yucky way to bypass the usual __init__ logic
+        # and just create a new instance with the required handle.
+        inst = cls.__new__(cls)
+        inst._handle = handle
+        return inst
+
+
+
+
+
+class _UniffiFfiConverterTypeLobbyClientFfi:
+    @staticmethod
+    def lift(value: int) -> LobbyClientFfi:
+        return LobbyClientFfi._uniffi_make_instance(value)
+
+    @staticmethod
+    def check_lower(value: LobbyClientFfi):
+        if not isinstance(value, LobbyClientFfi):
+            raise TypeError("Expected LobbyClientFfi instance, {} found".format(type(value).__name__))
+
+    @staticmethod
+    def lower(value: LobbyClientFfi) -> ctypes.c_uint64:
+        return value._uniffi_clone_handle()
+
+    @classmethod
+    def read(cls, buf: _UniffiRustBuffer) -> LobbyClientFfi:
+        ptr = buf.read_u64()
+        if ptr == 0:
+            raise InternalError("Raw handle value was null")
+        return cls.lift(ptr)
+
+    @classmethod
+    def write(cls, value: LobbyClientFfi, buf: _UniffiRustBuffer):
         buf.write_u64(cls.lower(value))
 
 
@@ -1937,6 +2155,28 @@ class _UniffiFfiConverterOptionalString(_UniffiConverterRustBuffer):
             raise InternalError("Unexpected flag byte for optional type")
 
 
+async def api_bones_deskclient_session_in_hand(client: DeskClientFfi,args: bytes,ctx: api_bones_sdk_ffi.FfiCallCtx) -> bytes:
+    
+    _UniffiFfiConverterTypeDeskClientFfi.check_lower(client)
+
+    _UniffiFfiConverterBytes.check_lower(args)
+
+    api_bones_sdk_ffi._UniffiFfiConverterTypeFfiCallCtx.check_lower(ctx)
+    _uniffi_lowered_args = (
+        _UniffiFfiConverterTypeDeskClientFfi.lower(client),
+        _UniffiFfiConverterBytes.lower(args),
+        api_bones_sdk_ffi._UniffiFfiConverterTypeFfiCallCtx.lower(ctx),
+    )
+    _uniffi_lift_return = _UniffiFfiConverterBytes.lift
+    _uniffi_error_converter = api_bones_sdk_ffi._UniffiFfiConverterTypeFfiError
+    return await _uniffi_rust_call_async(
+        _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_deskclient_session_in_hand(*_uniffi_lowered_args),
+        _UniffiLib.ffi_api_bones_test_service_l2_rust_future_poll_rust_buffer,
+        _UniffiLib.ffi_api_bones_test_service_l2_rust_future_complete_rust_buffer,
+        _UniffiLib.ffi_api_bones_test_service_l2_rust_future_free_rust_buffer,
+        _uniffi_lift_return,
+        _uniffi_error_converter,
+    )
 def api_bones_digits_doubled(args: bytes) -> bytes:
     
     _UniffiFfiConverterBytes.check_lower(args)
@@ -2089,6 +2329,28 @@ async def api_bones_labelwatch_read_within(client: LabelWatchFfi,args: bytes,ctx
     _uniffi_error_converter = api_bones_sdk_ffi._UniffiFfiConverterTypeFfiError
     return await _uniffi_rust_call_async(
         _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_labelwatch_read_within(*_uniffi_lowered_args),
+        _UniffiLib.ffi_api_bones_test_service_l2_rust_future_poll_rust_buffer,
+        _UniffiLib.ffi_api_bones_test_service_l2_rust_future_complete_rust_buffer,
+        _UniffiLib.ffi_api_bones_test_service_l2_rust_future_free_rust_buffer,
+        _uniffi_lift_return,
+        _uniffi_error_converter,
+    )
+async def api_bones_lobbyclient_enter(client: LobbyClientFfi,args: bytes,ctx: api_bones_sdk_ffi.FfiCallCtx) -> bytes:
+    
+    _UniffiFfiConverterTypeLobbyClientFfi.check_lower(client)
+
+    _UniffiFfiConverterBytes.check_lower(args)
+
+    api_bones_sdk_ffi._UniffiFfiConverterTypeFfiCallCtx.check_lower(ctx)
+    _uniffi_lowered_args = (
+        _UniffiFfiConverterTypeLobbyClientFfi.lower(client),
+        _UniffiFfiConverterBytes.lower(args),
+        api_bones_sdk_ffi._UniffiFfiConverterTypeFfiCallCtx.lower(ctx),
+    )
+    _uniffi_lift_return = _UniffiFfiConverterBytes.lift
+    _uniffi_error_converter = api_bones_sdk_ffi._UniffiFfiConverterTypeFfiError
+    return await _uniffi_rust_call_async(
+        _UniffiLib.uniffi_api_bones_test_service_l2_fn_func_api_bones_lobbyclient_enter(*_uniffi_lowered_args),
         _UniffiLib.ffi_api_bones_test_service_l2_rust_future_poll_rust_buffer,
         _UniffiLib.ffi_api_bones_test_service_l2_rust_future_complete_rust_buffer,
         _UniffiLib.ffi_api_bones_test_service_l2_rust_future_free_rust_buffer,
@@ -2577,6 +2839,7 @@ def format_error(error: bytes,locale: str,time_zone: typing.Optional[str]) -> by
 
 __all__ = [
     "InternalError",
+    "api_bones_deskclient_session_in_hand",
     "api_bones_digits_doubled",
     "api_bones_eventsclient_background_watch",
     "api_bones_eventsclient_watch",
@@ -2585,6 +2848,7 @@ __all__ = [
     "api_bones_labelwatch_read",
     "api_bones_labelwatch_read_card",
     "api_bones_labelwatch_read_within",
+    "api_bones_lobbyclient_enter",
     "api_bones_numbersclient_clamp",
     "api_bones_numbersclient_echo_fields",
     "api_bones_numbersclient_list",
@@ -2610,6 +2874,8 @@ __all__ = [
     "api_bones_widgetview_reload",
     "api_bones_widgetview_watch",
     "format_error",
+    "DeskClientFfi",
+    "DeskClientFfiProtocol",
     "EventsClientFfi",
     "EventsClientFfiProtocol",
     "HeldCredentialFfi",
@@ -2618,6 +2884,8 @@ __all__ = [
     "LabelFfiProtocol",
     "LabelWatchFfi",
     "LabelWatchFfiProtocol",
+    "LobbyClientFfi",
+    "LobbyClientFfiProtocol",
     "NumbersClientFfi",
     "NumbersClientFfiProtocol",
     "SessionClientFfi",

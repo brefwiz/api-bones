@@ -59,7 +59,7 @@ use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use syn::{Ident, Item, ItemMod, ItemTrait, TraitItem, Type, UseTree};
 
-use crate::common::{head, private, upper_camel};
+use crate::common::{Extras, Opened, head, private, upper_camel};
 use crate::wasm::{Home, Member, message_path, named};
 
 /// The attribute that compiles an item only where the lane exists: with the
@@ -186,19 +186,25 @@ pub(crate) fn host_dispatcher(item: &ItemTrait, host: &HostInterface) -> syn::Re
     })
 }
 
-/// The proxy of one client: its type, constructors and exports.
-pub(crate) fn expand(
+/// The proxy of one client: its type, constructors and exports. A client with
+/// constructors opens over the proxy of a shared client; a shared one lends its
+/// lane client to them.
+pub(crate) fn expand_with(
     service: &str,
     client: &Client,
     self_ty: &Type,
     members: &[Member],
+    extras: &Extras<'_>,
 ) -> syn::Result<TokenStream> {
     let gate = gate();
     if let Some(refusal) = named_error(client) {
         return Ok(refusal);
     }
     let proxy = format_ident!("{}Proxy", client.ty);
-    let methods = shells(service, client, &Home::Impl(self_ty), members)?;
+    let mut methods = shells(service, client, &Home::Impl(self_ty), members)?;
+    for opened in extras.constructors {
+        methods.push(constructor(service, client, self_ty, opened)?);
+    }
     if client.object {
         return Ok(quote! {
             #gate
@@ -232,10 +238,25 @@ pub(crate) fn expand(
         })
     });
     let options = options.transpose()?;
+    let lent = extras.shared.then(|| {
+        quote! {
+            #gate
+            impl #proxy {
+                /// The lane client of this proxy, for the constructor of a client
+                /// opened over it: the field is private to the module that
+                /// declares the proxy.
+                pub(crate) fn lane_client(&self) -> &::api_bones_sdk::lane::Client<#self_ty> {
+                    &self.0
+                }
+            }
+        }
+    });
     Ok(quote! {
         #gate
         #[derive(::core::clone::Clone)]
         pub struct #proxy(::api_bones_sdk::lane::Client<#self_ty>);
+
+        #lent
 
         #gate
         impl #proxy {
@@ -261,6 +282,47 @@ pub(crate) fn expand(
             #options
 
             #(#methods)*
+        }
+    })
+}
+
+/// The proxy of a client constructor: `<method>(arg: &AProxy) -> TProxy`. The
+/// real client is opened over the real argument; on a lane, the argument's lane
+/// opens the client by the export `<svc>__<T>__<method>` and answers its handle.
+fn constructor(
+    service: &str,
+    client: &Client,
+    self_ty: &Type,
+    opened: &Opened,
+) -> syn::Result<TokenStream> {
+    let method = format_ident!("{}", opened.constructor.method);
+    let export = export_name(service, &client.ty, &opened.constructor.method)
+        .map_err(|error| named(&error))?;
+    let proxy = format_ident!("{}Proxy", client.ty);
+    let name = &client.ty;
+    let mut arg = opened.arg.clone();
+    if let Some(last) = arg.segments.last_mut() {
+        last.ident = format_ident!("{}Proxy", last.ident);
+    }
+    Ok(quote! {
+        /// The client opened over the client `arg` shares its connection and
+        /// state with.
+        #[must_use]
+        pub fn #method(arg: &#arg) -> #proxy {
+            match arg.lane_client() {
+                ::api_bones_sdk::lane::Client::Direct(__client) => {
+                    #proxy(::api_bones_sdk::lane::Client::Direct(<#self_ty>::#method(__client)))
+                }
+                ::api_bones_sdk::lane::Client::Lane(__remote) => {
+                    #proxy(
+                        __remote
+                            .kept(#name, __remote.call_blocking(#export, ::std::vec::Vec::new()))
+                            .unwrap_or_else(|__error| {
+                                ::core::panic!("lane call {} failed: {__error}", #export)
+                            }),
+                    )
+                }
+            }
         }
     })
 }
@@ -1045,7 +1107,7 @@ mod tests {
             let Home::Impl(self_ty) = home else {
                 panic!("an impl is expanded");
             };
-            expand("api-bones", client, self_ty, members)
+            expand_with("api-bones", client, self_ty, members, &Extras::default())
         })
     }
 
@@ -1062,6 +1124,43 @@ mod tests {
         let rest = &text[start..];
         let end = rest[3..].find("pub").map_or(rest.len(), |end| end + 3);
         rest[..end].to_owned()
+    }
+
+    #[test]
+    fn a_constructor_opens_the_proxy_over_the_argument_proxy_on_either_arm() {
+        let target = crate::common::expand_opened(false);
+        assert!(
+            target.contains("pubfnover_session(arg:&crate::session::SessionClientProxy)->AccessClientProxy{matcharg.lane_client(){"),
+            "{target}"
+        );
+        assert!(
+            target.contains(
+                "::api_bones_sdk::lane::Client::Direct(__client)=>{AccessClientProxy(::api_bones_sdk::lane::Client::Direct(<AccessClient>::over_session(__client)))}"
+            ),
+            "{target}"
+        );
+        assert!(
+            target.contains(
+                "::api_bones_sdk::lane::Client::Lane(__remote)=>{AccessClientProxy(__remote.kept(\"AccessClient\",__remote.call_blocking(\"svc__AccessClient__over_session\",::std::vec::Vec::new())).unwrap_or_else(|__error|{::core::panic!(\"lanecall{}failed:{__error}\",\"svc__AccessClient__over_session\")}),)}"
+            ),
+            "{target}"
+        );
+        assert!(!target.contains("lane_client(&self)"), "{target}");
+    }
+
+    #[test]
+    fn only_a_shared_proxy_lends_its_lane_client() {
+        let shared = crate::common::expand_opened(true);
+        assert!(
+            shared.contains("pub(crate)fnlane_client(&self)->&::api_bones_sdk::lane::Client<SessionClient>{&self.0}"),
+            "{shared}"
+        );
+        assert!(
+            shared.contains(
+                "pubstructSessionClientProxy(::api_bones_sdk::lane::Client<SessionClient>);"
+            ),
+            "{shared}"
+        );
     }
 
     #[test]
@@ -1362,8 +1461,14 @@ mod tests {
             panic!("an impl");
         };
         let members = [Member::of_fn(&syn::parse_quote!(fn label(&self) -> String))];
-        let error =
-            expand("a__b", &model.clients[0], &item.self_ty, &members).expect_err("refused");
+        let error = expand_with(
+            "a__b",
+            &model.clients[0],
+            &item.self_ty,
+            &members,
+            &Extras::default(),
+        )
+        .expect_err("refused");
         assert!(error.to_string().contains("__"), "{error}");
     }
 

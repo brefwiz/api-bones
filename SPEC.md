@@ -831,10 +831,41 @@ sdk_surfaces:
     l2_methods:
       contract.v1.SessionService/OpenSession:
         rust: [open_session]
-        typescript: [openSession]
+        typescript: [enter, openSession]
       contract.v1.SessionService/WhoAmI:
         rust: [who_am_i]
-        typescript: [whoAmI]
+        typescript: [sessionInHand, whoAmI]
+    targets:
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
+  # A client opened over another client shares its connection and its state, and
+  # keeps working when the caller drops the wrapper of the client it was opened
+  # over: Rust calls the constructor with a reference to the argument,
+  # TypeScript the static taking the argument's wrapper. Only a `shared`
+  # client is an argument. Kotlin and Swift are not targets: the constructor
+  # takes `ffi = false`.
+  sdk-client-constructor:
+    contract: tests/sdk-call/features/sdk_client_constructor.feature
+    l2_methods:
+      contract.v1.SessionService/OpenSession:
+        rust: [enter]
+        typescript: [enter, openSession]
+      contract.v1.SessionService/WhoAmI:
+        rust: [session_in_hand]
+        typescript: [sessionInHand, whoAmI]
+    targets:
+      rust: {delivery: package, packages: [api-bones-test-service-l2, api-bones-sdk]}
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
+  # A TypeScript argument that is no client of this package's own wasm
+  # instance (a plain object, a client that is no shared client of the package
+  # or a client of another instance of the module) is refused with the typed
+  # error `HANDLE_FOREIGN` before any call into the module, never a raw
+  # `Error`, and nothing is built. The refusals of the module for a released
+  # (`HANDLE_RELEASED`) or malformed handle are unit-tested in the generator.
+  # A bundle that imports only the argument's class holds no code of the client
+  # opened over it. The Rust type system forbids a wrong argument, so this
+  # surface is TS alone.
+  sdk-client-constructor-fault:
+    contract: tests/sdk-call/features/sdk_client_constructor_fault.feature
     targets:
       typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
   # A session outside a browser keeps its cookies in a jar the caller holds,

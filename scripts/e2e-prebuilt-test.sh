@@ -44,4 +44,18 @@ dir=$(printf '%s' "$line" | cut -f3)
 
 cd "$dir"
 export CARGO_MANIFEST_DIR=$PWD
-exec "$E2E_BINS/tests/$file" ${args[@]+"${args[@]}"}
+
+# A failed run ends with the names of its failed steps and tests, so a kept log
+# tail names them: a cucumber run prints a failed step where it ran, far above
+# its summary, and a libtest run prints its failures before its summary.
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+status=0
+"$E2E_BINS/tests/$file" ${args[@]+"${args[@]}"} 2>&1 | tee "$log" || status=$?
+if [ "$status" -ne 0 ]; then
+	{
+		echo "e2e-prebuilt-test: $key failed (exit $status); failed steps:"
+		grep -n -A8 -e '✘' -e 'Step failed' -e 'Step panicked' -e 'Step skipped' -e '^test .* FAILED' "$log" || echo "  none marked in the output"
+	} >&2
+fi
+exit "$status"

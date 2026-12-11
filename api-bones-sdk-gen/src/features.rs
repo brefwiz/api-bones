@@ -8,7 +8,7 @@
 //! and per exported method, plus `sdk-all` and `wasm`. With `--check` nothing
 //! is written and a block that differs fails.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -155,20 +155,40 @@ fn names_host_sql(file: &syn::File) -> bool {
 }
 
 /// The marker lines and the features between them.
+///
+/// A constructor's own features (`sdk-<its surface>` and `sdk-m-<its method>`)
+/// each imply the feature of the surface of the shared client it takes, so a
+/// build that turns the constructor on also compiles the share export it needs.
 pub fn render(model: &Model) -> String {
-    let mut names = BTreeSet::new();
-    names.insert("sdk-all".to_owned());
+    let mut names: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    names.entry("sdk-all".to_owned()).or_default();
     for client in &model.clients {
-        names.insert(gate_features(&client.surface, "")[1].clone());
+        names
+            .entry(gate_features(&client.surface, "")[1].clone())
+            .or_default();
         for export in client.exports.iter().filter(|export| export.gate.is_none()) {
             let [_, surface, method] = gate_features(&export.surface, &export.method);
-            names.insert(surface);
-            names.insert(method);
+            names.entry(surface).or_default();
+            names.entry(method).or_default();
+        }
+    }
+    for constructor in &model.constructors {
+        let arg_surface = model
+            .clients
+            .iter()
+            .find(|client| client.ty == constructor.arg)
+            .map(|client| gate_features(&client.surface, "")[1].clone());
+        for name in &gate_features(&constructor.surface, &constructor.method)[1..] {
+            let implied = names.entry(name.clone()).or_default();
+            if let Some(arg_surface) = arg_surface.as_ref().filter(|arg| arg != &name) {
+                implied.insert(arg_surface.clone());
+            }
         }
     }
     let mut block = format!("{BEGIN}\n");
-    for name in &names {
-        block.push_str(&format!("{name} = []\n"));
+    for (name, implied) in &names {
+        let implied: Vec<String> = implied.iter().map(|name| format!("\"{name}\"")).collect();
+        block.push_str(&format!("{name} = [{}]\n", implied.join(", ")));
     }
     block.push_str(WASM);
     block.push('\n');
@@ -277,6 +297,63 @@ sdk-m-list = []\n\
 wasm = [\"api-bones-sdk/wasm\"]\n\
 # api-bones-sdk-gen features: end\n"
         );
+    }
+
+    #[test]
+    fn a_constructor_declares_the_features_of_its_surface_and_method() {
+        let model = Model::from_source(
+            r#"
+            #[client(surface = "session", shared)]
+            impl SessionClient {
+                #[export(sync)]
+                pub fn ready(&self) -> bool { body() }
+            }
+            #[client(surface = "access")]
+            impl AccessClient {
+                #[export(sync, constructor, ffi = false, surface = "opened")]
+                pub fn over_session(session: &SessionClient) -> Self { body() }
+            }
+            "#,
+        )
+        .expect("a model");
+        let block = render(&model);
+        for feature in [
+            "sdk-opened = [\"sdk-session\"]",
+            "sdk-m-over_session = [\"sdk-session\"]",
+            "sdk-access = []",
+            "sdk-session = []",
+        ] {
+            assert!(
+                block.lines().any(|line| line == feature),
+                "{feature}: {block}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_constructor_of_the_surface_of_its_argument_implies_no_feature_of_it() {
+        let model = Model::from_source(
+            r#"
+            #[client(surface = "session", shared)]
+            impl SessionClient {
+                #[export(sync)]
+                pub fn ready(&self) -> bool { body() }
+            }
+            #[client(surface = "session")]
+            impl AccessClient {
+                #[export(sync, constructor, ffi = false)]
+                pub fn over_session(session: &SessionClient) -> Self { body() }
+            }
+            "#,
+        )
+        .expect("a model");
+        let block = render(&model);
+        for feature in ["sdk-session = []", "sdk-m-over_session = [\"sdk-session\"]"] {
+            assert!(
+                block.lines().any(|line| line == feature),
+                "{feature}: {block}"
+            );
+        }
     }
 
     #[test]
