@@ -2,8 +2,9 @@
 // node scripts/sdk-bundle-probe.mjs <consumer-dir> <tool-dir>
 //
 // Bundles the installed test-service wrapper as a browser app would, once for
-// one client alone and once for every client, and fails when the single-client
-// bundle carries another client class or its schemas. The bundler comes from
+// one client alone and once for the whole SDK, and fails when the single-client
+// bundle carries another class, or another class's schema or finalizer. The
+// bundler comes from
 // <tool-dir>'s locked install; the bundled modules resolve from <consumer-dir>.
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -14,9 +15,9 @@ const tools = resolve(process.argv[3]);
 const { build } = createRequire(join(tools, "package.json"))("esbuild");
 const entry = join(consumer, "node_modules/@brefwiz/api-bones-test-service-sdk/dist/generated-l2/index.js");
 
-async function bundle(names) {
+async function bundle(exported) {
   const result = await build({
-    stdin: { contents: `export { ${names.join(", ")} } from ${JSON.stringify(entry)};`, resolveDir: consumer },
+    stdin: { contents: `export ${exported} from ${JSON.stringify(entry)};`, resolveDir: consumer },
     bundle: true,
     format: "esm",
     platform: "browser",
@@ -27,13 +28,44 @@ async function bundle(names) {
   return result.outputFiles[0].text;
 }
 
-const clients = ["WidgetsClient", "NumbersClient", "EventsClient", "SessionClient"];
-const others = [...clients.slice(1).map((name) => new RegExp(`class _?${name}\\b`)), /\bNumbersOptionsSchema\b/];
+// A bundled class is `var Name = class` or, when it names itself, `class _Name`.
+const declared = (name) => new RegExp(`\\b(?:class _?|var )${name}\\b`);
+const finalizers = (text) => [...new Set(text.match(/\b\w+Finalizer\b/g))].sort();
+
+// What the widgets client reaches: itself and the objects its methods answer.
+const reached = ["WidgetsClient", "LabelWatch", "WidgetView", "Label"];
+const others = [
+  ...["NumbersClient", "EventsClient", "SessionClient", "HeldCredential", "PinnedCredential", "SqlSession"].map(declared),
+  ...[
+    "ClampArgs",
+    "ConnectSqlArgs",
+    "DoubledArgs",
+    "EightFields",
+    "HoldCredentialArgs",
+    "HoldPinnedCredentialArgs",
+    "ListNumbersArgs",
+    "NumbersOptions",
+    "QuerySqlArgs",
+    "RepinArgs",
+    "SqlCells",
+    "SqlOutcome",
+  ].map((name) => new RegExp(`\\b${name}Schema\\b`)),
+];
 
 // The patterns must find what they look for, or the absence below proves nothing.
-const whole = await bundle(clients);
-for (const pattern of others) assert.match(whole, pattern, `${pattern} is not in the bundle of every client`);
+const whole = await bundle("*");
+for (const pattern of others) assert.match(whole, pattern, `${pattern} is not in the bundle of the whole SDK`);
+for (const name of reached) assert.match(whole, declared(name), `${name} is not in the bundle of the whole SDK`);
 
-const alone = await bundle(["WidgetsClient"]);
-assert.match(alone, /class _?WidgetsClient\b/);
-for (const pattern of others) assert.doesNotMatch(alone, pattern, `${pattern} is in the bundle of WidgetsClient alone`);
+const alone = await bundle("{ WidgetsClient }");
+assert.match(alone, declared("WidgetsClient"));
+// Every kept name goes in one message; an assertion on the bundle would print the bundle instead.
+const own = reached.slice(1).map((name) => `${name}Finalizer`).sort();
+const kept = [
+  ...others.flatMap((pattern) => alone.match(pattern) ?? []),
+  ...finalizers(alone).filter((name) => !own.includes(name)),
+];
+assert.ok(kept.length === 0, `kept in the bundle of WidgetsClient alone: ${kept.join(", ")}`);
+
+assert.ok(finalizers(whole).length > own.length, "the whole SDK has no finalizer the widgets client lacks");
+assert.deepEqual(finalizers(alone), own, "WidgetsClient alone carries the finalizers of its own objects");

@@ -94,14 +94,36 @@ try {
 process.stdout.write(JSON.stringify({ before }));
 `;
 
-When("a fresh process calls the SDK's clamp function before it awaits the SDK's init", async function (this: SdkCallWorld) {
+/** The same, for the client opened alone: it is refused before it reads its session. */
+const FRESH_OPENER = `
+import { SdkNotInitializedError, WidgetsClient } from "${PACKAGE}";
+let before;
+try {
+  WidgetsClient.open({}, { baseUrl: "http://127.0.0.1:1" });
+  before = "answered";
+} catch (error) {
+  before = error instanceof SdkNotInitializedError ? "SdkNotInitializedError" : String(error);
+}
+process.stdout.write(JSON.stringify({ before }));
+`;
+
+/** Runs `caller` in a process that never loaded the wasm module. */
+async function inFreshProcess(caller: string): Promise<{ before: string }> {
   const env = { ...process.env };
   delete env.BREFWIZ_SDK_EVIDENCE;
-  const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", FRESH_CALLER], {
+  const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", caller], {
     cwd: fileURLToPath(new URL("..", import.meta.url)),
     env,
   });
-  this.fresh = JSON.parse(stdout) as { before: string };
+  return JSON.parse(stdout) as { before: string };
+}
+
+When("a fresh process calls the SDK's clamp function before it awaits the SDK's init", async function (this: SdkCallWorld) {
+  this.fresh = await inFreshProcess(FRESH_CALLER);
+});
+
+When("a fresh process opens the SDK's widgets client before it awaits the SDK's init", async function (this: SdkCallWorld) {
+  this.fresh = await inFreshProcess(FRESH_OPENER);
 });
 
 Then("that call is refused as the SDK not initialised", function (this: SdkCallWorld) {
