@@ -3,6 +3,12 @@
 All notable changes to `api-bones-sdk-gen` are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [21.0.0] - 2026-12-11
+
+### Added
+
+- *(sdk-gen)* [**breaking**] per-client open, one-call census, size ceiling
+
 ## [20.1.0] - 2026-12-10
 
 ### Added

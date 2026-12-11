@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-11
+
+### Added
+
+- *(sdk-gen)* [**breaking**] per-client open, one-call census, size ceiling
+
 ## [0.15.4] - 2026-12-10
 
 ### Added
