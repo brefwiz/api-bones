@@ -201,7 +201,8 @@ sdk-call-run-typescript-browser:
 	( cd "$$real" && npm pack --silent --pack-destination "$$work" > "$$work/tarball" ); \
 	tarball="$$work/$$(cat $$work/tarball)"; \
 	rt="$(CURDIR)/api-bones-sdk-runtime-ts"; \
-	if [ ! -d "$$rt/dist" ] || [ ! -d "$$rt/node_modules" ] || [ ! -d "$(CURDIR)/api-bones-otel/node_modules" ]; then \
+	if [ ! -d "$$rt/dist" ] || [ ! -d "$$rt/node_modules" ] || [ ! -d "$(CURDIR)/api-bones-otel/node_modules" ] || [ ! -d "$(CURDIR)/api-bones-i18n-ts/dist" ]; then \
+		( cd "$(CURDIR)/api-bones-i18n-ts" && npm ci --ignore-scripts --no-audit --no-fund && npm run build ); \
 		( cd "$(CURDIR)/api-bones-otel" && npm ci --ignore-scripts --no-audit --no-fund && npm run build ); \
 		( cd "$$rt" && npm ci --ignore-scripts --no-audit --no-fund && npm run build ); \
 	fi; \
@@ -210,13 +211,18 @@ sdk-call-run-typescript-browser:
 	cp -R "$$rt/package.json" "$$rt/LICENSE" "$$rt/dist" "$$work/runtime/"; \
 	( cd "$$work/runtime" && npm pkg set version="$$floor" && npm pack --silent --pack-destination "$$work" > "$$work/runtime-tarball" ); \
 	runtime="$$work/$$(cat "$$work/runtime-tarball")"; \
+	i18n_floor=$$(node -p "require('$$rt/package.json').peerDependencies['@brefwiz/api-bones-i18n'].replace(/^[^0-9]*/, '')"); \
+	rm -rf "$$work/i18n"; mkdir -p "$$work/i18n"; \
+	cp -R "$(CURDIR)/api-bones-i18n-ts/package.json" "$(CURDIR)/api-bones-i18n-ts/LICENSE" "$(CURDIR)/api-bones-i18n-ts/dist" "$$work/i18n/"; \
+	( cd "$$work/i18n" && npm pkg set version="$$i18n_floor" && npm pack --silent --pack-destination "$$work" > "$$work/i18n-tarball" ); \
+	i18n="$$work/$$(cat "$$work/i18n-tarball")"; \
 	test -f "$$lane/package-lock.json" || { echo "sdk-call-typescript-browser: $(SDK_BROWSER_ROOT)/typescript/package-lock.json is missing; the lane installs only from a committed lockfile (npm ci), and records the lock package.json resolves to as ./package-lock.json of its evidence"; exit 1; }; \
 	test -f "$$lane/generated/pages.ts" -a -f "$$lane/generated/steps.ts" || { echo "sdk-call-typescript-browser: $(SDK_BROWSER_ROOT)/typescript/generated holds no pages.ts and steps.ts; sdk-call-generate-typescript-browser writes them"; exit 1; }; \
 	$(MAKE) --no-print-directory sdk-browser-record-lock SDK_BROWSER_LOCK_DIR="$$lane"; \
 	cp "$$lane/package-lock.json" "$(CURDIR)/$(SDK_CALL_EVIDENCE)/typescript-browser/package-lock.json"; \
 	( cd "$$lane" && git checkout -- package-lock.json ); \
 	( cd "$$lane" && npm ci --ignore-scripts --no-audit --no-fund ); \
-	node scripts/sdk-install-packed.mjs "$$lane" "$$rt" -- "$$tarball" "$$runtime"; \
+	node scripts/sdk-install-packed.mjs "$$lane" "$$rt" -- "$$tarball" "$$runtime" "$$i18n"; \
 	cd "$$lane" && npm run unit && \
 	SDK_BROWSER_PLAN="$$lane/census-manifest.json" SDK_BROWSER_METHODS="$$real/l2-methods.json" \
 	SDK_BROWSER_FIXTURE_BIN=$(SDK_CALL_FIXTURE_BIN) SDK_BROWSER_WORK="$$work/site" SDK_BROWSER_EVIDENCE=$(CURDIR)/$(SDK_CALL_EVIDENCE)/typescript-browser \
@@ -295,7 +301,8 @@ sdk-call-run-typescript:
 	( cd "$$pkg" && npm pack --silent --pack-destination $(CURDIR)/$(SDK_CALL_WORK)/typescript > $(CURDIR)/$(SDK_CALL_WORK)/typescript/tarball ); \
 	tarball="$(CURDIR)/$(SDK_CALL_WORK)/typescript/$$(cat $(SDK_CALL_WORK)/typescript/tarball)"; \
 	rt="$(CURDIR)/api-bones-sdk-runtime-ts"; work="$(CURDIR)/$(SDK_CALL_WORK)/typescript"; \
-	if [ ! -d "$$rt/dist" ] || [ ! -d "$$rt/node_modules" ] || [ ! -d "$(CURDIR)/api-bones-otel/node_modules" ]; then \
+	if [ ! -d "$$rt/dist" ] || [ ! -d "$$rt/node_modules" ] || [ ! -d "$(CURDIR)/api-bones-otel/node_modules" ] || [ ! -d "$(CURDIR)/api-bones-i18n-ts/dist" ]; then \
+		( cd "$(CURDIR)/api-bones-i18n-ts" && npm ci --ignore-scripts --no-audit --no-fund && npm run build ); \
 		( cd "$(CURDIR)/api-bones-otel" && npm ci --ignore-scripts --no-audit --no-fund && npm run build ); \
 		( cd "$$rt" && npm ci --ignore-scripts --no-audit --no-fund && npm run build ); \
 	fi; \
@@ -304,6 +311,11 @@ sdk-call-run-typescript:
 	cp -R "$$rt/package.json" "$$rt/LICENSE" "$$rt/dist" "$$work/runtime/"; \
 	( cd "$$work/runtime" && npm pkg set version="$$floor" && npm pack --silent --pack-destination "$$work" > "$$work/runtime-tarball" ); \
 	runtime="$$work/$$(cat "$$work/runtime-tarball")"; \
+	i18n_floor=$$(node -p "require('$$rt/package.json').peerDependencies['@brefwiz/api-bones-i18n'].replace(/^[^0-9]*/, '')"); \
+	rm -rf "$$work/i18n"; mkdir -p "$$work/i18n"; \
+	cp -R "$(CURDIR)/api-bones-i18n-ts/package.json" "$(CURDIR)/api-bones-i18n-ts/LICENSE" "$(CURDIR)/api-bones-i18n-ts/dist" "$$work/i18n/"; \
+	( cd "$$work/i18n" && npm pkg set version="$$i18n_floor" && npm pack --silent --pack-destination "$$work" > "$$work/i18n-tarball" ); \
+	i18n="$$work/$$(cat "$$work/i18n-tarball")"; \
 	rm -rf $(SDK_CALL_WORK)/typescript/suite; \
 	cp -R $(SDK_CALL_ROOT)/typescript/generated $(SDK_CALL_WORK)/typescript/suite; \
 	cp $(SDK_CALL_ROOT)/native/segments.test.ts $(SDK_CALL_WORK)/typescript/suite/; \
@@ -313,7 +325,7 @@ sdk-call-run-typescript:
 	fi; \
 	fresh=$$(node -p "require('$$suite_lock/package.json').devDependencies['@brefwiz/fresh-instance']"); \
 	( cd $(SDK_CALL_WORK)/typescript/suite && npm pkg set "dependencies.@brefwiz/fresh-instance=$$fresh" ); \
-	node scripts/sdk-install-packed.mjs $(SDK_CALL_WORK)/typescript/suite "$$rt" "$$suite_lock" -- "$$tarball" "$$runtime"; \
+	node scripts/sdk-install-packed.mjs $(SDK_CALL_WORK)/typescript/suite "$$rt" "$$suite_lock" -- "$$tarball" "$$runtime" "$$i18n"; \
 	node scripts/sdk-bundle-probe.mjs $(SDK_CALL_WORK)/typescript/suite "$$suite_lock"; \
 	$(call SDK_CALL_ENV,typescript) SDK_CALL_ARTIFACT_KIND=npm-tarball SDK_CALL_ARTIFACT_SHA256=$$(sha256sum "$$tarball" | cut -d' ' -f1) \
 		SDK_CALL_GENERATED_SHA256=$$(cat $$(find $(SDK_CALL_ROOT)/typescript/generated -type f | LC_ALL=C sort) | sha256sum | cut -d' ' -f1) \

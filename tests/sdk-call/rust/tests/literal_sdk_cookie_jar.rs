@@ -1,26 +1,30 @@
 // SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! Runs `../features/sdk_cookie_jar.feature` through the literal Rust steps:
 //! the generated session client of the test service, each caller holding a
-//! cookie jar, against the fixture served on loopback.
+//! cookie jar, against the fixture served on loopback. The opener package opens
+//! a session over the same jar.
 
 use std::collections::BTreeMap;
 
 use api_bones::connect::ConnectCode;
 use api_bones_page::{Page, RevisionCache};
 use api_bones_sdk::Error;
-use api_bones_sdk::call::{CallEnv, CookieJar};
+use api_bones_sdk::call::CallEnv;
 use api_bones_sdk_interp::Fixture;
-use api_bones_sdk_interp::served::{Scenario, Server};
 use api_bones_test_service_l2::{Number, NumbersClient, SessionClient};
+use api_bones_test_service_opener::fixtures::open_session_over;
 use brefwiz_cucumber_steps::TwoPass;
 use cucumber::{World, given, then, when};
 use serde_json::{Value, json};
 
+#[path = "steps/jar.rs"]
+mod jar;
+
+use jar::{JarServer, env_over_a_jar};
+
 #[derive(Default, World)]
 struct JarWorld {
-    base_url: Option<String>,
-    other_url: Option<String>,
-    scenario: Option<Scenario>,
+    jar: JarServer,
     /// The env of each caller, holding their cookie jar.
     envs: BTreeMap<String, CallEnv>,
     /// The session each caller opened.
@@ -43,45 +47,17 @@ brefwiz_cucumber_steps::refusal_ledger!(JarWorld, refusals);
 impl std::fmt::Debug for JarWorld {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("JarWorld")
-            .field("base_url", &self.base_url)
+            .field("jar", &self.jar)
             .finish_non_exhaustive()
     }
 }
 
 impl JarWorld {
-    /// The address of this scenario's server, served on first use.
-    async fn base_url(&mut self) -> String {
-        if let Some(base_url) = &self.base_url {
-            return base_url.clone();
-        }
-        let server = Server::start().await.expect("the fixture serves");
-        let opened = server
-            .begin("cookie-jar", "00")
-            .await
-            .expect("the fixture opens a scenario");
-        self.scenario = Some(opened.scenario);
-        self.base_url = Some(opened.base_url.clone());
-        self.other_url = Some(opened.alt_base_url);
-        opened.base_url
-    }
-
-    /// Every request this scenario's server saw, as it reads them back.
-    async fn seen(&self) -> Vec<Value> {
-        let answer = self
-            .scenario
-            .as_ref()
-            .expect("a server")
-            .op(&json!({"op": "seen"}))
-            .await
-            .expect("the fixture reads back")
-            .expect("what the server saw");
-        serde_json::from_value(answer).expect("an array of requests")
-    }
-
     /// Scripts this scenario's server, serving it first.
     async fn script(&mut self, op: &Value) {
-        self.base_url().await;
-        self.scenario
+        self.jar.base_url().await;
+        self.jar
+            .scenario
             .as_ref()
             .expect("a server")
             .op(op)
@@ -105,17 +81,10 @@ fn https_origin_of(base_url: &str) -> String {
     origin_of(base_url).replacen("http://", "https://", 1)
 }
 
-/// An env of its own whose calls are made over an empty jar of the page origin
-/// `origin`.
-fn env_over_a_jar(origin: &str) -> CallEnv {
-    let jar = CookieJar::new(origin).expect("the origin takes a jar");
-    CallEnv::anonymous().with_cookie_jar(Some(jar))
-}
-
 impl JarWorld {
     /// Gives `name` an env over a jar of the server's origin.
     async fn admit(&mut self, name: String, cache: Option<RevisionCache>) {
-        let base_url = self.base_url().await;
+        let base_url = self.jar.base_url().await;
         let mut env = env_over_a_jar(&origin_of(&base_url));
         if let Some(cache) = cache {
             env = env.with_revision_cache(cache);
@@ -125,7 +94,7 @@ impl JarWorld {
 
     /// Whether the last request the server saw offered a page revision.
     async fn last_offered_a_revision(&self) -> bool {
-        let seen = self.seen().await;
+        let seen = self.jar.seen().await;
         let last = seen.last().expect("the server saw a request");
         last["revision_carried"] == Value::Bool(true)
     }
@@ -166,7 +135,7 @@ async fn has_the_pages(world: &mut JarWorld, pages: String) {
 
 #[when(expr = "{string} reads the first page of numbers twice over one client through the SDK")]
 async fn reads_the_first_page_twice(world: &mut JarWorld, name: String) {
-    let base_url = world.base_url().await;
+    let base_url = world.jar.base_url().await;
     let numbers =
         NumbersClient::new(&base_url, world.envs[&name].clone()).expect("the client opens");
     numbers.list(None).first_page().await.expect("a page");
@@ -175,7 +144,7 @@ async fn reads_the_first_page_twice(world: &mut JarWorld, name: String) {
 
 #[when(expr = "{string} reads the first page of numbers through the SDK")]
 async fn reads_the_first_page(world: &mut JarWorld, name: String) {
-    let base_url = world.base_url().await;
+    let base_url = world.jar.base_url().await;
     let numbers =
         NumbersClient::new(&base_url, world.envs[&name].clone()).expect("the client opens");
     world.page = Some(numbers.list(None).first_page().await);
@@ -206,7 +175,7 @@ async fn offered_no_revision(world: &mut JarWorld) {
 
 #[when(expr = "{string} opens a session through the SDK")]
 async fn opens_a_session(world: &mut JarWorld, name: String) {
-    let base_url = world.base_url().await;
+    let base_url = world.jar.base_url().await;
     let client =
         SessionClient::new(&base_url, world.envs[&name].clone()).expect("the client opens");
     world.session = Some(client.open_session().await);
@@ -218,6 +187,15 @@ async fn opens_a_session(world: &mut JarWorld, name: String) {
 #[when(expr = "{string} opens a session through the SDK over the jar taken from the SDK package")]
 async fn opens_a_session_over_the_sdk_packages_jar(world: &mut JarWorld, name: String) {
     opens_a_session(world, name).await;
+}
+
+#[given(expr = "{string} has opened a session through the opener package")]
+async fn opens_a_session_through_the_opener(world: &mut JarWorld, name: String) {
+    let base_url = world.jar.base_url().await;
+    let opened = open_session_over(base_url, world.envs[&name].clone())
+        .await
+        .expect("a session");
+    world.opened.insert(name, opened);
 }
 
 #[when("the server asks the next session request for a new CSRF token")]
@@ -236,7 +214,7 @@ async fn refuses_the_next_stream(world: &mut JarWorld) {
 
 #[when(expr = "{string} tries to open a session through the SDK")]
 async fn tries_to_open_a_session(world: &mut JarWorld, name: String) {
-    let base_url = world.base_url().await;
+    let base_url = world.jar.base_url().await;
     let client =
         SessionClient::new(&base_url, world.envs[&name].clone()).expect("the client opens");
     world.session = Some(client.open_session().await);
@@ -252,6 +230,7 @@ async fn is_refused_the_session(world: &mut JarWorld, _name: String) {
 #[then(expr = "the server refused {int} stream unprocessed")]
 async fn the_server_refused_unprocessed(world: &mut JarWorld, count: u64) {
     let refused = world
+        .jar
         .scenario
         .as_ref()
         .expect("a server")
@@ -263,14 +242,14 @@ async fn the_server_refused_unprocessed(world: &mut JarWorld, count: u64) {
 
 #[then(expr = "the server saw {int} requests over the jar")]
 async fn the_server_saw_requests(world: &mut JarWorld, count: usize) {
-    assert_eq!(world.seen().await.len(), count);
+    assert_eq!(world.jar.seen().await.len(), count);
 }
 
 #[then(
     expr = "the server saw the last two requests carry the CSRF tokens {string} and then {string}"
 )]
 async fn the_server_saw_the_csrf_tokens(world: &mut JarWorld, first: String, then: String) {
-    let seen = world.seen().await;
+    let seen = world.jar.seen().await;
     let tokens: Vec<&Value> = seen
         .iter()
         .rev()
@@ -283,7 +262,7 @@ async fn the_server_saw_the_csrf_tokens(world: &mut JarWorld, first: String, the
 
 #[when(expr = "{string} asks who they are through the SDK")]
 async fn asks_who_they_are(world: &mut JarWorld, name: String) {
-    let base_url = world.base_url().await;
+    let base_url = world.jar.base_url().await;
     let client =
         SessionClient::new(&base_url, world.envs[&name].clone()).expect("the client opens");
     world.answer = Some(client.who_am_i().await);
@@ -311,8 +290,8 @@ async fn is_answered_no_session(world: &mut JarWorld, _name: String) {
 )]
 async fn the_server_saw_the_cookie_and_origin(world: &mut JarWorld, owner: String) {
     let opened = world.opened[&owner].clone();
-    let origin = origin_of(&world.base_url().await);
-    let seen = world.seen().await;
+    let origin = origin_of(&world.jar.base_url().await);
+    let seen = world.jar.seen().await;
     let last = seen.last().expect("the server saw a request");
     assert_eq!(last["cookie"], format!("bw_session={opened}"));
     assert_eq!(last["origin"], origin);
@@ -326,7 +305,7 @@ async fn asks_for_a_client_off_the_jars_origin(
     _name: String,
     origin: String,
 ) {
-    let base_url = world.base_url().await;
+    let base_url = world.jar.base_url().await;
     world.refusal = SessionClient::new(&base_url, env_over_a_jar(&origin)).err();
 }
 
@@ -334,7 +313,7 @@ async fn asks_for_a_client_off_the_jars_origin(
     expr = "{string} asks through the SDK for a client of an empty base address over a jar of the server's origin"
 )]
 async fn asks_for_a_client_of_an_empty_base(world: &mut JarWorld, _name: String) {
-    let base_url = world.base_url().await;
+    let base_url = world.jar.base_url().await;
     world.refusal = SessionClient::new("", env_over_a_jar(&origin_of(&base_url))).err();
 }
 
@@ -342,7 +321,7 @@ async fn asks_for_a_client_of_an_empty_base(world: &mut JarWorld, _name: String)
     expr = "{string} asks through the SDK for a client of the server's other address over the jar they hold"
 )]
 async fn asks_for_a_client_of_the_other_address(world: &mut JarWorld, name: String) {
-    let other_url = world.other_url.clone().expect("a server");
+    let [_, other_url] = world.jar.urls.clone().expect("a server");
     let env = world.envs[&name].clone();
     world.refusal = SessionClient::new(&other_url, env).err();
 }
@@ -351,33 +330,33 @@ async fn asks_for_a_client_of_the_other_address(world: &mut JarWorld, name: Stri
     expr = "{string} asks through the SDK for a client of the server over a jar of its address under https"
 )]
 async fn asks_for_a_client_over_an_https_jar(world: &mut JarWorld, _name: String) {
-    let base_url = world.base_url().await;
+    let base_url = world.jar.base_url().await;
     world.refusal =
         SessionClient::new(&base_url, env_over_a_jar(&https_origin_of(&base_url))).err();
 }
 
 #[then(expr = "the refusal given to {string} names the https origin of the server")]
 async fn the_refusal_names_the_https_origin(world: &mut JarWorld, _name: String) {
-    let origin = https_origin_of(&world.base_url().await);
+    let origin = https_origin_of(&world.jar.base_url().await);
     let message = &world.refusal.as_ref().expect("a refusal").message;
     assert!(message.contains(&origin), "{message}");
 }
 
 #[then(expr = "{string} is refused the client as invalid_argument")]
-async fn is_refused_the_client(world: &mut JarWorld, _name: String) {
+fn is_refused_the_client(world: &mut JarWorld, _name: String) {
     let refused = world.refusal.as_ref().expect("the client is refused");
     assert_eq!(refused.connect_code, ConnectCode::InvalidArgument);
 }
 
 #[then(expr = "the refusal given to {string} names the page origin {string}")]
-async fn the_refusal_names(world: &mut JarWorld, _name: String, origin: String) {
+fn the_refusal_names_the_page_origin(world: &mut JarWorld, _name: String, origin: String) {
     let message = &world.refusal.as_ref().expect("a refusal").message;
     assert!(message.contains(&origin), "{message}");
 }
 
 #[then(expr = "no request reached the jar's server")]
-async fn no_request_reached_the_server(world: &mut JarWorld) {
-    assert_eq!(world.seen().await, Vec::<Value>::new());
+async fn no_request_reached_the_jars_server(world: &mut JarWorld) {
+    assert_eq!(world.jar.seen().await, Vec::<Value>::new());
 }
 
 #[tokio::main]

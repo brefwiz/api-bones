@@ -9,10 +9,8 @@
  * costs a page no transport code: Connect is imported for its types only.
  */
 
-import { DEFAULT_LOCALE, FORMAT_LOCALES, negotiateLocale, UI_LOCALES } from "@brefwiz/api-bones-i18n";
+import { DEFAULT_LOCALE, FORMAT_LOCALES, formatMessage, negotiateLocale, UI_LOCALES } from "@brefwiz/api-bones-i18n";
 import type { Code, ConnectError } from "@connectrpc/connect";
-import { parse, TYPE, type MessageFormatElement } from "@formatjs/icu-messageformat-parser";
-import { IntlMessageFormat, type Formats } from "intl-messageformat";
 
 import BONES_EN from "./error-catalogs/en.generated.js";
 import { ErrorArgError, validateErrorArgs, type ErrorArg } from "./error-args.js";
@@ -509,106 +507,11 @@ function entry(emitter: string, locale: string, key: string): string | undefined
 }
 
 // ---------------------------------------------------------------------------
-// MessageFormat subset (error-localization C6) and formatting (C7).
+// Formatting (error-localization C7).
 
-const MAX_DEPTH = 16;
 const MAX_EXACT = 9_007_199_254_740_991n;
-const DATE_STYLES = ["short", "medium", "long", "full"];
-const TIME_STYLES = ["short", "medium"];
-const PLURAL_SELECTOR = /^(=\d+|zero|one|two|few|many|other)$/;
 
 type Value = ErrorArg;
-
-class Unresolved extends Error {}
-
-const unresolved = (): never => {
-  throw new Unresolved();
-};
-
-function need(args: ErrorArgs, name: string, kinds: ReadonlyArray<Value["kind"]>): Value {
-  const value = args.get(name);
-  return value && kinds.includes(value.kind) ? value : unresolved();
-}
-
-/** The category of the exact integer; residues past 2^53 survive the reduction. */
-function pluralCategory(rules: Intl.PluralRules, value: Value): string {
-  if (value.kind === "double") return rules.select(value.value);
-  if (value.kind !== "int64") return unresolved();
-  const magnitude = value.value < 0n ? -value.value : value.value;
-  return rules.select(magnitude <= MAX_EXACT ? Number(magnitude) : 1_000_000_000 + Number(magnitude % 1_000_000n));
-}
-
-function exactMatches(selector: string, value: Value): boolean {
-  const wanted = BigInt(selector.slice(1));
-  if (wanted > MAX_EXACT) return unresolved();
-  return value.kind === "int64" ? value.value === wanted : value.kind === "double" && value.value === Number(wanted);
-}
-
-function flatten(
-  nodes: readonly MessageFormatElement[],
-  args: ErrorArgs,
-  rules: Intl.PluralRules,
-  depth: number,
-  pound: string | undefined,
-): MessageFormatElement[] {
-  if (depth > MAX_DEPTH) return unresolved();
-  const out: MessageFormatElement[] = [];
-  const inner = (children: readonly MessageFormatElement[], at: string | undefined) =>
-    out.push(...flatten(children, args, rules, depth + 1, at));
-  for (const node of nodes) {
-    switch (node.type) {
-      case TYPE.literal:
-        out.push(node);
-        break;
-      case TYPE.argument:
-        need(args, node.value, ["string"]);
-        out.push(node);
-        break;
-      case TYPE.number:
-        if (node.style !== null && node.style !== "percent") unresolved();
-        need(args, node.value, ["int64", "double"]);
-        out.push(node);
-        break;
-      case TYPE.date:
-        if (typeof node.style !== "string" || !DATE_STYLES.includes(node.style)) unresolved();
-        need(args, node.value, ["timestamp"]);
-        out.push({ ...node, style: `explicit-${node.style}` });
-        break;
-      case TYPE.time:
-        if (typeof node.style !== "string" || !TIME_STYLES.includes(node.style)) unresolved();
-        need(args, node.value, ["timestamp"]);
-        out.push({ ...node, style: `explicit-${node.style}` });
-        break;
-      case TYPE.select: {
-        const value = need(args, node.value, ["string"]);
-        const text = value.kind === "string" ? value.value : "";
-        const chosen = own(node.options, text) ? node.options[text] : node.options.other;
-        inner((chosen ?? unresolved()).value, pound);
-        break;
-      }
-      case TYPE.plural: {
-        if (node.pluralType !== "cardinal" || node.offset !== 0) unresolved();
-        const keys = Object.keys(node.options);
-        if (!keys.every((key) => PLURAL_SELECTOR.test(key))) unresolved();
-        const value = need(args, node.value, ["int64", "double"]);
-        const exact = keys.find((key) => key.startsWith("=") && exactMatches(key, value));
-        const chosen = node.options[exact ?? pluralCategory(rules, value)] ?? node.options.other;
-        inner((chosen ?? unresolved()).value, node.value);
-        break;
-      }
-      case TYPE.pound:
-        out.push(
-          pound === undefined
-            ? { type: TYPE.literal, value: "#" }
-            : { type: TYPE.number, value: pound, style: null },
-        );
-        break;
-      default:
-        unresolved();
-    }
-  }
-  return out;
-}
 
 function formatValue(value: Value): string | number | bigint | Date {
   switch (value.kind) {
@@ -624,17 +527,11 @@ function formatValue(value: Value): string | number | bigint | Date {
 
 function render(pattern: string, locale: string, args: ErrorArgs, timeZone: string): string | undefined {
   try {
-    const ast = parse(pattern, { ignoreTag: true, requiresOtherClause: true });
     const { format, plural } = FORMAT_LOCALES[locale] ?? { format: locale, plural: locale };
-    const flat = flatten(ast, args, new Intl.PluralRules(plural), 0, undefined);
-    const formats: Partial<Formats> = {
-      date: Object.fromEntries(DATE_STYLES.map((style) => [`explicit-${style}`, { dateStyle: style, timeZone }])) as Formats["date"],
-      time: Object.fromEntries(TIME_STYLES.map((style) => [`explicit-${style}`, { timeStyle: style, timeZone }])) as Formats["time"],
-    };
     const values = Object.fromEntries([...args].map(([name, value]) => [name, formatValue(value)]));
-    return new IntlMessageFormat(flat, format, formats, { ignoreTag: true }).format(values) as string;
+    return formatMessage(pattern, format, values, { timeZone, pluralLocale: plural, strict: true });
   } catch (error) {
-    if (error instanceof Unresolved || error instanceof Error) return undefined;
+    if (error instanceof Error) return undefined;
     throw error;
   }
 }

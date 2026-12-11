@@ -715,3 +715,35 @@ Feature: Errors render in the viewer's locale from the owner's catalog
       | ty         | ty-PF   |
       | \\u212ao   | (none)  |
       | \\u0085fr  | fr      |
+
+  # The catalog grammar is also a library call of its own: `formatMessage` in
+  # TypeScript, `Message` in Rust. Dates and times render in the given zone.
+  Scenario Outline: A pattern of the catalog grammar formats for a locale and time zone
+    Given the message pattern "<pattern>" with args "<args>"
+    When the message is formatted for "en" in time zone "<zone>" under the catalog rules
+    Then the formatted message is "<text>"
+
+    Examples:
+      | pattern                                              | args                              | zone       | text                 |
+      | Hello {name}.                                        | name=string:Ada                   | UTC        | Hello Ada.           |
+      | Keep '{name}' as written                             | (none)                            | UTC        | Keep {name} as written |
+      | {count, plural, =0 {none} one {# seat} other {# seats}} | count=int64:0                  | UTC        | none                 |
+      | {count, plural, =0 {none} one {# seat} other {# seats}} | count=int64:1234               | UTC        | 1,234 seats          |
+      | {plan, select, team {Team} other {Other}}            | plan=string:team                  | UTC        | Team                 |
+      | {ratio, number, percent} used                        | ratio=double:0.25                 | UTC        | 25% used             |
+      | {at, date, medium}                                   | at=timestamp:2026-11-20T14:05:00Z | UTC        | Nov 20, 2026         |
+      | {at, time, short}                                    | at=timestamp:2026-11-20T14:05:00Z | Asia/Tokyo | 11:05 PM             |
+
+  Scenario Outline: A message outside the catalog rules is refused under them
+    Given the message pattern "<pattern>" with args "<args>"
+    When the message is formatted for "en" in time zone "UTC" under the catalog rules
+    Then the message is refused
+
+    Examples:
+      | pattern                          | args                              |
+      | {at, date}                       | at=timestamp:2026-11-20T14:05:00Z |
+      | {at, time}                       | at=timestamp:2026-11-20T14:05:00Z |
+      | {at, date, ::yMMMd}              | at=timestamp:2026-11-20T14:05:00Z |
+      | {at, time, long}                 | at=timestamp:2026-11-20T14:05:00Z |
+      | {count, selectordinal, other {#}} | count=int64:1                    |
+      | Hello {name}.                    | (none)                            |

@@ -220,7 +220,7 @@ export interface FormattedError {
     readonly hint?: string;
 }
 /**
- * Binds `formatError` to a package's wasm module. Rust negotiates the locale, walks the key chain and checks the arguments; this only formats the patterns it answers with `intl-messageformat`. No locale rule, key chain or catalog text lives here.
+ * Binds `formatError` to a package's wasm module. Rust negotiates the locale, walks the key chain and checks the arguments; this only formats the patterns it answers with `formatMessage`. No locale rule, key chain or catalog text lives here.
  */
 export declare function makeErrorFormatter(binding: FormatErrorBinding): (error: FormattableError, locale: string, options?: FormatErrorOptions) => FormattedError;
 // ===== ./generated/bones/sdk/v1/boundary_pb.d.ts =====

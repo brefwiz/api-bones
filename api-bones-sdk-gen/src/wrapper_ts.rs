@@ -267,7 +267,10 @@ fn render(model: &Model, package: &Package, contract: &Contract) -> anyhow::Resu
         (format!("{SOURCE_DIR}/types.ts"), types_ts(&package.license)),
         (format!("{SOURCE_DIR}/errors.ts"), errors),
         (format!("{SOURCE_DIR}/init.ts"), init_ts(package, &glue)),
-        (format!("{SOURCE_DIR}/catalogs.ts"), catalogs_ts(package)),
+        (
+            format!("{SOURCE_DIR}/catalogs.ts"),
+            catalogs_ts(package, &glue),
+        ),
         (
             format!("{SOURCE_DIR}/{CATALOG_DIR}/loaders.generated.ts"),
             loaders_ts(package, &chunks)?,
@@ -1336,20 +1339,29 @@ fn item_of(
 /// value is the declaration of a named options type, when there are optional
 /// fields to name. `owner` is the client Type the name starts with when it is
 /// one of [`shared_options`], else empty.
-fn options_type(export: &Export, args: &[Arg], owner: &str) -> (String, Option<String>) {
+fn options_type(
+    export: &Export,
+    args: &[Arg],
+    owner: &str,
+    takes_env: bool,
+) -> (String, Option<String>) {
     let list = is_list(export);
     let base = if list { "ListOptions" } else { "CallOptions" };
-    let own: Vec<&Arg> = args
+    let mut own: Vec<(&str, &str)> = args
         .iter()
         .filter(|arg| arg.optional && !(list && arg.name == "pageSize"))
+        .map(|arg| (arg.name.as_str(), arg.ty.as_str()))
         .collect();
+    if takes_env {
+        own.push(("cookieJar", "SdkCookieJar"));
+    }
     if own.is_empty() {
         return (base.to_owned(), None);
     }
     let name = format!("{owner}{}Options", pascal(&export.typescript_name()));
     let mut text = format!("export type {name} = {base} & {{\n");
-    for arg in own {
-        let _ = writeln!(text, "  readonly {}?: {};", arg.name, arg.ty);
+    for (member, ty) in own {
+        let _ = writeln!(text, "  readonly {member}?: {ty};");
     }
     text.push_str("};\n");
     (name, Some(text))
@@ -1642,7 +1654,7 @@ fn method_ts(
             }
         }))
         .collect();
-    let (opts_ty, declaration) = options_type(export, &args, owner);
+    let (opts_ty, declaration) = options_type(export, &args, owner, takes_env);
     let schema = format!(
         "{}Schema",
         imports.message(&contract.message(args_name(export))?)
@@ -1677,13 +1689,14 @@ fn method_ts(
     let at = format!("`{}`", export.method);
     let call = format!("{receiver}.{wasm_name}");
     let ctx = "const ctx = callCtx(opts?.signal);\n    ";
-    let tail =
-        format!("{lead}request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal{trail}");
     let env = if takes_env {
-        ", hostOf(browserBffSession(), sink)"
+        ", hostOf({ ...browserBffSession(), ...(opts?.cookieJar && { cookieJar: opts.cookieJar }) }, sink)"
     } else {
         ""
     };
+    let tail = format!(
+        "{lead}request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal{trail}{env}"
+    );
     let sync_args = format!("{lead}request{trail}{env}");
     let guard = "    } catch (rejection) {\n      throw mapError(rejection);\n    }\n  }\n";
     let (ret, text) = match &export.ret {
@@ -1794,7 +1807,7 @@ fn method_ts(
 ///
 /// The wasm module is not loaded when `client.ts` is evaluated, so a constant
 /// is a function that takes nothing, and every static export reads the module
-/// through `loaded()`, which refuses a caller that has not awaited `init()`.
+/// behind `loaded()`, which refuses a caller that has not awaited `init()`.
 fn free_function(method: &Method) -> (String, String) {
     let body: String = method
         .text
@@ -1832,7 +1845,6 @@ const TAKEN: [&str; 33] = [
     "sdkBuildInfo",
     "loaded",
     "SdkNotInitializedError",
-    "glue",
     "sink",
     "mapError",
     "create",
@@ -1854,6 +1866,7 @@ const TAKEN: [&str; 33] = [
     "CallOptions",
     "ListOptions",
     "SdkSession",
+    "SdkCookieJar",
     "handleOf",
     "OBJECT_HANDLES",
     "STATIC_MINTS",
@@ -2009,7 +2022,7 @@ function staticObject<T extends object>(type: { readonly prototype: T }, mint: (
 /// no name of the package is taken.
 fn credential_member(class: &str) -> (String, &'static str) {
     let text = format!(
-        "\n  [credentialAnswer](refresh: boolean, signal: AbortSignal): Promise<Uint8Array> {{\n    return (loaded().{class}.answer(handleOf(this), refresh, signal) as Promise<Uint8Array>).catch((rejection: unknown) => {{\n      throw mapError(rejection);\n    }});\n  }}\n\n  [credentialPeers](): Uint8Array {{\n    try {{\n      return loaded().{class}.peers(handleOf(this)) as Uint8Array;\n    }} catch (rejection) {{\n      throw mapError(rejection);\n    }}\n  }}\n"
+        "\n  [credentialAnswer](refresh: boolean, signal: AbortSignal): Promise<Uint8Array> {{\n    return ((loaded(), {class}).answer(handleOf(this), refresh, signal) as Promise<Uint8Array>).catch((rejection: unknown) => {{\n      throw mapError(rejection);\n    }});\n  }}\n\n  [credentialPeers](): Uint8Array {{\n    try {{\n      return (loaded(), {class}).peers(handleOf(this)) as Uint8Array;\n    }} catch (rejection) {{\n      throw mapError(rejection);\n    }}\n  }}\n"
     );
     (
         text,
@@ -2027,7 +2040,7 @@ fn field_property(field: &ObjectField, glue: &str) -> (String, String, String) {
     (
         format!("\nconst {table} = new WeakMap<object, {of}>();\n"),
         format!(
-            "\n  get {property}(): {of} {{\n    let held = {table}.get(this);\n    if (held === undefined) {{\n      try {{\n        held = new {of}(loaded().{glue}(handleOf(this)) as Uint8Array);\n      }} catch (rejection) {{\n        throw mapError(rejection);\n      }}\n      {table}.set(this, held);\n    }}\n    return held;\n  }}\n"
+            "\n  get {property}(): {of} {{\n    let held = {table}.get(this);\n    if (held === undefined) {{\n      try {{\n        held = new {of}((loaded(), {glue})(handleOf(this)) as Uint8Array);\n      }} catch (rejection) {{\n        throw mapError(rejection);\n      }}\n      {table}.set(this, held);\n    }}\n    return held;\n  }}\n"
         ),
         format!("  readonly {property}: {of};\n"),
     )
@@ -2052,7 +2065,7 @@ fn object_class(
     members: &str,
     surface_members: &str,
 ) -> (String, String) {
-    let free = format!("loaded().{class}.__api_bones_sdk_free");
+    let free = format!("(loaded(), {class}).__api_bones_sdk_free");
     let (opens, closes) = if credential {
         (
             format!("export const {ty} = /*#__PURE__*/ (() =>\n  class {ty}"),
@@ -2080,9 +2093,14 @@ fn object_class(
 fn shared_options(contract: &Contract, model: &Model) -> anyhow::Result<BTreeSet<String>> {
     let mut named = BTreeSet::new();
     let mut shared = BTreeSet::new();
-    for export in model.clients.iter().flat_map(|client| &client.exports) {
+    for (client, export) in model
+        .clients
+        .iter()
+        .flat_map(|client| client.exports.iter().map(move |export| (client, export)))
+    {
         let args = args_of(contract, &mut Imports::default(), export)?;
-        if options_type(export, &args, "").1.is_some() {
+        let env = takes_env(model, &client.ty, &export.method);
+        if options_type(export, &args, "", env).1.is_some() {
             let name = export.typescript_name();
             if !named.insert(name.clone()) {
                 shared.insert(name);
@@ -2090,6 +2108,14 @@ fn shared_options(contract: &Contract, model: &Model) -> anyhow::Result<BTreeSet
         }
     }
     Ok(shared)
+}
+
+/// Whether the export `method` of the client type `ty` ends in a `CallEnv`.
+fn takes_env(model: &Model, ty: &str, method: &str) -> bool {
+    model
+        .env_exports
+        .iter()
+        .any(|(client, export)| client == ty && export == method)
 }
 
 /// The one peer SDK the `opens` exports of `model` open.
@@ -2144,7 +2170,7 @@ fn opened(method: Method, object: &str, entry: &str, sdk: &str) -> Method {
 fn client_opener(ty: &str, options_ty: &str, built: &str) -> (String, String) {
     let signature = format!("static open(session: SdkSession, opts?: {options_ty}): {ty}");
     let text = format!(
-        "\n  /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. {STATIC_DOC} */\n  {signature} {{\n    const wasm = loaded();\n    const baseUrl = opts?.baseUrl ?? pageOrigin();\n    try {{\n      const host = hostOf(session, sink);\n      return {built};\n    }} catch (rejection) {{\n      throw mapError(rejection);\n    }}\n  }}\n"
+        "\n  /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. {STATIC_DOC} */\n  {signature} {{\n    loaded();\n    const baseUrl = opts?.baseUrl ?? pageOrigin();\n    try {{\n      const host = hostOf(session, sink);\n      return {built};\n    }} catch (rejection) {{\n      throw mapError(rejection);\n    }}\n  }}\n"
     );
     (text, format!("  {signature};\n"))
 }
@@ -2193,6 +2219,9 @@ fn client_ts(
         .filter(|client| !client.module && !client.object)
         .map(|client| lower_first(&client.ty))
         .collect();
+    // What `client.ts` takes from the glue, each by name, so a bundler keeps
+    // the glue of the exports a page imports.
+    let mut glue_imports: BTreeSet<String> = BTreeSet::new();
     let mut free = String::new();
     let mut surface_free = String::new();
     let mut functions: Vec<String> = Vec::new();
@@ -2271,7 +2300,10 @@ fn client_ts(
         let mut member_names = BTreeSet::new();
         for export in &client.exports {
             let wasm_name = export_name(&package.service, ty, &export.method)?;
-            if !export.sync && !listed.contains(wasm_name.as_str()) {
+            // A bin's function is in `client.ts` for its script alone: no
+            // entry, surface or snapshot names it.
+            let runs_as_bin = model.is_bin(ty, &export.method);
+            if !export.sync && !runs_as_bin && !listed.contains(wasm_name.as_str()) {
                 return Err(anyhow!("`{wasm_name}` is not in l2-methods"));
             }
             let is_static = export.shape != Shape::Method;
@@ -2304,7 +2336,8 @@ fn client_ts(
                 );
             }
             let receiver = if is_static || client.object {
-                format!("loaded().{class}")
+                glue_imports.insert(class.clone());
+                format!("(loaded(), {class})")
             } else {
                 "this.#wasm".to_owned()
             };
@@ -2322,10 +2355,7 @@ fn client_ts(
                     lead,
                     wasm_name: &wasm_name,
                     owner,
-                    takes_env: model
-                        .env_exports
-                        .iter()
-                        .any(|(client, method)| client == ty && *method == export.method),
+                    takes_env: takes_env(model, ty, &export.method),
                 },
             )?;
             let opens = model
@@ -2341,7 +2371,7 @@ fn client_ts(
                 declarations.push('\n');
                 declared.push(name.clone());
             }
-            if rooted {
+            if rooted && !runs_as_bin {
                 let name = export.typescript_name();
                 ensure!(
                     root_names.insert(name.clone()),
@@ -2364,18 +2394,10 @@ fn client_ts(
                 );
                 let (text, signature) = free_function(&method);
                 free.push_str(&text);
-                // A bin's function is for its script, not for the entry.
-                let runs_as_bin = model
-                    .bins
-                    .iter()
-                    .any(|bin| bin.client == *ty && bin.method == export.method);
-                if runs_as_bin {
-                    surface_free
-                        .push_str("\n// Run by the package's bin; not exported by the entry.");
-                } else {
+                if !runs_as_bin {
                     functions.push(name);
+                    surface_free.push_str(&signature);
                 }
-                surface_free.push_str(&signature);
             } else {
                 members.push('\n');
                 members.push_str(&method.text);
@@ -2390,18 +2412,21 @@ fn client_ts(
             if credential {
                 let answering = credential_class_name(&package.service, ty)?;
                 let (text, signature) = credential_member(&answering);
+                glue_imports.insert(answering);
                 members.push_str(&text);
                 surface_members.push_str(signature);
             }
             for field in model.object_fields.iter().filter(|field| field.ty == *ty) {
                 let glue = export_name(&package.service, ty, &format!("field_{}", field.name))?;
                 let (held, text, signature) = field_property(field, &glue);
+                glue_imports.insert(glue);
                 classes.push_str(&held);
                 members.push_str(&text);
                 surface_members.push_str(&signature);
             }
             let (text, signature) =
                 object_class(ty, &class, credential, &members, &surface_members);
+            glue_imports.insert(class);
             classes.push_str(&text);
             surface_classes.push_str(&signature);
             objects.push(ty.clone());
@@ -2409,7 +2434,7 @@ fn client_ts(
         }
         let _ = write!(
             classes,
-            "\nexport class {ty} {{\n  readonly #wasm: glue.{class};\n\n  /** Built by `{entry}`; not for callers. */\n  constructor(wasm: glue.{class}) {{\n    this.#wasm = wasm;\n  }}\n"
+            "\nexport class {ty} {{\n  readonly #wasm: {class};\n\n  /** Built by `{entry}`; not for callers. */\n  constructor(wasm: {class}) {{\n    this.#wasm = wasm;\n  }}\n"
         );
         let _ = write!(
             surface_classes,
@@ -2434,8 +2459,9 @@ fn client_ts(
         };
         // The one construction of the client: its own `open` and the entry.
         let built = format!(
-            "new {ty}(wasm.{class}.{class}__new(baseUrl, host, {options}, WRAPPER_BOUNDARY, RUNTIME_BOUNDARY))"
+            "new {ty}({class}.{class}__new(baseUrl, host, {options}, WRAPPER_BOUNDARY, RUNTIME_BOUNDARY))"
         );
+        glue_imports.insert(class);
         let (opener, opener_signature) = client_opener(ty, &options_ty, &built);
         classes.push_str(&opener);
         surface_classes.push_str(&opener_signature);
@@ -2455,9 +2481,10 @@ fn client_ts(
         );
         let ty = &held.ty;
         let mint = export_name(&package.service, ty, &format!("static_{}", held.name))?;
+        glue_imports.insert(mint.clone());
         let _ = write!(
             held_objects,
-            "\nexport const {name}: {ty} = /*#__PURE__*/ staticObject<{ty}>({ty}, () => loaded().{mint}() as Uint8Array);\n"
+            "\nexport const {name}: {ty} = /*#__PURE__*/ staticObject<{ty}>({ty}, () => (loaded(), {mint})() as Uint8Array);\n"
         );
         let _ = write!(surface_free, "\nexport declare const {name}: {ty};\n");
         functions.push(name);
@@ -2473,7 +2500,7 @@ fn client_ts(
         "/** Every client of the service, opened from one session. */\nexport interface {sdk} {{\n{fields}{root_signatures}}}\n"
     );
     let entry_fn = format!(
-        "\n/** Opens every client of the service as `session` says, all over one host; the base address is the page's own origin when omitted. */\nexport async function {entry}(session: SdkSession, opts?: {options_ty}): Promise<{sdk}> {{\n  const baseUrl = opts?.baseUrl ?? pageOrigin();\n  const wasm = await init();\n  try {{\n    const host = hostOf(session, sink);\n    return {{\n{construct}{root_members}    }};\n  }} catch (rejection) {{\n    throw mapError(rejection);\n  }}\n}}\n"
+        "\n/** Opens every client of the service as `session` says, all over one host; the base address is the page's own origin when omitted. */\nexport async function {entry}(session: SdkSession, opts?: {options_ty}): Promise<{sdk}> {{\n  const baseUrl = opts?.baseUrl ?? pageOrigin();\n  await init();\n  try {{\n    const host = hostOf(session, sink);\n    return {{\n{construct}{root_members}    }};\n  }} catch (rejection) {{\n    throw mapError(rejection);\n  }}\n}}\n"
     );
     let redactions = wrapper_redaction::table(imports.redacted.values());
     let mut client = header(&package.license);
@@ -2486,8 +2513,11 @@ fn client_ts(
         );
     }
     // A client's own `open` reads the module as every static export does.
-    let loads =
-        has_entry || !functions.is_empty() || !objects.is_empty() || !root_members.is_empty();
+    let loads = has_entry
+        || !functions.is_empty()
+        || !model.bins.is_empty()
+        || !objects.is_empty()
+        || !root_members.is_empty();
     let init_names = if !loads {
         "init, WRAPPER_BOUNDARY"
     } else {
@@ -2495,7 +2525,8 @@ fn client_ts(
     };
     let _ = writeln!(
         client,
-        "import type * as glue from \"./{glue}.js\";\nimport {{ {init_names} }} from \"./init.js\";\nimport {{ listCall }} from \"./pages.js\";\nimport type {{ CallOptions, ListOptions }} from \"./types.js\";"
+        "import {{ {} }} from \"./{glue}.js\";\nimport {{ {init_names} }} from \"./init.js\";\nimport {{ listCall }} from \"./pages.js\";\nimport type {{ CallOptions, ListOptions }} from \"./types.js\";",
+        glue_imports.into_iter().collect::<Vec<_>>().join(", ")
     );
     client.push_str(&imports.lines("./", false));
     let peer_import = peer.map(|peer| {
@@ -2504,7 +2535,9 @@ fn client_ts(
     });
     client.push_str(peer_import.as_deref().unwrap_or_default());
     if !model.env_exports.is_empty() {
-        client.push_str("import { browserBffSession } from \"@brefwiz/api-bones-sdk-runtime\";\n");
+        client.push_str(
+            "import { browserBffSession, type SdkCookieJar } from \"@brefwiz/api-bones-sdk-runtime\";\n",
+        );
     }
     if surface_classes.contains(CREDENTIAL_KEY) {
         client.push_str(CREDENTIAL_IMPORT);
@@ -2594,6 +2627,9 @@ fn surface_dts(
     out.push_str(&rendered.imports.lines(&format!("./{SOURCE_DIR}/"), true));
     if rendered.surface.contains(CREDENTIAL_KEY) {
         out.push_str(CREDENTIAL_IMPORT);
+    }
+    if rendered.surface.contains("SdkCookieJar") {
+        out.push_str("import type { SdkCookieJar } from \"@brefwiz/api-bones-sdk-runtime\";\n");
     }
     out.push('\n');
     out.push_str(&namespace_lines(namespaces, &format!("./{SOURCE_DIR}/")));
@@ -3067,13 +3103,14 @@ fn loaders_ts(package: &Package, chunks: &[Chunk]) -> anyhow::Result<String> {
 const CATALOGS_TS: &str = r#"import { FormatErrorOptionError, makeErrorFormatter } from "@brefwiz/api-bones-sdk-runtime";
 import type { BonesError, FormatErrorOptions, FormattedError, Violation } from "@brefwiz/api-bones-sdk-runtime";
 import { init, loaded } from "./init.js";
+import { __api_bones_load_bones_catalog, negotiate_locale, register_catalog, resolve_error } from "./@GLUE@.js";
 import { chunkEmitters, loaders } from "./error-catalogs/loaders.generated.js";
 
 export { FormatErrorOptionError };
 export type { FormatErrorOptions, FormattedError };
 
 const render = makeErrorFormatter({
-  resolve_error: (error, locale) => loaded().resolve_error(error, locale),
+  resolve_error: (error, locale) => (loaded(), resolve_error)(error, locale),
 });
 
 /** The text of `error`, or of one of its violations, for a person, in `locale` (default time zone `UTC`). Throws `FormatErrorOptionError` for an unknown time zone, or rule `locale_not_loaded` for a platform locale whose catalog chunks are not loaded: `await loadErrorCatalog(locale)` first. */
@@ -3084,19 +3121,19 @@ export function formatError(error: BonesError | Violation, locale: string, optio
 const imports = new Map<string, Promise<void>>();
 
 async function importChunks(tag: string): Promise<void> {
-  const wasm = loaded();
+  loaded();
   const chunks = await Promise.all((loaders[tag] ?? []).map((load) => load()));
   chunks.forEach((chunk, at) => {
     const emitter = chunkEmitters[at];
-    if (emitter === "bones") wasm.__api_bones_load_bones_catalog(tag, chunk.default);
-    else wasm.register_catalog(emitter, tag, chunk.default);
+    if (emitter === "bones") __api_bones_load_bones_catalog(tag, chunk.default);
+    else register_catalog(emitter, tag, chunk.default);
   });
 }
 
 /** Makes `locale` renderable: imports the catalog chunks of the platform locale it negotiates to and hands them to the wasm module. English needs no chunk. Concurrent calls for one locale share one import; a rejected import rejects the call and the next call retries. */
 export async function loadErrorCatalog(locale: string): Promise<void> {
-  const wasm = await init();
-  const tag = wasm.negotiate_locale(locale);
+  await init();
+  const tag = negotiate_locale(locale);
   if (tag === "en") return;
   let pending = imports.get(tag);
   if (pending === undefined) {
@@ -3108,8 +3145,9 @@ export async function loadErrorCatalog(locale: string): Promise<void> {
 }
 "#;
 
-fn catalogs_ts(package: &Package) -> String {
-    format!("{}{CATALOGS_TS}", header(&package.license))
+fn catalogs_ts(package: &Package, glue: &str) -> String {
+    let module = CATALOGS_TS.replace("@GLUE@", glue);
+    format!("{}{module}", header(&package.license))
 }
 
 /// `text` as a string literal of the emitted TypeScript.
@@ -3129,9 +3167,7 @@ fn json_string(text: &str) -> anyhow::Result<String> {
 ///
 /// The behavior is proven in `tests/internal-bdd/tests/features/sdk_wasm_integrity.feature`.
 const INIT_TS: &str = r#"import { lazyOnce, wasmInput } from "@brefwiz/api-bones-sdk-runtime";
-import initGlue, * as glue from "./@GLUE@.js";
-
-export type Glue = typeof glue;
+import initGlue from "./@GLUE@.js";
 
 /** The `bones.sdk.v1` boundary version this wrapper speaks. */
 export const WRAPPER_BOUNDARY = @BOUNDARY@;
@@ -3165,7 +3201,7 @@ async function recordProvenance(directory: string, bytes: Uint8Array<ArrayBuffer
   await fs.appendFile(`${directory}/sdk-provenance.jsonl`, `${line}\n`);
 }
 
-let ready: Glue | undefined;
+let ready = false;
 
 /** Thrown by a function that needs the wasm module before `init()` has resolved. */
 export class SdkNotInitializedError extends Error {
@@ -3175,28 +3211,26 @@ export class SdkNotInitializedError extends Error {
   }
 }
 
-/** The loaded wasm module, for the functions that run without a client. */
-export function loaded(): Glue {
-  if (ready === undefined) {
+/** Refuses a call into the wasm module before `init()` has resolved. */
+export function loaded(): void {
+  if (!ready) {
     throw new SdkNotInitializedError();
   }
-  return ready;
 }
 
 /** Loads the wasm module once; concurrent callers share the one load. */
-export const init = lazyOnce(async (): Promise<Glue> => {
+export const init = lazyOnce(async (): Promise<void> => {
   const input = await wasmInput(new URL("./@GLUE@_bg.wasm", import.meta.url));
   const directory = evidenceDirectory();
   if (directory === undefined) {
     await initGlue({ module_or_path: input });
-    ready = glue;
-    return glue;
+    ready = true;
+    return;
   }
   const bytes = input instanceof URL ? new Uint8Array(await (await globalThis.fetch(input)).arrayBuffer()) : new Uint8Array(input);
   await recordProvenance(directory, bytes);
   await initGlue({ module_or_path: bytes });
-  ready = glue;
-  return glue;
+  ready = true;
 });
 
 /** The wasm module this package loads: its stamped SHA-256, crate and version. */
@@ -3983,7 +4017,7 @@ impl Widgets {
         ));
         assert!(client.contains("  label(): Label {"));
         assert!(client.contains(
-            "const bytes = loaded().svc__WidgetView.svc__WidgetView__label(handleOf(this), request);\n      return new Label(bytes);"
+            "const bytes = (loaded(), svc__WidgetView).svc__WidgetView__label(handleOf(this), request);\n      return new Label(bytes);"
         ));
         assert!(client.contains("import { init, loaded, WRAPPER_BOUNDARY } from \"./init.js\";"));
     }
@@ -4000,13 +4034,13 @@ impl Widgets {
             "{client}"
         );
         assert!(
-            client.contains("loaded().svc__WidgetView.svc__WidgetView__standard(request)"),
+            client.contains("(loaded(), svc__WidgetView).svc__WidgetView__standard(request)"),
             "{client}"
         );
         assert!(client.contains("  refreshed(): WidgetView {"), "{client}");
         assert!(
             client.contains(
-                "loaded().svc__WidgetView.svc__WidgetView__refreshed(handleOf(this), request)"
+                "(loaded(), svc__WidgetView).svc__WidgetView__refreshed(handleOf(this), request)"
             ),
             "{client}"
         );
@@ -4038,7 +4072,7 @@ impl Widgets {
         );
         assert!(
             client.contains(
-                "() => loaded().svc__WidgetView.svc__WidgetView__watch(handleOf(this), request,"
+                "() => (loaded(), svc__WidgetView).svc__WidgetView__watch(handleOf(this), request,"
             ),
             "{client}"
         );
@@ -4068,10 +4102,10 @@ impl Widgets {
         assert!(client.contains("toBinary(EmptySchema, create(EmptySchema))"));
         assert!(client.contains("  kindIs(kind: string): boolean {"));
         assert!(client.contains(
-            "loaded().svc__WidgetView.svc__WidgetView__kind_is(handleOf(this), request)"
+            "(loaded(), svc__WidgetView).svc__WidgetView__kind_is(handleOf(this), request)"
         ));
         assert!(client.contains(
-            "await loaded().svc__WidgetView.svc__WidgetView__reload(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal)"
+            "await (loaded(), svc__WidgetView).svc__WidgetView__reload(handleOf(this), request, ctx.traceparent, ctx.tracestate, ctx.baggage, ctx.signal)"
         ));
         assert!(client.contains("  async reload(opts?: CallOptions): Promise<WidgetView> {"));
     }
@@ -4099,7 +4133,7 @@ impl Widgets {
             .expect("client");
         assert!(
             client.contains(
-                "__WidgetView__api_bones_sdk_credential.answer(handleOf(this), refresh, signal)"
+                "(loaded(), svc__WidgetView__api_bones_sdk_credential).answer(handleOf(this), refresh, signal)"
             ),
             "{client}"
         );
@@ -4118,7 +4152,9 @@ impl Widgets {
         );
         assert!(client.contains("export class Label {"), "{client}");
         assert!(
-            client.contains("__WidgetView__api_bones_sdk_credential.peers(handleOf(this))"),
+            client.contains(
+                "(loaded(), svc__WidgetView__api_bones_sdk_credential).peers(handleOf(this))"
+            ),
             "{client}"
         );
     }
@@ -4129,11 +4165,11 @@ impl Widgets {
         assert!(client.contains("export class WidgetView {"));
         assert!(client.contains("export class Label {"));
         assert!(client.contains(
-            "const WidgetViewFinalizer = /*#__PURE__*/ new FinalizationRegistry<Uint8Array>((handle) => {\n  try {\n    loaded().svc__WidgetView.__api_bones_sdk_free(handle);"
+            "const WidgetViewFinalizer = /*#__PURE__*/ new FinalizationRegistry<Uint8Array>((handle) => {\n  try {\n    (loaded(), svc__WidgetView).__api_bones_sdk_free(handle);"
         ));
         assert!(client.contains("    WidgetViewFinalizer.register(this, handle, this);"));
         assert!(client.contains(
-            "  free(): void {\n    WidgetViewFinalizer.unregister(this);\n    try {\n      loaded().svc__WidgetView.__api_bones_sdk_free(handleOf(this));\n    } catch (rejection) {\n      throw mapError(rejection);"
+            "  free(): void {\n    WidgetViewFinalizer.unregister(this);\n    try {\n      (loaded(), svc__WidgetView).__api_bones_sdk_free(handleOf(this));\n    } catch (rejection) {\n      throw mapError(rejection);"
         ));
         assert!(client.contains("  [Symbol.dispose](): void {\n    this.free();"));
         assert!(client.contains(
@@ -4165,7 +4201,7 @@ impl Widgets {
         let files = generated(&source, &proto).expect("generated");
         let client = &files["src/generated/client.ts"];
         assert!(client.contains("  kindKnown(kind: string): boolean {"));
-        assert!(client.contains("loaded().svc__reads.svc__reads__kind_known("));
+        assert!(client.contains("(loaded(), svc__reads).svc__reads__kind_known("));
         assert!(!client.contains("export function kindKnown"));
         assert!(files["api-surface.d.ts"].contains("  kindKnown(kind: string): boolean;\n}\n"));
         assert!(!files["src/generated/index.ts"].contains("kindKnown"));
@@ -4177,16 +4213,34 @@ impl Widgets {
     #[test]
     fn a_call_env_is_the_pages_own_session_and_no_parameter() {
         let module = "#[client(surface = \"s\", proto = generated::t::v1)] pub mod envs { \
-             #[export(sync)] pub fn env_ready(env: CallEnv) -> bool { body() } }";
+             #[export(sync)] pub fn env_ready(env: CallEnv) -> bool { body() } \
+             #[export] pub async fn env_later(env: CallEnv) -> Result<(), Error> { body() } }";
         let source = format!("{WIDGETS}\n{module}");
         let proto = PROTO.to_owned();
         let files = generated(&source, &proto).expect("generated");
         let client = &files["src/generated/client.ts"];
-        assert!(client.contains("export function envReady(): boolean {"));
-        assert!(client.contains(", hostOf(browserBffSession(), sink));"));
+        let host = "hostOf({ ...browserBffSession(), ...(opts?.cookieJar && { cookieJar: opts.cookieJar }) }, sink)";
+        assert!(client.contains("export function envReady(opts?: EnvReadyOptions): boolean {"));
+        assert!(client.contains(&format!(", {host});")), "{client}");
         assert!(
-            client
-                .contains("import { browserBffSession } from \"@brefwiz/api-bones-sdk-runtime\";")
+            client.contains(
+                "export async function envLater(opts?: EnvLaterOptions): Promise<void> {"
+            )
+        );
+        assert!(
+            client.contains(&format!(", ctx.signal, {host});")),
+            "{client}"
+        );
+        assert!(client.contains(
+            "import { browserBffSession, type SdkCookieJar } from \"@brefwiz/api-bones-sdk-runtime\";"
+        ));
+        let surface = &files["api-surface.d.ts"];
+        assert!(surface.contains(
+            "export type EnvReadyOptions = CallOptions & {\n  readonly cookieJar?: SdkCookieJar;\n};\n"
+        ));
+        assert!(
+            surface
+                .contains("import type { SdkCookieJar } from \"@brefwiz/api-bones-sdk-runtime\";")
         );
     }
 
@@ -4201,7 +4255,7 @@ impl Widgets {
         );
         let files = generated(&source, &proto).expect("generated");
         assert!(files["src/generated/client.ts"].contains(
-            "export const heldView: WidgetView = /*#__PURE__*/ staticObject<WidgetView>(WidgetView, () => loaded().svc__WidgetView__static_HELD_VIEW() as Uint8Array);"
+            "export const heldView: WidgetView = /*#__PURE__*/ staticObject<WidgetView>(WidgetView, () => (loaded(), svc__WidgetView__static_HELD_VIEW)() as Uint8Array);"
         ));
         assert!(files["api-surface.d.ts"].contains("export declare const heldView: WidgetView;"));
         assert!(files["src/generated/index.ts"].contains("heldView"));
@@ -4524,10 +4578,10 @@ mod text {
             "/** Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */\nexport function bounds(low: number, high: number): number {"
         ));
         assert!(client.contains(
-            "const bytes = loaded().svc__Widgets.svc__Widgets__bounds(request);\n    return fromBinary(UInt32ValueSchema, bytes).value;"
+            "const bytes = (loaded(), svc__Widgets).svc__Widgets__bounds(request);\n    return fromBinary(UInt32ValueSchema, bytes).value;"
         ));
         assert!(client.contains("export function shout(kind: string): string {"));
-        assert!(client.contains("loaded().svc__text.svc__text__shout(request)"));
+        assert!(client.contains("(loaded(), svc__text).svc__text__shout(request)"));
         assert!(client.contains("import { init, loaded, WRAPPER_BOUNDARY } from \"./init.js\";"));
         assert!(
             !client.contains("  bounds("),
@@ -4541,7 +4595,7 @@ mod text {
         let client = statics("src/generated/client.ts");
         assert!(client.contains("export function limit(): number {"));
         assert!(client.contains("toBinary(EmptySchema, create(EmptySchema))"));
-        assert!(client.contains("loaded().svc__Widgets.svc__Widgets__LIMIT(request)"));
+        assert!(client.contains("(loaded(), svc__Widgets).svc__Widgets__LIMIT(request)"));
         assert!(!client.contains("limit: number"));
     }
 
@@ -4652,6 +4706,31 @@ mod text {
         assert!(refused(&unresolved).contains("no peer package was resolved"));
     }
 
+    /// The files of the package of `model`, whose bin export is `run_it`.
+    fn bin_files(model: &Model) -> BTreeMap<String, String> {
+        let mut package = package_for(false);
+        package.spec = spec_of(model);
+        package.wasm_sha256 = "ab".repeat(32);
+        let dir = scratch(&format!("bin-{}", model.clients.len()));
+        let source = dir.join("src/t/v1/t.proto");
+        std::fs::create_dir_all(source.parent().expect("a directory")).expect("created");
+        std::fs::write(
+            source,
+            "syntax = \"proto3\";\npackage t.v1;\nimport \"bones/sdk/v1/boundary.proto\";\n\
+             import \"google/protobuf/wrappers.proto\";\n\
+             message RunItArgs { repeated string args = 1; }\n\
+             message Ran { bones.sdk.v1.BinOutcome outcome = 1; }\n",
+        )
+        .expect("a proto");
+        let set = api_bones_descriptor_support::compile(&dir.join("src"), &dir.join("out"));
+        let contract = Contract::decode(&std::fs::read(set).expect("a set")).expect("a set");
+        std::fs::remove_dir_all(&dir).expect("cleaned");
+        generate(model, &package, &contract)
+            .expect("generated")
+            .into_iter()
+            .collect()
+    }
+
     #[test]
     fn a_bin_export_is_a_script_of_the_package_and_not_of_its_entry() {
         let model = model_of(
@@ -4663,26 +4742,8 @@ mod text {
             }
         "#,
         );
-        let mut package = package_for(false);
-        package.spec = spec_of(&model);
-        package.wasm_sha256 = "ab".repeat(32);
-        let dir = scratch("bin");
-        let source = dir.join("src/t/v1/t.proto");
-        std::fs::create_dir_all(source.parent().expect("a directory")).expect("created");
-        std::fs::write(
-            source,
-            "syntax = \"proto3\";\npackage t.v1;\nimport \"bones/sdk/v1/boundary.proto\";\n\
-             message RunItArgs { repeated string args = 1; }\n\
-             message Ran { bones.sdk.v1.BinOutcome outcome = 1; }\n",
-        )
-        .expect("a proto");
-        let set = api_bones_descriptor_support::compile(&dir.join("src"), &dir.join("out"));
-        let contract = Contract::decode(&std::fs::read(set).expect("a set")).expect("a set");
-        std::fs::remove_dir_all(&dir).expect("cleaned");
-        let files: BTreeMap<String, String> = generate(&model, &package, &contract)
-            .expect("generated")
-            .into_iter()
-            .collect();
+        let files = bin_files(&model);
+        let license = package_for(false).license;
 
         let script = format!(
             r#"#!/usr/bin/env node
@@ -4702,7 +4763,7 @@ try {{
   process.exitCode = 1;
 }}
 "#,
-            package.license
+            license
         );
         assert_eq!(files["src/generated/bin/do-it.ts"], script);
         let manifest: serde_json::Value =
@@ -4711,9 +4772,39 @@ try {{
             manifest["bin"],
             serde_json::json!({ "do-it": "./dist/generated-l2/bin/do-it.js" })
         );
+        let client = &files["src/generated/client.ts"];
+        assert!(client.contains("export async function runIt("));
+        assert!(client.contains("import { init, loaded, WRAPPER_BOUNDARY } from \"./init.js\";"));
+        for public in [
+            "src/generated/index.ts",
+            "api-surface.d.ts",
+            "l2-methods.json",
+        ] {
+            assert!(!files[public].contains("runIt"), "{public}");
+        }
+    }
+
+    #[test]
+    fn the_bin_of_a_root_module_is_no_member_of_the_entry() {
+        let model = model_of(
+            r#"
+            #[client(surface = "s", proto = generated::t::v1)]
+            impl Widgets {
+                #[export(sync)]
+                pub fn limit(&self) -> u32 { body() }
+            }
+            #[client(surface = "s", proto = generated::t::v1, root)]
+            pub mod tools {
+                #[export(bin = "do-it")]
+                pub async fn run_it(args: Vec<String>) -> Result<api_bones_sdk::BinOutcome, Error> { body() }
+            }
+        "#,
+        );
+        let files = bin_files(&model);
         assert!(files["src/generated/client.ts"].contains("export async function runIt("));
-        assert!(!files["src/generated/index.ts"].contains("runIt"));
-        assert!(files["api-surface.d.ts"].contains("Run by the package's bin"));
+        for public in ["src/generated/index.ts", "api-surface.d.ts"] {
+            assert!(!files[public].contains("runIt"), "{public}");
+        }
     }
 
     #[test]
@@ -4793,7 +4884,7 @@ mod other { #[export(sync)] pub fn size() -> u32 { body() } }
         assert!(client.contains("const baseUrl = opts?.baseUrl ?? pageOrigin();"));
         assert!(client.contains("const host = hostOf(session, sink);\n    return {"));
         assert!(client.contains(
-            "widgets: new Widgets(wasm.svc__Widgets.svc__Widgets__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),"
+            "widgets: new Widgets(svc__Widgets.svc__Widgets__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),"
         ));
         assert!(client.contains("export interface SvcSdk {\n  readonly widgets: Widgets;\n}"));
         assert!(client.contains("  readonly baseUrl?: string;\n}"));
@@ -5235,15 +5326,17 @@ impl Items {
     #[test]
     fn the_generated_module_binds_both_members_to_the_wasm_exports() {
         let package = package_for(false);
-        let module = catalogs_ts(&package);
+        let module = catalogs_ts(&package, "svc_glue");
         assert!(module.starts_with(
             "// SPDX-License-Identifier: MIT\n// Generated by api-bones-sdk-gen; do not edit.\n"
         ));
         assert!(module.contains("makeErrorFormatter({"));
-        assert!(module.contains("loaded().resolve_error(error, locale)"));
-        assert!(module.contains("wasm.negotiate_locale(locale)"));
-        assert!(module.contains("wasm.__api_bones_load_bones_catalog(tag, chunk.default)"));
-        assert!(module.contains("wasm.register_catalog(emitter, tag, chunk.default)"));
+        assert!(module.contains("(loaded(), resolve_error)(error, locale)"));
+        assert!(module.contains(" } from \"./svc_glue.js\";"));
+        assert!(!module.contains("* as "));
+        assert!(module.contains("negotiate_locale(locale)"));
+        assert!(module.contains("__api_bones_load_bones_catalog(tag, chunk.default)"));
+        assert!(module.contains("register_catalog(emitter, tag, chunk.default)"));
         assert!(module.contains("pending.catch(() => imports.delete(tag));"));
         assert!(!module.contains("registerErrorCatalog"));
         assert!(!module.contains("bones.errors."));
@@ -5294,7 +5387,7 @@ impl Items {
             .find("const directory = evidenceDirectory();")
             .expect("the gate reads the evidence directory");
         let plain = init[gate..]
-            .find("if (directory === undefined) {\n    await initGlue({ module_or_path: input });\n    ready = glue;\n    return glue;\n  }")
+            .find("if (directory === undefined) {\n    await initGlue({ module_or_path: input });\n    ready = true;\n    return;\n  }")
             .expect("no evidence: the module streams as it is");
         let hashed = init[gate..]
             .find("await recordProvenance(directory, bytes);")
@@ -5518,13 +5611,13 @@ impl C {
         let files = generated(OPTIONED, PROTO).expect("generated");
         let client = &files["src/generated/client.ts"];
         assert!(client.contains(
-            "a: new A(wasm.svc__A.svc__A__new(baseUrl, host, toBinary(WidgetsOptionsSchema, create(WidgetsOptionsSchema, { tenant: opts?.tenant, retries: opts?.retries })), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),"
+            "a: new A(svc__A.svc__A__new(baseUrl, host, toBinary(WidgetsOptionsSchema, create(WidgetsOptionsSchema, { tenant: opts?.tenant, retries: opts?.retries })), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),"
         ));
         assert!(client.contains(
-            "b: new B(wasm.svc__B.svc__B__new(baseUrl, host, toBinary(OtherOptionsSchema, create(OtherOptionsSchema, { tenant: opts?.tenant })), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),"
+            "b: new B(svc__B.svc__B__new(baseUrl, host, toBinary(OtherOptionsSchema, create(OtherOptionsSchema, { tenant: opts?.tenant })), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),"
         ));
         assert!(client.contains(
-            "c: new C(wasm.svc__C.svc__C__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),"
+            "c: new C(svc__C.svc__C__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),"
         ));
     }
 
@@ -5533,10 +5626,10 @@ impl C {
         let files = generated(OPTIONED, PROTO).expect("generated");
         let client = &files["src/generated/client.ts"];
         assert!(client.contains(
-            "  static open(session: SdkSession, opts?: SvcSdkOptions): B {\n    const wasm = loaded();\n    const baseUrl = opts?.baseUrl ?? pageOrigin();"
+            "  static open(session: SdkSession, opts?: SvcSdkOptions): B {\n    loaded();\n    const baseUrl = opts?.baseUrl ?? pageOrigin();"
         ));
         assert!(client.contains(
-            "      return new B(wasm.svc__B.svc__B__new(baseUrl, host, toBinary(OtherOptionsSchema, create(OtherOptionsSchema, { tenant: opts?.tenant })), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));"
+            "      return new B(svc__B.svc__B__new(baseUrl, host, toBinary(OtherOptionsSchema, create(OtherOptionsSchema, { tenant: opts?.tenant })), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));"
         ));
         assert!(
             files["api-surface.d.ts"]

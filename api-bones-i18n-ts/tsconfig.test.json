@@ -4,7 +4,8 @@
     "noEmit": true
   },
   "include": [
-    "src/locale.test.ts"
+    "src/locale.test.ts",
+    "src/format.test.ts"
   ],
   "exclude": []
 }

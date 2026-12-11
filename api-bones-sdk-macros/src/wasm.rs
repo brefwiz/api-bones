@@ -1237,6 +1237,10 @@ impl Shell<'_> {
             receiver = TokenStream::new();
         }
         let params = call_params(&receiver, &objects);
+        let env = self.function.takes_env().then(|| {
+            let js_value = quote!(#private::wasm_bindgen::JsValue);
+            quote!(__env: #js_value)
+        });
         let (resolved, bound) = self.resolved();
         let decode = self.decode()?;
         let scoped = scoped(&quote!(#bound #decode), &self.async_outcome(call)?);
@@ -1247,7 +1251,7 @@ impl Shell<'_> {
         };
         Ok(quote! {
             #[#wasm_bindgen(js_name = #js)]
-            pub fn #shell(#params) -> #promise {
+            pub fn #shell(#params #env) -> #promise {
                 #instance
                 #resolved
                 #private::promise(__signal, #scoped)

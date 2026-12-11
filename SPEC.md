@@ -563,7 +563,9 @@ sdk_surfaces:
   # definition tested in both languages; CLDR plural/number/date formatting is
   # native per language (CTO carve-out 2026-11-20), and content-locale
   # negotiation: canonical BCP 47 tags and picking a content locale from
-  # Accept-Language (same language, never across scripts, q-order). No `owns:` —
+  # Accept-Language (same language, never across scripts, q-order). The catalog
+  # grammar is callable on its own: `formatMessage` (TypeScript) and `Message`
+  # (Rust). No `owns:` —
   # this surface names no RPC endpoint.
   error-localization:
     contract: tests/features/error_localization.feature
@@ -584,6 +586,15 @@ sdk_surfaces:
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-connect"]
+  # TypeScript alone also formats outside the catalog rules: `selectordinal`,
+  # a date or time with no style or a `::` skeleton, every time style, and the
+  # default date and time fields of a style.
+  message-format-outside-catalog:
+    contract: tests/features/message_format_outside_catalog.feature
+    targets:
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-i18n"]
   # The Layer 2 call helper every service's Rust Layer 2 runs through: one
   # call budget, trace context and identity re-check decided in Rust. A server
   # stream reads the identity at open and checks it again before each item is
@@ -830,8 +841,10 @@ sdk_surfaces:
   # taken from the SDK package: in Rust `api_bones_sdk::call::CookieJar` of
   # api-bones-sdk, given through `CallEnv::with_cookie_jar`; in TypeScript
   # `cookieJar()` of the generated SDK package (on every entry), given as
-  # `SdkSession.cookieJar`. The session calls it makes are the exports mapped
-  # under sdk-browser-host.
+  # `SdkSession.cookieJar`. The `cookieJar` option of an export that takes the
+  # package's env, as the opener package's session opening does, sits under
+  # sdk-call-env. The session calls it makes are the exports mapped under
+  # sdk-browser-host.
   sdk-cookie-jar:
     contract: tests/sdk-call/features/sdk_cookie_jar.feature
     targets:
@@ -911,9 +924,10 @@ sdk_surfaces:
     targets:
       rust: {delivery: package, packages: [api-bones-test-service-opener]}
       typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-opener"]}
-  # A synchronous export with no receiver may end in a `CallEnv`, taken by
+  # An export with no receiver, sync or async, may end in a `CallEnv`, taken by
   # value: the TypeScript function has no such parameter and passes the page's
-  # own browser session. It has no native binding and no lane twin. Refused:
+  # own browser session, with the `cookieJar` of its options when given. It has
+  # no native binding and no lane twin. Refused:
   # elsewhere in a signature, and a Kotlin or Swift package that carries it.
   sdk-call-env:
     contract: tests/sdk-call/features/sdk_call_env.feature
@@ -922,9 +936,9 @@ sdk_surfaces:
       typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-opener"]}
   # `#[client(.., root)]` on a module makes its functions members of the
   # TypeScript entry's result, not top-level exports; Rust calls the module.
-  # Refused: `root` off a module, an async export in it, a crate with no entry,
-  # a member name the result already holds, and a Kotlin or Swift package
-  # unless each export takes `ffi = false`.
+  # Refused: `root` off a module, an async export in it that is no bin, a crate
+  # with no entry, a member name the result already holds, and a Kotlin or Swift
+  # package unless each export takes `ffi = false`.
   sdk-root-members:
     contract: tests/sdk-call/features/sdk_root_members.feature
     targets:
@@ -1318,7 +1332,9 @@ named `opts`.
 TypeScript package run it as the npm bin `<name>`. It takes one `Vec<String>`, the
 arguments, and returns `Result<api_bones_sdk::BinOutcome, E>`; the script writes
 `stdout` and `stderr`, exits with `exit_code`, and answers a rejection with its
-message on stderr and exit 1. The function is not exported by the package entry.
+message on stderr and exit 1. The function is no export of the package: the
+entry does not export it, `api-surface.d.ts` and `l2-methods.json` do not list it,
+and no `l2_methods` entry is asked for it.
 The contract's descriptor set carries `bones/sdk/v1/boundary.proto`. A name outside
 `^[a-z0-9][a-z0-9-]*$`, a repeated name, `sync`, `test_only` or another shape fails
 generation.

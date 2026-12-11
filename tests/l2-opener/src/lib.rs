@@ -161,6 +161,23 @@ pub mod fixtures {
         .await
     }
 
+    /// Opens a session of the test service at `base_url` through the peer
+    /// SDK's session client, calling as `env` says: the session cookie goes
+    /// into the cookie jar of the env.
+    ///
+    /// # Errors
+    /// `invalid_argument` when the jar admits no client of `base_url`; else
+    /// what the server refuses the session with.
+    #[export(local, surface = "sdk-call-env", ffi = false)]
+    pub async fn open_session_over(
+        base_url: String,
+        env: api_bones_sdk::call::CallEnv,
+    ) -> Result<String, Error> {
+        api_bones_test_service_l2::SessionClient::new(&base_url, env)?
+            .open_session()
+            .await
+    }
+
     /// Writes each argument on its own line of stdout and their count on
     /// stderr; with no argument, writes the usage and exits 2.
     ///

@@ -19,9 +19,9 @@ use std::{env, fmt, fs};
 
 use serde_json::Value;
 
-use crate::args::key_ok;
 use crate::build::scan;
 use crate::format::{Expected, Message, ParseError};
+use crate::parse::key_ok;
 
 /// The kind of value an error argument carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

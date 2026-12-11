@@ -10,6 +10,10 @@ message OpenSessionAsArgs {
   string org = 3;
 }
 
+message OpenSessionOverArgs {
+  string base_url = 1;
+}
+
 message SetArgs {
   optional string value = 1;
 }

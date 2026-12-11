@@ -103,3 +103,11 @@ Feature: A session outside a browser keeps its cookies in a jar of its own
     When "ada" asks through the SDK for a client of an empty base address over a jar of the server's origin
     Then "ada" is refused the client as invalid_argument
     And no request reached the jar's server
+
+  @state:happy
+  Scenario: A session the opener package opens over a jar authenticates the SDK package's next call
+    Given the caller "ada" holds a cookie jar of their own
+    And "ada" has opened a session through the opener package
+    When "ada" asks who they are through the SDK
+    Then "ada" is answered the session "ada" opened
+    And the server saw the last request carry the cookie of the session "ada" opened from the page origin of the server

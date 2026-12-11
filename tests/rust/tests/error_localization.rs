@@ -21,7 +21,9 @@ async fn main() {
     )
     .to_owned();
     let two_pass = TwoPass {
-        skip_tags: vec!["wip".into()],
+        // `typescript` rows format outside the catalog rules, which Rust has no
+        // mode for.
+        skip_tags: vec!["wip".into(), "typescript".into()],
         isolated_tag: "isolated".into(),
         parallel: 1,
     };

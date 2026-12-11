@@ -11,9 +11,40 @@ use sha2::{Digest, Sha256};
 #[path = "src/build.rs"]
 mod scan;
 
+#[path = "src/parse.rs"]
+mod parse;
+
 fn main() {
+    println!("cargo:rerun-if-changed=src/parse.rs");
+    check_patterns("catalogs/errors");
+    check_patterns("catalogs/states");
     emit_platform_error_catalogs("catalogs/errors");
     scan::emit_state_catalogs("catalogs/states");
+}
+
+/// Fail the build when a string of any `<dir>/<locale>.json` is outside the
+/// `MessageFormat` subset that both the Rust and the TypeScript renderer read.
+fn check_patterns(dir: &str) {
+    let manifest = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is set by cargo");
+    let root = Path::new(&manifest).join(dir);
+    let mut failures = Vec::new();
+    for locale in scan::locales_with_english(&root, "catalogs") {
+        let path = root.join(format!("{locale}.json"));
+        let json = fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("cannot read {}: {err}", path.display()));
+        let entries: std::collections::BTreeMap<String, String> = serde_json::from_str(&json)
+            .unwrap_or_else(|err| panic!("{} is not a catalog: {err}", path.display()));
+        failures.extend(entries.iter().filter_map(|(key, pattern)| {
+            let refused = parse::parse(pattern).err()?;
+            Some(format!("{locale}: {key}: {refused}"))
+        }));
+    }
+    assert!(
+        failures.is_empty(),
+        "the catalogs in {} hold patterns outside the subset:\n{}",
+        root.display(),
+        failures.join("\n")
+    );
 }
 
 /// Write `OUT_DIR/error_catalogs.rs` and `OUT_DIR/error_catalogs.frames`, the

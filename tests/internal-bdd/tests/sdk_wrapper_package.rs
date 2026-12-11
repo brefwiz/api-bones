@@ -381,10 +381,15 @@ impl WrapperWorld {
         } else {
             ""
         };
+        let boundary = if messages.contains("bones.sdk.v1.") {
+            "import \"bones/sdk/v1/boundary.proto\";\n"
+        } else {
+            ""
+        };
         fs::write(
             protos.join("acme/v1/acme.proto"),
             format!(
-                "syntax = \"proto3\";\npackage acme.v1;\nimport \"google/protobuf/empty.proto\";\nimport \"google/protobuf/wrappers.proto\";\n{vocabulary}message Empty {{}}\n{}{messages}",
+                "syntax = \"proto3\";\npackage acme.v1;\nimport \"google/protobuf/empty.proto\";\nimport \"google/protobuf/wrappers.proto\";\n{vocabulary}{boundary}message Empty {{}}\n{}{messages}",
                 self.options.get(name).map_or("", String::as_str),
             ),
         )
@@ -1079,6 +1084,24 @@ fn then_declares(world: &mut WrapperWorld, name: String, signature: String) {
 fn written_manifest(world: &mut WrapperWorld, name: &str) -> serde_json::Value {
     let text = fs::read_to_string(world.out(name).join("package.json")).expect("a manifest");
     serde_json::from_str(&text).expect("json")
+}
+
+#[then(expr = "the package of the crate {string} runs the bin {string}")]
+fn then_runs_bin(world: &mut WrapperWorld, name: String, bin: String) {
+    let script = format!("./dist/generated-l2/bin/{bin}.js");
+    assert_eq!(written_manifest(world, &name)["bin"][&bin], script.as_str());
+    let source = world.out(&name).join(format!("src/generated/bin/{bin}.ts"));
+    assert!(source.is_file(), "no {}", source.display());
+}
+
+#[then(expr = "neither the entry nor the surface of the crate {string} names {string}")]
+fn then_no_public_name(world: &mut WrapperWorld, name: String, word: String) {
+    let out = world.out(&name);
+    let files = [
+        out.join("src/generated/index.ts"),
+        out.join("api-surface.d.ts"),
+    ];
+    assert_unnamed(&files, &word);
 }
 
 #[then(expr = "the manifest of the crate {string} publishes with the access {string}")]

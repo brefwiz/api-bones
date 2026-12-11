@@ -136,6 +136,7 @@ ci-node-exchange-test: ## Run the Node-exchange wasm-bindgen-test suite against 
 	# The SQL cases run the runtime's own Node exchange, against the Postgres
 	# server DATABASE_URL names. The runner exits 0 when a test never settles, so
 	# only the summary line proves the suite ran to its end.
+	cd api-bones-i18n-ts && npm ci --ignore-scripts --no-audit --no-fund && npm run build
 	cd api-bones-sdk-runtime-ts && npm ci --ignore-scripts --no-audit --no-fund && \
 		npx tsc src/node-exchange.ts --outDir dist --module nodenext --target es2022 --types node --skipLibCheck
 	$(start_wasm_test_server) \
@@ -688,7 +689,7 @@ spec-check: ## L1 ADR-0086: SPEC.md exists and wire_surface is valid
 # api-bones-axios shipped without its build or tests ever running in CI despite
 # having both scripts. A list makes adding a package a one-line change and makes
 # an omission visible.
-TS_PACKAGES := api-bones-otel api-bones-axios api-bones-sdk-runtime-ts api-bones-i18n-ts api-bones-connect-ts api-bones-types
+TS_PACKAGES := api-bones-otel api-bones-axios api-bones-i18n-ts api-bones-sdk-runtime-ts api-bones-connect-ts api-bones-types
 # The wasm contracts are their own TypeScript package; ts-test runs it where npm
 # credentials already exist. tests/typescript-floor compiles the generated wrapper
 # against the runtime at the generator's floor version: the registry's release, or,
@@ -788,19 +789,19 @@ ts-test: ts-types-generate ## Test TypeScript packages
 		rc=$$?; cat "$$log"; rm -f "$$log"; \
 		echo "TEST-FAIL api-bones-otel exit=$$rc" >&2; exit 1; \
 	fi
-	@echo "==> prebuild sdk-runtime"; log=$$(mktemp); \
-	if ( cd api-bones-sdk-runtime-ts && npm install --no-audit --no-fund && npm run build ) >"$$log" 2>&1; then \
-		cat "$$log"; rm -f "$$log"; \
-	else \
-		rc=$$?; cat "$$log"; rm -f "$$log"; \
-		echo "TEST-FAIL api-bones-sdk-runtime-ts exit=$$rc" >&2; exit 1; \
-	fi
 	@echo "==> prebuild i18n"; log=$$(mktemp); \
 	if ( cd api-bones-i18n-ts && npm install --no-audit --no-fund && npm run build ) >"$$log" 2>&1; then \
 		cat "$$log"; rm -f "$$log"; \
 	else \
 		rc=$$?; cat "$$log"; rm -f "$$log"; \
 		echo "TEST-FAIL api-bones-i18n-ts exit=$$rc" >&2; exit 1; \
+	fi
+	@echo "==> prebuild sdk-runtime"; log=$$(mktemp); \
+	if ( cd api-bones-sdk-runtime-ts && npm install --no-audit --no-fund && npm run build ) >"$$log" 2>&1; then \
+		cat "$$log"; rm -f "$$log"; \
+	else \
+		rc=$$?; cat "$$log"; rm -f "$$log"; \
+		echo "TEST-FAIL api-bones-sdk-runtime-ts exit=$$rc" >&2; exit 1; \
 	fi
 	@echo "==> prebuild connect"; log=$$(mktemp); \
 	if ( cd api-bones-connect-ts && npm install --no-audit --no-fund && npm run build ) >"$$log" 2>&1; then \
@@ -873,8 +874,8 @@ ci-sdk-autogenerate: ts-types-generate ## Generate canonical TypeScript typed-fi
 	cd tests/typescript && npm install --no-audit --no-fund && buf generate
 	: 'The test service wrapper links the built sdk-runtime package, which links otel.'
 	cd api-bones-otel && npm install --no-audit --no-fund && npm run build
-	cd api-bones-sdk-runtime-ts && npm install --no-audit --no-fund && npm run build
 	cd api-bones-i18n-ts && npm install --no-audit --no-fund && npm run build
+	cd api-bones-sdk-runtime-ts && npm install --no-audit --no-fund && npm run build
 	: 'The wrapper reads the test contract descriptor set, which the test service package'
 	: 'writes on build once connect is built.'
 	cd api-bones-connect-ts && npm install --no-audit --no-fund && npm run build

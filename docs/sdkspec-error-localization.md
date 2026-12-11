@@ -273,15 +273,23 @@ argument kinds each accepts:
 Anything else (selectordinal, `::` skeletons, other styles, `spellout`,
 `duration`, unbalanced braces, a plural/select without `other`) does not
 parse; the entry is unresolved. Rust uses its own parser, shared with the
-`error-catalog` check (`api_bones_i18n::check_catalog`); TypeScript parses with `intl-messageformat`'s parser and
-rejects any AST node outside this table before formatting. Argument values are
-substituted as values and never parsed as patterns.
+`error-catalog` check (`api_bones_i18n::check_catalog`); TypeScript parses with `formatMessage` of
+`@brefwiz/api-bones-i18n`, which in `strict` mode refuses anything outside this
+table. A generated wrapper's `formatError` formats the patterns Rust resolved
+outside `strict` mode, which also takes `selectordinal`, bare and `::` skeleton
+dates and times and every time style, and renders a style with the default
+formats of `intl-messageformat`. The two renderers therefore differ: a
+generated wrapper's `formatError` keeps the formats it had before, while
+catalog rendering (`localize` of `@brefwiz/api-bones-connect`) follows the
+catalog rules. In `de`, `{at, date, medium}` reads "20. Nov. 2026" from the
+first and "20.11.2026" from the second. Argument values are substituted as
+values and never parsed as patterns.
 
 ### C7. Formatting (native per language)
 
 Rust: ICU4X 2.x (`icu_plurals`, `icu_decimal`, `icu_datetime`) with `jiff`
-for the time zone; TypeScript: `intl-messageformat` with `ignoreTag: true` and
-explicit `dateStyle`/`timeStyle` formats. Numbers: grouping on, at most 3
+for the time zone; TypeScript: `formatMessage` over `Intl`, with
+explicit `dateStyle`/`timeStyle` formats in `strict` mode. Numbers: grouping on, at most 3
 fraction digits (percent: 0), rounding half away from zero (ICU4X
 `HalfExpand`, Intl default). Plural operands are exact: TypeScript passes an
 int64 within ±(2^53−1) as `number`, otherwise as `bigint`, and selects the

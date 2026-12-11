@@ -205,7 +205,11 @@ pub(crate) fn read_methods(path: &Path) -> anyhow::Result<Methods> {
 pub(crate) fn same_exports(model: &Model, methods: &Methods) -> anyhow::Result<()> {
     let mut crate_side = BTreeSet::new();
     for client in &model.clients {
-        for export in client.exports.iter().filter(|e| e.gate.is_none()) {
+        for export in client
+            .exports
+            .iter()
+            .filter(|e| e.gate.is_none() && !model.is_bin(&client.ty, &e.method))
+        {
             crate_side.insert(export_name(&methods.service, &client.ty, &export.method)?);
         }
     }
@@ -333,7 +337,9 @@ pub(crate) fn client_arms(
             opened.push(client);
         }
         for export in &client.exports {
-            if !carries_hosts && export.input.params().iter().any(|param| param.host) {
+            if model.is_bin(&client.ty, &export.method)
+                || !carries_hosts && export.input.params().iter().any(|param| param.host)
+            {
                 continue;
             }
             calls.push_str(&call(client, export)?);
@@ -780,6 +786,38 @@ mod tests {
         };
         assert_eq!(calls(false), "call C.label;");
         assert_eq!(calls(true), "call C.label;call C.take;");
+    }
+
+    #[test]
+    fn the_function_of_a_bin_is_listed_by_neither_side_and_has_no_arm() {
+        let model = Model::from_source(
+            r#"
+            #[client(surface = "s", proto = pb)]
+            pub mod tools {
+                #[export(sync)]
+                pub fn label() -> bool { body() }
+                #[export(bin = "do-it")]
+                pub async fn run_it(args: Vec<String>) -> Result<api_bones_sdk::BinOutcome, Error> { body() }
+            }
+            "#,
+        )
+        .expect("a model");
+        let label = export_name("svc", "tools", "label").expect("a name");
+        let methods = Methods {
+            service: "svc".to_owned(),
+            package: "p.q".to_owned(),
+            exports: vec![(label, "s".to_owned())],
+        };
+        let (_, calls) = client_arms(
+            &model,
+            &methods,
+            true,
+            |_| Ok(String::new()),
+            |client, export| Ok(format!("call {}.{};", client.ty, export.method)),
+            |_| String::new(),
+        )
+        .expect("arms");
+        assert_eq!(calls, "call tools.label;");
     }
 
     fn facet_of(client: &str, method: &str) -> Option<&'static str> {

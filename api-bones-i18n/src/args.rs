@@ -4,10 +4,11 @@
 
 use std::collections::BTreeMap;
 
+pub use crate::parse::MAX_KEY_LEN;
+use crate::parse::key_ok;
+
 /// The most arguments one error carries.
 pub const MAX_ARGS: usize = 32;
-/// The longest argument key.
-pub const MAX_KEY_LEN: usize = 64;
 /// The longest string argument, in UTF-8 bytes.
 pub const MAX_STRING_BYTES: usize = 1024;
 const MIN_SECONDS: i64 = -62_135_596_800;
@@ -166,13 +167,6 @@ where
         args.insert(key, value)?;
     }
     Ok(args)
-}
-
-pub(crate) fn key_ok(key: &str) -> bool {
-    let mut chars = key.chars();
-    key.len() <= MAX_KEY_LEN
-        && chars.next().is_some_and(|c| c.is_ascii_lowercase())
-        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
 fn forbidden(c: char) -> bool {

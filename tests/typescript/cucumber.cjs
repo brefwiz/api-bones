@@ -43,6 +43,7 @@ module.exports = {
       "../features/connect_map_list_call.feature",
       "../features/error_localization_loading.feature",
       "../features/error_localization.feature",
+      "../features/message_format_outside_catalog.feature",
       "../features/sdk_runtime.feature",
       "../features/test_service_preflight.feature",
       "../features/connect_locale.feature",
