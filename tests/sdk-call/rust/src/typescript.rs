@@ -215,6 +215,23 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_contract_of_the_client_constructor_surface_owes_await_alone() {
+        let held = surface_contract("sdk-client-constructor").expect("a contract");
+        assert_eq!(
+            held.required(),
+            [
+                "api_bones__DeskClient__over_lobby",
+                "api_bones__DeskClient__session_in_hand",
+                "api_bones__LobbyClient__enter",
+            ]
+        );
+        assert_eq!(
+            held.owed_idioms(),
+            api_bones_sdk_testkit::census::CLIENT_CONSTRUCTOR_IDIOMS
+        );
+    }
+
     #[tokio::test]
     async fn the_literal_steps_give_the_verdict_of_the_run() {
         async fn named(features: String) -> bool {

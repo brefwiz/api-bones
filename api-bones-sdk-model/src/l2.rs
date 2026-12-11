@@ -8,7 +8,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Client, Export, Model, Param};
+use crate::model::{Client, Constructor, Export, Model, Param};
 use crate::names::{NameError, export_name};
 use crate::ty::{HandleKind, Return};
 
@@ -49,6 +49,7 @@ impl SpecL2Methods {
             .iter()
             .flat_map(|client| client.exports.iter())
             .map(|export| export.surface.as_str())
+            .chain(model.constructors.iter().map(|c| c.surface.as_str()))
             .filter(|surface| !carried.contains(surface))
             .map(str::to_owned)
             .collect();
@@ -163,6 +164,7 @@ impl SpecL2Methods {
             .filter(|(ty, method)| holds(&clients, ty, method))
             .cloned()
             .collect();
+        let (shared, constructors) = self.opened(model, &clients);
         Model {
             clients,
             objects,
@@ -173,8 +175,26 @@ impl SpecL2Methods {
             statics,
             object_fields,
             env_exports,
+            shared,
+            constructors,
             ..model.clone()
         }
+    }
+
+    /// The `shared` clients of `model` and the constructors that are kept with
+    /// the `clients` the package carries: a constructor needs its surface
+    /// listed and both of its clients kept.
+    fn opened(&self, model: &Model, clients: &[Client]) -> (Vec<String>, Vec<Constructor>) {
+        let kept = |name: &str| clients.iter().any(|client| client.ty == name);
+        let shared = model
+            .shared
+            .iter()
+            .filter(|name| kept(name.as_str()))
+            .cloned();
+        let constructors = model.constructors.iter().filter(|constructor| {
+            self.lists(&constructor.surface) && kept(&constructor.target) && kept(&constructor.arg)
+        });
+        (shared.collect(), constructors.cloned().collect())
     }
 
     /// The names of the object types a carried export returns, accepts or
@@ -483,6 +503,26 @@ pub fn l2_methods(
             });
         }
     }
+    for constructor in &model.constructors {
+        if !spec.surfaces.contains(&constructor.surface) {
+            return Err(L2Error::UnknownSurface {
+                method: constructor.method.clone(),
+                surface: constructor.surface.clone(),
+            });
+        }
+        if !spec.lists(&constructor.surface) {
+            continue;
+        }
+        methods.push(L2Method {
+            export: export_name(service, &constructor.target, &constructor.method)?,
+            ty: constructor.target.clone(),
+            rust: constructor.method.clone(),
+            typescript: constructor.typescript_name(),
+            surface: constructor.surface.clone(),
+            kind: L2Kind::Sync,
+            endpoints: Vec::new(),
+        });
+    }
     methods.sort_by(|a, b| a.export.cmp(&b.export));
     let mut exports = BTreeSet::new();
     let mut spellings = BTreeSet::new();
@@ -640,6 +680,78 @@ mod tests {
             #[export] async fn watch_all(&self) -> Stream<generated::p::v1::R> { body() }
         }
     "#;
+
+    const OPENED: &str = r#"
+        #[client(surface = "s", shared)]
+        impl SessionClient {
+            #[export(sync)] fn ready(&self) -> bool { body() }
+        }
+        #[client(surface = "t")]
+        impl AccessClient {
+            #[export(sync)] fn label(&self) -> String { body() }
+            #[export(sync, constructor, ffi = false)]
+            pub fn over_session(session: &SessionClient) -> Self { body() }
+        }
+    "#;
+
+    #[test]
+    fn a_constructor_is_a_sync_method_without_endpoints() {
+        let document = build(OPENED, &spec(&[])).expect("a document");
+        let opened = document
+            .methods
+            .iter()
+            .find(|m| m.rust == "over_session")
+            .expect("the constructor is listed");
+        assert_eq!(opened.export, "api_bones_test__AccessClient__over_session");
+        assert_eq!(opened.ty, "AccessClient");
+        assert_eq!(opened.typescript, "overSession");
+        assert_eq!(opened.surface, "t");
+        assert_eq!(opened.kind, L2Kind::Sync);
+        assert_eq!(opened.endpoints, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_constructor_of_a_surface_the_spec_does_not_list_is_refused() {
+        let source = r#"
+            #[client(surface = "s", shared)]
+            impl SessionClient {
+                #[export(sync)] fn ready(&self) -> bool { body() }
+            }
+            #[client(surface = "missing")]
+            impl AccessClient {
+                #[export(sync, surface = "t")] fn label(&self) -> String { body() }
+                #[export(sync, constructor, ffi = false)]
+                pub fn over_session(session: &SessionClient) -> Self { body() }
+            }
+        "#;
+        let error = build(source, &spec(&[])).expect_err("refused");
+        assert_eq!(
+            error,
+            L2Error::UnknownSurface {
+                method: "over_session".to_owned(),
+                surface: "missing".to_owned()
+            }
+        );
+        assert!(error.to_string().contains("does not list"));
+    }
+
+    #[test]
+    fn a_constructor_of_an_unlisted_surface_is_left_out_of_the_document_and_the_scope() {
+        let model = Model::from_source(OPENED).expect("a model");
+        let mut carrying = spec(&[]);
+        carrying.unlisted.insert("t".to_owned());
+        let document = l2_methods(
+            &model,
+            &carrying,
+            "api-bones-test",
+            "test-l2",
+            "@brefwiz/test",
+        )
+        .expect("a document");
+        assert!(document.methods.iter().all(|m| m.rust != "over_session"));
+        let scoped = carrying.scope(&model);
+        assert_eq!(scoped.constructors, Vec::<Constructor>::new());
+    }
 
     #[test]
     fn the_function_of_a_bin_is_no_method_of_the_document() {

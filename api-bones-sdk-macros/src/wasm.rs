@@ -75,7 +75,7 @@ use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote};
 use syn::{FnArg, Ident, ImplItem, ItemImpl, ItemTrait, Pat, Signature, TraitItem, Type};
 
-use crate::common::{head, private, upper_camel};
+use crate::common::{Extras, Opened, head, is_constructor, private, upper_camel};
 
 pub(crate) fn named(error: &(impl ToString + ?Sized)) -> syn::Error {
     syn::Error::new(Span::call_site(), error.to_string())
@@ -337,10 +337,11 @@ impl Member {
     }
 
     /// The exported members of `item`, in source order, the same members and
-    /// the same order as the model's exports.
+    /// the same order as the model's exports: a constructor is none.
     pub(crate) fn of_impl(item: &ItemImpl) -> Vec<Self> {
-        let marked =
-            |attrs: &[syn::Attribute]| api_bones_sdk_model::attrs::find(attrs, "export").is_some();
+        let marked = |attrs: &[syn::Attribute]| {
+            api_bones_sdk_model::attrs::find(attrs, "export").is_some() && !is_constructor(attrs)
+        };
         item.items
             .iter()
             .filter_map(|member| match member {
@@ -837,6 +838,19 @@ pub(crate) fn expand(
     home: &Home<'_>,
     functions: &[Member],
 ) -> syn::Result<TokenStream> {
+    expand_with(service, client, home, functions, &Extras::default())
+}
+
+/// [`expand`] for a client that is `shared` or has constructors: the share
+/// export of a shared class, and the static of each constructor, gated by its
+/// own features.
+pub(crate) fn expand_with(
+    service: &str,
+    client: &Client,
+    home: &Home<'_>,
+    functions: &[Member],
+    extras: &Extras<'_>,
+) -> syn::Result<TokenStream> {
     let new_js = export_name(service, &client.ty, "new").map_err(|error| named(&error))?;
     let class = new_js.trim_end_matches("__new").to_owned();
     let class_ident = format_ident!("ApiBonesJs{}", client.ty);
@@ -856,8 +870,17 @@ pub(crate) fn expand(
         };
         methods.push(shell.expand()?);
     }
+    for opened in extras.constructors {
+        all.extend(opened.constructor.glue_features());
+    }
     let class_gate = gate(&all);
     let class_items = class_items_of(home, client, &class, &new_js)?;
+    let shared = share_class(home, &class_ident, &class, extras.shared);
+    let constructors = extras
+        .constructors
+        .iter()
+        .map(|opened| constructor_shell(service, client, home, &class_ident, &class, opened))
+        .collect::<syn::Result<Vec<_>>>()?;
     let private = private();
     Ok(quote! {
         #class_gate
@@ -866,8 +889,91 @@ pub(crate) fn expand(
 
         #class_items
 
+        #shared
+
+        #(#constructors)*
+
         #(#methods)*
         };
+    })
+}
+
+/// The share export of a `shared` class: the handle of its own client, which a
+/// constructor of another class opens a client over. It carries the internal
+/// `__api_bones_sdk_` prefix, so no wrapper or surface names it.
+fn share_class(home: &Home<'_>, class_ident: &Ident, class: &str, shared: bool) -> TokenStream {
+    let Home::Impl(self_ty) = home else {
+        return TokenStream::new();
+    };
+    if !shared {
+        return TokenStream::new();
+    }
+    let private = private();
+    let impl_attr = impl_attr(class);
+    let method = method_attr();
+    let rejected = rejection(&quote!(&__error));
+    let array = uint8(&quote!(__handle));
+    quote! {
+        #impl_attr
+        impl #class_ident {
+            #[#method(js_name = "__api_bones_sdk_share")]
+            pub fn share_js(
+                &self,
+            ) -> ::core::result::Result<#private::js_sys::Uint8Array, #private::wasm_bindgen::JsValue> {
+                #private::object_put::<#self_ty>(::std::sync::Arc::clone(&self.inner))
+                    .map(|__handle| #array)
+                    .map_err(|__error| #rejected)
+            }
+        }
+    }
+}
+
+/// The static `<svc>__<T>__<method>(handle)` of a constructor: the client
+/// opened over the shared client the handle names. The argument is looked up
+/// and its handle freed before anything that can fail, so a refusal never
+/// leaves the handle live.
+fn constructor_shell(
+    service: &str,
+    client: &Client,
+    home: &Home<'_>,
+    class_ident: &Ident,
+    class: &str,
+    opened: &Opened,
+) -> syn::Result<TokenStream> {
+    let Home::Impl(self_ty) = home else {
+        return Err(named("a constructor goes on an instance `#[client]` impl"));
+    };
+    let method = &opened.constructor.method;
+    let js = export_name(service, &client.ty, method).map_err(|error| named(&error))?;
+    let gate = gate(&opened.constructor.glue_features().into_iter().collect());
+    let impl_attr = impl_attr(class);
+    let attr = method_attr();
+    let shell = format_ident!("{}_js", method);
+    let function = format_ident!("{}", method);
+    let arg = &opened.arg;
+    let private = private();
+    let rejected = rejection(&quote!(&__error));
+    Ok(quote! {
+        #gate
+        #impl_attr
+        impl #class_ident {
+            #[#attr(js_name = #js)]
+            pub fn #shell(
+                __handle: #private::js_sys::Uint8Array,
+            ) -> ::core::result::Result<Self, #private::wasm_bindgen::JsValue> {
+                (|| -> ::core::result::Result<Self, ::api_bones_sdk::Error> {
+                    let __bytes = __handle.to_vec();
+                    let __got = #private::object_get::<#arg>(&__bytes);
+                    let __freed = #private::object_free(&__bytes);
+                    let __arg = __got?;
+                    __freed?;
+                    ::core::result::Result::Ok(Self {
+                        inner: ::std::sync::Arc::new(<#self_ty>::#function(&*__arg)),
+                    })
+                })()
+                .map_err(|__error| #rejected)
+            }
+        }
     })
 }
 
@@ -1664,6 +1770,113 @@ mod tests {
     #[test]
     fn the_expansion_is_valid_rust() {
         syn::parse2::<syn::File>(built("api-bones").expect("expanded")).expect("a file");
+    }
+
+    #[test]
+    fn only_a_shared_class_exports_its_handle() {
+        let shared = crate::common::expand_opened(true);
+        assert!(
+            shared.contains("js_name=\"__api_bones_sdk_share\")]pubfnshare_js(&self,)"),
+            "{shared}"
+        );
+        assert!(
+            shared.contains("object_put::<SessionClient>(::std::sync::Arc::clone(&self.inner))"),
+            "{shared}"
+        );
+        let target = crate::common::expand_opened(false);
+        assert!(!target.contains("__api_bones_sdk_share"), "{target}");
+        let plain = text();
+        assert!(!plain.contains("__api_bones_sdk_share"), "{plain}");
+    }
+
+    #[test]
+    fn a_constructor_looks_up_and_frees_the_handle_before_anything_can_fail() {
+        let target = crate::common::expand_opened(false);
+        assert!(
+            target.contains(
+                "js_name=\"svc__AccessClient__over_session\")]pubfnover_session_js(__handle:"
+            ),
+            "{target}"
+        );
+        let got = target.find("object_get::<crate::session::SessionClient>(&__bytes)");
+        let freed = target.find("object_free(&__bytes)");
+        let used = target.find("let__arg=__got?;");
+        let build = target.find("<AccessClient>::over_session(&*__arg)");
+        assert!(got < freed && freed < used && used < build, "{target}");
+        assert!(target.contains("__freed?;"), "{target}");
+        assert!(target.contains("Result<Self,"), "{target}");
+    }
+
+    #[test]
+    fn a_constructor_throws_the_call_error_of_a_released_or_foreign_handle_as_bytes() {
+        // `object_get` answers `HANDLE_RELEASED` for an empty, released or
+        // mistyped handle and `HANDLE_FOREIGN` for a handle of another module
+        // instance; the shell lets either leave through `?` and throws it as
+        // `CallError` bytes, never as a raw `JsValue` string.
+        let target = crate::common::expand_opened(false);
+        assert!(target.contains("let__arg=__got?;"), "{target}");
+        assert!(
+            target.contains("})().map_err(|__error|::api_bones_sdk::__private::wasm_bindgen::JsValue::from(::api_bones_sdk::__private::js_sys::Uint8Array::from(::api_bones_sdk::__private::encode_call_error(&__error).as_slice())))"),
+            "{target}"
+        );
+        assert!(!target.contains("JsValue::from_str"), "{target}");
+    }
+
+    #[test]
+    fn a_constructor_compiles_only_with_its_own_features_and_widens_the_class_gate() {
+        let target = crate::common::expand_opened(false);
+        let head = &target[..target.find("pubfnover_session_js(").expect("the shell")];
+        let gate = &head[head.rfind("#[cfg(all(target_arch").expect("a gate")..];
+        assert!(
+            gate.starts_with(
+                "#[cfg(all(target_arch=\"wasm32\",any(feature=\"sdk-all\",feature=\"sdk-m-over_session\",feature=\"sdk-opened\")))]"
+            ),
+            "{gate}"
+        );
+        let class = &target[..target.find("constfn()").unwrap_or(target.len())];
+        assert!(class.contains("feature=\"sdk-opened\""), "{class}");
+        assert!(class.contains("feature=\"sdk-m-over_session\""), "{class}");
+        let label = &target[..target.find("pubfnlabel_js(").expect("label")];
+        assert!(
+            !label[label.rfind("#[cfg(all(target_arch").expect("a gate")..]
+                .starts_with("#[cfg(all(target_arch=\"wasm32\",any(feature=\"sdk-all\",feature=\"sdk-m-over_session\""),
+            "{label}"
+        );
+    }
+
+    #[test]
+    fn a_constructor_outside_an_instance_impl_is_refused() {
+        let client = api_bones_sdk_model::Model::from_source(
+            "#[client(surface = \"s\")] impl C { #[export(sync)] pub fn a(&self) {} }",
+        )
+        .expect("a model")
+        .clients
+        .remove(0);
+        let opened = Opened {
+            constructor: api_bones_sdk_model::Constructor {
+                target: "C".to_owned(),
+                method: "over".to_owned(),
+                arg: "A".to_owned(),
+                surface: "s".to_owned(),
+            },
+            arg: syn::parse_quote!(A),
+        };
+        let module = format_ident!("m");
+        let ident = format_ident!("ApiBonesJsC");
+        let error = constructor_shell(
+            "api-bones",
+            &client,
+            &Home::Module(&module),
+            &ident,
+            "x",
+            &opened,
+        )
+        .expect_err("a module has no instance");
+        assert!(error.to_string().contains("instance"), "{error}");
+        assert_eq!(
+            share_class(&Home::Module(&module), &ident, "x", true).to_string(),
+            ""
+        );
     }
 
     /// Takes the attribute named `name` off `attrs`, as the compiler does

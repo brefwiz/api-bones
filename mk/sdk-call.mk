@@ -106,19 +106,20 @@ sdk-call-record-generated: ## Write every generated suite, the browser suite inc
 
 sdk-call-record: ## Write every generated suite, the generator snapshots and the wrapper goldens and tar them
 	@mkdir -p target && rm -f target/sdk-gen-snapshots.tar.gz target/sdk-gen-wrapper-goldens.tar.gz
-	@set -u; status=0; \
-	$(MAKE) --no-print-directory sdk-call-record-generated || { echo "sdk-call-record: FAILED generated suites"; status=1; }; \
-	SDK_GEN_UPDATE_FIXTURES=1 cargo test --locked --no-fail-fast -p api-bones-sdk-call-gen --test golden tests_kotlin::the_generated_suite_is_the_snapshot || { echo "sdk-call-record: FAILED kotlin snapshot"; status=1; }; \
-	SDK_GEN_UPDATE_FIXTURES=1 cargo test --locked --no-fail-fast -p api-bones-sdk-call-gen --test golden tests_ts::the_generated_suite_is_the_snapshot || { echo "sdk-call-record: FAILED ts snapshot"; status=1; }; \
+	@set -u; status=0; failed=""; \
+	$(MAKE) --no-print-directory sdk-call-record-generated || { echo "sdk-call-record: FAILED generated suites"; failed="$$failed generated-suites"; status=1; }; \
+	SDK_GEN_UPDATE_FIXTURES=1 cargo test --locked --no-fail-fast -p api-bones-sdk-call-gen --test golden tests_kotlin::the_generated_suite_is_the_snapshot || { echo "sdk-call-record: FAILED kotlin snapshot"; failed="$$failed kotlin-snapshot"; status=1; }; \
+	SDK_GEN_UPDATE_FIXTURES=1 cargo test --locked --no-fail-fast -p api-bones-sdk-call-gen --test golden tests_ts::the_generated_suite_is_the_snapshot || { echo "sdk-call-record: FAILED ts snapshot"; failed="$$failed ts-snapshot"; status=1; }; \
 	snapshots=""; \
 	for tree in $(SDK_GEN_SNAPSHOTS); do \
 		if [ -d $(SDK_GEN_FIXTURES)/$$tree ]; then snapshots="$$snapshots $$tree"; fi; \
 	done; \
-	if [ -n "$$snapshots" ]; then tar -czf target/sdk-gen-snapshots.tar.gz -C $(SDK_GEN_FIXTURES) $$snapshots || status=1; fi; \
+	if [ -n "$$snapshots" ]; then tar -czf target/sdk-gen-snapshots.tar.gz -C $(SDK_GEN_FIXTURES) $$snapshots || { failed="$$failed snapshots-tar"; status=1; }; fi; \
 	for test in wrapper_kotlin_golden wrapper_swift_golden wrapper_ts_golden; do \
-		SDK_GEN_UPDATE_FIXTURES=1 cargo test --locked --no-fail-fast -p api-bones-sdk-gen --test $$test _golden_one || { echo "sdk-call-record: FAILED $$test"; status=1; }; \
+		SDK_GEN_UPDATE_FIXTURES=1 cargo test --locked --no-fail-fast -p api-bones-sdk-gen --test $$test _golden_one || { echo "sdk-call-record: FAILED $$test"; failed="$$failed $$test"; status=1; }; \
 	done; \
-	tar -czf target/sdk-gen-wrapper-goldens.tar.gz -C $(SDK_GEN_WRAPPER_FIXTURES) $(SDK_GEN_WRAPPER_GOLDENS) || status=1; \
+	tar -czf target/sdk-gen-wrapper-goldens.tar.gz -C $(SDK_GEN_WRAPPER_FIXTURES) $(SDK_GEN_WRAPPER_GOLDENS) || { failed="$$failed wrapper-goldens-tar"; status=1; }; \
+	[ -z "$$failed" ] || echo "sdk-call-record: failed steps:$$failed" >&2; \
 	exit $$status
 
 # sdk-call-record rewrites these trees, so a check run after it compares them

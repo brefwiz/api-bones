@@ -37,8 +37,8 @@ use syn::{
 };
 
 use crate::attrs::{
-    ClientArgs, ErrorArgs, ErrorVariantArgs, ExportArgs, ExportAudience, ObjectMarker, Placement,
-    find, is_host_marker, is_object_marker, tokens,
+    ClientArgs, ErrorArgs, ErrorVariantArgs, ExportArgs, ExportAudience, ExportForm, ObjectMarker,
+    Placement, Sharing, find, is_host_marker, is_object_marker, tokens,
 };
 use crate::names::json_name;
 use crate::ty::{
@@ -362,6 +362,43 @@ pub struct Model {
     /// and its method. The package passes its own env, so the parameter is not
     /// among the export's.
     pub env_exports: Vec<(String, String)>,
+    /// The names of the `#[client(.., shared)]` instance clients, in source
+    /// order.
+    pub shared: Vec<String>,
+    /// The `#[export(sync, constructor, ffi = false)]` functions, in source
+    /// order. A constructor is no [`Export`]: it is not among the exports of its
+    /// client.
+    pub constructors: Vec<Constructor>,
+}
+
+/// A client opened over another client of the crate:
+/// `#[export(sync, constructor, ffi = false)] pub fn <method>(arg: &<arg>) -> Self`
+/// in the instance impl of `target`. `arg` is a `#[client(.., shared)]` client.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Constructor {
+    /// The type the impl is for: the client that is opened.
+    pub target: String,
+    /// The Rust function name.
+    pub method: String,
+    /// The `shared` client the function takes by reference.
+    pub arg: String,
+    /// The `sdk_surfaces` id: the function's own, else its client's.
+    pub surface: String,
+}
+
+impl Constructor {
+    /// The features of which one compiles the constructor's glue, in the order
+    /// `sdk-all`, `sdk-<surface>`, `sdk-m-<method>`.
+    #[must_use]
+    pub fn glue_features(&self) -> [String; 3] {
+        crate::names::gate_features(&self.surface, &self.method)
+    }
+
+    /// The name of the constructor in TypeScript.
+    #[must_use]
+    pub fn typescript_name(&self) -> String {
+        crate::names::typescript_name(&self.method)
+    }
 }
 
 /// A `pub` field of an object type that holds another object, which the
@@ -482,6 +519,22 @@ impl Model {
             .any(|bin| bin.client == client && bin.method == method)
     }
 
+    /// Whether `name` is a `#[client(.., shared)]` client.
+    #[must_use]
+    pub fn is_shared(&self, name: &str) -> bool {
+        self.shared.iter().any(|shared| shared == name)
+    }
+
+    /// The constructors of the client `target`, in source order.
+    pub fn constructors_of<'a>(
+        &'a self,
+        target: &'a str,
+    ) -> impl Iterator<Item = &'a Constructor> + 'a {
+        self.constructors
+            .iter()
+            .filter(move |constructor| constructor.target == target)
+    }
+
     /// Whether `name` is a `#[client(object)]` type.
     #[must_use]
     pub fn is_object(&self, name: &str) -> bool {
@@ -574,7 +627,11 @@ impl Model {
                     }
                 }
                 Item::Impl(item) => {
-                    if let Some(client) = client(item, &env)? {
+                    if let Some((client, shared, constructors)) = client(item, &env)? {
+                        if shared {
+                            model.shared.push(client.ty.clone());
+                        }
+                        model.constructors.extend(constructors);
                         let signatures = item.items.iter().filter_map(|member| match member {
                             syn::ImplItem::Fn(function) => Some(&function.sig),
                             _ => None,
@@ -614,6 +671,7 @@ impl Model {
             held_statics(&model)?;
             classed_fields(&model)?;
             rooted_entry(&model)?;
+            constructed(&model)?;
         }
         Ok(model)
     }
@@ -1107,7 +1165,9 @@ fn module_client(item: &ItemMod, env: &Env) -> syn::Result<Client> {
     })
 }
 
-fn client(item: &ItemImpl, env: &Env) -> syn::Result<Option<Client>> {
+type ClientRead = (Client, bool, Vec<Constructor>);
+
+fn client(item: &ItemImpl, env: &Env) -> syn::Result<Option<ClientRead>> {
     let Some(attr) = find(&item.attrs, "client") else {
         return match item.items.iter().find_map(exported) {
             Some(member) => Err(outside(member.sig.ident.span())),
@@ -1158,7 +1218,14 @@ fn client(item: &ItemImpl, env: &Env) -> syn::Result<Option<Client>> {
         ));
     }
     let mut exports = Vec::new();
+    let mut constructors = Vec::new();
     for member in item.items.iter().filter_map(exported) {
+        let export_args = ExportArgs::parse(tokens(member.attr)?)?;
+        if export_args.form == ExportForm::Constructor && !args.object && member.constant.is_none()
+        {
+            constructors.push(constructor(&member.sig, &export_args, &ty, &args.surface)?);
+            continue;
+        }
         exports.push(if args.object {
             object_export(member, &ty, &args, env)?
         } else {
@@ -1166,15 +1233,149 @@ fn client(item: &ItemImpl, env: &Env) -> syn::Result<Option<Client>> {
         });
     }
     refuse_gated_block(&item.attrs, &exports)?;
-    Ok(Some(Client {
-        ty,
-        module: false,
-        surface: args.surface,
-        proto: args.proto,
-        object: args.object,
-        exports,
-        options: options(item)?,
-    }))
+    let options = options(item)?;
+    Ok(Some((
+        Client {
+            ty,
+            module: false,
+            surface: args.surface,
+            proto: args.proto,
+            object: args.object,
+            exports,
+            options,
+        },
+        args.sharing == Sharing::Shared,
+        constructors,
+    )))
+}
+
+/// Reads one `#[export(sync, constructor, ffi = false)]` function of the
+/// instance impl of `ty`, whose client surface is `surface`. The macro and the
+/// generator share this parse.
+///
+/// # Errors
+///
+/// A receiver, `async`, generics, any parameter other than exactly one `&T`
+/// of a bare type name, or a return other than `Self`.
+pub fn constructor(
+    sig: &Signature,
+    args: &ExportArgs,
+    ty: &str,
+    surface: &str,
+) -> syn::Result<Constructor> {
+    let method = sig.ident.to_string();
+    let refuse = |at: &dyn ToTokens, reason: &str| {
+        Err(syn::Error::new_spanned(
+            at.to_token_stream(),
+            format!("constructor `{method}`: {reason}"),
+        ))
+    };
+    if sig.receiver().is_some() {
+        return refuse(
+            sig,
+            "a constructor has no receiver: it is an associated function",
+        );
+    }
+    if sig.asyncness.is_some() {
+        return refuse(sig, "a constructor is not `async`");
+    }
+    if !sig.generics.params.is_empty() {
+        return refuse(&sig.generics, "a constructor has no generics");
+    }
+    let mut inputs = sig.inputs.iter();
+    let arg = match (inputs.next(), inputs.next()) {
+        (Some(FnArg::Typed(typed)), None) => match &*typed.ty {
+            Type::Reference(reference)
+                if reference.mutability.is_none()
+                    && !matches!(*reference.elem, Type::Reference(_)) =>
+            {
+                last_ident(&reference.elem).filter(|name| name.as_str() != "Self")
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    let Some(arg) = arg else {
+        return refuse(
+            &sig.inputs,
+            "a constructor takes exactly one parameter, `&T` of a client type",
+        );
+    };
+    let returns_self = matches!(
+        &sig.output,
+        ReturnType::Type(_, output) if matches!(&**output, Type::Path(path)
+            if path.qself.is_none() && path.path.is_ident("Self"))
+    );
+    if !returns_self {
+        return refuse(&sig.output, "a constructor returns `Self`");
+    }
+    Ok(Constructor {
+        target: ty.to_owned(),
+        method,
+        arg,
+        surface: args.surface.clone().unwrap_or_else(|| surface.to_owned()),
+    })
+}
+
+/// A constructor opens a client over a `shared` instance client of the crate
+/// other than itself, every `shared` client is taken by a constructor, and the
+/// TypeScript static a constructor becomes is a free name of its class.
+fn constructed(model: &Model) -> syn::Result<()> {
+    let refuse = |reason: String| Err(syn::Error::new(proc_macro2::Span::call_site(), reason));
+    let instance = |name: &str| {
+        model
+            .clients
+            .iter()
+            .any(|client| client.ty == name && !client.module && !client.object)
+    };
+    for constructor in &model.constructors {
+        let Constructor {
+            target,
+            method,
+            arg,
+            ..
+        } = constructor;
+        if target == arg {
+            return refuse(format!(
+                "constructor `{method}` of `{target}` takes `&{arg}`: a client is not opened over itself"
+            ));
+        }
+        if !model.is_shared(arg) || !instance(arg) {
+            return refuse(format!(
+                "constructor `{method}` of `{target}` takes `&{arg}`, which is not a \
+                 `#[client(.., shared)]` instance client of the crate"
+            ));
+        }
+        let name = constructor.typescript_name();
+        let taken = name == "open"
+            || model.clients.iter().any(|client| {
+                client.ty == *target
+                    && client.exports.iter().any(|export| {
+                        export.shape != Shape::Method && export.typescript_name() == name
+                    })
+            })
+            || model
+                .constructors
+                .iter()
+                .filter(|other| other.target == *target && other.method != *method)
+                .any(|other| other.typescript_name() == name);
+        if taken {
+            return refuse(format!(
+                "constructor `{method}` of `{target}` becomes the TypeScript static `{name}`, \
+                 which `{target}` already has"
+            ));
+        }
+    }
+    if let Some(unused) = model
+        .shared
+        .iter()
+        .find(|shared| !model.constructors.iter().any(|c| c.arg == **shared))
+    {
+        return refuse(format!(
+            "`{unused}` is `shared` and no `#[export(constructor)]` takes it: drop `shared`"
+        ));
+    }
+    Ok(())
 }
 
 /// An export of an object type's impl. `Self` in its return type is the type,
@@ -1756,6 +1957,32 @@ fn opened_credentials(model: &Model) -> syn::Result<()> {
     Ok(())
 }
 
+/// Refuses a `constructor` export, which has its own reading, and a constant
+/// export that is not `sync` or names a `js_name`.
+fn refuse_misplaced(member: &Member<'_>, args: &ExportArgs) -> syn::Result<()> {
+    let ident = &member.sig.ident;
+    if args.form == ExportForm::Constructor {
+        return Err(syn::Error::new_spanned(
+            ident,
+            "`constructor` goes on a function of an instance `#[client]` impl, never on a \
+             constant, an object type or a module",
+        ));
+    }
+    if member.constant.is_some() && !args.sync {
+        return Err(syn::Error::new_spanned(
+            ident,
+            "a constant export is `#[export(sync)]`: it has no endpoint to call",
+        ));
+    }
+    if member.constant.is_some() && args.js_name.is_some() {
+        return Err(syn::Error::new_spanned(
+            ident,
+            "a constant export takes no `js_name`",
+        ));
+    }
+    Ok(())
+}
+
 fn export(
     member: &Member<'_>,
     client: &ClientArgs,
@@ -1764,18 +1991,7 @@ fn export(
 ) -> syn::Result<Export> {
     let args = ExportArgs::parse(tokens(member.attr)?)?;
     let sig = &member.sig;
-    if member.constant.is_some() && !args.sync {
-        return Err(syn::Error::new_spanned(
-            &sig.ident,
-            "a constant export is `#[export(sync)]`: it has no endpoint to call",
-        ));
-    }
-    if member.constant.is_some() && args.js_name.is_some() {
-        return Err(syn::Error::new_spanned(
-            &sig.ident,
-            "a constant export takes no `js_name`",
-        ));
-    }
+    refuse_misplaced(member, &args)?;
     let is_async = sig.asyncness.is_some();
     if args.sync && is_async {
         return Err(syn::Error::new_spanned(sig, "a sync export is not `async`"));
@@ -2990,5 +3206,197 @@ mod tests {
         ] {
             assert!(read(refused).is_err(), "{refused}");
         }
+    }
+    const SHARED: &str = r#"
+        #[client(surface = "s", shared)]
+        impl SessionClient {
+            #[export(sync)]
+            pub fn ready(&self) -> bool { body() }
+        }
+        #[client(surface = "s")]
+        impl AccessClient {
+            #[export(sync, constructor, ffi = false)]
+            pub fn over_session(session: &SessionClient) -> Self { body() }
+            #[export(sync)]
+            pub fn label(&self) -> bool { body() }
+        }
+    "#;
+
+    #[test]
+    fn a_constructor_opens_a_client_over_a_shared_one_and_is_no_export() {
+        let model = Model::from_source(SHARED).expect("model");
+        assert_eq!(model.shared, ["SessionClient"]);
+        assert_eq!(
+            model.constructors,
+            [Constructor {
+                target: "AccessClient".to_owned(),
+                method: "over_session".to_owned(),
+                arg: "SessionClient".to_owned(),
+                surface: "s".to_owned(),
+            }]
+        );
+        let access = &model.clients[1];
+        assert_eq!(
+            access
+                .exports
+                .iter()
+                .map(|e| e.method.as_str())
+                .collect::<Vec<_>>(),
+            ["label"]
+        );
+        assert!(model.is_shared("SessionClient") && !model.is_shared("AccessClient"));
+        assert_eq!(model.constructors_of("AccessClient").count(), 1);
+        assert_eq!(model.constructors_of("SessionClient").count(), 0);
+        let constructor = &model.constructors[0];
+        assert_eq!(constructor.typescript_name(), "overSession");
+        assert_eq!(
+            constructor.glue_features(),
+            ["sdk-all", "sdk-s", "sdk-m-over_session"]
+        );
+    }
+
+    #[test]
+    fn a_constructor_takes_its_own_surface() {
+        let text = SHARED.replace(
+            "sync, constructor, ffi = false",
+            "sync, constructor, ffi = false, surface = \"o\"",
+        );
+        let model = Model::from_source(&text).expect("model");
+        assert_eq!(model.constructors[0].surface, "o");
+    }
+
+    #[test]
+    fn a_constructor_signature_breaking_a_rule_is_refused_naming_it() {
+        let with = |signature: &str| {
+            refused(&SHARED.replace(
+                "pub fn over_session(session: &SessionClient) -> Self",
+                signature,
+            ))
+        };
+        for (signature, expected) in [
+            (
+                "pub fn over_session(&self, session: &SessionClient) -> Self",
+                "no receiver",
+            ),
+            (
+                "pub async fn over_session(session: &SessionClient) -> Self",
+                "not `async`",
+            ),
+            (
+                "pub fn over_session<T>(session: &SessionClient) -> Self",
+                "no generics",
+            ),
+            ("pub fn over_session() -> Self", "exactly one parameter"),
+            (
+                "pub fn over_session(session: SessionClient) -> Self",
+                "exactly one parameter",
+            ),
+            (
+                "pub fn over_session(session: &mut SessionClient) -> Self",
+                "exactly one parameter",
+            ),
+            (
+                "pub fn over_session(a: &SessionClient, b: &SessionClient) -> Self",
+                "exactly one parameter",
+            ),
+            (
+                "pub fn over_session(session: &SessionClient) -> bool",
+                "returns `Self`",
+            ),
+            (
+                "pub fn over_session(session: &SessionClient) -> AccessClient",
+                "returns `Self`",
+            ),
+            (
+                "pub fn over_session(session: &SessionClient)",
+                "returns `Self`",
+            ),
+            (
+                "pub fn over_session(session: &SessionClient) -> Result<Self, E>",
+                "returns `Self`",
+            ),
+        ] {
+            let message = with(signature);
+            assert!(message.contains(expected), "{signature}: {message}");
+        }
+    }
+
+    #[test]
+    fn a_constructor_is_refused_without_sync_and_ffi_off_and_off_an_instance_impl() {
+        for text in [
+            SHARED.replace("sync, constructor, ffi = false", "constructor, ffi = false"),
+            SHARED.replace("sync, constructor, ffi = false", "sync, constructor"),
+        ] {
+            assert!(refused(&text).contains("synchronous and has no native binding"));
+        }
+        let module = "#[client(surface = \"s\")] mod m { #[export(sync, constructor, ffi = false)] pub fn f(a: &A) -> bool { body() } }";
+        assert!(refused(module).contains("instance `#[client]` impl"));
+        let constant = "#[client(surface = \"s\")] impl C { #[export(sync, constructor, ffi = false)] const X: u32 = 1; }";
+        assert!(refused(constant).contains("instance `#[client]` impl"));
+        let object = "#[client(object)] struct O; #[client(object, surface = \"s\")] impl O { #[export(sync, constructor, ffi = false)] pub fn f(a: &A) -> Self { body() } }";
+        assert!(refused(object).contains("instance `#[client]` impl"));
+    }
+
+    #[test]
+    fn a_constructor_argument_is_a_shared_instance_client_other_than_the_target() {
+        let unshared = SHARED.replace("surface = \"s\", shared", "surface = \"s\"");
+        assert!(refused(&unshared).contains("not a `#[client(.., shared)]`"));
+        let missing = SHARED.replace("&SessionClient) -> Self", "&Missing) -> Self");
+        assert!(refused(&missing).contains("not a `#[client(.., shared)]`"));
+        let itself = SHARED.replace("&SessionClient) -> Self", "&AccessClient) -> Self");
+        assert!(refused(&itself).contains("not opened over itself"));
+        let module = format!(
+            "{SHARED} #[client(surface = \"s\")] mod m {{ #[export(sync)] pub fn f() -> bool {{ body() }} }}"
+        )
+        .replace("&SessionClient) -> Self", "&m) -> Self");
+        assert!(refused(&module).contains("not a `#[client(.., shared)]`"));
+    }
+
+    #[test]
+    fn every_shared_client_is_taken_by_a_constructor() {
+        let dead = format!(
+            "{SHARED} #[client(surface = \"s\", shared)] impl OtherClient {{ #[export(sync)] pub fn ready(&self) -> bool {{ body() }} }}"
+        );
+        let message = refused(&dead);
+        assert!(message.contains("`OtherClient` is `shared`"), "{message}");
+        let none = SHARED.replace(
+            "#[export(sync, constructor, ffi = false)]\n            pub fn over_session(session: &SessionClient) -> Self { body() }",
+            "",
+        );
+        assert!(refused(&none).contains("`SessionClient` is `shared`"));
+    }
+
+    #[test]
+    fn a_constructor_name_is_a_free_typescript_static_of_its_class() {
+        let open = SHARED.replace("over_session", "open");
+        assert!(refused(&open).contains("TypeScript static `open`"));
+        let clash = SHARED.replace(
+            "#[export(sync)]\n            pub fn label(&self) -> bool { body() }",
+            "#[export(sync)]\n            pub fn overSession() -> bool { body() }",
+        );
+        assert!(refused(&clash).contains("TypeScript static `overSession`"));
+        let method = SHARED.replace("pub fn label(&self)", "pub fn overSession(&self)");
+        assert!(Model::from_source(&method).is_ok());
+        let twice = SHARED.replace(
+            "#[export(sync)]\n            pub fn label(&self) -> bool { body() }",
+            "#[export(sync, constructor, ffi = false)]\n            pub fn overSession(session: &SessionClient) -> Self { body() }",
+        );
+        assert!(refused(&twice).contains("TypeScript static `overSession`"));
+    }
+
+    #[test]
+    fn a_scoped_model_keeps_the_constructors_whose_clients_it_keeps() {
+        use crate::l2::SpecL2Methods;
+        let model = Model::from_source(SHARED).expect("model");
+        let kept = SpecL2Methods::default().scope(&model);
+        assert_eq!(kept.constructors, model.constructors);
+        assert_eq!(kept.shared, model.shared);
+        let unlisted = SpecL2Methods {
+            unlisted: ["s".to_owned()].into(),
+            ..SpecL2Methods::default()
+        };
+        let none = unlisted.scope(&model);
+        assert_eq!(none.constructors, Vec::<Constructor>::new());
+        assert_eq!(none.shared, Vec::<String>::new());
     }
 }

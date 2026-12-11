@@ -94,6 +94,62 @@ Feature: A Layer 2 crate generates the wrapper of the package its manifest names
     And the manifest of the crate "alpha" declares the optional peer "pg" with the range its runtime declares
 
   @state:happy
+  Scenario: A client opened over a shared client is a static of its class and publishes no share
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha", shared)]
+      impl Sessions {
+          #[export(sync)]
+          pub fn ready(&self) -> bool { body() }
+      }
+      #[client(surface = "s-alpha")]
+      impl Grants {
+          #[export(sync)]
+          pub fn label(&self) -> String { body() }
+          #[export(sync, constructor, ffi = false)]
+          pub fn over_sessions(sessions: &Sessions) -> Self { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then every generation succeeded
+    And the TypeScript client of the crate "alpha" declares "static overSessions(sessions: Sessions): Grants"
+    And neither the entry nor the surface of the crate "alpha" names "__api_bones_sdk_share"
+
+  @state:error
+  Scenario: A shared client that no constructor takes is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha", shared)]
+      impl Sessions {
+          #[export(sync)]
+          pub fn ready(&self) -> bool { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "`Sessions` is `shared` and no `#[export(constructor)]` takes it: drop `shared`"
+
+  @state:error
+  Scenario: A constructor over a client that is not shared is refused
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha")]
+      impl Sessions {
+          #[export(sync)]
+          pub fn ready(&self) -> bool { body() }
+      }
+      #[client(surface = "s-alpha")]
+      impl Grants {
+          #[export(sync, constructor, ffi = false)]
+          pub fn over_sessions(sessions: &Sessions) -> Self { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then the generation is refused with "constructor `over_sessions` of `Grants` takes `&Sessions`, which is not a `#[client(.., shared)]` instance client of the crate"
+
+  @state:happy
   Scenario: A crate that names no host SQL item declares no pg peer
     Given a service with the crate "alpha" published as "@acme/alpha"
     When the wrapper is generated for the crate "alpha"

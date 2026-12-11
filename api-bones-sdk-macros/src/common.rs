@@ -6,6 +6,29 @@ use proc_macro2::{Span, TokenStream};
 use quote::quote;
 use syn::{Attribute, GenericArgument, PathArguments, Type};
 
+/// A client constructor: the model's read of it and the path of its `&A`
+/// parameter as written, which resolves where the impl sits.
+pub(crate) struct Opened {
+    pub(crate) constructor: api_bones_sdk_model::Constructor,
+    pub(crate) arg: syn::Path,
+}
+
+/// What an instance client has beyond its exports: whether it is `shared`, and
+/// the constructors that open it over a shared client.
+#[derive(Default)]
+pub(crate) struct Extras<'a> {
+    pub(crate) shared: bool,
+    pub(crate) constructors: &'a [Opened],
+}
+
+/// Whether an `#[export]` among `attrs` is a `constructor`.
+pub(crate) fn is_constructor(attrs: &[Attribute]) -> bool {
+    find(attrs, "export")
+        .and_then(|attr| api_bones_sdk_model::attrs::tokens(attr).ok())
+        .and_then(|args| api_bones_sdk_model::attrs::ExportArgs::parse(args).ok())
+        .is_some_and(|args| args.form == api_bones_sdk_model::ExportForm::Constructor)
+}
+
 /// The items the generated code reaches the SDK's dependencies through, so a
 /// Layer 2 crate depends on `api-bones-sdk` alone.
 pub(crate) fn private() -> TokenStream {
@@ -216,6 +239,38 @@ pub(crate) fn expand_first_impl(
         .expect("an impl");
     let functions = Member::of_impl(item);
     expand(&model.clients[0], &Home::Impl(&item.self_ty), &functions)
+}
+
+/// The flat expansion of the client a constructor opens over a shared one:
+/// `shared` picks the shared `SessionClient`, else its target `AccessClient`
+/// whose constructor is `over_session`, in the surface `opened`.
+#[cfg(test)]
+pub(crate) fn expand_opened(shared: bool) -> String {
+    let (args, item) = if shared {
+        (
+            quote!(
+                surface = "session",
+                proto = generated::contract::sdk::v1,
+                shared
+            ),
+            "impl SessionClient { #[export(sync)] pub fn ready(&self) -> bool { body() } }",
+        )
+    } else {
+        (
+            quote!(surface = "access", proto = generated::contract::sdk::v1),
+            "impl AccessClient {
+                #[export(sync, constructor, ffi = false, surface = \"opened\")]
+                pub fn over_session(session: &crate::session::SessionClient) -> Self { body() }
+                #[export(sync)]
+                pub fn label(&self) -> String { body() }
+            }",
+        )
+    };
+    flat(&crate::client::expand_for(
+        Ok("svc".to_owned()),
+        args,
+        item.parse().expect("tokens"),
+    ))
 }
 
 /// Client source shared by the unit tests of the per-language emitters: an

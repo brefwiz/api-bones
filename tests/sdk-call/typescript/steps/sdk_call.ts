@@ -26,7 +26,7 @@ import type { ReadableSpan, SpanProcessor } from "@opentelemetry/sdk-trace-base"
 import type { Credential, CredentialAsk, SdkSession } from "@brefwiz/api-bones-sdk-runtime";
 import type { Patch } from "@brefwiz/api-bones-test-service";
 import { apiBonesSdk, clamp, echoFields, init, maxPageSize, widgetColorName, widgetColorValue } from "@brefwiz/api-bones-test-service-sdk";
-import type { LabelWatch, WidgetColorName, WidgetsClient } from "@brefwiz/api-bones-test-service-sdk";
+import type { DeskClient, LabelWatch, LobbyClient, WidgetColorName, WidgetsClient } from "@brefwiz/api-bones-test-service-sdk";
 
 import { Provider } from "./provider_process.ts";
 import type { CallerChange } from "./provider_process.ts";
@@ -182,6 +182,20 @@ export class SdkCallWorld extends World {
   staticAnswer: number | undefined;
   /** What a store answered when read back after it was given a value; `undefined` until read. */
   storeHeld: string | null | undefined;
+  /** The lobby of the SDK the scenario holds, until it drops it. */
+  lobby: LobbyClient | undefined;
+  /** Watches that lobby, so a drop can be seen to have taken effect. */
+  lobbyRef: WeakRef<LobbyClient> | undefined;
+  /** The desk of the SDK the scenario holds. */
+  desk: DeskClient | undefined;
+  /** The session the lobby entered. */
+  entered: string | undefined;
+  /** The session the desk answered it has in hand. */
+  inHand: string | undefined;
+  /** The desk the scenario's static built, when it built one. */
+  built: DeskClient | undefined;
+  /** The text of the bundle the scenario made. */
+  bundle: string | undefined;
   /** The session the server answered to the last `WhoAmI` of a client built for it. */
   answeredSession: string | undefined;
   /** What the claims export answered. */

@@ -24,7 +24,7 @@ pub const KEYWORDS: [&str; 5] = ["Given", "When", "Then", "And", "But"];
 pub const SKIP_TAGS: [&str; 3] = ["wip", "skip", "ignore"];
 
 /// The features the table does not compile: the object, credential-object,
-/// client-identity, cookie-jar, error-violation, typed-error, list-collect,
+/// client-constructor, client-identity, cookie-jar, error-violation, typed-error, list-collect,
 /// host-interface, host-navigation, static-object, root-member,
 /// object-property, call-env, enum-name, opener-size and test-only contracts, whose stateful handles,
 /// caller-implemented interfaces and test-only exports are driven through
@@ -32,7 +32,9 @@ pub const SKIP_TAGS: [&str; 3] = ["wip", "skip", "ignore"];
 /// lane through `tests/sdk-call/typescript`, and for `sdk_host_interface` and
 /// `sdk_test_only` through the Rust cucumber target over its wire). No program
 /// is compiled for them, no golden is recorded and no generator plans them.
-pub const LITERAL_STEP_FEATURES: [&str; 26] = [
+pub const LITERAL_STEP_FEATURES: [&str; 28] = [
+    "sdk_client_constructor",
+    "sdk_client_constructor_fault",
     "sdk_client_identity",
     "sdk_client_identity_fault",
     "sdk_cookie_jar",

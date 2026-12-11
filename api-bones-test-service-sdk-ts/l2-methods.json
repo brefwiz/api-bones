@@ -5,6 +5,26 @@
   "package": "@brefwiz/api-bones-test-service-sdk",
   "methods": [
     {
+      "export": "api_bones__DeskClient__over_lobby",
+      "type": "DeskClient",
+      "rust": "over_lobby",
+      "typescript": "overLobby",
+      "surface": "sdk-client-constructor",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
+      "export": "api_bones__DeskClient__session_in_hand",
+      "type": "DeskClient",
+      "rust": "session_in_hand",
+      "typescript": "sessionInHand",
+      "surface": "sdk-client-constructor",
+      "kind": "unary",
+      "endpoints": [
+        "contract.v1.SessionService/WhoAmI"
+      ]
+    },
+    {
       "export": "api_bones__EventsClient__background_watch",
       "type": "EventsClient",
       "rust": "background_watch",
@@ -70,6 +90,17 @@
       "surface": "sdk-object",
       "kind": "sync",
       "endpoints": []
+    },
+    {
+      "export": "api_bones__LobbyClient__enter",
+      "type": "LobbyClient",
+      "rust": "enter",
+      "typescript": "enter",
+      "surface": "sdk-client-constructor",
+      "kind": "unary",
+      "endpoints": [
+        "contract.v1.SessionService/OpenSession"
+      ]
     },
     {
       "export": "api_bones__NumbersClient__MAX_PAGE_SIZE",

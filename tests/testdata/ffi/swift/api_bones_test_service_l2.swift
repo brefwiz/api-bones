@@ -483,6 +483,122 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
 
 
 
+public protocol DeskClientFfiProtocol: AnyObject, Sendable {
+    
+}
+open class DeskClientFfi: DeskClientFfiProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_api_bones_test_service_l2_fn_clone_deskclientffi(self.handle, $0) }
+    }
+public convenience init(baseUrl: String?, host: FfiHost, options: Data)throws  {
+    let handle =
+        try rustCallWithError(FfiConverterTypeFfiError_lift) {
+    uniffi_api_bones_test_service_l2_fn_constructor_deskclientffi_new(
+        FfiConverterOptionString.lower(baseUrl),
+        FfiConverterTypeFfiHost_lower(host),
+        FfiConverterData.lower(options),$0
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_api_bones_test_service_l2_fn_free_deskclientffi(handle, $0) }
+    }
+
+    
+
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeDeskClientFfi: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = DeskClientFfi
+
+    public static func lift(_ handle: UInt64) throws -> DeskClientFfi {
+        return DeskClientFfi(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: DeskClientFfi) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> DeskClientFfi {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: DeskClientFfi, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDeskClientFfi_lift(_ handle: UInt64) throws -> DeskClientFfi {
+    return try FfiConverterTypeDeskClientFfi.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeDeskClientFfi_lower(_ value: DeskClientFfi) -> UInt64 {
+    return FfiConverterTypeDeskClientFfi.lower(value)
+}
+
+
+
+
+
+
 public protocol EventsClientFfiProtocol: AnyObject, Sendable {
     
 }
@@ -910,6 +1026,122 @@ public func FfiConverterTypeLabelWatchFfi_lift(_ handle: UInt64) throws -> Label
 #endif
 public func FfiConverterTypeLabelWatchFfi_lower(_ value: LabelWatchFfi) -> UInt64 {
     return FfiConverterTypeLabelWatchFfi.lower(value)
+}
+
+
+
+
+
+
+public protocol LobbyClientFfiProtocol: AnyObject, Sendable {
+    
+}
+open class LobbyClientFfi: LobbyClientFfiProtocol, @unchecked Sendable {
+    fileprivate let handle: UInt64
+
+    /// Used to instantiate a [FFIObject] without an actual handle, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoHandle {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromHandle handle: UInt64) {
+        self.handle = handle
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noHandle: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing handle the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noHandle: NoHandle) {
+        self.handle = 0
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiCloneHandle() -> UInt64 {
+        return try! rustCall { uniffi_api_bones_test_service_l2_fn_clone_lobbyclientffi(self.handle, $0) }
+    }
+public convenience init(baseUrl: String?, host: FfiHost, options: Data)throws  {
+    let handle =
+        try rustCallWithError(FfiConverterTypeFfiError_lift) {
+    uniffi_api_bones_test_service_l2_fn_constructor_lobbyclientffi_new(
+        FfiConverterOptionString.lower(baseUrl),
+        FfiConverterTypeFfiHost_lower(host),
+        FfiConverterData.lower(options),$0
+    )
+}
+    self.init(unsafeFromHandle: handle)
+}
+
+    deinit {
+        if handle == 0 {
+            // Mock objects have handle=0 don't try to free them
+            return
+        }
+
+        try! rustCall { uniffi_api_bones_test_service_l2_fn_free_lobbyclientffi(handle, $0) }
+    }
+
+    
+
+    
+
+    
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeLobbyClientFfi: FfiConverter {
+    typealias FfiType = UInt64
+    typealias SwiftType = LobbyClientFfi
+
+    public static func lift(_ handle: UInt64) throws -> LobbyClientFfi {
+        return LobbyClientFfi(unsafeFromHandle: handle)
+    }
+
+    public static func lower(_ value: LobbyClientFfi) -> UInt64 {
+        return value.uniffiCloneHandle()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> LobbyClientFfi {
+        let handle: UInt64 = try readInt(&buf)
+        return try lift(handle)
+    }
+
+    public static func write(_ value: LobbyClientFfi, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLobbyClientFfi_lift(_ handle: UInt64) throws -> LobbyClientFfi {
+    return try FfiConverterTypeLobbyClientFfi.lift(handle)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeLobbyClientFfi_lower(_ value: LobbyClientFfi) -> UInt64 {
+    return FfiConverterTypeLobbyClientFfi.lower(value)
 }
 
 
@@ -1439,6 +1671,20 @@ fileprivate func uniffiFutureContinuationCallback(handle: UInt64, pollResult: In
         print("uniffiFutureContinuationCallback invalid handle")
     }
 }
+public func apiBonesDeskclientSessionInHand(client: DeskClientFfi, args: Data, ctx: FfiCallCtx)async throws  -> Data  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_api_bones_test_service_l2_fn_func_api_bones_deskclient_session_in_hand(FfiConverterTypeDeskClientFfi_lower(client),FfiConverterData.lower(args),FfiConverterTypeFfiCallCtx_lower(ctx)
+                )
+            },
+            pollFunc: ffi_api_bones_test_service_l2_rust_future_poll_rust_buffer,
+            completeFunc: ffi_api_bones_test_service_l2_rust_future_complete_rust_buffer,
+            freeFunc: ffi_api_bones_test_service_l2_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterData.lift,
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
 public func apiBonesDigitsDoubled(args: Data)throws  -> Data  {
     return try  FfiConverterData.lift(try rustCallWithError(FfiConverterTypeFfiError_lift) {
     uniffi_api_bones_test_service_l2_fn_func_api_bones_digits_doubled(
@@ -1523,6 +1769,20 @@ public func apiBonesLabelwatchReadWithin(client: LabelWatchFfi, args: Data, ctx:
         try  await uniffiRustCallAsync(
             rustFutureFunc: {
                 uniffi_api_bones_test_service_l2_fn_func_api_bones_labelwatch_read_within(FfiConverterTypeLabelWatchFfi_lower(client),FfiConverterData.lower(args),FfiConverterTypeFfiCallCtx_lower(ctx)
+                )
+            },
+            pollFunc: ffi_api_bones_test_service_l2_rust_future_poll_rust_buffer,
+            completeFunc: ffi_api_bones_test_service_l2_rust_future_complete_rust_buffer,
+            freeFunc: ffi_api_bones_test_service_l2_rust_future_free_rust_buffer,
+            liftFunc: FfiConverterData.lift,
+            errorHandler: FfiConverterTypeFfiError_lift
+        )
+}
+public func apiBonesLobbyclientEnter(client: LobbyClientFfi, args: Data, ctx: FfiCallCtx)async throws  -> Data  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_api_bones_test_service_l2_fn_func_api_bones_lobbyclient_enter(FfiConverterTypeLobbyClientFfi_lower(client),FfiConverterData.lower(args),FfiConverterTypeFfiCallCtx_lower(ctx)
                 )
             },
             pollFunc: ffi_api_bones_test_service_l2_rust_future_poll_rust_buffer,
@@ -1803,6 +2063,9 @@ private let initializationResult: InitializationResult = {
     if bindings_contract_version != scaffolding_contract_version {
         return InitializationResult.contractVersionMismatch
     }
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_deskclient_session_in_hand() != 13775) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_digits_doubled() != 37189) {
         return InitializationResult.apiChecksumMismatch
     }
@@ -1825,6 +2088,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_labelwatch_read_within() != 65071) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_lobbyclient_enter() != 13294) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_api_bones_test_service_l2_checksum_func_api_bones_numbersclient_clamp() != 40332) {
@@ -1902,7 +2168,13 @@ private let initializationResult: InitializationResult = {
     if (uniffi_api_bones_test_service_l2_checksum_func_format_error() != 26639) {
         return InitializationResult.apiChecksumMismatch
     }
+    if (uniffi_api_bones_test_service_l2_checksum_constructor_deskclientffi_new() != 59031) {
+        return InitializationResult.apiChecksumMismatch
+    }
     if (uniffi_api_bones_test_service_l2_checksum_constructor_eventsclientffi_new() != 33923) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_api_bones_test_service_l2_checksum_constructor_lobbyclientffi_new() != 28814) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_api_bones_test_service_l2_checksum_constructor_numbersclientffi_new() != 33740) {

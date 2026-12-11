@@ -238,6 +238,11 @@ impl Wrapped for Duration {
     }
 }
 
+/// Marks a client every handle of which shares one connection; the macro
+/// output asserts it of the argument of each constructor that opens another
+/// client from it.
+pub trait SharedClient {}
+
 /// The encoding of a scalar in its wrapper message.
 #[must_use]
 pub fn encode_wrapped<T: Wrapped>(value: &T) -> Vec<u8> {
@@ -733,6 +738,14 @@ mod tests {
         assert!(decode_empty(&[]).is_ok());
         let error = decode_empty(&[0x08, 0x01]).expect_err("not empty");
         assert!(error.message.contains("carries nothing"), "{error}");
+    }
+
+    #[test]
+    fn a_type_opts_in_to_the_shared_client_marker() {
+        struct Shared;
+        impl SharedClient for Shared {}
+        fn shared<T: SharedClient>() {}
+        shared::<Shared>();
     }
 
     #[test]

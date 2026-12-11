@@ -105,6 +105,18 @@ path = "tests/literal_sdk_peer_opener.rs"
 harness = false
 
 [[test]]
+name = "sdk_client_constructor"
+path = "tests/literal_sdk_client_constructor.rs"
+harness = false
+
+# The same steps through the lane runner; run by name for a foreign lane.
+[[test]]
+name = "sdk_client_constructor_lane"
+path = "tests/literal_sdk_client_constructor_lane.rs"
+harness = false
+test = false
+
+[[test]]
 name = "sdk_root_members"
 path = "tests/literal_sdk_root_members.rs"
 harness = false

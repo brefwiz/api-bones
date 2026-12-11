@@ -83,6 +83,12 @@ pub const RETAINED_INTERFACE: &str = "host.interface.retained";
 /// of each lifetime.
 pub const HOST_INTERFACE_IDIOMS: [&str; 3] = ["await", BORROWED_INTERFACE, RETAINED_INTERFACE];
 
+/// The idioms a lane held to the client-constructor surface alone must carry,
+/// in place of [`IDIOMS`]: awaiting a call. Its exports open one client over
+/// another and ask the opened one for the session in hand; no list, stream or
+/// handle read is among them.
+pub const CLIENT_CONSTRUCTOR_IDIOMS: [&str; 1] = ["await"];
+
 /// What the foreign side said about itself in its first report.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Provenance {

@@ -45,6 +45,8 @@ export interface ApiBonesSdk {
   readonly widgetsClient: WidgetsClient;
   readonly eventsClient: EventsClient;
   readonly sessionClient: SessionClient;
+  readonly lobbyClient: LobbyClient;
+  readonly deskClient: DeskClient;
   halved(value: number): number;
 }
 
@@ -134,6 +136,19 @@ export declare class SessionClient {
   openSession(opts?: CallOptions): Promise<string>;
   whoAmI(opts?: CallOptions): Promise<string>;
   static open(session: SdkSession, opts?: ApiBonesSdkOptions): SessionClient;
+}
+
+export declare class LobbyClient {
+  private constructor();
+  enter(opts?: CallOptions): Promise<string>;
+  static open(session: SdkSession, opts?: ApiBonesSdkOptions): LobbyClient;
+}
+
+export declare class DeskClient {
+  private constructor();
+  sessionInHand(opts?: CallOptions): Promise<string>;
+  static open(session: SdkSession, opts?: ApiBonesSdkOptions): DeskClient;
+  static overLobby(lobbyClient: LobbyClient): DeskClient;
 }
 
 export declare class SqlSession {

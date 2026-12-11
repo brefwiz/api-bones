@@ -1220,6 +1220,87 @@ impl SessionClient {
     }
 }
 
+/// The `Session` service through the client a desk is opened over.
+#[derive(Clone)]
+pub struct LobbyClient(Conn);
+
+impl LobbyClient {
+    /// A client of the server at `base_url`, calling as `env` says.
+    ///
+    /// # Errors
+    /// `invalid_argument` when `base_url` is not a URI.
+    pub fn new(base_url: &str, env: CallEnv) -> Result<Self, Error> {
+        Conn::at(base_url, env).map(Self)
+    }
+}
+
+open_alone!(LobbyClient);
+
+from_host!(LobbyClient);
+from_ffi_host!(LobbyClient);
+
+#[client(surface = "sdk-client-constructor", proto = generated::contract::sdk::v1, shared)]
+impl LobbyClient {
+    /// Enters the lobby: the server opens a session, answers its id and sets
+    /// its cookie, which the connection keeps.
+    #[export]
+    pub async fn enter(&self) -> Result<String, Error> {
+        let config = self.0.config.clone();
+        self.0
+            .env
+            .call(SESSION, "OpenSession")
+            .unary(Idempotency::Unspecified, move |attempt| {
+                open_session_send(config.clone(), attempt)
+            })
+            .await
+    }
+}
+
+/// The `Session` service through the connection of the lobby it is opened
+/// over.
+#[derive(Clone)]
+pub struct DeskClient(Conn);
+
+impl DeskClient {
+    /// A client of the server at `base_url`, calling as `env` says.
+    ///
+    /// # Errors
+    /// `invalid_argument` when `base_url` is not a URI.
+    pub fn new(base_url: &str, env: CallEnv) -> Result<Self, Error> {
+        Conn::at(base_url, env).map(Self)
+    }
+}
+
+open_alone!(DeskClient);
+
+from_host!(DeskClient);
+from_ffi_host!(DeskClient);
+
+#[client(surface = "sdk-client-constructor", proto = generated::contract::sdk::v1)]
+impl DeskClient {
+    /// A desk over `lobby`: it shares the lobby's connection, so the session
+    /// the lobby entered is the session the desk reads.
+    #[export(sync, constructor, ffi = false)]
+    #[must_use]
+    pub fn over_lobby(lobby: &LobbyClient) -> Self {
+        Self(lobby.0.clone())
+    }
+
+    /// The session the server reads from the request, or `""` when it reads
+    /// none.
+    #[export]
+    pub async fn session_in_hand(&self) -> Result<String, Error> {
+        let config = self.0.config.clone();
+        self.0
+            .env
+            .call(SESSION, "WhoAmI")
+            .unary(Idempotency::NoSideEffects, move |attempt| {
+                who_am_i_send(config.clone(), attempt)
+            })
+            .await
+    }
+}
+
 /// The client core's end of a Postgres connection, which only a wasm core
 /// opens through its host.
 #[cfg(target_arch = "wasm32")]

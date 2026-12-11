@@ -45,8 +45,8 @@ use std::fmt::Write as _;
 
 use anyhow::{Context as _, bail, ensure};
 use api_bones_sdk_model::{
-    Client, Export, HandleKind, HostAnswer, HostArg, HostInterface, Input, Model, Param, Return,
-    Shape, SpecL2Methods, Wire, Wrapper, export_name, typescript_name,
+    Client, Constructor, Export, HandleKind, HostAnswer, HostArg, HostInterface, Input, Model,
+    Param, Return, Shape, SpecL2Methods, Wire, Wrapper, export_name, typescript_name,
 };
 
 use api_bones_sdk_gen::wrapper_common::{Contract, lower_first, service_pascal};
@@ -128,7 +128,7 @@ fn render(
             .iter()
             .any(|c| c.ty == client.ty && c.exports.iter().any(|e| e.shape == Shape::Method))
     };
-    let (open, calls) = client_arms(
+    let (open, mut calls) = client_arms(
         model,
         methods,
         true,
@@ -160,6 +160,15 @@ fn render(
             )
         },
     )?;
+    for constructor in &model.constructors {
+        let typed = [&constructor.target, &constructor.arg]
+            .iter()
+            .all(|name| published.clients.iter().any(|c| c.ty == **name));
+        calls.push_str(&typed_arm(
+            constructor_arm(&methods.service, constructor)?,
+            typed,
+        ));
+    }
     let entry = wrapper_entry(model, &methods.package);
     Ok(TEMPLATE
         .replace("@HEADER@", &header(LICENSE, "typescript"))
@@ -515,6 +524,24 @@ fn message_fields(message: &prost_reflect::MessageDescriptor) -> BTreeSet<String
         .filter(|f| f.kind().as_message().is_some() && !f.is_list() && !f.is_map())
         .map(|f| f.json_name().to_owned())
         .collect()
+}
+
+/// The arm of `call` that runs a constructor: the client the command names is
+/// the argument, and the wrapper's static opens the target over it. The
+/// target is kept as the object the Rust lane wraps, so releasing it never
+/// closes the argument.
+///
+/// # Errors
+///
+/// A constructor whose export name the service cannot spell.
+fn constructor_arm(service: &str, constructor: &Constructor) -> anyhow::Result<String> {
+    let key = export_name(service, &constructor.target, &constructor.method)?;
+    Ok(format!(
+        "      case \"{key}\": {{\n        return this.object(c, W.{}.{}(this.cl<Pkg.{}>(c)));\n      }}\n",
+        constructor.target,
+        constructor.typescript_name(),
+        constructor.arg
+    ))
 }
 
 /// The arm of `call` that runs `export`: it decodes the args message, passes
@@ -1199,6 +1226,25 @@ mod tests {
             Ok(Some("p".to_owned()))
         );
         assert_eq!(parse(&[]), Ok(None));
+    }
+
+    #[test]
+    fn a_constructor_opens_the_target_over_the_client_the_command_names() {
+        let model = Model::from_source(
+            "#[client(surface = \"s\", shared)] impl SessionClient { #[export(sync)] pub fn ready(&self) -> bool { body() } }\n\
+             #[client(surface = \"s\")] impl AccessClient { #[export(sync)] pub fn label(&self) -> bool { body() }\n\
+             #[export(sync, constructor, ffi = false)] pub fn over_session(session: &SessionClient) -> Self { body() } }",
+        )
+        .expect("a model");
+        let arm = constructor_arm("svc", &model.constructors[0]).expect("an arm");
+        assert_eq!(
+            arm,
+            "      case \"svc__AccessClient__over_session\": {\n        return this.object(c, W.AccessClient.overSession(this.cl<Pkg.SessionClient>(c)));\n      }\n"
+        );
+        assert_eq!(
+            typed_arm(arm, false),
+            "      case \"svc__AccessClient__over_session\": {\n        return this.object(c, (W as any).AccessClient.overSession(this.cl<any>(c)));\n      }\n"
+        );
     }
 
     #[test]

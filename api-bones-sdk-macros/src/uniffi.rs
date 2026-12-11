@@ -630,6 +630,33 @@ mod tests {
     }
 
     #[test]
+    fn a_client_constructor_has_no_native_binding_and_no_refusal() {
+        let text = flat(
+            &built(
+                r#"
+                #[client(surface = "access")]
+                impl AccessClient {
+                    #[export(sync, constructor, ffi = false)]
+                    pub fn over_session(session: &SessionClient) -> Self { body() }
+                    #[export(sync)]
+                    pub fn label(&self) -> String { body() }
+                }
+                #[client(surface = "session", shared)]
+                impl SessionClient {
+                    #[export(sync)]
+                    pub fn ready(&self) -> bool { body() }
+                }
+                "#,
+                |_| {},
+            )
+            .expect("expanded"),
+        );
+        assert!(text.contains("label"), "{text}");
+        assert!(!text.contains("over_session"), "{text}");
+        assert!(!text.contains("compile_error"), "{text}");
+    }
+
+    #[test]
     fn the_client_is_an_object_named_after_its_type() {
         let text = text();
         assert!(
