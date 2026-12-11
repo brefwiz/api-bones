@@ -408,17 +408,22 @@ src = "C1"
 
 [typescript."open.widgets"]
 member = "WidgetsClient.open"
-sig = "`static async open(session, opts?)`"
+sig = "`static open(session, opts?)`"
 src = "C10"
 
 [typescript."open.numbers"]
 member = "NumbersClient.open"
-sig = "`static async open(session, opts?)`"
+sig = "`static open(session, opts?)`"
 src = "C10"
 
 [typescript."open.events"]
 member = "EventsClient.open"
-sig = "`static async open(session, opts?)`"
+sig = "`static open(session, opts?)`"
+src = "C10"
+
+[typescript."open.before_init"]
+member = "SdkNotInitializedError"
+sig = "throws `SdkNotInitializedError` until `init()` has resolved"
 src = "C10"
 
 [typescript."client.numbers"]

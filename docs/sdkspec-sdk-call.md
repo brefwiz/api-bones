@@ -874,7 +874,7 @@ to `UInt` / `UInt32` (Kotlin/Swift), range-checked `int` (Dart, Python) and
 
 Each client also opens alone, from the same session and options vocabulary as
 the SDK entry, reading only its own options and the base address: TypeScript
-`static async open(session, opts?)`, Kotlin `fun open(host, baseUrl, options)`
+`static open(session, opts?)`, Kotlin `fun open(host, baseUrl, options)`
 on the client's companion object, Swift `static func open(host:baseUrl:options:)`
 (Kotlin and Swift take `options` only where the client declares an options
 message), Rust `open(env, base_url)` with `new` kept. A missing base address is
@@ -886,7 +886,16 @@ refused as for the entry. The entry stays and constructs each client as its own
 `NewWidgetsClientFfi(baseUrl, host, options)`,
 `NewNumbersClientFfi(baseUrl, host, options)` and
 `NewEventsClientFfi(baseUrl, host, options)`. A bundle of one TypeScript client
-holds no other client class and none of their schemas.
+holds no other client class, none of their schemas, and no finalizer but those
+of the objects its own methods answer.
+
+TypeScript `open` of one client is synchronous and runs on the loaded wasm
+module, so the caller awaits `init()` once before it. The SDK entry loads the
+module itself.
+
+| Refusal | Targets | Answer |
+|---|---|---|
+| a client opened alone before `init()` has resolved | TypeScript | throws `SdkNotInitializedError` until `init()` has resolved; nothing is constructed and nothing is sent |
 
 ### C11. Dart over Pigeon
 

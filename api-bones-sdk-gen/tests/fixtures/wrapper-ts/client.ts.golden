@@ -111,10 +111,10 @@ export class NumbersClient {
     });
   }
 
-  /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. */
-  static async open(session: SdkSession, opts?: ApiBonesSdkOptions): Promise<NumbersClient> {
+  /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
+  static open(session: SdkSession, opts?: ApiBonesSdkOptions): NumbersClient {
+    const wasm = loaded();
     const baseUrl = opts?.baseUrl ?? pageOrigin();
-    const wasm = await init();
     try {
       const host = hostOf(session, sink);
       return new NumbersClient(wasm.api_bones__NumbersClient.api_bones__NumbersClient__new(baseUrl, host, toBinary(NumbersOptionsSchema, create(NumbersOptionsSchema, { defaultPageSize: opts?.defaultPageSize })), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));
@@ -285,10 +285,10 @@ export class WidgetsClient {
     );
   }
 
-  /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. */
-  static async open(session: SdkSession, opts?: ApiBonesSdkOptions): Promise<WidgetsClient> {
+  /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
+  static open(session: SdkSession, opts?: ApiBonesSdkOptions): WidgetsClient {
+    const wasm = loaded();
     const baseUrl = opts?.baseUrl ?? pageOrigin();
-    const wasm = await init();
     try {
       const host = hostOf(session, sink);
       return new WidgetsClient(wasm.api_bones__WidgetsClient.api_bones__WidgetsClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));
@@ -298,7 +298,7 @@ export class WidgetsClient {
   }
 }
 
-const LabelWatchFinalizer = new FinalizationRegistry<Uint8Array>((handle) => {
+const LabelWatchFinalizer = /*#__PURE__*/ new FinalizationRegistry<Uint8Array>((handle) => {
   try {
     loaded().api_bones__LabelWatch.__api_bones_sdk_free(handle);
   } catch {
@@ -361,7 +361,7 @@ export class LabelWatch {
   }
 }
 
-const WidgetViewFinalizer = new FinalizationRegistry<Uint8Array>((handle) => {
+const WidgetViewFinalizer = /*#__PURE__*/ new FinalizationRegistry<Uint8Array>((handle) => {
   try {
     loaded().api_bones__WidgetView.__api_bones_sdk_free(handle);
   } catch {
@@ -451,7 +451,7 @@ export class WidgetView {
   }
 }
 
-const LabelFinalizer = new FinalizationRegistry<Uint8Array>((handle) => {
+const LabelFinalizer = /*#__PURE__*/ new FinalizationRegistry<Uint8Array>((handle) => {
   try {
     loaded().api_bones__Label.__api_bones_sdk_free(handle);
   } catch {
@@ -519,10 +519,10 @@ export class EventsClient {
     );
   }
 
-  /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. */
-  static async open(session: SdkSession, opts?: ApiBonesSdkOptions): Promise<EventsClient> {
+  /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
+  static open(session: SdkSession, opts?: ApiBonesSdkOptions): EventsClient {
+    const wasm = loaded();
     const baseUrl = opts?.baseUrl ?? pageOrigin();
-    const wasm = await init();
     try {
       const host = hostOf(session, sink);
       return new EventsClient(wasm.api_bones__EventsClient.api_bones__EventsClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));
@@ -532,7 +532,7 @@ export class EventsClient {
   }
 }
 
-const HeldCredentialFinalizer = new FinalizationRegistry<Uint8Array>((handle) => {
+const HeldCredentialFinalizer = /*#__PURE__*/ new FinalizationRegistry<Uint8Array>((handle) => {
   try {
     loaded().api_bones__HeldCredential.__api_bones_sdk_free(handle);
   } catch {
@@ -540,7 +540,8 @@ const HeldCredentialFinalizer = new FinalizationRegistry<Uint8Array>((handle) =>
   }
 });
 
-export class HeldCredential {
+export const HeldCredential = /*#__PURE__*/ (() =>
+  class HeldCredential {
   /** Built by the export that returns it; not for callers. */
   constructor(handle: Uint8Array) {
     OBJECT_HANDLES.set(this, handle);
@@ -584,9 +585,10 @@ export class HeldCredential {
       throw mapError(rejection);
     }
   }
-}
+})();
+export type HeldCredential = InstanceType<typeof HeldCredential>;
 
-const PinnedCredentialFinalizer = new FinalizationRegistry<Uint8Array>((handle) => {
+const PinnedCredentialFinalizer = /*#__PURE__*/ new FinalizationRegistry<Uint8Array>((handle) => {
   try {
     loaded().api_bones__PinnedCredential.__api_bones_sdk_free(handle);
   } catch {
@@ -594,7 +596,8 @@ const PinnedCredentialFinalizer = new FinalizationRegistry<Uint8Array>((handle) 
   }
 });
 
-export class PinnedCredential {
+export const PinnedCredential = /*#__PURE__*/ (() =>
+  class PinnedCredential {
   /** Built by the export that returns it; not for callers. */
   constructor(handle: Uint8Array) {
     OBJECT_HANDLES.set(this, handle);
@@ -637,7 +640,8 @@ export class PinnedCredential {
       throw mapError(rejection);
     }
   }
-}
+})();
+export type PinnedCredential = InstanceType<typeof PinnedCredential>;
 
 export class SessionClient {
   readonly #wasm: glue.api_bones__SessionClient;
@@ -689,10 +693,10 @@ export class SessionClient {
     }
   }
 
-  /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. */
-  static async open(session: SdkSession, opts?: ApiBonesSdkOptions): Promise<SessionClient> {
+  /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
+  static open(session: SdkSession, opts?: ApiBonesSdkOptions): SessionClient {
+    const wasm = loaded();
     const baseUrl = opts?.baseUrl ?? pageOrigin();
-    const wasm = await init();
     try {
       const host = hostOf(session, sink);
       return new SessionClient(wasm.api_bones__SessionClient.api_bones__SessionClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));
@@ -702,7 +706,7 @@ export class SessionClient {
   }
 }
 
-const SqlSessionFinalizer = new FinalizationRegistry<Uint8Array>((handle) => {
+const SqlSessionFinalizer = /*#__PURE__*/ new FinalizationRegistry<Uint8Array>((handle) => {
   try {
     loaded().api_bones__SqlSession.__api_bones_sdk_free(handle);
   } catch {

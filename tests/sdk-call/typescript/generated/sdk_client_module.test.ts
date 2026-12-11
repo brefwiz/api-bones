@@ -48,7 +48,8 @@ test("A client opened alone answers its call", async () => {
     await sc.op({ step: 0, stepText: "the caller is anonymous", index: 0, op: "host.anonymous", kind: "host", idiom: "host.anonymous" }, () => sc.host.anonymousCaller());
     await sc.fixture({ step: 1, stepText: "the widgets server has the widget \"w1\" named \"Anvil\"", index: 1, op: "fixture", kind: "fixture" }, "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}");
     let r_o1 = await sc.op({ step: 2, stepText: "the caller has opened the widgets client alone", index: 2, op: "open.client", kind: "sdk", member: "WidgetsClient.open" }, async () => {
-      const handle = { widgetsClient: await sdk.WidgetsClient.open(sc.host, { baseUrl: sc.baseUrl }) };
+      await sdk.init();
+      const handle = { widgetsClient: sdk.WidgetsClient.open(sc.host, { baseUrl: sc.baseUrl }) };
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}");
       return handle;

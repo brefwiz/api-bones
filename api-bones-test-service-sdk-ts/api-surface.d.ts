@@ -51,7 +51,7 @@ export interface ApiBonesSdk {
 export declare class NumbersClient {
   private constructor();
   list(opts?: ListOptions): ListCall<contract_sdk_v1_Number>;
-  static open(session: SdkSession, opts?: ApiBonesSdkOptions): Promise<NumbersClient>;
+  static open(session: SdkSession, opts?: ApiBonesSdkOptions): NumbersClient;
 }
 
 export declare class WidgetsClient {
@@ -71,7 +71,7 @@ export declare class WidgetsClient {
   liveViews(): number;
   listWidgetParts(widgetId: string, opts?: ListOptions): ListCall<WidgetPart>;
   batchGetWidgets(ids: readonly (string)[], opts?: CallOptions): AsyncIterable<BatchItem<Widget>[]>;
-  static open(session: SdkSession, opts?: ApiBonesSdkOptions): Promise<WidgetsClient>;
+  static open(session: SdkSession, opts?: ApiBonesSdkOptions): WidgetsClient;
 }
 
 export declare class LabelWatch {
@@ -106,7 +106,7 @@ export declare class EventsClient {
   private constructor();
   watch(ticks: number, opts?: CallOptions): AsyncIterable<Tick>;
   backgroundWatch(ticks: number, opts?: CallOptions): AsyncIterable<Tick>;
-  static open(session: SdkSession, opts?: ApiBonesSdkOptions): Promise<EventsClient>;
+  static open(session: SdkSession, opts?: ApiBonesSdkOptions): EventsClient;
 }
 
 export declare class HeldCredential {
@@ -133,7 +133,7 @@ export declare class SessionClient {
   holdPinnedCredential(subject: string, org: string, peers: readonly (string)[]): PinnedCredential;
   openSession(opts?: CallOptions): Promise<string>;
   whoAmI(opts?: CallOptions): Promise<string>;
-  static open(session: SdkSession, opts?: ApiBonesSdkOptions): Promise<SessionClient>;
+  static open(session: SdkSession, opts?: ApiBonesSdkOptions): SessionClient;
 }
 
 export declare class SqlSession {

@@ -1001,12 +1001,15 @@ impl Syntax for TypeScript {
         // The one client stands where the SDK does, so the calls after it
         // read the same member.
         let expr = format!(
-            "{{ {}: await sdk.{}(sc.host{}) }}",
+            "{{ {}: sdk.{}(sc.host{}) }}",
             p.client_member(&client)?,
             p.client_open_member(&client)?,
             options_argument(&entries)
         );
-        Ok(Rendered::Lines(Self::opening(p, reference, name, &expr)))
+        // A client's own open is synchronous: the module is loaded first.
+        let mut lines = Self::opening(p, reference, name, &expr);
+        lines.insert(1, "  await sdk.init();".into());
+        Ok(Rendered::Lines(lines))
     }
 
     fn list_open(
@@ -2052,9 +2055,10 @@ mod host_capability_tests {
                 Client::Widgets,
             ),
         );
+        assert!(rendered.contains("await sdk.init();"), "{rendered}");
         assert!(
             rendered.contains(
-                "{ widgetsClient: await sdk.WidgetsClient.open(sc.host, { baseUrl: sc.baseUrl }) }"
+                "{ widgetsClient: sdk.WidgetsClient.open(sc.host, { baseUrl: sc.baseUrl }) }"
             ),
             "{rendered}"
         );

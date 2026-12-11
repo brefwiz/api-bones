@@ -1995,8 +1995,8 @@ function handleOf(object: object): Uint8Array {
   return handle ?? new Uint8Array(0);
 }
 
-function staticObject<T extends object>(prototype: T, mint: () => Uint8Array): T {
-  const object = Object.create(prototype, { free: { value: () => {} } }) as T;
+function staticObject<T extends object>(type: { readonly prototype: T }, mint: () => Uint8Array): T {
+  const object = Object.create(type.prototype, { free: { value: () => {} } }) as T;
   STATIC_MINTS.set(object, mint);
   return object;
 }
@@ -2040,10 +2040,29 @@ fn field_property(field: &ObjectField, glue: &str) -> (String, String, String) {
 /// The class has no public constructor: the export that returns it builds it
 /// from the handle the core answered. The finalizer frees the handle of an
 /// object nobody released, and holds the handle, never the object.
-fn object_class(ty: &str, class: &str, members: &str, surface_members: &str) -> (String, String) {
+///
+/// A `credential` object declares members keyed by the runtime's symbols, and a
+/// bundler keeps a class declaration with such a key whether or not it is used.
+/// Its class is therefore the value of a call marked pure, with the type of the
+/// same name declared beside it.
+fn object_class(
+    ty: &str,
+    class: &str,
+    credential: bool,
+    members: &str,
+    surface_members: &str,
+) -> (String, String) {
     let free = format!("loaded().{class}.__api_bones_sdk_free");
+    let (opens, closes) = if credential {
+        (
+            format!("export const {ty} = /*#__PURE__*/ (() =>\n  class {ty}"),
+            format!(")();\nexport type {ty} = InstanceType<typeof {ty}>;"),
+        )
+    } else {
+        (format!("export class {ty}"), String::new())
+    };
     let text = format!(
-        "\nconst {ty}Finalizer = new FinalizationRegistry<Uint8Array>((handle) => {{\n  try {{\n    {free}(handle);\n  }} catch {{\n    // A finalizer has no caller to tell.\n  }}\n}});\n\nexport class {ty} {{\n  /** Built by the export that returns it; not for callers. */\n  constructor(handle: Uint8Array) {{\n    OBJECT_HANDLES.set(this, handle);\n    {ty}Finalizer.register(this, handle, this);\n  }}\n\n  /** Releases the object; releasing twice is harmless and a later call on it throws `HANDLE_RELEASED`. */\n  free(): void {{\n    {ty}Finalizer.unregister(this);\n    try {{\n      {free}(handleOf(this));\n    }} catch (rejection) {{\n      throw mapError(rejection);\n    }}\n  }}\n\n  [Symbol.dispose](): void {{\n    this.free();\n  }}\n{members}}}\n"
+        "\nconst {ty}Finalizer = /*#__PURE__*/ new FinalizationRegistry<Uint8Array>((handle) => {{\n  try {{\n    {free}(handle);\n  }} catch {{\n    // A finalizer has no caller to tell.\n  }}\n}});\n\n{opens} {{\n  /** Built by the export that returns it; not for callers. */\n  constructor(handle: Uint8Array) {{\n    OBJECT_HANDLES.set(this, handle);\n    {ty}Finalizer.register(this, handle, this);\n  }}\n\n  /** Releases the object; releasing twice is harmless and a later call on it throws `HANDLE_RELEASED`. */\n  free(): void {{\n    {ty}Finalizer.unregister(this);\n    try {{\n      {free}(handleOf(this));\n    }} catch (rejection) {{\n      throw mapError(rejection);\n    }}\n  }}\n\n  [Symbol.dispose](): void {{\n    this.free();\n  }}\n{members}}}{closes}\n"
     );
     let signature = format!(
         "\nexport declare class {ty} {{\n  private constructor();\n  free(): void;\n  [Symbol.dispose](): void;\n{surface_members}}}\n"
@@ -2120,12 +2139,12 @@ fn opened(method: Method, object: &str, entry: &str, sdk: &str) -> Method {
 }
 
 /// The static `open` of the client class `ty` and its signature: that client
-/// alone, constructed by `built` as the entry constructs it.
+/// alone, constructed by `built` as the entry constructs it. It is
+/// synchronous, so it runs on the loaded module and refuses before `init()`.
 fn client_opener(ty: &str, options_ty: &str, built: &str) -> (String, String) {
-    let signature = format!("static open(session: SdkSession, opts?: {options_ty}): Promise<{ty}>");
+    let signature = format!("static open(session: SdkSession, opts?: {options_ty}): {ty}");
     let text = format!(
-        "\n  /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. */\n  static async {} {{\n    const baseUrl = opts?.baseUrl ?? pageOrigin();\n    const wasm = await init();\n    try {{\n      const host = hostOf(session, sink);\n      return {built};\n    }} catch (rejection) {{\n      throw mapError(rejection);\n    }}\n  }}\n",
-        signature.trim_start_matches("static ")
+        "\n  /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. {STATIC_DOC} */\n  {signature} {{\n    const wasm = loaded();\n    const baseUrl = opts?.baseUrl ?? pageOrigin();\n    try {{\n      const host = hostOf(session, sink);\n      return {built};\n    }} catch (rejection) {{\n      throw mapError(rejection);\n    }}\n  }}\n"
     );
     (text, format!("  {signature};\n"))
 }
@@ -2367,7 +2386,8 @@ fn client_ts(
             continue;
         }
         if client.object {
-            if model.is_credential_object(ty) {
+            let credential = model.is_credential_object(ty);
+            if credential {
                 let answering = credential_class_name(&package.service, ty)?;
                 let (text, signature) = credential_member(&answering);
                 members.push_str(&text);
@@ -2380,7 +2400,8 @@ fn client_ts(
                 members.push_str(&text);
                 surface_members.push_str(&signature);
             }
-            let (text, signature) = object_class(ty, &class, &members, &surface_members);
+            let (text, signature) =
+                object_class(ty, &class, credential, &members, &surface_members);
             classes.push_str(&text);
             surface_classes.push_str(&signature);
             objects.push(ty.clone());
@@ -2436,7 +2457,7 @@ fn client_ts(
         let mint = export_name(&package.service, ty, &format!("static_{}", held.name))?;
         let _ = write!(
             held_objects,
-            "\nexport const {name}: {ty} = staticObject<{ty}>({ty}.prototype, () => loaded().{mint}() as Uint8Array);\n"
+            "\nexport const {name}: {ty} = /*#__PURE__*/ staticObject<{ty}>({ty}, () => loaded().{mint}() as Uint8Array);\n"
         );
         let _ = write!(surface_free, "\nexport declare const {name}: {ty};\n");
         functions.push(name);
@@ -2464,7 +2485,9 @@ fn client_ts(
             "import { sealRedacted, type Redactions } from \"@brefwiz/api-bones-sdk-runtime\";\n",
         );
     }
-    let loads = !functions.is_empty() || !objects.is_empty() || !root_members.is_empty();
+    // A client's own `open` reads the module as every static export does.
+    let loads =
+        has_entry || !functions.is_empty() || !objects.is_empty() || !root_members.is_empty();
     let init_names = if !loads {
         "init, WRAPPER_BOUNDARY"
     } else {
@@ -4085,6 +4108,16 @@ impl Widgets {
             "{client}"
         );
         assert!(
+            client
+                .contains("export const WidgetView = /*#__PURE__*/ (() =>\n  class WidgetView {\n"),
+            "{client}"
+        );
+        assert!(
+            client.contains("})();\nexport type WidgetView = InstanceType<typeof WidgetView>;\n"),
+            "{client}"
+        );
+        assert!(client.contains("export class Label {"), "{client}");
+        assert!(
             client.contains("__WidgetView__api_bones_sdk_credential.peers(handleOf(this))"),
             "{client}"
         );
@@ -4096,7 +4129,7 @@ impl Widgets {
         assert!(client.contains("export class WidgetView {"));
         assert!(client.contains("export class Label {"));
         assert!(client.contains(
-            "const WidgetViewFinalizer = new FinalizationRegistry<Uint8Array>((handle) => {\n  try {\n    loaded().svc__WidgetView.__api_bones_sdk_free(handle);"
+            "const WidgetViewFinalizer = /*#__PURE__*/ new FinalizationRegistry<Uint8Array>((handle) => {\n  try {\n    loaded().svc__WidgetView.__api_bones_sdk_free(handle);"
         ));
         assert!(client.contains("    WidgetViewFinalizer.register(this, handle, this);"));
         assert!(client.contains(
@@ -4168,7 +4201,7 @@ impl Widgets {
         );
         let files = generated(&source, &proto).expect("generated");
         assert!(files["src/generated/client.ts"].contains(
-            "export const heldView: WidgetView = staticObject<WidgetView>(WidgetView.prototype, () => loaded().svc__WidgetView__static_HELD_VIEW() as Uint8Array);"
+            "export const heldView: WidgetView = /*#__PURE__*/ staticObject<WidgetView>(WidgetView, () => loaded().svc__WidgetView__static_HELD_VIEW() as Uint8Array);"
         ));
         assert!(files["api-surface.d.ts"].contains("export declare const heldView: WidgetView;"));
         assert!(files["src/generated/index.ts"].contains("heldView"));
@@ -4711,8 +4744,8 @@ try {{
     }
 
     #[test]
-    fn a_package_without_a_static_export_does_not_import_the_guard() {
-        assert!(client().contains("import { init, WRAPPER_BOUNDARY } from \"./init.js\";"));
+    fn a_package_with_a_client_imports_the_guard_for_its_open() {
+        assert!(client().contains("import { init, loaded, WRAPPER_BOUNDARY } from \"./init.js\";"));
     }
 
     #[test]
@@ -5500,14 +5533,14 @@ impl C {
         let files = generated(OPTIONED, PROTO).expect("generated");
         let client = &files["src/generated/client.ts"];
         assert!(client.contains(
-            "  static async open(session: SdkSession, opts?: SvcSdkOptions): Promise<B> {\n    const baseUrl = opts?.baseUrl ?? pageOrigin();"
+            "  static open(session: SdkSession, opts?: SvcSdkOptions): B {\n    const wasm = loaded();\n    const baseUrl = opts?.baseUrl ?? pageOrigin();"
         ));
         assert!(client.contains(
             "      return new B(wasm.svc__B.svc__B__new(baseUrl, host, toBinary(OtherOptionsSchema, create(OtherOptionsSchema, { tenant: opts?.tenant })), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));"
         ));
         assert!(
             files["api-surface.d.ts"]
-                .contains("  static open(session: SdkSession, opts?: SvcSdkOptions): Promise<B>;")
+                .contains("  static open(session: SdkSession, opts?: SvcSdkOptions): B;")
         );
     }
 

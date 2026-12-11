@@ -10,6 +10,7 @@ Feature: The generated SDK records the wasm module it loads
   The functions of the package that need no client, a static export and the
   reading of a constant, run on the loaded module, so a caller that has not
   awaited the SDK's init is refused with a typed error that says to await it.
+  A client opened alone is refused the same way, since its open is synchronous.
 
   @state:happy
   Scenario: Loading the SDK records the provenance
@@ -26,3 +27,8 @@ Feature: The generated SDK records the wasm module it loads
     Then that call is refused as the SDK not initialised
     When the caller calls the SDK's clamp function after it awaits the SDK's init
     Then the clamp answers 5
+
+  @state:error
+  Scenario: A client opened before the SDK is initialised is refused
+    When a fresh process opens the SDK's widgets client before it awaits the SDK's init
+    Then that call is refused as the SDK not initialised

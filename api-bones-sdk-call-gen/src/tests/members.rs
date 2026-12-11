@@ -55,6 +55,7 @@ const KNOWN_ROWS: &[&str] = &[
     "open.widgets",
     "open.numbers",
     "open.events",
+    "open.before_init",
     "client.numbers",
     "client.widgets",
     "client.events",
@@ -1110,6 +1111,8 @@ src = "C1"
                         && !key.starts_with("module.")
                         // Only a target that passes baggage per call has it.
                         && *key != "trace.baggage"
+                        // Only the wasm target loads a module before it opens.
+                        && *key != "open.before_init"
                 })
                 .filter(|key| matches!(members.cell(target, key), Cell::Missing))
                 .collect();

@@ -2,8 +2,8 @@
 /**
  * The TypeScript answer to `tests/sdk-call/features/sdk_client_module.feature`:
  * the function of the test service's client module is a top-level export of its
- * package, and so is the class of a service client, which opens alone. The
- * outcomes are judged by the steps of `sdk_call.ts`.
+ * package, and so is the class of a service client, which opens alone once the
+ * SDK is initialised. The outcomes are judged by the steps of `sdk_call.ts`.
  */
 
 import { Given, When } from "@cucumber/cucumber";
@@ -22,5 +22,6 @@ When("the caller doubles {int} through the SDK module", async function (this: Sd
 });
 
 Given("the caller has opened the widgets client alone", async function (this: SdkCallWorld) {
-  this.widgetsAlone = await WidgetsClient.open(this.session(), { baseUrl: this.provider.url });
+  await init();
+  this.widgetsAlone = WidgetsClient.open(this.session(), { baseUrl: this.provider.url });
 });
