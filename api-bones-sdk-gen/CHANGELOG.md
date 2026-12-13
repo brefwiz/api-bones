@@ -3,6 +3,12 @@
 All notable changes to `api-bones-sdk-gen` are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [24.1.0] - 2026-12-13
+
+### Added
+
+- *(sdk-client)* client SDK identity header, formatter and parser
+
 ## [24.0.0] - 2026-12-11
 
 ### Added

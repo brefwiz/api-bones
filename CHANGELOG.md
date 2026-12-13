@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [46.1.0] - 2026-12-13
+
+### Added
+
+- *(sdk-client)* client SDK identity header, formatter and parser
+
 ## [46.0.0] - 2026-12-11
 
 ### Added
