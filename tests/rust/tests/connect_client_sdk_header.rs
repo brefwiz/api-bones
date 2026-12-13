@@ -102,7 +102,8 @@ async fn main() {
     let features = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../features/connect_client_sdk_header.feature"
-    );
+    )
+    .to_owned();
     TwoPass {
         skip_tags: vec!["wip".into()],
         isolated_tag: "isolated".into(),

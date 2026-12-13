@@ -16,6 +16,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ClosedSendChannelException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -190,17 +191,25 @@ private class Walk<T : MessageLite>(private val call: ListCall<T>) : Entry {
  * One batch or stream: the flow is collected only while a NEXT is pending, so the wrapper never
  * reads ahead of the harness and the server sees the requests a lazy Rust handle would send.
  */
-private class Pull<T>(flow: Flow<T>, scope: CoroutineScope, enc: (T) -> ByteArray) : Entry {
+private class Pull<T>(flow: Flow<T>, private val scope: CoroutineScope, enc: (T) -> ByteArray) : Entry {
     private val demand = Channel<Unit>(Channel.RENDEZVOUS)
     private val items = Channel<Result<ByteArray?>>(Channel.RENDEZVOUS)
     private val gate = Mutex()
+
+    /** Where the collector is, named by a NEXT that stays unanswered. */
+    @Volatile private var stage = "waiting for the first demand"
     private val job = scope.launch {
         try {
             demand.receive()
+            stage = "awaiting the flow"
             flow.collect { value ->
+                stage = "handing over a value"
                 items.send(Result.success(enc(value)))
+                stage = "waiting for a demand"
                 demand.receive()
+                stage = "awaiting the flow"
             }
+            stage = "the flow returned, handing over the end"
             items.send(Result.success(null))
         } catch (e: CancellationException) {
             throw e
@@ -213,13 +222,25 @@ private class Pull<T>(flow: Flow<T>, scope: CoroutineScope, enc: (T) -> ByteArra
     }
 
     override suspend fun next(): ByteArray? = gate.withLock {
-        try {
-            demand.send(Unit)
-        } catch (e: ClosedSendChannelException) {
-            return@withLock null
+        val stall = scope.launch {
+            var waited = 0
+            while (true) {
+                delay(30_000)
+                waited += 30
+                System.err.println("sdk-call-lane: NEXT unanswered after $waited s, collector: $stage, active=${job.isActive}")
+            }
         }
-        val got = items.receiveCatching().getOrNull() ?: return@withLock null
-        got.getOrThrow()
+        try {
+            try {
+                demand.send(Unit)
+            } catch (e: ClosedSendChannelException) {
+                return@withLock null
+            }
+            val got = items.receiveCatching().getOrNull() ?: return@withLock null
+            got.getOrThrow()
+        } finally {
+            stall.cancel()
+        }
     }
 
     override suspend fun cancel() = job.cancelAndJoin()
