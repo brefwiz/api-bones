@@ -99,6 +99,7 @@ struct Owed {
 
 /// What one request carried, as the server saw it.
 #[derive(Debug, Clone, Serialize)]
+#[non_exhaustive]
 pub struct Seen {
     /// `Service/Method`, without the package.
     pub method: String,
@@ -108,6 +109,9 @@ pub struct Seen {
     /// The `baggage` header; absent when the request carried none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub baggage: Option<String>,
+    /// The `x-client-sdk` header; absent when the request carried none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_sdk: Option<String>,
     /// The `connect-timeout-ms` header; zero when the request stated none.
     pub timeout_ms: u64,
     /// The page size a list request asked for; zero for any other request or
@@ -234,12 +238,14 @@ impl std::fmt::Display for Dropped<'_> {
 }
 
 /// The seen record and the owed refusal one request meets on arrival.
+#[non_exhaustive]
 pub struct Arrival<'a> {
     pub service: Service,
     pub method: &'a str,
     pub authorization: String,
     pub traceparent: String,
     pub baggage: Option<String>,
+    pub client_sdk: Option<String>,
     pub timeout_ms: u64,
     pub page_size: u32,
     pub first_page: bool,
@@ -426,6 +432,7 @@ impl Scenario {
             authorization: arrival.authorization.clone(),
             traceparent: arrival.traceparent.clone(),
             baggage: arrival.baggage.clone(),
+            client_sdk: arrival.client_sdk.clone(),
             timeout_ms: arrival.timeout_ms,
             page_size: arrival.page_size,
             first_page: arrival.first_page,

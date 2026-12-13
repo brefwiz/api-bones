@@ -324,6 +324,18 @@ pub use crate::call::host::HostInterface;
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 pub use {js_sys, wasm_bindgen, web_sys};
 
+/// Writes on the host the version of the crate whose export was called, which
+/// `CallEnv::from_host` reports as the SDK's core. A host that is not an object
+/// takes none.
+#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+pub fn stamp_core(host: &::wasm_bindgen::JsValue, core: &'static str) {
+    let _ = ::js_sys::Reflect::set(
+        host,
+        &::wasm_bindgen::JsValue::from_str("sdkCore"),
+        &::wasm_bindgen::JsValue::from_str(core),
+    );
+}
+
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 pub use browser::{Lazy, Opened, on_abort, open_list, promise, promise_started};
 

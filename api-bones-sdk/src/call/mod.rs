@@ -62,6 +62,7 @@ mod reopen;
 mod run;
 #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
 mod signals;
+mod stamp;
 mod store;
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 mod web_signals;
@@ -106,6 +107,7 @@ use reopen::Reopen;
 use run::{Plan, Route};
 #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
 use signals::{SessionSignals, SignalHost};
+use stamp::ClientStamp;
 use store::HostStores;
 
 /// The whole-call time limit, retries included. A fixed platform constant:
@@ -142,6 +144,8 @@ pub struct CallEnv {
     pub(crate) credentials: Arc<dyn CredentialSource>,
     pub(crate) tracer: Tracer,
     pub(crate) cache: Option<RevisionCache>,
+    /// Who the env's calls say they are.
+    pub(crate) client: ClientStamp,
     /// The locale the env's calls ask their answers in.
     pub(crate) locale: Option<LocaleSource>,
     /// What the env filled of `cache`; `credentials` reads through it.
@@ -225,6 +229,7 @@ impl CallEnv {
             credentials: Arc::new(credentials),
             tracer: Tracer::default(),
             cache: None,
+            client: ClientStamp::default(),
             locale: None,
             session: None,
             origin: None,
@@ -458,6 +463,10 @@ impl CallEnv {
     /// client identity or the transport has a client certificate, and a send
     /// through any other transport is refused it by [`Attempt::transport`].
     ///
+    /// The config names the caller in `x-client-sdk` among its default
+    /// headers. A product that names itself instead inserts its value over
+    /// that one, or sends it as a header of the call.
+    ///
     /// # Errors
     /// `invalid_argument` when `base_url` is not a URI, or is not one the env's
     /// cookie jar admits ([`CookieJar::admit`]); on a native target,
@@ -503,7 +512,7 @@ impl CallEnv {
         {
             env.join_signals(&uri);
         }
-        Ok((ClientConfig::new(uri), env))
+        Ok((env.client.on(ClientConfig::new(uri)), env))
     }
 
     /// The same env whose calls are made as the browser session whose bytes

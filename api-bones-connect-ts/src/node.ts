@@ -44,6 +44,7 @@ import {
   type RetryEvent,
 } from "./retry.js";
 import { makePreconditionInterceptor } from "./precondition.js";
+import { makeSdkClientInterceptor } from "./sdk-client.js";
 import { makeStreamKeepaliveInterceptor } from "./stream-keepalive.js";
 import { pinnedPeerTlsOptions, startWatcherSafe, type PeerPathRule, type PinnedPeer } from "@brefwiz/spiffe-client";
 import { clientTlsIdentityFor, WATCHER_ATTEMPTS, WorkloadIdentityError } from "./workload-identity.js";
@@ -253,6 +254,8 @@ export async function configureNodeConnectTransport(
 
   const interceptors: Interceptor[] = [
     ...(opts.interceptors ?? []).map(preparationMetadata),
+    // After the product interceptors: an identity they set is the one sent.
+    makeSdkClientInterceptor(),
     // Outermost of the core interceptors: nothing below it, a rotating
     // stream's legs included, ever reads a keepalive.
     makeStreamKeepaliveInterceptor(),

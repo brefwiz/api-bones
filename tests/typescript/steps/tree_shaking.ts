@@ -99,6 +99,7 @@ Then("the bundle imports nothing from Connect or protobuf", function (this: Tree
 
 Then("the bundle is smaller than {int} bytes", function (this: TreeShakingWorld, ceiling: number) {
   const size = Buffer.byteLength(this.bundle?.code ?? "");
+  process.stderr.write(`tree-shaking: bundle=${size} ceiling=${ceiling}\n`);
   assert.ok(size < ceiling, `the bundle is ${size} bytes, not under ${ceiling}`);
 });
 

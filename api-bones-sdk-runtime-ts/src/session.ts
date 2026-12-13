@@ -183,6 +183,10 @@ export interface SdkHost {
   readonly clientIdentity: SdkClientIdentity | null;
   /** The session's locale source; `null` when it names none. */
   readonly locale: (() => string | null | undefined) | null;
+  /** The version of the SDK package the client is of; absent when it states none. */
+  readonly sdkVersion?: string;
+  /** The entry of the runtime the client runs in. */
+  readonly sdkRuntime: "browser" | "node";
 }
 
 /** The raw I/O of `session`: a member it names, else the default of the entry, else none. */
@@ -212,9 +216,10 @@ function refused(why: string): BonesError {
  * so one session may back any number of clients and an ask the core abandons
  * leaves nothing behind. Whether a refresh renewed anything is the core's to
  * decide, by comparing what it sent with what the refresh answered. Spans go
- * to `sink`.
+ * to `sink`. `sdkVersion` is the version of the SDK package the client is of,
+ * which its calls report.
  */
-export function hostOf(session: SdkSession, sink: JsSpanSink): SdkHost {
+export function hostOf(session: SdkSession, sink: JsSpanSink, sdkVersion?: string): SdkHost {
   const source = session.credential;
   if (entryIsBrowser && session.cookieJar !== undefined) throw refused("a browser keeps its own cookies: a cookie jar is for a host that is not one");
   if (entryIsBrowser && session.clientIdentity !== undefined) throw refused("a browser presents its own certificates: a client identity is for a host that is not one");
@@ -226,6 +231,8 @@ export function hostOf(session: SdkSession, sink: JsSpanSink): SdkHost {
     cookieJar: session.cookieJar?.store ?? null,
     clientIdentity: session.clientIdentity ?? null,
     locale: session.locale?.bind(session) ?? null,
+    ...(sdkVersion === undefined ? {} : { sdkVersion }),
+    sdkRuntime: entryIsBrowser ? ("browser" as const) : ("node" as const),
   };
   if (typeof source === "object" && source !== null && typeof source[credentialAnswer] === "function") {
     // The core reads the peers through the host; the bytes pass through unread.

@@ -30,8 +30,8 @@ use api_bones_sdk::{
     SpanStatus, Traceparent, Tracer,
 };
 use api_bones_sdk_call_fixture::paging::{
-    Numbered, NumbersBody, header, numbered, numbers_body, paged_index, parts_response, unchanged,
-    widget, widget_response,
+    Numbered, NumbersBody, header, numbered, numbers_body, optional_header, paged_index,
+    parts_response, unchanged, widget, widget_response,
 };
 use api_bones_test_service_l2::{ApiBonesSdk, Number, Tick, Widget as L2Widget, WidgetPart};
 use brefwiz_cucumber_steps::WarmupPool;
@@ -45,6 +45,8 @@ use serde_json::Value;
 
 #[path = "steps/catalogs.rs"]
 mod catalogs;
+#[path = "steps/client_header.rs"]
+mod client_header;
 #[path = "steps/first_page.rs"]
 mod first_page;
 #[path = "steps/fleet.rs"]
@@ -108,6 +110,8 @@ struct Seen {
     baggage: Option<String>,
     /// The `accept-language` header; absent when the request carried none.
     accept_language: Option<String>,
+    /// The `x-client-sdk` header; absent when the request carried none.
+    client_sdk: Option<String>,
     timeout_ms: u64,
     /// The page size a list request asked for; zero for any other request or
     /// none asked.
@@ -277,12 +281,9 @@ impl Shared {
         lock(&self.seen).push(Seen {
             traceparent: header(ctx, "traceparent"),
             authorization: header(ctx, "authorization"),
-            baggage: ctx
-                .header("baggage")
-                .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned()),
-            accept_language: ctx
-                .header("accept-language")
-                .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned()),
+            baggage: optional_header(ctx, "baggage"),
+            accept_language: optional_header(ctx, "accept-language"),
+            client_sdk: optional_header(ctx, "x-client-sdk"),
             timeout_ms: header(ctx, "connect-timeout-ms")
                 .parse()
                 .unwrap_or_default(),
@@ -730,6 +731,8 @@ pub struct SdkCallWorld {
     refusal: Option<Error>,
     /// What the last static function or constant the caller used answered.
     static_answer: Option<u32>,
+    /// The session the opener package opened over the caller's jar.
+    opener_session: Option<String>,
     /// What the static rack's store answered when read back after it was given a value.
     rack_store_held: Option<Option<String>>,
     /// What the whole-message export answered to the eight fields it was sent.
@@ -2786,6 +2789,31 @@ async fn when_asks_the_opener_off_the_jars_origin(
     )
     .await
     .err();
+}
+
+#[when(
+    expr = "{string} asks through the opener package to open a session over a jar of the page origin of the server"
+)]
+async fn when_asks_the_opener_on_the_jars_origin(world: &mut SdkCallWorld, _name: String) {
+    let base_url = world.jar.base_url().await;
+    let env = jar::env_over_a_jar(&jar::origin_of(&base_url));
+    let opened = api_bones_test_service_opener::fixtures::open_session_over(base_url, env).await;
+    world.opener_session = Some(opened.expect("a session"));
+}
+
+#[then(expr = "{string} is answered the opener session")]
+fn is_answered_the_opener_session(world: &mut SdkCallWorld, _name: String) {
+    let opened = world.opener_session.as_ref().expect("a session was opened");
+    assert!(!opened.is_empty());
+}
+
+#[then("the server behind the opener session was named the SDK of this language")]
+async fn the_openers_server_was_named(world: &mut SdkCallWorld) {
+    let opened = world.opener_session.as_ref().expect("a session was opened");
+    assert!(!opened.is_empty());
+    let seen = world.jar.seen().await;
+    let named = seen.last().and_then(|last| last["client_sdk"].as_str());
+    assert_eq!(named, Some(client_header::identity_of_this_sdk().as_str()));
 }
 
 #[then(expr = "{string} is refused the opener session as invalid_argument")]

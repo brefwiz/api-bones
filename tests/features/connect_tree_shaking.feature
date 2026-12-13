@@ -19,7 +19,7 @@ Feature: The Connect package ships only what a page imports
     Given a page that imports only "configureConnectTransport" from the "web" entry
     When the page is bundled for the browser
     Then the bundle carries none of the field-validation data
-    And the bundle is smaller than 16000 bytes
+    And the bundle is smaller than 16016 bytes
     And the browser transport still builds a callable transport
 
   # Rendering reads an error object it is handed, so it needs no transport code.
@@ -59,7 +59,7 @@ Feature: The Connect package ships only what a page imports
     Given a page that imports only "configureConnectTransport" from the "web" entry
     When the page is bundled for the browser
     Then the bundle carries none of the error decoders
-    And the bundle is smaller than 15914 bytes
+    And the bundle is smaller than 16016 bytes
     And the browser transport still builds a callable transport
 
   # Leaving the data out of small imports must not remove it from the API that

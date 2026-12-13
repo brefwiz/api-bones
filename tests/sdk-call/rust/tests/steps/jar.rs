@@ -59,3 +59,13 @@ pub fn env_over_a_jar(origin: &str) -> CallEnv {
     let jar = CookieJar::new(origin).expect("the origin takes a jar");
     CallEnv::anonymous().with_cookie_jar(Some(jar))
 }
+
+/// The page origin of `base_url`.
+pub fn origin_of(base_url: &str) -> String {
+    let uri: http::Uri = base_url.parse().expect("the address is a URI");
+    format!(
+        "{}://{}",
+        uri.scheme_str().expect("a scheme"),
+        uri.authority().expect("an authority")
+    )
+}

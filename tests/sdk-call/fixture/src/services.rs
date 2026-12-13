@@ -23,8 +23,8 @@ use futures_util::stream;
 use http::{HeaderMap, HeaderValue};
 
 use crate::paging::{
-    Numbered, NumbersBody, header, numbered, numbers_body, paged_index, parts_response, unchanged,
-    widget_of_kind, widget_response_of_kind,
+    Numbered, NumbersBody, header, numbered, numbers_body, optional_header, paged_index,
+    parts_response, unchanged, widget_of_kind, widget_response_of_kind,
 };
 use crate::scenario::{
     Arrival, CSRF_HEADER, InFlight, RELAYED_HEADER, ROTATED_CSRF, Refusal, Registry,
@@ -65,9 +65,8 @@ async fn enter(
         method: request.method,
         authorization: header(ctx, "authorization"),
         traceparent: header(ctx, "traceparent"),
-        baggage: ctx
-            .header("baggage")
-            .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned()),
+        baggage: optional_header(ctx, "baggage"),
+        client_sdk: optional_header(ctx, "x-client-sdk"),
         timeout_ms: header(ctx, "connect-timeout-ms")
             .parse()
             .unwrap_or_default(),

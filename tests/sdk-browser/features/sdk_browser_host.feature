@@ -51,6 +51,7 @@ Feature: The TypeScript browser host provides storage, the cookie session and se
     Then the answer is the session that was opened
     And the second request carried the "bw_session" cookie
     And the second request carried no "Authorization" header
+    And the second request named an SDK running in the "browser" runtime
 
   @state:happy
   Scenario: A call on the public path carries no cookie and no caller header

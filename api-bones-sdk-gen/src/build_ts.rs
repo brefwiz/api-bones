@@ -449,6 +449,17 @@ fn compile_test_only(
         dir: Some(out.to_owned()),
     })?;
     tools.run(&Step {
+        what: "the package version of the test-only entry",
+        program: "node",
+        args: vec![
+            OsString::from("-e"),
+            OsString::from(wrapper_ts::package_version_script(&format!(
+                "{TEST_ONLY_DIR}/"
+            ))),
+        ],
+        dir: Some(out.to_owned()),
+    })?;
+    tools.run(&Step {
         what: "tsc of the test-only entry",
         program: "./node_modules/.bin/tsc",
         args: vec![
@@ -661,9 +672,10 @@ mod tests {
             .collect();
         assert_eq!(features, ["wasm,sdk-all", "wasm,sdk-all,seed"]);
         assert_eq!(
-            tools.whats()[tools.whats().len() - 3..],
+            tools.whats()[tools.whats().len() - 4..],
             [
                 "protoc-gen-es of the test-only entry",
+                "the package version of the test-only entry",
                 "tsc of the test-only entry",
                 "the module of the test-only entry",
             ]
@@ -776,6 +788,7 @@ mod tests {
                 "wasm-bindgen",
                 "wasm-opt",
                 "protoc-gen-es of the test-only entry",
+                "the package version of the test-only entry",
                 "tsc of the test-only entry",
                 "the module of the test-only entry"
             ]
@@ -876,8 +889,9 @@ mod tests {
             ("protoc-gen-es", 5),
             ("npm run build", 6),
             ("protoc-gen-es of the test-only entry", 10),
-            ("tsc of the test-only entry", 11),
-            ("the module of the test-only entry", 12),
+            ("the package version of the test-only entry", 11),
+            ("tsc of the test-only entry", 12),
+            ("the module of the test-only entry", 13),
         ] {
             let out = scratch("failing");
             with_lockfile(&out);

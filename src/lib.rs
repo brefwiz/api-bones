@@ -135,6 +135,8 @@ pub mod request_id;
 #[cfg(any(feature = "std", feature = "alloc"))]
 pub mod response;
 #[cfg(any(feature = "std", feature = "alloc"))]
+pub mod sdk_client;
+#[cfg(any(feature = "std", feature = "alloc"))]
 pub mod slug;
 #[cfg(all(any(feature = "std", feature = "alloc"), feature = "uuid"))]
 pub mod traceparent;

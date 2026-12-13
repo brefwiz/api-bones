@@ -67,6 +67,17 @@ sdk_surfaces:
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-connect"]
+  # Every request of the shared transport names an SDK: the caller's value, or
+  # the package's own.
+  connect-client-sdk-header:
+    contract: tests/features/connect_client_sdk_header.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones-transport, api-bones-connect]
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-connect"]
   # A caller with no SVID pins one exact SPIFFE ID against a committed trust
   # bundle. Both packages answer the same contract.
   connect-pinned-peer:
@@ -1027,7 +1038,20 @@ sdk_surfaces:
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-sdk-runtime"]
+  # The identity every generated SDK call names in `x-client-sdk`: the SDK's
+  # own, or the value the caller's credential carries under that name. A
+  # TypeScript SDK states its package version and its core formats the value.
+  client-sdk-header:
+    contract: tests/sdk-call/features/sdk_client_header.feature
+    targets:
+      rust: {delivery: package, packages: [api-bones-test-service-l2, api-bones-sdk, api-bones]}
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk", "@brefwiz/api-bones-sdk-runtime"]}
 internal_behavior_owners:
+  # The server side of the SDK identity header -- the parser and the
+  # version-bucket cap -- and the formatter are library code a server or an SDK
+  # core calls directly, not through a generated contract.
+  - paths: [src/sdk_client.rs]
+    feature: tests/features/client_sdk_header.feature
   # The sdk-call lane harness (testkit, lane runner, Rust reference steps) is
   # test infrastructure; no declared sdk_surface exposes it. From the contract's
   # feature the testkit cuts one canary per form of assertion, which ends with a
@@ -1436,6 +1460,34 @@ generator tests `a_call_trace_carries_baggage_and_prints_its_keys_only` and
 Swift: `tests/swift/GeneratedListSmokeTest.swift` (`ci-swift-sdk-smoke`) calls
 `getWidget` under `CallTrace(baggage:)` and reads back the bounded header the
 test service saw.
+
+## Client SDK header
+
+An SDK client states what it is in one request header,
+`x-client-sdk: <language>/<semver>;core=<semver>;runtime=<runtime>` (ASCII, at
+most 128 bytes; language `rust` or `typescript`, runtime `native`, `browser` or
+`node`). `api_bones::sdk_client` owns the header name, the value, the formatter,
+the parser and the bound on version buckets (64 `major.minor` buckets per
+language per process, then `other`). Parsing never fails a request: no header is
+`unknown`, anything malformed, oversized or unlisted is `other`, and the raw
+value is never logged.
+
+The value is self-reported. It is never an authorization, rate-limit-key or
+routing input.
+
+Generated clients send the value without any product code: the config
+`CallEnv::at` returns carries it, and a product value inserted over it or sent
+as a header of a call replaces it. A native caller reports
+`rust/<S>;core=<S>;runtime=native`, `S` the version of `api-bones-sdk`. A
+TypeScript SDK reports `typescript/<P>;core=<C>;runtime=<node|browser>` from
+what its host states: `P` the version of the wrapper package, `C` the version of
+the product's core crate, which the generated wasm glue writes, and the entry of
+the runtime that was loaded. A host that states less is reported as a native
+caller. A request that reaches the native HTTP transport naming no SDK is sent
+as `rust/<T>;core=<T>;runtime=native`, `T` the version of
+`api-bones-transport`; a value the request carries is never replaced. Counting
+the value on a server and recording a sighting once a request
+has been authenticated belong to service-kit; api-bones records nothing.
 
 ## Node call routing
 

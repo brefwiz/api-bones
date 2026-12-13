@@ -63,6 +63,7 @@ mod browser {
     use super::{unanswered, unreadable};
     use crate::boundary::credential_read;
     use crate::call::jar::JarCell;
+    use crate::call::stamp::ClientStamp;
     use crate::call::web_signals::WebSignals;
     use crate::call::{CallEnv, HostStore, Notify, Restated, StoreFault, StoreScope};
     use crate::error::HostUnavailable;
@@ -461,7 +462,8 @@ mod browser {
         /// `unauthenticated()` is told of each end once. Every call of the env shares the instance's one
         /// revision cache, in the caller's own slot. `locale()` names the
         /// language of [`CallEnv::with_locale`]. `navigate(href)` serves
-        /// [`CallEnv::navigate`]. Bind the env to its
+        /// [`CallEnv::navigate`]. `sdkVersion`, `sdkCore` and `sdkRuntime`
+        /// name the SDK the calls say they are. Bind the env to its
         /// server with [`CallEnv::at`] before listing.
         #[must_use]
         pub fn from_host(host: JsValue) -> Self {
@@ -491,6 +493,16 @@ mod browser {
             let stating = host.clone();
             let restated: Restated = Arc::new(move |()| client_identity(&stating));
             let signals = WebSignals::new(host.clone(), durable, Arc::clone(&notify));
+            let member = |name: &str| {
+                Reflect::get(&host, &JsValue::from_str(name))
+                    .ok()
+                    .and_then(|value| value.as_string())
+            };
+            let client = ClientStamp::stated(
+                member("sdkVersion").as_deref(),
+                member("sdkCore").as_deref(),
+                member("sdkRuntime").as_deref(),
+            );
             let speaking = host.clone();
             let moving = host.clone();
             let env = Self::hosted(
@@ -509,6 +521,7 @@ mod browser {
                 None => env,
             };
             env.restated = Some(restated);
+            env.client = client;
             // A source that throws or answers anything but text names none.
             let env = env.with_locale(move || {
                 let answer = function(&speaking, "locale")?.call0(&speaking).ok()?;

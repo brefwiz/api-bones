@@ -7,6 +7,8 @@
 
 import assert from "node:assert/strict";
 
+import { readFileSync } from "node:fs";
+
 import { Then, When } from "@cucumber/cucumber";
 import { envAnswer, init, openSessionOver } from "@brefwiz/api-bones-test-service-opener";
 import { cookieJar } from "@brefwiz/api-bones-test-service-sdk";
@@ -33,6 +35,38 @@ When("{string} asks through the opener package to open a session over a jar of t
     () => assert.fail("the session is refused"),
     (error: unknown) => error,
   );
+});
+
+/** What the When of an opened session hands its Then steps. */
+interface OpenerSessionWorld extends SdkCallWorld {
+  openerSession?: string;
+}
+
+const TESTS = new URL("../../../", import.meta.url);
+
+/** The identity of the opener package: its own version and its core crate's. */
+function identityOfTheOpener(): string {
+  const manifest = new URL("../api-bones-test-service-opener-ts/package.json", TESTS);
+  const { version } = JSON.parse(readFileSync(manifest, "utf8")) as { version: string };
+  const core = /^version = "([^"]+)"/m.exec(readFileSync(new URL("l2-opener/Cargo.toml", TESTS), "utf8"))?.[1];
+  assert.ok(core, "the core crate states its version");
+  return `typescript/${version};core=${core};runtime=node`;
+}
+
+When("{string} asks through the opener package to open a session over a jar of the page origin of the server", async function (this: OpenerSessionWorld, _name: string) {
+  await init();
+  const session = await openSessionOver(this.provider.url, { cookieJar: cookieJar(new URL(this.provider.url).origin) });
+  this.openerSession = session;
+});
+
+Then("{string} is answered the opener session", function (this: OpenerSessionWorld, _name: string) {
+  // The first session the scenario's server opens.
+  assert.equal(this.openerSession, "s1");
+});
+
+Then("the server behind the opener session was named the SDK of this language", async function (this: OpenerSessionWorld) {
+  assert.ok(this.openerSession, "a session was opened");
+  assert.equal((await this.provider.seen()).at(-1)?.clientSdk, identityOfTheOpener());
 });
 
 Then("{string} is refused the opener session as invalid_argument", function (this: SdkCallWorld, _name: string) {

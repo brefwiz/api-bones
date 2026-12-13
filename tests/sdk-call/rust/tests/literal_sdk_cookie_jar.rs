@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 #[path = "steps/jar.rs"]
 mod jar;
 
-use jar::{JarServer, env_over_a_jar};
+use jar::{JarServer, env_over_a_jar, origin_of};
 
 #[derive(Default, World)]
 struct JarWorld {
@@ -64,16 +64,6 @@ impl JarWorld {
             .await
             .expect("the fixture takes the script");
     }
-}
-
-/// The origin of the server at `base_url`.
-fn origin_of(base_url: &str) -> String {
-    let uri: http::Uri = base_url.parse().expect("the address is a URI");
-    format!(
-        "{}://{}",
-        uri.scheme_str().expect("a scheme"),
-        uri.authority().expect("an authority")
-    )
 }
 
 /// The origin of the server at `base_url`, stated as an https one.

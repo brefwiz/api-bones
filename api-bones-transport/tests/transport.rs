@@ -654,6 +654,42 @@ async fn no_replay_past_the_deadline() {
     assert_eq!(server.attempts("late").len(), 1);
 }
 
+/// The `x-client-sdk` values of the one request the server saw.
+fn named_sdks(server: &Server) -> Vec<String> {
+    let seen = server.headers();
+    assert_eq!(seen.len(), 1);
+    seen[0]
+        .get_all("x-client-sdk")
+        .iter()
+        .map(|value| value.to_str().expect("ASCII").to_owned())
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_that_names_no_sdk_is_sent_naming_the_transport() {
+    let server = Server::start(Policy::Answer).await;
+    let sent = request(&server.uri("http"), "bare", None);
+    let status = call(&HttpTransport::h2c(), sent).await;
+    assert_eq!(status.expect("served"), 200);
+    let own = env!("CARGO_PKG_VERSION");
+    assert_eq!(
+        named_sdks(&server),
+        [format!("rust/{own};core={own};runtime=native")]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_sdk_a_request_names_is_kept() {
+    let server = Server::start(Policy::Answer).await;
+    let mut sent = request(&server.uri("http"), "named", None);
+    let value = "rust/9.9.9;core=8.8.8;runtime=native";
+    sent.headers_mut()
+        .insert("x-client-sdk", http::HeaderValue::from_static(value));
+    let status = call(&HttpTransport::h2c(), sent).await;
+    assert_eq!(status.expect("served"), 200);
+    assert_eq!(named_sdks(&server), [value]);
+}
+
 fn with_deadline(mut request: Request<ClientBody>, within: Duration) -> Request<ClientBody> {
     request
         .extensions_mut()

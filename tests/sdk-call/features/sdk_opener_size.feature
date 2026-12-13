@@ -7,7 +7,7 @@ Feature: The opener package commits the size of the module it ships
 
   @state:happy
   Scenario: The opener answers its call with a module of the committed size
-    Given the peer SDK opened as "ada" in "acme"
+    Given a peer SDK caller "ada" in "acme"
     When the caller asks the peer SDK who the caller is
     Then the server read the bearer of "ada" in "acme" on "WhoAmI"
     And the opener package ships a module within 1 percent of the size it commits

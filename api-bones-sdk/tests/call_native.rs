@@ -2429,3 +2429,56 @@ mod body_failure_facts {
         assert_eq!(error.wire(), Some(&facts));
     }
 }
+
+/// What the transport sends as the SDK of the calls of a bound env.
+mod client_header_wire {
+    use api_bones::sdk_client::SDK_CLIENT_HEADER;
+    use api_bones_sdk::call::CallEnv;
+    use api_bones_transport::HttpTransport;
+    use bytes::Bytes;
+    use connectrpc::client::{ClientTransport as _, full_body};
+    use tokio::net::TcpListener;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_identity_of_a_bound_env_is_the_only_one_sent() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
+        let addr = listener.local_addr().expect("an address");
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.expect("a connection");
+            let mut connection = h2::server::handshake(socket).await.expect("h2");
+            let (request, mut respond) = connection
+                .accept()
+                .await
+                .expect("a request")
+                .expect("its head");
+            respond
+                .send_response(http::Response::new(()), true)
+                .expect("answered");
+            // The answer is written only while the connection is polled.
+            tokio::spawn(async move { while connection.accept().await.is_some() {} });
+            request
+                .headers()
+                .get_all(SDK_CLIENT_HEADER)
+                .iter()
+                .map(|value| value.to_str().expect("ASCII").to_owned())
+                .collect::<Vec<_>>()
+        });
+
+        let (config, _) = CallEnv::anonymous()
+            .at(&format!("http://{addr}"))
+            .expect("a URI");
+        let mut request = http::Request::post(format!("http://{addr}/pkg.Service/Method"))
+            .body(full_body(Bytes::new()))
+            .expect("a request");
+        request
+            .headers_mut()
+            .extend(config.default_headers().clone());
+        HttpTransport::h2c().send(request).await.expect("answered");
+
+        let own = env!("CARGO_PKG_VERSION");
+        assert_eq!(
+            server.await.expect("the server read the request"),
+            [format!("rust/{own};core={own};runtime=native")]
+        );
+    }
+}

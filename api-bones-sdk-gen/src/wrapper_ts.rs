@@ -228,6 +228,22 @@ pub(crate) fn copy_module_script(root: &str, glue: &str) -> String {
     )
 }
 
+/// The module, beside the other sources, that states the version of the package
+/// being compiled. The pre-scripts of the manifest write it from
+/// `package.json`, and it is not tracked.
+const VERSION_MODULE: &str = "sdk-package-version.generated";
+
+/// The constant [`VERSION_MODULE`] exports.
+const VERSION_CONST: &str = "SDK_PACKAGE_VERSION";
+
+/// The script that writes [`VERSION_MODULE`] into the sources of the entry at
+/// `root`, empty or ending in `/`, from the `version` of the manifest.
+pub(crate) fn package_version_script(root: &str) -> String {
+    format!(
+        "const fs=require('fs');const {{version}}=JSON.parse(fs.readFileSync('package.json','utf8'));fs.mkdirSync('{root}{SOURCE_DIR}',{{recursive:true}});fs.writeFileSync('{root}{SOURCE_DIR}/{VERSION_MODULE}.ts','export const {VERSION_CONST}: string = '+JSON.stringify(version)+';\\n')"
+    )
+}
+
 /// The files of one entry over the already scoped `model`.
 fn render(model: &Model, package: &Package, contract: &Contract) -> anyhow::Result<Vec<File>> {
     let document = l2_methods(
@@ -264,6 +280,10 @@ fn render(model: &Model, package: &Package, contract: &Contract) -> anyhow::Resu
             tsconfig(model.clients.iter().any(|client| client.object)),
         ),
         ("l2-methods.json".to_owned(), document.to_json()),
+        (
+            format!("{SOURCE_DIR}/.gitignore"),
+            format!("{VERSION_MODULE}.ts\n"),
+        ),
         (format!("{SOURCE_DIR}/types.ts"), types_ts(&package.license)),
         (format!("{SOURCE_DIR}/errors.ts"), errors),
         (format!("{SOURCE_DIR}/init.ts"), init_ts(package, &glue)),
@@ -470,6 +490,22 @@ fn side_effects(glue: &str) -> [String; 4] {
     ]
 }
 
+/// The scripts of the manifest. Every script that compiles the sources writes
+/// [`VERSION_MODULE`] first, so it carries the version the package has then.
+fn scripts(glue: &str) -> serde_json::Value {
+    let version = format!("node -e \"{}\"", package_version_script(""));
+    let build = format!(
+        "tsc -p tsconfig.json && node -e \"{}\"",
+        copy_module_script("", glue)
+    );
+    serde_json::json!({
+        "prebuild": version,
+        "pretest": version,
+        "pretypecheck": version,
+        "build": build
+    })
+}
+
 /// The manifest of the package. The runtime is a peer dependency, so the app
 /// and the wrapper share one runtime instance. Built inside the api-bones tree
 /// (`runtime` is a `file:` link) the link is a dev dependency and the peer range
@@ -519,7 +555,7 @@ fn manifest(package: &Package, model: &Model, glue: &str, runtime: &str) -> Stri
         "files": published_files(&exports),
         "exports": exports,
         "sideEffects": side_effects(glue),
-        "scripts": { "build": format!("tsc -p tsconfig.json && node -e \"{}\"", copy_module_script("", glue)) },
+        "scripts": scripts(glue),
         "dependencies": dependencies,
         "peerDependencies": peers,
         "devDependencies": dev
@@ -1690,7 +1726,7 @@ fn method_ts(
     let call = format!("{receiver}.{wasm_name}");
     let ctx = "const ctx = callCtx(opts?.signal);\n    ";
     let env = if takes_env {
-        ", hostOf({ ...browserBffSession(), ...(opts?.cookieJar && { cookieJar: opts.cookieJar }) }, sink)"
+        ", hostOf({ ...browserBffSession(), ...(opts?.cookieJar && { cookieJar: opts.cookieJar }) }, sink, SDK_PACKAGE_VERSION)"
     } else {
         ""
     };
@@ -1837,7 +1873,8 @@ const STATIC_DOC: &str =
 
 /// The identifiers `client.ts` and the entry of the package already use, which
 /// a static export cannot take.
-const TAKEN: [&str; 35] = [
+const TAKEN: [&str; 36] = [
+    VERSION_CONST,
     "sealRedacted",
     "Redactions",
     "REDACTIONS",
@@ -2215,7 +2252,7 @@ fn opened(method: Method, object: &str, entry: &str, sdk: &str) -> Method {
 fn client_opener(ty: &str, options_ty: &str, built: &str) -> (String, String) {
     let signature = format!("static open(session: SdkSession, opts?: {options_ty}): {ty}");
     let text = format!(
-        "\n  /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. {STATIC_DOC} */\n  {signature} {{\n    loaded();\n    const baseUrl = opts?.baseUrl ?? pageOrigin();\n    try {{\n      const host = hostOf(session, sink);\n      return {built};\n    }} catch (rejection) {{\n      throw mapError(rejection);\n    }}\n  }}\n"
+        "\n  /** This client alone, opened as `session` says; the base address is the page's own origin when omitted. {STATIC_DOC} */\n  {signature} {{\n    loaded();\n    const baseUrl = opts?.baseUrl ?? pageOrigin();\n    try {{\n      const host = hostOf(session, sink, SDK_PACKAGE_VERSION);\n      return {built};\n    }} catch (rejection) {{\n      throw mapError(rejection);\n    }}\n  }}\n"
     );
     (text, format!("  {signature};\n"))
 }
@@ -2556,7 +2593,7 @@ fn client_ts(
         "/** Every client of the service, opened from one session. */\nexport interface {sdk} {{\n{fields}{root_signatures}}}\n"
     );
     let entry_fn = format!(
-        "\n/** Opens every client of the service as `session` says, all over one host; the base address is the page's own origin when omitted. */\nexport async function {entry}(session: SdkSession, opts?: {options_ty}): Promise<{sdk}> {{\n  const baseUrl = opts?.baseUrl ?? pageOrigin();\n  await init();\n  try {{\n    const host = hostOf(session, sink);\n    return {{\n{construct}{root_members}    }};\n  }} catch (rejection) {{\n    throw mapError(rejection);\n  }}\n}}\n"
+        "\n/** Opens every client of the service as `session` says, all over one host; the base address is the page's own origin when omitted. */\nexport async function {entry}(session: SdkSession, opts?: {options_ty}): Promise<{sdk}> {{\n  const baseUrl = opts?.baseUrl ?? pageOrigin();\n  await init();\n  try {{\n    const host = hostOf(session, sink, SDK_PACKAGE_VERSION);\n    return {{\n{construct}{root_members}    }};\n  }} catch (rejection) {{\n    throw mapError(rejection);\n  }}\n}}\n"
     );
     let redactions = wrapper_redaction::table(imports.redacted.values());
     let mut client = header(&package.license);
@@ -2632,6 +2669,16 @@ fn client_ts(
         client = client.replacen(
             "import {\n  callCtx,",
             "import type { MessageInitShape } from \"@bufbuild/protobuf\";\nimport {\n  callCtx,",
+            1,
+        );
+    }
+    // Only a client that builds a host states the version of its package.
+    if client.contains(VERSION_CONST) {
+        client = client.replacen(
+            "import type { CallOptions, ListOptions } from \"./types.js\";\n",
+            &format!(
+                "import type {{ CallOptions, ListOptions }} from \"./types.js\";\nimport {{ {VERSION_CONST} }} from \"./{VERSION_MODULE}.js\";\n"
+            ),
             1,
         );
     }
@@ -3466,6 +3513,9 @@ mod tests {
         assert_eq!(document["files"], serde_json::json!(["dist"]));
     }
 
+    /// The pre-script the manifest writes the version module with, spelled out.
+    const VERSION_PRE_SCRIPT: &str = "node -e \"const fs=require('fs');const {version}=JSON.parse(fs.readFileSync('package.json','utf8'));fs.mkdirSync('src/generated',{recursive:true});fs.writeFileSync('src/generated/sdk-package-version.generated.ts','export const SDK_PACKAGE_VERSION: string = '+JSON.stringify(version)+';\\n')\"";
+
     /// The manifest the engine writes for `license` and `registry`, spelled out.
     fn expected_manifest(license: &str, access: &str) -> serde_json::Value {
         serde_json::json!({
@@ -3486,7 +3536,12 @@ mod tests {
                 "./dist/generated-l2/error-catalogs/*",
                 "./dist/generated-l2/snippets/**"
             ],
-            "scripts": { "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs');for (const f of ['c.js','c_bg.wasm']) fs.copyFileSync('src/generated/'+f,'dist/generated-l2/'+f);const s='src/generated/snippets';if(fs.existsSync(s))fs.cpSync(s,'dist/generated-l2/snippets',{recursive:true})\"" },
+            "scripts": {
+                "prebuild": VERSION_PRE_SCRIPT,
+                "pretest": VERSION_PRE_SCRIPT,
+                "pretypecheck": VERSION_PRE_SCRIPT,
+                "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs');for (const f of ['c.js','c_bg.wasm']) fs.copyFileSync('src/generated/'+f,'dist/generated-l2/'+f);const s='src/generated/snippets';if(fs.existsSync(s))fs.cpSync(s,'dist/generated-l2/snippets',{recursive:true})\""
+            },
             "dependencies": {
                 "@bufbuild/protobuf": PROTOBUF_ES_RANGE,
                 "@opentelemetry/api": ">=1.9.0 <1.10.0"
@@ -4475,7 +4530,7 @@ impl Grants {
         let proto = PROTO.to_owned();
         let files = generated(&source, &proto).expect("generated");
         let client = &files["src/generated/client.ts"];
-        let host = "hostOf({ ...browserBffSession(), ...(opts?.cookieJar && { cookieJar: opts.cookieJar }) }, sink)";
+        let host = "hostOf({ ...browserBffSession(), ...(opts?.cookieJar && { cookieJar: opts.cookieJar }) }, sink, SDK_PACKAGE_VERSION)";
         assert!(client.contains("export function envReady(opts?: EnvReadyOptions): boolean {"));
         assert!(client.contains(&format!(", {host});")), "{client}");
         assert!(
@@ -5132,13 +5187,24 @@ mod other { #[export(sync)] pub fn size() -> u32 { body() } }
 
     #[test]
     fn the_entry_opens_every_client_from_one_session_and_clients_have_no_create() {
-        let client = client();
+        let files = generated(WIDGETS, PROTO).expect("generated");
+        let client = &files["src/generated/client.ts"];
         assert!(!client.contains("static create"));
         assert!(client.contains(
             "export async function svcSdk(session: SdkSession, opts?: SvcSdkOptions): Promise<SvcSdk> {"
         ));
         assert!(client.contains("const baseUrl = opts?.baseUrl ?? pageOrigin();"));
-        assert!(client.contains("const host = hostOf(session, sink);\n    return {"));
+        assert!(
+            client
+                .contains("const host = hostOf(session, sink, SDK_PACKAGE_VERSION);\n    return {")
+        );
+        assert!(client.contains(
+            "import { SDK_PACKAGE_VERSION } from \"./sdk-package-version.generated.js\";"
+        ));
+        assert_eq!(
+            files["src/generated/.gitignore"],
+            "sdk-package-version.generated.ts\n"
+        );
         assert!(client.contains(
             "widgets: new Widgets(svc__Widgets.svc__Widgets__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),"
         ));

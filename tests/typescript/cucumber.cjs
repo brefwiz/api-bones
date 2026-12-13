@@ -11,6 +11,7 @@
 // The locale contract is TypeScript-only: it is the viewer's choice on a page.
 // The test service preflight contract is TypeScript-only: the Rust test service serves no browser page.
 // The package-build contract is TypeScript-only: wasm-bindgen snippets exist only in a JavaScript package.
+// The client SDK header contract is answered by both lanes.
 // The error-info, retry-after, CSRF replay-rule, pinned-peer, field-labels and stream-rotation, stream-keepalive, error-localization and wire-facts contracts are answered by both lanes.
 module.exports = {
   default: {
@@ -49,6 +50,7 @@ module.exports = {
       "../features/connect_locale.feature",
       "../features/connect_wire_facts.feature",
       "../features/generated_package_build.feature",
+      "../features/connect_client_sdk_header.feature",
     ],
     import: [
       "steps/retry_eligibility.ts",
@@ -83,6 +85,7 @@ module.exports = {
       "steps/locale.ts",
       "steps/wire_facts.ts",
       "steps/generated_package_build.ts",
+      "steps/client_sdk_header.ts",
     ],
     strict: true,
     // The summary formatter on stderr prints each failing scenario and its

@@ -9,7 +9,7 @@ use brefwiz_cucumber_steps::Refusals;
 use cucumber::{World, given, then, when};
 use serde_json::Value;
 
-use crate::jar::{JarServer, env_over_a_jar};
+use crate::jar::{JarServer, env_over_a_jar, origin_of};
 
 /// What one scenario holds: the lobby, the desk opened over it and what each
 /// answered.
@@ -31,16 +31,6 @@ impl std::fmt::Debug for DeskWorld {
             .field("jar", &self.jar)
             .finish_non_exhaustive()
     }
-}
-
-/// The origin of the server at `base_url`.
-fn origin_of(base_url: &str) -> String {
-    let uri: http::Uri = base_url.parse().expect("the address is a URI");
-    format!(
-        "{}://{}",
-        uri.scheme_str().expect("a scheme"),
-        uri.authority().expect("an authority")
-    )
 }
 
 #[given("the caller holds a lobby of the SDK over a cookie jar of their own")]

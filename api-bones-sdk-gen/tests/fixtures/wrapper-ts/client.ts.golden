@@ -21,6 +21,7 @@ import { api_bones__DeskClient, api_bones__EventsClient, api_bones__HeldCredenti
 import { init, loaded, WRAPPER_BOUNDARY } from "./init.js";
 import { listCall } from "./pages.js";
 import type { CallOptions, ListOptions } from "./types.js";
+import { SDK_PACKAGE_VERSION } from "./sdk-package-version.generated.js";
 import { WatchArgsSchema, type WatchArgs } from "./proto/contract/sdk/v1/events_pb.js";
 import { ClampArgsSchema, DoubledArgsSchema, EightFieldsSchema, ListNumbersArgsSchema, NumberSchema as contract_sdk_v1_NumberSchema, NumbersOptionsSchema, type ClampArgs, type DoubledArgs, type EightFields, type ListNumbersArgs, type Number as contract_sdk_v1_Number, type NumbersOptions } from "./proto/contract/sdk/v1/numbers_pb.js";
 import { BatchGetWidgetsArgsSchema, ClaimWidgetArgsSchema, ConnectSqlArgsSchema, GetWidgetArgsSchema, HoldCredentialArgsSchema, HoldPinnedCredentialArgsSchema, KindIsArgsSchema, ListWidgetPartsArgsSchema, MovePageToArgsSchema, OpenViewArgsSchema, QuerySqlArgsSchema, ReadArgsSchema, ReadCardArgsSchema, ReadWithinArgsSchema, RecalledWidgetNameArgsSchema, RememberDraftArgsSchema, RememberWidgetArgsSchema, RepinArgsSchema, SqlCellsSchema, SqlOutcomeSchema, UnclaimWidgetArgsSchema, WidgetPartSchema, type BatchGetWidgetsArgs, type ClaimWidgetArgs, type ConnectSqlArgs, type GetWidgetArgs, type HoldCredentialArgs, type HoldPinnedCredentialArgs, type KindIsArgs, type ListWidgetPartsArgs, type MovePageToArgs, type OpenViewArgs, type QuerySqlArgs, type ReadArgs, type ReadCardArgs, type ReadWithinArgs, type RecalledWidgetNameArgs, type RememberDraftArgs, type RememberWidgetArgs, type RepinArgs, type SqlCells, type SqlOutcome, type UnclaimWidgetArgs, type WidgetPart } from "./proto/contract/sdk/v1/widgets_pb.js";
@@ -129,7 +130,7 @@ export class NumbersClient {
     loaded();
     const baseUrl = opts?.baseUrl ?? pageOrigin();
     try {
-      const host = hostOf(session, sink);
+      const host = hostOf(session, sink, SDK_PACKAGE_VERSION);
       return new NumbersClient(api_bones__NumbersClient.api_bones__NumbersClient__new(baseUrl, host, toBinary(NumbersOptionsSchema, create(NumbersOptionsSchema, { defaultPageSize: opts?.defaultPageSize })), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));
     } catch (rejection) {
       throw mapError(rejection);
@@ -303,7 +304,7 @@ export class WidgetsClient {
     loaded();
     const baseUrl = opts?.baseUrl ?? pageOrigin();
     try {
-      const host = hostOf(session, sink);
+      const host = hostOf(session, sink, SDK_PACKAGE_VERSION);
       return new WidgetsClient(api_bones__WidgetsClient.api_bones__WidgetsClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));
     } catch (rejection) {
       throw mapError(rejection);
@@ -537,7 +538,7 @@ export class EventsClient {
     loaded();
     const baseUrl = opts?.baseUrl ?? pageOrigin();
     try {
-      const host = hostOf(session, sink);
+      const host = hostOf(session, sink, SDK_PACKAGE_VERSION);
       return new EventsClient(api_bones__EventsClient.api_bones__EventsClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));
     } catch (rejection) {
       throw mapError(rejection);
@@ -711,7 +712,7 @@ export class SessionClient {
     loaded();
     const baseUrl = opts?.baseUrl ?? pageOrigin();
     try {
-      const host = hostOf(session, sink);
+      const host = hostOf(session, sink, SDK_PACKAGE_VERSION);
       return new SessionClient(api_bones__SessionClient.api_bones__SessionClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));
     } catch (rejection) {
       throw mapError(rejection);
@@ -744,7 +745,7 @@ export class LobbyClient {
     loaded();
     const baseUrl = opts?.baseUrl ?? pageOrigin();
     try {
-      const host = hostOf(session, sink);
+      const host = hostOf(session, sink, SDK_PACKAGE_VERSION);
       return new LobbyClient(api_bones__LobbyClient.api_bones__LobbyClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));
     } catch (rejection) {
       throw mapError(rejection);
@@ -776,7 +777,7 @@ export class DeskClient {
     loaded();
     const baseUrl = opts?.baseUrl ?? pageOrigin();
     try {
-      const host = hostOf(session, sink);
+      const host = hostOf(session, sink, SDK_PACKAGE_VERSION);
       return new DeskClient(api_bones__DeskClient.api_bones__DeskClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY));
     } catch (rejection) {
       throw mapError(rejection);
@@ -916,7 +917,7 @@ export async function apiBonesSdk(session: SdkSession, opts?: ApiBonesSdkOptions
   const baseUrl = opts?.baseUrl ?? pageOrigin();
   await init();
   try {
-    const host = hostOf(session, sink);
+    const host = hostOf(session, sink, SDK_PACKAGE_VERSION);
     return {
       numbersClient: new NumbersClient(api_bones__NumbersClient.api_bones__NumbersClient__new(baseUrl, host, toBinary(NumbersOptionsSchema, create(NumbersOptionsSchema, { defaultPageSize: opts?.defaultPageSize })), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),
       widgetsClient: new WidgetsClient(api_bones__WidgetsClient.api_bones__WidgetsClient__new(baseUrl, host, new Uint8Array(0), WRAPPER_BOUNDARY, RUNTIME_BOUNDARY)),

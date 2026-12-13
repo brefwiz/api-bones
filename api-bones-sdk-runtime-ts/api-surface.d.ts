@@ -3419,6 +3419,10 @@ export interface SdkHost {
     readonly clientIdentity: SdkClientIdentity | null;
     /** The session's locale source; `null` when it names none. */
     readonly locale: (() => string | null | undefined) | null;
+    /** The version of the SDK package the client is of; absent when it states none. */
+    readonly sdkVersion?: string;
+    /** The entry of the runtime the client runs in. */
+    readonly sdkRuntime: "browser" | "node";
 }
 /**
  * The host object of one client built from `session`. It answers the core's
@@ -3427,9 +3431,10 @@ export interface SdkHost {
  * so one session may back any number of clients and an ask the core abandons
  * leaves nothing behind. Whether a refresh renewed anything is the core's to
  * decide, by comparing what it sent with what the refresh answered. Spans go
- * to `sink`.
+ * to `sink`. `sdkVersion` is the version of the SDK package the client is of,
+ * which its calls report.
  */
-export declare function hostOf(session: SdkSession, sink: JsSpanSink): SdkHost;
+export declare function hostOf(session: SdkSession, sink: JsSpanSink, sdkVersion?: string): SdkHost;
 /** The origin of the page the code runs in, where a client's base address defaults to. */
 export declare function pageOrigin(): string;
 // ===== ./spans.d.ts =====

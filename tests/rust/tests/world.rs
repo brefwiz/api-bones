@@ -227,6 +227,22 @@ pub struct CsrfReplayWorld {
 
 brefwiz_cucumber_steps::refusal_ledger!(CsrfReplayWorld, refusals);
 
+/// One request's identity header, what a server reads out of it, and the
+/// version buckets that server has already admitted.
+#[derive(Debug, Default, World)]
+pub struct ClientSdkHeaderWorld {
+    /// Language, version, core version and runtime of the SDK under test.
+    pub sdk: Option<[String; 4]>,
+    pub header: Option<String>,
+    pub cap: api_bones::sdk_client::BucketCap,
+    pub read: Option<api_bones::sdk_client::ClientIdentity>,
+    pub formatted: Option<Result<String, api_bones::sdk_client::InvalidSdkVersion>>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
+}
+
+brefwiz_cucumber_steps::refusal_ledger!(ClientSdkHeaderWorld, refusals);
+
 /// A test certificate authority.
 pub struct Authority {
     pub cert: rcgen::Certificate,

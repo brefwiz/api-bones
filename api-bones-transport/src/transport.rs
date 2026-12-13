@@ -490,6 +490,15 @@ impl HttpTransport {
     }
 }
 
+/// What a request that names no SDK is sent naming: this transport.
+const OWN_IDENTITY: &str = concat!(
+    "rust/",
+    env!("CARGO_PKG_VERSION"),
+    ";core=",
+    env!("CARGO_PKG_VERSION"),
+    ";runtime=native"
+);
+
 impl fmt::Debug for HttpTransport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("HttpTransport")
@@ -575,6 +584,9 @@ impl ClientTransport for HttpTransport {
             return Box::pin(std::future::ready(Err(refusal)));
         }
         let (mut head, body) = request.into_parts();
+        head.headers
+            .entry(api_bones::sdk_client::SDK_CLIENT_HEADER)
+            .or_insert_with(|| http::HeaderValue::from_static(OWN_IDENTITY));
         if self.mode == Mode::Anchored {
             crate::strip_identifying(&mut head.headers);
             // Past the checks above, a pinned request is on an anchored send.

@@ -795,6 +795,7 @@ fn class_items_of(
                             #private::check_boundary(wrapper, runtime)?;
                             let __options = options.to_vec();
                             #options
+                            #private::stamp_core(&host, ::core::env!("CARGO_PKG_VERSION"));
                             <#self_ty>::from_host(base_url, host #options_arg)
                                 .map_err(::core::convert::Into::<::api_bones_sdk::Error>::into)
                         })()
@@ -1247,7 +1248,10 @@ impl Shell<'_> {
     fn call_args(&self) -> Vec<TokenStream> {
         let mut args = self.written_args();
         if self.function.takes_env() {
-            args.push(quote!(::api_bones_sdk::call::CallEnv::from_host(__env)));
+            args.push(quote!({
+                ::api_bones_sdk::__private::stamp_core(&__env, ::core::env!("CARGO_PKG_VERSION"));
+                ::api_bones_sdk::call::CallEnv::from_host(__env)
+            }));
         }
         args
     }
@@ -2046,7 +2050,7 @@ mod tests {
     #[test]
     fn a_constructor_refuses_a_stale_boundary_then_throws_the_call_error_bytes() {
         let text = text();
-        assert!(text.contains("(||->::core::result::Result<NumbersClient,::api_bones_sdk::Error>{::api_bones_sdk::__private::check_boundary(wrapper,runtime)?;let__options=options.to_vec();::api_bones_sdk::__private::no_options(&__options)?;<NumbersClient>::from_host(base_url,host).map_err(::core::convert::Into::<::api_bones_sdk::Error>::into)})().map(|__client|Self{inner:::std::sync::Arc::new(__client)}).map_err(|__error|::api_bones_sdk::__private::wasm_bindgen::JsValue::from(::api_bones_sdk::__private::js_sys::Uint8Array::from(::api_bones_sdk::__private::encode_call_error(&__error).as_slice())))"), "{text}");
+        assert!(text.contains("(||->::core::result::Result<NumbersClient,::api_bones_sdk::Error>{::api_bones_sdk::__private::check_boundary(wrapper,runtime)?;let__options=options.to_vec();::api_bones_sdk::__private::no_options(&__options)?;::api_bones_sdk::__private::stamp_core(&host,::core::env!(\"CARGO_PKG_VERSION\"));<NumbersClient>::from_host(base_url,host).map_err(::core::convert::Into::<::api_bones_sdk::Error>::into)})().map(|__client|Self{inner:::std::sync::Arc::new(__client)}).map_err(|__error|::api_bones_sdk::__private::wasm_bindgen::JsValue::from(::api_bones_sdk::__private::js_sys::Uint8Array::from(::api_bones_sdk::__private::encode_call_error(&__error).as_slice())))"), "{text}");
         assert!(!text.contains("to_json"), "{text}");
     }
 
@@ -2072,6 +2076,25 @@ mod tests {
         assert!(!text.contains("no_options"), "{text}");
         assert!(
             text.contains("const_:()=::core::assert!(::api_bones_sdk::__private::same_name(<generated::contract::v1::ClientOptionsas::api_bones_sdk::__private::MessageName>::FULL_NAME,\"contract.v1.ClientOptions\"),"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn an_export_that_takes_an_env_states_its_crate_as_the_core_of_the_sdk() {
+        // `CallEnv` is a parameter of free exports only, so the client is a module.
+        let text = flat(&crate::client::expand_for(
+            Ok("api-bones".to_owned()),
+            quote!(surface = "s", proto = generated::contract::sdk::v1),
+            "mod numbers {
+                #[export]
+                pub async fn ask(env: CallEnv) -> Result<generated::contract::sdk::v1::Number, Error> { body() }
+            }"
+            .parse()
+            .expect("tokens"),
+        ));
+        assert!(
+            text.contains("{::api_bones_sdk::__private::stamp_core(&__env,::core::env!(\"CARGO_PKG_VERSION\"));::api_bones_sdk::call::CallEnv::from_host(__env)}"),
             "{text}"
         );
     }

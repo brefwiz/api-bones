@@ -8,7 +8,7 @@ import type { BrowserWorld } from "../support/host.ts";
 const pages = pageBridge(import.meta.url, "./pages.ts");
 
 Before(async function (this: BrowserWorld) {
-  await this.beginScenario("d20970a00e9cca6dfe8d5edf93f6971622093d48af3a33d33f0b37eff28cba65");
+  await this.beginScenario("85844762bfc2c90cf5d514f6c5bcb59a176ca637efd4fa0966115211348a350b");
 });
 
 Given(/^tab A asks who it is$/, async function (this: BrowserWorld) {
@@ -222,6 +222,10 @@ Given(/^the second request carried no "Authorization" header$/, async function (
 
 Given(/^the second request carried the "bw_session" cookie$/, async function (this: BrowserWorld) {
   assert.equal(Object.hasOwn(this.latest().headers, "cookie"), true, "the header of the latest request");
+});
+
+Given(/^the second request named an SDK running in the "browser" runtime$/, async function (this: BrowserWorld) {
+  assert.equal(this.latest().headers["x-client-sdk"], this.sdkIdentity(";runtime=browser"), "the header of the latest request");
 });
 
 Given(/^the server revoked that session$/, async function (this: BrowserWorld) {
