@@ -11,7 +11,7 @@ import { Judge, Outcomes, Projector, taken } from "./Projector.ts";
 // The scenarios of the feature `sdk_call`: one flat test each, run by the host kit.
 // A scenario of the error catalogs opens its own module instance of the package (`SdkCallKit.freshSdk`).
 // The suite runs as one process (`node --test --test-isolation=none`).
-SdkCallKit.pin("9ae1c0ee53715edab64ca95b6a8b517ada18f2dc9e671942879bafaf8524b0f5", "18f92cb17f4d12ef0f4f891b05fd91d07b61c909096c052f996deda7a7e1b601");
+SdkCallKit.pin("9ae1c0ee53715edab64ca95b6a8b517ada18f2dc9e671942879bafaf8524b0f5", "720a1b2c22bef4da8ce7c6a161f00b1cf8828b9cc1c5e244318ea55d59efa3d4");
 
 test("The parts of a widget are listed page by page through the SDK", async () => {
   await SdkCallKit.scenario("The parts of a widget are listed page by page through the SDK", "the_parts_of_a_widget_are_listed_page_by_page_through_the_sdk", 10, null, async (sc) => {

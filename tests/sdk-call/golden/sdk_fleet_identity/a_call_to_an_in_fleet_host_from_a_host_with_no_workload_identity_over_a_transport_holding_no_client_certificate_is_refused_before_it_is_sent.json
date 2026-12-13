@@ -2,7 +2,7 @@
   "schema": "bones.sdk.golden.v1",
   "recorded_by": "direct",
   "program_sha256": "718c347c9bb84f83be65c58fe333bc7020964697b32c19e41b7ca9221170c35c",
-  "fixture_sha256": "ca3897b12c231fe3419157f2ef4ab2ed5f78e48334db140c00a30336b8ff6f82",
+  "fixture_sha256": "af4444193421fe6545222afc092f4c7a24809abd715152cfb6193129e2340897",
   "feature": "sdk_fleet_identity",
   "line": 26,
   "title": "A call to an in-fleet host from a host with no workload identity, over a transport holding no client certificate, is refused before it is sent",

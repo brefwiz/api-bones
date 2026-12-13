@@ -401,7 +401,8 @@ impl EventsService for Events {
         let (every, refuse_after_first) = entered
             .scenario
             .with(|s| (Duration::from_millis(s.tick_ms), s.refuse_after_tick));
-        ticks(entered.guard, count, every, refuse_after_first)
+        let scenario = entered.scenario.slug.clone();
+        ticks(scenario, entered.guard, count, every, refuse_after_first)
     }
 }
 
@@ -409,15 +410,17 @@ impl EventsService for Events {
 /// tick is replaced by a refusal that ends the stream: nothing follows it. The
 /// request counts as in flight until its stream is dropped.
 fn ticks(
+    scenario: String,
     guard: InFlight,
     count: u32,
     every: Duration,
     refuse_after_first: bool,
 ) -> ServiceResult<ServiceStream<impl Encodable<WatchResponse> + Send + use<>>> {
     Response::stream_ok(stream::unfold(
-        (0_u32, guard),
-        move |(next, guard)| async move {
+        (0_u32, guard, scenario),
+        move |(next, guard, scenario)| async move {
             if next >= count {
+                eprintln!("sdk-call-fixture: scenario {scenario}: watch of {count} ticks ended");
                 return None;
             }
             tokio::time::sleep(every).await;
@@ -425,7 +428,7 @@ fn ticks(
             if refuse_after_first && next == 1 {
                 let refused: Result<WatchResponse, ConnectError> =
                     Err(ConnectError::unauthenticated("the caller is not signed in"));
-                return Some((refused, (count, guard)));
+                return Some((refused, (count, guard, scenario)));
             }
             let tick: Result<WatchResponse, ConnectError> = Ok(WatchResponse {
                 tick: Tick {
@@ -435,7 +438,7 @@ fn ticks(
                 .into(),
                 ..Default::default()
             });
-            Some((tick, (next + 1, guard)))
+            Some((tick, (next + 1, guard, scenario)))
         },
     ))
 }

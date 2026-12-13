@@ -1118,6 +1118,10 @@ extend google.protobuf.FieldOptions {
   // Generated Rust `Debug` prints the field as `[REDACTED]`. It has no effect on
   // a field without `debug_redact`.
   bool omit_from_print = 5102387;
+
+  // This string field is user-facing text to translate. On a repeated field it
+  // applies to each element. Absent or false means the field is not marked.
+  bool translatable = 5102388;
 }
 
 extend google.protobuf.EnumValueOptions {
