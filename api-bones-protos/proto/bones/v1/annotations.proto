@@ -1360,6 +1360,10 @@ message AuthzRule {
   // Only a direct person call can hold it; relayed and acting calls are
   // refused.
   string consumer_permission = 4;
+
+  // Scopes a handler reads to widen what it does; the gate never requires
+  // them.
+  repeated string admits = 5;
 }
 
 // One resource attribute a credential can be narrowed on at a service.

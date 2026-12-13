@@ -418,6 +418,7 @@ mod tests {
             "repeated EnforcedPermission enforced_permissions = 5102384;",
             "repeated DefaultRole default_roles = 5102386;",
             "string consumer_permission = 4;",
+            "repeated string admits = 5;",
             "McpProjection mcp = 5102359;",
             "string attr = 5102360;",
         ] {
