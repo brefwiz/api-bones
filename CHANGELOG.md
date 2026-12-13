@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [46.2.0] - 2026-12-13
+
+### Added
+
+- *(protos)* add the bones.v1.translatable field option
+
 ## [46.1.0] - 2026-12-13
 
 ### Added
