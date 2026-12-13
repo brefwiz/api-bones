@@ -218,6 +218,10 @@ name = "connect_client_sdk_header"
 harness = false
 
 [[test]]
+name = "admitted_scopes"
+harness = false
+
+[[test]]
 name = "translatable_fields"
 harness = false
 

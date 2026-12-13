@@ -191,6 +191,16 @@ sdk_surfaces:
       rust:
         delivery: package
         packages: [api-bones-protos]
+  # The `admits` list of the method option `bones.v1.authz`, read back from a
+  # descriptor: the scopes a handler reads to widen what it does. The artefact
+  # is the shipped `bones/v1` proto, which no TypeScript package wraps as a
+  # reader -- so this surface is Rust alone, the same way docs-public is.
+  admitted-scopes:
+    contract: tests/features/admitted_scopes.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones-protos]
   # The shared value messages `bones.v1.PostalAddress`,
   # `bones.v1.StructuredDataFragment` and `bones.v1.StructuredEvent` (the
   # event's typed twin: identity, timing, capacity, status, the series it

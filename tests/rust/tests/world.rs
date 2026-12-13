@@ -1770,6 +1770,19 @@ pub struct PrintRedactionWorld {
 
 brefwiz_cucumber_steps::refusal_ledger!(PrintRedactionWorld, refusals);
 
+/// The contract a scenario declares, and the scopes its method's rule requires
+/// and admits once read back.
+#[derive(Debug, Default, cucumber::World)]
+pub struct AdmittedScopesWorld {
+    pub source: String,
+    pub requires: Vec<String>,
+    pub admits: Vec<String>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
+}
+
+brefwiz_cucumber_steps::refusal_ledger!(AdmittedScopesWorld, refusals);
+
 /// The message fields a scenario declares, and whether each is marked for
 /// translation once read back.
 #[derive(Debug, Default, cucumber::World)]

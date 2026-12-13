@@ -1607,6 +1607,13 @@ export type AuthzRule = Message<"bones.v1.AuthzRule"> & {
      * @generated from field: string consumer_permission = 4;
      */
     consumerPermission: string;
+    /**
+     * Scopes a handler reads to widen what it does; the gate never requires
+     * them.
+     *
+     * @generated from field: repeated string admits = 5;
+     */
+    admits: string[];
 };
 /**
  * Describes the message bones.v1.AuthzRule.
