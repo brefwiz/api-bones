@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [46.3.0] - 2026-12-13
+
+### Added
+
+- *(protos)* add AuthzRule.admits
+
 ### Added
 
 - *(protos)* `AuthzRule.admits`: scopes a handler reads to widen what it does; the gate never requires them
