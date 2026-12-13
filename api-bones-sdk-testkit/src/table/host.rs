@@ -31,6 +31,9 @@ const SESSION_COOKIE: &str = "bw_session";
 /// The header that carries every cookie of a request.
 const COOKIE_HEADER: &str = "Cookie";
 
+/// The header an SDK names itself in.
+const CLIENT_SDK_HEADER: &str = "x-client-sdk";
+
 /// The tab the ops run in.
 fn current(r: &Regs) -> Result<String, CompileError> {
     Regs::need(&r.tab, "a browser context")
@@ -522,6 +525,18 @@ fn session_rows() -> Vec<Row> {
                     claim: BrowserClaim::LatestHeader {
                         name: c.s(0),
                         present: false,
+                    },
+                }])
+            },
+        ),
+        row(
+            "the second request named an SDK running in the {string} runtime",
+            Kind::Host,
+            |c, _| {
+                Ok(vec![Op::BrowserExpect {
+                    claim: BrowserClaim::LatestHeaderEnds {
+                        name: CLIENT_SDK_HEADER.to_owned(),
+                        suffix: format!(";runtime={}", c.s(0)),
                     },
                 }])
             },
@@ -1261,6 +1276,16 @@ mod tests {
             claim(BrowserClaim::LatestHeader {
                 name: "Authorization".into(),
                 present: false
+            })
+        );
+        assert_eq!(
+            lower(
+                &mut regs,
+                "the second request named an SDK running in the \"browser\" runtime"
+            ),
+            claim(BrowserClaim::LatestHeaderEnds {
+                name: "x-client-sdk".into(),
+                suffix: ";runtime=browser".into()
             })
         );
         assert_eq!(

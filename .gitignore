@@ -57,6 +57,9 @@ api-bones-otel/dist
 *-release-[0-9]*-[0-9]*-*
 api-bones-sdk-runtime-ts/api-surface.generated.d.ts
 
+# Written from package.json before every build and test.
+api-bones-connect-ts/src/generated/package-version.generated.ts
+
 # The wrapper package of the test service: only package.json, its lockfile, l2-methods.json, api-surface.d.ts, sdk-size.json and LICENSE are tracked.
 api-bones-test-service-sdk-ts/*
 !api-bones-test-service-sdk-ts/package.json

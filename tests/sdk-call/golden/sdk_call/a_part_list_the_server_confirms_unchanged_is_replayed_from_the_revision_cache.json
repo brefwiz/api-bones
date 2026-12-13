@@ -2,7 +2,7 @@
   "schema": "bones.sdk.golden.v1",
   "recorded_by": "direct",
   "program_sha256": "8f1b91953d42bc5d7db6fd422076623fe9b37128fc6c243b7e1b4f7d50ee36c6",
-  "fixture_sha256": "ad76c361a7954596b29acc01ce4f296d31269f3aba8453fceee6da45991a9e71",
+  "fixture_sha256": "ca3897b12c231fe3419157f2ef4ab2ed5f78e48334db140c00a30336b8ff6f82",
   "feature": "sdk_call",
   "line": 71,
   "title": "A part list the server confirms unchanged is replayed from the revision cache",

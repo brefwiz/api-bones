@@ -86,17 +86,32 @@ spec=(
   "all-s|api-bones-wasm-s|all|true"
 )
 
+# Runs a command, streaming its output; on failure ends the log with the
+# command, its exit status, its error blocks and its last lines.
+run() {
+  local status=0
+  "$@" 2>&1 | tee "$work/command.log" || status=$?
+  [ "$status" -eq 0 ] && return 0
+  {
+    echo "wasm-size: exit $status: $*"
+    grep -E -A12 '^(error|Error)' "$work/command.log" | head -n 80 || true
+    echo "wasm-size: last lines of the failing command:"
+    tail -n 40 "$work/command.log"
+  } >&2
+  exit "$status"
+}
+
 for entry in "${spec[@]}"; do
   IFS='|' read -r name profile features opt <<<"$entry"
   out="$variants/$name"
   mkdir -p "$out/bindgen"
-  cargo build --locked --keep-going "${profile_config[@]}" -p "$package" --lib \
+  run cargo build --locked --keep-going "${profile_config[@]}" -p "$package" --lib \
     --target wasm32-unknown-unknown \
     --profile "$profile" --no-default-features --features "$features"
-  wasm-bindgen --target web --out-dir "$out/bindgen" \
+  run wasm-bindgen --target web --out-dir "$out/bindgen" \
     "$target/wasm32-unknown-unknown/$profile/$module.wasm"
   if [ "$opt" = true ]; then
-    wasm-opt -Oz "${opt_features[@]}" "$out/bindgen/${module}_bg.wasm" -o "$out/module.wasm"
+    run wasm-opt -Oz "${opt_features[@]}" "$out/bindgen/${module}_bg.wasm" -o "$out/module.wasm"
   else
     cp "$out/bindgen/${module}_bg.wasm" "$out/module.wasm"
   fi
@@ -107,7 +122,7 @@ for entry in "${spec[@]}"; do
     "$features_json" "$profile" "$opt" >"$out/meta.json"
 done
 
-cargo run --locked -q -p "$package" --bin wasm-size-report -- \
+run cargo run --locked -q -p "$package" --bin wasm-size-report -- \
   --dir "$variants" \
   --commit "$(git rev-parse HEAD)" \
   --rustc "$(rustc --version)" \

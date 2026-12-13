@@ -7,9 +7,10 @@ Feature: An export opens a peer SDK on its credential object
 
   @state:happy
   Scenario: The opened peer SDK presents the credential of the export
-    Given the peer SDK opened as "ada" in "acme"
+    Given a peer SDK caller "ada" in "acme"
     When the caller asks the peer SDK who the caller is
     Then the server read the bearer of "ada" in "acme" on "WhoAmI"
+    And the peer SDK named itself to the server as the SDK of this language
 
   @state:error
   Scenario: A base URL the peer SDK refuses reaches the caller of the export

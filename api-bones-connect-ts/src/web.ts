@@ -42,6 +42,8 @@ import {
 import { pageShared } from "./page-state.js";
 import { CSRF_HEADER, csrfReplayToken } from "./csrf.js";
 import { makePreconditionInterceptor } from "./precondition.js";
+import { SDK_HEADER } from "./sdk-client.js";
+import { SDK_CLIENT_BROWSER } from "./generated/package-version.generated.js";
 import { makeStreamKeepaliveInterceptor } from "./stream-keepalive.js";
 
 export interface ConnectTransportOptions {
@@ -167,6 +169,9 @@ function getCsrfTokenFromMeta(): string | null {
  * An Unauthenticated refusal ends the session. A token it hands back is kept,
  * so the call that renews the session carries it; a refusal without one drops
  * the token held. Neither is replayed.
+ *
+ * It also states the client identity on a request that carries none. It runs
+ * after the product interceptors, so an identity they set is the one sent.
  */
 function makeCsrfInterceptor(baseUrl: string): Interceptor {
   const key = csrfKey(baseUrl);
@@ -180,6 +185,7 @@ function makeCsrfInterceptor(baseUrl: string): Interceptor {
     }
   };
   return (next) => async (req) => {
+    if (!req.header.has(SDK_HEADER)) req.header.set(SDK_HEADER, SDK_CLIENT_BROWSER);
     const sent =
       csrfTokens.get(key) ??
       (key === globalThis.location?.origin ? getCsrfTokenFromMeta() : null) ??

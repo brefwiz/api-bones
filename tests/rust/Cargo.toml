@@ -210,6 +210,14 @@ name = "print_redaction"
 harness = false
 
 [[test]]
+name = "client_sdk_header"
+harness = false
+
+[[test]]
+name = "connect_client_sdk_header"
+harness = false
+
+[[test]]
 name = "shared_value_types"
 harness = false
 

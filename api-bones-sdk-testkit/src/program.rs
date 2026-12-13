@@ -126,6 +126,7 @@ pub enum BrowserOrigin {
 /// What a browser op judges.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "claim", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum BrowserClaim {
     /// An origin served exactly `count` requests since the scenario began.
     Served {
@@ -141,6 +142,14 @@ pub enum BrowserClaim {
         name: String,
         /// Whether it was there.
         present: bool,
+    },
+    /// The latest request the page origin served carried the header with a
+    /// value ending in `suffix`.
+    LatestHeaderEnds {
+        /// The header's name.
+        name: String,
+        /// How the value ends.
+        suffix: String,
     },
     /// The latest request the page origin served carried no cookie and no
     /// caller header.
@@ -2085,6 +2094,10 @@ mod tests {
             BrowserClaim::LatestHeader {
                 name: "Authorization".into(),
                 present: false,
+            },
+            BrowserClaim::LatestHeaderEnds {
+                name: "x-client-sdk".into(),
+                suffix: ";runtime=browser".into(),
             },
             BrowserClaim::LatestAnonymous,
             BrowserClaim::SameSession {

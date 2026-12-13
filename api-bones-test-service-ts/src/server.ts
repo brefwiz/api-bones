@@ -352,6 +352,7 @@ class SdkCallServer {
       baggage: requestHeader.get("baggage") ?? undefined,
       // `*` is what Node's fetch states when its caller names no language.
       acceptLanguage: requestHeader.get("accept-language")?.replace(/^\*$/, "") || undefined,
+      clientSdk: requestHeader.get("x-client-sdk") || undefined,
       authorization: requestHeader.get("authorization") ?? "",
       timeoutMs: Number(requestHeader.get("connect-timeout-ms") ?? 0) || 0,
       listCache: requestHeader.get("bones-list-cache") ?? "",

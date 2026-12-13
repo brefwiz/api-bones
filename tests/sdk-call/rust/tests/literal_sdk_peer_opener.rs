@@ -38,7 +38,7 @@ impl std::fmt::Debug for OpenerWorld {
     }
 }
 
-#[given(expr = "the peer SDK opened as {string} in {string}")]
+#[given(expr = "a peer SDK caller {string} in {string}")]
 async fn opened_as(world: &mut OpenerWorld, subject: String, org: String) {
     let server = Server::start().await.expect("the fixture serves");
     let opened = server
@@ -100,6 +100,38 @@ async fn read_bearer(world: &mut OpenerWorld, subject: String, org: String, meth
         last["authorization"] == format!("Bearer bones:{subject}:{org}:0"),
         "the request carried the bearer of {subject}"
     );
+}
+
+/// What a generated native SDK says it is: the version of `api-bones-sdk`, as
+/// its own and as its core's.
+fn identity_of_this_sdk() -> String {
+    let version = include_str!("../../../../api-bones-sdk/Cargo.toml")
+        .lines()
+        .find_map(|line| line.strip_prefix("version = \"")?.strip_suffix('"'))
+        .expect("api-bones-sdk states its version");
+    format!("rust/{version};core={version};runtime=native")
+}
+
+#[then("the peer SDK named itself to the server as the SDK of this language")]
+async fn named_this_language(world: &mut OpenerWorld) {
+    assert!(
+        matches!(world.answer, Some(Ok(_))),
+        "the peer SDK was not answered"
+    );
+    let seen = world
+        .scenario
+        .as_ref()
+        .expect("a server")
+        .op(&json!({"op": "seen"}))
+        .await
+        .expect("the fixture reads back")
+        .expect("what the server saw");
+    let named = seen
+        .as_array()
+        .and_then(|requests| requests.last())
+        .and_then(|last| last["client_sdk"].as_str())
+        .expect("the request named its SDK");
+    assert_eq!(named, identity_of_this_sdk());
 }
 
 #[then(expr = "the opener is refused with the platform code {string}")]

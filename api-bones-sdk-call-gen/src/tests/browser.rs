@@ -344,6 +344,11 @@ fn claim(claim: &Value, state: &State, pages: &mut Pages) -> anyhow::Result<Stri
             literal(&text(claim, "name")?.to_lowercase()),
             claim["present"]
         ),
+        "latest_header_ends" => format!(
+            "assert.equal(this.latest().headers[{}], this.sdkIdentity({}), \"the header of the latest request\");",
+            literal(&text(claim, "name")?.to_lowercase()),
+            literal(text(claim, "suffix")?)
+        ),
         "latest_anonymous" => "assert.deepEqual([\"cookie\", \"authorization\", \"x-csrf-token\"].filter((name) => Object.hasOwn(this.latest().headers, name)), [], \"the caller headers of the latest request\");".to_owned(),
         "same_session" => {
             let answer = state.back(text(claim, "of")?)?;
@@ -949,6 +954,24 @@ mod tests {
             .expect("a call")
             .expect("an SDK op");
         format!("{}{}", made.sdk, made.source)
+    }
+
+    #[test]
+    fn how_a_header_ends_is_judged_on_the_latest_request() {
+        let judged = json!({
+            "claim": "latest_header_ends",
+            "name": "X-Client-Sdk",
+            "suffix": ";runtime=browser"
+        });
+        let code = claim(&judged, &State::new(), &mut Pages::default()).expect("a claim");
+        assert!(
+            code.contains("this.latest().headers[\"x-client-sdk\"]"),
+            "{code}"
+        );
+        assert!(
+            code.contains("this.sdkIdentity(\";runtime=browser\")"),
+            "{code}"
+        );
     }
 
     fn widget_call() -> Op {

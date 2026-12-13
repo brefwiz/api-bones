@@ -30,6 +30,7 @@ mod ambient_peer;
 mod anchored_peer;
 mod batch;
 mod call_refusals;
+mod client_sdk_header;
 mod csrf_replay_rule;
 mod delegation_templates;
 mod docs_public;

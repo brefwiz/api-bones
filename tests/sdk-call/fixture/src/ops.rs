@@ -795,6 +795,7 @@ mod tests {
             authorization: String::new(),
             traceparent: String::new(),
             baggage: None,
+            client_sdk: None,
             timeout_ms: 0,
             page_size: 0,
             first_page: false,

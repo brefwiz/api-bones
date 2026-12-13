@@ -339,6 +339,16 @@ export class BrowserWorld {
   }
 
   /** The latest request of the page origin. */
+  /** The whole identity the test service SDK states: its package's version, its core crate's, then `suffix`. */
+  sdkIdentity(suffix: string): string {
+    const tests = resolve(laneRoot, "../..");
+    const manifest = join(tests, "../api-bones-test-service-sdk-ts/package.json");
+    const { version } = JSON.parse(readFileSync(manifest, "utf8")) as { version: string };
+    const core = /^version = "([^"]+)"/m.exec(readFileSync(join(tests, "l2/Cargo.toml"), "utf8"))?.[1];
+    assert.ok(core, "the core crate states its version");
+    return `typescript/${version};core=${core}${suffix}`;
+  }
+
   latest(): Request {
     const latest = this.requests("page").at(-1);
     assert.ok(latest !== undefined, "the page origin served no request");

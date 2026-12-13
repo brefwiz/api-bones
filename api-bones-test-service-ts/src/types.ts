@@ -9,6 +9,8 @@ export interface Seen {
   baggage?: string;
   /** The `accept-language` header; absent when the request named no language. */
   acceptLanguage?: string;
+  /** The `x-client-sdk` header; absent when the request carried none. */
+  clientSdk?: string;
   /** The `authorization` header; empty when the request carried none. */
   authorization: string;
   timeoutMs: number;

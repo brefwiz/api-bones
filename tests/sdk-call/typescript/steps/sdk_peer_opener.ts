@@ -11,26 +11,22 @@ import { Given, Then, When } from "@cucumber/cucumber";
 import { init, openSessionAs } from "@brefwiz/api-bones-test-service-opener";
 
 import type { SdkCallWorld } from "./sdk_call.ts";
+import { identityOfThisSdk } from "./sdk_client_header.ts";
 
 /** What the Given steps of this feature hand the When that calls the SDK. */
 interface PeerWorld extends SdkCallWorld {
-  peer?: Awaited<ReturnType<typeof openSessionAs>>;
   peerCredential?: Parameters<typeof openSessionAs>;
 }
 
-Given("the peer SDK opened as {string} in {string}", async function (this: PeerWorld, subject: string, org: string) {
+Given("a peer SDK caller {string} in {string}", async function (this: PeerWorld, subject: string, org: string) {
   await init();
-  this.peer = await openSessionAs(this.provider.url, subject, org);
+  this.peerCredential = [this.provider.url, subject, org];
 });
 
 When("the caller asks the peer SDK who the caller is", async function (this: PeerWorld) {
-  assert.ok(this.peer, "a Given opened the peer SDK");
-  this.answeredSession = undefined;
-  try {
-    this.answeredSession = await this.peer.sessionClient.whoAmI();
-  } catch (error) {
-    this.refusal = error;
-  }
+  assert.ok(this.peerCredential, "a Given named the caller");
+  const sdk = await openSessionAs(...this.peerCredential);
+  this.answeredSession = await sdk.sessionClient.whoAmI();
 });
 
 Given("a peer credential of {string} in {string} at {string}", async function (this: PeerWorld, subject: string, org: string, baseUrl: string) {
@@ -54,6 +50,12 @@ Then("the server read the bearer of {string} in {string} on {string}", async fun
   assert.ok(last?.method.endsWith(`/${method}`), `the last request was ${String(last?.method)}`);
   // The header is compared without being rendered into the failure.
   assert.ok(last.authorization === `Bearer bones:${subject}:${org}:0`, `the request carried the bearer of "${subject}"`);
+});
+
+Then("the peer SDK named itself to the server as the SDK of this language", async function (this: SdkCallWorld) {
+  assert.equal(this.answeredSession, "", `refused with ${String(this.refusal)}`);
+  const named = (await this.provider.seen()).at(-1)?.clientSdk;
+  assert.equal(named, identityOfThisSdk());
 });
 
 Then("the opener is refused with the platform code {string}", function (this: SdkCallWorld, platform: string) {

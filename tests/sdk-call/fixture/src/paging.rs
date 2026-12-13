@@ -18,6 +18,14 @@ pub fn header(ctx: &RequestContext, name: &str) -> String {
         .to_owned()
 }
 
+/// The request header `name`, lossily decoded; `None` when the request has
+/// none, so an absent header reads apart from an empty one.
+#[must_use]
+pub fn optional_header(ctx: &RequestContext, name: &str) -> Option<String> {
+    ctx.header(name)
+        .map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned())
+}
+
 /// The zero-based index of the page a cursor `cN` names; the first page for
 /// an empty cursor.
 #[must_use]
