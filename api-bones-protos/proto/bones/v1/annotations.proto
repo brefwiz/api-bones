@@ -911,6 +911,19 @@
 // a direct person call and refuses relayed and acting calls. It is honoured
 // only while the organization uses the declaring product, and it stops being
 // grantable when the provider stops enforcing the capability.
+//
+// `bones.v1.reach` declares who may call one service's RPCs. Absent or
+// REACH_UNSPECIFIED means the service is consumer-facing. REACH_COMPONENT
+// means only the runtime components of the declaring repository may call it.
+// REACH_DISPATCH means it is never routed. The option is a declaration: it
+// grants nothing and does not replace `authz`.
+//
+// Usage:
+//
+//   service ReconcilerService {
+//     option (bones.v1.reach) = REACH_COMPONENT;
+//     // RPC declarations follow.
+//   }
 syntax = "proto3";
 
 package bones.v1;
@@ -977,6 +990,22 @@ extend google.protobuf.ServiceOptions {
   // Roles every organization that enables this product receives. See file
   // header.
   repeated DefaultRole default_roles = 5102386;
+
+  // Who may call this service's RPCs. Absent or REACH_UNSPECIFIED means
+  // consumer-facing. See file header.
+  Reach reach = 5102389;
+}
+
+// Who may call a service's RPCs.
+enum Reach {
+  // No declaration: the service is consumer-facing.
+  REACH_UNSPECIFIED = 0;
+
+  // Only the runtime components of the declaring repository may call.
+  REACH_COMPONENT = 1;
+
+  // Never routed.
+  REACH_DISPATCH = 2;
 }
 
 // A role a product asks the authority to create, locked, in every organization

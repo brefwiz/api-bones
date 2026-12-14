@@ -191,6 +191,16 @@ sdk_surfaces:
       rust:
         delivery: package
         packages: [api-bones-protos]
+  # The service option `bones.v1.reach`, read back from a descriptor: who may
+  # call a service's RPCs. The artefact is the shipped `bones/v1` proto, which
+  # no TypeScript package wraps as a reader -- so this surface is Rust alone,
+  # the same way docs-public is.
+  service-reach:
+    contract: tests/features/service_reach.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones-protos]
   # The `admits` list of the method option `bones.v1.authz`, read back from a
   # descriptor: the scopes a handler reads to widen what it does. The artefact
   # is the shipped `bones/v1` proto, which no TypeScript package wraps as a

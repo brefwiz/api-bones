@@ -1795,6 +1795,17 @@ pub struct TranslatableFieldsWorld {
 
 brefwiz_cucumber_steps::refusal_ledger!(TranslatableFieldsWorld, refusals);
 
+/// The service a scenario declares and the reach read back from it.
+#[derive(Debug, Default, cucumber::World)]
+pub struct ServiceReachWorld {
+    pub options: String,
+    pub reach: Option<String>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
+}
+
+brefwiz_cucumber_steps::refusal_ledger!(ServiceReachWorld, refusals);
+
 /// The contract a scenario declares and the shared message its field is
 /// typed with, once read back.
 #[derive(Debug, Default, cucumber::World)]

@@ -55,6 +55,7 @@ pub mod rate_limit_retry;
 mod request_guard_factories;
 mod retry_after;
 mod root_store;
+mod service_reach;
 mod shared_value_types;
 #[path = "../../../shared/shipped_resolver.rs"]
 mod shipped_resolver;

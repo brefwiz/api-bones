@@ -675,6 +675,7 @@ mod tests {
             "bool permission_key = 5102385;",
             "bool omit_from_print = 5102387;",
             "bool translatable = 5102388;",
+            "Reach reach = 5102389;",
             "bool output_only = 5102379;",
             "repeated ErrorArgDeclaration error_args = 5102380;",
         ] {

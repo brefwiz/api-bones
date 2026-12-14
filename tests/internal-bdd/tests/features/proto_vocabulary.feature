@@ -349,6 +349,7 @@ Feature: Proto vocabulary shipped to contract authors
       | bones.v1.permission_key       | 5102385 |
       | bones.v1.default_roles        | 5102386 |
       | bones.v1.translatable         | 5102388 |
+      | bones.v1.reach                | 5102389 |
 
   Scenario: Default roles are shipped vocabulary a product declares on a service
     Given a contract declaring the default role "billing:front-desk" labelled "Front desk" over "billing.orders, billing.payments"
@@ -359,6 +360,18 @@ Feature: Proto vocabulary shipped to contract authors
     Given a contract declaring a default role with the plain string label "Front desk"
     When the contract is compiled against the shipped files
     Then compilation fails
+
+  Scenario Outline: The reach enum values are fixed
+    Given a contract using the shipped vocabulary
+    When the contract is compiled against the shipped files
+    Then the enum "bones.v1.Reach" declares "<name>" as <number>
+    And the enum "bones.v1.Reach" declares exactly 3 values
+
+    Examples:
+      | name              | number |
+      | REACH_UNSPECIFIED | 0      |
+      | REACH_COMPONENT   | 1      |
+      | REACH_DISPATCH    | 2      |
 
   Scenario Outline: The call shape enum values are fixed
     Given a contract using the shipped vocabulary

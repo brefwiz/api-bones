@@ -1906,6 +1906,35 @@ export type FieldReference = Message<"bones.v1.FieldReference"> & {
  */
 export declare const FieldReferenceSchema: GenMessage<FieldReference>;
 /**
+ * Who may call a service's RPCs.
+ *
+ * @generated from enum bones.v1.Reach
+ */
+export declare enum Reach {
+    /**
+     * No declaration: the service is consumer-facing.
+     *
+     * @generated from enum value: REACH_UNSPECIFIED = 0;
+     */
+    UNSPECIFIED = 0,
+    /**
+     * Only the runtime components of the declaring repository may call.
+     *
+     * @generated from enum value: REACH_COMPONENT = 1;
+     */
+    COMPONENT = 1,
+    /**
+     * Never routed.
+     *
+     * @generated from enum value: REACH_DISPATCH = 2;
+     */
+    DISPATCH = 2
+}
+/**
+ * Describes the enum bones.v1.Reach.
+ */
+export declare const ReachSchema: GenEnum<Reach>;
+/**
  * The kind of an error argument, matching the member of `bones.v1.ErrorArg`
  * that carries it. The members are prefixed because proto enum values share
  * their enum's scope.
@@ -2417,6 +2446,13 @@ export declare const enforced_permissions: GenExtension<ServiceOptions, Enforced
  * @generated from extension: repeated bones.v1.DefaultRole default_roles = 5102386;
  */
 export declare const default_roles: GenExtension<ServiceOptions, DefaultRole[]>;
+/**
+ * Who may call this service's RPCs. Absent or REACH_UNSPECIFIED means
+ * consumer-facing. See file header.
+ *
+ * @generated from extension: bones.v1.Reach reach = 5102389;
+ */
+export declare const reach: GenExtension<ServiceOptions, Reach>;
 /**
  * Declared error variants for this RPC. Variant names are
  * ALL_CAPS_SNAKE and must match a value in the service's

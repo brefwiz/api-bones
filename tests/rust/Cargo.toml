@@ -226,6 +226,10 @@ name = "translatable_fields"
 harness = false
 
 [[test]]
+name = "service_reach"
+harness = false
+
+[[test]]
 name = "shared_value_types"
 harness = false
 
