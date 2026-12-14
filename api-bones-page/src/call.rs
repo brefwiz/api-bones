@@ -205,6 +205,7 @@ pub struct ListCall<Req, Resp: PagedResponse> {
     cache: Option<CacheBinding>,
     first_only: bool,
     start: String,
+    retried_by_fetch: bool,
 }
 
 impl<Req: PagedRequest, Resp: PagedResponse> ListCall<Req, Resp> {
@@ -231,6 +232,7 @@ impl<Req: PagedRequest, Resp: PagedResponse> ListCall<Req, Resp> {
             metadata_fetch: None,
             cache: None,
             first_only: false,
+            retried_by_fetch: false,
         }
     }
 
@@ -285,6 +287,15 @@ impl<Req: PagedRequest, Resp: PagedResponse> ListCall<Req, Resp> {
         if let Some(binding) = &mut self.cache {
             binding.refuses = refuses;
         }
+        self
+    }
+
+    /// For SDK glue whose fetch runs the retry policy itself: each page is
+    /// then asked for once per call of the fetch.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn __retried_by_fetch(mut self) -> Self {
+        self.retried_by_fetch = true;
         self
     }
 
@@ -410,7 +421,7 @@ impl<Req: PagedRequest, Resp: PagedResponse> ListCall<Req, Resp> {
             digest.update(self.options.page_size.unwrap_or_default().to_le_bytes());
             binding.key = digest.finalize().into();
         }
-        let retries = retries_for(self.idempotency);
+        let retries = (!self.retried_by_fetch).then(|| retries_for(self.idempotency));
         let state = Walk {
             cache_enabled,
             first_only: self.first_only,
@@ -458,7 +469,8 @@ struct Walk<Req, Resp: PagedResponse> {
     measurement: crate::span::Measurement,
     fetch: Fetch<Req, Resp>,
     request: Req,
-    retries: u8,
+    /// `None` when the fetch retries itself.
+    retries: Option<u8>,
     options: PageOptions,
     /// The fetch of the cursor in `cursor`, already running.
     pending: Option<Prefetch<Outcome<Resp>>>,
@@ -514,7 +526,7 @@ impl<Req: PagedRequest, Resp: PagedResponse> Walk<Req, Resp> {
                             .and_then(|pages| pages.first())
                             .map(|page| format!("\"{}\"", page.revision));
                         let request = self.page_request(&cursor);
-                        let response = fetch_with_retry(
+                        let response = retried(
                             move || {
                                 fetch(
                                     request.clone(),
@@ -525,7 +537,6 @@ impl<Req: PagedRequest, Resp: PagedResponse> Walk<Req, Resp> {
                                 )
                             },
                             self.retries,
-                            None,
                         )
                         .await;
                         // A failed answer keeps its own code; only an answer
@@ -722,9 +733,22 @@ fn page_of<T>(items: Vec<T>, info: PageInfo) -> Page<T> {
 async fn fetch_page<Req: Clone, Resp>(
     fetch: Fetch<Req, Resp>,
     request: Req,
-    retries: u8,
+    retries: Option<u8>,
 ) -> Outcome<Resp> {
-    fetch_with_retry(move || fetch(request.clone()), retries, None).await
+    retried(move || fetch(request.clone()), retries).await
+}
+
+/// One page through this crate's retry policy, or once when `retries` is
+/// `None`.
+async fn retried<Resp, F, Fut>(mut fetch: F, retries: Option<u8>) -> Outcome<Resp>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Outcome<Resp>>,
+{
+    match retries {
+        Some(retries) => fetch_with_retry(fetch, retries, None).await,
+        None => fetch().await,
+    }
 }
 
 #[cfg(test)]
@@ -826,6 +850,29 @@ mod tests {
                     assert_eq!(attempts.load(Ordering::SeqCst), 1);
                 }
             }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_call_retried_by_its_fetch_asks_for_a_page_once() {
+        for (by_fetch, expected) in [(false, 3), (true, 1)] {
+            let attempts = Arc::new(AtomicUsize::new(0));
+            let observed = attempts.clone();
+            let fetch: Fetch<Request, Response> = Arc::new(move |_| {
+                observed.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async { Err(ConnectError::unavailable("down")) })
+            });
+            let mut call = ListCall::new(
+                "/contract.v1.Numbers/List",
+                Idempotency::NoSideEffects,
+                fetch,
+                Request,
+            );
+            if by_fetch {
+                call = call.__retried_by_fetch();
+            }
+            assert!(call.first_page().await.is_err());
+            assert_eq!(attempts.load(Ordering::SeqCst), expected);
         }
     }
 

@@ -1,10 +1,10 @@
 {
   "schema": "bones.sdk.golden.v1",
   "recorded_by": "direct",
-  "program_sha256": "8f1b91953d42bc5d7db6fd422076623fe9b37128fc6c243b7e1b4f7d50ee36c6",
+  "program_sha256": "2aa420f92a900d7721c318f17c46417bef01fc19e383b05835ab3fc23c53c3b3",
   "fixture_sha256": "af4444193421fe6545222afc092f4c7a24809abd715152cfb6193129e2340897",
   "feature": "sdk_call",
-  "line": 416,
+  "line": 436,
   "title": "A client built with a default page size asks the server for pages of that size",
   "steps": [
     {

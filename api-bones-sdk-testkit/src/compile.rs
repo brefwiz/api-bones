@@ -1189,7 +1189,7 @@ mod tests {
     #[test]
     fn the_sdk_call_feature_compiles_and_validates() {
         let compiled = compile_feature("sdk_call", SDK_CALL).expect("every step has a row");
-        assert_eq!(compiled.program.scenarios.len(), 122);
+        assert_eq!(compiled.program.scenarios.len(), 124);
         let problems = validate_feature(&compiled);
         assert!(problems.is_empty(), "{problems:#?}");
     }

@@ -330,7 +330,9 @@ Given("the widgets server has the widget {string} named {string}", async functio
 Given("the numbers server has the pages {string}", async function (this: SdkCallWorld, pages: string) {
   await this.provider.configure({ pages: pages.split("|").map(numbersIn) });
 });
-Given("the widget {string} has the parts {string}", shared.widgetHasParts);
+Given("the widget {string} has the parts {string}", async function (this: SdkCallWorld, id: string, pages: string) {
+  await this.provider.configure({ parts: { [id]: pages.split("|").map((page) => page.split(",").filter((part) => part !== "")) } });
+});
 Given("the tracer does not record", shared.tracerDoesNotRecord);
 
 // --- the opened list ---

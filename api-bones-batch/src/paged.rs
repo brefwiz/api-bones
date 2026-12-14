@@ -603,6 +603,28 @@ mod tests {
         }
     }
 
+    /// A send that counts each ask and answers every one with `error`.
+    fn refusing(calls: &Arc<AtomicUsize>, error: fn() -> ConnectError) -> ListFn<Req, Resp> {
+        let calls = Arc::clone(calls);
+        Arc::new(move |_, _| {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move { Err(error()) })
+        })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unavailable_page_is_asked_three_times() {
+        let client = client(|_: CredentialAsk| async { Ok(credential("alice")) });
+        let calls = Arc::new(AtomicUsize::new(0));
+        let send = refusing(&calls, || ConnectError::unavailable("down"));
+        let error = call(&client, &CallHeaders::new(), send)
+            .first_page()
+            .await
+            .expect_err("down");
+        assert_eq!(rpc_error(&error).code, connectrpc::ErrorCode::Unavailable);
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
+
     #[tokio::test]
     async fn an_unclaimed_refusal_keeps_the_cache_and_is_sent_once() {
         let refreshes = Arc::new(AtomicUsize::new(0));
@@ -612,13 +634,9 @@ mod tests {
             .await
             .expect("seed");
         let calls = Arc::new(AtomicUsize::new(0));
-        let send: ListFn<Req, Resp> = {
-            let calls = Arc::clone(&calls);
-            Arc::new(move |_, _| {
-                calls.fetch_add(1, Ordering::SeqCst);
-                Box::pin(async { Err(ConnectError::unauthenticated("not the credential")) })
-            })
-        };
+        let send = refusing(&calls, || {
+            ConnectError::unauthenticated("not the credential")
+        });
         let error = call(&client, &CallHeaders::new(), send)
             .first_page()
             .await

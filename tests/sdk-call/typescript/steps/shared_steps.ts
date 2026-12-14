@@ -60,9 +60,6 @@ export const shared = {
   async numbersServerHas(this: SharedWorld, pages: string) {
     await this.provider.configure({ pages: pages.split("|").map(numbersIn) });
   },
-  async widgetHasParts(this: SharedWorld, id: string, pages: string) {
-    await this.provider.configure({ parts: { [id]: pages.split("|").map((page) => page.split(",").filter((part) => part !== "")) } });
-  },
   tracerDoesNotRecord() {
     recording.on = false;
   },

@@ -107,6 +107,26 @@ Feature: Every Layer 2 call runs through one helper
     And the caller received the part pages ""
     And the server saw 1 request(s)
 
+  @state:error
+  Scenario: A part list page that stays unavailable is asked three times
+    Given the widgets server has the widget "w1" named "Anvil"
+    And the widget "w1" has the parts "bolt,nut"
+    And the widgets server refuses the first 10 requests as unavailable
+    And the SDK caller is "ada" of organization "acme"
+    When the caller lists the parts of the widget "w1" through the SDK
+    Then the call is refused with the platform code "SERVICE_UNAVAILABLE"
+    And the server saw 3 request(s)
+
+  @state:error
+  Scenario: A part list page that stays throttled is asked four times
+    Given the widgets server has the widget "w1" named "Anvil"
+    And the widget "w1" has the parts "bolt,nut"
+    And the widgets server refuses the first 10 requests as resource exhausted with a Retry-After of 1 seconds
+    And the SDK caller is "ada" of organization "acme"
+    When the caller lists the parts of the widget "w1" through the SDK
+    Then the call is refused with the platform code "RATE_LIMITED"
+    And the server saw 4 request(s)
+
   @state:happy
   Scenario: A call with no trace context starts a new trace
     Given the widgets server has the widget "w1" named "Anvil"

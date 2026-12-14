@@ -1074,7 +1074,9 @@ impl Call {
                         request,
                     ),
                 }
-                .options(options);
+                .options(options)
+                // Each page's `Plan` is the walk's one retry owner.
+                .__retried_by_fetch();
                 let pages = handle::read_pages(call, reading, from);
                 Box::pin(stream::once(started(own_env, own_identity, abort, pages)).flatten())
             },

@@ -11,7 +11,7 @@ import { Judge, Outcomes, Projector, taken } from "./Projector.ts";
 // The scenarios of the feature `sdk_call`: one flat test each, run by the host kit.
 // A scenario of the error catalogs opens its own module instance of the package (`SdkCallKit.freshSdk`).
 // The suite runs as one process (`node --test --test-isolation=none`).
-SdkCallKit.pin("9ae1c0ee53715edab64ca95b6a8b517ada18f2dc9e671942879bafaf8524b0f5", "720a1b2c22bef4da8ce7c6a161f00b1cf8828b9cc1c5e244318ea55d59efa3d4");
+SdkCallKit.pin("ad3079aa453f9a1da6229b6350d92cda9aa3d3eb7ebc6c775181c6cfb90b820a", "80e1efe0212021e24f2948d54866e30f16b7d27f40c3639b301521b14f14bee1");
 
 test("The parts of a widget are listed page by page through the SDK", async () => {
   await SdkCallKit.scenario("The parts of a widget are listed page by page through the SDK", "the_parts_of_a_widget_are_listed_page_by_page_through_the_sdk", 10, null, async (sc) => {
@@ -337,6 +337,102 @@ test("The parts of a widget the server does not know are refused as not found", 
     await sc.op({ step: 4, stepText: "the call is refused with the platform code \"RESOURCE_NOT_FOUND\"", index: 7, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o4", "{\"platform\":\"RESOURCE_NOT_FOUND\"}"));
     await sc.op({ step: 5, stepText: "the caller received the part pages \"\"", index: 8, op: "expect.pages", kind: "expect" }, () => Judge.pages(out, "o2", "[]"));
     await sc.fixture({ step: 6, stepText: "the server saw 1 request(s)", index: 9, op: "fixture", kind: "fixture" }, "{\"eq\":1,\"op\":\"count\"}");
+  });
+});
+
+test("A part list page that stays unavailable is asked three times", async () => {
+  await SdkCallKit.scenario("A part list page that stays unavailable is asked three times", "a_part_list_page_that_stays_unavailable_is_asked_three_times", 10, null, async (sc) => {
+    const out = new Outcomes();
+    await sc.fixture({ step: 0, stepText: "the widgets server has the widget \"w1\" named \"Anvil\"", index: 0, op: "fixture", kind: "fixture" }, "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}");
+    await sc.fixture({ step: 1, stepText: "the widget \"w1\" has the parts \"bolt,nut\"", index: 1, op: "fixture", kind: "fixture" }, "{\"op\":\"parts\",\"pages\":[[\"bolt\",\"nut\"]],\"widget\":\"w1\"}");
+    await sc.fixture({ step: 2, stepText: "the widgets server refuses the first 10 requests as unavailable", index: 2, op: "fixture", kind: "fixture" }, "{\"first\":10,\"kind\":\"unavailable\",\"op\":\"refuse\",\"service\":\"widgets\"}");
+    await sc.op({ step: 3, stepText: "the SDK caller is \"ada\" of organization \"acme\"", index: 3, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme"));
+    let r_o1 = await sc.op({ step: 4, stepText: "the caller lists the parts of the widget \"w1\" through the SDK", index: 4, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+      const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
+      out.handle(handle);
+      out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    let r_o2 = await sc.op({ step: 4, stepText: "the caller lists the parts of the widget \"w1\" through the SDK", index: 5, op: "list.open", kind: "sdk", member: "listWidgetParts", idiom: "list" }, async () => {
+      const handle = r_o1.widgetsClient.listWidgetParts("w1");
+      out.handle(handle);
+      out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    const r_o3 = await sc.op({ step: 4, stepText: "the caller lists the parts of the widget \"w1\" through the SDK", index: 6, op: "list.span", kind: "sdk", member: "span?.spanContext()", idiom: "span" }, async () => {
+      const started = performance.now();
+      const t = await taken(() => r_o2.span?.spanContext());
+      out.took(started);
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      return t;
+    });
+    const r_o4 = await sc.op({ step: 4, stepText: "the caller lists the parts of the widget \"w1\" through the SDK", index: 7, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
+      const pages: unknown[] = [];
+      const items: unknown[] = [];
+      const started = performance.now();
+      const t = await taken(async () => {
+        for await (const page of r_o2.pages()) {
+          const items0 = [...page.items].map((item) => Projector.item(item, sdk.WidgetPartSchema, "name"));
+          const room = items0.length;
+          for (const kept of items0.slice(0, room)) items.push(kept);
+          if (items0.length <= room) pages.push(Projector.pageOf(page.items, page.hasNext, page.fromCache, (page.revision ?? null) !== null, sdk.WidgetPartSchema, "name"));
+        }
+      });
+      out.took(started);
+      const over = t.refusal === undefined;
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, ["en", "fr"]), "{\"items\":[],\"kind\":\"walk\",\"over\":false,\"pages\":[],\"refusal\":{\"class\":\"page\",\"code\":\"SERVICE_UNAVAILABLE\",\"connect\":\"unavailable\",\"delivered_items\":0,\"delivered_pages\":0,\"formatted\":{\"en\":{\"hint\":\"The service is temporarily unavailable. Please try again later.\",\"text\":\"Service unavailable\"},\"fr\":{\"hint\":\"Le service est temporairement indisponible. Veuillez réessayer ultérieurement.\",\"text\":\"Service indisponible\"}},\"message\":\"the server is down\",\"page_kind\":\"rpc\",\"platform\":\"SERVICE_UNAVAILABLE\",\"retryable\":true}}", "o2");
+      return t;
+    });
+    await sc.op({ step: 5, stepText: "the call is refused with the platform code \"SERVICE_UNAVAILABLE\"", index: 8, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o4", "{\"platform\":\"SERVICE_UNAVAILABLE\"}"));
+    await sc.fixture({ step: 6, stepText: "the server saw 3 request(s)", index: 9, op: "fixture", kind: "fixture" }, "{\"eq\":3,\"op\":\"count\"}");
+  });
+});
+
+test("A part list page that stays throttled is asked four times", async () => {
+  await SdkCallKit.scenario("A part list page that stays throttled is asked four times", "a_part_list_page_that_stays_throttled_is_asked_four_times", 10, null, async (sc) => {
+    const out = new Outcomes();
+    await sc.fixture({ step: 0, stepText: "the widgets server has the widget \"w1\" named \"Anvil\"", index: 0, op: "fixture", kind: "fixture" }, "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}");
+    await sc.fixture({ step: 1, stepText: "the widget \"w1\" has the parts \"bolt,nut\"", index: 1, op: "fixture", kind: "fixture" }, "{\"op\":\"parts\",\"pages\":[[\"bolt\",\"nut\"]],\"widget\":\"w1\"}");
+    await sc.fixture({ step: 2, stepText: "the widgets server refuses the first 10 requests as resource exhausted with a Retry-After of 1 seconds", index: 2, op: "fixture", kind: "fixture" }, "{\"first\":10,\"kind\":\"resource_exhausted\",\"op\":\"refuse\",\"retry_after_s\":1,\"service\":\"widgets\"}");
+    await sc.op({ step: 3, stepText: "the SDK caller is \"ada\" of organization \"acme\"", index: 3, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme"));
+    let r_o1 = await sc.op({ step: 4, stepText: "the caller lists the parts of the widget \"w1\" through the SDK", index: 4, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+      const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
+      out.handle(handle);
+      out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    let r_o2 = await sc.op({ step: 4, stepText: "the caller lists the parts of the widget \"w1\" through the SDK", index: 5, op: "list.open", kind: "sdk", member: "listWidgetParts", idiom: "list" }, async () => {
+      const handle = r_o1.widgetsClient.listWidgetParts("w1");
+      out.handle(handle);
+      out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}");
+      return handle;
+    });
+    const r_o3 = await sc.op({ step: 4, stepText: "the caller lists the parts of the widget \"w1\" through the SDK", index: 6, op: "list.span", kind: "sdk", member: "span?.spanContext()", idiom: "span" }, async () => {
+      const started = performance.now();
+      const t = await taken(() => r_o2.span?.spanContext());
+      out.took(started);
+      out.record("o3", await Projector.of(sdk, t, (v) => Projector.span(v), []), "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}");
+      return t;
+    });
+    const r_o4 = await sc.op({ step: 4, stepText: "the caller lists the parts of the widget \"w1\" through the SDK", index: 7, op: "walk", kind: "sdk", member: "pages", idiom: "pages" }, async () => {
+      const pages: unknown[] = [];
+      const items: unknown[] = [];
+      const started = performance.now();
+      const t = await taken(async () => {
+        for await (const page of r_o2.pages()) {
+          const items0 = [...page.items].map((item) => Projector.item(item, sdk.WidgetPartSchema, "name"));
+          const room = items0.length;
+          for (const kept of items0.slice(0, room)) items.push(kept);
+          if (items0.length <= room) pages.push(Projector.pageOf(page.items, page.hasNext, page.fromCache, (page.revision ?? null) !== null, sdk.WidgetPartSchema, "name"));
+        }
+      });
+      out.took(started);
+      const over = t.refusal === undefined;
+      out.record("o4", await Projector.walk(sdk, pages, items, over, t.refusal, ["en", "fr"]), "{\"items\":[],\"kind\":\"walk\",\"over\":false,\"pages\":[],\"refusal\":{\"class\":\"page\",\"code\":\"RATE_LIMITED\",\"connect\":\"resource_exhausted\",\"delivered_items\":0,\"delivered_pages\":0,\"formatted\":{\"en\":{\"hint\":\"You're going too fast. Please slow down and try again.\",\"text\":\"Too many requests\"},\"fr\":{\"hint\":\"Vous allez trop vite. Veuillez ralentir et réessayer.\",\"text\":\"Trop de requêtes\"}},\"message\":\"the server is throttling\",\"page_kind\":\"rpc\",\"platform\":\"RATE_LIMITED\",\"retryable\":true,\"wait_ms\":1000}}", "o2");
+      return t;
+    });
+    await sc.op({ step: 5, stepText: "the call is refused with the platform code \"RATE_LIMITED\"", index: 8, op: "expect.error", kind: "expect", idiom: "error.class" }, () => Judge.error(out, "o4", "{\"platform\":\"RATE_LIMITED\"}"));
+    await sc.fixture({ step: 6, stepText: "the server saw 4 request(s)", index: 9, op: "fixture", kind: "fixture" }, "{\"eq\":4,\"op\":\"count\"}");
   });
 });
 

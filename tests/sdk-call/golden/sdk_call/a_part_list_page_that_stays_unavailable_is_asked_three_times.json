@@ -1,0 +1,172 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "2aa420f92a900d7721c318f17c46417bef01fc19e383b05835ab3fc23c53c3b3",
+  "fixture_sha256": "af4444193421fe6545222afc092f4c7a24809abd715152cfb6193129e2340897",
+  "feature": "sdk_call",
+  "line": 111,
+  "title": "A part list page that stays unavailable is asked three times",
+  "steps": [
+    {
+      "text": "the widgets server has the widget \"w1\" named \"Anvil\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "id": "w1",
+            "name": "Anvil",
+            "op": "widget"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the widget \"w1\" has the parts \"bolt,nut\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "op": "parts",
+            "pages": [
+              [
+                "bolt",
+                "nut"
+              ]
+            ],
+            "widget": "w1"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the widgets server refuses the first 10 requests as unavailable",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "first": 10,
+            "kind": "unavailable",
+            "op": "refuse",
+            "service": "widgets"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller lists the parts of the widget \"w1\" through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "list.open",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "widgets",
+          "method": "list_widget_parts",
+          "args": {
+            "widget_id": "w1"
+          }
+        },
+        {
+          "op": "list.span",
+          "id": "o3",
+          "of": "o2"
+        },
+        {
+          "op": "walk",
+          "id": "o4",
+          "of": "o2",
+          "by": "pages",
+          "scoped": "none"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "opened"
+        },
+        "o3": {
+          "kind": "span",
+          "traceparent": "@tp1"
+        },
+        "o4": {
+          "items": [],
+          "kind": "walk",
+          "over": false,
+          "pages": [],
+          "refusal": {
+            "class": "page",
+            "code": "SERVICE_UNAVAILABLE",
+            "connect": "unavailable",
+            "delivered_items": 0,
+            "delivered_pages": 0,
+            "formatted": {
+              "en": {
+                "hint": "The service is temporarily unavailable. Please try again later.",
+                "text": "Service unavailable"
+              },
+              "fr": {
+                "hint": "Le service est temporairement indisponible. Veuillez réessayer ultérieurement.",
+                "text": "Service indisponible"
+              }
+            },
+            "message": "the server is down",
+            "page_kind": "rpc",
+            "platform": "SERVICE_UNAVAILABLE",
+            "retryable": true
+          }
+        }
+      }
+    },
+    {
+      "text": "the call is refused with the platform code \"SERVICE_UNAVAILABLE\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.error",
+          "of": "o4",
+          "platform": "SERVICE_UNAVAILABLE"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the server saw 3 request(s)",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": 3,
+            "op": "count"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}
