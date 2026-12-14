@@ -7,7 +7,7 @@
 # of an SDK crate.
 [package]
 name = "api-bones-sdk-testkit"
-version = "0.20.4"
+version = "0.21.0"
 edition = "2024"
 publish = ["brefwiz"]
 authors = ["Gregoire Salingue"]
