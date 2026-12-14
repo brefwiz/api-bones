@@ -11,7 +11,7 @@ import { Judge, Outcomes, Projector, taken } from "./Projector.ts";
 // The scenarios of the feature `sdk_error_catalogs_loading`: one flat test each, run by the host kit.
 // A scenario of the error catalogs opens its own module instance of the package (`SdkCallKit.freshSdk`).
 // The suite runs as one process (`node --test --test-isolation=none`).
-SdkCallKit.pin("9ae1c0ee53715edab64ca95b6a8b517ada18f2dc9e671942879bafaf8524b0f5", "720a1b2c22bef4da8ce7c6a161f00b1cf8828b9cc1c5e244318ea55d59efa3d4");
+SdkCallKit.pin("ad3079aa453f9a1da6229b6350d92cda9aa3d3eb7ebc6c775181c6cfb90b820a", "80e1efe0212021e24f2948d54866e30f16b7d27f40c3639b301521b14f14bee1");
 
 test("English renders with no catalog loaded", async () => {
   await SdkCallKit.scenario("English renders with no catalog loaded", "english_renders_with_no_catalog_loaded", 8, null, async (sc) => {

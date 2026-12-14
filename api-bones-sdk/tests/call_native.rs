@@ -1128,6 +1128,69 @@ fn revalidated_walk(
     )
 }
 
+/// The asks for page two of a list whose second page is always refused with
+/// `refusal`, and the refusal the walk ended with.
+async fn asks_for_a_refused_page(
+    env: &CallEnv,
+    prefetch: u8,
+    refusal: ConnectError,
+) -> (usize, Error) {
+    let asks = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&asks);
+    let send: PageSend<PageReq, PageResp> = Arc::new(
+        move |(request, _): (PageReq, Attempt)| -> BoxFuture<'static, _> {
+            let reply = if request.cursor.is_empty() {
+                Ok(answer(&request, false))
+            } else {
+                count.fetch_add(1, Ordering::SeqCst);
+                Err(refusal.clone())
+            };
+            Box::pin(async move { reply })
+        },
+    );
+    let list = env.call(SERVICE, "ListWidgets").list(
+        Idempotency::NoSideEffects,
+        PageReq {
+            cursor: String::new(),
+        },
+        send,
+        PageOptions {
+            prefetch,
+            ..PageOptions::default()
+        },
+    );
+    list.next().await.expect("page 1").expect("a page");
+    let error = list.next().await.expect_err("page 2 is refused");
+    (asks.load(Ordering::SeqCst), error)
+}
+
+fn throttled() -> ConnectError {
+    let mut headers = http::HeaderMap::new();
+    headers.insert(
+        http::header::RETRY_AFTER,
+        http::HeaderValue::from_static("0"),
+    );
+    ConnectError::new(connectrpc::ErrorCode::ResourceExhausted, "limit reached")
+        .with_headers(headers)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_list_page_is_retried_by_one_owner() {
+    let cached = || bound(&steady().with_revision_cache(RevisionCache::default()));
+    let envs: [fn() -> CallEnv; 2] = [steady, cached];
+    for env in envs {
+        for prefetch in [0, 1] {
+            let down = ConnectError::unavailable("down");
+            let (asks, _) = asks_for_a_refused_page(&env(), prefetch, down).await;
+            assert_eq!(asks, 3, "unavailable, prefetch {prefetch}");
+            // A throttle allows three repeats, whatever the idempotency.
+            let (asks, error) = asks_for_a_refused_page(&env(), prefetch, throttled()).await;
+            assert_eq!(asks, 4, "throttled, prefetch {prefetch}");
+            assert_eq!(error.retry_after(), Some(Duration::ZERO));
+        }
+    }
+}
+
 async fn pages_of(list: &api_bones_sdk::ListCall<u32>) -> Vec<api_bones_page::Page<u32>> {
     let mut pages = Vec::new();
     while let Some(page) = list.next().await.expect("a page") {

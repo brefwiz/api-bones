@@ -12,7 +12,7 @@ class SdkCallTest {
     companion object {
         @JvmStatic
         @BeforeClass
-        fun pin() = SdkCallKit.pin("552739de95fe07ee2951e9fb771b8e672593dfcf44c26d3c2776b6142fe0bd28", "aa5ea1a7f636a545b3b35c4b20cbe5d2d0b9a564e1ade1a1fc2998cf7bc9000b")
+        fun pin() = SdkCallKit.pin("6a5561f67ebb8d22bfc96f846daf8729db2465fb2f0f3d5a1b8072855d97a93c", "665484d8f17d75cc4abda16a30be2d04a95996683d9dcc8364df605973289346")
     }
 
     @Test
@@ -365,6 +365,110 @@ class SdkCallTest {
         op(OpRef(step = 4, stepText = "the call is refused with the platform code \"RESOURCE_NOT_FOUND\"", index = 7, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o4", "{\"platform\":\"RESOURCE_NOT_FOUND\"}") }
         op(OpRef(step = 5, stepText = "the caller received the part pages \"\"", index = 8, op = "expect.pages", kind = "expect")) { Judge.pages(out, "o2", "[]") }
         fixture(OpRef(step = 6, stepText = "the server saw 1 request(s)", index = 9, op = "fixture", kind = "fixture"), "{\"eq\":1,\"op\":\"count\"}")
+    }
+
+    @Test
+    fun a_part_list_page_that_stays_unavailable_is_asked_three_times() = SdkCallKit.scenario(
+        title = "A part list page that stays unavailable is asked three times",
+        slug = "a_part_list_page_that_stays_unavailable_is_asked_three_times",
+        opsExpected = 10,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        fixture(OpRef(step = 1, stepText = "the widget \"w1\" has the parts \"bolt,nut\"", index = 1, op = "fixture", kind = "fixture"), "{\"op\":\"parts\",\"pages\":[[\"bolt\",\"nut\"]],\"widget\":\"w1\"}")
+        fixture(OpRef(step = 2, stepText = "the widgets server refuses the first 10 requests as unavailable", index = 2, op = "fixture", kind = "fixture"), "{\"first\":10,\"kind\":\"unavailable\",\"op\":\"refuse\",\"service\":\"widgets\"}")
+        op(OpRef(step = 3, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 3, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        val r_o1Opened = op(OpRef(step = 4, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 4, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 5, op = "list.open", kind = "sdk", member = "listWidgetParts", idiom = "list")) {
+            val t = taken { r_o1.widgetsClient.listWidgetParts(widgetId = "w1") }
+            t.value?.let { out.handle(it) }
+            out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o2 by Held(r_o2Opened)
+        val r_o3 = op(OpRef(step = 4, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 6, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
+            val started = System.nanoTime()
+            val t = taken { r_o2.span }
+            out.took(started)
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            t
+        }
+        val r_o4 = op(OpRef(step = 4, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 7, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
+            val pages = mutableListOf<Any?>()
+            val items = mutableListOf<Any?>()
+            val started = System.nanoTime()
+            val t = taken {
+                r_o2.pages().collect { page ->
+                    val items0 = page.items.map { Projector.item(it, "name") }
+                    val room = items0.size
+                    items.addAll(items0.take(room))
+                    if (items0.size <= room) pages.add(Projector.pageOf(page.items, page.hasNext, page.fromCache, page.revision != null, "name")) }
+            }
+            out.took(started)
+            val over = t.refusal == null
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>("en", "fr")), "{\"items\":[],\"kind\":\"walk\",\"over\":false,\"pages\":[],\"refusal\":{\"class\":\"page\",\"code\":\"SERVICE_UNAVAILABLE\",\"connect\":\"unavailable\",\"delivered_items\":0,\"delivered_pages\":0,\"formatted\":{\"en\":{\"hint\":\"The service is temporarily unavailable. Please try again later.\",\"text\":\"Service unavailable\"},\"fr\":{\"hint\":\"Le service est temporairement indisponible. Veuillez réessayer ultérieurement.\",\"text\":\"Service indisponible\"}},\"message\":\"the server is down\",\"page_kind\":\"rpc\",\"platform\":\"SERVICE_UNAVAILABLE\",\"retryable\":true}}", "o2")
+            t
+        }
+        op(OpRef(step = 5, stepText = "the call is refused with the platform code \"SERVICE_UNAVAILABLE\"", index = 8, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o4", "{\"platform\":\"SERVICE_UNAVAILABLE\"}") }
+        fixture(OpRef(step = 6, stepText = "the server saw 3 request(s)", index = 9, op = "fixture", kind = "fixture"), "{\"eq\":3,\"op\":\"count\"}")
+    }
+
+    @Test
+    fun a_part_list_page_that_stays_throttled_is_asked_four_times() = SdkCallKit.scenario(
+        title = "A part list page that stays throttled is asked four times",
+        slug = "a_part_list_page_that_stays_throttled_is_asked_four_times",
+        opsExpected = 10,
+    ) {
+        val out = Outcomes()
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        fixture(OpRef(step = 1, stepText = "the widget \"w1\" has the parts \"bolt,nut\"", index = 1, op = "fixture", kind = "fixture"), "{\"op\":\"parts\",\"pages\":[[\"bolt\",\"nut\"]],\"widget\":\"w1\"}")
+        fixture(OpRef(step = 2, stepText = "the widgets server refuses the first 10 requests as resource exhausted with a Retry-After of 1 seconds", index = 2, op = "fixture", kind = "fixture"), "{\"first\":10,\"kind\":\"resource_exhausted\",\"op\":\"refuse\",\"retry_after_s\":1,\"service\":\"widgets\"}")
+        op(OpRef(step = 3, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 3, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        val r_o1Opened = op(OpRef(step = 4, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+            val t = taken { ApiBonesSdk(baseUrl, host) }
+            t.value?.let { out.handle(it) }
+            out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o1 by Held(r_o1Opened)
+        val r_o2Opened = op(OpRef(step = 4, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 5, op = "list.open", kind = "sdk", member = "listWidgetParts", idiom = "list")) {
+            val t = taken { r_o1.widgetsClient.listWidgetParts(widgetId = "w1") }
+            t.value?.let { out.handle(it) }
+            out.record("o2", Projector.unit("opened"), "{\"kind\":\"opened\"}")
+            t
+        }
+        var r_o2 by Held(r_o2Opened)
+        val r_o3 = op(OpRef(step = 4, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 6, op = "list.span", kind = "sdk", member = "span", idiom = "span")) {
+            val started = System.nanoTime()
+            val t = taken { r_o2.span }
+            out.took(started)
+            out.record("o3", Projector.of(t, listOf<String>()) { Projector.span(it) }, "{\"kind\":\"span\",\"traceparent\":\"@tp1\"}")
+            t
+        }
+        val r_o4 = op(OpRef(step = 4, stepText = "the caller lists the parts of the widget \"w1\" through the SDK", index = 7, op = "walk", kind = "sdk", member = "pages", idiom = "pages")) {
+            val pages = mutableListOf<Any?>()
+            val items = mutableListOf<Any?>()
+            val started = System.nanoTime()
+            val t = taken {
+                r_o2.pages().collect { page ->
+                    val items0 = page.items.map { Projector.item(it, "name") }
+                    val room = items0.size
+                    items.addAll(items0.take(room))
+                    if (items0.size <= room) pages.add(Projector.pageOf(page.items, page.hasNext, page.fromCache, page.revision != null, "name")) }
+            }
+            out.took(started)
+            val over = t.refusal == null
+            out.record("o4", Projector.walk(pages, items, over, t.refusal, listOf<String>("en", "fr")), "{\"items\":[],\"kind\":\"walk\",\"over\":false,\"pages\":[],\"refusal\":{\"class\":\"page\",\"code\":\"RATE_LIMITED\",\"connect\":\"resource_exhausted\",\"delivered_items\":0,\"delivered_pages\":0,\"formatted\":{\"en\":{\"hint\":\"You're going too fast. Please slow down and try again.\",\"text\":\"Too many requests\"},\"fr\":{\"hint\":\"Vous allez trop vite. Veuillez ralentir et réessayer.\",\"text\":\"Trop de requêtes\"}},\"message\":\"the server is throttling\",\"page_kind\":\"rpc\",\"platform\":\"RATE_LIMITED\",\"retryable\":true,\"wait_ms\":1000}}", "o2")
+            t
+        }
+        op(OpRef(step = 5, stepText = "the call is refused with the platform code \"RATE_LIMITED\"", index = 8, op = "expect.error", kind = "expect", idiom = "error.class")) { Judge.error(out, "o4", "{\"platform\":\"RATE_LIMITED\"}") }
+        fixture(OpRef(step = 6, stepText = "the server saw 4 request(s)", index = 9, op = "fixture", kind = "fixture"), "{\"eq\":4,\"op\":\"count\"}")
     }
 
     @Test

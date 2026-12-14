@@ -1,0 +1,174 @@
+{
+  "schema": "bones.sdk.golden.v1",
+  "recorded_by": "direct",
+  "program_sha256": "2aa420f92a900d7721c318f17c46417bef01fc19e383b05835ab3fc23c53c3b3",
+  "fixture_sha256": "af4444193421fe6545222afc092f4c7a24809abd715152cfb6193129e2340897",
+  "feature": "sdk_call",
+  "line": 121,
+  "title": "A part list page that stays throttled is asked four times",
+  "steps": [
+    {
+      "text": "the widgets server has the widget \"w1\" named \"Anvil\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "id": "w1",
+            "name": "Anvil",
+            "op": "widget"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the widget \"w1\" has the parts \"bolt,nut\"",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "op": "parts",
+            "pages": [
+              [
+                "bolt",
+                "nut"
+              ]
+            ],
+            "widget": "w1"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the widgets server refuses the first 10 requests as resource exhausted with a Retry-After of 1 seconds",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "first": 10,
+            "kind": "resource_exhausted",
+            "op": "refuse",
+            "retry_after_s": 1,
+            "service": "widgets"
+          }
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the SDK caller is \"ada\" of organization \"acme\"",
+      "kind": "host",
+      "ops": [
+        {
+          "op": "host.caller",
+          "subject": "ada",
+          "org": "acme"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the caller lists the parts of the widget \"w1\" through the SDK",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "open",
+          "id": "o1",
+          "base": "server"
+        },
+        {
+          "op": "list.open",
+          "id": "o2",
+          "sdk": "o1",
+          "client": "widgets",
+          "method": "list_widget_parts",
+          "args": {
+            "widget_id": "w1"
+          }
+        },
+        {
+          "op": "list.span",
+          "id": "o3",
+          "of": "o2"
+        },
+        {
+          "op": "walk",
+          "id": "o4",
+          "of": "o2",
+          "by": "pages",
+          "scoped": "none"
+        }
+      ],
+      "outcome": {
+        "o1": {
+          "kind": "opened"
+        },
+        "o2": {
+          "kind": "opened"
+        },
+        "o3": {
+          "kind": "span",
+          "traceparent": "@tp1"
+        },
+        "o4": {
+          "items": [],
+          "kind": "walk",
+          "over": false,
+          "pages": [],
+          "refusal": {
+            "class": "page",
+            "code": "RATE_LIMITED",
+            "connect": "resource_exhausted",
+            "delivered_items": 0,
+            "delivered_pages": 0,
+            "formatted": {
+              "en": {
+                "hint": "You're going too fast. Please slow down and try again.",
+                "text": "Too many requests"
+              },
+              "fr": {
+                "hint": "Vous allez trop vite. Veuillez ralentir et réessayer.",
+                "text": "Trop de requêtes"
+              }
+            },
+            "message": "the server is throttling",
+            "page_kind": "rpc",
+            "platform": "RATE_LIMITED",
+            "retryable": true,
+            "wait_ms": 1000
+          }
+        }
+      }
+    },
+    {
+      "text": "the call is refused with the platform code \"RATE_LIMITED\"",
+      "kind": "sdk",
+      "ops": [
+        {
+          "op": "expect.error",
+          "of": "o4",
+          "platform": "RATE_LIMITED"
+        }
+      ],
+      "outcome": {}
+    },
+    {
+      "text": "the server saw 4 request(s)",
+      "kind": "fixture",
+      "ops": [
+        {
+          "op": "fixture",
+          "json": {
+            "eq": 4,
+            "op": "count"
+          }
+        }
+      ],
+      "outcome": {}
+    }
+  ]
+}
