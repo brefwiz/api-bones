@@ -617,6 +617,7 @@ mod tests {
                 "CAPABILITY_AUDIENCE_MEMBERS = 2;",
                 "CAPABILITY_AUDIENCE_EVERYONE = 3;",
                 "CAPABILITY_AUDIENCE_MEMBERS_RELAYED = 4;",
+                "CAPABILITY_AUDIENCE_PLATFORM_OPERATORS = 5;",
             ],
             "CapabilityAudience values and numbers are fixed"
         );
