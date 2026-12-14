@@ -29,7 +29,7 @@ pub fn contract_of<S: Into<String>>(
     methods: &str,
     surfaces: impl IntoIterator<Item = S>,
 ) -> Result<Contract, String> {
-    Contract::from_methods(methods)?.executing(surfaces)
+    Contract::from_methods(&[methods])?.executing(surfaces)
 }
 
 /// The contract of the test service's Layer 2 for the lane: the exports of the

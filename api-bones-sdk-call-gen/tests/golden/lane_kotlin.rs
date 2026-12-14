@@ -5,9 +5,10 @@
 //! and reset answers unit.
 
 use std::path::Path;
+use std::process::Command;
 
-use crate::common::descriptor;
-use crate::common::lane::{HOST_TAKING, Lane, shared_lane_tests};
+use crate::common::lane::{HOST_TAKING, Lane, shared_lane_tests, stderr};
+use crate::common::{descriptor, repo};
 
 const SURFACE: &str =
     include_str!("../../../api-bones-sdk-gen/tests/fixtures/wrapper-kotlin/api-surface.kt.txt");
@@ -190,4 +191,39 @@ fn reset_answers_unit_without_touching_a_client() {
             .text()
             .contains("Wire.Command.OpCase.RESET -> unit()")
     );
+}
+
+#[test]
+fn two_packages_are_refused_by_the_kotlin_lane_and_nothing_is_written() {
+    let lane = lane();
+    let krate = repo().join("tests/l2");
+    for (name, crates, documents) in [("two", 2, 2), ("unequal", 2, 1)] {
+        let out = lane
+            .scratch(&format!("{name}-packages-out"))
+            .join(lane.file);
+        let mut command = Command::new(env!("CARGO_BIN_EXE_api-bones-sdk-call-gen"));
+        command.args(["lane", "kotlin"]);
+        for _ in 0..crates {
+            command.arg("--crate").arg(&krate);
+        }
+        for _ in 0..documents {
+            command.arg("--methods").arg(&lane.methods);
+        }
+        let output = command
+            .arg("--descriptor")
+            .arg(descriptor())
+            .arg("--lane-crate")
+            .arg(lane.lane_crate(&format!("{name}-packages")))
+            .arg("--out")
+            .arg(&out)
+            .output()
+            .expect("the generator runs");
+        assert!(!output.status.success(), "{name}");
+        assert!(
+            stderr(&output).contains("this lane drives one package"),
+            "{}",
+            stderr(&output)
+        );
+        assert!(!out.exists(), "a refused run wrote the file");
+    }
 }

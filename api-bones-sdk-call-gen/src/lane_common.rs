@@ -38,13 +38,15 @@ const SHOWN_DIFFERENCES: usize = 20;
 /// The arguments every `lane <language>` takes.
 #[derive(clap::Args)]
 pub(crate) struct LaneArgs {
-    /// Directory of the Layer 2 crate (holds Cargo.toml and src/)
-    #[arg(long = "crate")]
-    pub(crate) krate: PathBuf,
-    /// The `l2-methods.json` of the wrapper: its `package` is the wrapper the
-    /// program drives and its exports are the ones it must call
-    #[arg(long)]
-    pub(crate) methods: PathBuf,
+    /// Directory of a Layer 2 crate (holds Cargo.toml and src/); `lane
+    /// typescript` takes it once for each wrapper package it drives
+    #[arg(long = "crate", required = true)]
+    pub(crate) krate: Vec<PathBuf>,
+    /// The `l2-methods.json` of the wrapper of the `--crate` at the same
+    /// position: its `package` is the wrapper the program drives and its
+    /// exports are ones it must call
+    #[arg(long, required = true)]
+    pub(crate) methods: Vec<PathBuf>,
     /// Directory of the lane crate that loads the program; its Cargo.toml
     /// `license` is the license the Kotlin file states, while the TypeScript
     /// file is MIT
@@ -66,27 +68,55 @@ pub(crate) struct LaneArgs {
 
 impl LaneArgs {
     /// The crate's model reduced to the surfaces the methods document lists,
-    /// the methods document and the license the file states.
+    /// the methods document and the license the file states, of the one package
+    /// the program drives.
+    ///
+    /// # Errors
+    ///
+    /// More than one `--crate` or `--methods`, and an input that cannot be read.
     pub(crate) fn load(&self) -> anyhow::Result<(Model, Methods, String)> {
-        self.load_scoped(Methods::scope)
+        ensure!(
+            self.krate.len() == 1 && self.methods.len() == 1,
+            "this lane drives one package: give one --crate and one --methods"
+        );
+        let (model, methods) = self
+            .load_scoped(Methods::scope)?
+            .pop()
+            .context("no package is given")?;
+        Ok((model, methods, crate_license(&self.lane_crate)?))
     }
 
-    /// [`Self::load`] with the `test_only` exports of those surfaces kept, for
-    /// a lane that drives the test-only entry of its wrapper.
-    pub(crate) fn load_test_only(&self) -> anyhow::Result<(Model, Methods, String)> {
-        self.load_scoped(Methods::scope_test_only)
+    /// The model and methods document of each package the program drives, in
+    /// the order given, with the `test_only` exports of the listed surfaces
+    /// kept, for a lane that drives the test-only entry of its wrappers.
+    ///
+    /// # Errors
+    ///
+    /// A count of `--crate` that is not the count of `--methods`, and an input
+    /// that cannot be read, the lane crate's manifest among them.
+    pub(crate) fn load_test_only(&self) -> anyhow::Result<Vec<(Model, Methods)>> {
+        let packages = self.load_scoped(Methods::scope_test_only)?;
+        crate_license(&self.lane_crate)?;
+        Ok(packages)
     }
 
     fn load_scoped(
         &self,
         scope: fn(&Methods, &Model) -> anyhow::Result<Model>,
-    ) -> anyhow::Result<(Model, Methods, String)> {
-        let methods = read_methods(&self.methods)?;
-        let model = scope(
-            &methods,
-            &api_bones_sdk_gen::features::read_model(&self.krate)?,
-        )?;
-        Ok((model, methods, crate_license(&self.lane_crate)?))
+    ) -> anyhow::Result<Vec<(Model, Methods)>> {
+        ensure!(
+            self.krate.len() == self.methods.len(),
+            "give one --methods for each --crate"
+        );
+        self.krate
+            .iter()
+            .zip(&self.methods)
+            .map(|(krate, document)| {
+                let methods = read_methods(document)?;
+                let model = scope(&methods, &api_bones_sdk_gen::features::read_model(krate)?)?;
+                Ok((model, methods))
+            })
+            .collect()
     }
 
     /// The object facets the members file locks for `target`. A crate with no

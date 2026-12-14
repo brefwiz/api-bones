@@ -31,7 +31,7 @@ import { CompositePropagator, W3CTraceContextPropagator } from "@opentelemetry/c
 import { mapCallError } from "@brefwiz/api-bones-sdk-runtime";
 import type { BatchItem, ListCall, Page, SdkSession } from "@brefwiz/api-bones-sdk-runtime";
 import type * as Pkg from "@WRAPPER@";
-
+@EXTRA_IMPORTS@
 import { freshInstance } from "@brefwiz/fresh-instance";
 
 import {
@@ -131,7 +131,7 @@ interface AskInterface {
 
 /** The module instance of the wrapper the lane drives: a fresh one per run and per reset, so no instance carries the catalogs or revisions of an earlier scenario. */
 let W: typeof Pkg;
-
+@EXTRA_LETS@
 /** The catalog chunk URLs the current instance imported. */
 let chunkUrls: string[] = [];
 
@@ -725,7 +725,7 @@ async function renewInstance(): Promise<void> {
   const imported: string[] = [];
   chunkUrls = imported;
   W = await freshInstance<typeof Pkg>(@ENTRY@, { onImport: (url) => imported.push(url) });
-  // The one call outside the declared surface: the export exists only in the module built for the lane.
+@EXTRA_RENEWS@  // The one call outside the declared surface: the export exists only in the module built for the lane.
   const glue = (await laneGlue()) as unknown as { __testkit_clear_revisions: () => void };
   glue.__testkit_clear_revisions();
 }

@@ -113,23 +113,28 @@ impl Contract {
         }
     }
 
-    /// The contract the document `methods` declares: the `l2-methods.json` the
-    /// wrapper's emitter writes, a `methods` list of `export`, `surface` and
-    /// `kind`.
+    /// The contract the documents `documents` declare together: each is the
+    /// `l2-methods.json` a wrapper's emitter writes, a `methods` list of
+    /// `export`, `surface` and `kind`. A lane that drives several wrapper
+    /// packages gives one document for each.
     ///
     /// # Errors
-    /// What is wrong with the document: it does not parse, has no methods, or
-    /// declares an export without a name or a surface, or of a kind the lane
-    /// cannot carry.
-    pub fn from_methods(methods: &str) -> Result<Self, String> {
-        let document: serde_json::Value = serde_json::from_str(methods)
-            .map_err(|error| format!("l2-methods.json does not parse: {error}"))?;
-        let methods = document["methods"]
-            .as_array()
-            .ok_or_else(|| "l2-methods.json has no `methods` list".to_owned())?;
-        let exports = methods
-            .iter()
-            .map(|method| {
+    /// No document, what is wrong with one of them (it does not parse, has no
+    /// methods, or declares an export without a name or a surface, or of a kind
+    /// the lane cannot carry), and an export name declared twice.
+    pub fn from_methods(documents: &[&str]) -> Result<Self, String> {
+        if documents.is_empty() {
+            return Err("no l2-methods.json is given".to_owned());
+        }
+        let mut claimed = BTreeSet::new();
+        let mut exports = Vec::new();
+        for methods in documents {
+            let document: serde_json::Value = serde_json::from_str(methods)
+                .map_err(|error| format!("l2-methods.json does not parse: {error}"))?;
+            let methods = document["methods"]
+                .as_array()
+                .ok_or_else(|| "l2-methods.json has no `methods` list".to_owned())?;
+            for method in methods {
                 let export = method["export"].as_str().ok_or_else(|| {
                     format!("a method of l2-methods.json has no export: {method}")
                 })?;
@@ -143,9 +148,12 @@ impl Contract {
                     Some("stream") => Shape::Stream,
                     other => return Err(format!("export {export} is of kind {other:?}")),
                 };
-                Ok((export.to_owned(), shape, surface.to_owned()))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
+                if !claimed.insert(export.to_owned()) {
+                    return Err(format!("export {export} is claimed twice"));
+                }
+                exports.push((export.to_owned(), shape, surface.to_owned()));
+            }
+        }
         Ok(Self::surfaced(exports))
     }
 
@@ -747,13 +755,13 @@ mod tests {
 
     #[test]
     fn a_contract_is_read_from_the_methods_document_of_the_wrapper() {
-        let contract = Contract::from_methods(
+        let contract = Contract::from_methods(&[
             r#"{"methods":[{"export":"a__get","surface":"s","kind":"unary"},
             {"export":"a__sync","surface":"s","kind":"sync"},
             {"export":"a__list","surface":"s","kind":"list"},
             {"export":"a__batch","surface":"t","kind":"batch"},
             {"export":"a__watch","surface":"t","kind":"stream"}]}"#,
-        )
+        ])
         .expect("a contract");
         assert_eq!(
             contract.exports(),
@@ -787,6 +795,36 @@ mod tests {
     }
 
     #[test]
+    fn the_documents_of_two_packages_are_one_contract_that_owes_the_calls_of_both() {
+        let one = r#"{"methods":[{"export":"a__get","surface":"s","kind":"unary"}]}"#;
+        let two = r#"{"methods":[{"export":"a__seed","surface":"t","kind":"unary"}]}"#;
+        let contract = Contract::from_methods(&[one, two]).expect("a contract");
+        assert_eq!(contract.required(), ["a__get", "a__seed"]);
+
+        let census = census::Census::default();
+        census
+            .record(
+                "get",
+                "typescript",
+                census::Subject::Export("a__get".into()),
+            )
+            .report();
+        census.set_provenance(Provenance {
+            lane: "typescript".into(),
+            ..Provenance::default()
+        });
+        let red = census
+            .finish(&contract.required(), &[], None)
+            .expect_err("a package with no call");
+        assert_eq!(red.exports, ["a__seed"]);
+
+        let twice = Contract::from_methods(&[one, one]).expect_err("claimed twice");
+        assert!(twice.contains("a__get is claimed twice"), "{twice}");
+        let none = Contract::from_methods(&[]).expect_err("no document");
+        assert!(none.contains("no l2-methods.json"), "{none}");
+    }
+
+    #[test]
     fn an_export_that_names_no_surface_is_required_until_surfaces_are_given() {
         let contract = contract();
         assert_eq!(contract.required(), ["a__get", "a__list"]);
@@ -798,22 +836,23 @@ mod tests {
 
     #[test]
     fn a_document_that_is_not_a_contract_names_what_is_wrong() {
-        let parse = Contract::from_methods("{").expect_err("not json");
+        let parse = Contract::from_methods(&["{"]).expect_err("not json");
         assert!(parse.contains("does not parse"), "{parse}");
-        let none = Contract::from_methods("{}").expect_err("no methods");
+        let none = Contract::from_methods(&["{}"]).expect_err("no methods");
         assert!(none.contains("no `methods`"), "{none}");
         let nameless =
-            Contract::from_methods(r#"{"methods":[{"kind":"list"}]}"#).expect_err("no export");
+            Contract::from_methods(&[r#"{"methods":[{"kind":"list"}]}"#]).expect_err("no export");
         assert!(nameless.contains("has no export"), "{nameless}");
-        let unplaced = Contract::from_methods(r#"{"methods":[{"export":"a__b","kind":"list"}]}"#)
-            .expect_err("no surface");
+        let unplaced =
+            Contract::from_methods(&[r#"{"methods":[{"export":"a__b","kind":"list"}]}"#])
+                .expect_err("no surface");
         assert!(
             unplaced.contains("a__b") && unplaced.contains("no surface"),
             "{unplaced}"
         );
-        let kind = Contract::from_methods(
+        let kind = Contract::from_methods(&[
             r#"{"methods":[{"export":"a__b","surface":"s","kind":"push"}]}"#,
-        )
+        ])
         .expect_err("unknown kind");
         assert!(kind.contains("a__b"), "{kind}");
     }

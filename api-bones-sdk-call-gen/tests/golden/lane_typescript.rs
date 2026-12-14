@@ -4,10 +4,12 @@
 //! methods, walks and yields what the wrapper hands back, calls the wrapper
 //! with the parameters it declares, and answers reset and a missing `gc`.
 
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 
-use crate::common::descriptor;
-use crate::common::lane::{Lane, shared_lane_tests};
+use crate::common::lane::{Lane, lane_crate, scratch, shared_lane_tests, stderr};
+use crate::common::{descriptor, repo};
 
 const SURFACE: &str = include_str!("../../../api-bones-test-service-sdk-ts/api-surface.d.ts");
 
@@ -296,4 +298,179 @@ fn a_node_without_gc_is_refused_before_the_bridge_is_opened() {
         )
         .expect("the gc guard");
     assert!(guard < committed.find("new Bridge(socketPath").expect("the bridge"));
+}
+
+/// A second wrapper package: one client of its own surface, one of whose
+/// exports takes a host interface of the package.
+const SEEDING_CRATE: &str = r#"#[client(surface = "seeding", proto = generated::contract::sdk::v1)]
+impl SeedClient {
+    #[export(sync)]
+    pub fn ready(&self) -> bool {
+        true
+    }
+
+    #[export(sync)]
+    pub fn claim_widget(&self, claims: &dyn SeedClaims, widget_id: String) -> Result<bool, Error> {
+        Ok(claims.claim(&widget_id, 1))
+    }
+}
+
+#[client(host, proto = generated::contract::sdk::v1)]
+pub trait SeedClaims {
+    #[export(sync)]
+    fn claim(&self, widget_id: &str, at_unix: i64) -> bool;
+}
+"#;
+
+const SEEDING_METHODS: &str = r#"{"service":"api-bones","package":"@brefwiz/seeding-sdk",
+"methods":[{"export":"api_bones__SeedClient__ready","surface":"seeding"},
+{"export":"api_bones__SeedClient__claim_widget","surface":"seeding"}]}"#;
+
+/// The `--crate` and `--methods` of a package written from `source`.
+fn package(name: &str, source: &str, document: &str) -> (PathBuf, PathBuf) {
+    let krate = scratch(&format!("typescript-{name}"));
+    fs::create_dir_all(krate.join("src")).expect("a source directory");
+    fs::write(krate.join("src/lib.rs"), source).expect("a source");
+    let methods = krate.join("l2-methods.json");
+    fs::write(&methods, document).expect("a methods document");
+    (krate, methods)
+}
+
+/// The `--crate` and `--methods` of the test service and of the seeding package.
+fn two_packages(name: &str) -> [(PathBuf, PathBuf); 2] {
+    [
+        (repo().join("tests/l2"), lane().methods),
+        package(&format!("{name}-seeding"), SEEDING_CRATE, SEEDING_METHODS),
+    ]
+}
+
+/// `lane typescript` over `packages`, with `descriptors` times the descriptor
+/// set of the test service.
+fn drive(name: &str, packages: &[(PathBuf, PathBuf)], descriptors: usize) -> (Output, PathBuf) {
+    let out = lane()
+        .scratch(&format!("{name}-out"))
+        .join("LaneDispatch.ts");
+    let mut command = Command::new(env!("CARGO_BIN_EXE_api-bones-sdk-call-gen"));
+    command.args(["lane", "typescript"]);
+    for (krate, methods) in packages {
+        command.arg("--crate").arg(krate);
+        command.arg("--methods").arg(methods);
+    }
+    for _ in 0..descriptors {
+        command.arg("--descriptor").arg(descriptor());
+    }
+    command
+        .arg("--lane-crate")
+        .arg(lane_crate(
+            &format!("typescript-{name}-lane"),
+            lane().manifest,
+        ))
+        .arg("--object-members")
+        .arg(repo().join("docs/sdkspec-sdk-object.members.toml"))
+        .arg("--out")
+        .arg(&out);
+    (command.output().expect("the generator runs"), out)
+}
+
+#[test]
+fn two_packages_are_driven_by_one_file_that_opens_one_sdk_of_both() {
+    let (output, out) = drive("two", &two_packages("two"), 2);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = fs::read_to_string(&out).expect("a written file");
+    for said in [
+        "import type * as Pkg1 from \"@brefwiz/seeding-sdk\";\n",
+        "\nlet W1: typeof Pkg1;\n",
+        "  W1 = await freshInstance<typeof Pkg1>(\"@brefwiz/seeding-sdk\");\n",
+        "this.cl<Pkg1.SeedClient>(c).ready()",
+        "const a = fromBinary(W1.ClaimWidgetArgsSchema, c.args);",
+        "this.cl<Pkg1.SeedClient>(c).claimWidget(this.hi(c, 0, hostSeedClaims), a.widgetId)",
+        "function hostSeedClaims(ask: AskInterface): Pkg1.SeedClaims {",
+        "  [\"api_bones__SeedClient__ready\", \"seeding\"]",
+        "const s1 = await this.build(o, (session, b) => W1.apiBonesSdk(session, b));",
+        "SeedClient: s1.seedClient",
+    ] {
+        assert!(text.contains(said), "{said}");
+    }
+    assert_eq!(
+        text.matches("case \"api_bones__SeedClient__ready\"")
+            .count(),
+        1
+    );
+    assert_eq!(
+        text.matches("[\"api_bones__WidgetsClient__get_widget\", ")
+            .count(),
+        1
+    );
+    assert_eq!(text.matches("      case \"ApiBonesSdk\": {\n").count(), 1);
+    assert_eq!(
+        text.matches("import { BinaryWriter, WireType } from ")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn an_export_or_a_host_interface_two_packages_name_is_refused() {
+    // A module opens no client, so the export is all the two share.
+    const MODULE: &str = r#"#[client(surface = "seeding", proto = generated::contract::sdk::v1)]
+pub mod fixtures {
+    #[export(sync)]
+    pub fn ready() -> bool {
+        true
+    }
+}
+"#;
+    let module = |name: &str| {
+        package(
+            name,
+            MODULE,
+            &format!(
+                r#"{{"service":"api-bones","package":"@brefwiz/{name}",
+"methods":[{{"export":"api_bones__fixtures__ready","surface":"seeding"}}]}}"#
+            ),
+        )
+    };
+    let claimed = SEEDING_CRATE.replace("SeedClaims", "WidgetClaims");
+    let [first, _] = two_packages("shared");
+    for (name, packages, said) in [
+        (
+            "export",
+            [module("one-sdk"), module("two-sdk")],
+            "the export `api_bones__fixtures__ready` is claimed twice",
+        ),
+        (
+            "host",
+            [first, package("claims", &claimed, SEEDING_METHODS)],
+            "the host interface `WidgetClaims` is claimed twice",
+        ),
+    ] {
+        let (output, out) = drive(name, &packages, 2);
+        assert!(!output.status.success(), "{name}");
+        assert!(stderr(&output).contains(said), "{}", stderr(&output));
+        assert!(!out.exists(), "a refused run wrote the file");
+    }
+}
+
+#[test]
+fn a_package_given_twice_and_a_package_without_a_descriptor_are_refused() {
+    let [first, second] = two_packages("refused");
+    for (name, packages, descriptors, said) in [
+        (
+            "twice",
+            [second.clone(), second.clone()],
+            2,
+            "is claimed twice",
+        ),
+        (
+            "undescribed",
+            [first, second],
+            1,
+            "give one --descriptor for each --crate",
+        ),
+    ] {
+        let (output, out) = drive(name, &packages, descriptors);
+        assert!(!output.status.success(), "{name}");
+        assert!(stderr(&output).contains(said), "{}", stderr(&output));
+        assert!(!out.exists(), "a refused run wrote the file");
+    }
 }
