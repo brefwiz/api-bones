@@ -33,6 +33,7 @@ import { CompositePropagator, W3CTraceContextPropagator } from "@opentelemetry/c
 import { mapCallError } from "@brefwiz/api-bones-sdk-runtime";
 import type { BatchItem, ListCall, Page, SdkSession } from "@brefwiz/api-bones-sdk-runtime";
 import type * as Pkg from "@brefwiz/api-bones-test-service-sdk";
+import type * as Pkg1 from "@brefwiz/api-bones-test-service-opener";
 
 import { freshInstance } from "@brefwiz/fresh-instance";
 
@@ -123,6 +124,15 @@ const EXPORTS: readonly (readonly [string, string])[] = [
   ["api_bones__digits__doubled", "sdk-client-module"],
   ["api_bones__entry_digits__halved", "sdk-root-members"],
   ["api_bones__sql_fixtures__sql_session", "sdk-runtime-sql"],
+  ["api_bones__EmptyStore__get", "sdk-static-object"],
+  ["api_bones__EmptyStore__set", "sdk-static-object"],
+  ["api_bones__OpenedCredential__base_url", "sdk-peer-opener"],
+  ["api_bones__StoreRack__is_empty", "sdk-object-property"],
+  ["api_bones__fixtures__env_answer", "sdk-call-env"],
+  ["api_bones__fixtures__open_refused", "sdk-peer-refusal"],
+  ["api_bones__fixtures__open_session_as", "sdk-peer-opener"],
+  ["api_bones__fixtures__open_session_over", "sdk-call-env"],
+  ["api_bones__fixtures__who_am_i_without_jar", "sdk-call-env"],
 ];
 
 /** The idioms the dispatch below carries; each is also a command the harness counts. */
@@ -179,6 +189,7 @@ interface AskInterface {
 
 /** The module instance of the wrapper the lane drives: a fresh one per run and per reset, so no instance carries the catalogs or revisions of an earlier scenario. */
 let W: typeof Pkg;
+let W1: typeof Pkg1;
 
 /** The catalog chunk URLs the current instance imported. */
 let chunkUrls: string[] = [];
@@ -440,6 +451,17 @@ const span = (id?: string): Outcome => ({ case: "span", value: create(SpanSchema
 /** A command the dispatch cannot carry; the harness counts it as red. */
 class Unsupported extends Error {}
 
+/** What a wrapper raises, by the name its package exports the class under. */
+type Raised = { BonesError: Pkg.BonesError; PageError: Pkg.PageError; FormatErrorOptionError: Pkg.FormatErrorOptionError };
+
+/** Whether `error` is the `kind` of any package's instance; a package with no such class raises none. */
+function raised<K extends keyof Raised>(error: unknown, kind: K): error is Raised[K] {
+  return [W, W1].some((instance: object) => {
+    const type = (instance as Partial<Record<K, abstract new (...args: never[]) => Raised[K]>>)[kind];
+    return type !== undefined && error instanceof type;
+  });
+}
+
 const PAGE_KINDS: Record<Pkg.PageError["kind"], PageFailure_Kind> = {
   cursor_invalid: PageFailure_Kind.CURSOR_INVALID,
   cursor_expired: PageFailure_Kind.CURSOR_EXPIRED,
@@ -463,7 +485,7 @@ function callError(error: Pkg.BonesError): CallError {
     connectCode: error.connectCode,
     message: error.message,
     args: Object.fromEntries(Object.entries(error.args).map(([name, arg]) => [name, { value: argOf(arg) }])),
-    ...(error instanceof W.PageError
+    ...(raised(error, "PageError")
       ? { page: create(PageFailureSchema, { kind: PAGE_KINDS[error.kind], deliveredPages: error.deliveredPages, deliveredItems: BigInt(error.deliveredItems) }) }
       : {}),
     ...(error.retryAfterMs === null ? {} : { retryAfter: wkt.durationFromMs(error.retryAfterMs) }),
@@ -773,6 +795,8 @@ async function renewInstance(): Promise<void> {
   const imported: string[] = [];
   chunkUrls = imported;
   W = await freshInstance<typeof Pkg>(new URL("../../test-only/dist/generated-l2/index.js", import.meta.resolve("@brefwiz/api-bones-test-service-sdk")).href, { onImport: (url) => imported.push(url) });
+  W1 = await freshInstance<typeof Pkg1>("@brefwiz/api-bones-test-service-opener");
+  await W1.init();
   // The one call outside the declared surface: the export exists only in the module built for the lane.
   const glue = (await laneGlue()) as unknown as { __testkit_clear_revisions: () => void };
   glue.__testkit_clear_revisions();
@@ -1132,6 +1156,42 @@ class Lane {
       case "api_bones__DeskClient__over_lobby": {
         return this.object(c, W.DeskClient.overLobby(this.cl<Pkg.LobbyClient>(c)));
       }
+      case "api_bones__OpenedCredential__base_url": {
+        return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: this.cl<Pkg1.OpenedCredential>(c).baseUrl() })));
+      }
+      case "api_bones__EmptyStore__get": {
+        const found = this.cl<Pkg1.EmptyStore>(c).get();
+        if (found === null) {
+          return unit();
+        }
+        return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: found })));
+      }
+      case "api_bones__EmptyStore__set": {
+        const a = fromBinary(W1.SetArgsSchema, c.args);
+        this.cl<Pkg1.EmptyStore>(c).set({ ...(a.value === undefined ? {} : { value: a.value }) });
+        return unit();
+      }
+      case "api_bones__StoreRack__is_empty": {
+        return ok(toBinary(wkt.BoolValueSchema, create(wkt.BoolValueSchema, { value: this.cl<Pkg1.StoreRack>(c).isEmpty() })));
+      }
+      case "api_bones__fixtures__env_answer": {
+        return ok(toBinary(wkt.UInt32ValueSchema, create(wkt.UInt32ValueSchema, { value: W1.envAnswer() })));
+      }
+      case "api_bones__fixtures__open_session_as": {
+        const a = fromBinary(W1.OpenSessionAsArgsSchema, c.args);
+        return this.object(c, await W1.openSessionAs(a.baseUrl, a.subject, a.org, { signal }));
+      }
+      case "api_bones__fixtures__open_session_over": {
+        const a = fromBinary(W1.OpenSessionOverArgsSchema, c.args);
+        return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: await W1.openSessionOver(a.baseUrl, { signal }) })));
+      }
+      case "api_bones__fixtures__who_am_i_without_jar": {
+        const a = fromBinary(W1.WhoAmIWithoutJarArgsSchema, c.args);
+        return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: await W1.whoAmIWithoutJar(a.baseUrl, { signal }) })));
+      }
+      case "api_bones__fixtures__open_refused": {
+        return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: W1.openRefused() })));
+      }
       default:
         return unsupported(`export ${c.export}`);
     }
@@ -1174,6 +1234,18 @@ class Lane {
       return unit();
     }
     if (object instanceof W.SqlSession) {
+      object.free();
+      return unit();
+    }
+    if (object instanceof W1.OpenedCredential) {
+      object.free();
+      return unit();
+    }
+    if (object instanceof W1.EmptyStore) {
+      object.free();
+      return unit();
+    }
+    if (object instanceof W1.StoreRack) {
       object.free();
       return unit();
     }
@@ -1254,7 +1326,7 @@ class Lane {
           const formatted = W.formatError(error, render.locale, render.timeZone === undefined ? undefined : { timeZone: render.timeZone });
           return ok(toBinary(FormatResultSchema, create(FormatResultSchema, { outcome: { case: "formatted", value: create(FormatResult_FormattedSchema, formatted.hint === undefined ? { text: formatted.text } : { text: formatted.text, hint: formatted.hint }) } })));
         } catch (refused) {
-          if (refused instanceof W.FormatErrorOptionError) {
+          if (raised(refused, "FormatErrorOptionError")) {
             return { case: "formatRefused", value: create(FormatRefusedSchema, { rule: refused.rule, message: refused.message }) };
           }
           throw refused;
@@ -1304,7 +1376,7 @@ class Lane {
       }
     } catch (error) {
       if (error instanceof Unsupported) return unsupported(error.message);
-      if (error instanceof W.BonesError) return { case: "error", value: callError(error) };
+      if (raised(error, "BonesError")) return { case: "error", value: callError(error) };
       const message = error instanceof Error ? error.message : String(error);
       const stack = error instanceof Error ? (error.stack ?? "") : "";
       return { case: "crash", value: create(CrashSchema, { message, stack }) };

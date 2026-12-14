@@ -32,7 +32,7 @@ pub const SKIP_TAGS: [&str; 3] = ["wip", "skip", "ignore"];
 /// lane through `tests/sdk-call/typescript`, and for `sdk_host_interface` and
 /// `sdk_test_only` through the Rust cucumber target over its wire). No program
 /// is compiled for them, no golden is recorded and no generator plans them.
-pub const LITERAL_STEP_FEATURES: [&str; 29] = [
+pub const LITERAL_STEP_FEATURES: [&str; 30] = [
     "sdk_client_constructor",
     "sdk_client_constructor_fault",
     "sdk_client_identity",
@@ -48,6 +48,7 @@ pub const LITERAL_STEP_FEATURES: [&str; 29] = [
     "sdk_npm_bin",
     "sdk_opener_size",
     "sdk_peer_opener",
+    "sdk_peer_refusal",
     "sdk_root_members",
     "sdk_runtime_sql",
     "sdk_object_property",

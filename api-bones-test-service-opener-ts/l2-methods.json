@@ -50,6 +50,15 @@
       "endpoints": []
     },
     {
+      "export": "api_bones__fixtures__open_refused",
+      "type": "fixtures",
+      "rust": "open_refused",
+      "typescript": "openRefused",
+      "surface": "sdk-peer-refusal",
+      "kind": "sync",
+      "endpoints": []
+    },
+    {
       "export": "api_bones__fixtures__open_session_as",
       "type": "fixtures",
       "rust": "open_session_as",
@@ -63,6 +72,15 @@
       "type": "fixtures",
       "rust": "open_session_over",
       "typescript": "openSessionOver",
+      "surface": "sdk-call-env",
+      "kind": "unary",
+      "endpoints": []
+    },
+    {
+      "export": "api_bones__fixtures__who_am_i_without_jar",
+      "type": "fixtures",
+      "rust": "who_am_i_without_jar",
+      "typescript": "whoAmIWithoutJar",
       "surface": "sdk-call-env",
       "kind": "unary",
       "endpoints": []

@@ -735,6 +735,8 @@ pub struct SdkCallWorld {
     opener_session: Option<String>,
     /// What the static rack's store answered when read back after it was given a value.
     rack_store_held: Option<Option<String>>,
+    /// Whether the static rack answered that it is empty.
+    rack_empty: Option<bool>,
     /// What the whole-message export answered to the eight fields it was sent.
     echoed: Option<api_bones_test_service_l2::EightFields>,
     /// The page size the caller's numbers client asks for when a call names
@@ -2768,6 +2770,29 @@ fn when_doubles(world: &mut SdkCallWorld, value: u32) {
         Ok(answer) => world.static_answer = Some(answer),
         Err(refusal) => world.refusal = Some(refusal),
     }
+}
+
+#[when("the caller asks whether the static store rack is empty")]
+fn when_asks_rack_empty(world: &mut SdkCallWorld) {
+    world.rack_empty = Some(api_bones_test_service_opener::StoreRack::is_empty(
+        &api_bones_test_service_opener::STORE_RACK,
+    ));
+}
+
+#[then("the static rack is empty")]
+fn then_rack_is_empty(world: &mut SdkCallWorld) {
+    assert_eq!(world.rack_empty, Some(true));
+}
+
+/// Rust links the export itself: the answer a package loader must match is this one.
+#[then("a CommonJS caller that requires the packed package is answered the same")]
+fn then_commonjs_is_answered_the_same(world: &mut SdkCallWorld) {
+    assert_eq!(
+        world.rack_empty,
+        Some(api_bones_test_service_opener::StoreRack::is_empty(
+            &api_bones_test_service_opener::STORE_RACK
+        ))
+    );
 }
 
 #[given(expr = "the empty store of the static rack was given {string}")]

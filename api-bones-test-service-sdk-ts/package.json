@@ -8,7 +8,8 @@
   "exports": {
     ".": {
       "types": "./dist/generated-l2/index.d.ts",
-      "import": "./dist/generated-l2/index.js"
+      "import": "./dist/generated-l2/index.js",
+      "require": "./dist/generated-l2/index.js"
     }
   },
   "files": [

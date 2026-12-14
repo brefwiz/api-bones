@@ -12,7 +12,7 @@ use api_bones_sdk::Error;
 use api_bones_sdk::call::CallEnv;
 use api_bones_sdk_interp::Fixture;
 use api_bones_test_service_l2::{Number, NumbersClient, SessionClient};
-use api_bones_test_service_opener::fixtures::open_session_over;
+use api_bones_test_service_opener::fixtures::{open_session_over, who_am_i_without_jar};
 use brefwiz_cucumber_steps::TwoPass;
 use cucumber::{World, given, then, when};
 use serde_json::{Value, json};
@@ -256,6 +256,19 @@ async fn asks_who_they_are(world: &mut JarWorld, name: String) {
     let client =
         SessionClient::new(&base_url, world.envs[&name].clone()).expect("the client opens");
     world.answer = Some(client.who_am_i().await);
+}
+
+#[when(expr = "{string} asks who they are through the SDK with no cookie jar")]
+async fn asks_who_they_are_with_no_jar(world: &mut JarWorld, name: String) {
+    let base_url = world.jar.base_url().await;
+    world.answer = Some(who_am_i_without_jar(base_url, world.envs[&name].clone()).await);
+}
+
+#[then("the server saw the last request carry no cookie")]
+async fn the_server_saw_no_cookie(world: &mut JarWorld) {
+    let seen = world.jar.seen().await;
+    let last = seen.last().expect("the server saw a request");
+    assert_eq!(last["cookie"], "");
 }
 
 #[then(expr = "{string} is answered the session {string} opened")]

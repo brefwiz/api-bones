@@ -12,6 +12,8 @@ use crate::common::lane::{Lane, lane_crate, scratch, shared_lane_tests, stderr};
 use crate::common::{descriptor, repo};
 
 const SURFACE: &str = include_str!("../../../api-bones-test-service-sdk-ts/api-surface.d.ts");
+const OPENER_SURFACE: &str =
+    include_str!("../../../api-bones-test-service-opener-ts/api-surface.d.ts");
 
 fn lane() -> Lane {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
@@ -20,6 +22,10 @@ fn lane() -> Lane {
         file: "LaneDispatch.ts",
         committed: root.join("tests/sdk-call/lane-typescript/LaneDispatch.ts"),
         methods: root.join("api-bones-test-service-sdk-ts/l2-methods.json"),
+        further: vec![(
+            root.join("tests/l2-opener"),
+            root.join("api-bones-test-service-opener-ts/l2-methods.json"),
+        )],
         manifest: include_str!("../fixtures/lane-typescript/lane-manifest.toml"),
         descriptor: Some(descriptor().to_path_buf()),
         indent: "  ",
@@ -141,8 +147,14 @@ fn every_call_names_a_member_of_the_wrapper() {
             continue;
         };
         let name = arm[at + 5..].split('(').next().expect("a member");
+        let receiver = arm[..at].rsplit('<').next().expect("a receiver type");
+        let surface = if receiver.starts_with("Pkg1.") {
+            OPENER_SURFACE
+        } else {
+            SURFACE
+        };
         assert!(
-            SURFACE.contains(&format!("  {name}(")),
+            surface.contains(&format!("  {name}(")),
             "the wrapper declares no `{name}`"
         );
     }
@@ -254,7 +266,7 @@ fn a_catalog_command_renders_loads_and_counts_the_chunks_of_the_fresh_instance()
     assert!(committed.contains("toBinary(FormatResultSchema, create(FormatResultSchema, { outcome: { case: \"formatted\", value: create(FormatResult_FormattedSchema,"));
     assert!(!committed.contains("FormattedErrorSchema"));
     assert!(committed.contains(
-        "if (refused instanceof W.FormatErrorOptionError) {\n            return { case: \"formatRefused\", value: create(FormatRefusedSchema, { rule: refused.rule, message: refused.message }) };"
+        "if (raised(refused, \"FormatErrorOptionError\")) {\n            return { case: \"formatRefused\", value: create(FormatRefusedSchema, { rule: refused.rule, message: refused.message }) };"
     ));
     assert!(committed.contains("      case \"load\":\n        await W.loadErrorCatalog(step.value.locale);\n        return unit();"));
     assert!(committed.contains(
@@ -300,8 +312,8 @@ fn a_node_without_gc_is_refused_before_the_bridge_is_opened() {
     assert!(guard < committed.find("new Bridge(socketPath").expect("the bridge"));
 }
 
-/// A second wrapper package: one client of its own surface, one of whose
-/// exports takes a host interface of the package.
+/// A second wrapper package, with a surface, a client and a host interface of
+/// its own.
 const SEEDING_CRATE: &str = r#"#[client(surface = "seeding", proto = generated::contract::sdk::v1)]
 impl SeedClient {
     #[export(sync)]
@@ -380,7 +392,11 @@ fn two_packages_are_driven_by_one_file_that_opens_one_sdk_of_both() {
     for said in [
         "import type * as Pkg1 from \"@brefwiz/seeding-sdk\";\n",
         "\nlet W1: typeof Pkg1;\n",
-        "  W1 = await freshInstance<typeof Pkg1>(\"@brefwiz/seeding-sdk\");\n",
+        "  W1 = await freshInstance<typeof Pkg1>(\"@brefwiz/seeding-sdk\");\n  await W1.init();\n",
+        "return [W, W1].some((instance: object) => {",
+        "...(raised(error, \"PageError\")\n",
+        "if (raised(refused, \"FormatErrorOptionError\")) {",
+        "if (raised(error, \"BonesError\")) return",
         "this.cl<Pkg1.SeedClient>(c).ready()",
         "const a = fromBinary(W1.ClaimWidgetArgsSchema, c.args);",
         "this.cl<Pkg1.SeedClient>(c).claimWidget(this.hi(c, 0, hostSeedClaims), a.widgetId)",
@@ -390,6 +406,13 @@ fn two_packages_are_driven_by_one_file_that_opens_one_sdk_of_both() {
         "SeedClient: s1.seedClient",
     ] {
         assert!(text.contains(said), "{said}");
+    }
+    for unraised in [
+        "instanceof W.BonesError",
+        "instanceof W.PageError",
+        "instanceof W.FormatErrorOptionError",
+    ] {
+        assert!(!text.contains(unraised), "{unraised}");
     }
     assert_eq!(
         text.matches("case \"api_bones__SeedClient__ready\"")
@@ -407,6 +430,24 @@ fn two_packages_are_driven_by_one_file_that_opens_one_sdk_of_both() {
             .count(),
         1
     );
+}
+
+#[test]
+fn one_package_is_checked_against_the_classes_of_its_own_wrapper() {
+    let [first, _] = two_packages("one");
+    let (output, out) = drive("one", &[first], 1);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = fs::read_to_string(&out).expect("a written file");
+    for said in [
+        "...(error instanceof W.PageError\n",
+        "if (refused instanceof W.FormatErrorOptionError) {",
+        "if (error instanceof W.BonesError) return",
+    ] {
+        assert!(text.contains(said), "{said}");
+    }
+    for unwritten in ["function raised", "raised(", "type Raised"] {
+        assert!(!text.contains(unwritten), "{unwritten}");
+    }
 }
 
 #[test]

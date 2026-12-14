@@ -23,7 +23,7 @@ type BinWorld = SdkCallWorld & { ran?: SpawnSyncReturns<string> };
 let installed: string | undefined;
 
 /** A project holding the packed package. It sits under the lane, so the peer dependencies resolve to the lane's. */
-function install(): string {
+export function install(): string {
   if (installed !== undefined) return installed;
   const project = mkdtempSync(join(LANE, ".packed-"));
   installed = project;

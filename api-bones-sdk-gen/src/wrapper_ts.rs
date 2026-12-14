@@ -544,7 +544,7 @@ fn manifest(package: &Package, model: &Model, glue: &str, runtime: &str) -> Stri
     }
     let entry = format!("./{COMPILED_ENTRY}");
     let types = "./dist/generated-l2/index.d.ts";
-    let exports = serde_json::json!({ ".": { "types": types, "import": entry } });
+    let exports = serde_json::json!({ ".": { "types": types, "import": entry, "require": entry } });
     let mut document = serde_json::json!({
         "name": package.name,
         "version": WRAPPER_PLACEHOLDER_VERSION,
@@ -3542,7 +3542,8 @@ mod tests {
             "types": "./dist/generated-l2/index.d.ts",
             "exports": { ".": {
                 "types": "./dist/generated-l2/index.d.ts",
-                "import": "./dist/generated-l2/index.js"
+                "import": "./dist/generated-l2/index.js",
+                "require": "./dist/generated-l2/index.js"
             } },
             "files": ["dist"],
             "sideEffects": [
@@ -3800,7 +3801,8 @@ mod tests {
             serde_json::json!({
                 ".": {
                     "types": "./dist/generated-l2/index.d.ts",
-                    "import": "./dist/generated-l2/index.js"
+                    "import": "./dist/generated-l2/index.js",
+                    "require": "./dist/generated-l2/index.js"
                 }
             })
         );

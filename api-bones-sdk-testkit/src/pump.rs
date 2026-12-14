@@ -35,6 +35,9 @@ pub const HOST_INTERFACE_SURFACE: &str = "sdk-host-interface";
 /// The surface whose exports open a client over another client.
 pub const CLIENT_CONSTRUCTOR_SURFACE: &str = "sdk-client-constructor";
 
+/// The surface of a second wrapper package's typed refusal.
+const PEER_REFUSAL_SURFACE: &str = "sdk-peer-refusal";
+
 /// What a call of an export hands back, which decides the idiom the census
 /// counts for it and for the reads of its handle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,8 +234,10 @@ impl Contract {
     /// [`HOST_INTERFACE_SURFACE`] alone owes
     /// [`census::HOST_INTERFACE_IDIOMS`], the ones that contract exercises, one
     /// executing [`CLIENT_CONSTRUCTOR_SURFACE`] alone owes
-    /// [`census::CLIENT_CONSTRUCTOR_IDIOMS`], and a lane whose surfaces publish
-    /// no export and owe no catalogs owes `await` alone.
+    /// [`census::CLIENT_CONSTRUCTOR_IDIOMS`], one executing `sdk-peer-refusal`
+    /// alone owes `await` alone, its one export being a call that refuses, and
+    /// a lane whose surfaces publish no export and owe no catalogs owes `await`
+    /// alone.
     #[must_use]
     pub fn owed_idioms(&self) -> Vec<&'static str> {
         let alone = |surface: &str| {
@@ -244,7 +249,9 @@ impl Contract {
             census::HOST_INTERFACE_IDIOMS.to_vec()
         } else if alone(CLIENT_CONSTRUCTOR_SURFACE) {
             census::CLIENT_CONSTRUCTOR_IDIOMS.to_vec()
-        } else if self.executed.is_some() && self.required().is_empty() && !self.catalogs() {
+        } else if alone(PEER_REFUSAL_SURFACE)
+            || (self.executed.is_some() && self.required().is_empty() && !self.catalogs())
+        {
             vec![Shape::Await.idiom()]
         } else {
             owed_idioms(self.catalogs())
@@ -1056,6 +1063,22 @@ mod tests {
             held(&[CLIENT_CONSTRUCTOR_SURFACE, "run"]),
             owed_idioms(false)
         );
+        assert_eq!(held(&["run"]), owed_idioms(false));
+    }
+
+    #[test]
+    fn only_a_lane_of_the_peer_refusal_surface_alone_owes_await_alone() {
+        let held = |surfaces: &[&str]| {
+            Contract::surfaced([
+                ("a__open_refused", Shape::Await, PEER_REFUSAL_SURFACE),
+                ("a__run", Shape::Await, "run"),
+            ])
+            .executing(surfaces.iter().copied())
+            .expect("surfaces")
+            .owed_idioms()
+        };
+        assert_eq!(held(&[PEER_REFUSAL_SURFACE]), ["await"]);
+        assert_eq!(held(&[PEER_REFUSAL_SURFACE, "run"]), owed_idioms(false));
         assert_eq!(held(&["run"]), owed_idioms(false));
     }
 

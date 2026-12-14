@@ -355,7 +355,7 @@ ci-e2e-typescript-lane: ## Run the sdk-call steps through the generated TypeScri
 	@test -f api-bones-test-service-sdk-ts/l2-methods.json || { echo "ci-e2e-typescript-lane: the test service wrapper is not built; ts-test builds it"; exit 1; }
 	rm -f target/sdk-evidence-typescript.tar.gz target/sdk-evidence-typescript-host-interface.tar.gz
 	mkdir -p $(LANE_EVIDENCE)/typescript
-	@$(SDK_CALL_GEN) lane typescript $(LANE_DISPATCH_MODE) --crate tests/l2 --descriptor $(LANE_DESCRIPTOR) --methods api-bones-test-service-sdk-ts/l2-methods.json --lane-crate tests/sdk-call/lane --out $(LANE_TS_DISPATCH) || { status=$$?; set -- -C $(LANE_EVIDENCE)/typescript .; if test -f $(LANE_WORK)/typescript/LaneDispatch.expected.ts; then set -- "$$@" -C $(CURDIR)/$(LANE_WORK)/typescript LaneDispatch.expected.ts; fi; set -- "$$@" -C $(CURDIR) $(LANE_TS_REGENERATED); tar -czf target/sdk-evidence-typescript.tar.gz "$$@"; exit $$status; }
+	@$(SDK_CALL_GEN) lane typescript $(LANE_DISPATCH_MODE) --crate tests/l2 --descriptor $(LANE_DESCRIPTOR) --methods api-bones-test-service-sdk-ts/l2-methods.json --crate tests/l2-opener --descriptor $(LANE_DESCRIPTOR) --methods api-bones-test-service-opener-ts/l2-methods.json --lane-crate tests/sdk-call/lane --out $(LANE_TS_DISPATCH) || { status=$$?; set -- -C $(LANE_EVIDENCE)/typescript .; if test -f $(LANE_WORK)/typescript/LaneDispatch.expected.ts; then set -- "$$@" -C $(CURDIR)/$(LANE_WORK)/typescript LaneDispatch.expected.ts; fi; set -- "$$@" -C $(CURDIR) $(LANE_TS_REGENERATED); tar -czf target/sdk-evidence-typescript.tar.gz "$$@"; exit $$status; }
 	cd $(LANE_TS) && npm ci --ignore-scripts --no-audit --no-fund
 	rm -rf $(LANE_WORK)/typescript
 	mkdir -p $(LANE_TS_SOURCES)/lane-typescript/pb $(LANE_EVIDENCE)/typescript $(LANE_EVIDENCE)/typescript-host-interface
@@ -397,7 +397,10 @@ ci-e2e-typescript-lane: ## Run the sdk-call steps through the generated TypeScri
 	{ SDK_LANE=typescript BREFWIZ_SDK_EVIDENCE=$(LANE_EVIDENCE)/typescript-client-constructor SDK_LANE_NODE_DISPATCH="$(CURDIR)/$(LANE_TS_DIST)/lane-typescript/LaneDispatch.js" \
 		cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_client_constructor_lane 2>&1; echo $$? > $(LANE_TS_RUNLOG)/client-constructor.status; } | tee $(LANE_TS_RUNLOG)/client-constructor.log; \
 	s=$$(cat $(LANE_TS_RUNLOG)/client-constructor.status); test "$$s" = 0 || status=$$s; \
-	for run in direct host-interface test-only client-constructor; do \
+	{ SDK_LANE=typescript BREFWIZ_SDK_EVIDENCE=$(LANE_EVIDENCE)/typescript-peer-refusal SDK_LANE_NODE_DISPATCH="$(CURDIR)/$(LANE_TS_DIST)/lane-typescript/LaneDispatch.js" \
+		cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_peer_refusal_lane 2>&1; echo $$? > $(LANE_TS_RUNLOG)/peer-refusal.status; } | tee $(LANE_TS_RUNLOG)/peer-refusal.log; \
+	s=$$(cat $(LANE_TS_RUNLOG)/peer-refusal.status); test "$$s" = 0 || status=$$s; \
+	for run in direct host-interface test-only client-constructor peer-refusal; do \
 		echo "lane typescript: cargo test $$run exited $$(cat $(LANE_TS_RUNLOG)/$$run.status 2>/dev/null || echo unrun)"; \
 		grep -E "stopped at|panicked|recorded against|Step failed|failed|error(\[|:)" $(LANE_TS_RUNLOG)/$$run.log 2>/dev/null | grep -v "sccache-wrapper" | tail -n 25 | sed "s/^/lane typescript [$$run]: /"; \
 	done; \

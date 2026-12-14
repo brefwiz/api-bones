@@ -21,6 +21,7 @@ fn lane() -> Lane {
         committed: root.join("tests/sdk-call/kotlin/LaneDispatch.kt"),
         methods: root
             .join("api-bones-sdk-gen/tests/fixtures/wrapper-kotlin/l2-methods.golden.json"),
+        further: Vec::new(),
         manifest: include_str!("../fixtures/lane-kotlin/lane-manifest.toml"),
         descriptor: Some(descriptor().to_path_buf()),
         indent: "    ",

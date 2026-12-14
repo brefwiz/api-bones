@@ -21,12 +21,14 @@ pub fn scratch(name: &str) -> PathBuf {
 }
 
 /// `lane <language>` over the test service, its methods document `methods`,
-/// the lane crate `lane_crate` and the file `out`; `descriptor` is passed to
-/// the languages that take one.
+/// the lane crate `lane_crate` and the file `out`, with the `--crate` and
+/// `--methods` of each `further` package; `descriptor` is passed once per
+/// package to the languages that take one.
 pub fn run_lane(
     language: &str,
     descriptor: Option<&Path>,
     methods: &Path,
+    further: &[(PathBuf, PathBuf)],
     lane_crate: &Path,
     out: &Path,
     check: bool,
@@ -38,9 +40,15 @@ pub fn run_lane(
     if let Some(descriptor) = descriptor {
         command.arg("--descriptor").arg(descriptor);
     }
+    command.arg("--methods").arg(methods);
+    for (krate, methods) in further {
+        command.arg("--crate").arg(krate);
+        command.arg("--methods").arg(methods);
+        if let Some(descriptor) = descriptor {
+            command.arg("--descriptor").arg(descriptor);
+        }
+    }
     command
-        .arg("--methods")
-        .arg(methods)
         .arg("--lane-crate")
         .arg(lane_crate)
         .arg("--object-members")
@@ -102,6 +110,8 @@ pub struct Lane {
     pub file: &'static str,
     pub committed: PathBuf,
     pub methods: PathBuf,
+    /// The crate and methods document of each further wrapper package.
+    pub further: Vec<(PathBuf, PathBuf)>,
     pub manifest: &'static str,
     pub descriptor: Option<PathBuf>,
     /// The indent of the export list the file carries.
@@ -142,6 +152,7 @@ impl Lane {
             self.language,
             self.descriptor.as_deref(),
             methods,
+            &self.further,
             lane_crate,
             out,
             check,
@@ -236,7 +247,11 @@ impl Lane {
     }
 
     pub fn every_export_has_one_arm_and_is_listed_to_the_harness(&self) {
-        let (committed, exports) = (self.text(), exports(&self.methods_text()));
+        let (committed, mut exports) = (self.text(), exports(&self.methods_text()));
+        for (_, methods) in &self.further {
+            let document = fs::read_to_string(methods).expect("a methods document");
+            exports.extend(self::exports(&document));
+        }
         let arms = (self.arms)(&committed);
         assert!(!exports.is_empty(), "the methods document lists no export");
         for export in &exports {
@@ -285,6 +300,7 @@ impl Lane {
             self.language,
             Some(&empty),
             &self.methods,
+            &self.further,
             &self.lane_crate("lacking"),
             &out,
             false,

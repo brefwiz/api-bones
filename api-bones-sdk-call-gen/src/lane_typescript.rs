@@ -193,14 +193,18 @@ fn render(packages: &[Package], rows: &ObjectRows, guards: &Fragments) -> anyhow
             writeln!(lets, "let W{index}: typeof Pkg{index};")?;
             writeln!(
                 renews,
-                "  W{index} = await freshInstance<typeof Pkg{index}>({entry});"
+                "  W{index} = await freshInstance<typeof Pkg{index}>({entry});\n  await W{index}.init();"
             )?;
         }
         published.push(scoped);
     }
     open.push_str(&sdk_arms(&opened));
     let held: Vec<(&Model, &Model)> = packages.iter().map(|p| &p.model).zip(&published).collect();
-    Ok(TEMPLATE
+    Ok(raised_tests(packages.len())
+        .iter()
+        .fold(TEMPLATE.to_owned(), |text, (name, with)| {
+            text.replace(name, with)
+        })
         .replace("@HEADER@", &header(LICENSE, "typescript"))
         .replace("@GUARD_IMPORTS@", &guards.imports)
         .replace("@GUARD_HOST@", &guards.host)
@@ -222,6 +226,51 @@ fn render(packages: &[Package], rows: &ObjectRows, guards: &Fragments) -> anyhow
         .replace("@RELEASE@", &release_method(&held, rows))
         .replace("@GC@", &gc_statement(rows)))
 }
+
+/// The template's tests of what a wrapper raised: against `W` with one package,
+/// else against the instance of each of the `packages`, since an error of one
+/// is not an instance of another's class.
+fn raised_tests(packages: usize) -> [(&'static str, String); 4] {
+    let several = packages > 1;
+    let test = |value: &str, class: &str| {
+        if several {
+            format!("raised({value}, \"{class}\")")
+        } else {
+            format!("{value} instanceof W.{class}")
+        }
+    };
+    let instances = (1..packages).fold(String::new(), |mut instances, index| {
+        let _ = write!(instances, ", W{index}");
+        instances
+    });
+    let helper = if several {
+        format!("{}\n", RAISED.replace("@INSTANCES@", &instances))
+    } else {
+        String::new()
+    };
+    [
+        ("@RAISED@", helper),
+        ("@IS_PAGE_ERROR@", test("error", "PageError")),
+        (
+            "@IS_OPTION_ERROR@",
+            test("refused", "FormatErrorOptionError"),
+        ),
+        ("@IS_BONES_ERROR@", test("error", "BonesError")),
+    ]
+}
+
+/// The function `raised` of a program that drives several packages.
+const RAISED: &str = r"/** What a wrapper raises, by the name its package exports the class under. */
+type Raised = { BonesError: Pkg.BonesError; PageError: Pkg.PageError; FormatErrorOptionError: Pkg.FormatErrorOptionError };
+
+/** Whether `error` is the `kind` of any package's instance; a package with no such class raises none. */
+function raised<K extends keyof Raised>(error: unknown, kind: K): error is Raised[K] {
+  return [W@INSTANCES@].some((instance: object) => {
+    const type = (instance as Partial<Record<K, abstract new (...args: never[]) => Raised[K]>>)[kind];
+    return type !== undefined && error instanceof type;
+  });
+}
+";
 
 /// The `open` arms of the clients of `package` and the `call` arms of its
 /// exports, spelled on `W`; what the whole SDK opens of it is added to
@@ -748,10 +797,6 @@ fn call_arm(
     export: &Export,
 ) -> anyhow::Result<String> {
     let key = export_name(service, &client.ty, &export.method)?;
-    ensure!(
-        export.shape == Shape::Method || export.sync,
-        "{key} is a function that is not synchronous"
-    );
     // An export that takes its args message whole is called by the message's
     // fields, as the wrapper spreads it into parameters.
     // A parameter that crosses as an object or a host interface is no field of
@@ -1082,19 +1127,30 @@ mod tests {
     }
 
     #[test]
-    fn a_function_that_awaits_or_a_name_the_wrapper_cannot_spell_is_refused() {
+    fn a_name_the_wrapper_cannot_spell_is_refused() {
         let client = client_of("Things", vec![]);
-        let awaiting = Export {
-            shape: Shape::Function,
-            ..export_of("b", &[], message("Other"), Return::Unit)
-        };
-        let said = format!(
-            "{:#}",
-            call_arm(&definitions(), "svc", &client, &awaiting).expect_err("no")
-        );
-        assert!(said.contains("is not synchronous"), "{said}");
         let unspellable = export_of("a__b", &[], message("Other"), Return::Unit);
         assert!(call_arm(&definitions(), "svc", &client, &unspellable).is_err());
+    }
+
+    #[test]
+    fn a_function_that_awaits_is_awaited_on_the_wrapper_under_the_signal_of_the_command() {
+        let open = Export {
+            shape: Shape::Function,
+            ..export_of(
+                "open_session",
+                &["base_url"],
+                message("OpenSessionArgs"),
+                Return::Object {
+                    name: "Credential".to_owned(),
+                    error: Some(ErrorRef::Sdk),
+                },
+            )
+        };
+        assert_eq!(
+            object_arm(&client_of("fixtures", vec![]), &open),
+            "      case \"svc__fixtures__open_session\": {\n        const a = fromBinary(W.OpenSessionArgsSchema, c.args);\n        return this.object(c, await W.openSession(a.baseUrl, { signal }));\n      }\n"
+        );
     }
 
     fn object_client(ty: &str) -> Client {
