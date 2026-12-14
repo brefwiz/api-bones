@@ -3,6 +3,12 @@
 All notable changes to `api-bones-sdk-gen` are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [24.1.4] - 2026-12-14
+
+### Fixed
+
+- *(sdk-gen)* lazy catalog loader table, bones/v1 protos from the runtime
+
 ## [24.1.3] - 2026-12-14
 
 ### Other
