@@ -1951,8 +1951,8 @@ export declare const ErrorArgKindSchema: GenEnum<ErrorArgKind>;
 /**
  * Who a product's capability is granted to when an organization enables the
  * product. For values 1 to 3 each value includes every role of the values
- * before it. Value 4 is not ordinal: it sits outside that ordering, and readers
- * never compare audience values numerically.
+ * before it. Values 4 and 5 are not ordinal: they sit outside that ordering,
+ * and readers never compare audience values numerically.
  *
  * @generated from enum bones.v1.CapabilityAudience
  */
@@ -1988,7 +1988,15 @@ export declare enum CapabilityAudience {
      *
      * @generated from enum value: CAPABILITY_AUDIENCE_MEMBERS_RELAYED = 4;
      */
-    MEMBERS_RELAYED = 4
+    MEMBERS_RELAYED = 4,
+    /**
+     * An operator capability: never part of a default grant, granted only to a
+     * role in the platform organization, bound only to a person, never
+     * delegable, and appointed by two platform administrators.
+     *
+     * @generated from enum value: CAPABILITY_AUDIENCE_PLATFORM_OPERATORS = 5;
+     */
+    PLATFORM_OPERATORS = 5
 }
 /**
  * Describes the enum bones.v1.CapabilityAudience.

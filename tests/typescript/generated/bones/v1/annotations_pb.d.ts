@@ -417,12 +417,19 @@
 //   MEMBERS        -> admin, member
 //   EVERYONE       -> admin, member, viewer
 //   MEMBERS_RELAYED -> admin, member, only through a consuming product
+//   PLATFORM_OPERATORS -> no default role, platform-organization people only
 //
 // MEMBERS_RELAYED is a relay-only audience: the roles are granted solely
 // through a product that consumes the capability, bound to that product's
 // workload-facing server. The provider's own enablement never grants it and
 // an explicit role-capability grant of it is refused. It is not ordinal;
 // readers never compare audience values numerically.
+//
+// PLATFORM_OPERATORS marks an operator capability group, the only source of the
+// service's operator vocabulary. No default grant holds it. It is granted only
+// to a role in the platform organization, bound only to a person, and never
+// delegated. Binding it takes the approval of a second platform administrator.
+// It is not ordinal either.
 //
 // `admin` is always granted explicitly. Unset, or
 // CAPABILITY_AUDIENCE_UNSPECIFIED, means the capability is never part of a
@@ -1680,8 +1687,8 @@ export declare const ErrorArgKindSchema: GenEnum<ErrorArgKind>;
 /**
  * Who a product's capability is granted to when an organization enables the
  * product. For values 1 to 3 each value includes every role of the values
- * before it. Value 4 is not ordinal: it sits outside that ordering, and readers
- * never compare audience values numerically.
+ * before it. Values 4 and 5 are not ordinal: they sit outside that ordering,
+ * and readers never compare audience values numerically.
  *
  * @generated from enum bones.v1.CapabilityAudience
  */
@@ -1722,6 +1729,15 @@ export enum CapabilityAudience {
    * @generated from enum value: CAPABILITY_AUDIENCE_MEMBERS_RELAYED = 4;
    */
   MEMBERS_RELAYED = 4,
+
+  /**
+   * An operator capability: never part of a default grant, granted only to a
+   * role in the platform organization, bound only to a person, never
+   * delegable, and appointed by two platform administrators.
+   *
+   * @generated from enum value: CAPABILITY_AUDIENCE_PLATFORM_OPERATORS = 5;
+   */
+  PLATFORM_OPERATORS = 5,
 }
 
 /**

@@ -491,6 +491,13 @@ Feature: Delegation templates a provider ships
     And the provided capabilities read back exactly "planning"
 
   @state:happy
+  Scenario: A platform-operators capability audience reads back from the compiled contract
+    Given the provider declares the capability audience CAPABILITY_AUDIENCE_PLATFORM_OPERATORS
+    When the provider contract is validated
+    Then the capability audience reads back CAPABILITY_AUDIENCE_PLATFORM_OPERATORS with the number 5
+    And the provided capabilities read back exactly "planning"
+
+  @state:happy
   Scenario: The default roles a product asks for read back in order
     Given the provider asks for the default role "billing:front-desk" labelled "Front desk" over the groups "billing.orders,billing.payments"
     And the provider asks for the default role "billing:auditor" labelled "Auditor" over the groups "billing.reports"
