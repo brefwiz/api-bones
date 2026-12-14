@@ -52,7 +52,7 @@ fn node(dispatch: Option<OsString>) -> Result<Command, String> {
 /// the lane.
 fn contract(features: &str) -> Result<Contract, String> {
     let surfaces = surfaces_in_scope(&features_directory(features.into()), TARGET)?;
-    Contract::from_methods(METHODS)?.executing(surfaces)
+    Contract::from_methods(&[METHODS])?.executing(surfaces)
 }
 
 /// The scenarios `features` and `tags` select, on a thread of their own so the
@@ -68,7 +68,7 @@ fn steps(features: String, tags: String) -> RunFuture {
 
 /// The contract of a literal step target: the exports of `surface` alone.
 fn surface_contract(surface: &str) -> Result<Contract, String> {
-    Contract::from_methods(METHODS)?.executing([surface])
+    Contract::from_methods(&[METHODS])?.executing([surface])
 }
 
 /// The literal steps `steps` over the feature file `features`, on a thread of
@@ -178,7 +178,7 @@ mod tests {
 
     #[test]
     fn the_contract_of_the_lane_requires_the_exports_of_its_surfaces() {
-        let declared = Contract::from_methods(METHODS).expect("a contract");
+        let declared = Contract::from_methods(&[METHODS]).expect("a contract");
         let held = contract(&contract_features()).expect("a contract");
         assert_eq!(held.exports(), declared.exports());
         let required = held.required();

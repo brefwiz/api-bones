@@ -12,7 +12,16 @@
 //! not in `l2-methods.json` and omits none. It is MIT, like the TypeScript
 //! support files it imports.
 //!
+//! One file drives one wrapper package or several, one for each `--crate`,
+//! `--methods` and `--descriptor` at the same position. The first is `W` and
+//! `Pkg`: its errors, catalogs, guards, testkit glue and hello are the
+//! program's. The arms of every other package spell its own instance `W<n>` and
+//! types `Pkg<n>`. An export, a client the program opens or a host interface
+//! that two packages name is refused.
+//!
 //! Placeholders of the template: `@HEADER@`, `@WRAPPER@` (the package),
+//! `@EXTRA_IMPORTS@`, `@EXTRA_LETS@` and `@EXTRA_RENEWS@` (the type import,
+//! instance and fresh import of each further package, empty for one),
 //! `@EXPORTS@` (the export and surface pairs of `l2-methods.json`), `@OPEN@`
 //! (one arm per client with methods and one for the whole SDK), `@CALL@` (one
 //! arm per export), `@HOSTS@` (one adapter per host interface an export takes,
@@ -40,7 +49,7 @@
 //! object facet the file does not lock for `typescript` is `unsupported`, which
 //! fails the lane; the lane never invents a member.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use anyhow::{Context as _, bail, ensure};
@@ -66,15 +75,20 @@ const TEMPLATE: &str = include_str!("lane_typescript.ts.tmpl");
 /// The license the program states.
 const LICENSE: &str = "MIT";
 
+/// The import the host adapters encode with, stated once however many packages
+/// take host interfaces.
+const HOST_IMPORT: &str = "import { BinaryWriter, WireType } from \"@bufbuild/protobuf/wire\";\n\n";
+
 #[derive(clap::Args)]
 pub(crate) struct LaneTypescriptArgs {
     #[command(flatten)]
     common: LaneArgs,
-    /// The file descriptor set that declares every message the exports cross
-    /// as; an export that takes its args message whole is called by the
-    /// message's fields
-    #[arg(long)]
-    descriptor: PathBuf,
+    /// The file descriptor set that declares every message the exports of the
+    /// `--crate` at the same position cross as; an export that takes its args
+    /// message whole is called by the message's fields. The guard requirement
+    /// is read from the first
+    #[arg(long, required = true)]
+    descriptor: Vec<PathBuf>,
     /// The npm package that exports the guard factories the descriptor set
     /// names with `bones.v1.guard_factory`
     #[arg(long, requires = "guard_surface")]
@@ -84,44 +98,147 @@ pub(crate) struct LaneTypescriptArgs {
     guard_surface: Option<String>,
 }
 
+/// One wrapper package the program drives.
+struct Package {
+    model: Model,
+    methods: Methods,
+    contract: Contract,
+}
+
+/// The client opens of one package for the arm that builds the whole SDK.
+struct Opened {
+    /// The position of the package.
+    index: usize,
+    service: String,
+    /// The types of the clients the package opens.
+    clients: Vec<String>,
+    /// Whether the published package declares every one of them.
+    typed: bool,
+}
+
 /// Writes, or with `--check` verifies, the dispatch file described by `args`.
 ///
 /// # Errors
 ///
-/// A crate, descriptor set or methods document that cannot be read, a crate
-/// whose exports differ from the document's, an export the contract cannot
-/// spell, a stale file under `--check`, and an I/O error.
+/// A crate, descriptor set or methods document that cannot be read, counts of
+/// them that differ, a crate whose exports differ from its document's, an
+/// export the contract cannot spell, a name two packages claim, a stale file
+/// under `--check`, and an I/O error.
 pub(crate) fn run(args: &LaneTypescriptArgs) -> anyhow::Result<()> {
-    let (model, methods, _) = args.common.load_test_only()?;
-    let contract = Contract::read(&args.descriptor)?;
-    let rows = args.common.object_rows(&model, "typescript")?;
-    let package = args
+    let loaded = args.common.load_test_only()?;
+    ensure!(
+        args.descriptor.len() == loaded.len(),
+        "give one --descriptor for each --crate"
+    );
+    let packages = loaded
+        .into_iter()
+        .zip(&args.descriptor)
+        .map(|((model, methods), descriptor)| {
+            Ok(Package {
+                model,
+                methods,
+                contract: Contract::read(descriptor)?,
+            })
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    let rows = match packages.iter().find(|p| !p.model.objects.is_empty()) {
+        Some(package) => args.common.object_rows(&package.model, "typescript")?,
+        None => ObjectRows::default(),
+    };
+    let guard_package = args
         .guard_package
         .as_deref()
         .zip(args.guard_surface.as_deref())
         .map(|(package, surface)| GuardPackage { package, surface });
-    let guards = lane_guard::fragments(&contract, package.as_ref(), schema)?;
-    args.common.write(
-        "typescript",
-        &render(&model, &contract, &methods, &rows, &guards)?,
-    )
+    let first = packages.first().context("no package is given")?;
+    let guards = lane_guard::fragments(&first.contract, guard_package.as_ref(), schema)?;
+    args.common
+        .write("typescript", &render(&packages, &rows, &guards)?)
 }
 
 /// The text of `LaneDispatch.ts`.
 ///
 /// # Errors
 ///
-/// A crate and a methods document that list different exports, and an export
-/// the dispatch cannot spell as a call.
-fn render(
-    model: &Model,
-    contract: &Contract,
-    methods: &Methods,
+/// A crate and a methods document that list different exports, an export the
+/// dispatch cannot spell as a call, and a name two packages claim.
+fn render(packages: &[Package], rows: &ObjectRows, guards: &Fragments) -> anyhow::Result<String> {
+    claimed_once(packages)?;
+    let first = packages.first().context("no package is given")?;
+    let (mut open, mut calls, mut hosts, mut exports) =
+        (String::new(), String::new(), String::new(), String::new());
+    let (mut imports, mut lets, mut renews) = (String::new(), String::new(), String::new());
+    let mut opened = Vec::new();
+    let mut published = Vec::new();
+    for (index, package) in packages.iter().enumerate() {
+        let scoped = SpecL2Methods::default().scope(&package.model);
+        let (opens, arms) = package_arms(index, package, &scoped, rows, &mut opened)?;
+        open.push_str(&named(&opens, index));
+        calls.push_str(&named(&arms, index));
+        let adapters = named(
+            &host_adapters(&package.contract, &package.model, &scoped)?,
+            index,
+        );
+        hosts.push_str(match adapters.strip_prefix(HOST_IMPORT) {
+            Some(rest) if !hosts.is_empty() => rest,
+            _ => &adapters,
+        });
+        exports.push_str(&listed(&package.methods, "  ", |export, surface| {
+            format!("[\"{export}\", \"{surface}\"]")
+        }));
+        if index > 0 {
+            let name = &package.methods.package;
+            let entry = wrapper_entry(&package.model, name);
+            writeln!(imports, "import type * as Pkg{index} from \"{name}\";")?;
+            writeln!(lets, "let W{index}: typeof Pkg{index};")?;
+            writeln!(
+                renews,
+                "  W{index} = await freshInstance<typeof Pkg{index}>({entry});"
+            )?;
+        }
+        published.push(scoped);
+    }
+    open.push_str(&sdk_arms(&opened));
+    let held: Vec<(&Model, &Model)> = packages.iter().map(|p| &p.model).zip(&published).collect();
+    Ok(TEMPLATE
+        .replace("@HEADER@", &header(LICENSE, "typescript"))
+        .replace("@GUARD_IMPORTS@", &guards.imports)
+        .replace("@GUARD_HOST@", &guards.host)
+        .replace("@GUARD_METHOD@", &guards.method)
+        .replace("@GUARD_CASE@", &guards.case)
+        .replace("@GUARD_HELLO@", &guards.hello)
+        .replace("@HOSTS@", &hosts)
+        .replace(
+            "@ENTRY@",
+            &wrapper_entry(&first.model, &first.methods.package),
+        )
+        .replace("@WRAPPER@", &first.methods.package)
+        .replace("@EXTRA_IMPORTS@", &imports)
+        .replace("@EXTRA_LETS@", &lets)
+        .replace("@EXTRA_RENEWS@", &renews)
+        .replace("@EXPORTS@", &exports)
+        .replace("@OPEN@", &open)
+        .replace("@CALL@", &calls)
+        .replace("@RELEASE@", &release_method(&held, rows))
+        .replace("@GC@", &gc_statement(rows)))
+}
+
+/// The `open` arms of the clients of `package` and the `call` arms of its
+/// exports, spelled on `W`; what the whole SDK opens of it is added to
+/// `opened`.
+fn package_arms(
+    index: usize,
+    package: &Package,
+    published: &Model,
     rows: &ObjectRows,
-    guards: &Fragments,
-) -> anyhow::Result<String> {
+    opened: &mut Vec<Opened>,
+) -> anyhow::Result<(String, String)> {
+    let Package {
+        model,
+        methods,
+        contract,
+    } = package;
     let service = service_pascal(&methods.service);
-    let published = SpecL2Methods::default().scope(model);
     let opens_published = |client: &Client| {
         published
             .clients
@@ -153,11 +270,16 @@ fn render(
             )?;
             Ok(typed_arm(arm, export.gate.is_none()))
         },
-        |opened| {
-            typed_arm(
-                sdk_arm(&service, opened),
-                opened.iter().all(|client| opens_published(client)),
-            )
+        |clients| {
+            if !clients.is_empty() {
+                opened.push(Opened {
+                    index,
+                    service: service.clone(),
+                    clients: clients.iter().map(|client| client.ty.clone()).collect(),
+                    typed: clients.iter().all(|client| opens_published(client)),
+                });
+            }
+            String::new()
         },
     )?;
     for constructor in &model.constructors {
@@ -169,27 +291,64 @@ fn render(
             typed,
         ));
     }
-    let entry = wrapper_entry(model, &methods.package);
-    Ok(TEMPLATE
-        .replace("@HEADER@", &header(LICENSE, "typescript"))
-        .replace("@GUARD_IMPORTS@", &guards.imports)
-        .replace("@GUARD_HOST@", &guards.host)
-        .replace("@GUARD_METHOD@", &guards.method)
-        .replace("@GUARD_CASE@", &guards.case)
-        .replace("@GUARD_HELLO@", &guards.hello)
-        .replace("@HOSTS@", &host_adapters(contract, model, &published)?)
-        .replace("@ENTRY@", &entry)
-        .replace("@WRAPPER@", &methods.package)
-        .replace(
-            "@EXPORTS@",
-            &listed(methods, "  ", |export, surface| {
-                format!("[\"{export}\", \"{surface}\"]")
-            }),
-        )
-        .replace("@OPEN@", &open)
-        .replace("@CALL@", &calls)
-        .replace("@RELEASE@", &release_method(model, &published, rows))
-        .replace("@GC@", &gc_statement(rows)))
+    Ok((open, calls))
+}
+
+/// Refuses a name two packages claim: an export, a client the program opens or
+/// a host interface an export takes. Each is one `case` or one function of the
+/// program, so the second would never run.
+fn claimed_once(packages: &[Package]) -> anyhow::Result<()> {
+    let mut claims: BTreeMap<String, &str> = BTreeMap::new();
+    for Package { model, methods, .. } in packages {
+        let mut names: BTreeSet<String> = methods
+            .exports
+            .iter()
+            .map(|(export, _)| format!("export `{export}`"))
+            .collect();
+        for client in &model.clients {
+            if !client.object
+                && !client.module
+                && client.exports.iter().any(|e| e.shape == Shape::Method)
+            {
+                names.insert(format!("client `{}`", client.ty));
+            }
+            for export in &client.exports {
+                if model.is_bin(&client.ty, &export.method) {
+                    continue;
+                }
+                let key = export_name(&methods.service, &client.ty, &export.method)?;
+                names.insert(format!("export `{key}`"));
+                names.extend(
+                    export
+                        .input
+                        .params()
+                        .iter()
+                        .filter_map(Param::host_name)
+                        .map(|host| format!("host interface `{host}`")),
+                );
+            }
+        }
+        for name in names {
+            if let Some(other) = claims.insert(name.clone(), &methods.package) {
+                bail!(
+                    "the {name} is claimed twice: by `{other}` and by `{}`",
+                    methods.package
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `text`, spelled on the instance `W` and the types `Pkg` of the first
+/// package, as the package at `index` spells it.
+fn named(text: &str, index: usize) -> String {
+    if index == 0 {
+        return text.to_owned();
+    }
+    text.replace("W.", &format!("W{index}."))
+        .replace("(W as any)", &format!("(W{index} as any)"))
+        .replace("Pkg.", &format!("Pkg{index}."))
 }
 
 /// What the program imports the wrapper by: `package`, or its test-only entry
@@ -340,27 +499,32 @@ fn unsupported_arm(key: &str, facet: &str) -> String {
 /// The method of `Lane` that releases the object an id names, by the member the
 /// `release` row locks. The object stays registered, so a later call on it
 /// reaches the wrapper's own refusal. Without the row, or without an object
-/// type, every release is `unsupported`.
-fn release_method(model: &Model, published: &Model, rows: &ObjectRows) -> String {
+/// type, every release is `unsupported`. `held` is each package's model and what
+/// of it is published, in the order of the packages.
+fn release_method(held: &[(&Model, &Model)], rows: &ObjectRows) -> String {
     let refused =
         "  release(_id: bigint): Outcome {\n    return unsupported(\"object.release\");\n  }\n";
     let Some(release) = rows.method("release") else {
         return refused.to_owned();
     };
-    if model.objects.is_empty() {
-        return refused.to_owned();
-    }
     let mut arms = String::new();
-    for ty in &model.objects {
-        let (class, held) = if published.objects.contains(ty) {
-            (format!("W.{ty}"), "object")
-        } else {
-            (format!("(W as any).{ty}"), "(object as any)")
-        };
-        let _ = writeln!(
-            arms,
-            "    if (object instanceof {class}) {{\n      {held}.{release}();\n      return unit();\n    }}"
-        );
+    for (index, (model, published)) in held.iter().enumerate() {
+        for ty in &model.objects {
+            let (class, object) = if published.objects.contains(ty) {
+                (format!("W.{ty}"), "object")
+            } else {
+                (format!("(W as any).{ty}"), "(object as any)")
+            };
+            arms.push_str(&named(
+                &format!(
+                    "    if (object instanceof {class}) {{\n      {object}.{release}();\n      return unit();\n    }}\n"
+                ),
+                index,
+            ));
+        }
+    }
+    if arms.is_empty() {
+        return refused.to_owned();
     }
     format!(
         "  /** Releases an object at once; a second release is the wrapper's no-op. */\n  release(id: bigint): Outcome {{\n    const found = this.#objects.has(id) ? this.#clients.get(id) : undefined;\n    if (found === undefined) return unsupported(`object ${{id}}`);\n    const object = found.client;\n{arms}    return unsupported(`object ${{id}}`);\n  }}\n"
@@ -405,22 +569,43 @@ fn open_arm(service: &str, client: &Client) -> String {
     )
 }
 
-/// The arm of `open` that builds the whole SDK and keeps `clients` together.
-/// An open that carries no base address passes none to the wrapper; Rust
-/// decides the refusal, the lane never invents an address.
-fn sdk_arm(service: &str, clients: &[&Client]) -> String {
-    if clients.is_empty() {
-        return String::new();
+/// The arms of `open` that build the whole SDK of a service and keep the
+/// clients of every package of it together. An open that carries no base
+/// address passes none to the wrapper; Rust decides the refusal, the lane never
+/// invents an address.
+fn sdk_arms(opened: &[Opened]) -> String {
+    let mut services: Vec<&str> = Vec::new();
+    for part in opened {
+        if !services.contains(&part.service.as_str()) {
+            services.push(&part.service);
+        }
     }
-    let kept = clients
-        .iter()
-        .map(|client| format!("{}: s.{}", client.ty, lower_first(&client.ty)))
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!(
-        "      case \"{service}Sdk\": {{\n        const s = await this.build(o, (session, b) => {}(session, b));\n        return this.keepAll(o, {{ {kept} }});\n      }}\n",
-        entry(service)
-    )
+    let mut arms = String::new();
+    for service in services {
+        let (mut builds, mut kept) = (String::new(), Vec::new());
+        for part in opened.iter().filter(|part| part.service == service) {
+            let sdk = match part.index {
+                0 => "s".to_owned(),
+                index => format!("s{index}"),
+            };
+            let build = format!(
+                "        const {sdk} = await this.build(o, (session, b) => {}(session, b));\n",
+                entry(service)
+            );
+            builds.push_str(&named(&typed_arm(build, part.typed), part.index));
+            kept.extend(
+                part.clients
+                    .iter()
+                    .map(|ty| format!("{ty}: {sdk}.{}", lower_first(ty))),
+            );
+        }
+        let _ = write!(
+            arms,
+            "      case \"{service}Sdk\": {{\n{builds}        return this.keepAll(o, {{ {} }});\n      }}\n",
+            kept.join(", ")
+        );
+    }
+    arms
 }
 
 /// The TypeScript expression that wraps the value `call` of `wire` for the
@@ -1155,7 +1340,7 @@ mod tests {
         )
         .expect("members");
         let rows = ObjectRows::of(&members, "typescript");
-        let method = release_method(&model, &model, &rows);
+        let method = release_method(&[(&model, &model)], &rows);
         assert!(
             method.contains(
                 "if (object instanceof W.WidgetView) {\n      object.free();\n      return unit();\n    }"
@@ -1166,7 +1351,7 @@ mod tests {
             method.contains("release(id: bigint): Outcome {"),
             "{method}"
         );
-        let hidden = release_method(&model, &Model::default(), &rows);
+        let hidden = release_method(&[(&model, &Model::default())], &rows);
         assert!(
             hidden.contains(
                 "if (object instanceof (W as any).Label) {\n      (object as any).free();"
@@ -1176,12 +1361,20 @@ mod tests {
         let refused =
             "  release(_id: bigint): Outcome {\n    return unsupported(\"object.release\");\n  }\n";
         assert_eq!(
-            release_method(&model, &model, &ObjectRows::default()),
+            release_method(&[(&model, &model)], &ObjectRows::default()),
             refused
         );
         assert_eq!(
-            release_method(&Model::default(), &Model::default(), &rows),
+            release_method(&[(&Model::default(), &Model::default())], &rows),
             refused
+        );
+        let second = release_method(
+            &[(&Model::default(), &Model::default()), (&model, &model)],
+            &rows,
+        );
+        assert!(
+            second.contains("if (object instanceof W1.Label) {\n      object.free();"),
+            "{second}"
         );
         assert_eq!(
             gc_statement(&rows),
@@ -1261,12 +1454,28 @@ mod tests {
         assert!(
             open_arm("Svc", &client).contains("{ ...b, ...fromBinary(W.OptsSchema, o.options) }")
         );
-        let other = client_of("MoreClient", vec![]);
-        let sdk = sdk_arm("Svc", &[&client, &other]);
+        let part = |index, clients: &[&str], typed| Opened {
+            index,
+            service: "Svc".to_owned(),
+            clients: clients.iter().map(|ty| (*ty).to_owned()).collect(),
+            typed,
+        };
+        let sdk = sdk_arms(&[part(0, &["ThingsClient", "MoreClient"], true)]);
         assert!(sdk.contains("case \"SvcSdk\": {"), "{sdk}");
         assert!(
             sdk.contains("keepAll(o, { ThingsClient: s.thingsClient, MoreClient: s.moreClient })")
         );
-        assert_eq!(sdk_arm("Svc", &[]), "");
+        let both = sdk_arms(&[
+            part(0, &["ThingsClient"], true),
+            part(1, &["SeedClient"], false),
+        ]);
+        assert_eq!(both.matches("case \"SvcSdk\"").count(), 1, "{both}");
+        assert!(
+            both.contains(
+                "const s1 = await this.build(o, (session, b) => (W1 as any).svcSdk(session, b));"
+            ) && both.contains("{ ThingsClient: s.thingsClient, SeedClient: s1.seedClient }"),
+            "{both}"
+        );
+        assert_eq!(sdk_arms(&[]), "");
     }
 }

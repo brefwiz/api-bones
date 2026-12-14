@@ -1052,10 +1052,10 @@ mod tests {
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
         LaneKotlinArgs {
             common: LaneArgs {
-                krate: manifest.join("../tests/l2"),
-                methods: manifest.join(
+                krate: vec![manifest.join("../tests/l2")],
+                methods: vec![manifest.join(
                     "../api-bones-sdk-gen/tests/fixtures/wrapper-kotlin/l2-methods.golden.json",
-                ),
+                )],
                 lane_crate: lane,
                 out: out.to_owned(),
                 check,
