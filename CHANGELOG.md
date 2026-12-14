@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [47.0.0] - 2026-12-14
+
+### Added
+
+- *(protos)* platform-operators capability audience
+
+### Breaking changes merged after the version was prepared
+
+- feat(sdk-testkit)!: drive several wrapper packages from one typescript lane
+- feat(sdk-testkit)!: drive several wrapper packages from one typescript lane
+
 ## [46.3.2] - 2026-12-14
 
 ### Fixed

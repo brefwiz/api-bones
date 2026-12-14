@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.3] - 2026-12-14
+
+### Added
+
+- *(protos)* platform-operators capability audience
+
 ## [0.16.2] - 2026-12-13
 
 ### Added
