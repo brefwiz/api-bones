@@ -357,6 +357,14 @@ fn the_error_catalogs_are_lazy_chunks_behind_a_loader_table() {
         "{catalogs}"
     );
     assert!(!catalogs.contains("registerErrorCatalog"), "{catalogs}");
+    assert!(
+        catalogs.contains("await import(\"./error-catalogs/loaders.generated.js\")"),
+        "{catalogs}"
+    );
+    assert!(
+        !catalogs.contains("from \"./error-catalogs/"),
+        "the loader table is no eager import: {catalogs}"
+    );
     let loaders = read(&out, "src/generated/error-catalogs/loaders.generated.ts");
     assert!(
         loaders.contains("() => import(\"./bones/fr.generated.js\")"),

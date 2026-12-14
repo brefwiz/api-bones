@@ -19,7 +19,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { inspect } from "node:util";
 
-import { create, createFileRegistry, fromBinary, toBinary, type Message, type MessageInitShape } from "@bufbuild/protobuf";
+import { create, createFileRegistry, fromBinary, toBinary, type DescFile, type DescMessage, type Message, type MessageInitShape } from "@bufbuild/protobuf";
 import {
   FieldDescriptorProto_Label,
   FieldDescriptorProto_Type,
@@ -42,6 +42,7 @@ import {
   PageError,
   RUNTIME_BOUNDARY,
   callCtx,
+  decodePage,
   hostOf,
   isCursorRejected,
   lazyOnce,
@@ -53,6 +54,7 @@ import {
   type ErrorCatalog,
   type FormatErrorBinding,
   type FormattedError,
+  type Page,
   type Redactions,
   type SdkClientIdentity,
   type SdkHost,
@@ -62,6 +64,7 @@ import { echoFields, init } from "@brefwiz/api-bones-test-service-sdk";
 import {
   CallErrorSchema,
   PageFailure_Kind,
+  PageSchema,
   SpanEnd_Status,
   SpanEndSchema,
   SpanStart_Kind,
@@ -128,6 +131,8 @@ class SteppedContextManager extends AsyncLocalStorageContextManager {
 
 /** The runtime objects a Given hands over (`sink`, `list`, `lazy`) are read by the When that calls them. */
 interface RuntimeWorld extends World {
+  protoModule?: Record<string, unknown>;
+  decodedPage?: Page<Message>;
   navigationHost?: ReturnType<typeof hostOf>;
   navigationReceived?: string[];
   callError?: CallErrorInit;
@@ -1187,4 +1192,18 @@ Then("the host offers the core no navigation", function (this: RuntimeWorld) {
 Then("the session's navigation received {string}", function (this: RuntimeWorld, href: string) {
   assert.equal(typeof this.navigationHost?.navigate, "function");
   assert.deepEqual(this.navigationReceived, [href]);
+});
+
+When("a page of one {string} is decoded with the schema the runtime serves at {string}", async function (this: RuntimeWorld, message: string, module: string) {
+  this.protoModule = await import(`@brefwiz/api-bones-sdk-runtime/${module}`);
+  const schema = this.protoModule?.[`${message.slice(message.lastIndexOf(".") + 1)}Schema`] as DescMessage;
+  const delivered = toBinary(PageSchema, create(PageSchema, { items: [toBinary(schema, create(schema))] }));
+  const page = decodePage(delivered, schema);
+  this.decodedPage = page;
+});
+
+Then("the decoded item is a {string} described in {string}", function (this: RuntimeWorld, message: string, file: string) {
+  assert.equal(this.decodedPage?.items[0]?.$typeName, message);
+  const descriptor = Object.entries(this.protoModule ?? {}).find(([name]) => name.startsWith("file_"))?.[1] as DescFile | undefined;
+  assert.equal(descriptor?.proto.name, file);
 });
