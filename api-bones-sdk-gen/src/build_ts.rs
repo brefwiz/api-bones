@@ -144,7 +144,9 @@ fn run(command: &mut Command, what: &str) -> anyhow::Result<()> {
 
 /// The `buf generate` template that writes the protobuf-es messages of the
 /// descriptor set into the directory the generated sources import them from.
-const PROTOC_GEN_ES_TEMPLATE: &str = r#"{"version":"v2","plugins":[{"local":"./node_modules/.bin/protoc-gen-es","out":"src/generated/proto","opt":["target=ts","import_extension=js"]}]}"#;
+/// Their imports of each of [`wrapper_ts::RUNTIME_PROTOS`] are rewritten to the
+/// runtime package.
+const PROTOC_GEN_ES_TEMPLATE: &str = r#"{"version":"v2","plugins":[{"local":"./node_modules/.bin/protoc-gen-es","out":"src/generated/proto","opt":["target=ts","import_extension=js","rewrite_imports=./bones/v1/annotations_pb.js:@brefwiz/api-bones-sdk-runtime","rewrite_imports=./bones/v1/errors_pb.js:@brefwiz/api-bones-sdk-runtime","rewrite_imports=./bones/v1/pagination_pb.js:@brefwiz/api-bones-sdk-runtime"]}]}"#;
 
 /// The descriptor set a build runs on: the contract read from it, and its
 /// absolute path for the protobuf-es generation.
@@ -866,6 +868,14 @@ mod tests {
     fn the_protobuf_es_template_writes_into_the_directory_the_sources_import() {
         let template: serde_json::Value =
             serde_json::from_str(PROTOC_GEN_ES_TEMPLATE).expect("json");
+        let mut opt = vec!["target=ts".to_owned(), "import_extension=js".to_owned()];
+        opt.extend(wrapper_ts::RUNTIME_PROTOS.iter().map(|proto| {
+            format!(
+                "rewrite_imports=./{}_pb.js:{}",
+                proto.strip_suffix(".proto").expect("a proto file"),
+                wrapper_ts::RUNTIME_PACKAGE
+            )
+        }));
         assert_eq!(
             template,
             serde_json::json!({
@@ -873,7 +883,7 @@ mod tests {
                 "plugins": [{
                     "local": "./node_modules/.bin/protoc-gen-es",
                     "out": format!("{SOURCE_DIR}/{}", wrapper_ts::PROTO_DIR),
-                    "opt": ["target=ts", "import_extension=js"]
+                    "opt": opt
                 }]
             })
         );

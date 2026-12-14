@@ -934,12 +934,27 @@ fn spell(name: &str, alias: &str) -> String {
     }
 }
 
+/// The proto files whose protobuf-es output the runtime package publishes,
+/// each at its own path under the package name. A wrapper imports these from
+/// the runtime, so an application bundles one copy of them.
+pub(crate) const RUNTIME_PROTOS: [&str; 3] = [
+    "bones/v1/annotations.proto",
+    "bones/v1/errors.proto",
+    "bones/v1/pagination.proto",
+];
+
 /// The module specifier of the protobuf-es output of the proto file `file`:
-/// the well-known types live in the protobuf-es package, every other file
-/// under [`PROTO_DIR`] of `base`.
+/// the well-known types live in the protobuf-es package, the files of
+/// [`RUNTIME_PROTOS`] in the runtime package, every other file under
+/// [`PROTO_DIR`] of `base`.
 fn proto_specifier(file: &str, base: &str) -> String {
     if file.starts_with("google/protobuf/") {
         "@bufbuild/protobuf/wkt".to_owned()
+    } else if RUNTIME_PROTOS.contains(&file) {
+        format!(
+            "{RUNTIME_PACKAGE}/{}_pb.js",
+            file.strip_suffix(".proto").unwrap_or(file)
+        )
     } else {
         format!(
             "{base}{PROTO_DIR}/{}_pb.js",
@@ -3213,7 +3228,6 @@ const CATALOGS_TS: &str = r#"import { FormatErrorOptionError, makeErrorFormatter
 import type { BonesError, FormatErrorOptions, FormattedError, Violation } from "@brefwiz/api-bones-sdk-runtime";
 import { init, loaded } from "./init.js";
 import { __api_bones_load_bones_catalog, negotiate_locale, register_catalog, resolve_error } from "./@GLUE@.js";
-import { chunkEmitters, loaders } from "./error-catalogs/loaders.generated.js";
 
 export { FormatErrorOptionError };
 export type { FormatErrorOptions, FormattedError };
@@ -3231,6 +3245,7 @@ const imports = new Map<string, Promise<void>>();
 
 async function importChunks(tag: string): Promise<void> {
   loaded();
+  const { chunkEmitters, loaders } = await import("./error-catalogs/loaders.generated.js");
   const chunks = await Promise.all((loaders[tag] ?? []).map((load) => load()));
   chunks.forEach((chunk, at) => {
     const emitter = chunkEmitters[at];
@@ -3728,6 +3743,33 @@ mod tests {
         assert_eq!(
             manifest["peerDependencies"][RUNTIME_PACKAGE],
             format!(">={RUNTIME_FLOOR}")
+        );
+    }
+
+    #[test]
+    fn the_runtime_publishes_every_proto_a_wrapper_imports_from_it() {
+        let runtime = Path::new(env!("CARGO_MANIFEST_DIR")).join("../api-bones-sdk-runtime-ts");
+        let manifest: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(runtime.join("package.json")).expect("the runtime manifest"),
+        )
+        .expect("json");
+        let generated = std::fs::read_to_string(runtime.join("buf.gen.yaml")).expect("template");
+        for proto in RUNTIME_PROTOS {
+            let stem = proto.strip_suffix(".proto").expect("a proto file");
+            let specifier = proto_specifier(proto, "./");
+            assert_eq!(specifier, format!("{RUNTIME_PACKAGE}/{stem}_pb.js"));
+            assert_eq!(
+                manifest["exports"][format!("./{stem}_pb.js")],
+                serde_json::json!({
+                    "types": format!("./dist/generated/{stem}_pb.d.ts"),
+                    "default": format!("./dist/generated/{stem}_pb.js")
+                })
+            );
+            assert!(generated.contains(&format!("/proto/{proto}\n")), "{proto}");
+        }
+        assert_eq!(
+            proto_specifier("bones/v1/delegation.proto", "./"),
+            "./proto/bones/v1/delegation_pb.js"
         );
     }
 

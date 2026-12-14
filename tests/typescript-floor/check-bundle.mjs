@@ -14,8 +14,7 @@ const entry = resolve(
   fileURLToPath(new URL(".", import.meta.url)),
   "../../api-bones-test-service-sdk-ts/src/generated/index.ts",
 );
-const runtimeEntry = fileURLToPath(import.meta.resolve(RUNTIME));
-
+const isRuntime = (id) => id === RUNTIME || id.startsWith(`${RUNTIME}/`);
 const bare = (id) => !id.startsWith(".") && !id.startsWith("/") && !/^[A-Za-z]:/.test(id) && !id.startsWith("\0");
 
 try {
@@ -23,15 +22,26 @@ try {
     input: entry,
     platform: "browser",
     logLevel: "silent",
-    resolve: { alias: { [RUNTIME]: runtimeEntry } },
-    external: (id) => id !== RUNTIME && bare(id),
+    plugins: [
+      {
+        name: "runtime-at-the-floor",
+        resolveId: (id) => (isRuntime(id) ? fileURLToPath(import.meta.resolve(id)) : null),
+      },
+    ],
+    external: (id) => !isRuntime(id) && bare(id),
     onLog: (_level, log) => {
       if (log.code === "MISSING_EXPORT") {
         throw new Error(log.message);
       }
     },
   });
-  await build.generate({ format: "esm" });
+  const { output } = await build.generate({ format: "esm" });
+  const twice = output
+    .flatMap((chunk) => (chunk.type === "chunk" ? chunk.moduleIds : []))
+    .filter((id) => /generated[\\/]proto[\\/]bones[\\/]v1[\\/](annotations|errors|pagination)_pb/.test(id));
+  if (twice.length > 0) {
+    throw new Error(`bones/v1 bundled from the wrapper, not the runtime: ${twice.join(", ")}`);
+  }
 } catch (error) {
   console.error(`the wrapper does not bundle against ${RUNTIME} at the floor version:`);
   console.error(error instanceof Error ? error.message : error);

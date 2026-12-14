@@ -570,3 +570,13 @@ Feature: The TypeScript SDK runtime revives errors and formats them
     When a client's host is built from a session whose navigation records addresses
     And the core asks that host to navigate to "/login"
     Then the session's navigation received "/login"
+
+  Scenario Outline: The runtime serves the bones/v1 protobuf modules a generated wrapper imports
+    When a page of one "<message>" is decoded with the schema the runtime serves at "<module>"
+    Then the decoded item is a "<message>" described in "<file>"
+
+    Examples:
+      | module                     | file                       | message                     |
+      | bones/v1/annotations_pb.js | bones/v1/annotations.proto | bones.v1.RequiredCapability |
+      | bones/v1/errors_pb.js      | bones/v1/errors.proto      | bones.v1.ErrorArg           |
+      | bones/v1/pagination_pb.js  | bones/v1/pagination.proto  | bones.v1.PageRequest        |

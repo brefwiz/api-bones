@@ -1378,6 +1378,11 @@ A TypeScript package whose Layer 2 sources name a SQL item of
 the range the runtime package declares. The runtime's Node entry binds the
 connection, so an application installs `pg` and configures nothing.
 
+A TypeScript package imports the protobuf-es output of `bones/v1`
+`annotations`, `errors` and `pagination` from the runtime package, so an
+application bundles one copy of each. `loadErrorCatalog` imports the table of
+catalog chunks when it first loads a platform locale.
+
 How a field of an args message becomes a parameter, in every generated wrapper:
 
 | Proto shape | Parameter |

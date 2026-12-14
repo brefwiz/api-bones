@@ -19,6 +19,18 @@
       },
       "import": "./dist/index.js",
       "types": "./dist/index.d.ts"
+    },
+    "./bones/v1/annotations_pb.js": {
+      "types": "./dist/generated/bones/v1/annotations_pb.d.ts",
+      "default": "./dist/generated/bones/v1/annotations_pb.js"
+    },
+    "./bones/v1/errors_pb.js": {
+      "types": "./dist/generated/bones/v1/errors_pb.d.ts",
+      "default": "./dist/generated/bones/v1/errors_pb.js"
+    },
+    "./bones/v1/pagination_pb.js": {
+      "types": "./dist/generated/bones/v1/pagination_pb.d.ts",
+      "default": "./dist/generated/bones/v1/pagination_pb.js"
     }
   },
   "files": [
