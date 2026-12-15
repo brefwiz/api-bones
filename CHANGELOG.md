@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [47.1.0] - 2026-12-15
+
+### Added
+
+- *(connect-ts)* share concurrent identical reads in the web transport
+
 ## [47.0.0] - 2026-12-14
 
 ### Added
