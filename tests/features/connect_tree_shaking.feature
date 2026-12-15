@@ -15,11 +15,14 @@ Feature: The Connect package ships only what a page imports
     And the bundle is smaller than 450 bytes
     And the replay check still treats an unavailable failure as replayable
 
+  # The browser transport ceiling is the measured transport-only bundle plus
+  # one byte. It carries the always-on sharing of concurrent identical reads,
+  # which every webapp transport needs and no other entry would hold.
   Scenario: Importing the browser transport leaves the field-validation data out
     Given a page that imports only "configureConnectTransport" from the "web" entry
     When the page is bundled for the browser
     Then the bundle carries none of the field-validation data
-    And the bundle is smaller than 16016 bytes
+    And the bundle is smaller than 17842 bytes
     And the browser transport still builds a callable transport
 
   # Rendering reads an error object it is handed, so it needs no transport code.
@@ -59,7 +62,7 @@ Feature: The Connect package ships only what a page imports
     Given a page that imports only "configureConnectTransport" from the "web" entry
     When the page is bundled for the browser
     Then the bundle carries none of the error decoders
-    And the bundle is smaller than 16016 bytes
+    And the bundle is smaller than 17842 bytes
     And the browser transport still builds a callable transport
 
   # Leaving the data out of small imports must not remove it from the API that

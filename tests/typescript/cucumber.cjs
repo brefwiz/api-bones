@@ -12,6 +12,7 @@
 // The test service preflight contract is TypeScript-only: the Rust test service serves no browser page.
 // The package-build contract is TypeScript-only: wasm-bindgen snippets exist only in a JavaScript package.
 // The client SDK header contract is answered by both lanes.
+// The in-flight read sharing contract is TypeScript-only for now: the Rust call layer takes it over later (see SPEC.md).
 // The error-info, retry-after, CSRF replay-rule, pinned-peer, field-labels and stream-rotation, stream-keepalive, error-localization and wire-facts contracts are answered by both lanes.
 module.exports = {
   default: {
@@ -51,6 +52,7 @@ module.exports = {
       "../features/connect_wire_facts.feature",
       "../features/generated_package_build.feature",
       "../features/connect_client_sdk_header.feature",
+      "../features/connect_read_coalescing.feature",
     ],
     import: [
       "steps/retry_eligibility.ts",
@@ -86,6 +88,7 @@ module.exports = {
       "steps/wire_facts.ts",
       "steps/generated_package_build.ts",
       "steps/client_sdk_header.ts",
+      "steps/read_coalescing.ts",
     ],
     strict: true,
     // The summary formatter on stderr prints each failing scenario and its
