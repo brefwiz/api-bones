@@ -45,6 +45,7 @@ import { makePreconditionInterceptor } from "./precondition.js";
 import { SDK_HEADER } from "./sdk-client.js";
 import { SDK_CLIENT_BROWSER } from "./generated/package-version.generated.js";
 import { makeStreamKeepaliveInterceptor } from "./stream-keepalive.js";
+import { coalesceReads } from "./inflight.js";
 
 export interface ConnectTransportOptions {
   baseUrl: string;
@@ -150,6 +151,48 @@ function getCsrfTokenFromMeta(): string | null {
   return document.querySelector('meta[name="csrf-token"]')?.getAttribute("content") || null;
 }
 
+/** The synchronizer a call to this BFF origin would carry now, if any. */
+function currentCsrfToken(key: string): string | null {
+  return (
+    csrfTokens.get(key) ??
+    (key === globalThis.location?.origin ? getCsrfTokenFromMeta() : null) ??
+    storedCsrfToken(key)
+  );
+}
+
+/**
+ * Who a call is made as, for in-flight read sharing: the session's identity
+ * key, the bearer `getToken` hands out, or -- in BFF mode, where the session
+ * cookie is out of reach -- the session-bound CSRF synchronizer the call would
+ * carry. Calls under different answers never share a request. `null` when no
+ * credential is known (an empty key, token or synchronizer) or the source
+ * cannot answer: the call is never shared (a session with an empty key is then
+ * refused by the session binding).
+ */
+function callerIdentity(
+  baseUrl: string,
+  session: SessionSource | undefined,
+  getToken: (() => string | null | undefined) | undefined,
+): () => string | null {
+  const key = csrfKey(baseUrl);
+  return () => {
+    try {
+      if (session) {
+        const k = session.snapshot().identityKey;
+        return k ? `session:${k}` : null;
+      }
+      if (getToken) {
+        const t = getToken();
+        return t ? `bearer:${t}` : null;
+      }
+      const csrf = currentCsrfToken(key);
+      return csrf ? `bff:${csrf}` : null;
+    } catch {
+      return null;
+    }
+  };
+}
+
 /**
  * Echo the BFF's CSRF synchronizer as `X-CSRF-Token`.
  *
@@ -186,10 +229,7 @@ function makeCsrfInterceptor(baseUrl: string): Interceptor {
   };
   return (next) => async (req) => {
     if (!req.header.has(SDK_HEADER)) req.header.set(SDK_HEADER, SDK_CLIENT_BROWSER);
-    const sent =
-      csrfTokens.get(key) ??
-      (key === globalThis.location?.origin ? getCsrfTokenFromMeta() : null) ??
-      storedCsrfToken(key);
+    const sent = currentCsrfToken(key);
     if (sent) req.header.set(CSRF_HEADER, sent);
     const onWire = req.header.get(CSRF_HEADER);
 
@@ -320,6 +360,13 @@ function anonymous(fetchImpl: typeof globalThis.fetch): typeof globalThis.fetch 
  * embedded component on another site can use, and the only one the lane
  * serves.
  *
+ * Concurrent identical calls to a method the policy declares
+ * `NO_SIDE_EFFECTS` share one request: same method, encoded request, caller
+ * headers, timeout and caller identity. Each caller gets its own copy of the
+ * answer; one caller aborting leaves the others waiting, and the request is
+ * aborted only when every caller has. Nothing is held once it settles.
+ * Mutations, streams and calls carrying context values are never shared.
+ *
  * @example
  * ```ts
  * import { configureConnectTransport } from "@brefwiz/api-bones-connect/web";
@@ -381,7 +428,11 @@ export function configureConnectTransport(opts: ConnectTransportOptions): Transp
   const postTransport = useGrpcWeb
     ? createGrpcWebTransport(transportOpts)
     : createConnectTransport(transportOpts);
-  if (profile !== "webapp" || useGrpcWeb) return preparedTransport(postTransport, opts.session);
+  // Concurrent identical side-effect-free reads share one request; see
+  // `coalesceReads`. Mutations and calls under another identity never do.
+  const shared = (transport: Transport): Transport =>
+    preparedTransport(coalesceReads(transport, policyByRpc, callerIdentity(baseUrl, opts.session, getToken)), opts.session);
+  if (profile !== "webapp" || useGrpcWeb) return shared(postTransport);
 
   const getTransport = createConnectTransport({
     ...transportOpts,
@@ -399,7 +450,7 @@ export function configureConnectTransport(opts: ConnectTransportOptions): Transp
       fetch: anonymous(opts.fetch ?? globalThis.fetch),
     }));
 
-  return preparedTransport({
+  return shared({
     async unary(method, signal, timeoutMs, header, input, contextValues) {
       const declared = policyByRpc.get(rpcIdentity(method));
       if (eligiblePublicReadPolicy(declared)) {
@@ -417,6 +468,6 @@ export function configureConnectTransport(opts: ConnectTransportOptions): Transp
     stream(method, signal, timeoutMs, header, input, contextValues) {
       return postTransport.stream(method, signal, timeoutMs, header, input, contextValues);
     },
-  }, opts.session);
+  });
 }
 export * from "./batch.js";

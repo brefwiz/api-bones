@@ -281,6 +281,18 @@ sdk_surfaces:
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-connect"]
+  # Concurrent identical side-effect-free reads share one request in the
+  # Connect-ES browser transport `configureConnectTransport` builds. The
+  # TypeScript target is interim: it ends when the sdk-surfaces-and-gherkin-
+  # closure decision 17 wrapper ships, at which point a rust target is added
+  # and this same feature closes it (Rust call-layer coalescing, beside the
+  # batch Get coalescing; ADR decision 10 amendment).
+  connect-read-coalescing:
+    contract: tests/features/connect_read_coalescing.feature
+    targets:
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-connect"]
   # The default If-Match precondition, attached from the transport itself.
   # Rust carries the same decision, but from outside the package this surface
   # names (see internal_behavior_owners, below) -- so this surface is TS
