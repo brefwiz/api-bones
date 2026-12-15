@@ -926,6 +926,14 @@ async fn given_widget(world: &mut SdkCallWorld, id: String, name: String) {
     serve(world).await;
 }
 
+#[given(expr = "the widgets server has the widgets {string} named {string}")]
+async fn given_widgets(world: &mut SdkCallWorld, ids: String, name: String) {
+    for id in ids.split(',') {
+        lock(&world.shared.widgets).insert(id.to_owned(), name.clone());
+    }
+    serve(world).await;
+}
+
 #[given(expr = "the widget {string} has the parts {string}")]
 fn given_parts(world: &mut SdkCallWorld, id: String, pages: String) {
     let pages = pages
@@ -1224,12 +1232,13 @@ async fn given_got_once(world: &mut SdkCallWorld, id: String) {
     );
 }
 
-#[when(expr = "the caller gets the widget {string} through the SDK in {int} concurrent calls")]
-async fn when_get_concurrently(world: &mut SdkCallWorld, id: String, calls: usize) {
+#[when(expr = "the caller gets the widgets {string} through the SDK in concurrent calls")]
+async fn when_get_each_concurrently(world: &mut SdkCallWorld, ids: String) {
     let client = api_bones_test_service_l2::WidgetsClient::new(&base_url(world), call_env(world))
         .expect("the lane's server address is a URI");
     world.concurrent =
-        futures_util::future::join_all((0..calls).map(|_| client.get_widget(id.clone()))).await;
+        futures_util::future::join_all(ids.split(',').map(|id| client.get_widget(id.to_owned())))
+            .await;
 }
 
 #[when(
@@ -2016,12 +2025,13 @@ fn then_widget(world: &mut SdkCallWorld, id: String, name: String) {
     assert_eq!(widget.name, name);
 }
 
-#[then(expr = "every concurrent call answered the widget {string} named {string}")]
-fn then_every_concurrent_widget(world: &mut SdkCallWorld, id: String, name: String) {
-    assert!(!world.concurrent.is_empty(), "a When made the calls");
-    for outcome in &world.concurrent {
+#[then(expr = "every concurrent call answered its own widget out of {string} named {string}")]
+fn then_every_concurrent_own_widget(world: &mut SdkCallWorld, ids: String, name: String) {
+    let ids: Vec<&str> = ids.split(',').collect();
+    assert_eq!(world.concurrent.len(), ids.len(), "one call per widget");
+    for (id, outcome) in ids.iter().zip(&world.concurrent) {
         let widget = outcome.as_ref().expect("the call succeeded");
-        assert_eq!(widget.id, id);
+        assert_eq!(widget.id, *id);
         assert_eq!(widget.name, name);
     }
 }
@@ -2291,14 +2301,38 @@ async fn then_cache_holds_numbers(world: &mut SdkCallWorld) {
     );
 }
 
-#[then(expr = "the tracer started {int} client span(s) named {string}")]
-fn then_span_started(world: &mut SdkCallWorld, count: usize, name: String) {
+/// A call under a known identity opens a span of its own, internal to the
+/// client, and sends under a client span that is its child.
+#[then(expr = "the tracer started 1 call span and 1 client span named {string}")]
+fn then_call_and_client_span_started(world: &mut SdkCallWorld, name: String) {
     let starts = lock(&world.shared.starts).clone();
-    assert_eq!(starts.len(), count, "spans started: {starts:?}");
-    for span in &starts {
-        assert_eq!(span.kind, SpanKind::Client, "span: {span:?}");
-        assert_eq!(span.name, name);
-    }
+    assert_eq!(starts.len(), 2, "spans started: {starts:?}");
+    let calls: Vec<&SpanStart> = starts
+        .iter()
+        .filter(|span| span.kind == SpanKind::Internal)
+        .collect();
+    let clients: Vec<&SpanStart> = starts
+        .iter()
+        .filter(|span| span.kind == SpanKind::Client)
+        .collect();
+    assert_eq!(calls.len(), 1, "call spans: {starts:?}");
+    assert_eq!(clients.len(), 1, "client spans: {starts:?}");
+    assert_eq!(clients[0].name, name);
+    let parent = clients[0]
+        .parent
+        .as_deref()
+        .expect("the client span has a parent");
+    let ends = lock(&world.shared.ends).clone();
+    assert_eq!(ends.len(), 2, "spans ended: {ends:?}");
+    assert!(
+        ends.iter().any(|end| end.traceparent == parent),
+        "the client span is not under the span of the call: {starts:?} {ends:?}"
+    );
+    assert_ne!(
+        calls[0].parent.as_deref(),
+        Some(parent),
+        "the call span is under the client span: {starts:?}"
+    );
 }
 
 /// Neither a key nor a value of the baggage appears anywhere in a span.

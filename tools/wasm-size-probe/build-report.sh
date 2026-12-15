@@ -76,6 +76,7 @@ spec=(
   "batch|api-bones-wasm|batch|true"
   "stream|api-bones-wasm|stream|true"
   "retry|api-bones-wasm|retry|true"
+  "read-share|api-bones-wasm|read-share|true"
   "gzip|api-bones-wasm|gzip|true"
   "node-identity|api-bones-wasm|node-identity|true"
   "anchored|api-bones-wasm|anchored|true"

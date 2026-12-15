@@ -173,7 +173,12 @@ impl IdentityGuard {
         batch: bool,
     ) -> Result<Self, ConnectError> {
         let credential = read(source, CredentialAsk::default()).await?;
-        let guard = CredentialGuard::capture(&credential).map_err(|e| own_refusal(e, batch))?;
+        Self::of(&credential, batch)
+    }
+
+    /// The identity `credential` speaks for, as a call starts as it.
+    fn of(credential: &Credential, batch: bool) -> Result<Self, ConnectError> {
+        let guard = CredentialGuard::capture(credential).map_err(|e| own_refusal(e, batch))?;
         Ok(Self { guard, batch })
     }
 
@@ -214,6 +219,27 @@ pub(crate) struct WalkGuard {
 }
 
 impl WalkGuard {
+    /// A walk whose identity is already captured: the one a read of the
+    /// credential took, or the refusal that read ended with. The walk reads
+    /// no credential of its own to capture.
+    fn captured(identity: Result<Arc<IdentityGuard>, ConnectError>) -> Self {
+        Self {
+            gate: Gate::default(),
+            captured: Mutex::new(Some(identity)),
+            language: OnceLock::new(),
+        }
+    }
+
+    /// A second walk holding what this one holds now: the same identity (or
+    /// refusal) and the same language, without a read of the source.
+    pub(super) fn forked(&self) -> Self {
+        Self {
+            gate: Gate::default(),
+            captured: Mutex::new(self.held()),
+            language: self.language.clone(),
+        }
+    }
+
     /// The walk's language in canonical form; the first call reads `source`,
     /// later calls answer what that call read.
     pub(crate) fn language(&self, source: Option<&LocaleSource>) -> Option<&str> {
@@ -253,6 +279,20 @@ impl WalkGuard {
     /// when the capture failed: nothing is scoped to an unnamed caller.
     pub(crate) fn cache_identity(&self) -> Option<CacheIdentity> {
         self.held()?.ok()?.guard.cache_identity()
+    }
+}
+
+/// One read of the credential, taken as the identity a call starts as. The
+/// credential comes back with the walk so a caller can name who it is without
+/// reading the source again; it is `None` when the read failed, and the walk
+/// then holds that failure.
+pub(super) async fn start_as(source: &dyn CredentialSource) -> (WalkGuard, Option<Credential>) {
+    match read(source, CredentialAsk::default()).await {
+        Ok(credential) => {
+            let guard = IdentityGuard::of(&credential, false).map(Arc::new);
+            (WalkGuard::captured(guard), Some(credential))
+        }
+        Err(error) => (WalkGuard::captured(Err(error)), None),
     }
 }
 
@@ -883,6 +923,16 @@ mod tests {
             accepted.expect("a set").into_iter().collect::<Vec<_>>(),
             ["spiffe://prod/a", "spiffe://prod/b"]
         );
+    }
+
+    #[test]
+    fn an_env_trusting_another_policy_shares_no_read_flights_with_the_one_it_came_from() {
+        let env = CallEnv::anonymous().presenting(presentation(&[]));
+        let trusted = env
+            .trusting(&authority(), pinned(&["spiffe://prod/a"]))
+            .expect("trusted");
+        assert!(!trusted.reads.is(&env.reads));
+        assert!(env.clone().reads.is(&env.reads), "a clone keeps its table");
     }
 
     async fn bearer(env: &CallEnv) -> Vec<(String, Vec<u8>)> {

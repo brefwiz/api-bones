@@ -75,8 +75,8 @@ use generated::contract::v1::{
     BatchGetWidgetsRequest, EventsServiceClient as EventsRpc, GetWidgetRequest,
     ListNoSideEffectsRequest, ListNoSideEffectsResponse, ListWidgetPartsRequest,
     ListWidgetPartsResponse, NumbersServiceClient as NumbersRpc, OpenSessionRequest,
-    SessionServiceClient as SessionRpc, WatchRequest, WatchResponse, WhoAmIRequest,
-    WidgetsServiceClient as WidgetsRpc,
+    SessionServiceClient as SessionRpc, UpdateWidgetPartsRequest, WatchRequest, WatchResponse,
+    WhoAmIRequest, WidgetsServiceClient as WidgetsRpc,
 };
 
 /// One tick of the `Events` stream.
@@ -101,6 +101,11 @@ pub const NUMBERS: &str = "contract.v1.NumbersService";
 pub const WIDGETS: &str = "contract.v1.WidgetsService";
 pub const EVENTS: &str = "contract.v1.EventsService";
 pub const SESSION: &str = "contract.v1.SessionService";
+
+/// The contract's compiled descriptor set. The SDK reads each method's
+/// declared idempotency from it, so the calls that share one in-flight read
+/// are the ones the contract declares `NO_SIDE_EFFECTS`.
+pub const DESCRIPTOR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/l2.fds"));
 
 /// The refusals of the test service its catalogs word.
 #[error(emitter = "api-bones-test-service")]
@@ -139,13 +144,36 @@ impl Conn {
     }
 
     /// One `GetWidget` call for the widget `id`, under this connection's env.
+    /// Identical reads in flight at once share one request.
     async fn widget(&self, id: String) -> Result<Widget, Error> {
         let config = self.config.clone();
+        let request = GetWidgetRequest {
+            id: id.clone(),
+            ..Default::default()
+        };
         self.env
             .call(WIDGETS, "GetWidget")
-            .unary(Idempotency::NoSideEffects, move |attempt| {
-                get_widget_send(config.clone(), id.clone(), attempt)
-            })
+            .unary_shared(
+                Idempotency::NoSideEffects,
+                DESCRIPTOR,
+                &request,
+                move |attempt| get_widget_send(config.clone(), id.clone(), attempt),
+            )
+            .await
+    }
+
+    /// One `WhoAmI` call: the session the server reads from the request.
+    /// Identical reads in flight at once share one request.
+    async fn who_am_i(&self) -> Result<String, Error> {
+        let config = self.config.clone();
+        self.env
+            .call(SESSION, "WhoAmI")
+            .unary_shared(
+                Idempotency::NoSideEffects,
+                DESCRIPTOR,
+                &WhoAmIRequest::default(),
+                move |attempt| who_am_i_send(config.clone(), attempt),
+            )
             .await
     }
 
@@ -769,6 +797,42 @@ impl WidgetsClient {
     }
 }
 
+impl WidgetsClient {
+    /// A write that changes the parts of widget `id`: an `UNSPECIFIED`
+    /// idempotency call, which no read ever shares. Not exported: it exists
+    /// so a caller can show a write is never folded into a read in flight.
+    ///
+    /// # Errors
+    /// The server's refusal, or the call helper's.
+    pub async fn write_widget(&self, id: String) -> Result<(), Error> {
+        let config = self.0.config.clone();
+        self.0
+            .env
+            .call(WIDGETS, "UpdateWidgetParts")
+            .unary(Idempotency::Unspecified, move |attempt| {
+                update_widget_parts_send(config.clone(), id.clone(), attempt)
+            })
+            .await
+    }
+}
+
+/// The attempt of the `UpdateWidgetParts` call: the parts of widget `id`
+/// replaced by none.
+async fn update_widget_parts_send(
+    config: ClientConfig,
+    id: String,
+    attempt: Attempt,
+) -> Result<(), ConnectError> {
+    let request = UpdateWidgetPartsRequest {
+        widget_id: id,
+        ..Default::default()
+    };
+    let rpc = WidgetsRpc::new(attempt.transport(transport(&config)), config);
+    rpc.update_widget_parts_with_options(request, attempt.options()?)
+        .await
+        .map(drop)
+}
+
 /// The key of the draft in the tab store.
 const DRAFT_KEY: &str = "draft";
 
@@ -1209,14 +1273,7 @@ impl SessionClient {
     /// none.
     #[export]
     pub async fn who_am_i(&self) -> Result<String, Error> {
-        let config = self.0.config.clone();
-        self.0
-            .env
-            .call(SESSION, "WhoAmI")
-            .unary(Idempotency::NoSideEffects, move |attempt| {
-                who_am_i_send(config.clone(), attempt)
-            })
-            .await
+        self.0.who_am_i().await
     }
 }
 
@@ -1290,14 +1347,7 @@ impl DeskClient {
     /// none.
     #[export]
     pub async fn session_in_hand(&self) -> Result<String, Error> {
-        let config = self.0.config.clone();
-        self.0
-            .env
-            .call(SESSION, "WhoAmI")
-            .unary(Idempotency::NoSideEffects, move |attempt| {
-                who_am_i_send(config.clone(), attempt)
-            })
-            .await
+        self.0.who_am_i().await
     }
 }
 

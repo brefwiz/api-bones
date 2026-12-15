@@ -12,7 +12,7 @@ class SdkHostCapabilityTest {
     companion object {
         @JvmStatic
         @BeforeClass
-        fun pin() = SdkCallKit.pin("6a5561f67ebb8d22bfc96f846daf8729db2465fb2f0f3d5a1b8072855d97a93c", "665484d8f17d75cc4abda16a30be2d04a95996683d9dcc8364df605973289346")
+        fun pin() = SdkCallKit.pin("8ba217e2ab789f67f98767b64a58d32d0f492d22efbf072dd74948b3d831aa75", "b577d7ce9f96b60ac68185ed6c607e343a3b3732d7447b5647325385542f4393")
     }
 
     @Test

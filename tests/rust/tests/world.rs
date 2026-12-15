@@ -1865,6 +1865,95 @@ impl std::fmt::Debug for CallRefusalWorld {
     }
 }
 
+/// What the loopback server of the read-sharing scenarios counts and holds.
+/// The server answers a request only once the gate is open.
+#[derive(Clone)]
+pub struct ReadServer {
+    /// The requests that reached the server, reads and writes alike.
+    pub requests: Arc<std::sync::atomic::AtomicUsize>,
+    /// The requests whose handler ended before it answered: the requests the
+    /// client dropped on the wire.
+    pub abandoned: Arc<std::sync::atomic::AtomicUsize>,
+    /// The widget ids the server refuses as not found.
+    pub missing: Arc<Mutex<std::collections::BTreeSet<String>>>,
+    /// Whether the server answers the requests it holds.
+    pub gate: Arc<tokio::sync::watch::Sender<bool>>,
+}
+
+impl Default for ReadServer {
+    fn default() -> Self {
+        Self {
+            requests: Arc::default(),
+            abandoned: Arc::default(),
+            missing: Arc::default(),
+            gate: Arc::new(tokio::sync::watch::channel(false).0),
+        }
+    }
+}
+
+/// One read of a widget the caller started and has not yet collected.
+pub struct ReadCall {
+    /// The widget the read asked for.
+    pub id: String,
+    pub task:
+        tokio::task::JoinHandle<Result<api_bones_test_service_l2::Widget, api_bones_sdk::Error>>,
+}
+
+/// The client under test, the server it calls and the calls in flight.
+#[derive(Default, cucumber::World)]
+pub struct ReadCoalescingWorld {
+    pub server: ReadServer,
+    pub serving: Option<tokio::task::JoinHandle<()>>,
+    pub client: Option<api_bones_test_service_l2::WidgetsClient>,
+    /// The reads started, in the order they were started.
+    pub reads: Vec<ReadCall>,
+    /// The writes started, in the order they were started.
+    pub writes: Vec<tokio::task::JoinHandle<Result<(), api_bones_sdk::Error>>>,
+    /// The person the next call is made as; empty names the default caller.
+    pub caller: Arc<Mutex<String>>,
+    /// The answers of the reads, in the order the reads were started, each
+    /// with the widget it asked for.
+    pub answers: Vec<(
+        String,
+        Result<api_bones_test_service_l2::Widget, api_bones_sdk::Error>,
+    )>,
+    /// The answers of the writes, in the order the writes were started.
+    pub written: Vec<Result<(), api_bones_sdk::Error>>,
+    /// The outcomes of the reads whose reader stopped waiting after a time:
+    /// an error when the reader gave up before the answer.
+    pub given_up: Vec<
+        Result<
+            Result<api_bones_test_service_l2::Widget, api_bones_sdk::Error>,
+            tokio::time::error::Elapsed,
+        >,
+    >,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
+}
+
+brefwiz_cucumber_steps::refusal_ledger!(ReadCoalescingWorld, refusals);
+
+impl Drop for ReadCoalescingWorld {
+    fn drop(&mut self) {
+        for read in &self.reads {
+            read.task.abort();
+        }
+        for write in &self.writes {
+            write.abort();
+        }
+        if let Some(serving) = self.serving.take() {
+            serving.abort();
+        }
+    }
+}
+
+impl std::fmt::Debug for ReadCoalescingWorld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReadCoalescingWorld")
+            .finish_non_exhaustive()
+    }
+}
+
 impl std::fmt::Debug for WireFactsWorld {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("WireFactsWorld").finish_non_exhaustive()

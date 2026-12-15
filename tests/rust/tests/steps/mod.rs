@@ -52,6 +52,7 @@ mod pinned_peer;
 mod precondition;
 mod print_redaction;
 pub mod rate_limit_retry;
+mod read_coalescing;
 mod request_guard_factories;
 mod retry_after;
 mod root_store;

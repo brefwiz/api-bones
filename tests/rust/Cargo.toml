@@ -55,6 +55,8 @@ protox = "0.9"
 [dev-dependencies]
 # The socket-facts contract: the SDK call helper, and the peer that fails calls.
 api-bones-sdk = { path = "../../api-bones-sdk" }
+# The Rust Layer 2 the read-sharing contract calls through.
+api-bones-test-service-l2 = { path = "../l2", features = ["sdk-all"] }
 api-bones-wasm-test-server = { path = "../wasm-server" }
 quorum-chain-issuer = { version = "0.5.0", registry = "brefwiz" }
 quorum-identity = { version = "0.36.0", registry = "brefwiz" }
@@ -142,6 +144,10 @@ harness = false
 
 [[test]]
 name = "connect_call_credential_refusals"
+harness = false
+
+[[test]]
+name = "connect_read_coalescing"
 harness = false
 
 [[test]]

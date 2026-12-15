@@ -1160,19 +1160,25 @@ impl Syntax for TypeScript {
         )))
     }
 
-    fn call_concurrent(&self, at: At<'_>, run: Invocation<'_>, n: u32) -> anyhow::Result<Rendered> {
+    fn call_each(&self, at: At<'_>, runs: &[Invocation<'_>]) -> anyhow::Result<Rendered> {
         let At { p, reference, name } = at;
         Ok(Rendered::Lines({
             needs(p, "idiom.unary")?;
             needs(p, "idiom.concurrent")?;
-            let call = unary_call(&self.model, p, run)?;
+            let calls = runs
+                .iter()
+                .map(|run| {
+                    Ok(format!(
+                        "taken(() => {})",
+                        unary_call(&self.model, p, *run)?
+                    ))
+                })
+                .collect::<anyhow::Result<Vec<_>>>()?;
             let first = first_golden(p);
             let Some(each) = shape(p, &first, "w")? else {
                 return Ok(Rendered::Unsupported(no_message()));
             };
-            let taken = format!(
-                "taken(() => Promise.all(Array.from({{ length: {n} }}, () => taken(() => {call}))))"
-            );
+            let taken = format!("taken(() => Promise.all([{}]))", calls.join(", "));
             awaiting(
                 p,
                 reference,
@@ -2582,6 +2588,20 @@ mod concurrent_tests {
         let p = concurrent_planned(&ROWS, members);
         let ts = TypeScript::new(clients(), "MIT".to_owned());
         text(ts.call_concurrent(at(&p), get_widget(&json!({"id": "w1"})), 2))
+    }
+
+    #[test]
+    fn a_call_per_entry_asks_each_entry_in_its_own_call_in_order() {
+        let p = concurrent_planned(&ROWS, &[&["en"], &["en"]]);
+        let ts = TypeScript::new(clients(), "MIT".to_owned());
+        let (first, second) = (json!({"id": "w1"}), json!({"id": "w2"}));
+        let shown = text(ts.call_each(at(&p), &[get_widget(&first), get_widget(&second)]));
+        let (one, two) = (
+            shown.find("getWidget(\"w1\")"),
+            shown.find("getWidget(\"w2\")"),
+        );
+        assert!(one.is_some() && one < two, "{shown}");
+        assert!(shown.contains("Promise.all(["), "{shown}");
     }
 
     #[test]

@@ -171,8 +171,8 @@ impl Form {
             ),
             Self::Values => (
                 "concurrent_calls_refused_on_one_credential_renew_it_once",
-                r#"every concurrent call answered the widget "w1" named "Anvil""#,
-                r#"every concurrent call answered the widget "w1" named "Bolt""#,
+                r#"every concurrent call answered its own widget out of "w1,w2,w3,w4" named "Anvil""#,
+                r#"every concurrent call answered its own widget out of "w2,w1,w3,w4" named "Anvil""#,
             ),
             Self::Static => (STATIC, "the static answer is 5", "the static answer is 6"),
             Self::Pages => (
@@ -232,8 +232,8 @@ impl Form {
             ),
             Self::Tracer => (
                 CALL_SPAN,
-                r#"the tracer started 1 client span named "contract.v1.WidgetsService/GetWidget""#,
-                r#"the tracer started 2 client spans named "contract.v1.WidgetsService/GetWidget""#,
+                r#"the tracer started 1 call span and 1 client span named "contract.v1.WidgetsService/GetWidget""#,
+                r#"the tracer started 2 call spans and 1 client span named "contract.v1.WidgetsService/GetWidget""#,
             ),
             Self::SpansOmit => (
                 "baggage_never_reaches_the_spans_the_tracer_records",

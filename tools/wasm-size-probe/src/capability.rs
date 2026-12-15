@@ -86,3 +86,56 @@ api_bones_stream::stream_controlled!(
     crate::generated::bones::probe::v1::WatchEvent,
     bones_control
 );
+
+/// One unary read through the Layer 2 call helper's sharing entry: identical
+/// reads in flight at once on one env send one request.
+#[cfg(feature = "read-share")]
+mod read_share {
+    use api_bones::connect::Idempotency;
+    use api_bones_sdk::call::CallEnv;
+    use api_bones_transport::HttpTransport;
+    use wasm_bindgen::prelude::*;
+
+    use crate::generated::bones::probe::v1::{EchoRequest, Probe1Client};
+
+    /// The descriptor set the call helper reads each method's idempotency from.
+    const DESCRIPTOR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/probe.fds"));
+
+    fn fail(error: impl core::fmt::Display) -> JsError {
+        JsError::new(&error.to_string())
+    }
+
+    /// One `Echo` read, shared with any identical read in flight.
+    ///
+    /// # Errors
+    /// The RPC's failure.
+    #[wasm_bindgen]
+    pub async fn read_share_call(base: String) -> Result<String, JsError> {
+        let (config, env) = CallEnv::anonymous().at(&base).map_err(fail)?;
+        let request = EchoRequest {
+            id: base,
+            ..EchoRequest::default()
+        };
+        let send = request.clone();
+        env.call("bones.probe.v1.Probe1", "Echo")
+            .unary_shared(
+                Idempotency::NoSideEffects,
+                DESCRIPTOR,
+                &request,
+                move |attempt| {
+                    let config = config.clone();
+                    let request = send.clone();
+                    async move {
+                        let client =
+                            Probe1Client::new(attempt.transport(HttpTransport::fetch()), config);
+                        let reply = client
+                            .echo_with_options(request, attempt.options()?)
+                            .await?;
+                        Ok(reply.into_owned().value)
+                    }
+                },
+            )
+            .await
+            .map_err(fail)
+    }
+}

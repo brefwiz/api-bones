@@ -20,6 +20,11 @@ use crate::program::{
 
 type Ops = Result<Vec<Op>, CompileError>;
 
+/// The ids of `text`, a comma-separated list, in order.
+fn ids_of(text: &str) -> impl Iterator<Item = &str> {
+    text.split(',')
+}
+
 /// `"1,2|3,4|5"` as `[[1,2],[3,4],[5]]`; the empty text is no page.
 fn number_pages(text: &str) -> Result<Value, CompileError> {
     if text.is_empty() {
@@ -247,6 +252,21 @@ fn tracer(spans: Vec<SpanExpect>, all_ended: Option<&str>, carried: Option<bool>
     }]
 }
 
+/// The tracer expectation of `count` spans named `name`.
+fn spans_named(name: String, count: usize) -> Vec<Op> {
+    tracer(
+        vec![SpanExpect {
+            name,
+            count,
+            status: None,
+            under: None,
+            span: None,
+        }],
+        None,
+        None,
+    )
+}
+
 fn refusal(r: &Regs, check: ErrorExpect) -> Ops {
     Ok(vec![Op::ExpectError {
         of: Regs::need(&r.last, "a call that can be refused")?,
@@ -307,6 +327,7 @@ fn build_table() -> Vec<Row> {
     t.extend(credential_source_rows());
     t.extend(host_and_tracer_rows());
     t.extend(call_rows());
+    t.extend(each_widget_rows());
     t.extend(open_rows());
     t.extend(opener_rows());
     t.extend(static_rows());
@@ -336,6 +357,15 @@ fn server_rows() -> Vec<Row> {
             Fixture,
             "the widgets server has the widget {string} named {string}",
             |c, _| { Ok(vec![fx("widget", json!({"id": c.s(0), "name": c.s(1)}))]) }
+        ),
+        row!(
+            Fixture,
+            "the widgets server has the widgets {string} named {string}",
+            |c, _| {
+                Ok(ids_of(&c.s(0))
+                    .map(|id| fx("widget", json!({"id": id, "name": c.s(1)})))
+                    .collect())
+            }
         ),
         row!(
             Fixture,
@@ -755,22 +785,16 @@ fn host_and_tracer_rows() -> Vec<Row> {
                 refreshed: None
             }])
         ),
+        // The program does not model the kind of a span: the call spans and
+        // the client spans of a name are counted together, and the steps that
+        // run in a language check each kind.
         row!(
             Host,
-            "the tracer started {int} client span(s) named {string}",
-            |c, _| {
-                Ok(tracer(
-                    vec![SpanExpect {
-                        name: c.s(1),
-                        count: c.n(0)?,
-                        status: None,
-                        under: None,
-                        span: None,
-                    }],
-                    None,
-                    None,
-                ))
-            }
+            "the tracer started {int} call span(s) and {int} client span(s) named {string}",
+            |c, _| Ok(spans_named(
+                c.s(2),
+                c.n::<usize>(0)?.saturating_add(c.n(1)?)
+            ))
         ),
         row!(
             Host,
@@ -900,16 +924,54 @@ fn open_rows() -> Vec<Row> {
     ]
 }
 
-/// The ops of a step that asks one widget read many times: the list of its
-/// outcomes is both the last call and the value in hand.
-fn repeated_read(c: &Captures, r: &mut Regs, op: impl FnOnce(OpId, OpId, Value, u32) -> Op) -> Ops {
+/// The ops of a step that asks many reads at once: the list of their outcomes
+/// is both the last call and the value in hand.
+fn read_many(r: &mut Regs, op: impl FnOnce(OpId, OpId) -> Op) -> Vec<Op> {
     let mut ops = Vec::new();
     let sdk = r.sdk(&mut ops);
     let id = r.fresh();
     r.last = Some(id.clone());
     r.value = Some(id.clone());
-    ops.push(op(id, sdk, json!({"id": c.s(0)}), c.n(1)?));
-    Ok(ops)
+    ops.push(op(id, sdk));
+    ops
+}
+
+/// The ops of a step that asks one widget read many times.
+fn repeated_read(c: &Captures, r: &mut Regs, op: impl FnOnce(OpId, OpId, Value, u32) -> Op) -> Ops {
+    let (args, count) = (json!({"id": c.s(0)}), c.n(1)?);
+    Ok(read_many(r, |id, sdk| op(id, sdk, args, count)))
+}
+
+/// The steps that ask many reads at once, one per widget, and judge each
+/// answer against its own widget.
+fn each_widget_rows() -> Vec<Row> {
+    vec![
+        row!(
+            Sdk,
+            "the caller gets the widgets {string} through the SDK in concurrent calls",
+            |c, r| Ok(read_many(r, |id, sdk| Op::CallEach {
+                id,
+                sdk,
+                client: Client::Widgets,
+                method: "get_widget".into(),
+                each: ids_of(&c.s(0))
+                    .map(|widget| json!({"id": widget}))
+                    .collect(),
+            }))
+        ),
+        row!(
+            Sdk,
+            "every concurrent call answered its own widget out of {string} named {string}",
+            |c, r| {
+                Ok(vec![Op::ExpectValues {
+                    of: Regs::need(&r.value, "the concurrent calls")?,
+                    each: json!({"name": c.s(1)}),
+                    answered: None,
+                    in_order: ids_of(&c.s(0)).map(|id| json!({"id": id})).collect(),
+                }])
+            }
+        ),
+    ]
 }
 
 fn call_rows() -> Vec<Row> {
@@ -934,18 +996,6 @@ fn call_rows() -> Vec<Row> {
             Sdk,
             "the caller gets the widget {string} through the opened SDK",
             gets_widget_through_opened
-        ),
-        row!(
-            Sdk,
-            "the caller gets the widget {string} through the SDK in {int} concurrent calls",
-            |c, r| repeated_read(c, r, |id, sdk, args, n| Op::CallConcurrent {
-                id,
-                sdk,
-                client: Client::Widgets,
-                method: "get_widget".into(),
-                args,
-                n,
-            })
         ),
         row!(
             Sdk,
@@ -1720,23 +1770,13 @@ fn expectation_rows() -> Vec<Row> {
         ),
         row!(
             Sdk,
-            "every concurrent call answered the widget {string} named {string}",
-            |c, r| {
-                Ok(vec![Op::ExpectValues {
-                    of: Regs::need(&r.value, "the concurrent calls")?,
-                    each: json!({"id": c.s(0), "name": c.s(1)}),
-                    answered: None,
-                }])
-            }
-        ),
-        row!(
-            Sdk,
             "the {int} calls before the refusal each answered the widget {string} named {string}",
             |c, r| {
                 Ok(vec![Op::ExpectValues {
                     of: Regs::need(&r.value, "the calls asked until refused")?,
                     each: json!({"id": c.s(1), "name": c.s(2)}),
                     answered: Some(c.n(0)?),
+                    in_order: Vec::new(),
                 }])
             }
         ),
@@ -3188,6 +3228,108 @@ mod tests {
             [Op::Join { of, .. }] if *of == pending.id
         ));
         assert!(regs.pending.is_none());
+    }
+
+    /// The ops the row that matches the step `text` lowers it to.
+    fn lowered(text: &str, regs: &mut Regs) -> Vec<Op> {
+        let (row, caught) = table()
+            .iter()
+            .find_map(|row| {
+                super::super::Pattern::new(row.pattern)
+                    .ok()?
+                    .captures(text)
+                    .map(|caught| (row, caught))
+            })
+            .unwrap_or_else(|| panic!("no row matches `{text}`"));
+        (row.build)(&caught, regs).unwrap()
+    }
+
+    #[test]
+    fn a_fixture_row_serves_one_widget_per_id() {
+        let ops = lowered(
+            "the widgets server has the widgets \"w1,w2\" named \"Anvil\"",
+            &mut Regs::default(),
+        );
+        let served: Vec<&Value> = ops.iter().map(fixture_json).collect();
+        assert_eq!(
+            served,
+            [
+                &json!({"op": "widget", "id": "w1", "name": "Anvil"}),
+                &json!({"op": "widget", "id": "w2", "name": "Anvil"}),
+            ]
+        );
+    }
+
+    #[test]
+    fn one_concurrent_call_is_asked_per_id_and_its_outcome_is_the_value() {
+        let mut regs = Regs::default();
+        let ops = lowered(
+            "the caller gets the widgets \"w1,w2,w3\" through the SDK in concurrent calls",
+            &mut regs,
+        );
+        let Some(Op::CallEach {
+            id,
+            client: Client::Widgets,
+            method,
+            each,
+            ..
+        }) = ops.last()
+        else {
+            panic!("not one call per id: {ops:?}");
+        };
+        assert_eq!(method, "get_widget");
+        assert_eq!(
+            each,
+            &[
+                json!({"id": "w1"}),
+                json!({"id": "w2"}),
+                json!({"id": "w3"})
+            ]
+        );
+        assert_eq!(regs.value.as_ref(), Some(id));
+        assert_eq!(regs.last.as_ref(), Some(id));
+    }
+
+    #[test]
+    fn each_concurrent_call_is_expected_to_answer_its_own_widget_in_order() {
+        let mut regs = regs_with(|r| r.value = Some("o3".to_owned()));
+        let ops = lowered(
+            "every concurrent call answered its own widget out of \"w2,w1\" named \"Anvil\"",
+            &mut regs,
+        );
+        assert_eq!(
+            ops,
+            vec![Op::ExpectValues {
+                of: "o3".to_owned(),
+                each: json!({"name": "Anvil"}),
+                answered: None,
+                in_order: vec![json!({"id": "w2"}), json!({"id": "w1"})],
+            }]
+        );
+        let none = Captures(vec!["w1".to_owned(), "Anvil".to_owned()]);
+        let row = table()
+            .iter()
+            .find(|row| row.pattern.contains("its own widget"))
+            .unwrap();
+        assert!(build_error((row.build)(&none, &mut Regs::default())).contains("the concurrent"));
+    }
+
+    #[test]
+    fn call_spans_and_client_spans_of_a_name_are_counted_together() {
+        let step = |text: &str| lowered(text, &mut Regs::default());
+        let both =
+            step("the tracer started 1 call span and 1 client span named \"contract.v1.W/Get\"");
+        let more =
+            step("the tracer started 2 call spans and 1 client span named \"contract.v1.W/Get\"");
+        let counted = |ops: &[Op]| match ops {
+            [Op::ExpectTracer { spans, .. }] => spans.iter().map(|s| s.count).collect::<Vec<_>>(),
+            other => panic!("not one tracer expectation: {other:?}"),
+        };
+        assert_eq!(counted(&both), [2]);
+        assert_eq!(counted(&more), [3]);
+        let none_of_a_kind =
+            step("the tracer started 0 call spans and 1 client span named \"contract.v1.W/Get\"");
+        assert_eq!(counted(&none_of_a_kind), [1]);
     }
 
     #[test]

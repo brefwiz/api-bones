@@ -1193,3 +1193,153 @@ fn a_browser_host_has_no_presenting_transport() {
     let refused = answered.expect_err("refused");
     assert_eq!(Error::from(refused).code, "WORKLOAD_IDENTITY_UNAVAILABLE");
 }
+
+/// A descriptor set that declares the test server's `Delay` a read, so the
+/// helper shares identical calls to it.
+fn fetch_descriptor() -> &'static [u8] {
+    use prost_reflect::prost::Message as _;
+    use prost_reflect::prost_types::{
+        DescriptorProto, FileDescriptorProto, FileDescriptorSet, MethodDescriptorProto,
+        MethodOptions, ServiceDescriptorProto,
+    };
+
+    const NO_SIDE_EFFECTS_LEVEL: i32 = 1;
+    let message = |name: &str| DescriptorProto {
+        name: Some(name.to_owned()),
+        ..DescriptorProto::default()
+    };
+    let file = FileDescriptorProto {
+        name: Some("bones/test/v1/fetch.proto".to_owned()),
+        package: Some("bones.test.v1".to_owned()),
+        syntax: Some("proto3".to_owned()),
+        message_type: vec![message("Req"), message("Res")],
+        service: vec![ServiceDescriptorProto {
+            name: Some("Fetch".to_owned()),
+            method: vec![MethodDescriptorProto {
+                name: Some("Delay".to_owned()),
+                input_type: Some(".bones.test.v1.Req".to_owned()),
+                output_type: Some(".bones.test.v1.Res".to_owned()),
+                options: Some(MethodOptions {
+                    idempotency_level: Some(NO_SIDE_EFFECTS_LEVEL),
+                    ..MethodOptions::default()
+                }),
+                ..MethodDescriptorProto::default()
+            }],
+            ..ServiceDescriptorProto::default()
+        }],
+        ..FileDescriptorProto::default()
+    };
+    Box::leak(
+        FileDescriptorSet { file: vec![file] }
+            .encode_to_vec()
+            .into_boxed_slice(),
+    )
+}
+
+/// An env bound to the test server, which the helper needs to name the caller
+/// of a read it shares.
+fn bound_env() -> CallEnv {
+    config();
+    CallEnv::new(user("a"))
+        .at(&server())
+        .expect("the test server is a URI")
+        .1
+}
+
+/// The `Delay` RPC through the call helper's shared read, counting the sends
+/// the helper made for it.
+async fn shared_delay(
+    env: &CallEnv,
+    flag: Option<AbortFlag>,
+    wait: i64,
+    sent: std::rc::Rc<std::cell::Cell<u32>>,
+) -> Result<String, Error> {
+    let mut call = env.call(SERVICE, "Delay");
+    if let Some(flag) = flag {
+        call = call.with_abort(flag);
+    }
+    call.unary_shared(
+        Idempotency::NoSideEffects,
+        fetch_descriptor(),
+        &millis(wait),
+        move |attempt| {
+            sent.set(sent.get() + 1);
+            async move {
+                let transport = attempt.transport(HttpTransport::fetch());
+                let options = attempt.options()?;
+                let spec = Spec::client(DELAY, StreamType::Unary);
+                let response = call_unary::<_, Int64Value, Text>(
+                    &transport,
+                    &config(),
+                    spec,
+                    millis(wait),
+                    options,
+                )
+                .await?;
+                Ok(response.into_owned().value)
+            }
+        },
+    )
+    .await
+}
+
+#[wasm_bindgen_test]
+async fn two_identical_reads_on_the_wire_are_one_fetch() {
+    let env = bound_env();
+    let sent = std::rc::Rc::new(std::cell::Cell::new(0_u32));
+    let first = shared_delay(&env, None, 1_500, std::rc::Rc::clone(&sent));
+    let second = async {
+        // The first read is on the wire by now.
+        sleep(Duration::from_millis(200)).await;
+        shared_delay(&env, None, 1_500, std::rc::Rc::clone(&sent)).await
+    };
+    let (first, second) = join(first, second).await;
+    let (first, second) = (
+        first.expect("the first read is answered"),
+        second.expect("the second read is answered"),
+    );
+    assert_eq!(first, second, "both readers got the one answer");
+    assert_eq!(sent.get(), 1, "the two reads made one fetch");
+}
+
+#[wasm_bindgen_test]
+async fn the_fetch_is_aborted_only_when_every_reader_has_left() {
+    let before = abandoned().await;
+    let env = bound_env();
+    let sent = std::rc::Rc::new(std::cell::Cell::new(0_u32));
+    let (first_controller, first_signal) = controller();
+    let (second_controller, second_signal) = controller();
+    let first = shared_delay(
+        &env,
+        Some(AbortFlag::from_signal(Some(&first_signal))),
+        10_000,
+        std::rc::Rc::clone(&sent),
+    );
+    let second = async {
+        // The first read is on the wire by now.
+        sleep(Duration::from_millis(200)).await;
+        shared_delay(
+            &env,
+            Some(AbortFlag::from_signal(Some(&second_signal))),
+            10_000,
+            std::rc::Rc::clone(&sent),
+        )
+        .await
+    };
+    let leaving = async {
+        sleep(Duration::from_millis(500)).await;
+        fire(&first_controller);
+        sleep(Duration::from_millis(500)).await;
+        assert_eq!(
+            abandoned().await,
+            before,
+            "the fetch was aborted while a reader still waited"
+        );
+        fire(&second_controller);
+    };
+    let (first, second, ()) = futures_util::future::join3(first, second, leaving).await;
+    assert_eq!(first.expect_err("the first reader left").code, CANCELED);
+    assert_eq!(second.expect_err("the second reader left").code, CANCELED);
+    assert_eq!(sent.get(), 1, "the two reads made one fetch");
+    await_abandoned(before).await;
+}

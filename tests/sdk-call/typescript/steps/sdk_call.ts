@@ -327,6 +327,9 @@ AfterAll(stopServer(provider));
 Given("the widgets server has the widget {string} named {string}", async function (this: SdkCallWorld, id: string, name: string) {
   await this.provider.configure({ widgets: { [id]: name } });
 });
+Given("the widgets server has the widgets {string} named {string}", async function (this: SdkCallWorld, ids: string, name: string) {
+  await this.provider.configure({ widgets: Object.fromEntries(ids.split(",").map((id) => [id, name])) });
+});
 Given("the numbers server has the pages {string}", async function (this: SdkCallWorld, pages: string) {
   await this.provider.configure({ pages: pages.split("|").map(numbersIn) });
 });
@@ -605,10 +608,10 @@ Given("the caller got the widget {string} once", async function (this: SdkCallWo
   assert.equal(this.refusal, undefined, `the first call succeeds: ${String(this.refusal)}`);
 });
 
-When("the caller gets the widget {string} through the SDK in {int} concurrent calls", async function (this: SdkCallWorld, id: string, calls: number) {
+When("the caller gets the widgets {string} through the SDK in concurrent calls", async function (this: SdkCallWorld, ids: string) {
   const sdk = this.opened ?? (await apiBonesSdk(this.session(), { baseUrl: this.provider.url, defaultPageSize: this.defaultPageSize }));
   this.opened = sdk;
-  this.concurrent = await Promise.allSettled(Array.from({ length: calls }, () => sdk.widgetsClient.getWidget(id)));
+  this.concurrent = await Promise.allSettled(ids.split(",").map((id) => sdk.widgetsClient.getWidget(id)));
 });
 
 When("the caller gets the widget {string} through the SDK until one call is refused, at most {int} times", async function (this: SdkCallWorld, id: string, most: number) {
@@ -1289,13 +1292,14 @@ Then("the {int} calls before the refusal each answered the widget {string} named
   }
 });
 
-Then("every concurrent call answered the widget {string} named {string}", function (this: SdkCallWorld, id: string, name: string) {
-  assert.ok(this.concurrent.length > 0, "a When made the calls");
-  for (const outcome of this.concurrent) {
+Then("every concurrent call answered its own widget out of {string} named {string}", function (this: SdkCallWorld, ids: string, name: string) {
+  const wanted = ids.split(",");
+  assert.equal(this.concurrent.length, wanted.length, "one call per widget");
+  this.concurrent.forEach((outcome, index) => {
     assert.equal(outcome.status, "fulfilled", "the call succeeded");
-    assert.equal(outcome.value.id, id);
+    assert.equal(outcome.value.id, wanted[index]);
     assert.equal(outcome.value.name, name);
-  }
+  });
 });
 
 Then("the batch delivered the widgets {string} in request order", function (this: SdkCallWorld, expected: string) {
@@ -1554,6 +1558,18 @@ Then("the tracer recorded {int} client spans named {string} under the span of th
   for (const span of clients) assert.equal(parentOf(span), this.walkSpan.spanContext().spanId, `the span ${span.name} is not under the walk`);
 });
 
+/** A call under a known identity opens a span of its own, internal to the client, and sends under a client span that is its child. */
+Then("the tracer started 1 call span and 1 client span named {string}", function (name: string) {
+  const started = spans.started.map((span) => `${span.name}:${span.kind}`);
+  assert.equal(spans.started.length, 2, `spans started: ${started}`);
+  const calls = spans.started.filter((span) => span.kind === SpanKind.INTERNAL);
+  const clients = spans.started.filter((span) => span.kind === SpanKind.CLIENT);
+  assert.equal(calls.length, 1, `call spans: ${started}`);
+  assert.equal(clients.length, 1, `client spans: ${started}`);
+  assert.equal(clients[0].name, name);
+  assert.equal(parentOf(clients[0]), calls[0].spanContext().spanId, "the client span is not under the span of the call");
+});
+
 /** Neither a key nor a value of the baggage appears anywhere in a span. */
 Then("no span the tracer started names the baggage {string}", function (baggage: string) {
   assert.ok(spans.started.length > 0, "the tracer started no span");
@@ -1583,14 +1599,6 @@ Then("the revision cache still holds the numbers list", async function (this: Sd
   this.opened = sdk;
   const first = await probeFirstPage(sdk);
   assert.equal(first.fromCache, true, `the revision cache lost the caller's chain; ${await seenNote(this)}`);
-});
-
-Then("the tracer started {int} client span(s) named {string}", function (count: number, name: string) {
-  assert.equal(spans.started.length, count, `spans started: ${spans.started.map((span) => span.name)}`);
-  for (const span of spans.started) {
-    assert.equal(span.kind, SpanKind.CLIENT);
-    assert.equal(span.name, name);
-  }
 });
 
 Then("the tracer ended every span it started with the status {string}", function (status: string) {

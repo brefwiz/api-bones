@@ -197,7 +197,7 @@ pub use client_identity::{
 pub use cookies::{CookieJar, JarContents, JarHolder, SessionCookie};
 pub use deadline::Deadline;
 #[cfg(target_arch = "wasm32")]
-pub use fetch::{FetchBody, HttpTransport, forget_session_csrf};
+pub use fetch::{FetchBody, HttpTransport, forget_session_csrf, session_csrf};
 #[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
 pub use policy::PeerPolicy;
 #[cfg(not(target_arch = "wasm32"))]

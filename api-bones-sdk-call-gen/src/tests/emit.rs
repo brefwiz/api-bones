@@ -291,7 +291,12 @@ pub(super) trait Syntax {
         Ok(Rendered::Lines(Self::opening(p, reference, name, &expr)))
     }
     fn call(&self, at: At<'_>, run: Invocation<'_>) -> anyhow::Result<Rendered>;
-    fn call_concurrent(&self, at: At<'_>, run: Invocation<'_>, n: u32) -> anyhow::Result<Rendered>;
+    /// `n` concurrent copies of `run`.
+    fn call_concurrent(&self, at: At<'_>, run: Invocation<'_>, n: u32) -> anyhow::Result<Rendered> {
+        self.call_each(at, &vec![run; n as usize])
+    }
+    /// One concurrent call per entry of `runs`, answered in the order of the entries.
+    fn call_each(&self, at: At<'_>, runs: &[Invocation<'_>]) -> anyhow::Result<Rendered>;
     fn call_until_refused(
         &self,
         at: At<'_>,
@@ -1038,6 +1043,25 @@ fn calls<S: Syntax>(syntax: &S, at: At<'_>) -> anyhow::Result<Option<Rendered>> 
             },
             *n,
         )?,
+        Op::CallEach {
+            sdk,
+            client,
+            method,
+            each,
+            ..
+        } => {
+            let runs: Vec<_> = each
+                .iter()
+                .map(|args| Invocation {
+                    sdk,
+                    client: *client,
+                    method,
+                    args,
+                    trace: None,
+                })
+                .collect();
+            syntax.call_each(at, &runs)?
+        }
         Op::CallUntilRefused {
             sdk,
             client,
@@ -1217,6 +1241,28 @@ fn judge<S: Syntax>(call: &str, of: &str, rest: &[String]) -> Judged {
     Judged::Call(text)
 }
 
+/// The judgement of the calls of `of`: each holds `each`; with `in_order`, the
+/// call at each position also holds the fields at that position, and with
+/// `answered`, only that many were answered before the last, refused, one.
+fn values_judged<S: Syntax>(
+    of: &str,
+    each: &Value,
+    answered: Option<u32>,
+    in_order: &[Value],
+) -> anyhow::Result<Judged> {
+    let mut rest = vec![S::json_string(each)];
+    if in_order.is_empty() {
+        rest.extend(answered.map(|count| count.to_string()));
+        return Ok(judge::<S>("values", of, &rest));
+    }
+    anyhow::ensure!(
+        answered.is_none(),
+        "`{of}` is judged in order and by the calls answered before a refusal"
+    );
+    rest.push(S::json_string(&Value::Array(in_order.to_vec())));
+    Ok(judge::<S>("valuesInOrder", of, &rest))
+}
+
 /// What `p` expects, when it is an expectation.
 fn expectation<S: Syntax>(p: &Planned) -> anyhow::Result<Option<Judged>> {
     let judge = judge::<S>;
@@ -1224,11 +1270,12 @@ fn expectation<S: Syntax>(p: &Planned) -> anyhow::Result<Option<Judged>> {
     let host = S::HOST;
     Ok(Some(match &p.op {
         Op::ExpectValue { of, fields } => judge("value", of, &[json_string(fields)]),
-        Op::ExpectValues { of, each, answered } => {
-            let mut rest = vec![json_string(each)];
-            rest.extend(answered.map(|count| count.to_string()));
-            judge("values", of, &rest)
-        }
+        Op::ExpectValues {
+            of,
+            each,
+            answered,
+            in_order,
+        } => values_judged::<S>(of, each, *answered, in_order)?,
         Op::ExpectStatic { of, eq } => judge("static", of, &[json_string(eq)]),
         Op::ExpectPages { of, eq } => judge("pages", of, &[json_string(eq)]),
         Op::ExpectItems { of, eq } => judge("items", of, &[json_string(eq)]),
@@ -1645,6 +1692,52 @@ pub(super) mod testing {
             );
             assert!(!statement.contains("catalog_title"), "{statement}");
         }
+    }
+
+    #[test]
+    fn expected_values_are_judged_in_order_only_when_the_plan_names_an_order() {
+        use super::super::ts::TypeScript;
+
+        let judged = |answered: Option<u32>, in_order: Vec<Value>| {
+            let p = planned(
+                Op::ExpectValues {
+                    of: "o2".into(),
+                    each: json!({"name": "A"}),
+                    answered,
+                    in_order,
+                },
+                None,
+                &[],
+                None,
+            );
+            super::expectation::<TypeScript>(&p)
+        };
+        let Ok(Some(super::Judged::Call(plain))) = judged(Some(2), Vec::new()) else {
+            panic!("expected values are an expectation");
+        };
+        assert!(plain.starts_with("Judge.values(out, \"o2\", "), "{plain}");
+        assert!(plain.ends_with(", 2)"), "{plain}");
+        let Ok(Some(super::Judged::Call(ordered))) = judged(None, vec![json!({"id": "w1"})]) else {
+            panic!("expected values in order are an expectation");
+        };
+        contains_all(&ordered, &["Judge.valuesInOrder(out, \"o2\", ", "w1"]);
+        assert!(judged(Some(1), vec![json!({"id": "w1"})]).is_err());
+    }
+
+    #[test]
+    fn a_concurrent_call_is_one_call_of_the_same_request_per_copy() {
+        use super::super::ts::TypeScript;
+
+        let rows = [
+            ("idiom.unary", "unary"),
+            ("idiom.concurrent", "all"),
+            ("client.widgets", "widgets"),
+            ("call.get_widget", "getWidget"),
+        ];
+        let p = concurrent_planned(&rows, &[&["en"], &["en"], &["en"]]);
+        let ts = TypeScript::new(clients(), "MIT".to_owned());
+        let shown = text(ts.call_concurrent(at(&p), get_widget(&json!({"id": "w1"})), 3));
+        assert_eq!(shown.matches("getWidget(\"w1\")").count(), 3, "{shown}");
     }
 
     #[test]

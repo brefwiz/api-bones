@@ -177,8 +177,15 @@ fn batch_holds(got: &Outcome, want: &Value, in_order: bool) -> Result<(), String
 }
 
 /// Every call of `all` holds `each`. With `answered`, exactly that many calls
-/// were answered and the one after them, the last, was refused.
-fn calls_hold(all: &[Outcome], each: &Value, answered: Option<u32>) -> Result<(), String> {
+/// were answered and the one after them, the last, was refused. With
+/// `in_order`, the call at each position also holds the fields at that
+/// position, and no call is left over.
+fn calls_hold(
+    all: &[Outcome],
+    each: &Value,
+    answered: Option<u32>,
+    in_order: &[Value],
+) -> Result<(), String> {
     let held = match answered {
         None => all,
         Some(count) => match all.split_last() {
@@ -190,7 +197,18 @@ fn calls_hold(all: &[Outcome], each: &Value, answered: Option<u32>) -> Result<()
         },
     };
     held.iter()
-        .try_for_each(|one| fields_hold(value_fields(one, "a call")?, each))
+        .try_for_each(|one| fields_hold(value_fields(one, "a call")?, each))?;
+    if in_order.is_empty() {
+        return Ok(());
+    }
+    same("calls answered in order", &held.len(), &in_order.len())?;
+    held.iter()
+        .zip(in_order)
+        .enumerate()
+        .try_for_each(|(at, (one, want))| {
+            fields_hold(value_fields(one, "a call")?, want)
+                .map_err(|red| format!("call {at} of the order: {red}"))
+        })
 }
 
 /// Judges `op` when it is an expectation over outcomes alone; `None` when it
@@ -202,8 +220,13 @@ pub fn judge(op: &Op, state: &State) -> Option<Result<(), String>> {
             .outcome(of)
             .and_then(|o| value_fields(o, of))
             .and_then(|got| fields_hold(got, fields)),
-        Op::ExpectValues { of, each, answered } => state.outcome(of).and_then(|o| match o {
-            Outcome::Values { of: all } => calls_hold(all, each, *answered),
+        Op::ExpectValues {
+            of,
+            each,
+            answered,
+            in_order,
+        } => state.outcome(of).and_then(|o| match o {
+            Outcome::Values { of: all } => calls_hold(all, each, *answered, in_order),
             other => Err(format!("not a list of calls: {other:?}")),
         }),
         Op::ExpectStatic { of, eq } => state.outcome(of).and_then(|o| match o {
@@ -621,6 +644,7 @@ mod judgement_tests {
                     of: of.into(),
                     each,
                     answered: None,
+                    in_order: Vec::new(),
                 },
                 &state,
             )
@@ -645,6 +669,7 @@ mod judgement_tests {
                     of: of.into(),
                     each: json!({}),
                     answered: Some(count),
+                    in_order: Vec::new(),
                 },
                 &state,
             )
@@ -656,6 +681,67 @@ mod judgement_tests {
         );
         assert!(
             answered("all", 2).is_err_and(|red| red.starts_with("the last call was not refused: "))
+        );
+    }
+
+    #[test]
+    fn concurrent_calls_answer_each_in_its_own_position() {
+        let state = state_of(vec![
+            (
+                "all",
+                Outcome::Values {
+                    of: vec![
+                        value(json!({"id": "w1", "name": "A"})),
+                        value(json!({"id": "w2", "name": "A"})),
+                    ],
+                },
+            ),
+            (
+                "mixed",
+                Outcome::Values {
+                    of: vec![
+                        value(json!({"id": "w1"})),
+                        Outcome::Refused {
+                            refusal: refusal("BUSY"),
+                        },
+                    ],
+                },
+            ),
+        ]);
+        let ordered = |of: &str, each: Value, in_order: Vec<Value>| {
+            verdict(
+                &Op::ExpectValues {
+                    of: of.into(),
+                    each,
+                    answered: None,
+                    in_order,
+                },
+                &state,
+            )
+        };
+        let ids = |ids: &[&str]| ids.iter().map(|id| json!({"id": id})).collect::<Vec<_>>();
+        assert_eq!(
+            ordered("all", json!({"name": "A"}), ids(&["w1", "w2"])),
+            Ok(())
+        );
+        assert_eq!(
+            ordered("all", json!({}), ids(&["w2", "w1"])),
+            Err(
+                "call 0 of the order: field `id`: expected \"w2\", got Some(String(\"w1\"))"
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            ordered("all", json!({}), ids(&["w1"])),
+            Err("calls answered in order: expected 1, got 2".to_owned())
+        );
+        assert_eq!(
+            ordered("all", json!({"name": "B"}), ids(&["w1", "w2"])),
+            Err("field `name`: expected \"B\", got Some(String(\"A\"))".to_owned())
+        );
+        assert_eq!(
+            ordered("mixed", json!({}), ids(&["w1", "w2"])),
+            Err("`a call` was refused: BUSY".to_owned())
         );
     }
 

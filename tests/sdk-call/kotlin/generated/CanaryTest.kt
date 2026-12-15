@@ -12,7 +12,7 @@ class CanaryTest {
     companion object {
         @JvmStatic
         @BeforeClass
-        fun pin() = SdkCallKit.pin("6a5561f67ebb8d22bfc96f846daf8729db2465fb2f0f3d5a1b8072855d97a93c", "665484d8f17d75cc4abda16a30be2d04a95996683d9dcc8364df605973289346")
+        fun pin() = SdkCallKit.pin("8ba217e2ab789f67f98767b64a58d32d0f492d22efbf072dd74948b3d831aa75", "b577d7ce9f96b60ac68185ed6c607e343a3b3732d7447b5647325385542f4393")
     }
 
     @Test
@@ -46,29 +46,32 @@ class CanaryTest {
     fun the_values_of_concurrent_responses_can_be_refuted() = SdkCallKit.scenario(
         title = "The values of concurrent responses can be refuted",
         slug = "the_values_of_concurrent_responses_can_be_refuted",
-        opsExpected = 8, designated = 7,
+        opsExpected = 11, designated = 10,
     ) {
         val out = Outcomes()
-        fixture(OpRef(step = 0, stepText = "the widgets server has the widget \"w1\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
-        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 1, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
-        op(OpRef(step = 2, stepText = "the caller's credential source answers after 50 ms", index = 2, op = "host.source", kind = "host")) { host.source("answers_after", 50L, "", "") }
-        fixture(OpRef(step = 3, stepText = "the widgets server refuses the first 4 requests as unauthenticated", index = 3, op = "fixture", kind = "fixture"), "{\"first\":4,\"kind\":\"unauthenticated\",\"op\":\"refuse\",\"service\":\"widgets\"}")
-        val r_o1Opened = op(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the SDK in 4 concurrent calls", index = 4, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widgets \"w1,w2,w3,w4\" named \"Anvil\"", index = 0, op = "fixture", kind = "fixture"), "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widgets \"w1,w2,w3,w4\" named \"Anvil\"", index = 1, op = "fixture", kind = "fixture"), "{\"id\":\"w2\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widgets \"w1,w2,w3,w4\" named \"Anvil\"", index = 2, op = "fixture", kind = "fixture"), "{\"id\":\"w3\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        fixture(OpRef(step = 0, stepText = "the widgets server has the widgets \"w1,w2,w3,w4\" named \"Anvil\"", index = 3, op = "fixture", kind = "fixture"), "{\"id\":\"w4\",\"name\":\"Anvil\",\"op\":\"widget\"}")
+        op(OpRef(step = 1, stepText = "the SDK caller is \"ada\" of organization \"acme\"", index = 4, op = "host.caller", kind = "host", idiom = "host.credential")) { host.caller("ada", "acme") }
+        op(OpRef(step = 2, stepText = "the caller's credential source answers after 50 ms", index = 5, op = "host.source", kind = "host")) { host.source("answers_after", 50L, "", "") }
+        fixture(OpRef(step = 3, stepText = "the widgets server refuses the first 4 requests as unauthenticated", index = 6, op = "fixture", kind = "fixture"), "{\"first\":4,\"kind\":\"unauthenticated\",\"op\":\"refuse\",\"service\":\"widgets\"}")
+        val r_o1Opened = op(OpRef(step = 4, stepText = "the caller gets the widgets \"w1,w2,w3,w4\" through the SDK in concurrent calls", index = 7, op = "open", kind = "sdk", member = "ApiBonesSdk")) {
             val t = taken { ApiBonesSdk(baseUrl, host) }
             t.value?.let { out.handle(it) }
             out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}")
             t
         }
         var r_o1 by Held(r_o1Opened)
-        val r_o2 = op(OpRef(step = 4, stepText = "the caller gets the widget \"w1\" through the SDK in 4 concurrent calls", index = 5, op = "call.concurrent", kind = "sdk", member = "getWidget", idiom = "concurrent")) {
+        val r_o2 = op(OpRef(step = 4, stepText = "the caller gets the widgets \"w1,w2,w3,w4\" through the SDK in concurrent calls", index = 8, op = "call.each", kind = "sdk", member = "getWidget", idiom = "concurrent")) {
             val started = System.nanoTime()
-            val t = taken { runBlocking { coroutineScope { List(4) { async { taken { r_o1.widgetsClient.getWidget(id = "w1") } } }.awaitAll() } } }
+            val t = taken { runBlocking { coroutineScope { List(4) { async { taken { when (it) { 0 -> { r_o1.widgetsClient.getWidget(id = "w1") } 1 -> { r_o1.widgetsClient.getWidget(id = "w2") } 2 -> { r_o1.widgetsClient.getWidget(id = "w3") } 3 -> { r_o1.widgetsClient.getWidget(id = "w4") } else -> error("no call at index $it") } } } }.awaitAll() } } }
             out.took(started)
-            out.record("o2", Projector.of(t, listOf<String>()) { Projector.values(it.map { one -> Projector.of(one, listOf<String>()) { Projector.value(it) } }) }, "{\"kind\":\"values\",\"of\":[{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}]}")
+            out.record("o2", Projector.of(t, listOf<String>()) { Projector.values(it.map { one -> Projector.of(one, listOf<String>()) { Projector.value(it) } }) }, "{\"kind\":\"values\",\"of\":[{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w2\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w3\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w4\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}]}")
             t
         }
-        op(OpRef(step = 5, stepText = "every concurrent call answered the widget \"w1\" named \"Anvil\"", index = 6, op = "expect.values", kind = "expect")) { Judge.values(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
-        canary(OpRef(step = 6, stepText = "every concurrent call answered the widget \"w1\" named \"Bolt\"", index = 7, op = "expect.values", kind = "expect")) { Judge.values(out, "o2", "{\"id\":\"w1\",\"name\":\"Bolt\"}") }
+        op(OpRef(step = 5, stepText = "every concurrent call answered its own widget out of \"w1,w2,w3,w4\" named \"Anvil\"", index = 9, op = "expect.values", kind = "expect")) { Judge.valuesInOrder(out, "o2", "{\"name\":\"Anvil\"}", "[{\"id\":\"w1\"},{\"id\":\"w2\"},{\"id\":\"w3\"},{\"id\":\"w4\"}]") }
+        canary(OpRef(step = 6, stepText = "every concurrent call answered its own widget out of \"w2,w1,w3,w4\" named \"Anvil\"", index = 10, op = "expect.values", kind = "expect")) { Judge.valuesInOrder(out, "o2", "{\"name\":\"Anvil\"}", "[{\"id\":\"w2\"},{\"id\":\"w1\"},{\"id\":\"w3\"},{\"id\":\"w4\"}]") }
     }
 
     @Test
@@ -692,8 +695,8 @@ class CanaryTest {
             t
         }
         op(OpRef(step = 3, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 4, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
-        op(OpRef(step = 4, stepText = "the tracer started 1 client span named \"contract.v1.WidgetsService/GetWidget\"", index = 5, op = "expect.tracer", kind = "expect", idiom = "host.span_end")) { Judge.tracer(out, host.spans(), "[{\"count\":1,\"name\":\"contract.v1.WidgetsService/GetWidget\"}]", null, null) }
-        canary(OpRef(step = 5, stepText = "the tracer started 2 client spans named \"contract.v1.WidgetsService/GetWidget\"", index = 6, op = "expect.tracer", kind = "expect", idiom = "host.span_end")) { Judge.tracer(out, host.spans(), "[{\"count\":2,\"name\":\"contract.v1.WidgetsService/GetWidget\"}]", null, null) }
+        op(OpRef(step = 4, stepText = "the tracer started 1 call span and 1 client span named \"contract.v1.WidgetsService/GetWidget\"", index = 5, op = "expect.tracer", kind = "expect", idiom = "host.span_end")) { Judge.tracer(out, host.spans(), "[{\"count\":2,\"name\":\"contract.v1.WidgetsService/GetWidget\"}]", null, null) }
+        canary(OpRef(step = 5, stepText = "the tracer started 2 call spans and 1 client span named \"contract.v1.WidgetsService/GetWidget\"", index = 6, op = "expect.tracer", kind = "expect", idiom = "host.span_end")) { Judge.tracer(out, host.spans(), "[{\"count\":3,\"name\":\"contract.v1.WidgetsService/GetWidget\"}]", null, null) }
     }
 
     @Test
@@ -721,7 +724,7 @@ class CanaryTest {
             t
         }
         op(OpRef(step = 4, stepText = "the response is the widget \"w1\" named \"Anvil\"", index = 5, op = "expect.value", kind = "expect")) { Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}") }
-        op(OpRef(step = 5, stepText = "the tracer started 1 client span named \"contract.v1.WidgetsService/GetWidget\"", index = 6, op = "expect.tracer", kind = "expect", idiom = "host.span_end")) { Judge.tracer(out, host.spans(), "[{\"count\":1,\"name\":\"contract.v1.WidgetsService/GetWidget\"}]", null, null) }
+        op(OpRef(step = 5, stepText = "the tracer started 1 call span and 1 client span named \"contract.v1.WidgetsService/GetWidget\"", index = 6, op = "expect.tracer", kind = "expect", idiom = "host.span_end")) { Judge.tracer(out, host.spans(), "[{\"count\":2,\"name\":\"contract.v1.WidgetsService/GetWidget\"}]", null, null) }
         op(OpRef(step = 6, stepText = "no span the tracer started names the baggage \"tenant-secret-key=tenant-secret-value\"", index = 7, op = "expect.spans_omit", kind = "expect", idiom = "host.span_end")) { Judge.spansOmit(host.spanTexts(), "tenant-secret-key=tenant-secret-value") }
         canary(OpRef(step = 7, stepText = "no span the tracer started names the baggage \"contract.v1.WidgetsService/GetWidget\"", index = 8, op = "expect.spans_omit", kind = "expect", idiom = "host.span_end")) { Judge.spansOmit(host.spanTexts(), "contract.v1.WidgetsService/GetWidget") }
     }

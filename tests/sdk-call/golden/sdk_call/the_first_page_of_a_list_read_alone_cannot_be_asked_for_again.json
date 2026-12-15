@@ -1,7 +1,7 @@
 {
   "schema": "bones.sdk.golden.v1",
   "recorded_by": "direct",
-  "program_sha256": "2aa420f92a900d7721c318f17c46417bef01fc19e383b05835ab3fc23c53c3b3",
+  "program_sha256": "4198e65555fb914dc5fa909dd36d0187e5aa841162a90d9db0218fbab7a25fb2",
   "fixture_sha256": "af4444193421fe6545222afc092f4c7a24809abd715152cfb6193129e2340897",
   "feature": "sdk_call",
   "line": 416,

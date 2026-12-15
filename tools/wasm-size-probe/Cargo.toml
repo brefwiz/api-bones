@@ -29,6 +29,9 @@ page = ["dep:api-bones-batch", "dep:futures-util"]
 batch = ["dep:api-bones-batch"]
 stream = ["dep:api-bones-stream", "dep:futures-util"]
 retry = ["dep:api-bones"]
+# One identical-read-sharing unary call through the Layer 2 call helper. Not
+# part of `all`: its delta over the floor is reported, not gated.
+read-share = ["dep:api-bones", "dep:api-bones-sdk"]
 gzip = ["connectrpc/gzip"]
 # The Node host exchange and the workload identity policy of the transport; the
 # floor is the transport without them.
@@ -46,6 +49,7 @@ api-bones-rt = { path = "../../api-bones-rt", version = "0.3.0", registry = "bre
 api-bones-transport = { path = "../../api-bones-transport", version = "0.28.1", registry = "brefwiz" }
 api-bones = { path = "../..", version = "^47.1.0", registry = "brefwiz", default-features = false, features = ["connect-core"], optional = true }
 api-bones-batch = { path = "../../api-bones-batch", version = "0.33.1", registry = "brefwiz", optional = true }
+api-bones-sdk = { path = "../../api-bones-sdk", version = "0.28.1", registry = "brefwiz", optional = true }
 api-bones-stream = { path = "../../api-bones-stream", version = "0.3.0", registry = "brefwiz", optional = true }
 buffa = { version = "0.9", features = ["json"] }
 buffa-types = { version = "0.9", features = ["json"] }

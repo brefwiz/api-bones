@@ -36,6 +36,15 @@
 //!   Calls refused on the same credential share one renewal: they wait for
 //!   it together, each replays the credential it brings, and when it brings
 //!   nothing newer the host is told once for all of them.
+//! - **Shared reads.** Concurrent identical calls of a method the generated
+//!   descriptor declares as a read share one request: [`Call::unary_shared`]
+//!   joins every caller of the same method, request, caller headers, budget and
+//!   caller identity to one flight, and each gets its own copy of the answer.
+//!   The caller's identity is still checked for each caller before its answer
+//!   is delivered, a caller that leaves leaves alone, and the request is
+//!   cancelled only when the last caller has left. The table lives as long as
+//!   its flights do: nothing is kept after a flight settles, and there is no
+//!   option to turn the sharing on, off or to tune it.
 //! - **The trace context.** The call reads [`CallCtx::current`] synchronously
 //!   when it starts, opens its spans against the env's sink, and sends the
 //!   `traceparent` (and `tracestate`) of the span it opened.
@@ -60,6 +69,7 @@ pub(crate) mod peers;
 mod refusal;
 mod reopen;
 mod run;
+mod share;
 #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
 mod signals;
 mod stamp;
@@ -204,6 +214,9 @@ pub struct CallEnv {
     /// The credential refreshes in flight, shared by every call of the env
     /// and its clones.
     pub(crate) flights: RefreshFlights,
+    /// The shared reads in flight, shared by every call of the env and its
+    /// clones.
+    reads: share::ReadFlights,
 }
 
 /// Names where the env's calls go and under which surface; the credential
@@ -256,6 +269,7 @@ impl CallEnv {
             #[cfg(all(feature = "testkit", not(target_arch = "wasm32")))]
             relayed: crate::relay::Relayed::default(),
             flights: RefreshFlights::default(),
+            reads: share::ReadFlights::default(),
         }
     }
 
@@ -448,6 +462,8 @@ impl CallEnv {
         let mut env = self.clone();
         let presentation = Ok(ClientPresentation::new(&anchor, &identity).policed(policy));
         env.presentation = Some(Ok(peers::pin(self.peers.as_deref(), presentation)?));
+        // Another trust is another caller: no read in flight is shared with it.
+        env.reads = share::ReadFlights::default();
         Ok(env)
     }
 
@@ -520,6 +536,7 @@ impl CallEnv {
     #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
     pub(crate) fn with_jar_cell(mut self, cell: Arc<dyn jar::JarCell>) -> Self {
         self.jar_cell = Some(cell);
+        self.reads = share::ReadFlights::default();
         self
     }
 
@@ -535,6 +552,7 @@ impl CallEnv {
         {
             self.restated = None;
         }
+        self.reads = share::ReadFlights::default();
         self.client_changed()
     }
 
@@ -603,6 +621,7 @@ impl CallEnv {
         // A session still held would wrap the replaced source again.
         self.session = None;
         self.flights = RefreshFlights::default();
+        self.reads = share::ReadFlights::default();
         #[cfg(all(feature = "testkit", not(target_arch = "wasm32")))]
         {
             self.anonymous = false;
@@ -621,6 +640,7 @@ impl CallEnv {
         presentation: Result<ClientPresentation, ConnectError>,
     ) -> Self {
         self.presentation = Some(peers::pin(self.peers.as_deref(), presentation));
+        self.reads = share::ReadFlights::default();
         self.client_changed()
     }
 
@@ -670,6 +690,7 @@ impl CallEnv {
     #[must_use]
     pub fn with_cookie_jar(mut self, jar: Option<CookieJar>) -> Self {
         self.jar = jar;
+        self.reads = share::ReadFlights::default();
         self.client_changed()
     }
 
@@ -812,6 +833,91 @@ impl Call {
         F: FnMut(Attempt) -> Fut,
         Fut: Future<Output = Result<T, ConnectError>>,
     {
+        self.unary_as(idempotency, None, send).await
+    }
+
+    /// As [`Call::unary`], for a read that concurrent identical calls share:
+    /// a call whose `idempotency` is `NoSideEffects`, whose method the
+    /// generated `descriptor` declares a unary read, and whose caller can be
+    /// named, joins the calls of the same method, `request`, caller headers
+    /// and identity that are in flight, and every one of them is answered by a
+    /// single request. Any other call is made as [`Call::unary`] makes it.
+    ///
+    /// `send` makes the one RPC with the [`Attempt`] it is given, as for
+    /// [`Call::unary`]; it runs for the first caller only, and its answer is
+    /// cloned to each caller. The shared request runs under the first caller's
+    /// budget and trace context, and its first send carries the credential
+    /// the caller read in its own task and checked against the identity the
+    /// call started as, before any send; a caller that fails that check is
+    /// refused as [`Call::unary`] refuses it and shares with no one. The
+    /// identity is checked again for each caller before its answer is
+    /// delivered. A caller that is cancelled
+    /// while it waits is told `CANCELED` without the facts of the send it
+    /// abandoned, which belong to the request the others still wait for.
+    ///
+    /// # Errors
+    /// As [`Call::unary`].
+    pub async fn unary_shared<Req, T, F, Fut>(
+        self,
+        idempotency: Idempotency,
+        descriptor: &'static [u8],
+        request: &Req,
+        send: F,
+    ) -> Result<T, Error>
+    where
+        Req: buffa::Message,
+        T: Clone + MaybeSend + 'static,
+        F: FnMut(Attempt) -> Fut + MaybeSend + 'static,
+        Fut: Future<Output = Result<T, ConnectError>> + MaybeSend + 'static,
+    {
+        if idempotency != Idempotency::NoSideEffects
+            || !share::declared_read(descriptor, self.route.service, self.route.method)
+        {
+            return self.unary(idempotency, send).await;
+        }
+        let source: &dyn CredentialSource = &*self.env.credentials;
+        // The first read of the credential, in the caller's task, is the
+        // identity the call starts as. The read that names the caller and is
+        // carried by the flight's first send is the one that follows it and
+        // is checked against that identity, as the check before each send of
+        // [`Call::unary`]; a caller that fails it, or whose first read
+        // failed, shares with no one and is refused by `unary_as`.
+        let (walk, caller) = run::guarded(self.deadline, self.abort.as_ref(), async {
+            let (walk, started) = identity::start_as(source).await;
+            let checked = match started {
+                Some(_) => match walk.get(source, false).await {
+                    Ok(guard) => guard.verify(source).await.ok(),
+                    Err(_) => None,
+                },
+                None => None,
+            };
+            Ok((walk, share::Caller::of(&self.env, checked)))
+        })
+        .await
+        .map_err(Error::from)?;
+        let Some(caller) = caller else {
+            // A caller that cannot be named, or whose server is unknown,
+            // shares with no one.
+            return self.unary_as(idempotency, Some(&walk), send).await;
+        };
+        let request = buffa::Message::encode_to_vec(request);
+        // Boxed: the shared read's future is large, and every awaiter of the
+        // call would otherwise carry it inline.
+        Box::pin(self.read_shared(idempotency, request, caller, walk, send)).await
+    }
+
+    /// The call as [`Call::unary`] makes it, as the identity `walk` holds, or
+    /// as the one it captures itself when `walk` is `None`.
+    async fn unary_as<T, F, Fut>(
+        self,
+        idempotency: Idempotency,
+        walk: Option<&WalkGuard>,
+        send: F,
+    ) -> Result<T, Error>
+    where
+        F: FnMut(Attempt) -> Fut,
+        Fut: Future<Output = Result<T, ConnectError>>,
+    {
         let latest = LatestAttempt::default();
         Plan {
             env: &self.env,
@@ -823,7 +929,7 @@ impl Call {
             stream: false,
             record: true,
             abort: self.abort.as_ref(),
-            walk: None,
+            walk,
             latest: &latest,
         }
         .run(send)

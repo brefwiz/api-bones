@@ -927,14 +927,30 @@ impl Syntax for Kotlin {
         ))
     }
 
-    fn call_concurrent(&self, at: At<'_>, run: Invocation<'_>, n: u32) -> anyhow::Result<Rendered> {
+    fn call_each(&self, at: At<'_>, runs: &[Invocation<'_>]) -> anyhow::Result<Rendered> {
         let At { p, reference, name } = at;
         Ok(Rendered::Lines({
-            let call = call_expr(&self.model, p, run, None)?;
+            let calls = runs
+                .iter()
+                .enumerate()
+                .map(|(nth, run)| {
+                    Ok(format!(
+                        "{nth} -> {{ {} }}",
+                        call_expr(&self.model, p, *run, None)?
+                    ))
+                })
+                .collect::<anyhow::Result<Vec<_>>>()?;
             let each = shape(p, kind_of_first(p), "it")?;
             let concurrent = fill_body(
-                &fill_hole(p.row("idiom.concurrent")?, "(n)", &format!("({n})"))?,
-                &format!("taken {{ {call} }}"),
+                &fill_hole(
+                    p.row("idiom.concurrent")?,
+                    "(n)",
+                    &format!("({})", runs.len()),
+                )?,
+                &format!(
+                    "taken {{ when (it) {{ {} else -> error(\"no call at index $it\") }} }}",
+                    calls.join(" ")
+                ),
             )?;
             let taken = format!("taken {{ {} }}", unary(p, &concurrent)?);
             reading(
@@ -2046,6 +2062,19 @@ mod concurrent_tests {
         let p = concurrent_planned(&ROWS, members);
         let kotlin = Kotlin::new(clients(), "MIT".to_owned());
         text(kotlin.call_concurrent(at(&p), get_widget(&json!({"id": "w1"})), 2))
+    }
+
+    #[test]
+    fn a_call_per_entry_asks_each_entry_by_its_index() {
+        let p = concurrent_planned(&ROWS, &[&["en"], &["en"]]);
+        let kotlin = Kotlin::new(clients(), "MIT".to_owned());
+        let (first, second) = (json!({"id": "w1"}), json!({"id": "w2"}));
+        let shown = text(kotlin.call_each(at(&p), &[get_widget(&first), get_widget(&second)]));
+        assert!(shown.contains("List(2)"), "{shown}");
+        assert!(shown.contains("when (it) { 0 -> {"), "{shown}");
+        assert!(shown.contains("1 -> {"), "{shown}");
+        let (one, two) = (shown.find("\"w1\""), shown.find("\"w2\""));
+        assert!(one.is_some() && one < two, "{shown}");
     }
 
     #[test]
