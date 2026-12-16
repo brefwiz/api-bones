@@ -363,6 +363,18 @@ sdk_surfaces:
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-connect"]
+  # The caller's half of an anonymous public write: the proof header, the
+  # idempotency key and the reading of a lane's proof demand. TypeScript
+  # answers through the Rust core's wasm, shipped as the package's `./core`.
+  connect-public-write:
+    contract: tests/features/connect_public_write_core.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones, api-bones-protos]
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-connect"]
   # The one replay rule for the BFF CSRF synchronizer, exported by both
   # packages so no caller restates it.
   connect-csrf-replay-rule:
@@ -1206,6 +1218,11 @@ internal_behavior_owners:
   # outside any declared sdk_surface.
   - paths: [src/connect/get_read_client.rs, src/connect/mod.rs]
     feature: tests/internal-bdd/tests/features/connect_get_reads.feature
+  # The Rust transport for contract-declared public writes: the lane path, the
+  # idempotency key, the proof of work and its one retry. Transport code a
+  # Layer 2 wraps around its generated client, outside any declared sdk_surface.
+  - paths: [src/connect/public_write.rs]
+    feature: tests/internal-bdd/tests/features/connect_public_write_transport.feature
   # The error type URI mode (default URN namespace, application-set namespace
   # or base URL, runtime environment resolution) is library code no declared
   # sdk_surface exposes -- callers reach it directly as error_type_mode and

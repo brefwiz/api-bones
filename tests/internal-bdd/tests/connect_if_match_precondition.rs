@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! Runs `features/connect_if_match_precondition.feature`.
 //!
 //! `check_if_match`/`etag_from_updated_at` are Connect adapter code no

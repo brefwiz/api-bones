@@ -53,6 +53,7 @@ module.exports = {
       "../features/generated_package_build.feature",
       "../features/connect_client_sdk_header.feature",
       "../features/connect_read_coalescing.feature",
+      "../features/connect_public_write_core.feature",
     ],
     import: [
       "steps/retry_eligibility.ts",
@@ -65,6 +66,7 @@ module.exports = {
       "steps/rate_limit_retry.ts",
       "steps/error_info.ts",
       "steps/retry_after.ts",
+      "steps/public_write_core.ts",
       "steps/csrf_replay_rule.ts",
       "steps/pinned_peer.ts",
       "steps/field_labels.ts",

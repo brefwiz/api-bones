@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! Runs `features/error_type_mode.feature`.
 //!
 //! The error type URI mode is library code no declared SDK surface exposes --

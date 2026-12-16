@@ -26,7 +26,12 @@
     "./node": {
       "import": "./dist/node.js",
       "types": "./dist/node.d.ts"
-    }
+    },
+    "./core": {
+      "import": "./dist/core/api_bones_connect_l2.js",
+      "types": "./dist/core/api_bones_connect_l2.d.ts"
+    },
+    "./core/wasm": "./dist/core/api_bones_connect_l2_bg.wasm"
   },
   "files": [
     "bin",
@@ -38,7 +43,7 @@
     "gen-version": "node scripts/gen-package-version.mjs",
     "prebuild": "npm run embed-catalogs && npm run gen-version",
     "pretest": "npm run embed-catalogs && npm run gen-version",
-    "build": "tsc",
+    "build": "tsc && node scripts/build-core-wasm.mjs",
     "test": "tsc -p tsconfig.test.json && vitest run"
   },
   "peerDependencies": {

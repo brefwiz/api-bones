@@ -50,6 +50,8 @@ export {
   type ValidationFailureDetail,
 } from "./error-info.js";
 
+export { publicWriteKey, publicWriteProof, publicWriteProofDemand } from "./public-write-core.js";
+
 export {
   resourceExhaustedRetryAfter,
   retryAfter,

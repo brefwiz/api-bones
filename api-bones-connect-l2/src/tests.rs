@@ -142,3 +142,54 @@ fn a_lowered_maximum_is_narrowing() {
         DefinitionChange::DEFINITION_CHANGE_NARROWING,
     );
 }
+
+#[test]
+fn a_public_write_proof_answers_from_the_core() {
+    use crate::generated::bones::sdk::v1::PublicWriteProofInput;
+    use crate::public_write::public_write_proof;
+
+    let input = PublicWriteProofInput {
+        rpc: "/x.v1.Public/Book".to_owned(),
+        organization: "org".to_owned(),
+        idempotency_key: "AAAAAAAAAAAAAAAAAAAAAA".to_owned(),
+        difficulty_bits: 8,
+        now_unix: 600,
+        ..Default::default()
+    };
+    assert_eq!(public_write_proof(&input).header, "v1.2.AAAAAAAAAIc.");
+    let excessive = PublicWriteProofInput {
+        difficulty_bits: 25,
+        ..input
+    };
+    assert_eq!(public_write_proof(&excessive).header, "");
+}
+
+#[test]
+fn only_a_proof_detail_on_failed_precondition_asks_for_a_proof() {
+    use crate::generated::bones::sdk::v1::PublicWriteRefusalDetail;
+    use crate::public_write::public_write_proof_demand;
+
+    let detail = |code: &str, kind: &str, value: &[u8]| {
+        public_write_proof_demand(&PublicWriteRefusalDetail {
+            connect_code: code.to_owned(),
+            r#type: kind.to_owned(),
+            value: value.to_vec(),
+            ..Default::default()
+        })
+    };
+    let kind = "envelope.v1.PublicWriteProofRequired";
+    let value = [0x08, 8, 0x10, 0xd8, 0x04];
+    let demand = detail("failed_precondition", kind, &value);
+    assert!(demand.required);
+    assert_eq!((demand.difficulty_bits, demand.server_time_unix), (8, 600));
+    assert!(!detail("resource_exhausted", kind, &value).required);
+    assert!(!detail("failed_precondition", "other.v1.Detail", &value).required);
+    assert!(!detail("failed_precondition", kind, &[0x08]).required);
+}
+
+#[test]
+fn a_public_write_key_is_fresh() {
+    let key = crate::public_write::public_write_key().unwrap();
+    assert_eq!(key.len(), 22);
+    assert_ne!(key, crate::public_write::public_write_key().unwrap());
+}

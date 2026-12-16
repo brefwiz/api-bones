@@ -67,6 +67,40 @@ message RetryAfter {
   google.protobuf.Duration wait = 1;
 }
 
+// What the proof of one public write is bound to and how much work it needs.
+message PublicWriteProofInput {
+  // The RPC path with its leading slash.
+  string rpc = 1;
+  string organization = 2;
+  string idempotency_key = 3;
+  uint32 difficulty_bits = 4;
+  // Unix seconds to solve against: the lane's clock after a demand. Zero means
+  // the host's clock.
+  uint64 now_unix = 5;
+}
+
+// The `public-write-proof` header value; empty when the work asked for is more
+// than any lane may ask.
+message PublicWriteProof {
+  string header = 1;
+}
+
+// One error detail of a refused public write, with the refusal's Connect code.
+message PublicWriteRefusalDetail {
+  // The Connect code as its wire name (`failed_precondition`).
+  string connect_code = 1;
+  // The detail's message type, such as envelope.v1.PublicWriteProofRequired.
+  string type = 2;
+  bytes value = 3;
+}
+
+// Whether a refusal asks for a proof, and the work and clock it asks for.
+message PublicWriteProofDemand {
+  bool required = 1;
+  uint32 difficulty_bits = 2;
+  uint64 server_time_unix = 3;
+}
+
 // How a field definition differs from the one it replaces.
 enum DefinitionChange {
   // The new definition is invalid, so no change is classified.

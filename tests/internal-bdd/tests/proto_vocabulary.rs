@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! Runs `features/proto_vocabulary.feature`.
 //!
 //! The shipped proto vocabulary is library code callers embed directly; no

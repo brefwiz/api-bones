@@ -57,6 +57,8 @@ protox = "0.9"
 api-bones-sdk = { path = "../../api-bones-sdk" }
 # The Rust Layer 2 the read-sharing contract calls through.
 api-bones-test-service-l2 = { path = "../l2", features = ["sdk-all"] }
+# The Layer 2 exports the public-write contract calls through.
+api-bones-connect-l2 = { path = "../../api-bones-connect-l2", features = ["sdk-all"] }
 api-bones-wasm-test-server = { path = "../wasm-server" }
 quorum-chain-issuer = { version = "0.5.0", registry = "brefwiz" }
 quorum-identity = { version = "0.36.0", registry = "brefwiz" }
@@ -76,6 +78,10 @@ h2 = "0.4"
 
 [[test]]
 name = "connect_retry_eligibility"
+harness = false
+
+[[test]]
+name = "connect_public_write_core"
 harness = false
 
 [[test]]

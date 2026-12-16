@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! Runs `features/automation_manifest.feature`.
 //!
 //! The compiler and the signature check are library code callers embed

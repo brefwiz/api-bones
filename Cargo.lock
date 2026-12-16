@@ -206,6 +206,7 @@ dependencies = [
 name = "api-bones-connect-l2"
 version = "0.1.0"
 dependencies = [
+ "api-bones",
  "api-bones-fields",
  "api-bones-i18n",
  "api-bones-protos",
@@ -227,6 +228,7 @@ dependencies = [
  "api-bones-automation",
  "api-bones-batch",
  "api-bones-connect",
+ "api-bones-connect-l2",
  "api-bones-emitter-catalogs-fixture",
  "api-bones-fields",
  "api-bones-i18n",
@@ -336,12 +338,15 @@ dependencies = [
  "api-bones-sdk",
  "api-bones-sdk-ffi",
  "api-bones-transport",
+ "brefwiz-cucumber-steps",
  "bytes",
  "chrono",
  "connectrpc",
  "cucumber",
  "futures-util",
  "http",
+ "http-body",
+ "http-body-util",
  "prost-reflect",
  "protox",
  "serde_json",

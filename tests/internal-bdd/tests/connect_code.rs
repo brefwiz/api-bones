@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! Runs `features/connect_code.feature`.
 //!
 //! `ConnectCode` is library code no declared SDK surface exposes -- callers

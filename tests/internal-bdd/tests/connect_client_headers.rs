@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! Runs `features/connect_client_headers.feature`.
 //!
 //! `ConnectConfigExt::with_bearer` is transport code the crate's own callers
