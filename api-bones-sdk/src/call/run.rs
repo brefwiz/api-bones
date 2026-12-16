@@ -15,7 +15,7 @@ use serde_json::json;
 
 use super::abort::AbortFlag;
 use super::attempt::{Attempt, LatestAttempt};
-use super::identity::WalkGuard;
+use super::identity::{IdentityGuard, WalkGuard};
 use super::{CallEnv, peers, refusal};
 use crate::baggage::{self, Baggage};
 use crate::ctx::CallCtx;
@@ -82,6 +82,13 @@ struct Replay<'r> {
     spent: &'r AtomicBool,
     /// A renewed credential the first send carries.
     renewed: Option<Credential>,
+    /// The credential the caller already read, which the first send carries
+    /// when nothing renewed is held; the renewal stays unspent.
+    seed: Option<Credential>,
+    /// Whether the identity is checked once more after an answer arrived. A
+    /// flight shared by several callers leaves that check to each of them,
+    /// against the identity each started as.
+    checked: bool,
 }
 
 impl Plan<'_> {
@@ -99,6 +106,34 @@ impl Plan<'_> {
             .await
     }
 
+    /// As [`Plan::run`], for a flight several callers share: the identity is
+    /// not checked after the answer arrived, since each caller checks it
+    /// against its own before it is delivered. The first send carries `credential`,
+    /// the credential the launching caller read in its own task.
+    pub(crate) async fn run_shared<T, F, Fut>(
+        self,
+        credential: Credential,
+        send: F,
+    ) -> Result<T, ConnectError>
+    where
+        F: FnMut(Attempt) -> Fut,
+        Fut: Future<Output = Result<T, ConnectError>>,
+    {
+        let carried = Mutex::new(None);
+        let spent = AtomicBool::new(false);
+        self.run_replay(
+            send,
+            Replay {
+                carried: &carried,
+                spent: &spent,
+                renewed: None,
+                seed: Some(credential),
+                checked: false,
+            },
+        )
+        .await
+    }
+
     /// As [`Plan::run`], for a caller that keeps what the sends carried and
     /// may replay the RPC: `carried` is left holding the credential the latest
     /// send carried, and a `renewed` credential is what the first send
@@ -111,6 +146,24 @@ impl Plan<'_> {
         spent: &AtomicBool,
         renewed: Option<Credential>,
     ) -> Result<T, ConnectError>
+    where
+        F: FnMut(Attempt) -> Fut,
+        Fut: Future<Output = Result<T, ConnectError>>,
+    {
+        self.run_replay(
+            send,
+            Replay {
+                carried,
+                spent,
+                renewed,
+                seed: None,
+                checked: true,
+            },
+        )
+        .await
+    }
+
+    async fn run_replay<T, F, Fut>(self, send: F, replay: Replay<'_>) -> Result<T, ConnectError>
     where
         F: FnMut(Attempt) -> Fut,
         Fut: Future<Output = Result<T, ConnectError>>,
@@ -138,17 +191,7 @@ impl Plan<'_> {
             self.abort,
             // Boxed once here: the generic attempts future is large, and every
             // awaiter of an RPC would otherwise carry it inline.
-            Box::pin(self.attempts(
-                &span,
-                walk,
-                &told,
-                send,
-                Replay {
-                    carried,
-                    spent,
-                    renewed,
-                },
-            )),
+            Box::pin(self.attempts(&span, walk, &told, send, replay)),
         )
         .await
         // The work is dropped by now, so an abandoned send has its record.
@@ -200,6 +243,8 @@ impl Plan<'_> {
             carried,
             spent,
             mut renewed,
+            mut seed,
+            checked,
         } = replay;
         let source: &dyn CredentialSource = &*self.env.credentials;
         let guard = walk.get(source, self.batch).await?;
@@ -219,9 +264,9 @@ impl Plan<'_> {
             spent.store(true, Ordering::SeqCst);
         }
         loop {
-            // Only the replay's first send carries the renewed credential;
+            // Only the first send carries the renewed or the seeded credential;
             // a retry reads the source again.
-            let mut first = renewed.take();
+            let mut first = renewed.take().or_else(|| seed.take());
             let answer = fetch_with_retry(
                 || {
                     let first = first.take();
@@ -265,42 +310,78 @@ impl Plan<'_> {
                     if refused_credential(source, &refused)
                         && !spent.swap(true, Ordering::SeqCst) =>
                 {
-                    let held = carried
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .take();
-                    // No send carried a credential: nothing renewable was refused.
-                    let Some(held) = held else {
-                        return Err(refused);
-                    };
-                    let flights = &self.env.flights;
-                    let refreshed = flights.refresh(&*guard, &self.env.credentials, &held).await;
-                    match refreshed {
-                        Err(error) => {
-                            // The caller's credential cannot be renewed: its
-                            // slot goes, and the host is not told twice.
-                            self.env.clear_slot(walk);
-                            told.store(true, Ordering::SeqCst);
-                            return Err(error);
-                        }
-                        Ok(Refreshed::Replay(credential)) => renewed = Some(credential),
-                        Ok(Refreshed::Ended { error, first }) => {
-                            // The renewal is shared: every waiter clears its
-                            // own walk's cache slot, only the first tells the
-                            // host.
-                            let error = error.unwrap_or(refused);
-                            self.env.clear_slot(walk);
-                            self.env.refused(&error, Some(walk), first);
-                            told.store(true, Ordering::SeqCst);
-                            return Err(error);
-                        }
-                    }
+                    renewed = Some(
+                        self.renewal_of_carried(walk, told, &guard, carried, refused)
+                            .await?,
+                    );
                 }
                 answer => {
                     let answer = answer?;
-                    guard.verify(source).await?;
+                    if checked {
+                        guard.verify(source).await?;
+                    }
                     return Ok(answer);
                 }
+            }
+        }
+    }
+}
+
+impl Plan<'_> {
+    /// The renewal of the credential the latest send `carried`. When no send
+    /// carried one, nothing renewable was refused and the call ends with
+    /// `refused`.
+    async fn renewal_of_carried(
+        &self,
+        walk: &WalkGuard,
+        told: &AtomicBool,
+        guard: &IdentityGuard,
+        carried: &Mutex<Option<Credential>>,
+        refused: ConnectError,
+    ) -> Result<Credential, ConnectError> {
+        let held = carried
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let Some(held) = held else {
+            return Err(refused);
+        };
+        self.renewal(walk, told, guard, &held, refused).await
+    }
+
+    /// The credential that replaces `held`, which the server `refused`, shared
+    /// with every other call refused on it. When none comes, the call ends with
+    /// the error returned, and `told` is set: the host has heard of it.
+    async fn renewal(
+        &self,
+        walk: &WalkGuard,
+        told: &AtomicBool,
+        guard: &IdentityGuard,
+        held: &Credential,
+        refused: ConnectError,
+    ) -> Result<Credential, ConnectError> {
+        let refreshed = self
+            .env
+            .flights
+            .refresh(guard, &self.env.credentials, held)
+            .await;
+        match refreshed {
+            Err(error) => {
+                // The caller's credential cannot be renewed: its slot goes,
+                // and the host is not told twice.
+                self.env.clear_slot(walk);
+                told.store(true, Ordering::SeqCst);
+                Err(error)
+            }
+            Ok(Refreshed::Replay(credential)) => Ok(credential),
+            Ok(Refreshed::Ended { error, first }) => {
+                // The renewal is shared: every waiter clears its own walk's
+                // cache slot, only the first tells the host.
+                let error = error.unwrap_or(refused);
+                self.env.clear_slot(walk);
+                self.env.refused(&error, Some(walk), first);
+                told.store(true, Ordering::SeqCst);
+                Err(error)
             }
         }
     }

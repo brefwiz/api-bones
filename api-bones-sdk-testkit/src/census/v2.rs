@@ -810,7 +810,7 @@ pub fn render_manifest_scoped(
 pub fn idiom_of(op: &Op) -> Option<&'static str> {
     Some(match op {
         Op::Call { .. } | Op::CallUntilRefused { .. } | Op::ObjectOpen { .. } => "await",
-        Op::CallConcurrent { .. } => "concurrent",
+        Op::CallConcurrent { .. } | Op::CallEach { .. } => "concurrent",
         Op::ListOpen { .. } | Op::ListNext { .. } => "list",
         Op::ListFirstPage { .. } => "first_page",
         Op::ListWithPrefetch { .. } => "prefetch",
@@ -1304,6 +1304,7 @@ mod tests {
         let ops = [
             json!({"op": "call", "id": "o1", "sdk": "o0", "client": "widgets", "method": "get_widget", "args": {}}),
             json!({"op": "call.concurrent", "id": "o1", "sdk": "o0", "client": "widgets", "method": "get_widget", "args": {}, "n": 2}),
+            json!({"op": "call.each", "id": "o1", "sdk": "o0", "client": "widgets", "method": "get_widget", "each": [{"id": "w1"}, {"id": "w2"}]}),
             json!({"op": "list.open", "id": "o2", "sdk": "o0", "client": "numbers", "method": "list", "args": {}}),
             json!({"op": "list.next", "id": "o3", "of": "o2"}),
             json!({"op": "list.first_page", "id": "o3", "of": "o2"}),

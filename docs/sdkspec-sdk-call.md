@@ -805,7 +805,7 @@ Idiom table (lock §3; Java is owed to A4, D2, and has no column):
 | scoped close | `walk` scoped | drop | no member (B2) | `lc.use { }` | scope end releases the last reference (deinit) | no member (B2) | `async with lc:` | `defer lc.Close()` |
 | stream collect | `batch.open` `watch.open` | handle | `for await (const t of stream) / break` | `flow.collect { } / take(n).collect { }` | `for try await t in stream / break` | `await for (final t in stream) / break` | `async for` over `Walk` | `range` over `iter.Seq2` |
 | stream next | `watch.next` | `next().await` | `stream[Symbol.asyncIterator]().next()` | `flow.pullIn(scope).receiveCatching()` | `var it = stream.makeAsyncIterator(); try await it.next()` | `StreamIterator(stream).moveNext() / current` | `anext()` | `iter.Pull2` |
-| concurrent | `call.concurrent` | `join_all` | `Promise.all` | `coroutineScope { List(n) { async { } }.awaitAll() }` | `withThrowingTaskGroup` | `Future.wait` | `asyncio.gather` | goroutines + `WaitGroup` |
+| concurrent | `call.concurrent` `call.each` | `join_all` | `Promise.all` | `coroutineScope { List(n) { async { } }.awaitAll() }` | `withThrowingTaskGroup` | `Future.wait` | `asyncio.gather` | goroutines + `WaitGroup` |
 | spawn / join | `spawn` `join` | `tokio::spawn` / `.await` | un-awaited Promise / `await <pending>` | `async { }` / `await()` | `Task { }` / `await task.value` | un-awaited Future / `await <pending>` | `create_task` / `await` | goroutine + chan |
 | error class | `expect.error` | `Error` + `PageKind` | `PageError` / `BonesError` | `ApiBonesError.ListFailed` / `.Call` | `.call(e, bytes:)` / `.undecodable` | `ListFailed` / `CallFailed` | `ApiBonesListFailed` / `ApiBonesError` | `errors.As(err, &e)`; `e.ListFailed()` |
 | formatError | `expect.error` `formatted` | core formatter | `formatError` | `formatError(e, locale)` | `try formatError(e, locale:)` | `formatError` over Pigeon (B4, C12) | `format_error` | `FormatError` |
@@ -1121,9 +1121,11 @@ emitters see no trigger, templates parse no string, and the fixture pushes no
 event. The program is `bones.sdk.program.v1` (`{feature, scenarios:[{slug,
 title, line, steps:[{text, kind, ops}]}]}`, `program_sha256` over canonical
 JSON); the generator links the crate and compiles the features itself, so the
-program is never committed. 26 ops, each op with an outcome carrying an `id`:
+program is never committed. 27 ops, each op with an outcome carrying an `id`:
 `open` (base server|alt|none, `default_page_size?`), `call`,
-`call.concurrent`, `call.until_refused`, `sync` (clamp|echo_fields|max_page_size), `list.open`
+`call.concurrent`, `call.each{id, sdk, client, method, each}` (one concurrent
+call per entry of `each`, each entry the request fields of its call; the
+outcome lists the answers in the order of the entries), `call.until_refused`, `sync` (clamp|echo_fields|max_page_size), `list.open`
 (sends nothing), `list.next`, `list.first_page`, `list.with_prefetch{pages}`,
 `list.cancel`, `list.span`, `walk` (by pages|items, `leave_after?`; no scoped
 variant, B2), `batch.open{ids}`, `batch.read`, `watch.open{ticks}`,
@@ -1135,7 +1137,9 @@ time is the meaning, S10), `host.caller{subject, org}`, `host.anonymous`,
 refresh_to|sign_out), `host.trace` / `host.tracer`, `host.fault{hook, form:
 channel|outside}` (reserved for K1-K8 at the S91+ re-lock, #329; no row in
 this lock) and `fixture{json}` (opaque to emitters, sent verbatim). 17
-expectation forms, each one native assertion: `expect.value`, `values`,
+expectation forms, each one native assertion: `expect.value`, `values` (`each`, `answered?`; `in_order?`, one entry per
+call, judges the answer at each position against the fields at that position
+of the entries, `valuesInOrder` in the TypeScript and Kotlin projectors),
 `static`, `pages`, `items`, `page`, `from_cache`, `over`, `ticks`, `batch`,
 `error` (`class?`, `code?`, `platform?`, `kind?`, `pages?`, `items?`,
 `says?`, `wait_ms?`), `no_error`, `span`, `host` (`told?`, `refreshed?`),

@@ -491,6 +491,21 @@ pub enum Op {
         /// How many copies.
         n: u32,
     },
+    /// One concurrent call per entry of `each`: the same call, asked with
+    /// each entry as its request fields.
+    #[serde(rename = "call.each")]
+    CallEach {
+        /// The outcome: a list of outcomes, in the order of `each`.
+        id: OpId,
+        /// The SDK it goes through.
+        sdk: OpId,
+        /// The service client.
+        client: Client,
+        /// The proto method, in snake case.
+        method: String,
+        /// The request fields of each call, by proto name.
+        each: Vec<Value>,
+    },
     /// One call asked again and again, one after the other, until it is
     /// refused or has been asked `max` times.
     #[serde(rename = "call.until_refused")]
@@ -1008,6 +1023,10 @@ pub enum Op {
         /// last, refused, one. `None` when every call was answered.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         answered: Option<u32>,
+        /// The fields the call at each position carries, one entry per call;
+        /// empty when the order of the calls is not judged.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        in_order: Vec<Value>,
     },
     /// Judges a static answer.
     #[serde(rename = "expect.static")]
@@ -1227,6 +1246,40 @@ impl Op {
         serde_json::to_value(self).and_then(serde_json::from_value)
     }
 
+    /// The SDK, client, method and request fields of each concurrent call the
+    /// op asks, in order; `None` when the op is not a concurrent call.
+    #[must_use]
+    pub fn fan_out(&self) -> Option<(&str, Client, &str, Vec<&Value>)> {
+        match self {
+            Op::CallConcurrent {
+                sdk,
+                client,
+                method,
+                args,
+                n,
+                ..
+            } => Some((
+                sdk.as_str(),
+                *client,
+                method.as_str(),
+                (0..*n).map(|_| args).collect(),
+            )),
+            Op::CallEach {
+                sdk,
+                client,
+                method,
+                each,
+                ..
+            } => Some((
+                sdk.as_str(),
+                *client,
+                method.as_str(),
+                each.iter().collect(),
+            )),
+            _ => None,
+        }
+    }
+
     /// What the op is, for evidence and for the validator.
     #[must_use]
     pub fn kind(&self) -> OpKind {
@@ -1247,6 +1300,7 @@ impl Op {
             | Op::OpenClient { id, .. }
             | Op::Call { id, .. }
             | Op::CallConcurrent { id, .. }
+            | Op::CallEach { id, .. }
             | Op::CallUntilRefused { id, .. }
             | Op::Sync { id, .. }
             | Op::ListOpen { id, .. }
@@ -1392,6 +1446,7 @@ impl Op {
             | Op::OpenClient { .. }
             | Op::Call { .. }
             | Op::CallConcurrent { .. }
+            | Op::CallEach { .. }
             | Op::CallUntilRefused { .. }
             | Op::Sync { .. }
             | Op::ListOpen { .. }
@@ -1699,6 +1754,45 @@ mod tests {
         assert_eq!(json["op"], "host.source");
         assert_eq!(json["mode"], "refresh_to");
         assert_eq!(serde_json::from_value::<Op>(json).unwrap(), op);
+    }
+
+    #[test]
+    fn a_call_per_entry_names_each_entry_and_is_an_sdk_op() {
+        let op = Op::CallEach {
+            id: "o2".into(),
+            sdk: "o0".into(),
+            client: Client::Widgets,
+            method: "get_widget".into(),
+            each: vec![
+                serde_json::json!({"id": "w1"}),
+                serde_json::json!({"id": "w2"}),
+            ],
+        };
+        let json = serde_json::to_value(&op).unwrap();
+        assert_eq!(json["op"], "call.each");
+        assert_eq!(json["each"][1]["id"], "w2");
+        assert_eq!(serde_json::from_value::<Op>(json).unwrap(), op);
+        assert_eq!((op.kind(), op.id()), (OpKind::Sdk, Some("o2")));
+    }
+
+    #[test]
+    fn the_order_of_the_values_is_left_out_when_it_is_not_judged() {
+        let judged = |in_order: Vec<Value>| Op::ExpectValues {
+            of: "o2".into(),
+            each: serde_json::json!({}),
+            answered: None,
+            in_order,
+        };
+        let plain = serde_json::to_value(judged(Vec::new())).unwrap();
+        assert!(plain.get("in_order").is_none());
+        assert_eq!(
+            serde_json::from_value::<Op>(plain).unwrap(),
+            judged(Vec::new())
+        );
+        let ordered = judged(vec![serde_json::json!({"id": "w1"})]);
+        let json = serde_json::to_value(&ordered).unwrap();
+        assert_eq!(json["in_order"][0]["id"], "w1");
+        assert_eq!(serde_json::from_value::<Op>(json).unwrap(), ordered);
     }
 
     #[test]

@@ -437,7 +437,7 @@ fn a_call_inside_a_caller_trace_continues_it() {
             {"op": "expect.value", "of": "o2", "fields": {"id": "w1", "name": "Anvil"}},
             {"op": "expect.no_error", "of": "o2"},
             {"op": "expect.tracer",
-             "spans": [{"name": GET_WIDGET_SPAN, "count": 1, "status": "ok"}],
+             "spans": [{"name": GET_WIDGET_SPAN, "count": 2, "status": "ok"}],
              "all_ended": "ok", "carried": true},
         ]),
     );
@@ -508,6 +508,29 @@ fn calls_run_concurrently_and_spawned() {
     );
     assert_eq!(outcome(&golden, "o3")["kind"], "pending");
     assert_eq!(outcome(&golden, "o5")["fields"]["id"], "w1");
+}
+
+#[test]
+fn a_concurrent_call_per_entry_answers_its_own_widget_in_the_order_of_the_entries() {
+    let each = sdk(
+        "the caller gets two widgets at once",
+        &json!([
+            {"op": "call.each", "id": "o2", "sdk": "o1", "client": "widgets",
+             "method": "get_widget", "each": [{"id": "w2"}, {"id": "w1"}]},
+            {"op": "expect.values", "of": "o2", "each": {},
+             "in_order": [{"id": "w2", "name": "Bolt"}, {"id": "w1", "name": "Anvil"}]},
+        ]),
+    );
+    let steps = vec![
+        widget("w1", "Anvil"),
+        widget("w2", "Bolt"),
+        ada(),
+        open(),
+        each,
+    ];
+    let golden = parity(steps);
+    assert_eq!(outcome(&golden, "o2")["of"][0]["fields"]["id"], "w2");
+    assert_eq!(outcome(&golden, "o2")["of"][1]["fields"]["id"], "w1");
 }
 
 #[test]
@@ -1311,7 +1334,7 @@ fn an_expectation_over_the_spans_names_the_span_that_differs() {
     let cases = [
         (
             json!({"op": "expect.tracer",
-                   "spans": [{"name": GET_WIDGET_SPAN, "count": 1, "status": "error"}]}),
+                   "spans": [{"name": GET_WIDGET_SPAN, "count": 2, "status": "error"}]}),
             ended.as_str(),
         ),
         (
@@ -1319,8 +1342,8 @@ fn an_expectation_over_the_spans_names_the_span_that_differs() {
             ended.as_str(),
         ),
         (
-            json!({"op": "expect.tracer", "spans": [{"name": GET_WIDGET_SPAN, "count": 2}]}),
-            "the tracer recorded 1 span(s) `contract.v1.WidgetsService/GetWidget`, not 2",
+            json!({"op": "expect.tracer", "spans": [{"name": GET_WIDGET_SPAN, "count": 3}]}),
+            "the tracer recorded 2 span(s) `contract.v1.WidgetsService/GetWidget`, not 3",
         ),
     ];
     for (check, text) in &cases {

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `session_csrf`: a read-only accessor of the page-shared CSRF synchronizer for an origin, so the call layer can tell browser sessions apart.
+
 ## [0.28.1] - 2026-12-15
 
 ### Other

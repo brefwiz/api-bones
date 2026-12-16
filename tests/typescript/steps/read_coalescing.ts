@@ -37,7 +37,7 @@ interface Widgets {
   updateWidgetParts(request: { widgetId: string }, options?: CallOptions): Promise<WriteAnswer>;
 }
 
-type Outcome = { ok: true; value: string | undefined; message: object } | { ok: false; code: Code };
+type Outcome = { ok: true; value: string | undefined; message: object } | { ok: false; code: Code; error: ConnectError };
 
 interface CoalesceWorld extends World {
   coalesceServer: ReturnType<typeof heldServer>;
@@ -73,7 +73,8 @@ function answerBody(method: string, answer: string): Uint8Array {
 
 /** The outcome of a call that failed: the code it failed with. */
 function refused(error: unknown): Outcome {
-  return { ok: false, code: ConnectError.from(error).code };
+  const failure = ConnectError.from(error);
+  return { ok: false, code: failure.code, error: failure };
 }
 
 /** The outcome of a call left on the wire: what `value` reads from its answer, or the code it failed with. */
@@ -93,10 +94,10 @@ async function reachedServer(world: CoalesceWorld): Promise<void> {
   assert.ok(world.coalesceServer.received.length > 0, "no request reached the server");
 }
 
-// Each When builds the page's client over the scenario's transport and awaits
+// Each When builds the caller's client over the scenario's transport and awaits
 // its one generated call in its own body: that call is the scenario's subject.
 
-Given("a browser transport whose server holds its answers", function (this: CoalesceWorld) {
+Given("a client whose server holds its answers", function (this: CoalesceWorld) {
   this.coalesceServer = heldServer("answer", answerBody);
   this.coalesceTransport = configureConnectTransport({
     baseUrl: `https://coalesce${++scenarios}.example.com/app`,
@@ -107,8 +108,23 @@ Given("a browser transport whose server holds its answers", function (this: Coal
   });
 });
 
+// No session and no CSRF token: nothing says who the caller is.
+Given("a client that knows no caller, whose server holds its answers", function (this: CoalesceWorld) {
+  this.coalesceServer = heldServer("answer", answerBody);
+  this.coalesceTransport = configureConnectTransport({
+    baseUrl: `https://coalesce${++scenarios}.example.com/app`,
+    profile: "webapp",
+    policy,
+    fetch: this.coalesceServer.fetch,
+  });
+});
+
+Given("the server will refuse the widget {string} as not found", function (this: CoalesceWorld, _id: string) {
+  this.coalesceServer.refuse();
+});
+
 Given(
-  /^(?:the page|"([^"]*)") has a (read|write) of the widget "([^"]*)" on the wire$/,
+  /^(?:the caller|"([^"]*)") has a (read|write) of the widget "([^"]*)" on the wire$/,
   async function (this: CoalesceWorld, who: string | null | undefined, kind: string, id: string) {
     this.coalesceWho = who || "ada";
     const reader = new AbortController();
@@ -124,7 +140,7 @@ Given(
   },
 );
 
-Given("the page has read the widget {string} and got the answer", async function (this: CoalesceWorld, id: string) {
+Given("the caller has read the widget {string} and got the answer", async function (this: CoalesceWorld, id: string) {
   this.coalesceServer.release();
   const widgets = createPlatformClient(widgetsService, this.coalesceTransport) as unknown as Widgets;
   const response = await widgets.getWidget({ id });
@@ -132,7 +148,7 @@ Given("the page has read the widget {string} and got the answer", async function
 });
 
 When(
-  /^(?:the page|"([^"]*)") reads the widget "([^"]*)"(?: again)?$/,
+  /^(?:the caller|"([^"]*)") reads the widget "([^"]*)"(?: again)?$/,
   async function (this: CoalesceWorld, who: string | null | undefined, id: string) {
     if (who) this.coalesceWho = who;
     const widgets = createPlatformClient(widgetsService, this.coalesceTransport) as unknown as Widgets;
@@ -146,7 +162,7 @@ When(
   },
 );
 
-When("the page writes the widget {string} again", async function (this: CoalesceWorld, id: string) {
+When("the caller writes the widget {string} again", async function (this: CoalesceWorld, id: string) {
   const widgets = createPlatformClient(widgetsService, this.coalesceTransport) as unknown as Widgets;
   this.coalesceServer.releaseSoon();
   try {
@@ -158,7 +174,7 @@ When("the page writes the widget {string} again", async function (this: Coalesce
 });
 
 When(
-  /^the page reads the widget "([^"]*)" again and (gives|every reader gives) up before the answer$/,
+  /^the caller reads the widget "([^"]*)" again and (gives|every reader gives) up before the answer$/,
   async function (this: CoalesceWorld, id: string, givingUp: string) {
     const widgets = createPlatformClient(widgetsService, this.coalesceTransport) as unknown as Widgets;
     const reader = new AbortController();
@@ -193,6 +209,15 @@ Then("both reads got the answer, each its own copy", async function (this: Coale
   assert.ok(mine.widget, "the first read's answer holds no widget");
   mine.widget.name = "changed";
   assert.equal((second.message as ReadAnswer).widget?.name, "answer");
+});
+
+Then("both reads failed as not found, each with its own copy of the error", async function (this: CoalesceWorld) {
+  const first = await this.coalesceOnWire[0];
+  const second = this.coalesceAnswer;
+  assert.ok(!first.ok && second !== undefined && !second.ok, "a read succeeded");
+  assert.equal(first.code, Code.NotFound);
+  assert.equal(second.code, Code.NotFound);
+  assert.notEqual(first.error, second.error, "both readers hold the same error object");
 });
 
 Then("that read was cancelled", function (this: CoalesceWorld) {

@@ -12,6 +12,8 @@ pub mod compressing_peer;
 mod error_arg_interop;
 #[cfg(test)]
 mod nested_descriptor;
+#[cfg(test)]
+mod read_share_batch;
 pub mod widget_fixture;
 
 use std::marker::PhantomData;

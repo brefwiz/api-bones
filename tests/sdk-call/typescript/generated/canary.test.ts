@@ -11,7 +11,7 @@ import { Judge, Outcomes, Projector, taken } from "./Projector.ts";
 // The scenarios of the feature `canary`: one flat test each, run by the host kit.
 // A scenario of the error catalogs opens its own module instance of the package (`SdkCallKit.freshSdk`).
 // The suite runs as one process (`node --test --test-isolation=none`).
-SdkCallKit.pin("ad3079aa453f9a1da6229b6350d92cda9aa3d3eb7ebc6c775181c6cfb90b820a", "80e1efe0212021e24f2948d54866e30f16b7d27f40c3639b301521b14f14bee1");
+SdkCallKit.pin("a92a3ca26bc96c7ecd6d57593f6dc310ae2707411ce824cb7370d68daeba4e7b", "f45ff116b88d8a42628f0d1f2ea878df45a6c2efdf280bfb28d666e2d1cb5c7f");
 
 test("The value of a response can be refuted", async () => {
   await SdkCallKit.scenario("The value of a response can be refuted", "the_value_of_a_response_can_be_refuted", 6, 5, async (sc) => {
@@ -37,27 +37,30 @@ test("The value of a response can be refuted", async () => {
 });
 
 test("The values of concurrent responses can be refuted", async () => {
-  await SdkCallKit.scenario("The values of concurrent responses can be refuted", "the_values_of_concurrent_responses_can_be_refuted", 8, 7, async (sc) => {
+  await SdkCallKit.scenario("The values of concurrent responses can be refuted", "the_values_of_concurrent_responses_can_be_refuted", 11, 10, async (sc) => {
     const out = new Outcomes();
-    await sc.fixture({ step: 0, stepText: "the widgets server has the widget \"w1\" named \"Anvil\"", index: 0, op: "fixture", kind: "fixture" }, "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}");
-    await sc.op({ step: 1, stepText: "the SDK caller is \"ada\" of organization \"acme\"", index: 1, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme"));
-    await sc.op({ step: 2, stepText: "the caller's credential source answers after 50 ms", index: 2, op: "host.source", kind: "host" }, () => sc.host.source("answers_after", { ms: 50 }));
-    await sc.fixture({ step: 3, stepText: "the widgets server refuses the first 4 requests as unauthenticated", index: 3, op: "fixture", kind: "fixture" }, "{\"first\":4,\"kind\":\"unauthenticated\",\"op\":\"refuse\",\"service\":\"widgets\"}");
-    let r_o1 = await sc.op({ step: 4, stepText: "the caller gets the widget \"w1\" through the SDK in 4 concurrent calls", index: 4, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
+    await sc.fixture({ step: 0, stepText: "the widgets server has the widgets \"w1,w2,w3,w4\" named \"Anvil\"", index: 0, op: "fixture", kind: "fixture" }, "{\"id\":\"w1\",\"name\":\"Anvil\",\"op\":\"widget\"}");
+    await sc.fixture({ step: 0, stepText: "the widgets server has the widgets \"w1,w2,w3,w4\" named \"Anvil\"", index: 1, op: "fixture", kind: "fixture" }, "{\"id\":\"w2\",\"name\":\"Anvil\",\"op\":\"widget\"}");
+    await sc.fixture({ step: 0, stepText: "the widgets server has the widgets \"w1,w2,w3,w4\" named \"Anvil\"", index: 2, op: "fixture", kind: "fixture" }, "{\"id\":\"w3\",\"name\":\"Anvil\",\"op\":\"widget\"}");
+    await sc.fixture({ step: 0, stepText: "the widgets server has the widgets \"w1,w2,w3,w4\" named \"Anvil\"", index: 3, op: "fixture", kind: "fixture" }, "{\"id\":\"w4\",\"name\":\"Anvil\",\"op\":\"widget\"}");
+    await sc.op({ step: 1, stepText: "the SDK caller is \"ada\" of organization \"acme\"", index: 4, op: "host.caller", kind: "host", idiom: "host.credential" }, () => sc.host.caller("ada", "acme"));
+    await sc.op({ step: 2, stepText: "the caller's credential source answers after 50 ms", index: 5, op: "host.source", kind: "host" }, () => sc.host.source("answers_after", { ms: 50 }));
+    await sc.fixture({ step: 3, stepText: "the widgets server refuses the first 4 requests as unauthenticated", index: 6, op: "fixture", kind: "fixture" }, "{\"first\":4,\"kind\":\"unauthenticated\",\"op\":\"refuse\",\"service\":\"widgets\"}");
+    let r_o1 = await sc.op({ step: 4, stepText: "the caller gets the widgets \"w1,w2,w3,w4\" through the SDK in concurrent calls", index: 7, op: "open", kind: "sdk", member: "apiBonesSdk" }, async () => {
       const handle = await sdk.apiBonesSdk(sc.host, { baseUrl: sc.baseUrl });
       out.handle(handle);
       out.record("o1", Projector.unit("opened"), "{\"kind\":\"opened\"}");
       return handle;
     });
-    const r_o2 = await sc.op({ step: 4, stepText: "the caller gets the widget \"w1\" through the SDK in 4 concurrent calls", index: 5, op: "call.concurrent", kind: "sdk", member: "getWidget", idiom: "concurrent" }, async () => {
+    const r_o2 = await sc.op({ step: 4, stepText: "the caller gets the widgets \"w1,w2,w3,w4\" through the SDK in concurrent calls", index: 8, op: "call.each", kind: "sdk", member: "getWidget", idiom: "concurrent" }, async () => {
       const started = performance.now();
-      const t = await taken(() => Promise.all(Array.from({ length: 4 }, () => taken(() => r_o1.widgetsClient.getWidget("w1")))));
+      const t = await taken(() => Promise.all([taken(() => r_o1.widgetsClient.getWidget("w1")), taken(() => r_o1.widgetsClient.getWidget("w2")), taken(() => r_o1.widgetsClient.getWidget("w3")), taken(() => r_o1.widgetsClient.getWidget("w4"))]));
       out.took(started);
-      out.record("o2", await Projector.of(sdk, t, (v) => Projector.values(v.map((one) => Projector.of(sdk, one, (w) => Projector.value(w, sdk.WidgetSchema), []))), []), "{\"kind\":\"values\",\"of\":[{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}]}");
+      out.record("o2", await Projector.of(sdk, t, (v) => Projector.values(v.map((one) => Projector.of(sdk, one, (w) => Projector.value(w, sdk.WidgetSchema), []))), []), "{\"kind\":\"values\",\"of\":[{\"fields\":{\"id\":\"w1\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w2\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w3\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"},{\"fields\":{\"id\":\"w4\",\"kind\":\"\",\"name\":\"Anvil\"},\"kind\":\"value\",\"message\":\"contract.v1.Widget\"}]}");
       return t;
     });
-    await sc.op({ step: 5, stepText: "every concurrent call answered the widget \"w1\" named \"Anvil\"", index: 6, op: "expect.values", kind: "expect" }, () => Judge.values(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}"));
-    await sc.canary({ step: 6, stepText: "every concurrent call answered the widget \"w1\" named \"Bolt\"", index: 7, op: "expect.values", kind: "expect" }, () => Judge.values(out, "o2", "{\"id\":\"w1\",\"name\":\"Bolt\"}"));
+    await sc.op({ step: 5, stepText: "every concurrent call answered its own widget out of \"w1,w2,w3,w4\" named \"Anvil\"", index: 9, op: "expect.values", kind: "expect" }, () => Judge.valuesInOrder(out, "o2", "{\"name\":\"Anvil\"}", "[{\"id\":\"w1\"},{\"id\":\"w2\"},{\"id\":\"w3\"},{\"id\":\"w4\"}]"));
+    await sc.canary({ step: 6, stepText: "every concurrent call answered its own widget out of \"w2,w1,w3,w4\" named \"Anvil\"", index: 10, op: "expect.values", kind: "expect" }, () => Judge.valuesInOrder(out, "o2", "{\"name\":\"Anvil\"}", "[{\"id\":\"w2\"},{\"id\":\"w1\"},{\"id\":\"w3\"},{\"id\":\"w4\"}]"));
   });
 });
 
@@ -628,8 +631,8 @@ test("The spans of a tracer can be refuted", async () => {
       return t;
     });
     await sc.op({ step: 3, stepText: "the response is the widget \"w1\" named \"Anvil\"", index: 4, op: "expect.value", kind: "expect" }, () => Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}"));
-    await sc.op({ step: 4, stepText: "the tracer started 1 client span named \"contract.v1.WidgetsService/GetWidget\"", index: 5, op: "expect.tracer", kind: "expect", idiom: "host.span_end" }, () => Judge.tracer(out, sc.host.spans(), "[{\"count\":1,\"name\":\"contract.v1.WidgetsService/GetWidget\"}]", null, null));
-    await sc.canary({ step: 5, stepText: "the tracer started 2 client spans named \"contract.v1.WidgetsService/GetWidget\"", index: 6, op: "expect.tracer", kind: "expect", idiom: "host.span_end" }, () => Judge.tracer(out, sc.host.spans(), "[{\"count\":2,\"name\":\"contract.v1.WidgetsService/GetWidget\"}]", null, null));
+    await sc.op({ step: 4, stepText: "the tracer started 1 call span and 1 client span named \"contract.v1.WidgetsService/GetWidget\"", index: 5, op: "expect.tracer", kind: "expect", idiom: "host.span_end" }, () => Judge.tracer(out, sc.host.spans(), "[{\"count\":2,\"name\":\"contract.v1.WidgetsService/GetWidget\"}]", null, null));
+    await sc.canary({ step: 5, stepText: "the tracer started 2 call spans and 1 client span named \"contract.v1.WidgetsService/GetWidget\"", index: 6, op: "expect.tracer", kind: "expect", idiom: "host.span_end" }, () => Judge.tracer(out, sc.host.spans(), "[{\"count\":3,\"name\":\"contract.v1.WidgetsService/GetWidget\"}]", null, null));
   });
 });
 
@@ -653,7 +656,7 @@ test("What the spans of a tracer omit can be refuted", async () => {
       return t;
     });
     await sc.op({ step: 4, stepText: "the response is the widget \"w1\" named \"Anvil\"", index: 5, op: "expect.value", kind: "expect" }, () => Judge.value(out, "o2", "{\"id\":\"w1\",\"name\":\"Anvil\"}"));
-    await sc.op({ step: 5, stepText: "the tracer started 1 client span named \"contract.v1.WidgetsService/GetWidget\"", index: 6, op: "expect.tracer", kind: "expect", idiom: "host.span_end" }, () => Judge.tracer(out, sc.host.spans(), "[{\"count\":1,\"name\":\"contract.v1.WidgetsService/GetWidget\"}]", null, null));
+    await sc.op({ step: 5, stepText: "the tracer started 1 call span and 1 client span named \"contract.v1.WidgetsService/GetWidget\"", index: 6, op: "expect.tracer", kind: "expect", idiom: "host.span_end" }, () => Judge.tracer(out, sc.host.spans(), "[{\"count\":2,\"name\":\"contract.v1.WidgetsService/GetWidget\"}]", null, null));
     await sc.op({ step: 6, stepText: "no span the tracer started names the baggage \"tenant-secret-key=tenant-secret-value\"", index: 7, op: "expect.spans_omit", kind: "expect", idiom: "host.span_end" }, () => Judge.spansOmit(sc.host.spanTexts(), "tenant-secret-key=tenant-secret-value"));
     await sc.canary({ step: 7, stepText: "no span the tracer started names the baggage \"contract.v1.WidgetsService/GetWidget\"", index: 8, op: "expect.spans_omit", kind: "expect", idiom: "host.span_end" }, () => Judge.spansOmit(sc.host.spanTexts(), "contract.v1.WidgetsService/GetWidget"));
   });

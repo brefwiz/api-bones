@@ -378,6 +378,15 @@ object Judge {
         all.take(answered ?: all.size).forEach { holds("`$of`", objectAt("a call of `$of`", it)["fields"], Json.parse(each)) }
     }
 
+    /** Every call held `each`, and the call at each position held the fields at that position of `inOrder`. */
+    fun valuesInOrder(out: Outcomes, of: String, each: String, inOrder: String) {
+        values(out, of, each)
+        val all = listAt("the calls of `$of`", out.shown(of)["of"])
+        val want = listAt("the calls expected in order of `$of`", Json.parse(inOrder))
+        same("calls answered in order", all.size, want.size)
+        all.zip(want).forEachIndexed { at, (one, fields) -> holds("call $at of `$of`", objectAt("a call of `$of`", one)["fields"], fields) }
+    }
+
     fun static(out: Outcomes, of: String, eq: String) = same("static answer", out.shown(of)["value"], Json.parse(eq))
 
     fun pages(out: Outcomes, of: String, eq: String) = same("pages", out.delivered(of).pages, Json.parse(eq))

@@ -12,7 +12,7 @@ use anyhow::{Context, anyhow, ensure};
 use api_bones_sdk_model::{Model, SpecL2Methods, l2_methods};
 
 use crate::wrapper_common::{crate_license, crate_name};
-use crate::wrapper_ts::{Catalogs, Package, Peer, file_link, runtime_dependency};
+use crate::wrapper_ts::{Catalogs, Package, Peer, RUNTIME_PACKAGE, file_link, runtime_dependency};
 
 /// What the SPEC front matter, the crate's manifest and the tracked
 /// `<out>/package.json` say about the package.
@@ -146,8 +146,14 @@ fn peers_of(
     Ok(peers)
 }
 
+/// The browser transport package a surface lists beside a service SDK; it is a
+/// platform package, never the peer of a generated wrapper.
+const CONNECT_PACKAGE: &str = "@brefwiz/api-bones-connect";
+
 /// The one typescript package common to the surfaces of the SPEC `text` that
-/// have a typescript target and whose rust packages hold the crate `ident`.
+/// have a typescript target and whose rust packages hold the crate `ident`,
+/// leaving aside the platform packages (the SDK runtime and the Connect
+/// transport); a surface listing only those does not take part.
 ///
 /// # Errors
 ///
@@ -169,7 +175,12 @@ fn peer_name(text: &str, ident: &str) -> anyhow::Result<String> {
         {
             continue;
         }
-        let typescript: std::collections::BTreeSet<&str> = packages("typescript").collect();
+        let typescript: std::collections::BTreeSet<&str> = packages("typescript")
+            .filter(|package| ![RUNTIME_PACKAGE, CONNECT_PACKAGE].contains(package))
+            .collect();
+        if typescript.is_empty() {
+            continue;
+        }
         common = Some(match common {
             Some(before) => &before & &typescript,
             None => typescript,
@@ -783,6 +794,16 @@ mod tests {
         let rust_only = "{rust: {packages: [peer-sdk]}}".to_owned();
         assert_eq!(
             super::peer_name(&spec(&[&alone, &rust_only]), "peer_sdk").expect("name"),
+            "@x/peer"
+        );
+        let platform_only = surface("\"@brefwiz/api-bones-connect\"");
+        let with_runtime = surface("\"@brefwiz/api-bones-sdk-runtime\", \"@x/peer\"");
+        assert_eq!(
+            super::peer_name(&spec(&[&platform_only, &alone]), "peer_sdk").expect("name"),
+            "@x/peer"
+        );
+        assert_eq!(
+            super::peer_name(&spec(&[&platform_only, &with_runtime]), "peer_sdk").expect("name"),
             "@x/peer"
         );
         let refused = |text: &str, ident: &str| {

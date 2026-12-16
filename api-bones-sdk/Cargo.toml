@@ -73,6 +73,8 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync"], optional = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "net", "time", "sync", "test-util"] }
+# Builds the descriptors the shared-read tests declare their reads in.
+prost-reflect = { workspace = true }
 # The server that reads back what the transport sends.
 h2 = "0.4"
 http-body-util = "0.1"
@@ -85,6 +87,8 @@ tracing-subscriber = { workspace = true }
 # globalThis.fetch, the way the transport's own suite does. It runs only under
 # this crate's own `wasm` feature.
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+# Builds the descriptor `fetch_descriptor` reads back over the wire.
+prost-reflect = { workspace = true }
 buffa = "0.9"
 buffa-types = { version = "0.9", features = ["json"] }
 wasm-bindgen-test = "0.3.78"

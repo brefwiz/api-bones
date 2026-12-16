@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `Call::unary_shared`: concurrent identical reads of a method the generated descriptor declares unary `NO_SIDE_EFFECTS` send one request. Each caller gets its own copy of the answer or the error and runs its own identity check; a caller that gives up leaves alone and the request is cancelled when the last caller leaves. Calls with an unknown or empty identity, writes, and `Call::unary` stay unshared. A shared read runs under the deadline of the caller that launched it, so a later joiner can be cut short by up to its join delay. No option enables or tunes it.
+
 ## [0.28.1] - 2026-12-15
 
 ### Other

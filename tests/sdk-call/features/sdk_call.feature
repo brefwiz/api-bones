@@ -793,12 +793,12 @@ Feature: Every Layer 2 call runs through one helper
 
   @state:happy
   Scenario: Concurrent calls refused on one credential renew it once
-    Given the widgets server has the widget "w1" named "Anvil"
+    Given the widgets server has the widgets "w1,w2,w3,w4" named "Anvil"
     And the SDK caller is "ada" of organization "acme"
     And the caller's credential source answers after 50 ms
     And the widgets server refuses the first 4 requests as unauthenticated
-    When the caller gets the widget "w1" through the SDK in 4 concurrent calls
-    Then every concurrent call answered the widget "w1" named "Anvil"
+    When the caller gets the widgets "w1,w2,w3,w4" through the SDK in concurrent calls
+    Then every concurrent call answered its own widget out of "w1,w2,w3,w4" named "Anvil"
     And the server saw 8 request(s)
     And the credential source was asked to refresh 1 time(s)
     And the host was told 0 time(s) that a server refused the caller as unauthenticated
@@ -866,7 +866,7 @@ Feature: Every Layer 2 call runs through one helper
     And the SDK caller is "ada" of organization "acme"
     When the caller gets the widget "w1" through the SDK
     Then the response is the widget "w1" named "Anvil"
-    And the tracer started 1 client span named "contract.v1.WidgetsService/GetWidget"
+    And the tracer started 1 call span and 1 client span named "contract.v1.WidgetsService/GetWidget"
     And the tracer ended every span it started with the status "ok"
     And every request the server saw carried the traceparent of a span the tracer ended
 
@@ -1221,7 +1221,7 @@ Feature: Every Layer 2 call runs through one helper
     And the caller carries the baggage "tenant-secret-key=tenant-secret-value"
     When the caller gets the widget "w1" through the SDK
     Then the response is the widget "w1" named "Anvil"
-    And the tracer started 1 client span named "contract.v1.WidgetsService/GetWidget"
+    And the tracer started 1 call span and 1 client span named "contract.v1.WidgetsService/GetWidget"
     And no span the tracer started names the baggage "tenant-secret-key=tenant-secret-value"
 
   @state:error

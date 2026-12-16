@@ -11,7 +11,7 @@ import { Judge, Outcomes, Projector, taken } from "./Projector.ts";
 // The scenarios of the feature `sdk_host_capability`: one flat test each, run by the host kit.
 // A scenario of the error catalogs opens its own module instance of the package (`SdkCallKit.freshSdk`).
 // The suite runs as one process (`node --test --test-isolation=none`).
-SdkCallKit.pin("ad3079aa453f9a1da6229b6350d92cda9aa3d3eb7ebc6c775181c6cfb90b820a", "80e1efe0212021e24f2948d54866e30f16b7d27f40c3639b301521b14f14bee1");
+SdkCallKit.pin("a92a3ca26bc96c7ecd6d57593f6dc310ae2707411ce824cb7370d68daeba4e7b", "f45ff116b88d8a42628f0d1f2ea878df45a6c2efdf280bfb28d666e2d1cb5c7f");
 
 test("An export that needs storage on a host that provides none is refused before anything is sent", async () => {
   await SdkCallKit.scenario("An export that needs storage on a host that provides none is refused before anything is sent", "an_export_that_needs_storage_on_a_host_that_provides_none_is_refused_before_anything_is_sent", 13, null, async (sc) => {

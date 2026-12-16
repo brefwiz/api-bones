@@ -828,34 +828,37 @@ impl DirectBackend {
                 ))
                 .await
             }
-            Op::CallConcurrent {
-                sdk,
-                client,
-                method,
-                args,
-                n,
-                ..
-            } => {
-                let sdk = self.sdk(sdk)?;
-                let tasks: Vec<_> = (0..*n)
-                    .map(|_| {
-                        tokio::spawn(unary(sdk.clone(), *client, method.clone(), args.clone()))
-                    })
-                    .collect();
-                let mut of = Vec::new();
-                for task in tasks {
-                    of.push(match task.await {
-                        Ok(Ok(outcome)) => outcome,
-                        Ok(Err(error)) => refused(&error),
-                        Err(crashed) => {
-                            refused(&Error::internal(format!("the call crashed: {crashed}")))
-                        }
-                    });
+            _ => match op.fan_out() {
+                Some((sdk, client, method, each)) => {
+                    Box::pin(self.call_each(sdk, client, method, each)).await
                 }
-                Ok(Outcome::Values { of })
-            }
-            _ => Err(Error::invalid_argument("not a call")),
+                None => Err(Error::invalid_argument("not a call")),
+            },
         }
+    }
+
+    /// One concurrent call per entry of `each`, answered in the order of the entries.
+    async fn call_each<'a>(
+        &self,
+        sdk: &str,
+        client: Client,
+        method: &str,
+        each: impl IntoIterator<Item = &'a Value>,
+    ) -> Result<Outcome, Error> {
+        let sdk = self.sdk(sdk)?;
+        let tasks: Vec<_> = each
+            .into_iter()
+            .map(|args| tokio::spawn(unary(sdk.clone(), client, method.to_owned(), args.clone())))
+            .collect();
+        let mut of = Vec::new();
+        for task in tasks {
+            of.push(match task.await {
+                Ok(Ok(outcome)) => outcome,
+                Ok(Err(error)) => refused(&error),
+                Err(crashed) => refused(&Error::internal(format!("the call crashed: {crashed}"))),
+            });
+        }
+        Ok(Outcome::Values { of })
     }
 
     fn open_list(&self, op: &Op) -> Result<Outcome, Error> {
@@ -1189,7 +1192,9 @@ impl DirectBackend {
                 default_page_size,
             } => self.open(id, *base, *default_page_size),
             Op::OpenClient { id, base, client } => self.open_client(id, *base, *client),
-            Op::Call { .. } | Op::CallConcurrent { .. } => Box::pin(self.call(op)).await,
+            Op::Call { .. } | Op::CallConcurrent { .. } | Op::CallEach { .. } => {
+                Box::pin(self.call(op)).await
+            }
             Op::Sync { function, args, .. } => sync(*function, args),
             Op::HostRemember { sdk, widget, .. } => {
                 // The call environment of this backend carries no host store:

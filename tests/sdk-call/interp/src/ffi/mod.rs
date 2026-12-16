@@ -481,13 +481,13 @@ impl FfiBackend {
         }
     }
 
-    async fn call_concurrent(
+    /// One concurrent call per entry of `each`, answered in the order of the entries.
+    async fn call_each<'a>(
         &self,
         sdk: &str,
         client: Client,
         method: &str,
-        args: &Value,
-        n: u32,
+        each: impl IntoIterator<Item = &'a Value>,
     ) -> Outcome {
         let sdk = match self.sdk(sdk) {
             Ok(sdk) => sdk,
@@ -500,8 +500,9 @@ impl FfiBackend {
             Ok(client) => client,
             Err(outcome) => return *outcome,
         };
-        let tasks: Vec<_> = (0..n)
-            .map(|_| {
+        let tasks: Vec<_> = each
+            .into_iter()
+            .map(|args| {
                 tokio::spawn(get_widget(
                     widgets.clone(),
                     args::get_widget(args),
@@ -1219,14 +1220,12 @@ impl Backend for FfiBackend {
                 args,
                 trace,
             } => Box::pin(self.call(id, sdk, *client, method, args, trace.as_deref())).await,
-            Op::CallConcurrent {
-                sdk,
-                client,
-                method,
-                args,
-                n,
-                ..
-            } => Box::pin(self.call_concurrent(sdk, *client, method, args, *n)).await,
+            Op::CallConcurrent { .. } | Op::CallEach { .. } => match op.fan_out() {
+                Some((sdk, client, method, each)) => {
+                    Box::pin(self.call_each(sdk, client, method, each)).await
+                }
+                None => unsupported(format!("{op:?}")),
+            },
             Op::Sync { function, args, .. } => Self::sync(*function, args),
             Op::HostRemember { id, sdk, widget } => self.remember(id, sdk, widget).await,
             Op::ListOpen { .. } => self.list_open(op),

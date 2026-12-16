@@ -1005,6 +1005,13 @@ fn remember_csrf(origin: &str, token: &str) {
     );
 }
 
+/// The page's CSRF token of the origin `base` names; `None` when the page holds
+/// none for it. It is the synchronizer the BFF issued to the page's session.
+#[must_use]
+pub fn session_csrf(base: &Uri) -> Option<String> {
+    csrf_token(&origin_of(base))
+}
+
 /// Forgets the page's CSRF token of the origin `base` names, for example when
 /// the session behind it ended.
 pub fn forget_session_csrf(base: &Uri) {

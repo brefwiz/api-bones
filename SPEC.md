@@ -281,15 +281,18 @@ sdk_surfaces:
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-connect"]
-  # Concurrent identical side-effect-free reads share one request in the
-  # Connect-ES browser transport `configureConnectTransport` builds. The
-  # TypeScript target is interim: it ends when the sdk-surfaces-and-gherkin-
-  # closure decision 17 wrapper ships, at which point a rust target is added
-  # and this same feature closes it (Rust call-layer coalescing, beside the
-  # batch Get coalescing; ADR decision 10 amendment).
+  # Concurrent identical side-effect-free reads share one request. The Rust
+  # Layer 2 call helper owns the behaviour, beside the batch Get coalescing
+  # (ADR decision 10 amendment). The TypeScript target is the Connect-ES
+  # browser transport `configureConnectTransport` builds: an interim
+  # TypeScript bridge until the sdk-surfaces-and-gherkin-closure decision 17
+  # wrapper ships.
   connect-read-coalescing:
     contract: tests/features/connect_read_coalescing.feature
     targets:
+      rust:
+        delivery: package
+        packages: [api-bones-test-service-l2, api-bones-sdk, api-bones-transport]
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-connect"]

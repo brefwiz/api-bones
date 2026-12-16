@@ -344,6 +344,7 @@ impl Members {
             call,
             Op::Call { .. }
                 | Op::CallConcurrent { .. }
+                | Op::CallEach { .. }
                 | Op::CallUntilRefused { .. }
                 | Op::ListOpen { .. }
                 | Op::BatchOpen { .. }
@@ -582,7 +583,7 @@ fn call_rows(rows: &mut Vec<String>, op: &Op) {
             push(rows, &format!("client.{}", tag(client)));
             push(rows, &format!("call.{method}"));
         }
-        Op::CallConcurrent { client, method, .. } => {
+        Op::CallConcurrent { client, method, .. } | Op::CallEach { client, method, .. } => {
             push(rows, "idiom.unary");
             push(rows, "idiom.concurrent");
             push(rows, &format!("client.{}", tag(client)));

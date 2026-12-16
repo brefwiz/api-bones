@@ -485,6 +485,15 @@ export class Judge {
     for (const one of all.slice(0, answered)) Judge.#holds(`\`${of}\``, one["fields"], JSON.parse(each));
   }
 
+  /** Every call held `each`, and the call at each position held the fields at that position of `inOrder`. */
+  static valuesInOrder(out: Outcomes, of: string, each: string, inOrder: string): void {
+    Judge.values(out, of, each);
+    const all = out.shown(of)["of"] as Obj[];
+    const want = JSON.parse(inOrder) as unknown[];
+    Judge.#same("calls answered in order", all.length, want.length);
+    all.forEach((one, at) => Judge.#holds(`call ${at} of \`${of}\``, one["fields"], want[at]));
+  }
+
   static static(out: Outcomes, of: string, eq: string): void {
     Judge.#same("static answer", out.shown(of)["value"], JSON.parse(eq));
   }
