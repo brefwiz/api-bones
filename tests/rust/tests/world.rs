@@ -1783,6 +1783,24 @@ pub struct AdmittedScopesWorld {
 
 brefwiz_cucumber_steps::refusal_ledger!(AdmittedScopesWorld, refusals);
 
+/// The contract a scenario declares, and its descriptors once compiled.
+#[derive(Debug, Default, cucumber::World)]
+pub struct AgentDisclosureWorld {
+    pub source: String,
+    /// The field's declaration, once the contract is compiled and read.
+    pub field: Option<Option<api_bones_protos::agent_disclosure::FieldDisclosure>>,
+    /// The permission's disclosure copy, once the contract is compiled and read.
+    pub permission: Option<Option<api_bones_protos::agent_disclosure::PermissionDisclosure>>,
+    /// Whether the tool is additive, once the contract is compiled and read.
+    pub additive: Option<bool>,
+    /// The compiler's error chain, when the contract was refused.
+    pub refusal: Option<String>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
+}
+
+brefwiz_cucumber_steps::refusal_ledger!(AgentDisclosureWorld, refusals);
+
 /// The message fields a scenario declares, and whether each is marked for
 /// translation once read back.
 #[derive(Debug, Default, cucumber::World)]

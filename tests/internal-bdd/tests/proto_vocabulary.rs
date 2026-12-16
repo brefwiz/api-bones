@@ -938,13 +938,13 @@ fn then_mcp_title(world: &mut VocabularyWorld, expected: String) {
     assert_eq!(text(mcp, "title"), expected);
 }
 
-#[then(expr = "the MCP projection has only the field {string}")]
-fn then_only_field(world: &mut VocabularyWorld, expected: String) {
+#[then(expr = "the MCP projection has exactly the fields {string}")]
+fn then_exact_fields(world: &mut VocabularyWorld, expected: String) {
     let projection = pool(world)
         .get_message_by_name("bones.v1.McpProjection")
         .expect("McpProjection");
     let fields: Vec<String> = projection.fields().map(|f| f.name().to_owned()).collect();
-    assert_eq!(fields, [expected]);
+    assert_eq!(fields.join(", "), expected);
 }
 
 #[then(expr = "the trigger label is {string}")]

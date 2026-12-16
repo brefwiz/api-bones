@@ -1456,12 +1456,81 @@ export type PermissionLabel = Message<"bones.v1.PermissionLabel"> & {
      * @generated from field: bones.v1.Label label = 2;
      */
     label?: Label | undefined;
+    /**
+     * Marks the scope as a disclosure permission: holding it releases personal
+     * data to agents, so an organization grants it only once an administrator
+     * has turned it on. Absent means the scope is not a disclosure permission.
+     *
+     * @generated from field: bones.v1.AgentDisclosureLabel agent_disclosure = 3;
+     */
+    agentDisclosure?: AgentDisclosureLabel | undefined;
 };
 /**
  * Describes the message bones.v1.PermissionLabel.
  * Use `create(PermissionLabelSchema)` to create a new message.
  */
 export declare const PermissionLabelSchema: GenMessage<PermissionLabel>;
+/**
+ * What an administrator reads before letting agents hold a disclosure
+ * permission.
+ *
+ * @generated from message bones.v1.AgentDisclosureLabel
+ */
+export type AgentDisclosureLabel = Message<"bones.v1.AgentDisclosureLabel"> & {
+    /**
+     * The data the permission releases.
+     *
+     * @generated from field: bones.v1.Label text = 1;
+     */
+    text?: Label | undefined;
+    /**
+     * Where that data goes once it is released.
+     *
+     * @generated from field: bones.v1.Label data_destination_note = 2;
+     */
+    dataDestinationNote?: Label | undefined;
+};
+/**
+ * Describes the message bones.v1.AgentDisclosureLabel.
+ * Use `create(AgentDisclosureLabelSchema)` to create a new message.
+ */
+export declare const AgentDisclosureLabelSchema: GenMessage<AgentDisclosureLabel>;
+/**
+ * What one field is to an agent acting under a person's delegation. An unset
+ * oneof, `requires: ""` and `open: false` declare nothing. See file header.
+ *
+ * @generated from message bones.v1.AgentDisclosure
+ */
+export type AgentDisclosure = Message<"bones.v1.AgentDisclosure"> & {
+    /**
+     * @generated from oneof bones.v1.AgentDisclosure.disclosure
+     */
+    disclosure: {
+        /**
+         * The scope the delegation's operations must include.
+         *
+         * @generated from field: string requires = 1;
+         */
+        value: string;
+        case: "requires";
+    } | {
+        /**
+         * The field is returned to agents as normal.
+         *
+         * @generated from field: bool open = 2;
+         */
+        value: boolean;
+        case: "open";
+    } | {
+        case: undefined;
+        value?: undefined;
+    };
+};
+/**
+ * Describes the message bones.v1.AgentDisclosure.
+ * Use `create(AgentDisclosureSchema)` to create a new message.
+ */
+export declare const AgentDisclosureSchema: GenMessage<AgentDisclosure>;
 /**
  * One scope of a provided capability that no RPC requires and a broker
  * enforces.
@@ -1682,6 +1751,14 @@ export type McpProjection = Message<"bones.v1.McpProjection"> & {
      * @generated from field: string title = 2;
      */
     title: string;
+    /**
+     * This write only adds state: it never changes or removes what already
+     * exists. Absent or false means the write may be destructive. Illegal on a
+     * NO_SIDE_EFFECTS RPC.
+     *
+     * @generated from field: bool additive = 3;
+     */
+    additive: boolean;
 };
 /**
  * Describes the message bones.v1.McpProjection.
@@ -2610,6 +2687,14 @@ export declare const omit_from_print: GenExtension<FieldOptions, boolean>;
  * @generated from extension: bool translatable = 5102388;
  */
 export declare const translatable: GenExtension<FieldOptions, boolean>;
+/**
+ * What an agent acting under a person's delegation may receive of this
+ * field, and may send in it. Absent means nothing is declared. See file
+ * header.
+ *
+ * @generated from extension: bones.v1.AgentDisclosure agent_disclosure = 5102390;
+ */
+export declare const agent_disclosure: GenExtension<FieldOptions, AgentDisclosure>;
 /**
  * This enum value is output-only: the service reports it, but no request
  * may set it. A consumer that builds or validates a request, such as a

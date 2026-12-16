@@ -242,6 +242,10 @@ name = "translatable_fields"
 harness = false
 
 [[test]]
+name = "agent_disclosure"
+harness = false
+
+[[test]]
 name = "shared_value_types"
 harness = false
 

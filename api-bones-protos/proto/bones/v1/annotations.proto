@@ -542,9 +542,14 @@
 // `bones.v1.mcp` opts one RPC into the MCP projection of the contract. An RPC
 // with no `mcp` option is not projected, and an RPC declaring
 // AUTHZ_KIND_PUBLIC is never projected. Name and description come from the
-// RPC and its comments; the option adds only an optional human title. The
-// shape of the call is not an MCP concern: `bones.v1.call_shape` declares it
-// once on the RPC and every projection reads that one declaration.
+// RPC and its comments; the option adds an optional human title and the
+// `additive` hint. The shape of the call is not an MCP concern:
+// `bones.v1.call_shape` declares it once on the RPC and every projection reads
+// that one declaration.
+//
+// A projected write is destructive to an MCP client unless its option sets
+// `additive`. An RPC declaring `idempotency_level = NO_SIDE_EFFECTS` is a read
+// and may not set `additive`.
 //
 // Usage:
 //
@@ -557,6 +562,75 @@
 //       option (bones.v1.mcp) = {};
 //     }
 //   }
+//
+// `bones.v1.agent_disclosure` declares what a field's data is to an agent: a
+// caller acting under a person's delegation, such as an MCP client. It does
+// not apply to a person's own session or to a workload acting as itself.
+// Field option number 5102390 reserved for FieldOptions.agent_disclosure.
+//
+//   `requires: "<scope>"`  the field is returned only when the delegation's
+//                          operations include that scope. A request field
+//                          must be empty unless the delegation's operations
+//                          include that scope, or the call is refused.
+//   `open: true`           the field is returned to agents as normal.
+//
+// `{}`, `requires: ""` and `open: false` declare nothing: each reads exactly as
+// the option being absent. A field that must never reach an agent is classified
+// DATA_CLASSIFICATION_RESTRICTED; there is no "never" value of this option.
+//
+// A scope that releases personal data is marked as a disclosure permission by
+// `PermissionLabel.agent_disclosure`, which carries the copy an administrator
+// reads before turning it on.
+//
+// Usage:
+//
+//   service GuestService {
+//     option (bones.v1.permission_labels) = {
+//       scope: "guest-contact:read",
+//       label: { text: "Guest contact details" },
+//       agent_disclosure: {
+//         text: { text: "Phone numbers of your guests" },
+//         data_destination_note: { text: "Sent to the AI provider that runs the agent" }
+//       }
+//     };
+//   }
+//
+//   message Guest {
+//     string id = 1 [
+//       (bones.v1.classification) = DATA_CLASSIFICATION_CONFIDENTIAL,
+//       (bones.v1.agent_disclosure) = { open: true }
+//     ];
+//     string phone = 2 [
+//       (bones.v1.classification) = DATA_CLASSIFICATION_CONFIDENTIAL,
+//       (bones.v1.agent_disclosure) = { requires: "guest-contact:read" }
+//     ];
+//     string medical_notes = 3 [(bones.v1.classification) = DATA_CLASSIFICATION_RESTRICTED];
+//   }
+//
+// The rules below belong to the static checks that run on the contract and to
+// the MCP projection, and both apply them identically. An RPC carrying
+// `bones.v1.mcp` is refused, with an error naming the field, when any item
+// holds. A field is reached when the RPC's request or response holds it, at
+// any depth.
+//   M1. a reached field is unclassified, as C1 defines it;
+//   M2. a reached DATA_CLASSIFICATION_CONFIDENTIAL field declares no
+//       `agent_disclosure`; `{}`, `requires: ""` and `open: false` count as
+//       none. The error names the fix: `requires: "<scope>"` to release the
+//       field under a permission, `open: true` to release it to every agent,
+//       or DATA_CLASSIFICATION_RESTRICTED for a field that must never be
+//       released;
+//   M3. a reached DATA_CLASSIFICATION_RESTRICTED field carries
+//       `agent_disclosure`, in any form: it can never be opened to agents;
+//   M4. a reached field's `requires` names a scope the service does not declare
+//       in `permission_labels`;
+//   M5. a reached field is `debug_redact`.
+//
+// At run time, on a delegated call, the serving side hides every RESTRICTED
+// field, every unclassified field, every CONFIDENTIAL field that declares no
+// `agent_disclosure`, and every `requires` field whose scope the delegation
+// lacks. It refuses the call when any reached request field among those is
+// non-empty: a value the agent may not receive is a value it may not filter or
+// match on.
 //
 // `bones.v1.call_shape` declares what kind of call an RPC is, in terms a
 // descriptor cannot express: a unary RPC and a client stream are fully
@@ -1129,6 +1203,11 @@ extend google.protobuf.FieldOptions {
   // This string field is user-facing text to translate. On a repeated field it
   // applies to each element. Absent or false means the field is not marked.
   bool translatable = 5102388;
+
+  // What an agent acting under a person's delegation may receive of this
+  // field, and may send in it. Absent means nothing is declared. See file
+  // header.
+  AgentDisclosure agent_disclosure = 5102390;
 }
 
 extend google.protobuf.EnumValueOptions {
@@ -1225,6 +1304,33 @@ message PermissionLabel {
   string scope = 1;
 
   Label label = 2;
+
+  // Marks the scope as a disclosure permission: holding it releases personal
+  // data to agents, so an organization grants it only once an administrator
+  // has turned it on. Absent means the scope is not a disclosure permission.
+  AgentDisclosureLabel agent_disclosure = 3;
+}
+
+// What an administrator reads before letting agents hold a disclosure
+// permission.
+message AgentDisclosureLabel {
+  // The data the permission releases.
+  Label text = 1;
+
+  // Where that data goes once it is released.
+  Label data_destination_note = 2;
+}
+
+// What one field is to an agent acting under a person's delegation. An unset
+// oneof, `requires: ""` and `open: false` declare nothing. See file header.
+message AgentDisclosure {
+  oneof disclosure {
+    // The scope the delegation's operations must include.
+    string requires = 1;
+
+    // The field is returned to agents as normal.
+    bool open = 2;
+  }
 }
 
 // One scope of a provided capability that no RPC requires and a broker
@@ -1409,6 +1515,11 @@ message McpProjection {
   // Optional human title. Name and description come from the RPC and its
   // comments.
   string title = 2;
+
+  // This write only adds state: it never changes or removes what already
+  // exists. Absent or false means the write may be destructive. Illegal on a
+  // NO_SIDE_EFFECTS RPC.
+  bool additive = 3;
 }
 
 // A message declared as a managed resource.
