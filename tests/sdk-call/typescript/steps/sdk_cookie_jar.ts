@@ -9,7 +9,7 @@
 import assert from "node:assert/strict";
 
 import { After, Before, Given, Then, When } from "@cucumber/cucumber";
-import { init as initOpener, openSessionOver } from "@brefwiz/api-bones-test-service-opener";
+import { init as initOpener, openSessionOver, whoAmIWithoutJar } from "@brefwiz/api-bones-test-service-opener";
 import { apiBonesSdk, cookieJar } from "@brefwiz/api-bones-test-service-sdk";
 import { Agent, getGlobalDispatcher, Pool, setGlobalDispatcher, type Dispatcher } from "undici";
 
@@ -162,6 +162,17 @@ Then("the server saw the last two requests carry the CSRF tokens {string} and th
 When("{string} asks who they are through the SDK", async function (this: SdkCallWorld, name: string) {
   const sdk = await apiBonesSdk(sessionOver(jarOf(this, name)), { baseUrl: this.provider.url });
   this.answeredSession = await sdk.sessionClient.whoAmI();
+});
+
+// The call is given the jar `name` holds as the host's, and the export takes it out of its env.
+When("{string} asks who they are through the SDK with no cookie jar", async function (this: SdkCallWorld, name: string) {
+  this.answeredSession = await whoAmIWithoutJar(this.provider.url, { cookieJar: jarOf(this, name) });
+});
+
+Then("the server saw the last request carry no cookie", async function (this: SdkCallWorld) {
+  const last = (await this.provider.seen()).at(-1);
+  assert.ok(last, "the server saw a request");
+  assert.equal(last.cookie, "");
 });
 
 Then("{string} is answered the session {string} opened", function (this: SdkCallWorld, _name: string, owner: string) {

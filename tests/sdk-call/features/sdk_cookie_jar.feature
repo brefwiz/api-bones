@@ -77,6 +77,16 @@ Feature: A session outside a browser keeps its cookies in a jar of its own
     And the server saw 1 requests over the jar
 
   @state:error
+  Scenario: A client that chose no jar is not given the session the host's jar holds
+    Given the caller "ada" holds a cookie jar of their own
+    When "ada" opens a session through the SDK
+    And "ada" asks who they are through the SDK with no cookie jar
+    Then "ada" is answered no session
+    And the server saw the last request carry no cookie
+    When "ada" asks who they are through the SDK
+    Then "ada" is answered the session "ada" opened
+
+  @state:error
   Scenario: A jar holding a session opens no client of the same host over another port
     Given the caller "ada" holds a cookie jar of their own
     When "ada" opens a session through the SDK

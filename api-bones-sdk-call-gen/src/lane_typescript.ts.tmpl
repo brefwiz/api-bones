@@ -392,7 +392,7 @@ const span = (id?: string): Outcome => ({ case: "span", value: create(SpanSchema
 /** A command the dispatch cannot carry; the harness counts it as red. */
 class Unsupported extends Error {}
 
-const PAGE_KINDS: Record<Pkg.PageError["kind"], PageFailure_Kind> = {
+@RAISED@const PAGE_KINDS: Record<Pkg.PageError["kind"], PageFailure_Kind> = {
   cursor_invalid: PageFailure_Kind.CURSOR_INVALID,
   cursor_expired: PageFailure_Kind.CURSOR_EXPIRED,
   cursor_query_mismatch: PageFailure_Kind.CURSOR_QUERY_MISMATCH,
@@ -415,7 +415,7 @@ function callError(error: Pkg.BonesError): CallError {
     connectCode: error.connectCode,
     message: error.message,
     args: Object.fromEntries(Object.entries(error.args).map(([name, arg]) => [name, { value: argOf(arg) }])),
-    ...(error instanceof W.PageError
+    ...(@IS_PAGE_ERROR@
       ? { page: create(PageFailureSchema, { kind: PAGE_KINDS[error.kind], deliveredPages: error.deliveredPages, deliveredItems: BigInt(error.deliveredItems) }) }
       : {}),
     ...(error.retryAfterMs === null ? {} : { retryAfter: wkt.durationFromMs(error.retryAfterMs) }),
@@ -971,7 +971,7 @@ async function importedChunks(): Promise<Record<string, number>> {
           const formatted = W.formatError(error, render.locale, render.timeZone === undefined ? undefined : { timeZone: render.timeZone });
           return ok(toBinary(FormatResultSchema, create(FormatResultSchema, { outcome: { case: "formatted", value: create(FormatResult_FormattedSchema, formatted.hint === undefined ? { text: formatted.text } : { text: formatted.text, hint: formatted.hint }) } })));
         } catch (refused) {
-          if (refused instanceof W.FormatErrorOptionError) {
+          if (@IS_OPTION_ERROR@) {
             return { case: "formatRefused", value: create(FormatRefusedSchema, { rule: refused.rule, message: refused.message }) };
           }
           throw refused;
@@ -1021,7 +1021,7 @@ async function importedChunks(): Promise<Record<string, number>> {
       }
     } catch (error) {
       if (error instanceof Unsupported) return unsupported(error.message);
-      if (error instanceof W.BonesError) return { case: "error", value: callError(error) };
+      if (@IS_BONES_ERROR@) return { case: "error", value: callError(error) };
       const message = error instanceof Error ? error.message : String(error);
       const stack = error instanceof Error ? (error.stack ?? "") : "";
       return { case: "crash", value: create(CrashSchema, { message, stack }) };

@@ -148,6 +148,14 @@ fn run(command: &mut Command, what: &str) -> anyhow::Result<()> {
 /// runtime package.
 const PROTOC_GEN_ES_TEMPLATE: &str = r#"{"version":"v2","plugins":[{"local":"./node_modules/.bin/protoc-gen-es","out":"src/generated/proto","opt":["target=ts","import_extension=js","rewrite_imports=./bones/v1/annotations_pb.js:@brefwiz/api-bones-sdk-runtime","rewrite_imports=./bones/v1/errors_pb.js:@brefwiz/api-bones-sdk-runtime","rewrite_imports=./bones/v1/pagination_pb.js:@brefwiz/api-bones-sdk-runtime"]}]}"#;
 
+/// `buf generate` arguments that skip the files of [`wrapper_ts::RUNTIME_PROTOS`]:
+/// the runtime package ships their output, so the package writes no copy.
+fn runtime_proto_exclusions() -> impl Iterator<Item = OsString> {
+    wrapper_ts::RUNTIME_PROTOS
+        .iter()
+        .flat_map(|proto| [OsString::from("--exclude-path"), OsString::from(*proto)])
+}
+
 /// The descriptor set a build runs on: the contract read from it, and its
 /// absolute path for the protobuf-es generation.
 pub struct Descriptors<'a> {
@@ -369,7 +377,10 @@ pub fn build(
             path.as_os_str().to_owned(),
             OsString::from("--template"),
             OsString::from(PROTOC_GEN_ES_TEMPLATE),
-        ],
+        ]
+        .into_iter()
+        .chain(runtime_proto_exclusions())
+        .collect(),
         dir: Some(out.to_owned()),
     })?;
     tools.run(&Step {
@@ -447,7 +458,10 @@ fn compile_test_only(
             OsString::from(PROTOC_GEN_ES_TEMPLATE),
             OsString::from("--output"),
             OsString::from(TEST_ONLY_DIR),
-        ],
+        ]
+        .into_iter()
+        .chain(runtime_proto_exclusions())
+        .collect(),
         dir: Some(out.to_owned()),
     })?;
     tools.run(&Step {
@@ -682,6 +696,33 @@ mod tests {
                 "the module of the test-only entry",
             ]
         );
+        let generate = tools
+            .steps
+            .borrow()
+            .iter()
+            .find(|step| step.what == "protoc-gen-es of the test-only entry")
+            .map(|step| (step.program, step.dir.clone(), step.args.clone()))
+            .expect("the test-only protoc-gen-es");
+        assert_eq!(generate.0, "./node_modules/.bin/buf");
+        assert_eq!(generate.1.as_deref(), Some(out.as_path()));
+        assert_eq!(
+            generate.2,
+            [
+                "generate",
+                "/descriptor.binpb",
+                "--template",
+                PROTOC_GEN_ES_TEMPLATE,
+                "--output",
+                TEST_ONLY_DIR,
+                "--exclude-path",
+                "bones/v1/annotations.proto",
+                "--exclude-path",
+                "bones/v1/errors.proto",
+                "--exclude-path",
+                "bones/v1/pagination.proto"
+            ]
+            .map(OsString::from)
+        );
         let client = |root: &Path| {
             std::fs::read_to_string(root.join(SOURCE_DIR).join("client.ts")).expect("a client")
         };
@@ -854,7 +895,13 @@ mod tests {
                 "generate",
                 "/descriptor.binpb",
                 "--template",
-                PROTOC_GEN_ES_TEMPLATE
+                PROTOC_GEN_ES_TEMPLATE,
+                "--exclude-path",
+                "bones/v1/annotations.proto",
+                "--exclude-path",
+                "bones/v1/errors.proto",
+                "--exclude-path",
+                "bones/v1/pagination.proto"
             ]
             .map(str::to_owned)
         );

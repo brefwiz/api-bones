@@ -925,7 +925,7 @@ sdk_surfaces:
   sdk-cookie-jar:
     contract: tests/sdk-call/features/sdk_cookie_jar.feature
     targets:
-      rust: {delivery: package, packages: [api-bones-test-service-l2]}
+      rust: {delivery: package, packages: [api-bones-test-service-l2, api-bones-sdk]}
       typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
   # A session outside a browser calls with a certificate of its own, under the
   # one CA set it trusts the server by: `ClientPresentation::from_pem` and
@@ -968,6 +968,14 @@ sdk_surfaces:
   # returns, so the lane imports the opener and no other wrapper.
   sdk-peer-opener:
     contract: tests/sdk-call/features/sdk_peer_opener.feature
+    targets:
+      rust: {delivery: package, packages: [api-bones-test-service-opener]}
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-opener"]}
+  # A refusal raised by the opener package keeps every typed field. The
+  # TypeScript lane drives it through a second wrapper package; Kotlin, Swift,
+  # Dart, Python, Go are not targets.
+  sdk-peer-refusal:
+    contract: tests/sdk-call/features/sdk_peer_refusal.feature
     targets:
       rust: {delivery: package, packages: [api-bones-test-service-opener]}
       typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-opener"]}

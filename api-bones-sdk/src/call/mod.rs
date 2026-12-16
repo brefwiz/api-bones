@@ -686,9 +686,15 @@ impl CallEnv {
     /// `failed_precondition`. An env already bound to a server takes an empty
     /// revision cache of its own, whether a jar is set or removed, and every
     /// send of a jar that does not admit that server ([`CookieJar::admit`]) is
-    /// refused with `invalid_argument`.
+    /// refused with `invalid_argument`. An explicit jar choice, `Some` or
+    /// `None`, replaces the host's jar cell too, so [`CallEnv::at`] never
+    /// re-attaches the host's session over it.
     #[must_use]
     pub fn with_cookie_jar(mut self, jar: Option<CookieJar>) -> Self {
+        #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
+        {
+            self.jar_cell = None;
+        }
         self.jar = jar;
         self.reads = share::ReadFlights::default();
         self.client_changed()

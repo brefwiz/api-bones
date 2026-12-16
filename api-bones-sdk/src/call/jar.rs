@@ -153,4 +153,39 @@ mod tests {
         assert_eq!(jar.origin(), "https://app.example.com");
         assert!(env.at("/auth").is_err());
     }
+
+    #[test]
+    fn an_explicit_jar_is_the_one_a_server_is_called_with_over_the_hosts_cell() {
+        let origin = "https://app.example.com";
+        let holding = |value: &str| {
+            let cell = Arc::new(Cell::default());
+            let mut held = JarContents::default();
+            held.cookies.insert("sid".to_owned(), value.to_owned());
+            cell.store(&jar_state_bytes(origin, &held));
+            cell
+        };
+        let host = holding("host");
+        let before = host.load();
+        let chosen = bind(&holding("chosen"), origin).expect("bound");
+        let env = CallEnv::anonymous()
+            .with_jar_cell(Arc::clone(&host) as Arc<dyn JarCell>)
+            .with_cookie_jar(Some(chosen));
+        let (_, bound) = env.at("https://app.example.com/auth").expect("bound");
+        let cookies = bound.jar.expect("jar").cookies();
+        assert_eq!(cookies.len(), 1);
+        assert_eq!(cookies[0].value, "chosen");
+        assert_eq!(host.load(), before);
+    }
+
+    #[test]
+    fn an_explicit_no_jar_keeps_the_hosts_cell_out_of_every_server() {
+        let cell = declared("https://app.example.com");
+        let before = cell.load();
+        let env = CallEnv::anonymous()
+            .with_jar_cell(Arc::clone(&cell) as Arc<dyn JarCell>)
+            .with_cookie_jar(None);
+        let (_, bound) = env.at("https://other.example.com/auth").expect("bound");
+        assert!(bound.jar.is_none());
+        assert_eq!(cell.load(), before);
+    }
 }

@@ -178,6 +178,38 @@ pub mod fixtures {
             .await
     }
 
+    /// Asks the test service at `base_url` whose session the call is made as,
+    /// with the cookie jar taken out of `env`: the answer is empty when no
+    /// session went with the call.
+    ///
+    /// # Errors
+    /// `invalid_argument` when `base_url` is not a URI; else what the server
+    /// refuses the call with.
+    #[export(local, surface = "sdk-call-env", ffi = false)]
+    pub async fn who_am_i_without_jar(
+        base_url: String,
+        env: api_bones_sdk::call::CallEnv,
+    ) -> Result<String, Error> {
+        api_bones_test_service_l2::SessionClient::new(&base_url, env.with_cookie_jar(None))?
+            .who_am_i()
+            .await
+    }
+
+    /// Refuses every opening with one typed error.
+    ///
+    /// # Errors
+    /// Always `OPENING_REFUSED`, with the argument `attempts`.
+    #[export(sync, surface = "sdk-peer-refusal")]
+    pub fn open_refused() -> Result<String, Error> {
+        Err(Error::emitted(
+            "api-bones-test-service-opener",
+            "OPENING_REFUSED",
+            "FORBIDDEN",
+            "the opener refuses every opening",
+            std::collections::BTreeMap::from([("attempts".to_owned(), 3.into())]),
+        ))
+    }
+
     /// Writes each argument on its own line of stdout and their count on
     /// stderr; with no argument, writes the usage and exits 2.
     ///

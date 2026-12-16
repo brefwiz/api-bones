@@ -54,7 +54,7 @@ gherkin = "0.16"
 # made from, never has it.
 api-bones-test-service-l2 = { path = "../../l2", features = ["uniffi", "sdk-all", "testkit", "test-seed"] }
 # The export that opens the test service SDK on its credential object.
-api-bones-test-service-opener = { path = "../../l2-opener" }
+api-bones-test-service-opener = { path = "../../l2-opener", features = ["uniffi", "testkit"] }
 # The literal step target's steps.
 cucumber = "0.23"
 # The platform BDD runner of the literal step target.
@@ -130,6 +130,18 @@ harness = false
 name = "sdk_call_env"
 path = "tests/literal_sdk_call_env.rs"
 harness = false
+
+[[test]]
+name = "sdk_peer_refusal"
+path = "tests/literal_sdk_peer_refusal.rs"
+harness = false
+
+# The same steps through the lane runner; run by name for a foreign lane.
+[[test]]
+name = "sdk_peer_refusal_lane"
+path = "tests/literal_sdk_peer_refusal_lane.rs"
+harness = false
+test = false
 
 [[test]]
 name = "sdk_static_object"

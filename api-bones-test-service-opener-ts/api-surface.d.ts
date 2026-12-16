@@ -4,7 +4,7 @@ import type { BatchItem, ListCall, SdkSession } from "@brefwiz/api-bones-sdk-run
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { CallOptions, ListOptions } from "./src/generated/types.js";
 import type { BinOutcome, BinOutcomeSchema } from "./src/generated/proto/bones/sdk/v1/boundary_pb.js";
-import type { EchoBinArgs, EchoBinArgsSchema, OpenSessionAsArgs, OpenSessionAsArgsSchema, OpenSessionOverArgs, OpenSessionOverArgsSchema, SetArgs, SetArgsSchema } from "./src/generated/proto/contract/sdk/v1/opener_pb.js";
+import type { EchoBinArgs, EchoBinArgsSchema, OpenSessionAsArgs, OpenSessionAsArgsSchema, OpenSessionOverArgs, OpenSessionOverArgsSchema, SetArgs, SetArgsSchema, WhoAmIWithoutJarArgs, WhoAmIWithoutJarArgsSchema } from "./src/generated/proto/contract/sdk/v1/opener_pb.js";
 import type { Empty, EmptySchema } from "@bufbuild/protobuf/wkt";
 import type { BoolValue, BoolValueSchema, StringValue, StringValueSchema, UInt32Value, UInt32ValueSchema } from "@bufbuild/protobuf/wkt";
 import { credentialAnswer, credentialPeers } from "@brefwiz/api-bones-sdk-runtime";
@@ -25,6 +25,10 @@ export type EnvAnswerOptions = CallOptions & {
 };
 
 export type OpenSessionOverOptions = CallOptions & {
+  readonly cookieJar?: SdkCookieJar;
+};
+
+export type WhoAmIWithoutJarOptions = CallOptions & {
   readonly cookieJar?: SdkCookieJar;
 };
 
@@ -62,6 +66,12 @@ export declare function openSessionAs(baseUrl: string, subject: string, org: str
 
 /** Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
 export declare function openSessionOver(baseUrl: string, opts?: OpenSessionOverOptions): Promise<string>;
+
+/** Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
+export declare function whoAmIWithoutJar(baseUrl: string, opts?: WhoAmIWithoutJarOptions): Promise<string>;
+
+/** Callable once `init()` has resolved; throws `SdkNotInitializedError` before. */
+export declare function openRefused(): string;
 
 export declare const emptyStore: EmptyStore;
 
