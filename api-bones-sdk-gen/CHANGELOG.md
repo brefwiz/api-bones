@@ -3,6 +3,12 @@
 All notable changes to `api-bones-sdk-gen` are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [26.0.0] - 2026-12-16
+
+### Fixed
+
+- *(sdk-call-gen)* [**breaking**] check a raised error against every package of a typescript lane
+
 ## [25.0.0] - 2026-12-16
 
 ### Added
