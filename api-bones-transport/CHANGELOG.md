@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-16
+
+### Added
+
+- *(sdk)* [**breaking**] share concurrent identical reads in the Rust call layer
+
 ### Added
 
 - `session_csrf`: a read-only accessor of the page-shared CSRF synchronizer for an origin, so the call layer can tell browser sessions apart.

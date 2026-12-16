@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-16
+
+### Added
+
+- *(sdk)* [**breaking**] share concurrent identical reads in the Rust call layer
+
 ## [0.23.1] - 2026-12-15
 
 ### Other

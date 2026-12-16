@@ -3,6 +3,12 @@
 All notable changes to `api-bones-sdk-gen` are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [25.0.0] - 2026-12-16
+
+### Added
+
+- *(sdk)* [**breaking**] share concurrent identical reads in the Rust call layer
+
 ## [24.1.6] - 2026-12-15
 
 ### Other
