@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [49.1.0] - 2026-12-16
+
+### Added
+
+- public-write proof client in the Rust core
+
 ## [49.0.0] - 2026-12-16
 
 ### Fixed
