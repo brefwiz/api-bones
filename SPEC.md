@@ -240,6 +240,17 @@ sdk_surfaces:
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-connect"]
+  # The anonymous write lane for contract-declared public writes: the web entry
+  # in TypeScript, `PublicWriteTransport` in Rust.
+  connect-public-write-transport:
+    contract: tests/features/connect_public_write.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones]
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-connect"]
   # The locale a page publishes, sent as Accept-Language by every platform
   # client: only a page has a viewer's picked locale, so this surface is TS alone.
   connect-locale:
@@ -1218,9 +1229,9 @@ internal_behavior_owners:
   # outside any declared sdk_surface.
   - paths: [src/connect/get_read_client.rs, src/connect/mod.rs]
     feature: tests/internal-bdd/tests/features/connect_get_reads.feature
-  # The Rust transport for contract-declared public writes: the lane path, the
-  # idempotency key, the proof of work and its one retry. Transport code a
-  # Layer 2 wraps around its generated client, outside any declared sdk_surface.
+  # The Rust-only behaviour of the public write transport: the origin it
+  # accepts, the requests it will not send and the refusals it answers itself.
+  # What both languages answer is tests/features/connect_public_write.feature.
   - paths: [src/connect/public_write.rs]
     feature: tests/internal-bdd/tests/features/connect_public_write_transport.feature
   # The error type URI mode (default URN namespace, application-set namespace

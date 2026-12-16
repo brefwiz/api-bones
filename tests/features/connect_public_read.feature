@@ -23,6 +23,14 @@ Feature: Connect public reads reach the public lane
     Then the request is a GET to "https://app.example.com/public/itinerwiz/pkg.v1.PublicService/GetWeek"
     And the request sends no credentials
     And the request carries no "authorization", "x-csrf-token" or product header
+    And the request carries no "cookie", "proxy-authorization" or product header
+
+  @state:happy
+  Scenario: A policy declaring a token read still grants public reads
+    Given a webapp transport for "https://app.example.com/shop" whose policy also declares a token read
+    When it calls the public read "GetWeek"
+    Then the request is a GET to "https://app.example.com/public/shop/pkg.v1.PublicService/GetWeek"
+    And the request sends no credentials
 
   Scenario: Any other method keeps the session path
     Given a webapp transport for "https://app.example.com/itinerwiz" holding a session and a bearer

@@ -1960,6 +1960,10 @@ impl std::fmt::Debug for WireFactsWorld {
     }
 }
 
+/// Organization field, idempotency key field and bits of work, by RPC.
+pub type IndexedPublicWrites =
+    std::collections::HashMap<String, api_bones::connect::public_write::WritePolicy>;
+
 /// The submission under proof, the refusal under reading and what the core answered.
 #[derive(Debug, Default, cucumber::World)]
 pub struct PublicWriteCoreWorld {
@@ -1975,8 +1979,54 @@ pub struct PublicWriteCoreWorld {
     /// Work and clock of the demand read; `Some(None)` is a read that found none.
     pub demand: Option<Option<(u32, u64)>>,
     pub keys: Vec<String>,
+    /// The `methods` of the policy document under test.
+    pub policy_methods: Vec<serde_json::Value>,
+    /// The `schemaVersion` of the policy document, when it is not the current one.
+    pub policy_schema: Option<u64>,
+    /// The methods the core indexed from the policy document, by RPC.
+    pub indexed: Option<IndexedPublicWrites>,
+    /// Why the core refused the policy document.
+    pub schema_refusal: Option<api_bones::connect::UnsupportedPolicySchema>,
     /// Refusals recorded by attempt steps and not yet asserted.
     pub refusals: brefwiz_cucumber_steps::Refusals,
 }
 
 brefwiz_cucumber_steps::refusal_ledger!(PublicWriteCoreWorld, refusals);
+
+/// One request as the anonymous write lane received it.
+#[derive(Debug, Clone)]
+pub struct LaneRequest {
+    pub method: http::Method,
+    pub url: String,
+    pub headers: http::HeaderMap,
+    pub body: bytes::Bytes,
+}
+
+/// The public write transport under test, what its lane answers and what it saw.
+#[derive(Debug, Default, cucumber::World)]
+pub struct PublicWriteWorld {
+    pub base: String,
+    /// The `publicWrite` declaration of `Join`, as the generated policy states it.
+    pub declared: String,
+    /// Method entries the policy declares beside `Join`.
+    pub beside: Vec<String>,
+    /// Headers the caller's client sends by default, whatever the lane should see.
+    pub caller_headers: Vec<(String, String)>,
+    /// The organization the caller's request names; empty names none.
+    pub organization: String,
+    /// The idempotency key the caller chose; empty leaves it to the transport.
+    pub chosen_key: String,
+    /// The policy's `schemaVersion`, when it is not the current one.
+    pub schema: Option<u64>,
+    /// Why building the transport's policy index was refused.
+    pub schema_refusal: Option<api_bones::connect::UnsupportedPolicySchema>,
+    /// Status, content type and body per request, in order; the last repeats.
+    pub answers: Vec<(u16, &'static str, String)>,
+    pub unreachable: bool,
+    pub sent: Arc<Mutex<Vec<LaneRequest>>>,
+    pub outcome: Option<Result<(), ConnectError>>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
+}
+
+brefwiz_cucumber_steps::refusal_ledger!(PublicWriteWorld, refusals);

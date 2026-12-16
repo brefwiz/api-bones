@@ -188,6 +188,42 @@ fn only_a_proof_detail_on_failed_precondition_asks_for_a_proof() {
 }
 
 #[test]
+fn a_public_write_policy_answers_from_the_core() {
+    use crate::public_write::public_write_policy;
+    use buffa_types::google::protobuf::StringValue;
+
+    let index = public_write_policy(&StringValue::from(
+        r#"{"schemaVersion":3,"methods":[
+            {"rpc":"/x.v1.Public/Book","procedure":"unary","publicWrite":{"kind":"SUBMISSION",
+              "orgField":{"name":"org_id","jsonName":"orgId","number":1},
+              "idempotencyKeyField":{"name":"key","jsonName":"key","number":2}}},
+            {"rpc":"/x.v1.Public/Status","procedure":"unary","publicWrite":{"kind":"TOKEN_READ",
+              "orgField":{"name":"org_id","jsonName":"orgId","number":1}}}
+        ]}"#,
+    ))
+    .unwrap();
+    assert_eq!(index.methods.len(), 2);
+    let book = &index.methods["/x.v1.Public/Book"];
+    assert_eq!(
+        (
+            book.organization_json_name.as_str(),
+            book.idempotency_key_json_name.as_str(),
+            book.difficulty_bits
+        ),
+        ("orgId", "key", 18)
+    );
+    let status = &index.methods["/x.v1.Public/Status"];
+    assert_eq!(
+        (
+            status.idempotency_key_json_name.as_str(),
+            status.difficulty_bits
+        ),
+        ("", 0)
+    );
+    assert!(public_write_policy(&StringValue::from(r#"{"methods":[]}"#)).is_err());
+}
+
+#[test]
 fn a_public_write_key_is_fresh() {
     let key = crate::public_write::public_write_key().unwrap();
     assert_eq!(key.len(), 22);

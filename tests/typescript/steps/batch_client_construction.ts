@@ -12,18 +12,18 @@ import { createPlatformClient as createNodeClient } from "@brefwiz/api-bones-con
 import { prepareBatch, split, type BatchWorld, type BatchClient } from "./batch.ts";
 
 type ConstructionWorld = BatchWorld & { constructionError?: unknown; entrypointClient?: BatchClient; anonymousRequests?: { credentials?: RequestCredentials; headers: Headers }[] };
-When("an explicitly anonymous platform client batch-gets {string} carrying an ambient cookie", async function (this: ConstructionWorld, ids: string) {
+When("an explicitly anonymous platform client batch-gets {string} carrying an ambient cookie and proxy credential", async function (this: ConstructionWorld, ids: string) {
   const s = await prepareBatch(this);
   this.anonymousRequests = [];
   const transport = configureConnectTransport({ baseUrl: `http://127.0.0.1:${(s.server!.address() as AddressInfo).port}`, profile: "service", policy: s.policy!, session: anonymousSession, fetch: (input, init) => { this.anonymousRequests!.push({ credentials: init?.credentials, headers: new Headers(init?.headers) }); return globalThis.fetch(input, init); } });
   const client = batchedClient(createPlatformClient(s.service!, transport), s.policy!) as unknown as BatchClient;
-  this.batchResults = [...await client.batchGetWidgets(split(ids), {}, { headers: { cookie: `session=${randomUUID()}` } })];
+  this.batchResults = [...await client.batchGetWidgets(split(ids), {}, { headers: { cookie: `session=${randomUUID()}`, "proxy-authorization": `Basic ${randomUUID()}` } })];
 });
 Then("anonymous batch requests omit credentials", function (this: ConstructionWorld) {
   assert.ok(this.batchResults.length);
   assert.equal(this.batchResults.every(result => !result.ok && result.error.code === Code.Unauthenticated), true);
   assert.equal(this.anonymousRequests?.length, 1);
-  for (const request of this.anonymousRequests!) { assert.equal(request.credentials, "omit"); for (const name of ["cookie", "authorization", "brefwiz-relayed-credential"]) assert.equal(request.headers.has(name), false); }
+  for (const request of this.anonymousRequests!) { assert.equal(request.credentials, "omit"); for (const name of ["cookie", "authorization", "proxy-authorization", "brefwiz-relayed-credential"]) assert.equal(request.headers.has(name), false); }
 });
 Given("the platform entry point is {string}", async function (this: ConstructionWorld, entrypoint: string) {
   const s = await prepareBatch(this);

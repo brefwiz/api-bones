@@ -9,7 +9,13 @@ import assert from "node:assert/strict";
 
 import { Given, Then, When, World } from "@cucumber/cucumber";
 
-import { publicWriteKey, publicWriteProof, publicWriteProofDemand } from "@brefwiz/api-bones-connect";
+import {
+  publicWriteKey,
+  publicWritePolicy,
+  publicWriteProof,
+  publicWriteProofDemand,
+  type PublicWritePolicyIndex,
+} from "@brefwiz/api-bones-connect";
 
 interface PublicWriteWorld extends World {
   submission?: { rpc: string; organization: string; key: string };
@@ -18,6 +24,16 @@ interface PublicWriteWorld extends World {
   clock?: { before: number; after: number };
   demand?: { difficultyBits: number; serverTimeUnix: number };
   keys?: string[];
+  policyMethods?: Array<{ rpc: string; procedure: string; publicWrite: Record<string, unknown> }>;
+  policySchema?: number;
+  policyIndex?: PublicWritePolicyIndex;
+  policyRefusal?: unknown;
+}
+
+const BOOK = "/x.v1.Public/Book";
+
+function field(jsonName: string, number: number) {
+  return { name: jsonName, jsonName, number };
 }
 
 Given(
@@ -108,4 +124,77 @@ Then("each key is {int} URL-safe characters", function (this: PublicWriteWorld, 
 Then("the two keys differ", function (this: PublicWriteWorld) {
   assert.equal(this.keys?.length, 2);
   assert.notEqual(this.keys?.[0], this.keys?.[1]);
+});
+
+Given(
+  "a method policy declaring a {string} public write with organization field {string} and idempotency key field {string}",
+  function (this: PublicWriteWorld, kind: string, organization: string, key: string) {
+    this.policyMethods = [
+      {
+        rpc: BOOK,
+        procedure: "unary",
+        publicWrite: {
+          kind,
+          orgField: field(organization, 1),
+          ...(key === "" ? {} : { idempotencyKeyField: field(key, 2) }),
+        },
+      },
+    ];
+  },
+);
+
+Given("the declaration names {int} bits of work", function (this: PublicWriteWorld, bits: number) {
+  const declared = this.policyMethods?.[0];
+  assert.ok(declared, "no public write declared");
+  declared.publicWrite.difficultyBits = bits;
+});
+
+Given("the policy also declares a trusted public write", function (this: PublicWriteWorld) {
+  assert.ok(this.policyMethods, "no public write declared");
+  this.policyMethods.push({
+    rpc: "/x.v1.Public/Join",
+    procedure: "unary",
+    publicWrite: {
+      kind: "SIGNAL",
+      orgField: field("orgId", 1),
+      idempotencyKeyField: field("requestKey", 2),
+    },
+  });
+});
+
+Given("a method policy at schema version {int}", function (this: PublicWriteWorld, version: number) {
+  this.policySchema = version;
+});
+
+When("the core reads the public write policy", async function (this: PublicWriteWorld) {
+  const document = { schemaVersion: this.policySchema ?? 3, methods: this.policyMethods ?? [] };
+  try {
+    this.policyIndex = await publicWritePolicy(document);
+  } catch (error) {
+    this.policyRefusal = error;
+  }
+});
+
+Then("the method needs {int} bits of work", function (this: PublicWriteWorld, bits: number) {
+  assert.equal(this.policyRefusal, undefined);
+  assert.equal(this.policyIndex?.methods[BOOK]?.difficultyBits, bits);
+});
+
+Then("the method's organization field is {string}", function (this: PublicWriteWorld, name: string) {
+  assert.equal(this.policyRefusal, undefined);
+  assert.equal(this.policyIndex?.methods[BOOK]?.organizationJsonName, name);
+});
+
+Then("the method's idempotency key field is {string}", function (this: PublicWriteWorld, name: string) {
+  assert.equal(this.policyRefusal, undefined);
+  assert.equal(this.policyIndex?.methods[BOOK]?.idempotencyKeyJsonName, name);
+});
+
+Then("the policy grants no method", function (this: PublicWriteWorld) {
+  assert.equal(this.policyRefusal, undefined);
+  assert.deepEqual(this.policyIndex, { methods: {} });
+});
+
+Then("the policy is refused for an unsupported schema", function (this: PublicWriteWorld) {
+  assert.equal((this.policyRefusal as { code?: unknown } | undefined)?.code, "UNSUPPORTED_POLICY_SCHEMA");
 });

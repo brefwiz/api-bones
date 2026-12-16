@@ -298,6 +298,21 @@ impl WritePolicy {
     pub fn difficulty_bits(&self) -> u32 {
         self.difficulty_bits
     }
+
+    /// The JSON name of the request field holding the organization.
+    #[must_use]
+    pub fn organization_json_name(&self) -> &str {
+        &self.organization.json_name
+    }
+
+    /// The JSON name of the request field holding the idempotency key, or
+    /// `None` when the method is keyless.
+    #[must_use]
+    pub fn idempotency_key_json_name(&self) -> Option<&str> {
+        self.idempotency_key
+            .as_ref()
+            .map(|field| field.json_name.as_str())
+    }
 }
 
 fn parse_method(entry: &serde_json::Value, declared: &serde_json::Value) -> Option<WritePolicy> {
@@ -844,6 +859,26 @@ mod tests {
         ] {
             assert_eq!(policy(&write), 0, "{write}");
         }
+    }
+
+    #[test]
+    fn a_policy_names_its_request_fields() {
+        let index = index_public_write_policy(
+            r#"{"schemaVersion":3,"methods":[
+                {"rpc":"/x.v1.Public/Book","procedure":"unary","publicWrite":{"kind":"SIGNAL",
+                  "orgField":{"name":"org_id","jsonName":"orgId","number":1},
+                  "idempotencyKeyField":{"name":"request_key","jsonName":"requestKey","number":2}}},
+                {"rpc":"/x.v1.Public/Status","procedure":"unary","publicWrite":{"kind":"TOKEN_READ",
+                  "orgField":{"name":"tenant","jsonName":"tenantId","number":1}}}
+            ]}"#,
+        )
+        .unwrap();
+        let book = &index["/x.v1.Public/Book"];
+        assert_eq!(book.organization_json_name(), "orgId");
+        assert_eq!(book.idempotency_key_json_name(), Some("requestKey"));
+        let status = &index["/x.v1.Public/Status"];
+        assert_eq!(status.organization_json_name(), "tenantId");
+        assert_eq!(status.idempotency_key_json_name(), None);
     }
 
     #[test]

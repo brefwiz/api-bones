@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The contracts live beside this lane, at ../features. The Rust lane answers
-// the retry-eligibility file too; workload identity, the public lane, the CSRF synchronizer echo, the
+// the retry-eligibility file too; workload identity, the public read lane, the CSRF synchronizer echo, the
 // default precondition, retry observability and undelivered-request replay are TypeScript-only entries.
 // The rate-limit retry contract is answered by both lanes; its relative-base-URL contract is TypeScript-only.
 // The list-call mapping contract is TypeScript-only: it is a Layer 2 adapter of the TS package.
@@ -20,6 +20,7 @@ module.exports = {
       "../features/connect_retry_eligibility.feature",
       "../features/connect_workload_identity.feature",
       "../features/connect_public_read.feature",
+      "../features/connect_public_write.feature",
       "../features/connect_csrf_synchronizer.feature",
       "../features/connect_precondition.feature",
       "../features/connect_retry_observability.feature",
@@ -59,6 +60,7 @@ module.exports = {
       "steps/retry_eligibility.ts",
       "steps/workload_identity.ts",
       "steps/public_read.ts",
+      "steps/public_write.ts",
       "steps/csrf_synchronizer.ts",
       "steps/precondition.ts",
       "steps/retry_observability.ts",

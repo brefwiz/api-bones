@@ -101,6 +101,24 @@ message PublicWriteProofDemand {
   uint64 server_time_unix = 3;
 }
 
+// The methods a generated method policy declares as public writes, keyed by RPC
+// path with its leading slash. Empty when the document grants none.
+message PublicWritePolicyIndex {
+  map<string, PublicWriteMethod> methods = 1;
+}
+
+// What a caller needs to send one public write.
+message PublicWriteMethod {
+  // The JSON name of the request field holding the organization.
+  string organization_json_name = 1;
+  // The JSON name of the request field holding the idempotency key; empty when
+  // the method is keyless.
+  string idempotency_key_json_name = 2;
+  // Leading zero bits of the proof the method is first sent with; zero means it
+  // is sent without one.
+  uint32 difficulty_bits = 3;
+}
+
 // How a field definition differs from the one it replaces.
 enum DefinitionChange {
   // The new definition is invalid, so no change is classified.

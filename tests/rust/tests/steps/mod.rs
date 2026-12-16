@@ -51,6 +51,7 @@ mod pagination;
 mod pinned_peer;
 mod precondition;
 mod print_redaction;
+mod public_write;
 mod public_write_core;
 pub mod rate_limit_retry;
 mod read_coalescing;

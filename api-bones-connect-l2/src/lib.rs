@@ -33,6 +33,14 @@ mod generated {
     include!(concat!(env!("OUT_DIR"), "/_connectrpc.rs"));
 }
 
+/// The well-known types, under the `generated::<package>::<Message>` path an
+/// `#[export(args = ...)]` reads its proto message name from.
+mod well_known {
+    pub mod generated {
+        pub use buffa_types::google;
+    }
+}
+
 /// The same message as the type another crate generated from the same proto.
 fn recode<T: buffa::Message, U: buffa::Message>(message: &T) -> U {
     U::decode_from_slice(&message.encode_to_vec())
@@ -146,6 +154,40 @@ pub mod public_write {
             header: core::solve(submission, input.difficulty_bits, now).unwrap_or_default(),
             ..Default::default()
         }
+    }
+
+    /// The methods a generated method policy document declares as public
+    /// writes, with their defaults and the difficulty cap applied. A document
+    /// with any declaration that cannot be trusted grants none.
+    ///
+    /// # Errors
+    /// `UNSUPPORTED_POLICY_SCHEMA` when the document's `schemaVersion` is
+    /// missing or unknown.
+    #[export(sync, args = crate::well_known::generated::google::protobuf::StringValue)]
+    pub fn public_write_policy(
+        document: &crate::well_known::generated::google::protobuf::StringValue,
+    ) -> Result<crate::generated::bones::sdk::v1::PublicWritePolicyIndex, api_bones_sdk::Error>
+    {
+        let index = core::index_public_write_policy(&document.value)
+            .map_err(|_| crate::PublicWriteError::UnsupportedPolicySchema)?;
+        Ok(crate::generated::bones::sdk::v1::PublicWritePolicyIndex {
+            methods: index
+                .into_iter()
+                .map(|(rpc, policy)| {
+                    let method = crate::generated::bones::sdk::v1::PublicWriteMethod {
+                        organization_json_name: policy.organization_json_name().to_owned(),
+                        idempotency_key_json_name: policy
+                            .idempotency_key_json_name()
+                            .unwrap_or_default()
+                            .to_owned(),
+                        difficulty_bits: policy.difficulty_bits(),
+                        ..Default::default()
+                    };
+                    (rpc, method)
+                })
+                .collect(),
+            ..Default::default()
+        })
     }
 
     /// Whether a refusal's detail is the lane asking for a proof.
@@ -293,6 +335,8 @@ enum LocaleError {
 enum PublicWriteError {
     #[error(code = "NO_RANDOM_SOURCE", platform = "INTERNAL_SERVER_ERROR")]
     NoRandomSource,
+    #[error(code = "UNSUPPORTED_POLICY_SCHEMA", platform = "BAD_REQUEST")]
+    UnsupportedPolicySchema,
 }
 
 /// Validation of typed field definitions and values.
