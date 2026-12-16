@@ -3,6 +3,13 @@
 All notable changes to `api-bones-sdk-gen` are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [26.1.0]
+
+### Changed
+
+- in-repo requirement on `api-bones-i18n` changed from ^0.11.5 to ^0.11.6
+- in-repo requirement on `api-bones-protos` changed from ^0.16.5 to ^0.16.6
+
 ## [26.0.2] - 2026-12-16
 
 ### Other

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [49.2.1] - 2026-12-16
+
+### Other
+
+- Merge pull request 'feat(protos): add agent disclosure options and the additive MCP hint' (#432) from feat/mcp-additive-and-personal-data into rc
+
 ## [49.2.0] - 2026-12-16
 
 ### Added

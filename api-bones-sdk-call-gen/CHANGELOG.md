@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.25.3]
+
+### Changed
+
+- in-repo requirement on `api-bones-sdk-gen` changed from ^26.0.2 to ^26.1.0
+- in-repo requirement on `api-bones-sdk-model` changed from ^0.14.5 to ^0.14.6
+- in-repo requirement on `api-bones-sdk-testkit` changed from ^0.24.2 to ^0.24.3
+
 ## [0.25.2] - 2026-12-16
 
 ### Other

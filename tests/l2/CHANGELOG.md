@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.30.3]
+
+### Changed
+
+- in-repo requirement on `api-bones` changed from ^49.2.0 to ^49.2.1
+- in-repo requirement on `api-bones` changed from ^49.2.0 to ^49.2.1
+- in-repo requirement on `api-bones-i18n` changed from ^0.11.5 to ^0.11.6
+- in-repo requirement on `api-bones-page` changed from ^0.35.2 to ^0.35.3
+- in-repo requirement on `api-bones-protos` changed from ^0.16.5 to ^0.16.6
+
 ## [0.30.2] - 2026-12-16
 
 ### Other
