@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! Runs `features/sdk_wasm_integrity.feature`.
 //!
 //! The wasm load check and the boundary stamps of a generated TypeScript wrapper

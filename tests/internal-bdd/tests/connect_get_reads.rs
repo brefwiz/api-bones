@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! Runs `features/connect_get_reads.feature`.
 //!
 //! The Rust half of the GET selection the TypeScript package makes for the

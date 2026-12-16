@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! Runs `features/sdk_ffi_layer.feature`.
 //!
 //! The library layer under the generated language bindings is reached through

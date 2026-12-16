@@ -74,6 +74,7 @@ mod keepalive;
 mod page;
 mod parse;
 pub mod precondition_client;
+pub mod public_write;
 mod retry_after;
 mod retry_eligibility;
 mod scoped;
@@ -112,6 +113,7 @@ pub use precondition_client::{
     IF_MATCH_ANY, Idempotency, PreconditionedTransport, SUPPORTED_POLICY_SCHEMA_VERSIONS,
     UnsupportedPolicySchema, index_generated_policy,
 };
+pub use public_write::PublicWriteTransport;
 pub use retry_after::{
     RETRY_INFO_TYPE, RetryInfo, resource_exhausted_retry_after, retry_after, retry_after_seconds,
     with_retry_after,

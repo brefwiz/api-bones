@@ -20,6 +20,7 @@ crate-type = ["cdylib", "rlib"]
 # api-bones-sdk-gen features: begin
 sdk-all = []
 sdk-connect-error-info = []
+sdk-connect-public-write = []
 sdk-connect-retry-after = []
 sdk-error-localization = []
 sdk-m-canonical_tag = []
@@ -33,6 +34,9 @@ sdk-m-match_locale = []
 sdk-m-negotiate_locale = []
 sdk-m-pick_content_locale = []
 sdk-m-platform_locales = []
+sdk-m-public_write_key = []
+sdk-m-public_write_proof = []
+sdk-m-public_write_proof_demand = []
 sdk-m-retry_after_of = []
 sdk-m-ui_locales = []
 sdk-m-validate_definition = []
@@ -48,6 +52,8 @@ uniffi = ["dep:api-bones-sdk-ffi", "dep:uniffi"]
 testkit = ["api-bones-sdk/testkit"]
 
 [dependencies]
+# The client surface without a TLS root source, which wasm32 builds alone.
+api-bones = { version = "^49.0.0", path = "..", registry = "brefwiz", default-features = false, features = ["connect-core"] }
 api-bones-fields = { version = "0.3.12", path = "../api-bones-fields", registry = "brefwiz" }
 api-bones-i18n = { version = "0.11.3", path = "../api-bones-i18n", registry = "brefwiz" }
 api-bones-sdk = { version = "0.30.0", path = "../api-bones-sdk", registry = "brefwiz" }
@@ -56,6 +62,8 @@ buffa = "0.9"
 buffa-types = "0.9"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# A native build of the client surface needs a root store to compile.
+api-bones = { version = "^49.0.0", path = "..", registry = "brefwiz", default-features = false, features = ["tls-webpki-roots"] }
 api-bones-sdk-ffi = { version = "0.25.0", path = "../api-bones-sdk-ffi", registry = "brefwiz", optional = true }
 uniffi = { version = "0.31", features = ["tokio"], optional = true }
 

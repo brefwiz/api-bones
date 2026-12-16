@@ -112,6 +112,63 @@ pub mod retry {
     }
 }
 
+/// The caller's half of an anonymous public write, for a host that does the
+/// HTTP itself.
+#[client(surface = "connect-public-write", proto = crate::generated::bones::sdk::v1)]
+pub mod public_write {
+    use api_bones::connect::public_write as core;
+
+    /// A new idempotency key. One per submission, kept across retries.
+    ///
+    /// # Errors
+    /// `NO_RANDOM_SOURCE` when the host has no secure random source.
+    #[export(sync)]
+    pub fn public_write_key() -> Result<String, api_bones_sdk::Error> {
+        core::new_idempotency_key().map_err(|_| crate::PublicWriteError::NoRandomSource.into())
+    }
+
+    /// The `public-write-proof` header of one submission.
+    #[export(sync, args = crate::generated::bones::sdk::v1::PublicWriteProofInput)]
+    #[must_use]
+    pub fn public_write_proof(
+        input: &crate::generated::bones::sdk::v1::PublicWriteProofInput,
+    ) -> crate::generated::bones::sdk::v1::PublicWriteProof {
+        let submission = core::Submission {
+            rpc: &input.rpc,
+            organization: &input.organization,
+            idempotency_key: &input.idempotency_key,
+        };
+        let now = match input.now_unix {
+            0 => core::now_unix(),
+            at => at,
+        };
+        crate::generated::bones::sdk::v1::PublicWriteProof {
+            header: core::solve(submission, input.difficulty_bits, now).unwrap_or_default(),
+            ..Default::default()
+        }
+    }
+
+    /// Whether a refusal's detail is the lane asking for a proof.
+    #[export(sync, args = crate::generated::bones::sdk::v1::PublicWriteRefusalDetail)]
+    #[must_use]
+    pub fn public_write_proof_demand(
+        detail: &crate::generated::bones::sdk::v1::PublicWriteRefusalDetail,
+    ) -> crate::generated::bones::sdk::v1::PublicWriteProofDemand {
+        let demand = (detail.connect_code == "failed_precondition"
+            && detail.r#type == core::PROOF_DETAIL_TYPE)
+            .then(|| core::proof_demand_of_detail(&detail.value))
+            .flatten();
+        demand.map_or_else(Default::default, |demand| {
+            crate::generated::bones::sdk::v1::PublicWriteProofDemand {
+                required: true,
+                difficulty_bits: demand.difficulty_bits,
+                server_time_unix: demand.server_time_unix,
+                ..Default::default()
+            }
+        })
+    }
+}
+
 /// The platform locales and the matching of language tags.
 #[client(surface = "error-localization", proto = crate::generated::bones::sdk::v1)]
 pub mod locales {
@@ -228,6 +285,14 @@ pub mod locales {
 enum LocaleError {
     #[error(code = "INVALID_LANGUAGE_TAG", platform = "BAD_REQUEST")]
     InvalidLanguageTag,
+}
+
+/// The refusals of the public write functions.
+#[error(emitter = "bones")]
+#[derive(Debug)]
+enum PublicWriteError {
+    #[error(code = "NO_RANDOM_SOURCE", platform = "INTERNAL_SERVER_ERROR")]
+    NoRandomSource,
 }
 
 /// Validation of typed field definitions and values.

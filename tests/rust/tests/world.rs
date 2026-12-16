@@ -1959,3 +1959,24 @@ impl std::fmt::Debug for WireFactsWorld {
         f.debug_struct("WireFactsWorld").finish_non_exhaustive()
     }
 }
+
+/// The submission under proof, the refusal under reading and what the core answered.
+#[derive(Debug, Default, cucumber::World)]
+pub struct PublicWriteCoreWorld {
+    pub rpc: String,
+    pub organization: String,
+    pub idempotency_key: String,
+    pub header: Option<String>,
+    pub detail: Vec<u8>,
+    pub connect_code: String,
+    pub detail_type: String,
+    /// The host's clock, in unix seconds, before and after a proof made without a time.
+    pub clock: (u64, u64),
+    /// Work and clock of the demand read; `Some(None)` is a read that found none.
+    pub demand: Option<Option<(u32, u64)>>,
+    pub keys: Vec<String>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
+}
+
+brefwiz_cucumber_steps::refusal_ledger!(PublicWriteCoreWorld, refusals);

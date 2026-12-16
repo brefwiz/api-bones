@@ -135,7 +135,7 @@ connect = ["tls-native-roots"]
 ## The Connect client surface without a TLS root source or the native client.
 ## On wasm32 enable it alone; elsewhere enable it only through `tls-native-roots`
 ## or `tls-webpki-roots`, because on its own it does not compile there.
-connect-core = ["dep:api-bones-rt", "dep:api-bones-stream", "dep:connectrpc", "dep:tokio", "dep:buffa", "dep:buffa-types", "dep:tracing", "dep:serde", "dep:serde_json", "dep:base64", "dep:bytes", "dep:futures-core", "dep:http-body", "dep:http-body-util", "uuid", "chrono", "http", "std"]
+connect-core = ["dep:api-bones-rt", "dep:api-bones-stream", "dep:connectrpc", "dep:tokio", "dep:buffa", "dep:buffa-types", "dep:tracing", "dep:serde", "dep:serde_json", "dep:base64", "dep:bytes", "dep:futures-core", "dep:http-body", "dep:http-body-util", "dep:sha2", "uuid", "chrono", "http", "std"]
 ## Trust the operating system root store (honours `SSL_CERT_FILE`/`SSL_CERT_DIR`).
 ## Takes precedence over `tls-webpki-roots` when both are enabled.
 tls-native-roots = ["connect-core", "dep:rustls-native-certs", "connectrpc/client", "connectrpc/client-tls", "connectrpc/gzip", "connectrpc/zstd"]
@@ -194,7 +194,7 @@ sha2 = { version = "0.11", optional = true }
 # connect feature — versions must match what buffa-types / generated proto code use.
 # Mismatch causes type-laundering pain at adapter boundaries (ADR-0096).
 connectrpc  = { version = "0.9.1", default-features = false, features = ["json"], optional = true }
-tokio = { version = "1", features = ["time"], optional = true }
+tokio = { version = "1", features = ["rt", "time"], optional = true }
 buffa       = { version = "0.9", optional = true }
 buffa-types = { version = "0.9", features = ["json"], optional = true }
 rustls-native-certs = { version = "0.8", optional = true }

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 #
 # BDD proof for provider code no declared SDK surface reaches (SPEC.md
 # `internal_behavior_owners`). One crate per corpus root so its single-language
@@ -8,14 +8,16 @@ name = "api-bones-internal-bdd"
 version = "0.0.0"
 edition = "2024"
 publish = false
-# Unpublished; declared so workspace members all resolve one.
-license = "MIT"
+# Unpublished; depends on proprietary brefwiz-cucumber-steps.
+license = "LicenseRef-Brefwiz-Proprietary"
 
 [dependencies]
 api-bones = { path = "../..", features = ["connect"] }
 connectrpc = { version = "0.9.1", features = ["client"] }
 bytes = "1"
 http = "1.4.2"
+http-body = "1"
+http-body-util = "0.1"
 api-bones-protos = { path = "../../api-bones-protos" }
 api-bones-sdk = { path = "../../api-bones-sdk" }
 api-bones-sdk-ffi = { path = "../../api-bones-sdk-ffi" }
@@ -30,6 +32,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 [dev-dependencies]
 api-bones-descriptor-support = { path = "../../api-bones-descriptor-support" }
 cucumber = "0.23"
+brefwiz-cucumber-steps = { version = "0.21.0", registry = "brefwiz" }
 tokio = { version = "1", features = ["macros", "process", "rt", "rt-multi-thread"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 
@@ -55,6 +58,10 @@ harness = false
 
 [[test]]
 name = "connect_get_reads"
+harness = false
+
+[[test]]
+name = "connect_public_write_transport"
 harness = false
 
 [[test]]

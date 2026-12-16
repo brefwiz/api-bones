@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! Runs `features/connect_domain_error_code.feature`.
 //!
 //! `domain_to_connect` is Connect adapter code no declared SDK surface

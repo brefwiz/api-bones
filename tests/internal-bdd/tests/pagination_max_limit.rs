@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! Runs `features/pagination_max_limit.feature`.
 //!
 //! `api_bones::pagination::MAX_LIMIT` is the single named ceiling every

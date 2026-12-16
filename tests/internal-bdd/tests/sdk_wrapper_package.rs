@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! Runs `features/sdk_wrapper_package.feature`.
 //!
 //! The wrapper generator is build tooling no SDK call reaches (SPEC.md

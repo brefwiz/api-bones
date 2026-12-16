@@ -1,0 +1,18 @@
+[
+  {
+    "rpc": "/x.v1.Public/Book",
+    "organization": "org",
+    "idempotencyKey": "AAAAAAAAAAAAAAAAAAAAAA",
+    "nowUnix": 600,
+    "difficultyBits": 8,
+    "header": "v1.2.AAAAAAAAAIc."
+  },
+  {
+    "rpc": "/itinerwiz.v1.GuestCheckoutService/StartGuestCheckout",
+    "organization": "acme",
+    "idempotencyKey": "q7Hc0m2kR3yP9sVbN1xZ_w",
+    "nowUnix": 1800000000,
+    "difficultyBits": 16,
+    "header": "v1.6000000.AAAAAAAANLg."
+  }
+]
