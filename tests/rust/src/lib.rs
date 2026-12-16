@@ -61,6 +61,7 @@ pub use generated::contract::v1::{
     OpenSessionRequest, OpenSessionResponse, SessionService, SessionServiceClient,
     SessionServiceExt, WhoAmIRequest, WhoAmIResponse,
 };
+pub use generated::pkg::v1::{JoinRequest, PublicServiceClient};
 
 /// Generated list glue. It lives in its own module so the root scope binds no
 /// name the opaque generated file could shadow; only the list traits are

@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
+//
+// The service the public write steps call through its generated client. The
+// scenarios assert the lane URL, so package, service and method names are the
+// procedure paths they name. Every request has the organization at field 1 and
+// the idempotency key at field 2.
+
+syntax = "proto3";
+
+package pkg.v1;
+
+service PublicService {
+  // A public write or a token read, as each scenario's policy declares it.
+  rpc Join(JoinRequest) returns (JoinResponse);
+  // The token read a policy declares beside Join.
+  rpc Status(StatusRequest) returns (StatusResponse);
+}
+
+message JoinRequest {
+  string organization = 1;
+  string idempotency_key = 2;
+}
+
+message JoinResponse {}
+
+message StatusRequest {
+  string organization = 1;
+}
+
+message StatusResponse {}

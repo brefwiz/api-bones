@@ -120,12 +120,42 @@ Given(
   },
 );
 
+Given(
+  "a webapp transport for {string} whose policy also declares a token read",
+  function (this: LaneWorld, base: string) {
+    const options = optionsFor(base, { maxAgeSeconds: 60, origins: "OWNER_CONFIRMED", orgField });
+    const declared = options.policy as { methods: unknown[] };
+    this.options = {
+      ...options,
+      policy: {
+        schemaVersion: 3,
+        methods: [
+          ...declared.methods,
+          {
+            rpc: "/pkg.v1.PublicService/GetStatus",
+            procedure: "unary",
+            idempotency: "UNSPECIFIED",
+            browserCache: { scope: "NO_STORE", maxAgeSeconds: 0 },
+            sensitivity: "SENSITIVE",
+            maxEncodedUrlBytes: 4096,
+            publicWrite: { kind: "TOKEN_READ", orgField },
+          },
+        ],
+      },
+    };
+  },
+);
+
 When("it calls the public read {string}", async function (this: LaneWorld, name: string) {
   const result = await configureConnectTransport({ ...this.options, fetch: echoingServer }).unary(
     unary(name, true),
     undefined,
     undefined,
-    undefined,
+    new Headers({
+      authorization: "Bearer caller",
+      cookie: "session=caller",
+      "proxy-authorization": "Basic caller",
+    }),
     { value: "mori-ora" },
   );
   this.seen = result.header;

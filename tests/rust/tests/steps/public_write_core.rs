@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! The Rust half of `tests/features/connect_public_write_core.feature`.
 
-use api_bones::connect::public_write::{PROOF_DETAIL_TYPE, new_idempotency_key, now_unix};
+use api_bones::connect::UnsupportedPolicySchema;
+use api_bones::connect::public_write::{
+    PROOF_DETAIL_TYPE, index_public_write_policy, new_idempotency_key, now_unix,
+};
 use api_bones_connect_l2::public_write::{public_write_proof, public_write_proof_demand};
 use cucumber::{given, then, when};
 
@@ -175,4 +178,90 @@ fn key_shape(world: &mut World, length: usize) {
 fn keys_differ(world: &mut World) {
     assert_eq!(world.keys.len(), 2);
     assert_ne!(world.keys[0], world.keys[1]);
+}
+
+const BOOK: &str = "/x.v1.Public/Book";
+
+fn field(json_name: &str, number: u32) -> serde_json::Value {
+    serde_json::json!({"name": json_name, "jsonName": json_name, "number": number})
+}
+
+#[given(
+    expr = "a method policy declaring a {string} public write with organization field {string} and idempotency key field {string}"
+)]
+fn declaring(world: &mut World, kind: String, organization: String, key: String) {
+    let mut declared = serde_json::json!({"kind": kind, "orgField": field(&organization, 1)});
+    if !key.is_empty() {
+        declared["idempotencyKeyField"] = field(&key, 2);
+    }
+    world.policy_methods =
+        vec![serde_json::json!({"rpc": BOOK, "procedure": "unary", "publicWrite": declared})];
+}
+
+#[given(expr = "the declaration names {int} bits of work")]
+fn naming_bits(world: &mut World, bits: u32) {
+    world.policy_methods[0]["publicWrite"]["difficultyBits"] = bits.into();
+}
+
+#[given("the policy also declares a trusted public write")]
+fn beside_trusted(world: &mut World) {
+    world.policy_methods.push(serde_json::json!({
+        "rpc": "/x.v1.Public/Join",
+        "procedure": "unary",
+        "publicWrite": {
+            "kind": "SIGNAL",
+            "orgField": field("orgId", 1),
+            "idempotencyKeyField": field("requestKey", 2),
+        },
+    }));
+}
+
+#[given(expr = "a method policy at schema version {int}")]
+fn at_schema(world: &mut World, version: u64) {
+    world.policy_schema = Some(version);
+}
+
+#[when("the core reads the public write policy")]
+fn read_policy(world: &mut World) {
+    let document = serde_json::json!({
+        "schemaVersion": world.policy_schema.unwrap_or(3),
+        "methods": world.policy_methods,
+    });
+    let answer = index_public_write_policy(&document.to_string());
+    world.indexed = answer.as_ref().ok().cloned();
+    world.schema_refusal = answer.err();
+}
+
+#[then(expr = "the method needs {int} bits of work")]
+fn needs_bits(world: &mut World, bits: u32) {
+    let method = &world.indexed.as_ref().expect("the policy was indexed")[BOOK];
+    assert_eq!(method.difficulty_bits(), bits);
+}
+
+#[then(expr = "the method's organization field is {string}")]
+fn organization_field(world: &mut World, name: String) {
+    let method = &world.indexed.as_ref().expect("the policy was indexed")[BOOK];
+    assert_eq!(method.organization_json_name(), name);
+}
+
+#[then(expr = "the method's idempotency key field is {string}")]
+fn key_field(world: &mut World, name: String) {
+    let method = &world.indexed.as_ref().expect("the policy was indexed")[BOOK];
+    let declared = Some(name.as_str()).filter(|name| !name.is_empty());
+    assert_eq!(method.idempotency_key_json_name(), declared);
+}
+
+#[then("the policy grants no method")]
+fn grants_nothing(world: &mut World) {
+    let methods = world.indexed.as_ref().expect("the policy was indexed");
+    assert!(methods.is_empty(), "{methods:?}");
+}
+
+#[then("the policy is refused for an unsupported schema")]
+fn policy_refused(world: &mut World) {
+    let found = "999".to_owned();
+    assert_eq!(
+        world.schema_refusal,
+        Some(UnsupportedPolicySchema { found })
+    );
 }

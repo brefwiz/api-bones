@@ -81,6 +81,10 @@ name = "connect_retry_eligibility"
 harness = false
 
 [[test]]
+name = "connect_public_write"
+harness = false
+
+[[test]]
 name = "connect_public_write_core"
 harness = false
 

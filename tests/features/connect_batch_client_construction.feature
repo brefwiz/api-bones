@@ -30,7 +30,7 @@ Feature: Platform batch client construction
   Scenario: An explicitly anonymous client sends no ambient credentials
     Given the organization "acme" has widgets "w1,w2"
     And the caller is "ada" of organization "acme"
-    When an explicitly anonymous platform client batch-gets "w1,w2" carrying an ambient cookie
+    When an explicitly anonymous platform client batch-gets "w1,w2" carrying an ambient cookie and proxy credential
     Then anonymous batch requests omit credentials
     And every position fails with "unauthenticated"
 

@@ -22,6 +22,7 @@ import { createConnectTransport, createGrpcWebTransport } from "@connectrpc/conn
 
 import { preparedTransport, preparationMetadata, preparationBoundary, preparationAttempt, preparationAuth, preparationSession, anonymousSession, type SessionSource } from "./platform-client.js";
 export { createPlatformClient, anonymousSession, type SessionSource, type SessionSnapshot } from "./platform-client.js";
+export { createPublicWriteTransport, type PublicWriteTransportOptions } from "./public-write.js";
 export { localeInterceptor, setLocaleSource, type LocaleSource } from "./locale.js";
 import type { BackoffOptions } from "./backoff.js";
 import {
@@ -41,6 +42,7 @@ import {
 } from "./retry.js";
 import { pageShared } from "./page-state.js";
 import { CSRF_HEADER, csrfReplayToken } from "./csrf.js";
+import { anonymous, classifiedFetch } from "./anonymous-fetch.js";
 import { makePreconditionInterceptor } from "./precondition.js";
 import { SDK_HEADER } from "./sdk-client.js";
 import { SDK_CLIENT_BROWSER } from "./generated/package-version.generated.js";
@@ -292,43 +294,6 @@ function encodedConnectGetUrlBytes<I extends DescMessage, O extends DescMessage>
   return new TextEncoder().encode(`${createMethodUrl(baseUrl, method)}${query}`).byteLength;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/**
- * Fetch with the given credentials mode, and classify transport failures as
- * Connect errors.
- *
- * Without the catch, a network-level failure escapes as a raw fetch TypeError,
- * so callers see an opaque exception instead of a Connect code and cannot tell
- * "server said no" from "server unreachable". Abort and timeout map to
- * Canceled; everything else is Unavailable.
- */
-function classifiedFetch(
-  fetchImpl: typeof globalThis.fetch,
-  credentials: RequestCredentials,
-): typeof globalThis.fetch {
-  return async (input, init) => {
-    try {
-      const anonymousHeaders = credentials === "omit" ? new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)) : undefined;
-      if (anonymousHeaders) for (const name of ["authorization", "brefwiz-relayed-credential", "cookie", CSRF_HEADER]) anonymousHeaders.delete(name);
-      return await fetchImpl(input, {
-        ...init,
-        credentials,
-        ...(anonymousHeaders ? { headers: anonymousHeaders } : {}),
-        cache: init?.method === "GET" && credentials === "include" ? "no-cache" : init?.cache,
-      });
-    } catch (error) {
-      if (isRecord(error) && (error.name === "AbortError" || error.name === "TimeoutError")) {
-        const message = typeof error.message === "string" ? error.message : "request canceled";
-        throw new ConnectError(message, Code.Canceled, undefined, undefined, error);
-      }
-      throw ConnectError.from(error, Code.Unavailable);
-    }
-  };
-}
-
 /** The session-bearing path: the opaque session cookie goes with every call. */
 function withCredentials(fetchImpl: typeof globalThis.fetch): typeof globalThis.fetch {
   return classifiedFetch(fetchImpl, "include");
@@ -338,16 +303,6 @@ function withCredentials(fetchImpl: typeof globalThis.fetch): typeof globalThis.
 function languageOnly(header: HeadersInit | undefined): HeadersInit | undefined {
   const language = new Headers(header).get("accept-language");
   return language === null ? undefined : { "accept-language": language };
-}
-
-/**
- * The public lane's path: nothing that identifies the caller -- no cookie, no
- * stored credential, and no header but `Accept-Language`, which a
- * cross-origin browser sends without asking permission first. Its answers are
- * shared-cacheable, so the browser cache is left to honour them.
- */
-function anonymous(fetchImpl: typeof globalThis.fetch): typeof globalThis.fetch {
-  return classifiedFetch(fetchImpl, "omit");
 }
 
 /**

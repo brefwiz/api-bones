@@ -63,3 +63,38 @@ Feature: The caller's half of an anonymous public write
       | resource_exhausted  | envelope.v1.PublicWriteProofRequired |
       | invalid_argument    | envelope.v1.PublicWriteProofRequired |
       | failed_precondition | other.v1.Detail                      |
+
+  @state:happy
+  Scenario Outline: A trusted declaration is indexed with its fields and its default work
+    Given a method policy declaring a "<kind>" public write with organization field "orgId" and idempotency key field "<key>"
+    When the core reads the public write policy
+    Then the method needs <bits> bits of work
+    And the method's organization field is "orgId"
+    And the method's idempotency key field is "<key>"
+
+    Examples:
+      | kind       | key        | bits |
+      | SUBMISSION | requestKey | 18   |
+      | SIGNAL     | requestKey | 16   |
+      | TOKEN_READ |            | 0    |
+
+  @state:error
+  Scenario Outline: A declaration that cannot be trusted grants no method
+    Given a method policy declaring a "<kind>" public write with organization field "orgId" and idempotency key field "<key>"
+    And the declaration names <bits> bits of work
+    And the policy also declares a trusted public write
+    When the core reads the public write policy
+    Then the policy grants no method
+
+    Examples:
+      | kind        | key        | bits |
+      | SUBMISSION  |            | 18   |
+      | TOKEN_READ  | requestKey | 0    |
+      | SIGNAL      | requestKey | 25   |
+      | UNSPECIFIED | requestKey | 16   |
+
+  @state:error
+  Scenario: A policy of a schema the core does not know is refused
+    Given a method policy at schema version 999
+    When the core reads the public write policy
+    Then the policy is refused for an unsupported schema

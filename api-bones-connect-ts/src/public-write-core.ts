@@ -45,6 +45,89 @@ function firstString(bytes: Uint8Array): string {
   return value;
 }
 
+/** What a caller needs to send one public write. */
+export interface PublicWriteMethod {
+  /** The JSON name of the request field holding the organization. */
+  organizationJsonName: string;
+  /** The JSON name of the request field holding the idempotency key; empty when the method is keyless. */
+  idempotencyKeyJsonName: string;
+  /** Leading zero bits of the proof the method is first sent with; 0 means it is sent without one. */
+  difficultyBits: number;
+}
+
+/** The methods a method policy declares as public writes, by RPC path with its leading slash. */
+export interface PublicWritePolicyIndex {
+  methods: Record<string, PublicWriteMethod>;
+}
+
+function readPublicWriteMethod(bytes: Uint8Array): PublicWriteMethod {
+  const reader = new BinaryReader(bytes);
+  const method = { organizationJsonName: "", idempotencyKeyJsonName: "", difficultyBits: 0 };
+  while (reader.pos < reader.len) {
+    const [field, wireType] = reader.tag();
+    if (field === 1) method.organizationJsonName = reader.string();
+    else if (field === 2) method.idempotencyKeyJsonName = reader.string();
+    else if (field === 3) method.difficultyBits = reader.uint32();
+    else reader.skip(wireType);
+  }
+  return method;
+}
+
+/** The typed code of the `bones.sdk.v1.CallError` an export threw. */
+function coded(thrown: unknown): unknown {
+  if (!(thrown instanceof Uint8Array)) return thrown;
+  const reader = new BinaryReader(thrown);
+  let code = "";
+  let message = "";
+  while (reader.pos < reader.len) {
+    const [field, wireType] = reader.tag();
+    if (field === 1) code = reader.string();
+    else if (field === 5) message = reader.string();
+    else reader.skip(wireType);
+  }
+  return Object.assign(new Error(message || code), { code });
+}
+
+/**
+ * The public writes a generated method policy (`connect-method-policy.json`, as
+ * text or as the parsed document) declares, with defaults and the difficulty cap
+ * applied. A document with a declaration that cannot be trusted grants none.
+ * Rejects with `code` `UNSUPPORTED_POLICY_SCHEMA` when its `schemaVersion` is
+ * missing or unknown.
+ */
+export async function publicWritePolicy(policy: unknown): Promise<PublicWritePolicyIndex> {
+  const core = await load();
+  const document = typeof policy === "string" ? policy : (JSON.stringify(policy) ?? "null");
+  const writer = new BinaryWriter();
+  writer.tag(1, 2).string(document);
+  let answer: Uint8Array;
+  try {
+    answer = core.api_bones__public_write__public_write_policy(writer.finish());
+  } catch (thrown) {
+    throw coded(thrown);
+  }
+  const reader = new BinaryReader(answer);
+  const methods: Record<string, PublicWriteMethod> = {};
+  while (reader.pos < reader.len) {
+    const [field, wireType] = reader.tag();
+    if (field !== 1) {
+      reader.skip(wireType);
+      continue;
+    }
+    const entry = new BinaryReader(reader.bytes());
+    let rpc = "";
+    let method = readPublicWriteMethod(new Uint8Array());
+    while (entry.pos < entry.len) {
+      const [entryField, entryType] = entry.tag();
+      if (entryField === 1) rpc = entry.string();
+      else if (entryField === 2) method = readPublicWriteMethod(entry.bytes());
+      else entry.skip(entryType);
+    }
+    methods[rpc] = method;
+  }
+  return { methods };
+}
+
 /** A new idempotency key. One per submission, kept across retries. */
 export async function publicWriteKey(): Promise<string> {
   const core = await load();
