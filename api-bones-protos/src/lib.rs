@@ -40,6 +40,7 @@
 //! The shapes match the proto/bones/v1/ directory in the api-bones
 //! repo. See the README for the canonical schema inventory.
 
+pub mod agent_disclosure;
 pub mod delegation_templates;
 pub mod docs_public;
 pub mod error_args;
@@ -564,7 +565,12 @@ mod tests {
             ),
             (
                 "message McpProjection {",
-                &["reserved 1;", "reserved \"shape\";", "string title = 2;"][..],
+                &[
+                    "reserved 1;",
+                    "reserved \"shape\";",
+                    "string title = 2;",
+                    "bool additive = 3;",
+                ][..],
             ),
         ] {
             let msg = body
@@ -676,8 +682,37 @@ mod tests {
             "bool permission_key = 5102385;",
             "bool omit_from_print = 5102387;",
             "bool translatable = 5102388;",
+            "AgentDisclosure agent_disclosure = 5102390;",
             "bool output_only = 5102379;",
             "repeated ErrorArgDeclaration error_args = 5102380;",
+        ] {
+            assert!(body.contains(line), "annotations.proto missing `{line}`");
+        }
+    }
+
+    /// The rules a checker and the MCP projection apply to agent disclosure
+    /// are stated in the shipped file, the one place both read them from.
+    #[test]
+    fn annotations_proto_states_the_agent_disclosure_rules() {
+        let body = std::str::from_utf8(ANNOTATIONS_PROTO).expect("utf8");
+        for line in [
+            "Field option number 5102390 reserved for FieldOptions.agent_disclosure.",
+            "`{}`, `requires: \"\"` and `open: false` declare nothing",
+            "//   M1. a reached field is unclassified, as C1 defines it;",
+            "//   M2. a reached DATA_CLASSIFICATION_CONFIDENTIAL field declares no",
+            "or DATA_CLASSIFICATION_RESTRICTED for a field that must never be",
+            "//   M3. a reached DATA_CLASSIFICATION_RESTRICTED field carries",
+            "//   M4. a reached field's `requires` names a scope the service does not declare",
+            "//   M5. a reached field is `debug_redact`.",
+            "// and may not set `additive`.",
+            "//                          must be empty unless the delegation's operations",
+            "//                          include that scope, or the call is refused.",
+            "// At run time, on a delegated call, the serving side hides every RESTRICTED",
+            "// field, every unclassified field, every CONFIDENTIAL field that declares no",
+            "// `agent_disclosure`, and every `requires` field whose scope the delegation",
+            "// lacks. It refuses the call when any reached request field among those is",
+            "// non-empty: a value the agent may not receive is a value it may not filter or",
+            "Illegal on a\n  // NO_SIDE_EFFECTS RPC.",
         ] {
             assert!(body.contains(line), "annotations.proto missing `{line}`");
         }
@@ -709,7 +744,7 @@ mod tests {
             numbers,
             [
                 5_102_360, 5_102_365, 5_102_368, 5_102_370, 5_102_372, 5_102_373, 5_102_377,
-                5_102_378, 5_102_383, 5_102_385, 5_102_387, 5_102_388
+                5_102_378, 5_102_383, 5_102_385, 5_102_387, 5_102_388, 5_102_390
             ]
         );
     }

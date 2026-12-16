@@ -349,6 +349,7 @@ Feature: Proto vocabulary shipped to contract authors
       | bones.v1.permission_key       | 5102385 |
       | bones.v1.default_roles        | 5102386 |
       | bones.v1.translatable         | 5102388 |
+      | bones.v1.agent_disclosure     | 5102390 |
 
   Scenario: Default roles are shipped vocabulary a product declares on a service
     Given a contract declaring the default role "billing:front-desk" labelled "Front desk" over "billing.orders, billing.payments"
@@ -387,11 +388,11 @@ Feature: Proto vocabulary shipped to contract authors
       | IMMUTABLE   |
       | INPUT_ONLY  |
 
-  Scenario: The MCP projection carries only the opt-in and a title
+  Scenario: The MCP projection carries a title and the additive hint
     Given a contract declaring a method with MCP title "Reserve a table"
     When the contract is compiled against the shipped files
     Then the method MCP title is "Reserve a table"
-    And the MCP projection has only the field "title"
+    And the MCP projection has exactly the fields "title, additive"
 
   Scenario: A contract setting the retired MCP shape does not compile
     Given a contract declaring a method with the retired MCP shape set

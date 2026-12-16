@@ -191,6 +191,17 @@ sdk_surfaces:
       rust:
         delivery: package
         packages: [api-bones-protos]
+  # What a contract declares for agents acting under a delegation: the field
+  # option `bones.v1.agent_disclosure`, `PermissionLabel.agent_disclosure` and
+  # `McpProjection.additive`, read back from a descriptor. The artefact is the
+  # shipped `bones/v1` proto, which no TypeScript package wraps as a reader --
+  # so this surface is Rust alone, the same way docs-public is.
+  agent-disclosure:
+    contract: tests/features/agent_disclosure.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones-protos]
   # The `admits` list of the method option `bones.v1.authz`, read back from a
   # descriptor: the scopes a handler reads to widen what it does. The artefact
   # is the shipped `bones/v1` proto, which no TypeScript package wraps as a

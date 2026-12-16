@@ -542,9 +542,14 @@
 // `bones.v1.mcp` opts one RPC into the MCP projection of the contract. An RPC
 // with no `mcp` option is not projected, and an RPC declaring
 // AUTHZ_KIND_PUBLIC is never projected. Name and description come from the
-// RPC and its comments; the option adds only an optional human title. The
-// shape of the call is not an MCP concern: `bones.v1.call_shape` declares it
-// once on the RPC and every projection reads that one declaration.
+// RPC and its comments; the option adds an optional human title and the
+// `additive` hint. The shape of the call is not an MCP concern:
+// `bones.v1.call_shape` declares it once on the RPC and every projection reads
+// that one declaration.
+//
+// A projected write is destructive to an MCP client unless its option sets
+// `additive`. An RPC declaring `idempotency_level = NO_SIDE_EFFECTS` is a read
+// and may not set `additive`.
 //
 // Usage:
 //
@@ -557,6 +562,75 @@
 //       option (bones.v1.mcp) = {};
 //     }
 //   }
+//
+// `bones.v1.agent_disclosure` declares what a field's data is to an agent: a
+// caller acting under a person's delegation, such as an MCP client. It does
+// not apply to a person's own session or to a workload acting as itself.
+// Field option number 5102390 reserved for FieldOptions.agent_disclosure.
+//
+//   `requires: "<scope>"`  the field is returned only when the delegation's
+//                          operations include that scope. A request field
+//                          must be empty unless the delegation's operations
+//                          include that scope, or the call is refused.
+//   `open: true`           the field is returned to agents as normal.
+//
+// `{}`, `requires: ""` and `open: false` declare nothing: each reads exactly as
+// the option being absent. A field that must never reach an agent is classified
+// DATA_CLASSIFICATION_RESTRICTED; there is no "never" value of this option.
+//
+// A scope that releases personal data is marked as a disclosure permission by
+// `PermissionLabel.agent_disclosure`, which carries the copy an administrator
+// reads before turning it on.
+//
+// Usage:
+//
+//   service GuestService {
+//     option (bones.v1.permission_labels) = {
+//       scope: "guest-contact:read",
+//       label: { text: "Guest contact details" },
+//       agent_disclosure: {
+//         text: { text: "Phone numbers of your guests" },
+//         data_destination_note: { text: "Sent to the AI provider that runs the agent" }
+//       }
+//     };
+//   }
+//
+//   message Guest {
+//     string id = 1 [
+//       (bones.v1.classification) = DATA_CLASSIFICATION_CONFIDENTIAL,
+//       (bones.v1.agent_disclosure) = { open: true }
+//     ];
+//     string phone = 2 [
+//       (bones.v1.classification) = DATA_CLASSIFICATION_CONFIDENTIAL,
+//       (bones.v1.agent_disclosure) = { requires: "guest-contact:read" }
+//     ];
+//     string medical_notes = 3 [(bones.v1.classification) = DATA_CLASSIFICATION_RESTRICTED];
+//   }
+//
+// The rules below belong to the static checks that run on the contract and to
+// the MCP projection, and both apply them identically. An RPC carrying
+// `bones.v1.mcp` is refused, with an error naming the field, when any item
+// holds. A field is reached when the RPC's request or response holds it, at
+// any depth.
+//   M1. a reached field is unclassified, as C1 defines it;
+//   M2. a reached DATA_CLASSIFICATION_CONFIDENTIAL field declares no
+//       `agent_disclosure`; `{}`, `requires: ""` and `open: false` count as
+//       none. The error names the fix: `requires: "<scope>"` to release the
+//       field under a permission, `open: true` to release it to every agent,
+//       or DATA_CLASSIFICATION_RESTRICTED for a field that must never be
+//       released;
+//   M3. a reached DATA_CLASSIFICATION_RESTRICTED field carries
+//       `agent_disclosure`, in any form: it can never be opened to agents;
+//   M4. a reached field's `requires` names a scope the service does not declare
+//       in `permission_labels`;
+//   M5. a reached field is `debug_redact`.
+//
+// At run time, on a delegated call, the serving side hides every RESTRICTED
+// field, every unclassified field, every CONFIDENTIAL field that declares no
+// `agent_disclosure`, and every `requires` field whose scope the delegation
+// lacks. It refuses the call when any reached request field among those is
+// non-empty: a value the agent may not receive is a value it may not filter or
+// match on.
 //
 // `bones.v1.call_shape` declares what kind of call an RPC is, in terms a
 // descriptor cannot express: a unary RPC and a client stream are fully
@@ -1135,6 +1209,15 @@ export declare type PermissionLabel = Message<"bones.v1.PermissionLabel"> & {
    * @generated from field: bones.v1.Label label = 2;
    */
   label?: Label | undefined;
+
+  /**
+   * Marks the scope as a disclosure permission: holding it releases personal
+   * data to agents, so an organization grants it only once an administrator
+   * has turned it on. Absent means the scope is not a disclosure permission.
+   *
+   * @generated from field: bones.v1.AgentDisclosureLabel agent_disclosure = 3;
+   */
+  agentDisclosure?: AgentDisclosureLabel | undefined;
 };
 
 /**
@@ -1142,6 +1225,69 @@ export declare type PermissionLabel = Message<"bones.v1.PermissionLabel"> & {
  * Use `create(PermissionLabelSchema)` to create a new message.
  */
 export declare const PermissionLabelSchema: GenMessage<PermissionLabel>;
+
+/**
+ * What an administrator reads before letting agents hold a disclosure
+ * permission.
+ *
+ * @generated from message bones.v1.AgentDisclosureLabel
+ */
+export declare type AgentDisclosureLabel = Message<"bones.v1.AgentDisclosureLabel"> & {
+  /**
+   * The data the permission releases.
+   *
+   * @generated from field: bones.v1.Label text = 1;
+   */
+  text?: Label | undefined;
+
+  /**
+   * Where that data goes once it is released.
+   *
+   * @generated from field: bones.v1.Label data_destination_note = 2;
+   */
+  dataDestinationNote?: Label | undefined;
+};
+
+/**
+ * Describes the message bones.v1.AgentDisclosureLabel.
+ * Use `create(AgentDisclosureLabelSchema)` to create a new message.
+ */
+export declare const AgentDisclosureLabelSchema: GenMessage<AgentDisclosureLabel>;
+
+/**
+ * What one field is to an agent acting under a person's delegation. An unset
+ * oneof, `requires: ""` and `open: false` declare nothing. See file header.
+ *
+ * @generated from message bones.v1.AgentDisclosure
+ */
+export declare type AgentDisclosure = Message<"bones.v1.AgentDisclosure"> & {
+  /**
+   * @generated from oneof bones.v1.AgentDisclosure.disclosure
+   */
+  disclosure: {
+    /**
+     * The scope the delegation's operations must include.
+     *
+     * @generated from field: string requires = 1;
+     */
+    value: string;
+    case: "requires";
+  } | {
+    /**
+     * The field is returned to agents as normal.
+     *
+     * @generated from field: bool open = 2;
+     */
+    value: boolean;
+    case: "open";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message bones.v1.AgentDisclosure.
+ * Use `create(AgentDisclosureSchema)` to create a new message.
+ */
+export declare const AgentDisclosureSchema: GenMessage<AgentDisclosure>;
 
 /**
  * One scope of a provided capability that no RPC requires and a broker
@@ -1386,6 +1532,15 @@ export declare type McpProjection = Message<"bones.v1.McpProjection"> & {
    * @generated from field: string title = 2;
    */
   title: string;
+
+  /**
+   * This write only adds state: it never changes or removes what already
+   * exists. Absent or false means the write may be destructive. Illegal on a
+   * NO_SIDE_EFFECTS RPC.
+   *
+   * @generated from field: bool additive = 3;
+   */
+  additive: boolean;
 };
 
 /**
@@ -2432,6 +2587,15 @@ export declare const omit_from_print: GenExtension<FieldOptions, boolean>;
  * @generated from extension: bool translatable = 5102388;
  */
 export declare const translatable: GenExtension<FieldOptions, boolean>;
+
+/**
+ * What an agent acting under a person's delegation may receive of this
+ * field, and may send in it. Absent means nothing is declared. See file
+ * header.
+ *
+ * @generated from extension: bones.v1.AgentDisclosure agent_disclosure = 5102390;
+ */
+export declare const agent_disclosure: GenExtension<FieldOptions, AgentDisclosure>;
 
 /**
  * This enum value is output-only: the service reports it, but no request

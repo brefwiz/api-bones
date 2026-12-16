@@ -27,6 +27,7 @@ macro_rules! empty_stream {
 }
 
 mod admitted_scopes;
+mod agent_disclosure;
 mod ambient_peer;
 mod anchored_peer;
 mod batch;
