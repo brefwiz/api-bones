@@ -12,7 +12,14 @@ import assert from "node:assert/strict";
 import { createClient } from "@connectrpc/connect";
 import { Given, Then, When, World } from "@cucumber/cucumber";
 
-import { Code, ConnectError, encodeErrorInfo, errorInfoOf, RateLimitedError } from "@brefwiz/api-bones-connect";
+import {
+  Code,
+  ConnectError,
+  encodeErrorInfo,
+  errorInfoOf,
+  MAX_THROTTLE_WAIT_MS,
+  RateLimitedError,
+} from "@brefwiz/api-bones-connect";
 import { configureConnectTransport } from "@brefwiz/api-bones-connect/web";
 
 import { unaryMethodFixture, unaryPolicyDoc } from "./support.ts";
@@ -57,6 +64,14 @@ Given(
   function (this: RateLimitWorld, refusals: number, retryAfter: string) {
     this.refusals = refusals;
     this.retryAfter = retryAfter;
+  },
+);
+
+Given(
+  "the server refuses it {int} times with a Retry-After 1 second past the published longest wait",
+  function (this: RateLimitWorld, refusals: number) {
+    this.refusals = refusals;
+    this.retryAfter = String(MAX_THROTTLE_WAIT_MS / 1000 + 1);
   },
 );
 
@@ -213,6 +228,17 @@ Then(
     assert.equal(this.served, false);
     assert.ok(this.error instanceof RateLimitedError);
     assert.equal(this.error.retryAfterMs, waitMs);
+    assert.equal(ConnectError.from(this.error).code, Code.ResourceExhausted);
+    assert.equal(this.arrivals.length, attempt);
+  },
+);
+
+Then(
+  "the throttled call is rejected as a rate limit after the published longest wait plus {int} ms on attempt {int}",
+  function (this: RateLimitWorld, extraMs: number, attempt: number) {
+    assert.equal(this.served, false);
+    assert.ok(this.error instanceof RateLimitedError);
+    assert.equal(this.error.retryAfterMs, MAX_THROTTLE_WAIT_MS + extraMs);
     assert.equal(ConnectError.from(this.error).code, Code.ResourceExhausted);
     assert.equal(this.arrivals.length, attempt);
   },

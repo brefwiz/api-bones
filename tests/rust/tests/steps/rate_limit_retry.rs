@@ -18,7 +18,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use api_bones::connect::{ErrorInfo, ThrottleRetryTransport, error_info, with_error_info};
+use api_bones::connect::{
+    ErrorInfo, MAX_THROTTLE_WAIT, ThrottleRetryTransport, error_info, with_error_info,
+};
 use api_bones_batch::{Batched, CallHeaders};
 use api_bones_contract_rust::compressing_peer::serve_compressing;
 use api_bones_contract_rust::{
@@ -390,6 +392,17 @@ fn given_refuses_with(world: &mut RateLimitWorld, refusals: usize, retry_after: 
     world.retry_after = Some(retry_after);
 }
 
+#[given(
+    expr = "the server refuses it {int} times with a Retry-After 1 second past the published longest wait"
+)]
+fn given_refuses_past_ceiling(world: &mut RateLimitWorld, refusals: usize) {
+    given_refuses_with(
+        world,
+        refusals,
+        (MAX_THROTTLE_WAIT.as_secs() + 1).to_string(),
+    );
+}
+
 #[given(expr = "the server refuses it {int} times with a Retry-After date {int} seconds ahead")]
 fn given_refuses_with_date(world: &mut RateLimitWorld, refusals: usize, ahead: u64) {
     world.refused_attempts = refusals;
@@ -572,6 +585,20 @@ fn then_rate_limited(world: &mut RateLimitWorld, wait_ms: u64, attempt: usize) {
         .unwrap_or_else(|_| panic!("the retry-after {stated:?} is not whole seconds"));
     assert_eq!(stated * 1000, wait_ms);
     assert_eq!(lock(&world.arrivals).len(), attempt);
+}
+
+#[then(
+    expr = "the throttled call is rejected as a rate limit after the published longest wait plus {int} ms on attempt {int}"
+)]
+fn then_rate_limited_past_ceiling(world: &mut RateLimitWorld, extra_ms: u64, attempt: usize) {
+    assert_eq!(
+        world.outcome.as_ref().map(Result::is_err),
+        Some(true),
+        "the call was not rejected: {:?}",
+        world.outcome
+    );
+    let wait_ms = u64::try_from(MAX_THROTTLE_WAIT.as_millis()).expect("the ceiling fits u64");
+    then_rate_limited(world, wait_ms + extra_ms, attempt);
 }
 
 #[then(expr = "the rejection carries the error code {string}")]

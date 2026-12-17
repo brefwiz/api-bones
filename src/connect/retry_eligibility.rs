@@ -98,9 +98,12 @@ pub const fn retries_for(idempotency: Idempotency) -> u8 {
 /// retry, so a call is never attempted more than `max(retries, 3) + 1` times.
 pub(super) const THROTTLE_RETRIES: u8 = 3;
 
-/// The longest server-named wait a call sits out. A longer retry-after
-/// returns the refusal to the caller, who owns the decision to wait that long.
-const MAX_THROTTLE_WAIT: Duration = Duration::from_secs(5);
+/// The longest server-named wait a call sits out: 5 seconds.
+///
+/// A longer retry-after returns the refusal to the caller, who owns the
+/// decision to wait that long. Equals `MAX_THROTTLE_WAIT_MS` in
+/// `api-bones-connect-ts`.
+pub const MAX_THROTTLE_WAIT: Duration = Duration::from_secs(5);
 
 /// The first backoff step; each later step doubles it.
 const BACKOFF_BASE: Duration = Duration::from_millis(50);
@@ -796,6 +799,23 @@ mod tests {
                 .windows(2)
                 .any(|pair| pair[0].to_bits() != pair[1].to_bits())
         );
+    }
+
+    #[test]
+    fn the_published_throttle_ceiling_is_the_one_next_wait_enforces() {
+        let policy = backoff_policy(0);
+        assert!(next_wait(&policy, 0, MAX_THROTTLE_WAIT, None, 0.0).is_ok());
+        assert_eq!(
+            next_wait(
+                &policy,
+                0,
+                MAX_THROTTLE_WAIT + Duration::from_millis(1),
+                None,
+                0.0
+            ),
+            Err(Stop::TooLong)
+        );
+        assert_eq!(MAX_THROTTLE_WAIT, Duration::from_secs(5));
     }
 
     #[test]

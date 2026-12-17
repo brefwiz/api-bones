@@ -70,11 +70,11 @@ Feature: Connect waits out a rate-limit refusal
     Then the throttled call is rejected as a rate limit after 6000 ms on attempt 1
     And the rejection carries the error code "KEY_BUDGET_SPENT"
 
-  Scenario: A pushback longer than the longest wait is rejected without waiting
+  Scenario: A pushback longer than the published longest wait is rejected without waiting
     Given a throttled method declared "NO_SIDE_EFFECTS"
-    And the server refuses it 1 times with Retry-After "6"
-    When the throttled call is sent
-    Then the throttled call is rejected as a rate limit after 6000 ms on attempt 1
+    And the server refuses it 1 times with a Retry-After 1 second past the published longest wait
+    When the throttled call is sent through a generated client straight over the throttle retry transport
+    Then the throttled call is rejected as a rate limit after the published longest wait plus 1000 ms on attempt 1
 
   Scenario: A pushback named as an HTTP-date is handed back as the wait left until that date
     Given a throttled method declared "NO_SIDE_EFFECTS"
