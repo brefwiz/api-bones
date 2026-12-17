@@ -119,7 +119,7 @@ pub use retry_after::{
     with_retry_after,
 };
 pub use retry_eligibility::{
-    LocalPeerRefusal, connection_failure_as_unavailable, fetch_with_retry,
+    LocalPeerRefusal, MAX_THROTTLE_WAIT, connection_failure_as_unavailable, fetch_with_retry,
     is_connection_write_failure, is_local_peer_refusal, is_replayable_transport_failure,
     is_unprompted_retryable, retries_for,
 };
