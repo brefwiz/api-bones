@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [49.3.0] - 2026-12-17
+
+### Added
+
+- *(connect)* publish the throttle wait ceiling the call retries within
+
 ## [49.2.1] - 2026-12-16
 
 ### Other
