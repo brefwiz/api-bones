@@ -18,6 +18,7 @@ import {
   publicWriteProofDemand,
 } from "./public-write-core.js";
 import { anonymous } from "./anonymous-fetch.js";
+import { anonymousSession, inPreparation, preparedTransport } from "./platform-client.js";
 import { makeConnectionFailureNormalizer, rpcIdentity } from "./retry.js";
 
 export interface PublicWriteTransportOptions {
@@ -55,7 +56,9 @@ async function demandOf(error: unknown) {
 }
 
 /**
- * A Connect transport for `public_write` unary methods, for use with `createClient`. Every
+ * A Connect transport for `public_write` unary methods, for use with `createClient`, or with `createPlatformClient` and the
+ * generated platform clients built on it (it is bound to the anonymous session, so a read or paged call
+ * through such a client, and a batch of any method, is refused before anything is sent). Every
  * call is an anonymous JSON POST on the product's public lane, carrying the proof of work its
  * policy declares. Of the caller's headers only protocol negotiation, `accept-language`,
  * `origin` and `x-client-sdk` are sent. A method declaring an idempotency key is keyed (the key is minted when the
@@ -75,8 +78,13 @@ export function createPublicWriteTransport(options: PublicWriteTransportOptions)
     fetch: anonymous(options.fetch ?? globalThis.fetch.bind(globalThis)),
   });
 
-  return {
+  return preparedTransport({
     async unary(method, signal, timeoutMs, header, message, contextValues) {
+      // A batch asks its transport to prepare headers by making the call; a write cannot be probed,
+      // so it is refused before a key, a proof or a request exists.
+      if (inPreparation(contextValues)) {
+        throw new ConnectError("a public_write method cannot be batch-prepared", Code.Unimplemented);
+      }
       const rpc = rpcIdentity(method);
       const { methods } = await indexed.catch((error: unknown) => {
         const unsupported = (error as { code?: unknown }).code === "UNSUPPORTED_POLICY_SCHEMA";
@@ -134,5 +142,5 @@ export function createPublicWriteTransport(options: PublicWriteTransportOptions)
     stream() {
       throw new ConnectError("a public_write method is unary", Code.Unimplemented);
     },
-  };
+  }, anonymousSession);
 }

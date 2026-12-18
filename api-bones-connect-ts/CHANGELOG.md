@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- `createPublicWriteTransport` returns a prepared platform transport bound to the anonymous session, so `createPlatformClient` and the generated platform clients accept it instead of throwing `platform client requires a prepared platform transport`.
 - A `RateLimitedError` keeps the refusal's details, so `findDetails` reads them from the rejection, and `RetryEvent.error` hands `onRetry` the failed attempt's `ConnectError`.
 - The error renderer (`localize`, `violationsOf` and the catalog functions) loads nothing from `@connectrpc/connect` or `@bufbuild/protobuf` at run time, so a page that only renders errors bundles neither. A `ConnectError` from any copy of Connect is recognised as before.
 - A call refused for rate limiting (`resource_exhausted` with `Retry-After`) no longer gives up on a burst or holds for a whole window. Any call, whatever its idempotency, waits the server's pushback plus up to 25% jitter and is replayed without drawing on the retry budget, since a throttle is refused before the handler runs; a refusal without `Retry-After` is never replayed. Calls to the same origin queue behind one refusal instead of each being refused, and calls through a relative or absent base URL share one gate per transport. A pushback longer than `MAX_THROTTLE_WAIT_MS` (5 s) fails fast. Once attempts are spent the call rejects with the exported `RateLimitedError` (a `resource_exhausted` error carrying `retryAfterMs`), never `unauthenticated`. No configuration is required.
