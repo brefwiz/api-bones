@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import type { DescService, DescMethodUnary } from "@bufbuild/protobuf";
-import { Code, ConnectError, createClient, createContextKey, createContextValues, type Client, type Interceptor, type Transport } from "@connectrpc/connect";
+import { Code, ConnectError, createClient, createContextKey, createContextValues, type Client, type ContextKey, type Interceptor, type Transport } from "@connectrpc/connect";
 
 import { identityChanged, sourceUnanswered } from "./batch-primitives.js";
 import { batchedClient, type BatchedClient } from "./batch.js";
@@ -49,6 +49,8 @@ export function preparationMetadata(interceptor: Interceptor): Interceptor {
     return req => req.contextValues.get(preparation)?.phase === "dispatch" ? next(req) : run(req);
   };
 }
+/** Whether a call is a batch preparation or dispatch pass, which a transport that cannot capture headers must refuse. */
+export function inPreparation(contextValues?: { get<T>(key: ContextKey<T>): T }): boolean { return contextValues?.get(preparation) !== undefined; }
 export const preparationBoundary: Interceptor = next => async req => {
   const state = req.contextValues.get(preparation);
   if (state?.phase === "prepare") { state.headers = new Headers(req.header); throw captured; }

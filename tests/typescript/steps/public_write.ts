@@ -12,7 +12,7 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import { Given, Then, When, World } from "@cucumber/cucumber";
 
 import { publicWriteProof } from "@brefwiz/api-bones-connect";
-import { createPublicWriteTransport } from "@brefwiz/api-bones-connect/web";
+import { createPlatformClient, createPublicWriteTransport } from "@brefwiz/api-bones-connect/web";
 
 /** One request as the lane received it. */
 interface Sent {
@@ -42,6 +42,8 @@ interface WriteWorld extends World {
   /** The idempotency key the caller puts in its request, if any. */
   callerKey: string | undefined;
   failure: ConnectError | undefined;
+  /** The call goes through a platform client built over the transport, not the transport itself. */
+  platform: boolean;
 }
 
 const file = createFileRegistry(
@@ -157,6 +159,7 @@ function lane(world: WriteWorld, base: string, publicWrite?: Record<string, unkn
   world.unreachable = false;
   world.sent = [];
   world.failure = undefined;
+  world.platform = false;
   world.callerKey = undefined;
   world.organization = ORGANIZATION;
 }
@@ -297,6 +300,10 @@ Given(
   },
 );
 
+Given("it is used through a platform client", function (this: WriteWorld) {
+  this.platform = true;
+});
+
 async function call(world: WriteWorld, name: string): Promise<void> {
   const transport = createPublicWriteTransport({
     baseUrl: world.base,
@@ -305,13 +312,24 @@ async function call(world: WriteWorld, name: string): Promise<void> {
   });
   const key = world.callerKey === undefined ? {} : { idempotencyKey: world.callerKey };
   try {
-    await transport.unary(
-      method(name),
-      undefined,
-      undefined,
-      new Headers(world.callerHeaders),
-      create(method(name).input, { organizationId: world.organization, ...key }),
-    );
+    if (world.platform) {
+      const client = createPlatformClient(service, transport, world.policy as never) as unknown as Record<
+        string,
+        (request: unknown, options: { headers: Record<string, string> }) => Promise<unknown>
+      >;
+      await client[name.charAt(0).toLowerCase() + name.slice(1)]!(
+        { organizationId: world.organization, ...key },
+        { headers: world.callerHeaders },
+      );
+    } else {
+      await transport.unary(
+        method(name),
+        undefined,
+        undefined,
+        new Headers(world.callerHeaders),
+        create(method(name).input, { organizationId: world.organization, ...key }),
+      );
+    }
   } catch (error) {
     world.failure = ConnectError.from(error);
   }

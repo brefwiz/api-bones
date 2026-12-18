@@ -142,6 +142,11 @@ fn with_session(world: &mut World, base: String) {
     .into();
 }
 
+// A generated client over the transport is the Rust platform client: no registration stands
+// between them, so every scenario already calls through one.
+#[given(expr = "it is used through a platform client")]
+fn through_a_platform_client(_world: &mut World) {}
+
 #[given(expr = "the caller also sets the header {string} to {string}")]
 fn with_header(world: &mut World, name: String, value: String) {
     world.caller_headers.push((name, value));

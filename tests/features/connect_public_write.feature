@@ -21,6 +21,26 @@ Feature: Connect public writes reach the anonymous write lane
     And the write request carries no "x-product-flag" header
     And the write call succeeded
 
+  Scenario: A public write through a platform client is one anonymous POST with a proof
+    Given a public write transport for "https://app.example.com/shop" whose caller also sets a session credential
+    And the caller also sets the header "accept-language" to "fr"
+    And it is used through a platform client
+    When it calls "Join"
+    Then the write request is a POST to "https://app.example.com/public/shop/pkg.v1.PublicService/Join"
+    And the write request sends no credentials
+    And the write request carries a proof of work
+    And the write request carries no "authorization", "x-csrf-token" or "brefwiz-relayed-credential" header
+    And the write request carries the header "accept-language" set to "fr"
+    And the write call succeeded
+
+  @state:error
+  Scenario: A method that is not a public write is refused through a platform client before anything is sent
+    Given a public write transport for "https://app.example.com/shop" whose policy declares "Join" as an ordinary write
+    And it is used through a platform client
+    When it calls "Join"
+    Then the write call failed with "invalid_argument"
+    And the lane saw no request
+
   Scenario: A lane that demands a proof is answered once with the same key
     Given a public write transport for "https://app.example.com/shop" whose lane demands a proof the first time
     When it calls "Join"
