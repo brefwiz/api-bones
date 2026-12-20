@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.7] - 2026-12-20
+
+### Added
+
+- *(protos)* let an RPC admit a person relayed by the permission's owner
+
 ## [0.16.6] - 2026-12-16
 
 ### Other
