@@ -420,6 +420,7 @@ mod tests {
             "repeated DefaultRole default_roles = 5102386;",
             "string consumer_permission = 4;",
             "repeated string admits = 5;",
+            "bool owner_relayed_person = 6;",
             "McpProjection mcp = 5102359;",
             "string attr = 5102360;",
         ] {

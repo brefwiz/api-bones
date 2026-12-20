@@ -238,6 +238,10 @@ name = "admitted_scopes"
 harness = false
 
 [[test]]
+name = "owner_relayed_person"
+harness = false
+
+[[test]]
 name = "translatable_fields"
 harness = false
 

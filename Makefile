@@ -498,6 +498,7 @@ e2e-contract-rust: ## The Gherkin contracts of api-bones-contract-rust (gate-e2e
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_client_sdk_header
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test translatable_fields
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test admitted_scopes
+	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test owner_relayed_person
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test agent_disclosure
 
 # sdk-call-record comes first, so the generated suites exist and are tarred
