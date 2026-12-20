@@ -1441,8 +1441,9 @@ export declare type AuthzRule = Message<"bones.v1.AuthzRule"> & {
    * exactly one `permission_key` field on the request. Empty: none. It is
    * checked in addition to every `requires` scope and only narrows. A call
    * whose key resolves to no permission, or whose caller lacks it, is denied.
-   * Only a direct person call can hold it; relayed and acting calls are
-   * refused.
+   * A direct person call can hold it, and so can a person relayed by the
+   * service that owns the key when `owner_relayed_person` is set. Acting,
+   * delegated and every other relayed call is refused.
    *
    * @generated from field: string consumer_permission = 4;
    */
@@ -1455,6 +1456,19 @@ export declare type AuthzRule = Message<"bones.v1.AuthzRule"> & {
    * @generated from field: repeated string admits = 5;
    */
   admits: string[];
+
+  /**
+   * Also admit a person relayed, in one hop, by the service that owns the
+   * permission key: the relaying workload is the direct peer and the key's
+   * owner, the call stays in the person's organization, and the person (not
+   * the relaying service) holds `consumer_permission` and every `requires`
+   * scope. Legal only with a non-empty `requires` and a non-empty
+   * `consumer_permission`; a service declaring it without relay admission
+   * fails at startup. False: only a direct person call is admitted.
+   *
+   * @generated from field: bool owner_relayed_person = 6;
+   */
+  ownerRelayedPerson: boolean;
 };
 
 /**

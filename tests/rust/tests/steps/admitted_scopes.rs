@@ -5,12 +5,9 @@
 //! is read off the compiled method descriptor.
 
 use cucumber::{given, then, when};
-use prost_reflect::Value;
 
-use super::shipped_resolver::{CONTRACT, compiler};
+use super::authz_rule::{OPTION, compiled_rule, strings};
 use crate::world::AdmittedScopesWorld;
-
-const OPTION: &str = "bones.v1.authz";
 
 fn declare(world: &mut AdmittedScopesWorld, requires: &str, admits: &str) {
     world.source = format!(
@@ -33,37 +30,11 @@ fn given_admitting_nothing(world: &mut AdmittedScopesWorld, requires: String) {
     declare(world, &requires, "");
 }
 
-fn scopes(rule: &prost_reflect::DynamicMessage, field: &str) -> Vec<String> {
-    rule.get_field_by_name(field)
-        .unwrap_or_else(|| panic!("AuthzRule has no field {field}"))
-        .as_list()
-        .unwrap_or_else(|| panic!("AuthzRule.{field} is not a list"))
-        .iter()
-        .map(|scope| scope.as_str().expect("a string scope").to_owned())
-        .collect()
-}
-
 #[when("the authorization rule is read back from the compiled contract")]
 fn when_read(world: &mut AdmittedScopesWorld) {
-    let mut compiler = compiler(world.source.clone(), api_bones_protos::files());
-    compiler
-        .open_file(CONTRACT)
-        .unwrap_or_else(|e| panic!("contract failed to compile: {e}"));
-    let pool = compiler.descriptor_pool();
-    let extension = pool
-        .get_extension_by_name(OPTION)
-        .unwrap_or_else(|| panic!("no extension {OPTION}"));
-    let method = pool
-        .get_service_by_name("contract.v1.Bookings")
-        .and_then(|service| service.methods().next())
-        .expect("the declared method");
-    let options = method.options();
-    let value = options.get_extension(&extension);
-    let Value::Message(rule) = value.as_ref() else {
-        panic!("{OPTION} is not a message");
-    };
-    world.requires = scopes(rule, "requires");
-    world.admits = scopes(rule, "admits");
+    let rule = compiled_rule(world.source.clone(), api_bones_protos::files());
+    world.requires = strings(&rule, "requires");
+    world.admits = strings(&rule, "admits");
 }
 
 #[then(expr = "the rule requires exactly {string}")]

@@ -212,6 +212,17 @@ sdk_surfaces:
       rust:
         delivery: package
         packages: [api-bones-protos]
+  # `AuthzRule.owner_relayed_person` of the method option `bones.v1.authz`, read
+  # back from a descriptor: whether the method also admits a person relayed by
+  # the service that owns the consumer permission. The artefact is the shipped
+  # `bones/v1` proto, which no TypeScript package wraps as a reader -- so this
+  # surface is Rust alone, the same way admitted-scopes is.
+  owner-relayed-person:
+    contract: tests/features/owner_relayed_person.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones-protos]
   # The shared value messages `bones.v1.PostalAddress`,
   # `bones.v1.StructuredDataFragment` and `bones.v1.StructuredEvent` (the
   # event's typed twin: identity, timing, capacity, status, the series it

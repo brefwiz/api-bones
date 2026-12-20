@@ -1783,6 +1783,20 @@ pub struct AdmittedScopesWorld {
 
 brefwiz_cucumber_steps::refusal_ledger!(AdmittedScopesWorld, refusals);
 
+/// The contract a scenario declares, and what its method's rule says once read
+/// back. `None` until then, so no scenario passes on a default.
+#[derive(Debug, Default, cucumber::World)]
+pub struct OwnerRelayedPersonWorld {
+    pub source: String,
+    pub requires: Vec<String>,
+    pub consumer_permission: Option<String>,
+    pub owner_relayed_person: Option<bool>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
+}
+
+brefwiz_cucumber_steps::refusal_ledger!(OwnerRelayedPersonWorld, refusals);
+
 /// The contract a scenario declares, and its descriptors once compiled.
 #[derive(Debug, Default, cucumber::World)]
 pub struct AgentDisclosureWorld {
