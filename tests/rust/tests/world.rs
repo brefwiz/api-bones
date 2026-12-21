@@ -1333,9 +1333,68 @@ impl std::fmt::Debug for RootStoreWorld {
     }
 }
 
+/// The throttle-retry events a scenario's call emitted, as an operator's log
+/// pipeline would read them.
+#[derive(Debug, Clone)]
+pub struct ThrottleEvents(Arc<Mutex<Vec<BTreeMap<String, String>>>>);
+
+/// The events of the scenario now running; scenarios run one at a time.
+pub static CURRENT: Mutex<Option<ThrottleEvents>> = Mutex::new(None);
+
+impl Default for ThrottleEvents {
+    /// The events of a new scenario, which the installed subscriber now feeds.
+    fn default() -> Self {
+        let events = Self(Arc::default());
+        *CURRENT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(events.clone());
+        events
+    }
+}
+
+impl ThrottleEvents {
+    /// The events recorded so far, in emission order.
+    pub fn seen(&self) -> Vec<BTreeMap<String, String>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+struct EventFields<'a>(&'a mut BTreeMap<String, String>);
+
+impl tracing::field::Visit for EventFields<'_> {
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        self.0.insert(field.name().to_owned(), value.to_owned());
+    }
+
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn core::fmt::Debug) {
+        self.0.insert(field.name().to_owned(), format!("{value:?}"));
+    }
+}
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for ThrottleEvents {
+    fn on_event(&self, event: &tracing::Event<'_>, _: tracing_subscriber::layer::Context<'_, S>) {
+        if event.metadata().target() != "api_bones::connect::throttle_retry" {
+            return;
+        }
+        let mut fields = BTreeMap::new();
+        event.record(&mut EventFields(&mut fields));
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(fields);
+    }
+}
+
 /// The throttled service, the call sent to it and how the call ended.
 #[derive(Debug, Default, cucumber::World)]
 pub struct RateLimitWorld {
+    /// The `x-request-id` the refusal names, if any.
+    pub request_id: Option<String>,
+    /// The throttle-retry events the call emitted.
+    pub events: ThrottleEvents,
     pub idempotency: String,
     pub deadline_ms: Option<u64>,
     pub refused_attempts: usize,

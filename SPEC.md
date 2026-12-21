@@ -341,7 +341,9 @@ sdk_surfaces:
         packages: ["@brefwiz/api-bones-connect"]
   # `onRetry` is attached to the retry interceptor itself, and Rust has no
   # client interceptor pipeline for one to live in -- so this surface is TS
-  # alone, the same way connect-workload-identity is.
+  # alone, the same way connect-workload-identity is. Rust reports the same
+  # repeats as the `connect.throttle_retry` tracing event, answered by the
+  # connect-throttle-retry-event surface below.
   connect-retry-observability:
     contract: tests/features/connect_retry_observability.feature
     targets:
@@ -599,6 +601,15 @@ sdk_surfaces:
       rust:
         delivery: package
         packages: [api-bones, api-bones-transport]
+  # Each rate-limit repeat reported as a `connect.throttle_retry` tracing event.
+  # Rust alone: TypeScript reports its repeats through `onRetry`
+  # (connect-retry-observability).
+  connect-throttle-retry-event:
+    contract: tests/features/connect_throttle_retry_event.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones, api-bones-page, api-bones-batch]
   # A batch read through a generated client on the fleet transport. TypeScript
   # has no fleet client, so this surface is Rust alone.
   connect-batch-fleet-transport:

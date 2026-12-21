@@ -159,6 +159,38 @@ pub(super) fn no_jitter(refusal: api_bones_rt::NoRandomSource) -> ConnectError {
     ConnectError::failed_precondition(refusal.to_string())
 }
 
+/// The header a platform limiter names the refused request by.
+const REQUEST_ID: &str = "x-request-id";
+
+/// Say that a throttled call is about to wait and be sent again.
+///
+/// One `warn` event per repeat, emitted from the caller's own task so it
+/// carries the caller's span. `attempt` is the repeat being waited for,
+/// counted from one; `request_id` is the refusal's `x-request-id` when the
+/// limiter stated one. `procedure` is the called method when the path knows it.
+pub(super) fn note_throttle_retry(
+    procedure: Option<&str>,
+    attempt: u8,
+    server_wait: Duration,
+    wait: Duration,
+    headers: &http::HeaderMap,
+) {
+    let millis = |span: Duration| u64::try_from(span.as_millis()).unwrap_or(u64::MAX);
+    let request_id = headers
+        .get(REQUEST_ID)
+        .and_then(|value| value.to_str().ok());
+    tracing::warn!(
+        target: "api_bones::connect::throttle_retry",
+        event = "connect.throttle_retry",
+        procedure,
+        attempt = u64::from(attempt) + 1,
+        retry_after_ms = millis(server_wait),
+        wait_ms = millis(wait),
+        request_id,
+        "throttled; waiting before the call is sent again"
+    );
+}
+
 /// Run a Connect fetch through the retry policy.
 ///
 /// Two kinds of failure are retried, on one attempt count:
@@ -175,6 +207,10 @@ pub(super) fn no_jitter(refusal: api_bones_rt::NoRandomSource) -> ConnectError {
 /// retry-after longer than five seconds returns the refusal. A throttle handed
 /// back, for that or because its attempts are spent, carries the wait it named
 /// in its `retry-after` header as whole seconds, rounded up.
+///
+/// Every throttle repeat is announced by the same `warn` event as
+/// [`ThrottleRetryTransport`](super::ThrottleRetryTransport) emits, in the
+/// caller's task and span, without a `procedure` (the fetch names none).
 ///
 /// The fetch callback must check any captured identity before every send.
 ///
@@ -213,7 +249,8 @@ where
             Err(error) => error,
         };
         let server_wait = throttle_wait(&error);
-        let eligible = if server_wait.is_some() {
+        let throttled = server_wait.is_some();
+        let eligible = if throttled {
             attempt < THROTTLE_RETRIES
         } else {
             attempt < retries
@@ -230,6 +267,9 @@ where
             Err(Stop::PastDeadline) => return Err(past_deadline()),
             Err(Stop::TooLong) => return Err(handed_back(error, Some(server_wait))),
         };
+        if throttled {
+            note_throttle_retry(None, attempt, server_wait, wait, error.response_headers());
+        }
         api_bones_rt::sleep(wait).await;
         attempt += 1;
     }
@@ -389,6 +429,7 @@ mod tests {
     use api_bones_rt::Instant;
     use http::{HeaderMap, HeaderValue};
 
+    use super::super::test_capture as capture;
     use super::*;
 
     fn retry_after_headers(value: &str) -> HeaderMap {
@@ -903,5 +944,80 @@ mod tests {
         assert_eq!(refusal.to_string(), "this client refused the peer");
         assert_eq!(refusal.source().expect("cause").to_string(), "handshake");
         assert!(LocalPeerRefusal::new().source().is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn every_repeated_throttle_emits_one_event_in_the_callers_span() {
+        use tracing::Instrument as _;
+        let (events, _guard) = capture::Events::record();
+        let mut refused = throttled("1");
+        refused
+            .response_headers_mut()
+            .insert("x-request-id", HeaderValue::from_static("req-7"));
+        let script = vec![Err(refused), Err(throttled("2")), Ok(9)];
+        let (result, calls, _) = run(script, 0, None)
+            .instrument(tracing::info_span!("caller"))
+            .await;
+        assert_eq!(result.expect("replayed"), 9);
+        assert_eq!(calls, 3);
+        let seen = events.throttle_retries();
+        capture::assert_repeats_in_caller_span(&seen, None, ["1000", "2000"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nothing_is_emitted_when_no_throttle_is_repeated() {
+        let (events, _guard) = capture::Events::record();
+        let (result, _, _) = run(vec![Ok(1)], 2, None).await;
+        assert_eq!(result.expect("answered"), 1);
+        // An `Unavailable` repeat is not a throttle.
+        let (result, calls, _) = run(vec![Err(unavailable()), Ok(2)], 2, None).await;
+        assert_eq!(result.expect("retried"), 2);
+        assert_eq!(calls, 2);
+        // A throttle handed back, its wait too long, is never waited for.
+        let (result, calls, _) = run(vec![Err(throttled("6"))], 0, None).await;
+        assert_eq!(
+            result.expect_err("handed back").code,
+            ErrorCode::ResourceExhausted
+        );
+        assert_eq!(calls, 1);
+        assert!(events.throttle_retries().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_throttle_handed_back_after_the_last_repeat_is_not_announced_again() {
+        let (events, _guard) = capture::Events::record();
+        let script = (0..4).map(|_| Err(throttled("0"))).collect();
+        let (result, calls, _) = run(script, 0, None).await;
+        let error = result.expect_err("repeats spent");
+        assert_eq!(error.code, ErrorCode::ResourceExhausted);
+        assert_eq!(
+            error.response_headers().get(http::header::RETRY_AFTER),
+            Some(&HeaderValue::from_static("0"))
+        );
+        assert_eq!(calls, 4);
+        let attempts = events.throttle_attempts();
+        assert_eq!(attempts, ["1", "2", "3"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_throttle_repeat_refused_for_want_of_jitter_is_not_announced() {
+        let (events, _guard) = capture::Events::record();
+        let calls = AtomicUsize::new(0);
+        let result: Result<u32, ConnectError> = retry_drawing(
+            || {
+                calls.fetch_add(1, Ordering::SeqCst);
+                async { Err(throttled("0")) }
+            },
+            0,
+            None,
+            || Err(api_bones_rt::NoRandomSource),
+        )
+        .await;
+        assert_eq!(
+            result.expect_err("refused").code,
+            ErrorCode::FailedPrecondition
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert!(events.throttle_retries().is_empty());
     }
 }

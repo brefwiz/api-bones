@@ -28,11 +28,11 @@ use http::{HeaderValue, Method, Request, Response, StatusCode};
 use http_body::Body;
 use http_body_util::{BodyExt as _, Either, Full, Limited};
 
-use super::retry_eligibility::throttle_wait;
 use super::retry_eligibility::{
     Stop, THROTTLE_RETRIES, backoff_policy, next_wait, no_jitter, past_deadline, random_sample,
     state_whole_seconds,
 };
+use super::retry_eligibility::{note_throttle_retry, throttle_wait};
 use super::{ConnectCode, SendsThrough};
 
 /// The header a Connect client states its call's remaining time in.
@@ -67,6 +67,12 @@ const MAX_TIMEOUT_DIGITS: usize = 10;
 /// ingress limiter's page, say, or a body that does not unpack within the size
 /// cap), any other answer, any transport failure, and every streaming call
 /// pass through unchanged; a streaming request body is never buffered.
+///
+/// Each repeat is announced first by a `warn` event on target
+/// `api_bones::connect::throttle_retry` (`event = "connect.throttle_retry"`),
+/// emitted in the caller's task and span: `procedure`, `attempt` (from one),
+/// `retry_after_ms`, `wait_ms`, and the refusal's `x-request-id` as
+/// `request_id` when it carried one.
 ///
 /// Wrap it outermost, so every repeat passes through the wrapped transports
 /// again. A call made through an `api-bones-sdk` call type already retries a
@@ -226,6 +232,7 @@ where
     let (mut parts, body) = request.into_parts();
     let payload: Bytes = body.collect().await.map_err(T::Error::from)?.to_bytes();
     let deadline = stated_timeout(&parts).and_then(|timeout| started.checked_add(timeout));
+    let procedure = parts.uri.path().trim_start_matches('/').to_owned();
     let policy = backoff_policy(0);
     let mut attempt = 0_u8;
     loop {
@@ -244,6 +251,13 @@ where
             Err(Stop::PastDeadline) => return Err(T::Error::from(past_deadline())),
             Err(Stop::TooLong) => return Ok(handed_back(response, server_wait)),
         };
+        note_throttle_retry(
+            Some(&procedure),
+            attempt,
+            server_wait,
+            wait,
+            response.headers(),
+        );
         drop(response);
         api_bones_rt::sleep(wait).await;
         attempt += 1;
@@ -262,6 +276,7 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::{Arc, Mutex};
 
+    use super::super::test_capture::{self as capture, assert_repeats_in_caller_span};
     use super::*;
 
     type Body = Full<Bytes>;
@@ -510,6 +525,57 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_repeated_throttle_emits_an_event_in_the_callers_span() {
+        use tracing::Instrument as _;
+        let (events, _guard) = capture::Events::record();
+        let mut first = throttled("1");
+        first
+            .headers_mut()
+            .insert("x-request-id", HeaderValue::from_static("req-7"));
+        let script = Script::new(vec![first, throttled("0"), ok()]);
+        let response = send(&script, unary(None))
+            .instrument(tracing::info_span!("caller"))
+            .await
+            .expect("answered");
+        assert_eq!(response.status(), StatusCode::OK);
+        let seen = events.throttle_retries();
+        assert_repeats_in_caller_span(&seen, Some("pkg.v1.Svc/Charge"), ["1000", "0"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nothing_is_emitted_when_no_throttle_is_repeated() {
+        let (events, _guard) = capture::Events::record();
+        send(&Script::new(vec![ok()]), unary(None))
+            .await
+            .expect("answered");
+        // A throttle handed back for its long wait is never waited for.
+        let script = Script::new(vec![throttled("6")]);
+        send(&script, unary(None)).await.expect("answered");
+        // A throttle that would pass the deadline ends the call without a wait.
+        let script = Script::new(vec![throttled("3")]);
+        send(&script, unary(Some("500")))
+            .await
+            .expect_err("past the deadline");
+        // A streaming call is never repeated.
+        let script = Script::new(vec![throttled("0")]);
+        let stream = Request::post("http://svc.test/pkg.v1.Svc/Watch")
+            .header("content-type", "application/connect+proto")
+            .body(full_body(Bytes::from_static(b"frames")))
+            .expect("a request");
+        send(&script, stream).await.expect("answered");
+        assert!(events.throttle_retries().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_throttle_handed_back_after_the_last_repeat_is_not_announced_again() {
+        let (events, _guard) = capture::Events::record();
+        let script = Script::new((0..4).map(|_| throttled("0")).collect());
+        send(&script, unary(None)).await.expect("answered");
+        let attempts = events.throttle_attempts();
+        assert_eq!(attempts, ["1", "2", "3"]);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_wait_past_five_seconds_is_handed_back_without_sleeping() {
         let script = Script::new(vec![throttled("6")]);
         let started = api_bones_rt::Instant::now();
@@ -602,6 +668,16 @@ mod tests {
         .expect_err("no jitter source");
         assert_eq!(refused.code, ErrorCode::FailedPrecondition);
         assert_eq!(script.sent().len(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_repeat_refused_for_want_of_jitter_is_not_announced() {
+        let (events, _guard) = capture::Events::record();
+        let script = Script::new(vec![throttled("0")]);
+        send_throttled(script, unary(None), || Err(api_bones_rt::NoRandomSource))
+            .await
+            .expect_err("no jitter source");
+        assert!(events.throttle_retries().is_empty());
     }
 
     #[tokio::test(start_paused = true)]
