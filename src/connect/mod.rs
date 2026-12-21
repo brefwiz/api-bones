@@ -80,6 +80,8 @@ mod retry_eligibility;
 mod scoped;
 mod sends_through;
 pub mod stream_control;
+#[cfg(test)]
+mod test_capture;
 #[cfg(not(target_arch = "wasm32"))]
 mod throttle_retry;
 mod timestamp;

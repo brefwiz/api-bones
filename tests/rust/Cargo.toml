@@ -169,6 +169,10 @@ name = "connect_rate_limit_retry"
 harness = false
 
 [[test]]
+name = "connect_throttle_retry_event"
+harness = false
+
+[[test]]
 name = "connect_rate_limit_retry_transport"
 harness = false
 

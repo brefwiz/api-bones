@@ -30,7 +30,7 @@ use api_bones_contract_rust::{
     NumbersServiceExt, NumbersServiceLists, PageResponse, Widget, WidgetGets, WidgetsService,
     WidgetsServiceClient, WidgetsServiceExt,
 };
-use api_bones_page::{ListCall, PageError, PageErrorKind};
+use api_bones_page::{PageError, PageErrorKind};
 use api_bones_transport::HttpTransport;
 use connectrpc::client::{CallOptions, ClientConfig};
 use connectrpc::{
@@ -68,6 +68,7 @@ struct Throttle {
     retry_after: Option<String>,
     in_trailers: bool,
     error_code: Option<String>,
+    request_id: Option<String>,
     arrivals: Arc<Mutex<Vec<Instant>>>,
 }
 
@@ -87,6 +88,12 @@ impl Throttle {
             headers.insert(
                 "retry-after",
                 http::HeaderValue::from_str(wait).expect("the contract states a header value"),
+            );
+        }
+        if let Some(id) = &self.request_id {
+            headers.insert(
+                "x-request-id",
+                http::HeaderValue::from_str(id).expect("the contract states a header value"),
             );
         }
         let mut refusal = ConnectError::resource_exhausted("slow down");
@@ -208,6 +215,7 @@ async fn serve(
         retry_after: world.retry_after.clone(),
         in_trailers: world.retry_after_in_trailers,
         error_code: world.error_code.clone(),
+        request_id: world.request_id.clone(),
         arrivals: world.arrivals.clone(),
     });
     let service = ConnectRpcService::new(router);
@@ -422,9 +430,44 @@ fn given_refuses_without(world: &mut RateLimitWorld, refusals: usize) {
     world.retry_after = None;
 }
 
+#[given(expr = "the refusal names the request id {string}")]
+fn given_request_id(world: &mut RateLimitWorld, id: String) {
+    world.request_id = Some(id);
+}
+
 #[given(expr = "the server compresses its refusals with {string}")]
 fn given_compresses(world: &mut RateLimitWorld, encoding: String) {
     world.refusal_encoding = Some(encoding);
+}
+
+/// Every item of the list method the scenario declared, read through the
+/// platform list call.
+async fn list_outcome(
+    client: &Batched<NumbersServiceClient<HttpTransport>>,
+    idempotency: &str,
+) -> Result<(), ConnectError> {
+    match idempotency {
+        "NO_SIDE_EFFECTS" => api_bones_page::ListCall::items(
+            client.list_no_side_effects(ListNoSideEffectsRequest::default()),
+        )
+        .try_collect::<Vec<_>>()
+        .await
+        .map(drop)
+        .map_err(refusal_of),
+        "IDEMPOTENT" => api_bones_page::ListCall::items(
+            client.list_idempotent(ListIdempotentRequest::default()),
+        )
+        .try_collect::<Vec<_>>()
+        .await
+        .map(drop)
+        .map_err(refusal_of),
+        "UNSPECIFIED" => api_bones_page::ListCall::items(client.list(ListRequest::default()))
+            .try_collect::<Vec<_>>()
+            .await
+            .map(drop)
+            .map_err(refusal_of),
+        other => panic!("the contract declares no method for idempotency {other}"),
+    }
 }
 
 #[when("the throttled call is sent")]
@@ -449,32 +492,19 @@ async fn when_sent(world: &mut RateLimitWorld) {
             }
             None => {
                 let client = numbers(world).await;
-                match world.idempotency.as_str() {
-                    "NO_SIDE_EFFECTS" => ListCall::items(
-                        client.list_no_side_effects(ListNoSideEffectsRequest::default()),
-                    )
-                    .try_collect::<Vec<_>>()
-                    .await
-                    .map(drop)
-                    .map_err(refusal_of),
-                    "IDEMPOTENT" => {
-                        ListCall::items(client.list_idempotent(ListIdempotentRequest::default()))
-                            .try_collect::<Vec<_>>()
-                            .await
-                            .map(drop)
-                            .map_err(refusal_of)
-                    }
-                    "UNSPECIFIED" => ListCall::items(client.list(ListRequest::default()))
-                        .try_collect::<Vec<_>>()
-                        .await
-                        .map(drop)
-                        .map_err(refusal_of),
-                    other => panic!("the contract declares no method for idempotency {other}"),
-                }
+                list_outcome(&client, &world.idempotency).await
             }
         });
         world.elapsed = started.elapsed();
     }
+}
+
+#[when("the throttled list call is sent")]
+async fn when_list_sent(world: &mut RateLimitWorld) {
+    let client = numbers(world).await;
+    let started = Instant::now();
+    world.outcome = Some(list_outcome(&client, &world.idempotency).await);
+    world.elapsed = started.elapsed();
 }
 
 #[when(
@@ -587,6 +617,16 @@ fn then_rate_limited(world: &mut RateLimitWorld, wait_ms: u64, attempt: usize) {
     assert_eq!(lock(&world.arrivals).len(), attempt);
 }
 
+#[then("the call ends with the refusal handed back")]
+fn then_refusal_handed_back(world: &mut RateLimitWorld) {
+    let handed_back = world
+        .outcome
+        .as_ref()
+        .and_then(|outcome| outcome.as_ref().err())
+        .map(|refusal| &refusal.code);
+    assert_eq!(handed_back, Some(&ErrorCode::ResourceExhausted));
+}
+
 #[then(
     expr = "the throttled call is rejected as a rate limit after the published longest wait plus {int} ms on attempt {int}"
 )]
@@ -687,4 +727,46 @@ async fn then_canceled(world: &mut RateLimitWorld, attempt: usize) {
         attempt,
         "the abandoned call was replayed after its wait"
     );
+}
+
+/// The `index`th (1-based) throttle-retry event the call emitted.
+fn throttle_event(
+    world: &RateLimitWorld,
+    index: usize,
+) -> std::collections::BTreeMap<String, String> {
+    let seen = world.events.seen();
+    seen.get(index - 1)
+        .unwrap_or_else(|| panic!("only {} throttle retry events were observed", seen.len()))
+        .clone()
+}
+
+#[then(expr = "{int} throttle retry event(s) observed")]
+fn then_event_count(world: &mut RateLimitWorld, count: usize) {
+    assert_eq!(world.events.seen().len(), count);
+}
+
+#[then(expr = "throttle retry event {int} states attempt {int} and a retry-after of {int} ms")]
+fn then_event_attempt(world: &mut RateLimitWorld, index: usize, attempt: u64, retry_after_ms: u64) {
+    let event = throttle_event(world, index);
+    assert_eq!(event["event"], "connect.throttle_retry");
+    assert_eq!(event["attempt"], attempt.to_string());
+    assert_eq!(event["retry_after_ms"], retry_after_ms.to_string());
+}
+
+#[then(expr = "throttle retry event {int} states a wait between {int} and {int} ms")]
+fn then_event_wait(world: &mut RateLimitWorld, index: usize, least_ms: u64, most_ms: u64) {
+    let wait: u64 = throttle_event(world, index)["wait_ms"]
+        .parse()
+        .expect("the wait is whole milliseconds");
+    assert!((least_ms..=most_ms).contains(&wait), "{wait} ms");
+}
+
+#[then(expr = "throttle retry event {int} names the request id {string}")]
+fn then_event_request_id(world: &mut RateLimitWorld, index: usize, id: String) {
+    assert_eq!(throttle_event(world, index).get("request_id"), Some(&id));
+}
+
+#[then(expr = "throttle retry event {int} names no request id")]
+fn then_event_no_request_id(world: &mut RateLimitWorld, index: usize) {
+    assert!(!throttle_event(world, index).contains_key("request_id"));
 }

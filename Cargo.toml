@@ -262,6 +262,7 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 http-body-util = "0.1"
 # The in-process HTTP/2 peer of the transport replay test refuses streams.
 h2 = "0.4"
+tracing-subscriber = { workspace = true }
 
 [[example]]
 name = "query_builder"
