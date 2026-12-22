@@ -401,7 +401,7 @@ pub(crate) fn gated_arm(
     client: &Client,
     export: &Export,
     refused: fn(&str, &str) -> String,
-    call: fn(&Contract, &str, &Client, &Export) -> anyhow::Result<String>,
+    call: impl FnOnce(&Contract, &str, &Client, &Export) -> anyhow::Result<String>,
 ) -> anyhow::Result<String> {
     match rows.missing(client, export) {
         Some(facet) => Ok(refused(

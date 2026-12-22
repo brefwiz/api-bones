@@ -128,6 +128,15 @@ fn a_list_is_walked_through_the_page_size_of_the_lane_and_batches_and_streams_ar
 }
 
 #[test]
+fn a_message_name_two_packages_share_is_spelled_through_its_own_namespace() {
+    let arm = lane().arm("api_bones__WidgetsClient__list_widget_parts");
+    assert!(
+        arm.contains(", W.contractSdkV1.WidgetPartSchema);"),
+        "{arm}"
+    );
+}
+
+#[test]
 fn an_abandonment_aborts_the_signal_the_awaited_call_passes_to_the_wrapper() {
     let lane = lane();
     let arm = lane.arm("api_bones__WidgetsClient__get_widget");
@@ -398,7 +407,7 @@ fn two_packages_are_driven_by_one_file_that_opens_one_sdk_of_both() {
         "if (raised(refused, \"FormatErrorOptionError\")) {",
         "if (raised(error, \"BonesError\")) return",
         "this.cl<Pkg1.SeedClient>(c).ready()",
-        "const a = fromBinary(W1.ClaimWidgetArgsSchema, c.args);",
+        "const a = fromBinary(W1.contractSdkV1.ClaimWidgetArgsSchema, c.args);",
         "this.cl<Pkg1.SeedClient>(c).claimWidget(this.hi(c, 0, hostSeedClaims), a.widgetId)",
         "function hostSeedClaims(ask: AskInterface): Pkg1.SeedClaims {",
         "  [\"api_bones__SeedClient__ready\", \"seeding\"]",
