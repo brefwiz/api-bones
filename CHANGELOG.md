@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [50.0.0] - 2026-12-22
+
+### Added
+
+- *(sdk-gen)* [**breaking**] build only the published TypeScript module on request
+
 ## [49.5.0] - 2026-12-21
 
 ### Added
