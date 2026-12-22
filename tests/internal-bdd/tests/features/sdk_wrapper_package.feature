@@ -37,7 +37,8 @@ Feature: A Layer 2 crate generates the wrapper of the package its manifest names
 
   An export marked `#[export(test_only)]` behind one `#[cfg(feature = "...")]`
   is gated: no published source of the package names it, and `build-ts` writes
-  it only to a `test-only/` entry that no `files` or `exports` entry reaches. A
+  it only to a `test-only/` entry that no `files` or `exports` entry reaches;
+  `build-ts --published-only` writes no such entry. A
   published artefact or a native binding that names a gated export fails the
   generation. The TypeScript test lane drives the test-only entry and calls
   the gated exports of the surfaces the package lists, and refuses one on a
@@ -75,6 +76,25 @@ Feature: A Layer 2 crate generates the wrapper of the package its manifest names
     When the wrapper is generated for the crate "alpha"
     Then every generation succeeded
     And the TypeScript client of the crate "alpha" declares 'export function echoFields(name: string, quantity: number, active: boolean, ratio: number, offset: bigint, note: string, grantTarget: { readonly case: "limit"; readonly value: number } | { readonly case: "serial"; readonly value: bigint }): EightFields'
+
+  @state:happy
+  Scenario: A parameter named after a reserved word is spelled with a trailing underscore
+    Given a service with the crate "alpha" published as "@acme/alpha"
+    And the contract of the crate "alpha" also declares
+      """
+      message JoinArgs { string class = 1; }
+      """
+    And the crate "alpha" has the source
+      """
+      #[client(surface = "s-alpha", proto = generated::acme::v1)]
+      pub mod tools {
+          #[export(sync)]
+          pub fn join(class: String) -> String { body() }
+      }
+      """
+    When the wrapper is generated for the crate "alpha"
+    Then every generation succeeded
+    And the TypeScript client of the crate "alpha" declares "export function join(class_: string): string"
 
   @state:happy
   Scenario: A crate that names a host SQL item declares pg as an optional peer
@@ -247,6 +267,13 @@ Feature: A Layer 2 crate generates the wrapper of the package its manifest names
     And no file the package publishes names "seededPageSize"
     And the test-only entry of the package names "seededPageSize"
     And the npm tarball of the package holds no test-only file
+
+  @state:happy
+  Scenario: A published-only build writes no test-only entry
+    Given the built wrapper of the test service
+    When the test service wrapper is built with "--published-only" into an empty package
+    Then every generation succeeded
+    And that package is built and holds no test-only entry
 
   @state:error
   Scenario: A feature condition on an unmarked export is refused

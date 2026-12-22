@@ -69,6 +69,10 @@ pub enum Wrapper {
         /// Cargo target directory of the wasm build
         #[arg(long, default_value = "target")]
         target_dir: PathBuf,
+        /// Build only what the package publishes, leaving out the test-only
+        /// entry
+        #[arg(long)]
+        published_only: bool,
     },
     /// Print the one package the SPEC declares for a uniffi-bound language
     Package {
@@ -114,7 +118,11 @@ pub fn cmd_wrapper(command: Wrapper) -> anyhow::Result<()> {
             )
         }
         Wrapper::Swift(args) => wrapper_swift::run(&args),
-        Wrapper::BuildTs { args, target_dir } => {
+        Wrapper::BuildTs {
+            args,
+            target_dir,
+            published_only,
+        } => {
             refuse_bindings(&args)?;
             build_ts::run_build(
                 &args.spec,
@@ -122,6 +130,7 @@ pub fn cmd_wrapper(command: Wrapper) -> anyhow::Result<()> {
                 &args.out,
                 &target_dir,
                 &args.descriptor,
+                published_only,
             )
         }
         Wrapper::Package { spec, language } => {

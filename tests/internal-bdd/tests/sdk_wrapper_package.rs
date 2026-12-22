@@ -26,6 +26,8 @@ struct WrapperWorld {
     /// A scratch directory holding one service: its SPEC, its crates and the
     /// output directory of each crate's wrapper.
     service: Option<Scratch>,
+    /// The package a published-only build writes.
+    published_only: Option<Scratch>,
     /// Each crate with the package its tracked manifest names.
     crates: BTreeMap<String, String>,
     /// The packages the SPEC lists, when it lists fewer than the crates name.
@@ -870,6 +872,53 @@ fn given_built(_world: &mut WrapperWorld) {
     );
 }
 
+/// The repository root, which the build of the test service runs in.
+const REPOSITORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+
+/// The package of the test service as a fresh checkout holds it: its tracked
+/// manifest, lockfile and size record. It is a direct child of the repository,
+/// so the runtime link the lockfile records resolves from it.
+fn empty_test_service_package(world: &mut WrapperWorld) -> PathBuf {
+    let package = Scratch::within(Path::new(REPOSITORY), ".published-only");
+    let out = package.path();
+    world.published_only = Some(package);
+    for file in ["package.json", "package-lock.json", "sdk-size.json"] {
+        fs::copy(Path::new(TEST_SERVICE_PACKAGE).join(file), out.join(file)).expect(file);
+    }
+    WrapperWorld::git(&out, &["init", "-q"]);
+    WrapperWorld::git(&out, &["add", "package.json"]);
+    out
+}
+
+#[when(expr = "the test service wrapper is built with {string} into an empty package")]
+fn when_built_with(world: &mut WrapperWorld, flag: String) {
+    let out = empty_test_service_package(world);
+    let output = generator_command()
+        .args(["wrapper", "build-ts", "--crate", "tests/l2", "--descriptor"])
+        .arg("api-bones-test-service-ts/dist/contract.binpb")
+        .arg("--out")
+        .arg(&out)
+        .arg(&flag)
+        .current_dir(REPOSITORY)
+        .output()
+        .expect("the generator runs");
+    world.outcomes.insert("published-only".to_owned(), output);
+}
+
+#[then("that package is built and holds no test-only entry")]
+fn then_no_test_only(world: &mut WrapperWorld) {
+    let out = world
+        .published_only
+        .as_ref()
+        .expect("a published-only build")
+        .path();
+    assert!(out.join("dist").is_dir(), "the package is not built");
+    assert!(
+        !out.join("test-only").exists(),
+        "a test-only entry was written"
+    );
+}
+
 #[then(expr = "no file the package publishes names {string}")]
 fn then_built_unnamed(_world: &mut WrapperWorld, word: String) {
     let files = published(Path::new(TEST_SERVICE_PACKAGE));
@@ -1016,12 +1065,36 @@ fn then_package_printed(world: &mut WrapperWorld, package: String) {
 #[then("every generation succeeded")]
 fn then_succeeded(world: &mut WrapperWorld) {
     for (name, output) in &world.outcomes {
-        assert!(
-            output.status.success(),
-            "{name}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(output.status.success(), "{name}: {}", failure_of(output));
     }
+}
+
+/// The exit status and errors of a failed generation on one line, ahead of the
+/// rest of its stderr without cargo's progress lines: a kept log holds only the
+/// first lines of a failed step.
+fn failure_of(output: &Output) -> String {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let lines: Vec<&str> = stderr
+        .lines()
+        .filter(|line| {
+            let line = line.trim_start();
+            !["Compiling ", "Downloading ", "Downloaded "]
+                .iter()
+                .any(|progress| line.starts_with(progress))
+        })
+        .collect();
+    let errors: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|line| line.to_ascii_lowercase().contains("err"))
+        .take(12)
+        .collect();
+    format!(
+        "{}; errors: {}\n{}",
+        output.status,
+        errors.join(" | "),
+        lines.join("\n")
+    )
 }
 
 #[then(expr = "the wrapper of the crate {string} is the package {string}")]

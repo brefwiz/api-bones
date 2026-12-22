@@ -74,3 +74,6 @@ api-bones-test-service-opener-ts/*
 !api-bones-test-service-opener-ts/l2-methods.json
 !api-bones-test-service-opener-ts/api-surface.d.ts
 !api-bones-test-service-opener-ts/sdk-size.json
+
+# The package the published-only build scenario writes, removed after it.
+/.published-only-*/
