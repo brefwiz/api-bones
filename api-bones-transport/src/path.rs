@@ -53,6 +53,22 @@ pub(crate) fn prove(
     now: UnixTime,
     algorithms: &[&dyn SignatureVerificationAlgorithm],
 ) -> Result<Vec<Vec<u8>>, Unproven> {
+    prove_through(presented, anchor, now, algorithms, &|_| true)
+}
+
+/// [`prove`], over paths whose every intermediate (DER) `admits_intermediate`
+/// accepts. A path holding a refused one is passed over for the next.
+///
+/// # Errors
+///
+/// [`Unproven`] when no such path verifies.
+pub(crate) fn prove_through(
+    presented: &[Vec<u8>],
+    anchor: &LiveAnchor,
+    now: UnixTime,
+    algorithms: &[&dyn SignatureVerificationAlgorithm],
+    admits_intermediate: &dyn Fn(&[u8]) -> bool,
+) -> Result<Vec<Vec<u8>>, Unproven> {
     let (leaf, rest) = presented
         .split_first()
         .ok_or(Unproven(webpki::Error::UnknownIssuer))?;
@@ -82,9 +98,13 @@ pub(crate) fn prove(
     };
     // A root's own path length is not in the trust anchor webpki keeps, so it
     // is enforced on each candidate path.
-    let within_root_path_len = |path: &webpki::VerifiedPath<'_>| {
+    let within_root_path_len = |path: &webpki::VerifiedPath<'_>| -> Result<(), webpki::Error> {
         let limit = reached(path).map_or(Some(0), |root| root.path_len);
-        admits_path_len(limit, path.intermediate_certificates().count())
+        admits_path_len(limit, path.intermediate_certificates().count())?;
+        path.intermediate_certificates()
+            .all(|cert| admits_intermediate(cert.der().as_ref()))
+            .then_some(())
+            .ok_or(webpki::Error::UnknownIssuer)
     };
     let verified = cert
         .verify_for_usage(

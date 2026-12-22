@@ -11,7 +11,9 @@
 //! [`PeerPin`](crate::PeerPin) is sent only over a presentation's connections
 //! that admit the pinned set, and refused without one. Its `authorization` is
 //! the value the pin carries and no other. An ambient transport, which keeps
-//! to the workload identity, refuses a presentation.
+//! to the workload identity, refuses a presentation. An operator transport,
+//! built with the `operator-credential` feature, is the one that sends an
+//! `authorization` of the caller's own to a peer under a caller's anchor.
 
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
@@ -247,6 +249,49 @@ impl HttpTransport {
         )
     }
 
+    /// Server-only TLS to a workload of the fleet for an operator who holds a
+    /// credential and no workload identity. It is the one constructor that
+    /// sends the request's `authorization` under a caller's anchor.
+    ///
+    /// The peer's chain leads to `anchor` and either its leaf names the URL
+    /// host and no intermediate of the path names a SPIFFE ID, or its leaf's
+    /// one URI subjectAltName is the SPIFFE ID `server_id` and a self-signed
+    /// certificate of `anchor` signed it directly. Any other peer under the
+    /// anchor is `PEER_IDENTITY_REFUSED`.
+    ///
+    /// Only `https://` URIs without userinfo to a workload of the fleet are
+    /// served, and the destination is checked as [`anchored`](Self::anchored)
+    /// checks it. `authorization` is optional, marked sensitive and never
+    /// logged. A request carrying a cookie, a relayed credential, a CSRF
+    /// token, a cookie jar, a client presentation or a pinned peer set is
+    /// refused before it is sent, as this client's own verdict. No client
+    /// certificate is offered and TLS sessions are never resumed. The
+    /// transport and its clones share no connection with any other transport.
+    /// Rotation is a new transport from the new anchor.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the process driver runtime, started on the first
+    /// construction, cannot start its threads.
+    #[cfg(feature = "operator-credential")]
+    #[must_use]
+    pub fn operator(anchor: &ServerAnchor, server_id: &str) -> Self {
+        driver::handle();
+        let (tcp, establishment) = Mode::Operator.bounds();
+        let connector =
+            Connector::operator(Arc::new(anchor.clone()), server_id, tcp, establishment);
+        Self {
+            mode: Mode::Operator,
+            anchoring: None,
+            presents_certificate: false,
+            bootstraps: false,
+            connections: Connections::Held(Arc::new(Pool::new(
+                connector,
+                Mode::Operator.lifecycle(),
+            ))),
+        }
+    }
+
     /// Server-only TLS to the one peer a caller without an identity yet has to
     /// reach, a workload of the fleet included: its chain leads to `anchor`
     /// and its leaf presents exactly one URI subjectAltName, equal to the
@@ -422,10 +467,47 @@ impl HttpTransport {
     /// The [`unidentified_refusal`] of a send to `uri` when the transport has
     /// no client certificate for it and is not a bootstrap one.
     fn unidentified(&self, uri: &Uri) -> Option<ConnectError> {
+        // An operator is no workload: its credential is what identifies it.
+        #[cfg(feature = "operator-credential")]
+        if self.mode == Mode::Operator {
+            return None;
+        }
         let host = uri
             .host()
             .filter(|_| !self.presents_certificate && !self.bootstraps)?;
         unidentified_refusal(uri.scheme_str().unwrap_or_default(), host)
+    }
+
+    /// Sets the headers a request leaves with in the transport's mode. Called
+    /// once the request has passed every refusal.
+    fn dress(&self, head: &mut http::request::Parts) {
+        head.headers
+            .entry(api_bones::sdk_client::SDK_CLIENT_HEADER)
+            .or_insert_with(|| http::HeaderValue::from_static(OWN_IDENTITY));
+        if self.mode == Mode::Anchored {
+            crate::strip_identifying(&mut head.headers);
+            // A pinned request is on an anchored send. Its pin is the only
+            // source of `authorization`, and the public lane sends none.
+            if let Some(value) = head
+                .extensions
+                .get::<PeerPin>()
+                .and_then(PeerPin::carried)
+                .filter(|_| crate::takes_session_path(&head.uri))
+            {
+                head.headers
+                    .insert(http::header::AUTHORIZATION, value.clone());
+            }
+        }
+        // Sensitive: printed as such and never indexed by HPACK.
+        #[cfg(feature = "operator-credential")]
+        if self.mode == Mode::Operator
+            && let http::header::Entry::Occupied(mut authorization) =
+                head.headers.entry(http::header::AUTHORIZATION)
+        {
+            authorization
+                .iter_mut()
+                .for_each(|value| value.set_sensitive(true));
+        }
     }
 
     /// The one anchored constructor every public one funnels into.
@@ -527,6 +609,14 @@ impl ClientTransport for HttpTransport {
         {
             return Box::pin(std::future::ready(Err(refusal)));
         }
+        // Before a presentation is handed on: an operator transport has no
+        // anchoring to judge one by.
+        #[cfg(feature = "operator-credential")]
+        if self.mode == Mode::Operator
+            && let Some(refusal) = refuse_beside_operator(&request)
+        {
+            return Box::pin(std::future::ready(Err(refusal)));
+        }
         // An anchored transport keeps to its own anchor and identity and
         // refuses a request presenting others; any other hands a presenting
         // request on whole, so it never leaves without the certificate.
@@ -584,24 +674,7 @@ impl ClientTransport for HttpTransport {
             return Box::pin(std::future::ready(Err(refusal)));
         }
         let (mut head, body) = request.into_parts();
-        head.headers
-            .entry(api_bones::sdk_client::SDK_CLIENT_HEADER)
-            .or_insert_with(|| http::HeaderValue::from_static(OWN_IDENTITY));
-        if self.mode == Mode::Anchored {
-            crate::strip_identifying(&mut head.headers);
-            // Past the checks above, a pinned request is on an anchored send.
-            // Its pin is the only source of `authorization`, and the public
-            // lane sends none.
-            if let Some(value) = head
-                .extensions
-                .get::<PeerPin>()
-                .and_then(PeerPin::carried)
-                .filter(|_| crate::takes_session_path(&head.uri))
-            {
-                head.headers
-                    .insert(http::header::AUTHORIZATION, value.clone());
-            }
-        }
+        self.dress(&mut head);
         let remaining = match deadline::bound(&mut head.headers, &head.extensions) {
             Ok(remaining) => remaining,
             Err(expired) => return Box::pin(std::future::ready(Err(expired))),
@@ -639,6 +712,8 @@ enum Mode {
     Anchored,
     #[cfg(feature = "ambient")]
     Ambient,
+    #[cfg(feature = "operator-credential")]
+    Operator,
     H2c,
 }
 
@@ -650,6 +725,8 @@ impl Mode {
             Self::Anchored => "anchored",
             #[cfg(feature = "ambient")]
             Self::Ambient => "ambient",
+            #[cfg(feature = "operator-credential")]
+            Self::Operator => "operator",
             Self::H2c => "h2c",
         }
     }
@@ -662,6 +739,8 @@ impl Mode {
             #[cfg(feature = "ambient")]
             Self::Ambient => Lifecycle::Pinned,
             Self::Tls | Self::Anchored | Self::H2c => Lifecycle::IdleClose,
+            #[cfg(feature = "operator-credential")]
+            Self::Operator => Lifecycle::IdleClose,
         }
     }
 
@@ -674,6 +753,8 @@ impl Mode {
             Self::Tls | Self::Anchored | Self::H2c => {
                 (DEFAULT_TCP_CONNECT_TIMEOUT, DEFAULT_ESTABLISHMENT_TIMEOUT)
             }
+            #[cfg(feature = "operator-credential")]
+            Self::Operator => (DEFAULT_TCP_CONNECT_TIMEOUT, DEFAULT_ESTABLISHMENT_TIMEOUT),
         }
     }
 
@@ -685,6 +766,10 @@ impl Mode {
         #[cfg(feature = "ambient")]
         if self == Self::Ambient {
             return refuse_outside_fleet(uri);
+        }
+        #[cfg(feature = "operator-credential")]
+        if self == Self::Operator {
+            return refuse_operator_url(uri);
         }
         if self == Self::Anchored {
             let authority = uri.authority().map_or("", |authority| authority.as_str());
@@ -726,6 +811,44 @@ fn refuse_outside_fleet(uri: &Uri) -> Option<ConnectError> {
     })
 }
 
+/// Refuses a URI that is not `https`, without userinfo, to a workload of the
+/// fleet.
+#[cfg(feature = "operator-credential")]
+fn refuse_operator_url(uri: &Uri) -> Option<ConnectError> {
+    let authority = uri.authority().map_or("", |authority| authority.as_str());
+    if let Err(refusal) = anchor::check_anchored_url(uri.scheme_str().unwrap_or(""), authority) {
+        return Some(refusal.into_error("an operator reaches a peer over https without userinfo"));
+    }
+    let in_fleet = uri
+        .host()
+        .is_some_and(|host| crate::identity::in_fleet_label(&host.to_ascii_lowercase()).is_some());
+    (!in_fleet).then(|| {
+        Refusal::PeerDestinationRefused
+            .into_error("an operator transport reaches a workload of the fleet alone")
+    })
+}
+
+/// The refusal of a request that carries, beside or instead of
+/// `authorization`, anything else that identifies a caller. It names no value
+/// of the request.
+#[cfg(feature = "operator-credential")]
+fn refuse_beside_operator(request: &Request<ClientBody>) -> Option<ConnectError> {
+    let (headers, extensions) = (request.headers(), request.extensions());
+    let carried = crate::IDENTIFYING
+        .iter()
+        .filter(|name| **name != "authorization")
+        .any(|name| headers.contains_key(*name))
+        || extensions.get::<crate::CookieJar>().is_some()
+        || extensions.get::<ClientPresentation>().is_some()
+        || extensions.get::<PeerPin>().is_some();
+    carried.then(|| {
+        ConnectError::failed_precondition(
+            "an operator transport sends no credential but authorization: the request carries another",
+        )
+        .with_source(api_bones::connect::LocalPeerRefusal::new())
+    })
+}
+
 #[cfg(all(test, feature = "ambient"))]
 #[path = "ambient_transport_tests.rs"]
 mod ambient_tests;
@@ -733,6 +856,114 @@ mod ambient_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "operator-credential")]
+    fn operator() -> HttpTransport {
+        let key = rcgen::KeyPair::generate().expect("key");
+        let mut params = rcgen::CertificateParams::new(Vec::new()).expect("params");
+        params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let root = params.self_signed(&key).expect("root").pem();
+        let anchor = ServerAnchor::from_pem(root.as_bytes()).expect("anchor");
+        HttpTransport::operator(&anchor, "spiffe://td/o/A/svc/peer")
+    }
+
+    #[cfg(feature = "operator-credential")]
+    fn call(uri: &str, header: (&str, &str)) -> Request<ClientBody> {
+        Request::post(uri)
+            .header(header.0, header.1)
+            .body(connectrpc::client::full_body(bytes::Bytes::new()))
+            .expect("request")
+    }
+
+    #[cfg(feature = "operator-credential")]
+    fn code_of(error: &ConnectError) -> String {
+        api_bones::connect::error_info(error)
+            .expect("info")
+            .code
+            .clone()
+    }
+
+    #[cfg(feature = "operator-credential")]
+    async fn failure(transport: &HttpTransport, request: Request<ClientBody>) -> ConnectError {
+        let Err(error) = transport.send(request).await else {
+            panic!("the request was sent");
+        };
+        error
+    }
+
+    #[cfg(feature = "operator-credential")]
+    #[tokio::test]
+    async fn an_operator_reaches_https_fleet_urls_without_userinfo_alone() {
+        let transport = operator();
+        for (uri, code) in [
+            ("http://peer:8443", "INSECURE_ANCHORED_PEER"),
+            ("https://user@peer:8443", "INSECURE_ANCHORED_PEER"),
+            ("https://peer.example.com:8443", "PEER_DESTINATION_REFUSED"),
+            ("https://192.0.2.1:8443", "PEER_DESTINATION_REFUSED"),
+            ("https://localhost:8443", "PEER_DESTINATION_REFUSED"),
+        ] {
+            let refused = transport
+                .preconnect(&uri.parse().expect("uri"))
+                .await
+                .expect_err(uri);
+            assert_eq!(code_of(&refused), code, "{uri}");
+        }
+        let fleet: Uri = "https://Peer.ns.svc:8443".parse().expect("uri");
+        assert!(Mode::Operator.refuse(&fleet).is_none());
+        assert!(transport.unidentified(&fleet).is_none());
+    }
+
+    #[cfg(feature = "operator-credential")]
+    #[tokio::test]
+    async fn an_operator_refuses_every_credential_but_authorization_before_it_dials() {
+        let transport = operator();
+        let uri = "https://no-such-operator-peer:8443/a.B/C";
+        let mut refused: Vec<Request<ClientBody>> =
+            ["cookie", "brefwiz-relayed-credential", crate::CSRF_HEADER]
+                .into_iter()
+                .map(|name| call(uri, (name, "value")))
+                .collect();
+        let mut jarred = call(uri, ("x-other", "value"));
+        jarred
+            .extensions_mut()
+            .insert(crate::CookieJar::new("https://no-such-operator-peer:8443").expect("jar"));
+        refused.push(jarred);
+        for request in refused {
+            let error = failure(&transport, request).await;
+            assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
+            assert!(
+                error.message.as_deref().is_some_and(|message| {
+                    message.starts_with("an operator transport sends no credential")
+                }),
+                "{error:?}"
+            );
+        }
+        // `authorization` passes the refusals and fails only at the dial.
+        let error = failure(&transport, call(uri, ("authorization", "value"))).await;
+        assert_eq!(error.code, connectrpc::ErrorCode::Unavailable, "{error:?}");
+    }
+
+    #[cfg(feature = "operator-credential")]
+    #[test]
+    fn an_operator_marks_its_authorization_sensitive() {
+        let transport = operator();
+        let (mut head, _) =
+            call("https://peer:8443/a.B/C", ("authorization", "value")).into_parts();
+        head.headers
+            .append(http::header::AUTHORIZATION, "other".parse().expect("value"));
+        transport.dress(&mut head);
+        let sent: Vec<_> = head
+            .headers
+            .get_all(http::header::AUTHORIZATION)
+            .iter()
+            .collect();
+        assert_eq!(sent.len(), 2);
+        assert!(sent.iter().all(|value| value.is_sensitive()));
+        assert_eq!(
+            format!("{transport:?}"),
+            r#"HttpTransport { mode: "operator", .. }"#
+        );
+    }
 
     #[test]
     fn debug_names_the_mode_only() {

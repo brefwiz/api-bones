@@ -220,11 +220,13 @@ pub(crate) fn refuse_leak<'a>(
     Ok(())
 }
 
-/// The script that puts the wasm module and its glue beside the compiled
-/// sources of the entry at `root`, empty or ending in `/`.
+/// The script that puts the wasm module, its glue and the glue's declarations
+/// beside the compiled sources of the entry at `root`, empty or ending in `/`.
+/// `tsc` emits no copy of a `.d.ts` input, and the compiled declarations name
+/// the glue's.
 pub(crate) fn copy_module_script(root: &str, glue: &str) -> String {
     format!(
-        "const fs=require('fs');for (const f of ['{glue}.js','{glue}_bg.wasm']) fs.copyFileSync('{root}{SOURCE_DIR}/'+f,'{root}dist/generated-l2/'+f);const s='{root}{SOURCE_DIR}/snippets';if(fs.existsSync(s))fs.cpSync(s,'{root}dist/generated-l2/snippets',{{recursive:true}})"
+        "const fs=require('fs');for (const f of ['{glue}.js','{glue}.d.ts','{glue}_bg.wasm']) fs.copyFileSync('{root}{SOURCE_DIR}/'+f,'{root}dist/generated-l2/'+f);const s='{root}{SOURCE_DIR}/snippets';if(fs.existsSync(s))fs.cpSync(s,'{root}dist/generated-l2/snippets',{{recursive:true}})"
     )
 }
 
@@ -3604,6 +3606,19 @@ mod tests {
     }
 
     #[test]
+    fn each_entry_is_built_with_its_glue_declarations() {
+        for root in ["", "test-only/"] {
+            let script = copy_module_script(root, "c");
+            assert!(
+                script.starts_with(
+                    "const fs=require('fs');for (const f of ['c.js','c.d.ts','c_bg.wasm']) "
+                ),
+                "{script}"
+            );
+        }
+    }
+
+    #[test]
     fn every_side_effect_the_manifest_lists_is_part_of_the_built_package() {
         let files = generated(WIDGETS, PROTO).expect("generated");
         let manifest: serde_json::Value =
@@ -3702,7 +3717,7 @@ mod tests {
                 "prebuild": VERSION_PRE_SCRIPT,
                 "pretest": VERSION_PRE_SCRIPT,
                 "pretypecheck": VERSION_PRE_SCRIPT,
-                "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs');for (const f of ['c.js','c_bg.wasm']) fs.copyFileSync('src/generated/'+f,'dist/generated-l2/'+f);const s='src/generated/snippets';if(fs.existsSync(s))fs.cpSync(s,'dist/generated-l2/snippets',{recursive:true})\""
+                "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs');for (const f of ['c.js','c.d.ts','c_bg.wasm']) fs.copyFileSync('src/generated/'+f,'dist/generated-l2/'+f);const s='src/generated/snippets';if(fs.existsSync(s))fs.cpSync(s,'dist/generated-l2/snippets',{recursive:true})\""
             },
             "dependencies": {
                 "@bufbuild/protobuf": PROTOBUF_ES_RANGE,

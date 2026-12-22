@@ -15,6 +15,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { After, Given, Then, When, World } from "@cucumber/cucumber";
 
 const GLUE = "api_bones_test_service_l2.js";
+const DECLARATIONS = "api_bones_test_service_l2.d.ts";
 const SNIPPET = join("snippets", "probe-0000", "inline0.js");
 const PACKAGE = join(
   dirname(fileURLToPath(import.meta.resolve("@brefwiz/api-bones-test-service-sdk"))),
@@ -69,4 +70,9 @@ Then(
 Then("the built package holds the snippet beside its module", function (this: BuildWorld) {
   const built = readFileSync(join(this.copy!, "dist/generated-l2", SNIPPET), "utf8");
   assert.equal(built, "export function probe() {}\n");
+});
+
+Then("the built package holds the glue declarations beside its module", function (this: BuildWorld) {
+  const built = readFileSync(join(this.copy!, "dist/generated-l2", DECLARATIONS), "utf8");
+  assert.equal(built, readFileSync(join(this.copy!, "src/generated", DECLARATIONS), "utf8"));
 });

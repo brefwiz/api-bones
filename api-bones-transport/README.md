@@ -23,8 +23,8 @@ A peer outside the host's root store is reached through
 or `HttpTransport::presenting(anchor, identity)`, which also presents a client
 certificate.
 
-A workload of the fleet is called only with a client certificate, with one
-exception: `HttpTransport::bootstrap(anchor, server_id)`, for the call a caller
+A workload of the fleet is called only with a client certificate, with two
+exceptions. The first is `HttpTransport::bootstrap(anchor, server_id)`, for the call a caller
 makes before it has an identity. It admits only the server whose leaf carries
 exactly the SPIFFE ID `server_id` and chains to `anchor`, serves `https` alone,
 refuses a request carrying `authorization`, a cookie, a relayed credential, a
@@ -32,6 +32,23 @@ CSRF token, a cookie jar, a client presentation or a pinned peer set, and shares
 no connection with any other transport. A browser refuses it.
 `HttpTransport::bootstrap_with(anchor, policy)` keeps all of that and admits the
 server by a `PeerPolicy` in place of the exact SPIFFE ID.
+
+The second is `HttpTransport::operator(anchor, server_id)`, behind the
+`operator-credential` feature, for a native operator tool that holds a
+credential and no workload identity. It is the only constructor that sends the
+request's `authorization` under a caller's anchor, marked sensitive. It serves
+`https` to a workload of the fleet alone and admits a server whose chain leads
+to `anchor` and either
+
+- whose leaf names the URL host, on a path with no intermediate that names a
+  SPIFFE ID, or
+- whose leaf carries exactly the SPIFFE ID `server_id` and is signed directly
+  by a self-signed certificate of `anchor`.
+
+Any other peer is `PEER_IDENTITY_REFUSED`. A request carrying a cookie, a
+relayed credential, a CSRF token, a cookie jar, a client presentation or a
+pinned peer set is refused before it is sent. It offers no client certificate,
+never resumes a TLS session and shares no connection with any other transport.
 
 ### A caller's peer policy
 

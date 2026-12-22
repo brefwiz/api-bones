@@ -496,10 +496,16 @@ sdk_surfaces:
   # host's `clientIdentity` is read again for every request, and a browser
   # refuses it `WORKLOAD_IDENTITY_UNAVAILABLE`; api-bones-sdk/tests/call_wasm.rs
   # covers those two hosts.
-  # `HttpTransport::bootstrap(anchor, server_id)` is the one exception: https
+  # The bootstrap and operator transports are the exceptions: they offer none.
+  # `HttpTransport::bootstrap(anchor, server_id)` is https
   # alone, one exact server SPIFFE ID built in, no credential of the caller,
   # connections of its own. `HttpTransport::bootstrap_with(anchor, policy)` is
   # the same under the caller's `PeerPolicy` in place of the exact SPIFFE ID.
+  # `HttpTransport::operator(anchor, server_id)` (feature `operator-credential`,
+  # native) is for an operator holding a credential and no identity: it sends
+  # `authorization`, and no other credential, to a workload of the fleet whose
+  # leaf names the URL host on a path with no intermediate naming a SPIFFE ID,
+  # or presents exactly `server_id` signed directly by a root of the anchor.
   # No other constructor admits such a call. `HttpTransport::preconnect` opens
   # a peer's connection ahead of its first request, under the same judgement.
   connect-anchored-peer:
