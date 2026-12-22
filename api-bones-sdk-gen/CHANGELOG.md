@@ -3,6 +3,12 @@
 All notable changes to `api-bones-sdk-gen` are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [27.1.0] - 2026-12-22
+
+### Added
+
+- *(transport)* operator-credential constructor; ship wasm glue declarations
+
 ## [27.0.1] - 2026-12-22
 
 ### Fixed
