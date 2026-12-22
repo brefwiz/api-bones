@@ -13,7 +13,9 @@
 //! An export behind `#[cfg(feature = "...")]` is no part of the package: a
 //! second module with those features on and its sources go to `test-only/`,
 //! which no `files` or `exports` entry reaches. A published module that
-//! carries one fails the build.
+//! carries one fails the build. That second module never ships, so it is built
+//! unoptimised ([`WASM_TEST_ONLY_PROFILE`], no `wasm-opt`), and
+//! `--published-only` leaves it out.
 //!
 //! The SHA-256 of the module as `wasm-opt` leaves it is stamped into the
 //! generated `init.ts`; the loader reads no digest of its own except when the
@@ -51,6 +53,42 @@ pub const WASM_PROFILE: [&str; 6] = [
     "profile.api-bones-wasm.panic=\"abort\"",
     "profile.api-bones-wasm.strip=true",
 ];
+
+/// The cargo profile the test-only module is built under.
+pub const WASM_TEST_ONLY_PROFILE_NAME: &str = "api-bones-wasm-test-only";
+
+/// The settings of [`WASM_TEST_ONLY_PROFILE_NAME`]: behaving as release does,
+/// with no optimisation and no LTO, since the module never ships.
+pub const WASM_TEST_ONLY_PROFILE: [&str; 6] = [
+    "profile.api-bones-wasm-test-only.inherits=\"release\"",
+    "profile.api-bones-wasm-test-only.opt-level=0",
+    "profile.api-bones-wasm-test-only.lto=\"off\"",
+    "profile.api-bones-wasm-test-only.codegen-units=16",
+    "profile.api-bones-wasm-test-only.panic=\"abort\"",
+    "profile.api-bones-wasm-test-only.strip=true",
+];
+
+/// How a module is compiled.
+struct Profile {
+    name: &'static str,
+    settings: &'static [&'static str],
+    /// Whether `wasm-opt -Oz` runs over the bound module.
+    shrink: bool,
+}
+
+/// The module the package ships.
+const PUBLISHED: Profile = Profile {
+    name: WASM_PROFILE_NAME,
+    settings: &WASM_PROFILE,
+    shrink: true,
+};
+
+/// The module of the test-only entry.
+const TEST_ONLY: Profile = Profile {
+    name: WASM_TEST_ONLY_PROFILE_NAME,
+    settings: &WASM_TEST_ONLY_PROFILE,
+    shrink: false,
+};
 
 /// The features rustc's `wasm32-unknown-unknown` output uses; `wasm-opt`
 /// rejects the module at validation without them.
@@ -164,7 +202,7 @@ pub struct Descriptors<'a> {
 }
 
 /// Builds the package of `krate` into `out` with the toolchain of this
-/// machine.
+/// machine; `published_only` leaves the test-only entry out.
 ///
 /// # Errors
 ///
@@ -177,6 +215,7 @@ pub fn run_build(
     out: &Path,
     target_dir: &Path,
     descriptor: &Path,
+    published_only: bool,
 ) -> anyhow::Result<()> {
     let contract = Contract::read(descriptor)?;
     let descriptor = std::path::absolute(descriptor)?;
@@ -190,6 +229,7 @@ pub fn run_build(
             contract: &contract,
             path: &descriptor,
         },
+        published_only,
     )
 }
 
@@ -239,24 +279,28 @@ fn disposed_class(line: &str) -> Option<&str> {
     (assigned.strip_suffix(".prototype.free;") == Some(class)).then_some(class)
 }
 
-/// Compiles the wasm module of `krate` with `features` on, binds it into
-/// `source` and optimises it; answers the digest of the module.
+/// Compiles the wasm module of `krate` under `profile` with `features` on,
+/// binds it into `source` and shrinks it when the profile says so; answers the
+/// digest of the module.
 fn module(
     tools: &dyn Tools,
     krate: &Path,
     target_dir: &Path,
     glue: &str,
+    profile: &Profile,
     features: &str,
     source: &Path,
 ) -> anyhow::Result<String> {
     tools.run(&Step {
         what: "cargo build for wasm32",
         program: "cargo",
-        args: ["build", "--profile", WASM_PROFILE_NAME]
+        args: ["build", "--profile", profile.name]
             .into_iter()
             .chain(
-                WASM_PROFILE
-                    .into_iter()
+                profile
+                    .settings
+                    .iter()
+                    .copied()
                     .flat_map(|setting| ["--config", setting]),
             )
             .chain([
@@ -277,7 +321,7 @@ fn module(
     })?;
     let wasm = target_dir
         .join("wasm32-unknown-unknown")
-        .join(WASM_PROFILE_NAME)
+        .join(profile.name)
         .join(format!("{glue}.wasm"));
     tools.run(&Step {
         what: "wasm-bindgen",
@@ -297,9 +341,17 @@ fn module(
     let script = source.join(format!("{glue}.js"));
     let written = String::from_utf8(tools.read(&script)?).context("the glue is not UTF-8")?;
     tools.write(&script, droppable(&written)?.as_bytes())?;
-    // A missing wasm-opt is a failed build, never a skipped step: the module
-    // that ships is the one the size probe built.
     let bound = source.join(format!("{glue}_bg.wasm"));
+    if profile.shrink {
+        shrink(tools, &bound)?;
+    }
+    Ok(sha256_hex(&tools.read(&bound)?))
+}
+
+/// Shrinks the module at `bound` in place. A missing wasm-opt is a failed
+/// build, never a skipped step: the module that ships is the one the size probe
+/// built.
+fn shrink(tools: &dyn Tools, bound: &Path) -> anyhow::Result<()> {
     tools.run(&Step {
         what: "wasm-opt",
         program: "wasm-opt",
@@ -308,14 +360,13 @@ fn module(
             .chain(WASM_OPT_FEATURES)
             .map(OsString::from)
             .chain([
-                bound.clone().into_os_string(),
+                bound.as_os_str().to_owned(),
                 OsString::from("-o"),
-                bound.clone().into_os_string(),
+                bound.as_os_str().to_owned(),
             ])
             .collect(),
         dir: None,
-    })?;
-    Ok(sha256_hex(&tools.read(&bound)?))
+    })
 }
 
 /// Builds the package of `krate` into `out`, running every external command
@@ -332,6 +383,7 @@ pub fn build(
     out: &Path,
     target_dir: &Path,
     descriptors: &Descriptors,
+    published_only: bool,
 ) -> anyhow::Result<()> {
     let Descriptors { contract, path } = descriptors;
     let mut package = wrapper_package::package_of(spec, krate, out)?;
@@ -341,6 +393,7 @@ pub fn build(
         krate,
         target_dir,
         &glue,
+        &PUBLISHED,
         "wasm,sdk-all",
         &out.join(SOURCE_DIR),
     )?;
@@ -397,17 +450,16 @@ pub fn build(
         .flat_map(|client| &client.exports)
         .filter_map(|export| export.gate.clone())
         .collect();
-    if !gates.is_empty() {
+    if !published_only && !gates.is_empty() {
         let features = gates.iter().fold("wasm,sdk-all".to_owned(), |all, gate| {
             format!("{all},{gate}")
         });
-        // The published module is bound by now, so this build may take its
-        // place in the target directory.
         package.wasm_sha256 = module(
             tools,
             krate,
             target_dir,
             &glue,
+            &TEST_ONLY,
             &features,
             &out.join(TEST_ONLY_DIR).join(SOURCE_DIR),
         )?;
@@ -620,12 +672,17 @@ mod tests {
                 contract: &crate::wrapper_common::testkit::contract(),
                 path: Path::new("/descriptor.binpb"),
             },
+            false,
         )
     }
 
     /// Builds a Layer 2 crate outside this workspace with one export behind the
     /// feature `seed`, answering the build and its output directory.
-    fn build_gated(tools: &Recorder, name: &str) -> (anyhow::Result<()>, PathBuf) {
+    fn build_gated(
+        tools: &Recorder,
+        name: &str,
+        published_only: bool,
+    ) -> (anyhow::Result<()>, PathBuf) {
         let root = scratch(name);
         let (krate, out) = (root.join("krate"), root.join("out"));
         std::fs::create_dir_all(krate.join("src")).expect("a crate");
@@ -667,6 +724,7 @@ mod tests {
                 contract: &crate::wrapper_common::testkit::contract(),
                 path: Path::new("/descriptor.binpb"),
             },
+            published_only,
         );
         (built, out)
     }
@@ -674,7 +732,7 @@ mod tests {
     #[test]
     fn a_gated_export_is_built_into_the_test_only_entry() {
         let tools = Recorder::new(None);
-        let (built, out) = build_gated(&tools, "gated");
+        let (built, out) = build_gated(&tools, "gated", false);
         built.expect("the build");
         let features: Vec<String> = tools
             .steps
@@ -738,10 +796,79 @@ mod tests {
             declarations: "export function svc__Widgets__seed_state(): string;",
             ..Recorder::new(None)
         };
-        let (built, out) = build_gated(&tools, "leaked");
+        let (built, out) = build_gated(&tools, "leaked", false);
         let refused = built.expect_err("leaked").to_string();
         assert!(refused.contains("`svc__Widgets__seed_state`"), "{refused}");
         assert!(!out.join(SOURCE_DIR).join("client.ts").exists());
+    }
+
+    #[test]
+    fn a_published_only_build_of_a_gated_crate_runs_one_cargo_build() {
+        let tools = Recorder::new(None);
+        let (built, out) = build_gated(&tools, "published-only", true);
+        built.expect("the build");
+        assert_eq!(
+            tools.whats(),
+            [
+                "cargo build for wasm32",
+                "wasm-bindgen",
+                "wasm-opt",
+                "npm ci",
+                "protoc-gen-es",
+                "npm run build",
+            ]
+        );
+        assert!(!out.join(TEST_ONLY_DIR).exists());
+    }
+
+    #[test]
+    fn a_published_only_build_still_refuses_a_leak() {
+        let tools = Recorder {
+            declarations: "export function svc__Widgets__seed_state(): string;",
+            ..Recorder::new(None)
+        };
+        let (built, _) = build_gated(&tools, "published-only-leaked", true);
+        let refused = built.expect_err("leaked").to_string();
+        assert!(refused.contains("`svc__Widgets__seed_state`"), "{refused}");
+    }
+
+    #[test]
+    fn only_the_published_module_is_optimised() {
+        let tools = Recorder::new(None);
+        let (built, _) = build_gated(&tools, "profiles", false);
+        built.expect("the build");
+        let steps = tools.steps.borrow();
+        let builds: Vec<Vec<String>> = steps
+            .iter()
+            .filter(|step| step.what == "cargo build for wasm32")
+            .map(|step| {
+                step.args
+                    .iter()
+                    .map(|arg| arg.to_string_lossy().into_owned())
+                    .collect()
+            })
+            .collect();
+        assert_eq!(builds.len(), 2);
+        for (build, (name, settings)) in builds.iter().zip([
+            (WASM_PROFILE_NAME, WASM_PROFILE),
+            (WASM_TEST_ONLY_PROFILE_NAME, WASM_TEST_ONLY_PROFILE),
+        ]) {
+            assert!(build.windows(2).any(|pair| pair == ["--profile", name]));
+            for setting in settings {
+                assert!(build.contains(&setting.to_owned()), "{setting}");
+            }
+        }
+        let shrunk: Vec<&OsString> = steps
+            .iter()
+            .filter(|step| step.what == "wasm-opt")
+            .filter_map(|step| step.args.last())
+            .collect();
+        assert_eq!(shrunk.len(), 1);
+        assert!(
+            !Path::new(shrunk[0])
+                .components()
+                .any(|part| part.as_os_str() == TEST_ONLY_DIR)
+        );
     }
 
     #[test]
@@ -829,7 +956,6 @@ mod tests {
                 "npm run build",
                 "cargo build for wasm32",
                 "wasm-bindgen",
-                "wasm-opt",
                 "protoc-gen-es of the test-only entry",
                 "the package version of the test-only entry",
                 "tsc of the test-only entry",
@@ -945,10 +1071,10 @@ mod tests {
             ("npm ci", 4),
             ("protoc-gen-es", 5),
             ("npm run build", 6),
-            ("protoc-gen-es of the test-only entry", 10),
-            ("the package version of the test-only entry", 11),
-            ("tsc of the test-only entry", 12),
-            ("the module of the test-only entry", 13),
+            ("protoc-gen-es of the test-only entry", 9),
+            ("the package version of the test-only entry", 10),
+            ("tsc of the test-only entry", 11),
+            ("the module of the test-only entry", 12),
         ] {
             let out = scratch("failing");
             with_lockfile(&out);
@@ -1015,6 +1141,7 @@ mod tests {
             &out,
             Path::new("/target"),
             &crate::wrapper_common::testkit::descriptor_file("absent-surface"),
+            false,
         )
         .expect_err("no package.json");
         assert!(!out.exists());
@@ -1029,6 +1156,7 @@ mod tests {
             &out,
             Path::new("/target"),
             Path::new("/no/such/descriptor.binpb"),
+            false,
         )
         .expect_err("no descriptor set");
         assert!(error.to_string().contains("descriptor.binpb"), "{error}");
@@ -1058,9 +1186,9 @@ mod tests {
                 published.join("api_bones_test_service_l2_bg.wasm"),
                 published.join("api_bones_test_service_l2.js"),
             ],
-            "each glue is read after wasm-bindgen, each module after wasm-opt, from where it \
-             wrote it, the published declarations for a leak, and the published module and \
-             glue for their size"
+            "each glue is read after wasm-bindgen, the published module after wasm-opt and the \
+             test-only one as bound, from where each was written, the published declarations \
+             for a leak, and the published module and glue for their size"
         );
         let init = std::fs::read_to_string(out.join(SOURCE_DIR).join("init.ts")).expect("init.ts");
         assert!(

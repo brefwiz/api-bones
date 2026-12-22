@@ -1175,6 +1175,9 @@ fn kind_ts(imports: &mut Imports, kind: &Kind) -> String {
 struct Arg {
     /// The TypeScript name: the field's or the oneof's camel case name.
     name: String,
+    /// The identifier of the positional parameter: `name`, respelled when it
+    /// is a reserved word.
+    param: String,
     /// The name of the field parameter whose position it takes: its own, or a
     /// oneof's first member's.
     slot: String,
@@ -1212,6 +1215,7 @@ fn args_of(
                         .proto3_optional
                         .unwrap_or(false),
                     name: field.json_name().to_owned(),
+                    param: param_identifier(field.json_name()),
                     slot: field.json_name().to_owned(),
                 },
                 Binding::Oneof(oneof) => Arg {
@@ -1219,11 +1223,22 @@ fn args_of(
                     list: false,
                     optional: false,
                     name: oneof.name.clone(),
+                    param: param_identifier(&oneof.name),
                     slot: oneof.slot.clone(),
                 },
             })
         })
         .collect()
+}
+
+/// `name` as a parameter spells it: a reserved word is suffixed with `_`,
+/// which no camel case name carries.
+fn param_identifier(name: &str) -> String {
+    if RESERVED_WORDS.contains(&name) {
+        format!("{name}_")
+    } else {
+        name.to_owned()
+    }
 }
 
 /// The names protobuf-es respells when a message declares them.
@@ -1444,7 +1459,9 @@ fn request_ts(export: &Export, schema: &str, args: &[Arg]) -> String {
             if in_options(export, arg) {
                 format!("{0}: opts?.{0}", arg.name)
             } else if arg.list {
-                format!("{0}: [...{0}]", arg.name)
+                format!("{}: [...{}]", arg.name, arg.param)
+            } else if arg.param != arg.name {
+                format!("{}: {}", arg.name, arg.param)
             } else {
                 arg.name.clone()
             }
@@ -1533,7 +1550,7 @@ fn host_method_ts(
                     param.ty
                 )
             })?;
-            Ok(format!("{name}: {ty}"))
+            Ok(format!("{}: {ty}", param_identifier(&name)))
         })
         .collect::<anyhow::Result<Vec<_>>>()?;
     let (doc, answer) = match &method.answer {
@@ -1696,9 +1713,9 @@ fn method_ts(
     // value, through its encoding adapter when it answers a message.
     let trail: String = objects
         .iter()
-        .map(|object| format!(", handleOf({})", object.json_name()))
+        .map(|object| format!(", handleOf({})", param_identifier(&object.json_name())))
         .chain(hosts.iter().map(|host| {
-            let value = host.json_name();
+            let value = param_identifier(&host.json_name());
             match host.host_name() {
                 Some(ty) if imports.encoded.contains(&ty) => format!(", encoding{ty}({value})"),
                 _ => format!(", {value}"),
@@ -1711,16 +1728,17 @@ fn method_ts(
         imports.message(&contract.message(args_name(export))?)
     );
     let request = request_ts(export, &schema, &args);
-    let data = |arg: &Arg| format!("{}: {}", arg.name, arg.ty);
+    let data = |arg: &Arg| format!("{}: {}", arg.param, arg.ty);
     let mut params: Vec<String> = match &export.input {
         Input::Fields(all) => all
             .iter()
             .filter_map(|param| {
+                let name = param_identifier(&param.json_name());
                 if param.object {
-                    return Some(format!("{}: {}", param.json_name(), object_type(param)));
+                    return Some(format!("{name}: {}", object_type(param)));
                 }
                 if let Some(host) = param.host_name() {
-                    return Some(format!("{}: {host}", param.json_name()));
+                    return Some(format!("{name}: {host}"));
                 }
                 args.iter()
                     .find(|arg| arg.slot == param.json_name() && !in_options(export, arg))
@@ -1927,7 +1945,7 @@ const TAKEN: [&str; 36] = [
     "shareOf",
 ];
 
-/// The words TypeScript refuses as the name of a function.
+/// The words TypeScript refuses as the name of a function or parameter.
 const RESERVED_WORDS: [&str; 48] = [
     "arguments",
     "await",
@@ -3430,6 +3448,94 @@ mod tests {
             "{}",
             method.text
         );
+    }
+
+    #[test]
+    fn a_reserved_word_parameter_is_escaped_and_bound_to_its_wire_field() {
+        let contract = testkit::compile(
+            "syntax = \"proto3\";\npackage t.v1;\n\
+             message JoinArgs { string class = 1; repeated string new = 2; \
+             optional string default = 3; }\n",
+        );
+        let mut export = testkit::export_of(
+            "join",
+            &["class", "new", "default"],
+            testkit::message_wire("JoinArgs"),
+            Return::Unit,
+        );
+        export.sync = true;
+        let calling = Calling {
+            receiver: "this.#wasm",
+            lead: "",
+            wasm_name: "svc__Things__join",
+            owner: "",
+            takes_env: false,
+        };
+        let method =
+            method_ts(&contract, &mut Imports::default(), &export, calling).expect("a method");
+        assert!(
+            method
+                .signature
+                .starts_with("  join(class_: string, new_: "),
+            "{}",
+            method.signature
+        );
+        assert!(
+            method
+                .text
+                .contains("{ class: class_, new: [...new_], default: opts?.default }"),
+            "{}",
+            method.text
+        );
+    }
+
+    #[test]
+    fn a_reserved_word_object_or_host_parameter_is_escaped() {
+        let contract = testkit::compile(
+            "syntax = \"proto3\";\npackage t.v1;\nmessage JoinArgs { string id = 1; }\n",
+        );
+        let mut export = testkit::export_of(
+            "join",
+            &["id", "class"],
+            testkit::message_wire("JoinArgs"),
+            Return::Unit,
+        );
+        export.sync = true;
+        let Input::Fields(params) = &mut export.input else {
+            panic!("parameters one by one");
+        };
+        params[1].object = true;
+        params[1].ty = "&View".to_owned();
+        let calling = Calling {
+            receiver: "this.#wasm",
+            lead: "",
+            wasm_name: "svc__Things__join",
+            owner: "",
+            takes_env: false,
+        };
+        let method =
+            method_ts(&contract, &mut Imports::default(), &export, calling).expect("a method");
+        assert_eq!(
+            method.signature,
+            "  join(id: string, class_: View): void;\n"
+        );
+        assert!(method.text.contains("handleOf(class_)"), "{}", method.text);
+
+        let source = HOSTED
+            .replace("claims: &dyn Claims", "new: &dyn Claims")
+            .replace("live: bool", "default: bool");
+        let proto = hosted_proto(&CLAIM_ARGS.replace("bool live", "bool default"));
+        let client = generated(&source, &proto)
+            .expect("generated")
+            .remove("src/generated/client.ts")
+            .expect("client");
+        for wanted in [
+            "claimIt(id: string, at: bigint, default_: boolean, tag: Uint8Array): boolean;",
+            "take(new_: Claims, id: string): boolean",
+            "this.#wasm.svc__Widgets__take(request, new_);",
+        ] {
+            assert!(client.contains(wanted), "{wanted}: {client}");
+        }
     }
 
     #[test]
