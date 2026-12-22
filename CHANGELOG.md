@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [50.0.1] - 2026-12-22
+
+### Fixed
+
+- *(sdk-call-gen)* spell lane schemas through their namespaces and cast whole-message oneofs
+
 ## [50.0.0] - 2026-12-22
 
 ### Added
