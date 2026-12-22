@@ -195,6 +195,10 @@ pub(crate) struct Connector {
     identity: Option<ClientIdentity>,
     /// What an anchored dial further requires of its peer, when anything.
     policed: Option<Policed>,
+    /// The SPIFFE ID of an operator dial's peer; set, the dial admits its
+    /// peer by the operator rule.
+    #[cfg(feature = "operator-credential")]
+    operator: Option<Arc<str>>,
     /// Where an ambient dial takes its identity and trust from.
     #[cfg(feature = "ambient")]
     ambient: Option<crate::ambient::Dialer>,
@@ -215,6 +219,8 @@ impl Connector {
             anchor: None,
             identity: None,
             policed: None,
+            #[cfg(feature = "operator-credential")]
+            operator: None,
             #[cfg(feature = "ambient")]
             ambient: None,
             tcp,
@@ -231,14 +237,23 @@ impl Connector {
         establishment: Duration,
     ) -> Self {
         Self {
-            tls: None,
             anchor: Some(anchor),
-            identity: None,
-            policed: None,
-            #[cfg(feature = "ambient")]
-            ambient: None,
-            tcp,
-            establishment,
+            ..Self::new(None, tcp, establishment)
+        }
+    }
+
+    /// [`anchored`](Self::anchored), admitting the peer by the operator rule
+    /// for `server_id`: see [`AnchoredVerifier::names_operator_peer`].
+    #[cfg(feature = "operator-credential")]
+    pub(crate) fn operator(
+        anchor: Arc<ServerAnchor>,
+        server_id: &str,
+        tcp: Duration,
+        establishment: Duration,
+    ) -> Self {
+        Self {
+            operator: Some(Arc::from(server_id)),
+            ..Self::anchored(anchor, tcp, establishment)
         }
     }
 
@@ -338,11 +353,7 @@ impl Connector {
         // An anchor with no live certificate refuses the call before any socket
         // is opened, so the peer never sees a connection it cannot serve.
         let tls = match &self.anchor {
-            Some(anchor) => Some(anchored_tls(
-                anchor,
-                self.identity.as_ref(),
-                self.policed.as_ref(),
-            )?),
+            Some(anchor) => Some(self.anchor_tls(anchor)?),
             None => workload.or_else(|| self.tls.clone()),
         };
         let tcp = self
@@ -383,6 +394,15 @@ impl Connector {
             ));
         }
         Ok(erase(Tap::session(stream, socket.clone())))
+    }
+
+    /// The TLS client of one dial that trusts `anchor` alone.
+    fn anchor_tls(&self, anchor: &ServerAnchor) -> Result<TlsConnector, ConnectError> {
+        #[cfg(feature = "operator-credential")]
+        if let Some(server_id) = &self.operator {
+            return operator_tls(anchor, Arc::clone(server_id));
+        }
+        anchored_tls(anchor, self.identity.as_ref(), self.policed.as_ref())
     }
 
     async fn tcp_connect(
@@ -496,6 +516,19 @@ fn anchored_tls(
     })
 }
 
+/// The TLS client of one operator dial: the trust of [`anchored_tls`], no
+/// client certificate, and the peer admitted by the operator rule for
+/// `server_id`.
+#[cfg(feature = "operator-credential")]
+fn operator_tls(anchor: &ServerAnchor, server_id: Arc<str>) -> Result<TlsConnector, ConnectError> {
+    let provider = Arc::new(connectrpc::rustls::crypto::aws_lc_rs::default_provider());
+    let mut verifier = anchored_verifier(anchor, &provider)?;
+    verifier.operator = Some(server_id);
+    verified_client(provider, verifier, None, || {
+        Refusal::UnusableAnchor.into_error("no client certificate is presented")
+    })
+}
+
 /// The TLS client of one ambient dial: [`anchored_tls`] over the SVID's bundle,
 /// presenting the SVID, with the peer admitted by `policed` alone and the path
 /// proof held to the certificate signatures the Node lane verifies.
@@ -571,6 +604,8 @@ fn anchored_verifier(
         proof: provider.signature_verification_algorithms.all.to_vec(),
         peers: Arc::default(),
         policed: None,
+        #[cfg(feature = "operator-credential")]
+        operator: None,
     })
 }
 
@@ -589,6 +624,40 @@ struct AnchoredVerifier {
     /// A policy the verified chain must pass too. With one, and no `peers`,
     /// the policy's `admits` stands in place of the host name.
     policed: Option<Policed>,
+    /// The SPIFFE ID of an operator dial's peer. Set, the operator rule
+    /// stands in place of `peers`, `policed` and the host name.
+    #[cfg(feature = "operator-credential")]
+    operator: Option<Arc<str>>,
+}
+
+#[cfg(feature = "operator-credential")]
+impl AnchoredVerifier {
+    /// Whether a chain already proven to the anchor is the operator's peer:
+    /// the leaf names the host and a path to the anchor passes no
+    /// intermediate that names a SPIFFE ID, or the leaf's one URI
+    /// subjectAltName is `server_id` and a root of the anchor signed it
+    /// directly. A CA of a workload trust domain therefore cannot vouch for
+    /// the host by name.
+    fn names_operator_peer(
+        &self,
+        presented: &[Vec<u8>],
+        end_entity: &CertificateDer<'_>,
+        server_id: &str,
+        server_name: &ServerName<'_>,
+        now: UnixTime,
+    ) -> bool {
+        let proven_through = |admits: &dyn Fn(&[u8]) -> bool| {
+            path::prove_through(presented, &self.live, now, &self.proof, admits).is_ok()
+        };
+        let names_host = webpki::EndEntityCert::try_from(end_entity)
+            .is_ok_and(|leaf| leaf.verify_is_valid_for_subject_name(server_name).is_ok());
+        if names_host && proven_through(&|der: &[u8]| !identity::may_name_spiffe_id(der)) {
+            return true;
+        }
+        server_id.starts_with("spiffe://")
+            && identity::admits(&[end_entity.to_vec()], server_id).is_ok()
+            && proven_through(&|_| false)
+    }
 }
 
 impl std::fmt::Debug for AnchoredVerifier {
@@ -684,6 +753,15 @@ impl ServerCertVerifier for AnchoredVerifier {
             .collect();
         let chain = path::prove(&presented, &self.live, now, &self.proof)
             .map_err(|unproven| certificate_refusal(unproven.0))?;
+        #[cfg(feature = "operator-credential")]
+        if let Some(server_id) = &self.operator {
+            return if self.names_operator_peer(&presented, end_entity, server_id, server_name, now)
+            {
+                Ok(ServerCertVerified::assertion())
+            } else {
+                Err(certificate_error(PeerNotNamed))
+            };
+        }
         if !self.peers.is_empty() {
             identity::admits_any(&[end_entity.to_vec()], &self.peers)
                 .map_err(|_| certificate_error(PeerNotNamed))?;
@@ -836,6 +914,107 @@ mod tests {
             let refused = verify(&verifier, &leaf, &[]).expect_err("not expected");
             assert!(is_identity_refusal(&std::io::Error::other(refused)));
         }
+    }
+
+    #[cfg(feature = "operator-credential")]
+    const SERVER_ID: &str = "spiffe://td/o/A/svc/peer";
+
+    /// An intermediate under `issuer` naming the trust domain `id`.
+    #[cfg(feature = "operator-credential")]
+    fn workload_authority(id: &str, issuer: &Issued) -> Issued {
+        let key = rcgen::KeyPair::generate().expect("key");
+        let mut params = rcgen::CertificateParams::new(Vec::new()).expect("params");
+        params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        params.key_usages = vec![rcgen::KeyUsagePurpose::KeyCertSign];
+        params.subject_alt_names = vec![rcgen::SanType::URI(id.try_into().expect("ia5"))];
+        params
+            .distinguished_name
+            .push(rcgen::DnType::CommonName, "workloads");
+        let cert = params
+            .signed_by(&key, &issuer.cert, &issuer.key)
+            .expect("authority");
+        Issued { cert, key }
+    }
+
+    /// A leaf under `issuer` that names `id` and no host.
+    #[cfg(feature = "operator-credential")]
+    fn id_only_under(issuer: &Issued, id: &str) -> CertificateDer<'static> {
+        let key = rcgen::KeyPair::generate().expect("key");
+        let mut params = rcgen::CertificateParams::new(Vec::new()).expect("params");
+        params.subject_alt_names = vec![rcgen::SanType::URI(id.try_into().expect("ia5"))];
+        params
+            .signed_by(&key, &issuer.cert, &issuer.key)
+            .expect("leaf")
+            .der()
+            .clone()
+    }
+
+    #[cfg(feature = "operator-credential")]
+    fn operator_over(root: &Issued) -> AnchoredVerifier {
+        let mut verifier = verifier_over(&[root]);
+        verifier.operator = Some(Arc::from(SERVER_ID));
+        verifier
+    }
+
+    #[cfg(feature = "operator-credential")]
+    fn refused_as_unnamed(outcome: Result<ServerCertVerified, connectrpc::rustls::Error>) -> bool {
+        is_identity_refusal(&std::io::Error::other(outcome.expect_err("refused")))
+    }
+
+    #[cfg(feature = "operator-credential")]
+    #[test]
+    fn an_operator_takes_a_host_name_only_off_a_path_without_workload_authorities() {
+        let root = authority("root", None, None);
+        let verifier = operator_over(&root);
+        verify(&verifier, &leaf_under(&root), &[]).expect("signed by the root");
+        let plain = authority("issuing", None, Some(&root));
+        verify(&verifier, &leaf_under(&plain), &[plain.cert.der().clone()])
+            .expect("an intermediate that names no SPIFFE ID");
+        let workloads = workload_authority("spiffe://td", &root);
+        let held = [workloads.cert.der().clone()];
+        assert!(refused_as_unnamed(verify(
+            &verifier,
+            &leaf_under(&workloads),
+            &held
+        )));
+        assert!(refused_as_unnamed(verify(
+            &verifier,
+            &workload_under(&workloads, "spiffe://td/o/B/svc/peer"),
+            &held
+        )));
+    }
+
+    #[cfg(feature = "operator-credential")]
+    #[test]
+    fn an_operator_takes_the_server_id_only_from_a_leaf_a_root_signed() {
+        let root = authority("root", None, None);
+        let verifier = operator_over(&root);
+        verify(&verifier, &id_only_under(&root, SERVER_ID), &[]).expect("signed by the root");
+        assert!(refused_as_unnamed(verify(
+            &verifier,
+            &id_only_under(&root, "spiffe://td/o/A/svc/other"),
+            &[]
+        )));
+        for between in [
+            authority("issuing", None, Some(&root)),
+            workload_authority("spiffe://td", &root),
+        ] {
+            assert!(refused_as_unnamed(verify(
+                &verifier,
+                &id_only_under(&between, SERVER_ID),
+                &[between.cert.der().clone()]
+            )));
+        }
+    }
+
+    #[cfg(feature = "operator-credential")]
+    #[test]
+    fn an_operator_refuses_a_chain_of_another_anchor_as_such() {
+        let verifier = operator_over(&authority("root", None, None));
+        let other = authority("root", None, None);
+        let refused = verify(&verifier, &leaf_under(&other), &[]).expect_err("refused");
+        let refused = std::io::Error::other(refused);
+        assert!(is_certificate_refusal(&refused) && !is_identity_refusal(&refused));
     }
 
     #[test]

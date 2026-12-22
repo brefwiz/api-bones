@@ -601,3 +601,105 @@ Feature: Anchored peer
     When the workload calls the fleet peer "the peer" over "https"
     Then the call is refused with "WORKLOAD_IDENTITY_UNAVAILABLE" as "unavailable"
     And the peer "the peer" accepted 0 connections
+
+  # An operator holds a credential and no workload identity. Its transport
+  # sends the request's authorization, and no other credential, to a workload
+  # of the fleet that either a certificate naming the URL host vouches for
+  # without any workload authority between it and the anchor, or a root of the
+  # anchor certified directly under the exact SPIFFE ID.
+
+  @state:happy
+  Scenario: An operator sends its authorization to the fleet peer a root certified with the SPIFFE ID
+    Given the CA "root"
+    And a fleet peer "the peer" presenting the SPIFFE IDs "spiffe://prod/ns/auth/svc/origin" issued by the CA "root"
+    And an operator transport for "spiffe://prod/ns/auth/svc/origin" on the server anchor of the CAs "root"
+    When the workload calls the fleet peer "the peer" carrying "authorization"
+    Then every call succeeds
+    And the peer "the peer" received the authorization "opaque-test-value" and no other
+
+  @state:happy
+  Scenario: An operator sends its authorization to the fleet peer whose certificate names the host
+    Given the CA "root"
+    And an intermediate CA "issuing" issued by the CA "root"
+    And a fleet peer "the peer" presenting a certificate for its host name issued by the CA "issuing"
+    And an operator transport for "spiffe://prod/ns/auth/svc/origin" on the server anchor of the CAs "root,issuing"
+    When the workload calls the fleet peer "the peer" carrying "authorization"
+    Then every call succeeds
+    And the peer "the peer" received the authorization "opaque-test-value" and no other
+
+  @state:error
+  Scenario: An operator refuses a host name certified under a workload authority
+    Given the CA "root"
+    And an intermediate CA "workloads" naming "spiffe://prod" issued by the CA "root"
+    And a fleet peer "the peer" presenting a certificate for its host name issued by the CA "workloads"
+    And an operator transport for "spiffe://prod/ns/auth/svc/origin" on the server anchor of the CAs "root,workloads"
+    When the workload calls the fleet peer "the peer" carrying "authorization"
+    Then the call is refused with "PEER_IDENTITY_REFUSED" as "unavailable"
+    And the peer "the peer" handled no request
+
+  @state:error
+  Scenario: An operator refuses the SPIFFE ID certified below an intermediate
+    Given the CA "root"
+    And an intermediate CA "workloads" naming "spiffe://prod" issued by the CA "root"
+    And a fleet peer "the peer" presenting the SPIFFE IDs "spiffe://prod/ns/auth/svc/origin" issued by the CA "workloads"
+    And an operator transport for "spiffe://prod/ns/auth/svc/origin" on the server anchor of the CAs "root,workloads"
+    When the workload calls the fleet peer "the peer" carrying "authorization"
+    Then the call is refused with "PEER_IDENTITY_REFUSED" as "unavailable"
+    And the peer "the peer" handled no request
+
+  @state:error
+  Scenario Outline: An operator refuses a fleet peer with no host name and not exactly the SPIFFE ID
+    Given the CA "root"
+    And a fleet peer "the peer" presenting the SPIFFE IDs "<presented>" issued by the CA "root"
+    And an operator transport for "spiffe://prod/ns/auth/svc/origin" on the server anchor of the CAs "root"
+    When the workload calls the fleet peer "the peer" carrying "authorization"
+    Then the call is refused with "PEER_IDENTITY_REFUSED" as "unavailable"
+    And the peer "the peer" handled no request
+
+    Examples:
+      | presented                                                        |
+      | spiffe://prod/ns/auth/svc/other                                  |
+      | spiffe://prod/ns/auth/svc/origin,spiffe://prod/ns/auth/svc/other |
+
+  @state:error
+  Scenario: An operator refuses cleartext
+    Given the CA "root"
+    And a fleet peer "the peer" presenting the SPIFFE IDs "spiffe://prod/ns/auth/svc/origin" issued by the CA "root"
+    And an operator transport for "spiffe://prod/ns/auth/svc/origin" on the server anchor of the CAs "root"
+    When the workload calls the fleet peer "the peer" over "http"
+    Then the call is refused with "INSECURE_ANCHORED_PEER" as "failed_precondition"
+    And the peer "the peer" accepted 0 connections
+
+  @state:error
+  Scenario Outline: An operator refuses a destination outside the fleet or with userinfo
+    Given the CA "root"
+    And a fleet peer "the peer" presenting the SPIFFE IDs "spiffe://prod/ns/auth/svc/origin" issued by the CA "root"
+    And an operator transport for "spiffe://prod/ns/auth/svc/origin" on the server anchor of the CAs "root"
+    When the workload calls the peer "the peer" at "<url>"
+    Then the call is refused with "<code>" as "failed_precondition"
+    And the peer "the peer" accepted 0 connections
+
+    Examples:
+      | url                                               | code                     |
+      | https://example.com:$PORT/test.v1.Echo/Call       | PEER_DESTINATION_REFUSED |
+      | https://$IP:$PORT/test.v1.Echo/Call               | PEER_DESTINATION_REFUSED |
+      | https://user:secret@$FLEET:$PORT/test.v1.Echo/Call | INSECURE_ANCHORED_PEER   |
+
+  @state:error
+  Scenario Outline: An operator refuses a request that carries another credential
+    Given the CA "root"
+    And the client identity "the caller"
+    And a fleet peer "the peer" presenting the SPIFFE IDs "spiffe://prod/ns/auth/svc/origin" issued by the CA "root"
+    And an operator transport for "spiffe://prod/ns/auth/svc/origin" on the server anchor of the CAs "root"
+    When the workload calls the fleet peer "the peer" carrying "<credential>"
+    Then the call is refused as the client's own verdict
+    And the peer "the peer" accepted 0 connections
+
+    Examples:
+      | credential                 |
+      | cookie                     |
+      | brefwiz-relayed-credential |
+      | x-csrf-token               |
+      | a cookie jar               |
+      | a client presentation      |
+      | a pinned peer set          |

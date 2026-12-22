@@ -274,6 +274,22 @@ pub(crate) fn admits_any(chain: &[Vec<u8>], expected: &BTreeSet<String>) -> Resu
         .ok_or(Refusal::PeerIdentityRefused)
 }
 
+/// Whether `certificate` (DER) may name a SPIFFE ID: any of its URI
+/// subjectAltNames is one, or its names cannot be read.
+#[cfg(all(feature = "operator-credential", not(target_arch = "wasm32")))]
+pub(crate) fn may_name_spiffe_id(certificate: &[u8]) -> bool {
+    let Ok((_, cert)) = X509Certificate::from_der(certificate) else {
+        return true;
+    };
+    match cert.subject_alternative_name() {
+        Ok(None) => false,
+        Ok(Some(san)) => san.value.general_names.iter().any(|name| {
+            matches!(name, GeneralName::URI(uri) if uri.to_ascii_lowercase().starts_with("spiffe:"))
+        }),
+        Err(_) => true,
+    }
+}
+
 /// The SPIFFE ID `leaf` presents: its one URI subjectAltName.
 pub(crate) fn spiffe_id_of(leaf: &[u8]) -> Option<String> {
     let (_, cert) = X509Certificate::from_der(leaf).ok()?;

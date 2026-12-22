@@ -182,12 +182,34 @@ fn given_limited_ca(world: &mut AnchoredPeerWorld, name: String, intermediates: 
 
 #[given(expr = "an intermediate CA {string} issued by the CA {string}")]
 fn given_intermediate(world: &mut AnchoredPeerWorld, name: String, issuer: String) {
+    issue_intermediate(world, name, &issuer, Vec::new());
+}
+
+#[given(expr = "an intermediate CA {string} naming {string} issued by the CA {string}")]
+fn given_naming_intermediate(
+    world: &mut AnchoredPeerWorld,
+    name: String,
+    spiffe_id: String,
+    issuer: String,
+) {
+    let named = SanType::URI(spiffe_id.as_str().try_into().expect("uri name"));
+    issue_intermediate(world, name, &issuer, vec![named]);
+}
+
+/// An intermediate authority under `issuer` whose certificate holds `names`.
+fn issue_intermediate(
+    world: &mut AnchoredPeerWorld,
+    name: String,
+    issuer: &str,
+    names: Vec<SanType>,
+) {
     let key = KeyPair::generate().expect("key");
     let mut params = CertificateParams::new(Vec::new()).expect("params");
     params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
+    params.subject_alt_names = names;
     params.distinguished_name.push(DnType::CommonName, &name);
-    let issuer = ca(world, &issuer);
+    let issuer = ca(world, issuer);
     let cert = params
         .signed_by(&key, &issuer.cert, &issuer.key)
         .expect("intermediate");
@@ -663,6 +685,7 @@ fn default_url(world: &AnchoredPeerWorld, name: &str) -> String {
 fn url_of(world: &AnchoredPeerWorld, name: &str, template: &str) -> String {
     let port = peer(world, name).port;
     template
+        .replace("$FLEET", &fleet_host())
         .replace("$IP", &routable_ip().to_string())
         .replace("$PORT", &port.to_string())
 }
@@ -707,7 +730,7 @@ async fn status_of(
 /// ended as the only outcome.
 async fn send_once(world: &mut AnchoredPeerWorld, request: Request<ClientBody>) {
     let transport = world.transport.as_ref().expect("no anchor given");
-    let sent = tokio::time::timeout(CALL_TIMEOUT, transport.send(request)).await;
+    let sent = tokio::time::timeout(CALL_TIMEOUT, async { transport.send(request).await }).await;
     world.outcomes = Vec::from([status_of(sent).await]);
 }
 
@@ -1424,6 +1447,24 @@ async fn given_fleet_spiffe_peer(
         .map(|id| SanType::URI(id.try_into().expect("uri name")))
         .collect();
     start_peer(world, name, "0.0.0.0", &issuer, names, Vec::new()).await;
+}
+
+#[given(
+    expr = "a fleet peer {string} presenting a certificate for its host name issued by the CA {string}"
+)]
+async fn given_fleet_host_peer(world: &mut AnchoredPeerWorld, name: String, issuer: String) {
+    let names = vec![SanType::DnsName(
+        fleet_host().as_str().try_into().expect("dns name"),
+    )];
+    start_peer(world, name, "0.0.0.0", &issuer, names, Vec::new()).await;
+}
+
+#[given(expr = "an operator transport for {string} on the server anchor of the CAs {string}")]
+fn given_operator(world: &mut AnchoredPeerWorld, server_id: String, cas: String) {
+    world.transport = Some(HttpTransport::operator(
+        &server_anchor(world, &cas),
+        &server_id,
+    ));
 }
 
 #[given(expr = "a bootstrap transport for {string} on the server anchor of the CAs {string}")]

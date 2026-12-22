@@ -25,7 +25,7 @@
     "prebuild": "node -e \"const fs=require('fs');const {version}=JSON.parse(fs.readFileSync('package.json','utf8'));fs.mkdirSync('src/generated',{recursive:true});fs.writeFileSync('src/generated/sdk-package-version.generated.ts','export const SDK_PACKAGE_VERSION: string = '+JSON.stringify(version)+';\\n')\"",
     "pretest": "node -e \"const fs=require('fs');const {version}=JSON.parse(fs.readFileSync('package.json','utf8'));fs.mkdirSync('src/generated',{recursive:true});fs.writeFileSync('src/generated/sdk-package-version.generated.ts','export const SDK_PACKAGE_VERSION: string = '+JSON.stringify(version)+';\\n')\"",
     "pretypecheck": "node -e \"const fs=require('fs');const {version}=JSON.parse(fs.readFileSync('package.json','utf8'));fs.mkdirSync('src/generated',{recursive:true});fs.writeFileSync('src/generated/sdk-package-version.generated.ts','export const SDK_PACKAGE_VERSION: string = '+JSON.stringify(version)+';\\n')\"",
-    "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs');for (const f of ['api_bones_test_service_l2.js','api_bones_test_service_l2_bg.wasm']) fs.copyFileSync('src/generated/'+f,'dist/generated-l2/'+f);const s='src/generated/snippets';if(fs.existsSync(s))fs.cpSync(s,'dist/generated-l2/snippets',{recursive:true})\""
+    "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs');for (const f of ['api_bones_test_service_l2.js','api_bones_test_service_l2.d.ts','api_bones_test_service_l2_bg.wasm']) fs.copyFileSync('src/generated/'+f,'dist/generated-l2/'+f);const s='src/generated/snippets';if(fs.existsSync(s))fs.cpSync(s,'dist/generated-l2/snippets',{recursive:true})\""
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.2.0",

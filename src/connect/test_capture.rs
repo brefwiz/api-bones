@@ -2,7 +2,7 @@
 //! Captures the events a test emits, with the span each was emitted in.
 
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, Once, PoisonError};
 
 use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context, SubscriberExt as _};
@@ -24,6 +24,15 @@ pub struct Events(Arc<Mutex<Vec<Captured>>>);
 impl Events {
     /// Capture on this thread until the guard drops.
     pub fn record() -> (Self, tracing::subscriber::DefaultGuard) {
+        // A callsite first reached on a thread with no subscriber, while one
+        // scoped subscriber exists, is cached as never enabled and its events
+        // are lost to every test. A global subscriber that takes every callsite
+        // keeps that answer from being given.
+        static GLOBAL: Once = Once::new();
+        GLOBAL.call_once(|| {
+            tracing::subscriber::set_global_default(tracing_subscriber::registry())
+                .expect("the only global subscriber of these tests");
+        });
         let events = Self::default();
         let guard =
             tracing::subscriber::set_default(tracing_subscriber::registry().with(events.clone()));
