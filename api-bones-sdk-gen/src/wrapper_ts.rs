@@ -631,7 +631,8 @@ const GLOBALS: [&str; 13] = [
 /// `full_name` under: the message's own name, or its package-qualified name
 /// when the own name is one of the TypeScript globals. Two messages of
 /// different packages that share an own name are not told apart here; the
-/// package generator imports the second under its qualified name.
+/// package generator imports the second under its qualified name, and
+/// [`namespaced_schemas`] spells each of them apart.
 #[must_use]
 pub fn schema_name(full_name: &str) -> String {
     let (package, own) = full_name.rsplit_once('.').unwrap_or(("", full_name));
@@ -1085,6 +1086,45 @@ fn namespaces(contract: &Contract, service: &str) -> anyhow::Result<BTreeMap<Str
         }
     }
     Ok(out)
+}
+
+/// Where the entry of the wrapper of `service` exports the schema of each
+/// message of the descriptor set that a value namespace holds, by the
+/// message's full name: `<namespace>.<Name>Schema`, a nested message being
+/// named `Outer_Inner`. A message of Google's `google` root is in none.
+///
+/// # Errors
+///
+/// A file whose package carries no `vN` segment, and two sources that would
+/// share one namespace name.
+pub fn namespaced_schemas(
+    contract: &Contract,
+    service: &str,
+) -> anyhow::Result<BTreeMap<String, String>> {
+    let mut held = BTreeMap::new();
+    for (name, namespace) in namespaces(contract, service)? {
+        let files = match namespace {
+            Namespace::File(file) => vec![file],
+            Namespace::Package { files, .. } => files,
+        };
+        held.extend(files.into_iter().map(|file| (file, name.clone())));
+    }
+    Ok(contract
+        .pool()
+        .all_messages()
+        .filter_map(|message| {
+            let namespace = held.get(message.parent_file().name())?;
+            let local = message
+                .full_name()
+                .strip_prefix(message.package_name())?
+                .trim_start_matches('.')
+                .replace('.', "_");
+            Some((
+                message.full_name().to_owned(),
+                format!("{namespace}.{local}Schema"),
+            ))
+        })
+        .collect())
 }
 
 /// One `export * as` line per namespace, in name order. `base` is the
@@ -5505,6 +5545,26 @@ impl Items {
         );
         let found = namespaces(&common, "svc").expect("namespaces");
         assert_eq!(found.keys().collect::<Vec<_>>(), ["aBV1"]);
+    }
+
+    #[test]
+    fn a_schema_is_spelled_through_the_namespace_of_its_package_or_file() {
+        let contract = compiled(
+            "ns-schemas",
+            &[
+                ("google/api/field.proto", "google.api"),
+                ("svc/a/v1/b.proto", "svc.a.v1"),
+                ("t/v1/t.proto", "t.v1"),
+            ],
+        );
+        let found = namespaced_schemas(&contract, "svc").expect("schemas");
+        assert_eq!(
+            found.into_iter().collect::<Vec<_>>(),
+            [
+                ("svc.a.v1.M1".to_owned(), "aBV1.M1Schema".to_owned()),
+                ("t.v1.M2".to_owned(), "tV1.M2Schema".to_owned()),
+            ]
+        );
     }
 
     #[test]

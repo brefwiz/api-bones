@@ -839,7 +839,7 @@ function hostWidgetClaims(ask: AskInterface): Pkg.WidgetClaims {
 function hostWidgetLabels(ask: AskInterface): Pkg.WidgetLabels {
   return {
     label: (a0, signal) => ask.later("label", new BinaryWriter().tag(1, WireType.LengthDelimited).string(a0).finish(), signal) as ReturnType<Pkg.WidgetLabels["label"]>,
-    card: (a0, signal) => ask.later("card", new BinaryWriter().tag(1, WireType.LengthDelimited).string(a0).finish(), signal).then((bytes) => fromBinary(W.WidgetSchema, bytes as Uint8Array)) as ReturnType<Pkg.WidgetLabels["card"]>,
+    card: (a0, signal) => ask.later("card", new BinaryWriter().tag(1, WireType.LengthDelimited).string(a0).finish(), signal).then((bytes) => fromBinary(W.contractV1.WidgetSchema, bytes as Uint8Array)) as ReturnType<Pkg.WidgetLabels["card"]>,
   };
 }
 
@@ -965,7 +965,7 @@ class Lane {
   async open(o: Open): Promise<Outcome> {
     switch (o.client) {
       case "NumbersClient":
-        return this.keep(o, (await this.build(o, (s, b) => W.apiBonesSdk(s, { ...b, ...fromBinary(W.NumbersOptionsSchema, o.options) }))).numbersClient);
+        return this.keep(o, (await this.build(o, (s, b) => W.apiBonesSdk(s, { ...b, ...fromBinary(W.contractSdkV1.NumbersOptionsSchema, o.options) }))).numbersClient);
       case "WidgetsClient":
         return this.keep(o, (await this.build(o, (s, b) => W.apiBonesSdk(s, { ...b }))).widgetsClient);
       case "EventsClient":
@@ -988,37 +988,37 @@ class Lane {
   async #arms(c: Call, signal: AbortSignal): Promise<Outcome> {
     switch (c.export) {
       case "api_bones__NumbersClient__list": {
-        const a = fromBinary(W.ListNumbersArgsSchema, c.args);
-        return this.walk(c, this.cl<Pkg.NumbersClient>(c).list({ ...this.lo(c, a.pageSize) }), W.contract_sdk_v1_NumberSchema);
+        const a = fromBinary(W.contractSdkV1.ListNumbersArgsSchema, c.args);
+        return this.walk(c, this.cl<Pkg.NumbersClient>(c).list({ ...this.lo(c, a.pageSize) }), W.contractSdkV1.NumberSchema);
       }
       case "api_bones__NumbersClient__MAX_PAGE_SIZE": {
         return ok(toBinary(wkt.UInt32ValueSchema, create(wkt.UInt32ValueSchema, { value: W.maxPageSize() })));
       }
       case "api_bones__NumbersClient__clamp": {
-        const a = fromBinary(W.ClampArgsSchema, c.args);
+        const a = fromBinary(W.contractSdkV1.ClampArgsSchema, c.args);
         return ok(toBinary(wkt.UInt32ValueSchema, create(wkt.UInt32ValueSchema, { value: W.clamp(a.value, a.low, a.high) })));
       }
       case "api_bones__NumbersClient__seeded_page_size": {
         return ok(toBinary(wkt.UInt32ValueSchema, create(wkt.UInt32ValueSchema, { value: (W as any).seededPageSize() })));
       }
       case "api_bones__NumbersClient__echo_fields": {
-        const a = fromBinary(W.EightFieldsSchema, c.args);
-        return ok(toBinary(W.EightFieldsSchema, W.echoFields(a.name, a.quantity, a.active, a.ratio, a.offset, a.note, a.limit, a.serial)));
+        const a = fromBinary(W.contractSdkV1.EightFieldsSchema, c.args);
+        return ok(toBinary(W.contractSdkV1.EightFieldsSchema, W.echoFields(a.name, a.quantity, a.active, a.ratio, a.offset, a.note, a.limit, a.serial)));
       }
       case "api_bones__WidgetsClient__get_widget": {
-        const a = fromBinary(W.GetWidgetArgsSchema, c.args);
-        return ok(toBinary(W.WidgetSchema, await this.cl<Pkg.WidgetsClient>(c).getWidget(a.id, { signal })));
+        const a = fromBinary(W.contractSdkV1.GetWidgetArgsSchema, c.args);
+        return ok(toBinary(W.contractV1.WidgetSchema, await this.cl<Pkg.WidgetsClient>(c).getWidget(a.id, { signal })));
       }
       case "api_bones__WidgetsClient__remember_widget": {
-        const a = fromBinary(W.RememberWidgetArgsSchema, c.args);
-        return ok(toBinary(W.WidgetSchema, await this.cl<Pkg.WidgetsClient>(c).rememberWidget(a.id, { signal })));
+        const a = fromBinary(W.contractSdkV1.RememberWidgetArgsSchema, c.args);
+        return ok(toBinary(W.contractV1.WidgetSchema, await this.cl<Pkg.WidgetsClient>(c).rememberWidget(a.id, { signal })));
       }
       case "api_bones__WidgetsClient__recalled_widget_name": {
-        const a = fromBinary(W.RecalledWidgetNameArgsSchema, c.args);
+        const a = fromBinary(W.contractSdkV1.RecalledWidgetNameArgsSchema, c.args);
         return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: this.cl<Pkg.WidgetsClient>(c).recalledWidgetName(a.id) })));
       }
       case "api_bones__WidgetsClient__remember_draft": {
-        const a = fromBinary(W.RememberDraftArgsSchema, c.args);
+        const a = fromBinary(W.contractSdkV1.RememberDraftArgsSchema, c.args);
         this.cl<Pkg.WidgetsClient>(c).rememberDraft(a.text);
         return unit();
       }
@@ -1026,54 +1026,54 @@ class Lane {
         return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: this.cl<Pkg.WidgetsClient>(c).draft() })));
       }
       case "api_bones__WidgetsClient__move_page_to": {
-        const a = fromBinary(W.MovePageToArgsSchema, c.args);
+        const a = fromBinary(W.contractSdkV1.MovePageToArgsSchema, c.args);
         this.cl<Pkg.WidgetsClient>(c).movePageTo(a.href);
         return unit();
       }
       case "api_bones__WidgetsClient__claim_widget": {
-        const a = fromBinary(W.ClaimWidgetArgsSchema, c.args);
+        const a = fromBinary(W.contractSdkV1.ClaimWidgetArgsSchema, c.args);
         return ok(toBinary(wkt.BoolValueSchema, create(wkt.BoolValueSchema, { value: this.cl<Pkg.WidgetsClient>(c).claimWidget(this.hi(c, 0, hostWidgetClaims), a.widgetId) })));
       }
       case "api_bones__WidgetsClient__unclaim_widget": {
-        const a = fromBinary(W.UnclaimWidgetArgsSchema, c.args);
+        const a = fromBinary(W.contractSdkV1.UnclaimWidgetArgsSchema, c.args);
         return ok(toBinary(wkt.BoolValueSchema, create(wkt.BoolValueSchema, { value: this.cl<Pkg.WidgetsClient>(c).unclaimWidget(this.hi(c, 0, hostWidgetClaims), a.widgetId) })));
       }
       case "api_bones__WidgetsClient__watch_labels": {
         return this.object(c, this.cl<Pkg.WidgetsClient>(c).watchLabels(this.hi(c, 0, hostWidgetLabels)));
       }
       case "api_bones__WidgetsClient__open_view": {
-        const a = fromBinary(W.OpenViewArgsSchema, c.args);
+        const a = fromBinary(W.contractSdkV1.OpenViewArgsSchema, c.args);
         return this.object(c, await this.cl<Pkg.WidgetsClient>(c).openView(a.id, { signal }));
       }
       case "api_bones__WidgetsClient__same_widget": {
         return ok(toBinary(wkt.BoolValueSchema, create(wkt.BoolValueSchema, { value: this.cl<Pkg.WidgetsClient>(c).sameWidget(this.ob<Pkg.WidgetView>(c, 0), this.ob<Pkg.WidgetView>(c, 1)) })));
       }
       case "api_bones__WidgetsClient__watch_view": {
-        const a = fromBinary(W.WatchArgsSchema, c.args);
-        return this.stream(c, this.cl<Pkg.WidgetsClient>(c).watchView(this.ob<Pkg.WidgetView>(c, 0), a.ticks), W.TickSchema);
+        const a = fromBinary(W.contractSdkV1.WatchArgsSchema, c.args);
+        return this.stream(c, this.cl<Pkg.WidgetsClient>(c).watchView(this.ob<Pkg.WidgetView>(c, 0), a.ticks), W.contractV1.TickSchema);
       }
       case "api_bones__WidgetsClient__live_views": {
         return ok(toBinary(wkt.UInt32ValueSchema, create(wkt.UInt32ValueSchema, { value: this.cl<Pkg.WidgetsClient>(c).liveViews() })));
       }
       case "api_bones__WidgetsClient__list_widget_parts": {
-        const a = fromBinary(W.ListWidgetPartsArgsSchema, c.args);
-        return this.walk(c, this.cl<Pkg.WidgetsClient>(c).listWidgetParts(a.widgetId, { ...this.lo(c, a.pageSize) }), W.WidgetPartSchema);
+        const a = fromBinary(W.contractSdkV1.ListWidgetPartsArgsSchema, c.args);
+        return this.walk(c, this.cl<Pkg.WidgetsClient>(c).listWidgetParts(a.widgetId, { ...this.lo(c, a.pageSize) }), W.contractSdkV1.WidgetPartSchema);
       }
       case "api_bones__WidgetsClient__batch_get_widgets": {
-        const a = fromBinary(W.BatchGetWidgetsArgsSchema, c.args);
-        return this.batch(c, this.cl<Pkg.WidgetsClient>(c).batchGetWidgets(a.ids), W.WidgetSchema);
+        const a = fromBinary(W.contractSdkV1.BatchGetWidgetsArgsSchema, c.args);
+        return this.batch(c, this.cl<Pkg.WidgetsClient>(c).batchGetWidgets(a.ids), W.contractV1.WidgetSchema);
       }
       case "api_bones__LabelWatch__read": {
-        const a = fromBinary(W.ReadArgsSchema, c.args);
+        const a = fromBinary(W.contractSdkV1.ReadArgsSchema, c.args);
         return ok(toBinary(wkt.BytesValueSchema, create(wkt.BytesValueSchema, { value: await this.cl<Pkg.LabelWatch>(c).read(a.widgetId, { signal }) })));
       }
       case "api_bones__LabelWatch__read_within": {
-        const a = fromBinary(W.ReadWithinArgsSchema, c.args);
+        const a = fromBinary(W.contractSdkV1.ReadWithinArgsSchema, c.args);
         return ok(toBinary(wkt.BytesValueSchema, create(wkt.BytesValueSchema, { value: await this.cl<Pkg.LabelWatch>(c).readWithin(a.widgetId, a.millis, { signal }) })));
       }
       case "api_bones__LabelWatch__read_card": {
-        const a = fromBinary(W.ReadCardArgsSchema, c.args);
-        return ok(toBinary(W.WidgetSchema, await this.cl<Pkg.LabelWatch>(c).readCard(a.widgetId, { signal })));
+        const a = fromBinary(W.contractSdkV1.ReadCardArgsSchema, c.args);
+        return ok(toBinary(W.contractV1.WidgetSchema, await this.cl<Pkg.LabelWatch>(c).readCard(a.widgetId, { signal })));
       }
       case "api_bones__WidgetView__name": {
         return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: this.cl<Pkg.WidgetView>(c).name() })));
@@ -1082,15 +1082,15 @@ class Lane {
         return this.object(c, this.cl<Pkg.WidgetView>(c).label());
       }
       case "api_bones__WidgetView__kind_is": {
-        const a = fromBinary(W.KindIsArgsSchema, c.args);
+        const a = fromBinary(W.contractSdkV1.KindIsArgsSchema, c.args);
         return ok(toBinary(wkt.BoolValueSchema, create(wkt.BoolValueSchema, { value: this.cl<Pkg.WidgetView>(c).kindIs(a.kind) })));
       }
       case "api_bones__WidgetView__reload": {
         return this.object(c, await this.cl<Pkg.WidgetView>(c).reload({ signal }));
       }
       case "api_bones__WidgetView__watch": {
-        const a = fromBinary(W.WatchArgsSchema, c.args);
-        return this.stream(c, this.cl<Pkg.WidgetView>(c).watch(a.ticks), W.TickSchema);
+        const a = fromBinary(W.contractSdkV1.WatchArgsSchema, c.args);
+        return this.stream(c, this.cl<Pkg.WidgetView>(c).watch(a.ticks), W.contractV1.TickSchema);
       }
       case "api_bones__WidgetView__close_watches": {
         this.cl<Pkg.WidgetView>(c).closeWatches();
@@ -1100,27 +1100,27 @@ class Lane {
         return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: this.cl<Pkg.Label>(c).text() })));
       }
       case "api_bones__EventsClient__watch": {
-        const a = fromBinary(W.WatchArgsSchema, c.args);
-        return this.stream(c, this.cl<Pkg.EventsClient>(c).watch(a.ticks), W.TickSchema);
+        const a = fromBinary(W.contractSdkV1.WatchArgsSchema, c.args);
+        return this.stream(c, this.cl<Pkg.EventsClient>(c).watch(a.ticks), W.contractV1.TickSchema);
       }
       case "api_bones__EventsClient__background_watch": {
-        const a = fromBinary(W.WatchArgsSchema, c.args);
-        return this.stream(c, this.cl<Pkg.EventsClient>(c).backgroundWatch(a.ticks), W.TickSchema);
+        const a = fromBinary(W.contractSdkV1.WatchArgsSchema, c.args);
+        return this.stream(c, this.cl<Pkg.EventsClient>(c).backgroundWatch(a.ticks), W.contractV1.TickSchema);
       }
       case "api_bones__HeldCredential__subject": {
         return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: this.cl<Pkg.HeldCredential>(c).subject() })));
       }
       case "api_bones__PinnedCredential__repin": {
-        const a = fromBinary(W.RepinArgsSchema, c.args);
+        const a = fromBinary(W.contractSdkV1.RepinArgsSchema, c.args);
         this.cl<Pkg.PinnedCredential>(c).repin(a.peers);
         return unit();
       }
       case "api_bones__SessionClient__hold_credential": {
-        const a = fromBinary(W.HoldCredentialArgsSchema, c.args);
+        const a = fromBinary(W.contractSdkV1.HoldCredentialArgsSchema, c.args);
         return this.object(c, this.cl<Pkg.SessionClient>(c).holdCredential(a.subject, a.org));
       }
       case "api_bones__SessionClient__hold_pinned_credential": {
-        const a = fromBinary(W.HoldPinnedCredentialArgsSchema, c.args);
+        const a = fromBinary(W.contractSdkV1.HoldPinnedCredentialArgsSchema, c.args);
         return this.object(c, this.cl<Pkg.SessionClient>(c).holdPinnedCredential(a.subject, a.org, a.peers));
       }
       case "api_bones__SessionClient__open_session": {
@@ -1136,21 +1136,21 @@ class Lane {
         return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: await this.cl<Pkg.DeskClient>(c).sessionInHand({ signal }) })));
       }
       case "api_bones__SqlSession__connect_sql": {
-        const a = fromBinary(W.ConnectSqlArgsSchema, c.args);
-        return ok(toBinary(W.SqlOutcomeSchema, await this.cl<Pkg.SqlSession>(c).connectSql(a.url, a.label, { signal })));
+        const a = fromBinary(W.contractSdkV1.ConnectSqlArgsSchema, c.args);
+        return ok(toBinary(W.contractSdkV1.SqlOutcomeSchema, await this.cl<Pkg.SqlSession>(c).connectSql(a.url, a.label, { signal })));
       }
       case "api_bones__SqlSession__query_sql": {
-        const a = fromBinary(W.QuerySqlArgsSchema, c.args);
-        return ok(toBinary(W.SqlOutcomeSchema, await this.cl<Pkg.SqlSession>(c).querySql(a.sql, a.params ?? {}, a.withinMs, { signal })));
+        const a = fromBinary(W.contractSdkV1.QuerySqlArgsSchema, c.args);
+        return ok(toBinary(W.contractSdkV1.SqlOutcomeSchema, await this.cl<Pkg.SqlSession>(c).querySql(a.sql, a.params ?? {}, a.withinMs, { signal })));
       }
       case "api_bones__SqlSession__end_sql": {
-        return ok(toBinary(W.SqlOutcomeSchema, await this.cl<Pkg.SqlSession>(c).endSql({ signal })));
+        return ok(toBinary(W.contractSdkV1.SqlOutcomeSchema, await this.cl<Pkg.SqlSession>(c).endSql({ signal })));
       }
       case "api_bones__sql_fixtures__sql_session": {
         return this.object(c, W.sqlSession());
       }
       case "api_bones__digits__doubled": {
-        const a = fromBinary(W.DoubledArgsSchema, c.args);
+        const a = fromBinary(W.contractSdkV1.DoubledArgsSchema, c.args);
         return ok(toBinary(wkt.UInt32ValueSchema, create(wkt.UInt32ValueSchema, { value: W.doubled(a.value) })));
       }
       case "api_bones__DeskClient__over_lobby": {
@@ -1167,7 +1167,7 @@ class Lane {
         return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: found })));
       }
       case "api_bones__EmptyStore__set": {
-        const a = fromBinary(W1.SetArgsSchema, c.args);
+        const a = fromBinary(W1.contractSdkV1.SetArgsSchema, c.args);
         this.cl<Pkg1.EmptyStore>(c).set({ ...(a.value === undefined ? {} : { value: a.value }) });
         return unit();
       }
@@ -1178,15 +1178,15 @@ class Lane {
         return ok(toBinary(wkt.UInt32ValueSchema, create(wkt.UInt32ValueSchema, { value: W1.envAnswer() })));
       }
       case "api_bones__fixtures__open_session_as": {
-        const a = fromBinary(W1.OpenSessionAsArgsSchema, c.args);
+        const a = fromBinary(W1.contractSdkV1.OpenSessionAsArgsSchema, c.args);
         return this.object(c, await W1.openSessionAs(a.baseUrl, a.subject, a.org, { signal }));
       }
       case "api_bones__fixtures__open_session_over": {
-        const a = fromBinary(W1.OpenSessionOverArgsSchema, c.args);
+        const a = fromBinary(W1.contractSdkV1.OpenSessionOverArgsSchema, c.args);
         return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: await W1.openSessionOver(a.baseUrl, { signal }) })));
       }
       case "api_bones__fixtures__who_am_i_without_jar": {
-        const a = fromBinary(W1.WhoAmIWithoutJarArgsSchema, c.args);
+        const a = fromBinary(W1.contractSdkV1.WhoAmIWithoutJarArgsSchema, c.args);
         return ok(toBinary(wkt.StringValueSchema, create(wkt.StringValueSchema, { value: await W1.whoAmIWithoutJar(a.baseUrl, { signal }) })));
       }
       case "api_bones__fixtures__open_refused": {

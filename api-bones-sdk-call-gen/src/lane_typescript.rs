@@ -8,7 +8,8 @@
 //! forwards the host, is fixed text (`lane_typescript.ts.tmpl`). The names the
 //! arms spell are the wrapper's: the member of a method is `typescript_name`,
 //! the member a client is opened as is its type with the first letter lowered,
-//! and a schema is `wrapper_ts::schema_name`. The file names no export that is
+//! and a schema is spelled through the wrapper's value namespaces
+//! (`wrapper_ts::namespaced_schemas`). The file names no export that is
 //! not in `l2-methods.json` and omits none. It is MIT, like the TypeScript
 //! support files it imports.
 //!
@@ -59,7 +60,9 @@ use api_bones_sdk_model::{
 };
 
 use api_bones_sdk_gen::wrapper_common::{Contract, lower_first, service_pascal};
-use api_bones_sdk_gen::wrapper_ts::{bound_params, oneof_params, schema_name, test_only_entry};
+use api_bones_sdk_gen::wrapper_ts::{
+    bound_params, namespaced_schemas, oneof_params, schema_name, test_only_entry,
+};
 use std::path::PathBuf;
 
 use crate::lane_common::{
@@ -151,7 +154,10 @@ pub(crate) fn run(args: &LaneTypescriptArgs) -> anyhow::Result<()> {
         .zip(args.guard_surface.as_deref())
         .map(|(package, surface)| GuardPackage { package, surface });
     let first = packages.first().context("no package is given")?;
-    let guards = lane_guard::fragments(&first.contract, guard_package.as_ref(), schema)?;
+    let schemas = Schemas::new(&first.contract, &first.methods.service)?;
+    let guards = lane_guard::fragments(&first.contract, guard_package.as_ref(), |message| {
+        schemas.of(message)
+    })?;
     args.common
         .write("typescript", &render(&packages, &rows, &guards)?)
 }
@@ -172,11 +178,12 @@ fn render(packages: &[Package], rows: &ObjectRows, guards: &Fragments) -> anyhow
     let mut published = Vec::new();
     for (index, package) in packages.iter().enumerate() {
         let scoped = SpecL2Methods::default().scope(&package.model);
-        let (opens, arms) = package_arms(index, package, &scoped, rows, &mut opened)?;
+        let schemas = Schemas::new(&package.contract, &package.methods.service)?;
+        let (opens, arms) = package_arms(index, package, &schemas, &scoped, rows, &mut opened)?;
         open.push_str(&named(&opens, index));
         calls.push_str(&named(&arms, index));
         let adapters = named(
-            &host_adapters(&package.contract, &package.model, &scoped)?,
+            &host_adapters(&schemas, &package.contract, &package.model, &scoped)?,
             index,
         );
         hosts.push_str(match adapters.strip_prefix(HOST_IMPORT) {
@@ -278,6 +285,7 @@ function raised<K extends keyof Raised>(error: unknown, kind: K): error is Raise
 fn package_arms(
     index: usize,
     package: &Package,
+    schemas: &Schemas,
     published: &Model,
     rows: &ObjectRows,
     opened: &mut Vec<Opened>,
@@ -300,7 +308,7 @@ fn package_arms(
         true,
         |client| {
             Ok(typed_arm(
-                open_arm(&service, client),
+                open_arm(schemas, &service, client),
                 opens_published(client),
             ))
         },
@@ -315,7 +323,9 @@ fn package_arms(
                 client,
                 export,
                 unsupported_arm,
-                call_arm,
+                |contract, service, client, export| {
+                    call_arm(schemas, contract, service, client, export)
+                },
             )?;
             Ok(typed_arm(arm, export.gate.is_none()))
         },
@@ -435,7 +445,12 @@ fn typed_arm(arm: String, typed: bool) -> String {
 /// wrapper asks, which encodes a method's arguments message field by field (the
 /// wrapper exports no schema of it) and answers with what the parent answered.
 /// Empty without a host parameter.
-fn host_adapters(contract: &Contract, model: &Model, published: &Model) -> anyhow::Result<String> {
+fn host_adapters(
+    schemas: &Schemas,
+    contract: &Contract,
+    model: &Model,
+    published: &Model,
+) -> anyhow::Result<String> {
     let taken: BTreeSet<String> = model
         .clients
         .iter()
@@ -446,7 +461,7 @@ fn host_adapters(contract: &Contract, model: &Model, published: &Model) -> anyho
     let mut adapters = String::new();
     for host in model.hosts.iter().filter(|h| taken.contains(&h.name)) {
         let typed = published.hosts.iter().any(|h| h.name == host.name);
-        adapters.push_str(&host_adapter(contract, host, typed)?);
+        adapters.push_str(&host_adapter(schemas, contract, host, typed)?);
     }
     if adapters.is_empty() {
         return Ok(adapters);
@@ -458,7 +473,12 @@ fn host_adapters(contract: &Contract, model: &Model, published: &Model) -> anyho
 
 /// The adapter of one host interface; `typed` when the published package
 /// declares it.
-fn host_adapter(contract: &Contract, host: &HostInterface, typed: bool) -> anyhow::Result<String> {
+fn host_adapter(
+    schemas: &Schemas,
+    contract: &Contract,
+    host: &HostInterface,
+    typed: bool,
+) -> anyhow::Result<String> {
     let ty = &host.name;
     let mut members = String::new();
     for method in &host.methods {
@@ -497,7 +517,7 @@ fn host_adapter(contract: &Contract, host: &HostInterface, typed: bool) -> anyho
         let decoded = match &method.answer {
             HostAnswer::Message(answer) => format!(
                 ".then((bytes) => fromBinary({}, bytes as Uint8Array))",
-                schema(&answer.full_name)
+                schemas.of(&answer.full_name)
             ),
             _ => String::new(),
         };
@@ -590,12 +610,31 @@ fn gc_statement(rows: &ObjectRows) -> String {
     }
 }
 
-/// The expression of the schema of the message `full_name`: the protobuf-es
-/// well-known types are `wkt`, every other message is the wrapper's export.
-fn schema(full_name: &str) -> String {
-    match full_name.strip_prefix("google.protobuf.") {
-        Some(own) => format!("wkt.{own}Schema"),
-        None => format!("W.{}", schema_name(full_name)),
+/// How the program spells the schema of each message of one wrapper package.
+struct Schemas(BTreeMap<String, String>);
+
+impl Schemas {
+    /// # Errors
+    ///
+    /// A descriptor set whose value namespaces the wrapper of `service` cannot
+    /// name.
+    fn new(contract: &Contract, service: &str) -> anyhow::Result<Self> {
+        namespaced_schemas(contract, service).map(Self)
+    }
+
+    /// The expression of the schema of the message `full_name`: the
+    /// protobuf-es well-known types are `wkt`, every other message is the
+    /// wrapper's export under the namespace of its package or file, so two
+    /// packages that share a message name stay apart. A message no namespace
+    /// holds is the entry's own export of it.
+    fn of(&self, full_name: &str) -> String {
+        if let Some(own) = full_name.strip_prefix("google.protobuf.") {
+            return format!("wkt.{own}Schema");
+        }
+        match self.0.get(full_name) {
+            Some(namespaced) => format!("W.{namespaced}"),
+            None => format!("W.{}", schema_name(full_name)),
+        }
     }
 }
 
@@ -606,9 +645,12 @@ fn entry(service: &str) -> String {
 
 /// The arm of `open` that builds `client` through the entry and keeps the one
 /// client, with the options its open command carries.
-fn open_arm(service: &str, client: &Client) -> String {
+fn open_arm(schemas: &Schemas, service: &str, client: &Client) -> String {
     let options = client.options.as_ref().map_or_else(String::new, |options| {
-        format!(", ...fromBinary({}, o.options)", schema(&options.full_name))
+        format!(
+            ", ...fromBinary({}, o.options)",
+            schemas.of(&options.full_name)
+        )
     });
     format!(
         "      case \"{ty}\":\n        return this.keep(o, (await this.build(o, (s, b) => {entry}(s, {{ ...b{options} }}))).{member});\n",
@@ -659,8 +701,8 @@ fn sdk_arms(opened: &[Opened]) -> String {
 
 /// The TypeScript expression that wraps the value `call` of `wire` for the
 /// report: its message bytes, or a bare unit for no value.
-fn answer(wire: &Wire, call: &str) -> String {
-    let name = schema(wire.full_name());
+fn answer(schemas: &Schemas, wire: &Wire, call: &str) -> String {
+    let name = schemas.of(wire.full_name());
     match wire {
         Wire::Empty => format!("{call};\n        return unit();"),
         Wire::Wrapper(Wrapper::Timestamp | Wrapper::Duration) | Wire::Message(_) => {
@@ -791,6 +833,7 @@ fn constructor_arm(service: &str, constructor: &Constructor) -> anyhow::Result<S
 /// An export the contract cannot spell, and one whose args message the
 /// descriptor set lacks or does not match its parameters.
 fn call_arm(
+    schemas: &Schemas,
     contract: &Contract,
     service: &str,
     client: &Client,
@@ -837,8 +880,15 @@ fn call_arm(
             let Slot::Data(name, optional) = slot else {
                 return Some(slot);
             };
-            match oneofs.iter().find(|o| o.members.contains(&name)) {
-                Some(oneof) if oneof.slot == name => Some(Slot::Oneof(oneof.name.clone())),
+            // An export that takes its message whole names the oneof itself,
+            // every other one names its members.
+            match oneofs
+                .iter()
+                .find(|o| o.name == name || o.members.contains(&name))
+            {
+                Some(oneof) if oneof.slot == name || oneof.name == name => {
+                    Some(Slot::Oneof(oneof.name.clone()))
+                }
                 Some(_) => None,
                 None if !optional && messages.contains(&name) => Some(Slot::Message(name)),
                 None => Some(Slot::Data(name, optional)),
@@ -860,16 +910,16 @@ fn call_arm(
                     HandleKind::Batch => "batch",
                     HandleKind::Stream => "stream",
                 },
-                schema(item.full_name()),
+                schemas.of(item.full_name()),
             );
             format!("return this.{verb}(c, {call}, {item});")
         }
-        Return::Result { ok, .. } if !export.sync => answer(ok, &format!("await {call}")),
-        Return::Result { ok: wire, .. } | Return::Value(wire) => answer(wire, &call),
-        Return::Unit => answer(&Wire::Empty, &call),
+        Return::Result { ok, .. } if !export.sync => answer(schemas, ok, &format!("await {call}")),
+        Return::Result { ok: wire, .. } | Return::Value(wire) => answer(schemas, wire, &call),
+        Return::Unit => answer(schemas, &Wire::Empty, &call),
         Return::Optional(wire) => format!(
             "const found = {call};\n        if (found === null) {{\n          return unit();\n        }}\n        {}",
-            answer(wire, "found")
+            answer(schemas, wire, "found")
         ),
         Return::Object { .. } if !export.sync => format!("return this.object(c, await {call});"),
         Return::Object { .. } => format!("return this.object(c, {call});"),
@@ -882,7 +932,7 @@ fn call_arm(
     } else {
         format!(
             "        const a = fromBinary({}, c.args);\n",
-            schema(export.args.full_name())
+            schemas.of(export.args.full_name())
         )
     };
     Ok(format!(
@@ -894,7 +944,9 @@ fn call_arm(
 mod tests {
     use super::*;
     use crate::lane_common::lane_testkit::{as_object, object_param, same_widget};
-    use crate::wrapper_common::testkit::{compile, export_of, message_wire as message, param_of};
+    use crate::wrapper_common::testkit::{
+        compile, export_of, message_wire as message, param_of, scratch,
+    };
     use api_bones_sdk_model::{ErrorRef, ProtoRef};
 
     fn client_of(ty: &str, exports: Vec<Export>) -> Client {
@@ -920,8 +972,12 @@ mod tests {
         )
     }
 
+    fn schemas() -> Schemas {
+        Schemas::new(&definitions(), "svc").expect("schemas")
+    }
+
     fn arm(export: &Export) -> String {
-        call_arm(&definitions(), "svc", &client_of("Things", vec![]), export).expect("an arm")
+        object_arm(&client_of("Things", vec![]), export)
     }
 
     fn with_params(mut export: Export, params: Vec<Param>) -> Export {
@@ -1084,7 +1140,7 @@ mod tests {
         whole.input = Input::Message(param_of("request"));
         assert_eq!(
             arm(&whole),
-            "      case \"svc__Things__echo\": {\n        const a = fromBinary(W.WholeSchema, c.args);\n        this.cl<Pkg.Things>(c).echo(a.displayName, a.serial, { ...(a.limit === undefined ? {} : { limit: a.limit }) });\n        return unit();\n      }\n"
+            "      case \"svc__Things__echo\": {\n        const a = fromBinary(W.tV1.WholeSchema, c.args);\n        this.cl<Pkg.Things>(c).echo(a.displayName, a.serial, { ...(a.limit === undefined ? {} : { limit: a.limit }) });\n        return unit();\n      }\n"
         );
     }
 
@@ -1115,13 +1171,55 @@ mod tests {
     }
 
     #[test]
+    fn a_oneof_of_a_message_taken_whole_is_cast_to_its_set_cases() {
+        let mut whole = export_of("pick", &[], message("Pick"), Return::Unit);
+        whole.input = Input::Message(param_of("request"));
+        let arm = arm(&whole);
+        assert!(
+            arm.contains(
+                ".pick(a.id, a.grantTarget as Extract<typeof a.grantTarget, { case: string }>)"
+            ),
+            "{arm}"
+        );
+    }
+
+    #[test]
+    fn messages_of_one_name_in_two_packages_are_spelled_apart() {
+        let dir = scratch("collision");
+        let protos = dir.join("protos");
+        for (package, body) in [
+            ("t", "message Item { message Part {} }"),
+            ("u", "message Item {}"),
+        ] {
+            let at = protos.join(format!("{package}/v1"));
+            std::fs::create_dir_all(&at).expect("a directory");
+            std::fs::write(
+                at.join(format!("{package}.proto")),
+                format!("syntax = \"proto3\";\npackage {package}.v1;\n{body}\n"),
+            )
+            .expect("a proto");
+        }
+        let set = api_bones_descriptor_support::compile(&protos, &dir.join("root"));
+        let schemas = Schemas::new(&Contract::read(&set).expect("a set"), "svc").expect("schemas");
+        std::fs::remove_dir_all(&dir).expect("cleaned");
+        assert_eq!(schemas.of("t.v1.Item"), "W.tV1.ItemSchema");
+        assert_eq!(schemas.of("u.v1.Item"), "W.uV1.ItemSchema");
+        assert_eq!(schemas.of("t.v1.Item.Part"), "W.tV1.Item_PartSchema");
+        assert_eq!(
+            schemas.of("google.protobuf.Timestamp"),
+            "wkt.TimestampSchema"
+        );
+        assert_eq!(schemas.of("v.v1.Number"), "W.v_v1_NumberSchema");
+    }
+
+    #[test]
     fn a_message_taken_whole_that_the_descriptor_set_lacks_is_refused() {
         let client = client_of("Things", vec![]);
         let mut whole = export_of("a", &[], message("Missing"), Return::Unit);
         whole.input = Input::Message(param_of("request"));
         let said = format!(
             "{:#}",
-            call_arm(&definitions(), "svc", &client, &whole).expect_err("no")
+            call_arm(&schemas(), &definitions(), "svc", &client, &whole).expect_err("no")
         );
         assert!(said.contains("missing from the descriptor set"), "{said}");
     }
@@ -1130,7 +1228,7 @@ mod tests {
     fn a_name_the_wrapper_cannot_spell_is_refused() {
         let client = client_of("Things", vec![]);
         let unspellable = export_of("a__b", &[], message("Other"), Return::Unit);
-        assert!(call_arm(&definitions(), "svc", &client, &unspellable).is_err());
+        assert!(call_arm(&schemas(), &definitions(), "svc", &client, &unspellable).is_err());
     }
 
     #[test]
@@ -1158,7 +1256,7 @@ mod tests {
     }
 
     fn object_arm(client: &Client, export: &Export) -> String {
-        call_arm(&definitions(), "svc", client, export).expect("an arm")
+        call_arm(&schemas(), &definitions(), "svc", client, export).expect("an arm")
     }
 
     #[test]
@@ -1259,7 +1357,13 @@ mod tests {
              message ClaimArgs { string id = 1; int64 at_unix = 2; }\n",
         );
         assert_eq!(
-            host_adapters(&contract, &model, &model).expect("adapters"),
+            host_adapters(
+                &Schemas::new(&contract, "svc").expect("schemas"),
+                &contract,
+                &model,
+                &model
+            )
+            .expect("adapters"),
             "import { BinaryWriter, WireType } from \"@bufbuild/protobuf/wire\";\n\n\
              /** The `Claims` the parent implements. */\n\
              function hostClaims(ask: AskInterface): Pkg.Claims {\n  return {\n    \
@@ -1291,7 +1395,13 @@ mod tests {
              message LabelArgs { string id = 1; }\n",
         );
         assert_eq!(
-            host_adapters(&contract, &model, &model).expect("adapters"),
+            host_adapters(
+                &Schemas::new(&contract, "svc").expect("schemas"),
+                &contract,
+                &model,
+                &model
+            )
+            .expect("adapters"),
             "import { BinaryWriter, WireType } from \"@bufbuild/protobuf/wire\";\n\n\
              /** The `Labels` the parent implements. */\n\
              function hostLabels(ask: AskInterface): Pkg.Labels {\n  return {\n    \
@@ -1319,18 +1429,31 @@ mod tests {
             "syntax = \"proto3\";\npackage t.v1;\n\
              message AnchorsArgs {}\nmessage Anchors { repeated bytes ca = 1; }\n",
         );
-        let hidden = host_adapters(&contract, &model, &Model::default()).expect("adapters");
+        let hidden = host_adapters(
+            &Schemas::new(&contract, "svc").expect("schemas"),
+            &contract,
+            &model,
+            &Model::default(),
+        )
+        .expect("adapters");
         assert!(
             hidden.contains("(ask: AskInterface): Record<string, (...args: any[]) => any> {")
-                && hidden
-                    .contains("fromBinary((W as any).AnchorsSchema, bytes as Uint8Array)) as any,"),
+                && hidden.contains(
+                    "fromBinary((W as any).tV1.AnchorsSchema, bytes as Uint8Array)) as any,"
+                ),
             "{hidden}"
         );
-        let adapters = host_adapters(&contract, &model, &model).expect("adapters");
+        let adapters = host_adapters(
+            &Schemas::new(&contract, "svc").expect("schemas"),
+            &contract,
+            &model,
+            &model,
+        )
+        .expect("adapters");
         assert!(
             adapters.contains(
                 "anchors: (signal) => ask.later(\"anchors\", new BinaryWriter().finish(), signal)\
-                 .then((bytes) => fromBinary(W.AnchorsSchema, bytes as Uint8Array)) \
+                 .then((bytes) => fromBinary(W.tV1.AnchorsSchema, bytes as Uint8Array)) \
                  as ReturnType<Pkg.Trust[\"anchors\"]>,"
             ),
             "{adapters}"
@@ -1358,7 +1481,9 @@ mod tests {
                 &client,
                 &open,
                 unsupported_arm,
-                call_arm
+                |contract, service, client, export| {
+                    call_arm(&schemas(), contract, service, client, export)
+                }
             )
             .expect("an arm"),
             "      case \"svc__WidgetsClient__open_view\": {\n        return unsupported(\"object.open_view\");\n      }\n"
@@ -1376,7 +1501,9 @@ mod tests {
                 &client,
                 &plain,
                 unsupported_arm,
-                call_arm
+                |contract, service, client, export| {
+                    call_arm(&schemas(), contract, service, client, export)
+                }
             )
             .expect("an arm")
             .contains("this.cl<Pkg.WidgetsClient>(c).ping();")
@@ -1500,7 +1627,7 @@ mod tests {
     fn a_client_is_opened_through_the_entry_with_its_options_and_the_sdk_keeps_every_client() {
         let mut client = client_of("ThingsClient", vec![]);
         assert_eq!(
-            open_arm("Svc", &client),
+            open_arm(&schemas(), "Svc", &client),
             "      case \"ThingsClient\":\n        return this.keep(o, (await this.build(o, (s, b) => W.svcSdk(s, { ...b }))).thingsClient);\n"
         );
         client.options = Some(ProtoRef {
@@ -1508,7 +1635,8 @@ mod tests {
             full_name: "t.v1.Opts".to_owned(),
         });
         assert!(
-            open_arm("Svc", &client).contains("{ ...b, ...fromBinary(W.OptsSchema, o.options) }")
+            open_arm(&schemas(), "Svc", &client)
+                .contains("{ ...b, ...fromBinary(W.OptsSchema, o.options) }")
         );
         let part = |index, clients: &[&str], typed| Opened {
             index,
