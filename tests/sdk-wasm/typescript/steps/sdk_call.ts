@@ -64,6 +64,8 @@ export class SdkCallWorld extends World {
   opened: Sdk | undefined;
 
   widget: { id: string; name: string } | undefined;
+  /** The numbers of the page last read under a server trust. */
+  numbers: number[] = [];
   /** The views the caller opened, in order. */
   views: View[] = [];
   /** What the reload of a view answered, when it was not refused. */

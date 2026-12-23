@@ -12,6 +12,8 @@ use std::task::{Context, Poll};
 use api_bones::connect::SendsThrough;
 use api_bones_batch::{BONES_LIST_CACHE, CREDENTIAL_HEADERS, Credential, HeaderPair};
 use api_bones_page::ListMetadata;
+#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+use api_bones_transport::ServerTrust;
 #[cfg(not(target_arch = "wasm32"))]
 use api_bones_transport::identity::unidentified_refusal;
 use api_bones_transport::{
@@ -180,8 +182,8 @@ impl LatestAttempt {
 /// and, when the call has them, `tracestate`, `baggage` and `accept-language`. The deadline is the one instant
 /// the whole call shares: every retry sees the same [`Deadline`]. A stream's
 /// open carries none: the server is not told a budget it would apply to the
-/// whole stream. The cookie jar, the client identity and the credential's
-/// peer pin, when the env has them, travel with every send; the pin carries
+/// whole stream. The cookie jar, the client identity, the server trust and the
+/// credential's peer pin, when the env has them, travel with every send; the pin carries
 /// the `authorization` the credential wrote. A clone is the same send and
 /// shares its wire record.
 #[derive(Clone)]
@@ -190,6 +192,8 @@ pub struct Attempt {
     deadline: Option<Deadline>,
     jar: Option<CookieJar>,
     presentation: Option<ClientPresentation>,
+    #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+    server_trust: Option<Arc<ServerTrust>>,
     pin: Option<PeerPin>,
     background: bool,
     wire: AttemptWire,
@@ -258,6 +262,8 @@ impl Attempt {
             deadline,
             jar,
             presentation,
+            #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+            server_trust: None,
             pin: None,
             background: false,
             wire: AttemptWire::default(),
@@ -270,6 +276,13 @@ impl Attempt {
             self.headers
                 .push((ACCEPT_LANGUAGE.as_str().to_owned(), tag.as_bytes().to_vec()));
         }
+        self
+    }
+
+    /// This send held to the server trust of its env, when there is one.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+    pub(crate) fn under(mut self, server_trust: Option<Arc<ServerTrust>>) -> Self {
+        self.server_trust = server_trust;
         self
     }
 
@@ -341,6 +354,8 @@ impl Attempt {
             deadline: self.deadline,
             jar: self.jar.clone(),
             presentation: self.presentation.clone(),
+            #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+            server_trust: self.server_trust.clone(),
             pin: self.pin.clone(),
             background: self.background,
             wire: self.wire.clone(),
@@ -353,7 +368,10 @@ impl Attempt {
 /// timeout header and gives up when it passes, its [`CookieJar`], so the
 /// transport calls as the session the jar holds, and its
 /// [`ClientPresentation`], so the transport presents that certificate, and its
-/// [`PeerPin`], so the transport admits only a server of that set. A pinned
+/// [`PeerPin`], so the transport admits only a server of that set. A send
+/// under Node holding a server trust carries it, so the transport admits only
+/// the server it states; over any transport but [`HttpTransport`] it is
+/// refused and never reaches it. A pinned
 /// send over any transport but [`HttpTransport`] is refused
 /// `PEER_SET_UNANCHORED` and never reaches it: no other honors the pin. On a
 /// native target a send to a workload of the fleet that is made through any
@@ -369,6 +387,8 @@ pub struct WithCall<T> {
     deadline: Option<Deadline>,
     jar: Option<CookieJar>,
     presentation: Option<ClientPresentation>,
+    #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+    server_trust: Option<Arc<ServerTrust>>,
     pin: Option<PeerPin>,
     background: bool,
     wire: AttemptWire,
@@ -396,6 +416,17 @@ where
                 ))));
             }
             request.extensions_mut().insert(pin.clone());
+        }
+        #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+        if let Some(server_trust) = &self.server_trust {
+            if TypeId::of::<T>() != TypeId::of::<HttpTransport>() {
+                return Box::pin(std::future::ready(Err(sdk_refusal(
+                    "the env states a server trust and the transport cannot hold to it",
+                ))));
+            }
+            request
+                .extensions_mut()
+                .insert(ServerTrust::clone(server_trust));
         }
         if let Some(deadline) = self.deadline {
             request.extensions_mut().insert(deadline);

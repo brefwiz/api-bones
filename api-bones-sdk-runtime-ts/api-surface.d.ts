@@ -3485,9 +3485,24 @@ export interface SdkClientIdentity {
     /** The SPIFFE IDs one of which the server must present; absent or empty, the server's name is verified. */
     readonly peerSpiffeIds?: readonly string[];
 }
+/**
+ * The one server a host holding no certificate calls under Node, with the
+ * `authorization` of its credential: the server's chain leads to `trustPem`,
+ * and its leaf either names the URL host with no workload authority in the path
+ * or names `serverSpiffeId` under a root of `trustPem` that signed it directly.
+ * Only `https` to a workload of the fleet is reached. The path is verified with
+ * Ed25519 and ECDSA P-256 with SHA-256 certificate signatures only. A new
+ * anchor is a new session.
+ */
+export interface SdkServerTrust {
+    /** The closed PEM CA set the server's certificate is verified against. */
+    readonly trustPem: string;
+    /** The SPIFFE ID of the server. */
+    readonly serverSpiffeId: string;
+}
 /** Installs the jar a {@link browserBffSession} of this entry holds. Only an entry that runs outside a browser calls it. */
 export declare function installEntryCookieJar(jar: () => SdkCookieJar): void;
-/** Makes {@link hostOf} refuse a session naming a cookie jar or a client identity. Only the browser entry calls it: a browser keeps its own cookies and certificates. */
+/** Makes {@link hostOf} refuse a session naming a cookie jar, a client identity or a server trust. Only the browser entry calls it: a browser keeps its own cookies and certificates and verifies its own servers. */
 export declare function refuseNonBrowserMembers(): void;
 /** The raw I/O an entry of the runtime supplies where the session names none. */
 export type SdkHostIoDefaults = SdkHostIo;
@@ -3507,6 +3522,8 @@ export interface SdkSession {
     readonly cookieJar?: SdkCookieJar;
     /** The certificate this host calls with, outside a browser. A client refuses a base address that is not `https`. */
     readonly clientIdentity?: SdkClientIdentity;
+    /** The server this host calls with no certificate, outside a browser. Refused beside `clientIdentity` or `cookieJar`. A credential that names its peers opens, and every call of it is refused `failed_precondition` before it is sent. */
+    readonly serverTrust?: SdkServerTrust;
     /**
      * The language tag the viewer wants answers in, asked once per call. Every client opened over this session sends it as
      * `accept-language`; no answer, or text that is not a language tag, sends none.
@@ -3538,7 +3555,7 @@ export interface SdkHost {
     /** The bytes of the session's cookie jar; `null` when it names none. */
     readonly cookieJar: SdkJarStore | null;
     /** The certificate the session calls with; `null` when it names none. */
-    readonly clientIdentity: SdkClientIdentity | null;
+    readonly clientIdentity: SdkClientIdentity | SdkServerTrust | null;
     /** The session's locale source; `null` when it names none. */
     readonly locale: (() => string | null | undefined) | null;
     /** The version of the SDK package the client is of; absent when it states none. */

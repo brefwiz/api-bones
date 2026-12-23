@@ -593,6 +593,71 @@ impl AnchoredPeer {
     }
 }
 
+/// The operator rule, in place of the name of the host: see
+/// [`path::names_operator_peer`].
+#[cfg(feature = "operator-credential")]
+fn operator_admits(
+    chain: &[Vec<u8>],
+    anchor: &ServerAnchor,
+    server_id: &str,
+    host: &str,
+) -> Result<(), Refused> {
+    // States why a chain does not verify at all.
+    proven(chain, anchor)?;
+    let now = anchor::now_unix();
+    let live = anchor
+        .live_chain(now)
+        .map_err(|_| Refusal::UnusableAnchor)?;
+    let at = UnixTime::since_unix_epoch(Duration::from_secs(u64::try_from(now).unwrap_or(0)));
+    let name = pki_types::ServerName::try_from(host).ok();
+    path::names_operator_peer(
+        chain,
+        &live,
+        at,
+        path::pure_algs(),
+        server_id,
+        name.as_ref(),
+    )
+    .then_some(())
+    .ok_or_else(|| Refused::from(Refusal::PeerIdentityRefused))
+}
+
+#[cfg(feature = "operator-credential")]
+impl AnchoredPeer {
+    /// The checks of an operator's peer: the chain check is the operator rule.
+    fn operator(host: &str, server_id: Arc<str>, anchor: ServerAnchor) -> Self {
+        let mut peer = Self::new(
+            host,
+            Arc::default(),
+            anchor.fingerprint().to_owned(),
+            1,
+            None,
+        );
+        let counted = Rc::clone(&peer.chain_refusals);
+        let why = Rc::clone(&peer.unproven);
+        let host = host.to_owned();
+        peer.expects_identity = true;
+        peer.chain = Closure::<dyn Fn(JsValue) -> JsValue>::new(move |chain: JsValue| {
+            let admitted = der_of(&chain)
+                .map_err(Refused::from)
+                .and_then(|der| operator_admits(&der, &anchor, &server_id, &host));
+            match admitted {
+                Ok(()) => JsValue::UNDEFINED,
+                Err(refused) => {
+                    why.set(refused.detail);
+                    counted.set(counted.get().saturating_add(1));
+                    text(&format!(
+                        "{}: {}",
+                        identity::PEER_IDENTITY_REFUSED,
+                        refused.stated(&server_id)
+                    ))
+                }
+            }
+        });
+        peer
+    }
+}
+
 /// The anchored peers called, by `host:port`.
 type AnchoredPeers = HashMap<String, Rc<AnchoredPeer>>;
 
@@ -633,6 +698,52 @@ impl Policing {
 }
 
 impl Drop for Policing {
+    fn drop(&mut self) {
+        release_owner(self.id);
+    }
+}
+
+/// The server of one operator transport and its clones. Their calls keep peer
+/// checks of their own and state an exchange owner of their own, so no session
+/// opened under another rule serves them, nor theirs another.
+#[cfg(feature = "operator-credential")]
+pub(crate) struct Operator {
+    server_id: Arc<str>,
+    /// Unique among the policed transports of this module instance.
+    id: u64,
+    peers: SendWrapper<RefCell<AnchoredPeers>>,
+}
+
+#[cfg(feature = "operator-credential")]
+impl Operator {
+    pub(crate) fn new(server_id: &str) -> Self {
+        Self {
+            server_id: Arc::from(server_id),
+            id: next_policy_id(),
+            peers: SendWrapper::new(RefCell::default()),
+        }
+    }
+
+    /// The exchange owner of these calls, under the module's `owner`.
+    fn owner(&self, owner: &str) -> String {
+        policed_owner(owner, self.id)
+    }
+
+    /// The checks of `target`; the anchor of one transport never changes.
+    fn peer(&self, target: &Target, anchor: &ServerAnchor) -> Rc<AnchoredPeer> {
+        let key = format!("{}:{}", target.host, target.port);
+        Rc::clone(self.peers.borrow_mut().entry(key).or_insert_with(|| {
+            Rc::new(AnchoredPeer::operator(
+                &target.host,
+                Arc::clone(&self.server_id),
+                anchor.clone(),
+            ))
+        }))
+    }
+}
+
+#[cfg(feature = "operator-credential")]
+impl Drop for Operator {
     fn drop(&mut self) {
         release_owner(self.id);
     }
@@ -1485,6 +1596,13 @@ pub(crate) async fn send(
         (None, Some(ambient)) => ambient.owner(&owner),
         (None, None) => owner,
     };
+    #[cfg(feature = "operator-credential")]
+    let operator = anchoring.and_then(|pinned| pinned.operator.as_deref());
+    #[cfg(feature = "operator-credential")]
+    let owner = match operator {
+        Some(operator) => operator.owner(&owner),
+        None => owner,
+    };
     let target = Target::of(uri)?;
     if anchor.is_some() {
         let authority = uri.authority().map_or("", |authority| authority.as_str());
@@ -1513,10 +1631,11 @@ pub(crate) async fn send(
         ))
     };
     let in_fleet = match (anchor, profile) {
-        // Only a bootstrap transport calls a workload of the fleet with no
-        // client certificate.
+        // Only a bootstrap and an operator transport call a workload of the
+        // fleet with no client certificate.
         (Some(_), Profile::InFleet { .. })
-            if presented.is_none() && !anchoring.is_some_and(|own| own.bootstrap) =>
+            if presented.is_none()
+                && !anchoring.is_some_and(|own| own.bootstrap || own.operated()) =>
         {
             return Err(identity::no_workload_identity(&target.host)
                 .with_source(api_bones::connect::LocalPeerRefusal::new()));
@@ -1533,6 +1652,10 @@ pub(crate) async fn send(
         ));
     }
     let anchored = anchor.map(|anchor| {
+        #[cfg(feature = "operator-credential")]
+        if let Some(operator) = operator {
+            return (operator.peer(&target, anchor), anchor);
+        }
         let peer = anchored_peer(&target, anchor, presented, policing);
         (peer, anchor)
     });

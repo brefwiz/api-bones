@@ -12,6 +12,8 @@ describe("the browser entry", () => {
   it("refuses a session naming a client identity", () => {
     const clientIdentity = { chainPem: "chain", keyPem: "key", trustPem: "trust" };
     expect(() => hostOf({ credential: "anonymous", clientIdentity }, new JsSpanSink())).toThrow(/presents its own certificates/);
+    const serverTrust = { trustPem: "trust", serverSpiffeId: "spiffe://acme/api" };
+    expect(() => hostOf({ credential: "anonymous", serverTrust }, new JsSpanSink())).toThrow(/verifies its own servers/);
   });
 
   it("refuses a session naming a cookie jar", () => {

@@ -109,3 +109,9 @@ Feature: The TypeScript browser host provides storage, the cookie session and se
     When the caller opens the SDK with a session naming a client identity
     Then the call is refused with the code "VALIDATION_FAILED" from the emitter "bones" with the platform code "VALIDATION_FAILED" and the Connect code "invalid_argument"
     And the page origin served 0 request(s)
+
+  @state:error
+  Scenario: A session naming a server trust is refused in a browser before anything is sent
+    When the caller opens the SDK with a session naming a server trust
+    Then the call is refused with the code "VALIDATION_FAILED" from the emitter "bones" with the platform code "VALIDATION_FAILED" and the Connect code "invalid_argument"
+    And the page origin served 0 request(s)

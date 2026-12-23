@@ -255,6 +255,8 @@ impl Plan<'_> {
         let stated = (!self.stream).then_some(Deadline(self.deadline));
         // A client identity that is unusable sends nothing, bound or not.
         let presentation = self.env.admitted()?;
+        #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+        let server_trust = self.env.lone_server_trust()?;
         let declared = self.env.peers.as_ref();
         // The sends take turns, but each one is made after an await.
         let send = Mutex::new(send);
@@ -272,6 +274,8 @@ impl Plan<'_> {
                     let first = first.take();
                     let (guard, send, trace, carried) = (&guard, &send, &trace, carried);
                     let (jar, presentation, declared) = (&self.env.jar, &presentation, declared);
+                    #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+                    let server_trust = &server_trust;
                     async move {
                         let credential = match first {
                             Some(credential) => credential,
@@ -287,6 +291,8 @@ impl Plan<'_> {
                         .speaking(language)
                         .pinned(peers::carried(declared, &credential.headers)?)
                         .background(self.env.background);
+                        #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+                        let attempt = attempt.under(server_trust.clone());
                         *carried.lock().unwrap_or_else(PoisonError::into_inner) = Some(credential);
                         latest.sending(&attempt);
                         let wire = latest.wire();

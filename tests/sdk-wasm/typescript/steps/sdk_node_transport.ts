@@ -15,7 +15,7 @@ import * as http from "node:http";
 import * as http2 from "node:http2";
 import * as tls from "node:tls";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
@@ -712,4 +712,156 @@ When("the caller tries to open a session through the SDK", async function (this:
 /** A jar states the page origin of its server on each request it carries. */
 Then("the request the peer saw was sent over the jar", function () {
   assert.deepEqual(dropped.origins, [dropped.origin]);
+});
+
+// --- a server trust: the bearer under a stated anchor, with no certificate ---
+
+/** The SPIFFE ID the fleet peer's leaf names, and the only name it carries. */
+const SERVER_ID = "spiffe://acme.test/widgets";
+
+/** A `contract.v1` `GetWidgetResponse` holding the widget `w1`. */
+const WIDGET_W1 = Buffer.from([0x0a, 0x04, 0x0a, 0x02, 0x77, 0x31]);
+
+/** The fleet peer, what it saw of each request, and what a caller trusting it states. */
+const fleet = {
+  baseUrl: "",
+  authorizations: [] as (string | undefined)[],
+  /** The `:path` of each request. */
+  paths: [] as (string | undefined)[],
+  /** The `if-none-match` of each request. */
+  revisions: [] as (string | undefined)[],
+  authority: undefined as ReturnType<typeof newAuthority> | undefined,
+};
+
+After({ tags: "@node-transport" }, function () {
+  fleet.baseUrl = "";
+  fleet.authorizations = [];
+  fleet.paths = [];
+  fleet.revisions = [];
+  fleet.authority = undefined;
+});
+
+/** A `contract.v1` `ListNoSideEffectsResponse` holding the numbers 1 and 2 at the revision `r1`. */
+const NUMBERS_PAGE = Buffer.from([0x0a, 0x02, 0x01, 0x02, 0x12, 0x04, 0x12, 0x02, 0x72, 0x31]);
+
+/** This host's own name has the shape of a workload of the fleet and resolves to an address that is not loopback. */
+Given("a fleet peer that asks for a client certificate and answers with the widget {string}", async function (id: string) {
+  assert.equal(id, "w1", "the peer's answer is the widget w1");
+  const authority = newAuthority("fleet");
+  scenario.directory = authority.directory;
+  fleet.authority = authority;
+  const served = leaf(authority, "peer", "serverAuth", [`URI:${SERVER_ID}`]);
+  const server = http2.createSecureServer({ key: served.keyPem, cert: served.certPem, ca: authority.certPem, requestCert: true, rejectUnauthorized: false });
+  server.on("secureConnection", (socket) => {
+    scenario.connections += 1;
+    scenario.clientCertificates.push(socket.getPeerCertificate().raw?.toString("hex"));
+  });
+  server.on("stream", (stream, headers) => {
+    stream.on("error", () => undefined);
+    scenario.requests += 1;
+    fleet.authorizations.push(headers.authorization);
+    fleet.paths.push(headers[":path"]);
+    fleet.revisions.push(headers["if-none-match"]);
+    stream.respond({ ":status": 200, "content-type": "application/proto" });
+    stream.end(headers[":path"]?.includes("/contract.v1.NumbersService/ListNoSideEffects") ? NUMBERS_PAGE : WIDGET_W1);
+  });
+  const port = await listen(server, "0.0.0.0");
+  fleet.baseUrl = `https://${hostname().toLowerCase()}:${port}`;
+});
+
+/** Opens an SDK of its own from the session and calls it; a refusal of either is the scenario's. */
+async function getUnderTrust(world: SdkCallWorld, id: string, session: object, baseUrl = fleet.baseUrl): Promise<void> {
+  try {
+    const sdk = await apiBonesSdk({ ...world.session(), ...session }, { baseUrl });
+    world.widget = await sdk.widgetsClient.getWidget(id);
+  } catch (error) {
+    world.refusal = error;
+  }
+}
+
+/** A credential object that names the fleet peer, as a session client hands it out. */
+async function pinnedCredential() {
+  const maker = await apiBonesSdk({ credential: "anonymous" }, { baseUrl: "http://127.0.0.1:9" });
+  return maker.sessionClient.holdPinnedCredential("ada", "acme", [SERVER_ID]);
+}
+
+function serverTrust(serverSpiffeId = SERVER_ID) {
+  assert.ok(fleet.authority, "a Given started the fleet peer");
+  return { trustPem: fleet.authority.certPem, serverSpiffeId };
+}
+
+When("the caller gets the widget {string} through a SDK opened under a server trust", async function (this: SdkCallWorld, id: string) {
+  await getUnderTrust(this, id, { serverTrust: serverTrust() });
+});
+
+When("the caller gets the widget {string} through a SDK opened under a server trust naming another server", async function (this: SdkCallWorld, id: string) {
+  await getUnderTrust(this, id, { serverTrust: serverTrust("spiffe://acme.test/other") });
+});
+
+When(
+  /^the caller gets the widget "([^"]*)" through a SDK opened under a server trust beside (a client identity|a cookie jar|a client identity in one member|a credential naming its peers)$/,
+  async function (this: SdkCallWorld, id: string, other: string) {
+    assert.ok(fleet.authority, "a Given started the fleet peer");
+    const caller = leaf(fleet.authority, "caller", "clientAuth", []);
+    const clientIdentity = { chainPem: caller.certPem, keyPem: caller.keyPem, trustPem: fleet.authority.certPem };
+    const session =
+      other === "a cookie jar"
+        ? { serverTrust: serverTrust(), cookieJar: cookieJar(), onUnauthenticated: () => {} }
+        : other === "a client identity"
+          ? { serverTrust: serverTrust(), clientIdentity }
+          : other === "a credential naming its peers"
+            ? { serverTrust: serverTrust(), credential: await pinnedCredential(), onUnauthenticated: () => {} }
+            : // The member the trust travels in, holding both shapes: the core refuses it.
+            { clientIdentity: { ...clientIdentity, ...serverTrust() } };
+    await getUnderTrust(this, id, session);
+  },
+);
+
+When(
+  "the caller gets the widget {string} through a SDK opened under a server trust at {string}",
+  async function (this: SdkCallWorld, id: string, baseUrl: string) {
+    await getUnderTrust(this, id, { serverTrust: serverTrust() }, baseUrl);
+  },
+);
+
+Then("the caller received the widget {string}", function (this: SdkCallWorld, id: string) {
+  assert.equal(this.refusal, undefined, `refused with ${String(this.refusal)}`);
+  assert.equal(this.widget?.id, id);
+});
+
+Then("the peer saw the caller's bearer on {int} requests and no client certificate", function (this: SdkCallWorld, count: number) {
+  assert.deepEqual(fleet.authorizations, Array(count).fill(this.caller.authorization));
+  assert.ok(scenario.clientCertificates.length > 0 && scenario.clientCertificates.every((presented) => presented === undefined), "the peer saw a client certificate");
+});
+
+/** An SDK of its own under the server trust. */
+async function sdkUnderTrust(world: SdkCallWorld) {
+  return apiBonesSdk({ ...world.session(), serverTrust: serverTrust() }, { baseUrl: fleet.baseUrl });
+}
+
+Given("the caller has read the first page of numbers over a client under a server trust", async function (this: SdkCallWorld) {
+  this.opened = await sdkUnderTrust(this);
+  await this.opened.numbersClient.list().firstPage();
+});
+
+When("the caller reads the first page of numbers again over that client", async function (this: SdkCallWorld) {
+  assert.ok(this.opened, "a Given read a page over a client");
+  this.numbers = (await this.opened.numbersClient.list().firstPage()).items.map((number) => number.value);
+});
+
+When("the caller reads the first page of numbers over another client under a server trust", async function (this: SdkCallWorld) {
+  const sdk = await sdkUnderTrust(this);
+  this.numbers = (await sdk.numbersClient.list().firstPage()).items.map((number) => number.value);
+});
+
+Then("the caller read the numbers {string} under a server trust", function (this: SdkCallWorld, numbers: string) {
+  assert.equal(this.numbers.join(","), numbers, `the peer was asked ${fleet.paths.join(", ")}`);
+});
+
+Then("the fleet peer was last offered a page revision", function () {
+  assert.equal(fleet.revisions.at(-1), '"r1"');
+});
+
+Then("the fleet peer was last offered no page revision", function () {
+  assert.equal(fleet.revisions.at(-1), undefined);
 });

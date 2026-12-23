@@ -3184,3 +3184,198 @@ async fn a_host_without_a_postgres_client_is_unavailable() {
     let unloaded = host::sql_connect("postgres://nowhere", &opts).await;
     assert!(matches!(unloaded, Err(host::SqlError::Unavailable)));
 }
+
+// ---------------------------------------------------------------------------
+// An operator: the caller's authorization under a caller's anchor
+// ---------------------------------------------------------------------------
+
+#[cfg(feature = "operator-credential")]
+mod operator {
+    use super::*;
+    use api_bones_transport::ServerTrust;
+
+    /// A workload of the fleet, reached with no identity of the caller's.
+    const BASE: &str = "https://billing.prod.svc:4440";
+    const BEARER: &str = "Bearer opaque-test-value";
+
+    /// A transport whose every request carries `extension`.
+    #[derive(Clone)]
+    struct Stating<E>(HttpTransport, E);
+
+    impl<E: Clone + Send + Sync + 'static> ClientTransport for Stating<E> {
+        type ResponseBody = <HttpTransport as ClientTransport>::ResponseBody;
+        type Error = ConnectError;
+
+        fn send(
+            &self,
+            mut request: http::Request<ClientBody>,
+        ) -> BoxFuture<'static, Result<http::Response<Self::ResponseBody>, ConnectError>> {
+            request.extensions_mut().insert(self.1.clone());
+            self.0.send(request)
+        }
+    }
+
+    fn bearing() -> CallOptions {
+        CallOptions::default().with_header("authorization", BEARER)
+    }
+
+    fn stating_trust() -> Stating<ServerTrust> {
+        Stating(
+            HttpTransport::fetch(),
+            ServerTrust::new(&root_anchor(), ID_OF_B),
+        )
+    }
+
+    async fn refused_stating<E: Clone + Send + Sync + 'static>(
+        transport: &Stating<E>,
+        base: &str,
+        options: CallOptions,
+    ) -> ConnectError {
+        let config = ClientConfig::new(base.parse::<Uri>().expect("the base URL is a URI"));
+        let spec = Spec::client(PROCEDURE, StreamType::Unary);
+        let request = StringValue {
+            value: "hello".to_owned(),
+            ..Default::default()
+        };
+        call_unary::<_, StringValue, Text>(transport, &config, spec, request, options)
+            .await
+            .map(|_| ())
+            .expect_err("the call fails")
+    }
+
+    /// The one request the host saw: the anchor, no certificate, the bearer.
+    #[track_caller]
+    fn assert_sent_without_certificate(seen: &[JsValue]) {
+        assert_eq!(seen.len(), 1, "no identity is read");
+        let request = &seen[0];
+        let ca = text_of(request, "connect.tcp.tls.ca").expect("the anchor");
+        assert_eq!(ca.matches("BEGIN CERTIFICATE").count(), 1);
+        assert!(get(request, "connect.tcp.tls.cert").is_null());
+        assert!(get(request, "connect.tcp.tls.key").is_null());
+        assert_eq!(text_of(request, "check").as_deref(), Some("function"));
+        assert_eq!(text_of(request, "destination").as_deref(), Some("function"));
+        let sent: Vec<(Option<String>, Option<String>)> =
+            js_sys::Array::from(&get(request, "headers"))
+                .iter()
+                .map(|pair| {
+                    let pair = js_sys::Array::from(&pair);
+                    (pair.get(0).as_string(), pair.get(1).as_string())
+                })
+                .collect();
+        assert!(
+            sent.contains(&(Some("authorization".to_owned()), Some(BEARER.to_owned()))),
+            "the bearer did not reach the host: {sent:?}"
+        );
+    }
+
+    #[wasm_bindgen_test]
+    async fn an_operator_call_to_the_fleet_sends_the_bearer_and_no_certificate() {
+        started("an_operator_call_to_the_fleet_sends_the_bearer_and_no_certificate");
+        let host = Host::install();
+        host.set("leaf", LEAF_B);
+        host.set("outcome", "chain");
+        let transport = HttpTransport::operator(&root_anchor(), ID_OF_B);
+        let error = call_over(&transport, BASE, bearing())
+            .await
+            .expect_err("the host resets the call");
+        assert_admitted(&host, &error);
+        assert_sent_without_certificate(&host.take());
+    }
+
+    #[wasm_bindgen_test]
+    async fn a_request_stating_a_server_trust_is_sent_as_an_operator_call() {
+        started("a_request_stating_a_server_trust_is_sent_as_an_operator_call");
+        let host = Host::install();
+        host.set("leaf", LEAF_B);
+        host.set("outcome", "chain");
+        let transport = stating_trust();
+        let error = refused_stating(&transport, BASE, bearing()).await;
+        assert_admitted(&host, &error);
+        let first = host.take();
+        assert_sent_without_certificate(&first);
+        // The clones of one trust keep one exchange owner, so its connections.
+        let error = refused_stating(&transport.clone(), BASE, bearing()).await;
+        assert_admitted(&host, &error);
+        let second = host.take();
+        assert_eq!(text_of(&first[0], "owner"), text_of(&second[0], "owner"));
+    }
+
+    #[wasm_bindgen_test]
+    async fn an_operator_refuses_another_server_id_and_an_id_behind_an_intermediate() {
+        started("an_operator_refuses_another_server_id_and_an_id_behind_an_intermediate");
+        let host = Host::install();
+        host.set("outcome", "chain");
+        let behind = format!("{LEAF_INSIDE},{MID}");
+        for (server_id, leaf) in [
+            ("spiffe://prod/ns/a/svc/c", LEAF_B),
+            ("spiffe://td/o/A/w", behind.as_str()),
+        ] {
+            host.set("leaf", leaf);
+            let transport = HttpTransport::operator(&root_anchor(), server_id);
+            let error = call_over(&transport, BASE, bearing())
+                .await
+                .expect_err("refused");
+            let verdict = get(&host.state(), "verdict")
+                .as_string()
+                .expect("the check refused");
+            assert!(verdict.contains(PEER_IDENTITY_REFUSED), "{verdict}");
+            assert_refused(&error, PEER_IDENTITY_REFUSED, ErrorCode::Unavailable);
+        }
+    }
+
+    #[wasm_bindgen_test]
+    async fn an_operator_call_is_refused_before_the_host_for_any_other_credential_or_destination() {
+        started(
+            "an_operator_call_is_refused_before_the_host_for_any_other_credential_or_destination",
+        );
+        let host = Host::install();
+        let transport = HttpTransport::operator(&root_anchor(), ID_OF_B);
+        let stated = stating_trust();
+        for header in ["cookie", "brefwiz-relayed-credential", "x-csrf-token"] {
+            let carrying = bearing().with_header(header, "opaque-test-value");
+            for error in [
+                call_over(&transport, BASE, carrying.clone())
+                    .await
+                    .expect_err("refused"),
+                refused_stating(&stated, BASE, carrying).await,
+            ] {
+                assert_eq!(error.code, ErrorCode::FailedPrecondition, "{header}");
+            }
+        }
+        let jarred = Stating(transport.clone(), CookieJar::new(BASE).expect("origin"));
+        let presenting = Stating(transport.clone(), presentation());
+        for error in [
+            refused_stating(&jarred, BASE, bearing()).await,
+            refused_stating(&presenting, BASE, bearing()).await,
+        ] {
+            assert_eq!(error.code, ErrorCode::FailedPrecondition, "{error}");
+        }
+        for transport in [
+            anchored(&[CA_A]),
+            HttpTransport::ambient_with(Fixed::accepting(ID_OF_B)),
+            HttpTransport::operator(&root_anchor(), ID_OF_B),
+        ] {
+            let stated = Stating(transport, ServerTrust::new(&root_anchor(), ID_OF_B));
+            let error = refused_stating(&stated, BASE, bearing()).await;
+            assert_eq!(error.code, ErrorCode::FailedPrecondition, "{error}");
+        }
+        let transport = HttpTransport::operator(&root_anchor(), ID_OF_B);
+        let error = call_over(&transport, "https://peer.example.com", bearing())
+            .await
+            .expect_err("refused");
+        assert_refused(
+            &error,
+            PEER_DESTINATION_REFUSED,
+            ErrorCode::FailedPrecondition,
+        );
+        let error = call_over(&transport, "http://billing.prod.svc", bearing())
+            .await
+            .expect_err("refused");
+        assert_refused(
+            &error,
+            INSECURE_ANCHORED_PEER,
+            ErrorCode::FailedPrecondition,
+        );
+        assert!(host.take().is_empty());
+    }
+}

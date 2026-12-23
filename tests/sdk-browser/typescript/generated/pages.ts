@@ -41,6 +41,15 @@ export async function open_naming_a_cookie_jar(this: PageWorld) {
   }
 }
 
+export async function open_naming_a_server_trust(this: PageWorld) {
+  try {
+    await sdk.apiBonesSdk({ credential: "anonymous", serverTrust: {} } as any, { baseUrl: location.origin });
+    return { ok: null };
+  } catch (error: any) {
+    return { refused: { code: error?.code, platform: error?.platform, connectCode: error?.connectCode, emitter: error?.emitter, message: String(error?.message ?? error) } };
+  }
+}
+
 export async function open_none(this: PageWorld) {
   const session: any = { credential: "anonymous", onUnauthenticated: () => void (this.notices = Number(this.notices ?? 0) + 1) };
   this.none = await sdk.apiBonesSdk(session);

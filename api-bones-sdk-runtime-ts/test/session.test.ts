@@ -32,6 +32,11 @@ describe("hostOf", () => {
     const clientIdentity = { chainPem: "chain", keyPem: "key", trustPem: "trust", peerSpiffeIds: ["spiffe://acme/api", "spiffe://acme/api-next"] };
     expect(hostOf({ credential: "anonymous", clientIdentity }, new JsSpanSink()).clientIdentity).toBe(clientIdentity);
     expect(hostOf({ credential: "anonymous" }, new JsSpanSink()).clientIdentity).toBeNull();
+    const serverTrust = { trustPem: "trust", serverSpiffeId: "spiffe://acme/api" };
+    const host = hostOf({ credential: "anonymous", serverTrust }, new JsSpanSink());
+    expect(host.clientIdentity).toStrictEqual({ trustPem: "trust", serverSpiffeId: "spiffe://acme/api" });
+    expect(host).not.toHaveProperty("serverTrust");
+    expect(() => hostOf({ credential: "anonymous", serverTrust, clientIdentity }, new JsSpanSink())).toThrow(/without a client identity/);
   });
 
   it("forwards the session's locale source, or null when it names none", () => {

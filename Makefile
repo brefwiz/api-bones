@@ -141,7 +141,7 @@ ci-node-exchange-test: ## Run the Node-exchange wasm-bindgen-test suite against 
 		npx tsc src/node-exchange.ts --outDir dist --module nodenext --target es2022 --types node --skipLibCheck
 	$(start_wasm_test_server) \
 	export API_BONES_NODE_EXCHANGE="$(CURDIR)/api-bones-sdk-runtime-ts/dist/node-exchange.js"; \
-	{ status=0; CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-transport --features node-exchange,testkit --test node_wasm -- --nocapture 2>&1 || status=$$?; echo "ci-node-exchange-test: cargo test and its runner exited with status $$status"; [ "$$status" = 0 ] || : >"$$dir/failed"; } | tee "$$dir/out"; \
+	{ status=0; CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-transport --features node-exchange,testkit,operator-credential --test node_wasm -- --nocapture 2>&1 || status=$$?; echo "ci-node-exchange-test: cargo test and its runner exited with status $$status"; [ "$$status" = 0 ] || : >"$$dir/failed"; } | tee "$$dir/out"; \
 	mkdir -p "$(CURDIR)/target" && cp "$$dir/out" "$(CURDIR)/target/ci-node-exchange-test.log"; \
 	grep -q '^test result: ok\.' "$$dir/out" || { echo "ci-node-exchange-test: no 'test result: ok' line, a test failed or the runner exited before every test finished" >&2; exit 1; }; \
 	[ ! -e "$$dir/failed" ]

@@ -35,9 +35,10 @@ node-exchange = ["dep:webpki", "dep:pki-types", "dep:ed25519-dalek", "dep:p256"]
 # from the SPIFFE Workload API. Builds nothing on wasm32, where the Node
 # exchange reads the Workload API itself.
 ambient = ["dep:quorumauth-spiffe-client"]
-# `HttpTransport::operator` on native targets: the one constructor that sends a
-# caller's `authorization` to a peer under a caller's anchor. For operator
-# tools; a workload never turns it on. Builds nothing on wasm32.
+# `HttpTransport::operator`: the one constructor that sends a caller's
+# `authorization` to a peer under a caller's anchor. For operator tools; a
+# workload never turns it on. On wasm32 it needs `node-exchange` and adds
+# `ServerTrust`, which the SDK states per request.
 operator-credential = []
 
 # Depends on api-bones only for `Reach`, a plain enum with no dependencies

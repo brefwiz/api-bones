@@ -243,7 +243,7 @@ impl Connector {
     }
 
     /// [`anchored`](Self::anchored), admitting the peer by the operator rule
-    /// for `server_id`: see [`AnchoredVerifier::names_operator_peer`].
+    /// for `server_id`: see [`path::names_operator_peer`].
     #[cfg(feature = "operator-credential")]
     pub(crate) fn operator(
         anchor: Arc<ServerAnchor>,
@@ -630,36 +630,6 @@ struct AnchoredVerifier {
     operator: Option<Arc<str>>,
 }
 
-#[cfg(feature = "operator-credential")]
-impl AnchoredVerifier {
-    /// Whether a chain already proven to the anchor is the operator's peer:
-    /// the leaf names the host and a path to the anchor passes no
-    /// intermediate that names a SPIFFE ID, or the leaf's one URI
-    /// subjectAltName is `server_id` and a root of the anchor signed it
-    /// directly. A CA of a workload trust domain therefore cannot vouch for
-    /// the host by name.
-    fn names_operator_peer(
-        &self,
-        presented: &[Vec<u8>],
-        end_entity: &CertificateDer<'_>,
-        server_id: &str,
-        server_name: &ServerName<'_>,
-        now: UnixTime,
-    ) -> bool {
-        let proven_through = |admits: &dyn Fn(&[u8]) -> bool| {
-            path::prove_through(presented, &self.live, now, &self.proof, admits).is_ok()
-        };
-        let names_host = webpki::EndEntityCert::try_from(end_entity)
-            .is_ok_and(|leaf| leaf.verify_is_valid_for_subject_name(server_name).is_ok());
-        if names_host && proven_through(&|der: &[u8]| !identity::may_name_spiffe_id(der)) {
-            return true;
-        }
-        server_id.starts_with("spiffe://")
-            && identity::admits(&[end_entity.to_vec()], server_id).is_ok()
-            && proven_through(&|_| false)
-    }
-}
-
 impl std::fmt::Debug for AnchoredVerifier {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("AnchoredVerifier")
@@ -755,8 +725,14 @@ impl ServerCertVerifier for AnchoredVerifier {
             .map_err(|unproven| certificate_refusal(unproven.0))?;
         #[cfg(feature = "operator-credential")]
         if let Some(server_id) = &self.operator {
-            return if self.names_operator_peer(&presented, end_entity, server_id, server_name, now)
-            {
+            return if path::names_operator_peer(
+                &presented,
+                &self.live,
+                now,
+                &self.proof,
+                server_id,
+                Some(server_name),
+            ) {
                 Ok(ServerCertVerified::assertion())
             } else {
                 Err(certificate_error(PeerNotNamed))

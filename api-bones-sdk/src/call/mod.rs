@@ -89,6 +89,8 @@ use api_bones_page::{
     RevisionCache,
 };
 use api_bones_rt::{BoxFuture, MaybeSend, MaybeSync, SharedFn};
+#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+use api_bones_transport::ServerTrust;
 use api_bones_transport::anchor::ServerAnchor;
 use api_bones_transport::identity::Refusal;
 use api_bones_transport::{ClientIdentity, ClientPresentation, HttpTransport, PeerPolicy};
@@ -183,6 +185,9 @@ pub struct CallEnv {
     /// Reads again what a Node or browser host states as its client identity.
     #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
     pub(crate) restated: Option<Restated>,
+    /// The server trust a Node or browser host states, or why it is unusable.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+    pub(crate) server_trust: Option<Result<Arc<ServerTrust>, ConnectError>>,
     /// The bytes of the session a host language holds; [`CallEnv::at`] makes
     /// the env's jar over them.
     #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
@@ -253,6 +258,8 @@ impl CallEnv {
             presentation: None,
             #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
             restated: None,
+            #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+            server_trust: None,
             #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
             jar_cell: None,
             stores: HostStores::default(),
@@ -347,9 +354,10 @@ impl CallEnv {
     /// different callers may share it; a call that finds its identity changed
     /// or is refused as unauthenticated drops its own caller's slot. A list
     /// caches only on an env bound to a server with [`CallEnv::at`]. A bound
-    /// env that holds a cookie jar or a client identity uses its own empty
-    /// cache in place of `cache`: two sessions, or two certificates, may
-    /// answer to one credential identity. When the
+    /// env that holds a cookie jar, a client identity or a server trust uses
+    /// its own empty cache in place of `cache`: two sessions, two
+    /// certificates or two servers may answer to one credential identity.
+    /// When the
     /// session behind the credential ends, the env drops the slots it filled:
     /// a credential read that fails (rejects, or answers no credential) drops
     /// every one, and a read of another caller drops the earlier caller's.
@@ -362,9 +370,40 @@ impl CallEnv {
         }
     }
 
-    /// Whether the env calls as a session or a certificate of its own.
+    /// Whether the env calls as a session or a certificate of its own, or
+    /// under a trust of its own.
     fn is_own_client(&self) -> bool {
-        self.jar.is_some() || self.presentation.is_some()
+        self.jar.is_some() || self.states_trust()
+    }
+
+    /// Whether the env states what its server is verified against, in place
+    /// of the roots of its host: a `serverTrust` a TypeScript session states
+    /// under Node, or a client identity with its anchor.
+    #[must_use]
+    pub fn states_trust(&self) -> bool {
+        #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+        if self.server_trust.is_some() {
+            return true;
+        }
+        self.presentation.is_some()
+    }
+
+    /// The server trust every send is held to, when the env states one.
+    ///
+    /// # Errors
+    /// Why a stated trust is unusable; `invalid_argument` for one stated
+    /// beside a client identity or a cookie jar.
+    #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+    pub(crate) fn lone_server_trust(&self) -> Result<Option<Arc<ServerTrust>>, ConnectError> {
+        let Some(trust) = &self.server_trust else {
+            return Ok(None);
+        };
+        if self.presentation.is_some() || self.jar.is_some() || self.jar_cell.is_some() {
+            return Err(ConnectError::invalid_argument(
+                "a server trust calls with no certificate and no cookie: it is stated without a client identity and without a cookie jar",
+            ));
+        }
+        trust.clone().map(Some)
     }
 
     /// The env filling and replaying `cache`, as a session of its own over it.
@@ -500,6 +539,10 @@ impl CallEnv {
         peers::anchored(self.peers.as_deref(), self.presentation.is_some())?;
         if let Some(presentation) = &self.presentation {
             presentation.as_ref().map_err(Clone::clone)?.admit(&uri)?;
+        }
+        #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+        if let Some(trust) = self.lone_server_trust()? {
+            trust.admit(&uri)?;
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(host) = uri
@@ -656,8 +699,7 @@ impl CallEnv {
     /// what the env drops when the session ends: the pages it holds for it.
     #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
     fn join_signals(&mut self, base: &http::Uri) {
-        self.credentialed =
-            self.presentation.is_none() && api_bones_transport::takes_session_path(base);
+        self.credentialed = !self.states_trust() && api_bones_transport::takes_session_path(base);
         self.signals = match (&self.signal_host, &self.service_origin) {
             (Some(host), Some(origin)) => {
                 let session = self.session.clone();

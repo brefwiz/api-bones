@@ -1233,7 +1233,7 @@ mod tests {
         // 4 plain scenarios and the 28 non-English locales of the outline.
         assert_eq!(compiled[4].program.scenarios.len(), 32);
         assert_eq!(compiled[5].program.scenarios.len(), 1);
-        assert_eq!(compiled[6].program.scenarios.len(), 12);
+        assert_eq!(compiled[6].program.scenarios.len(), 13);
         assert_eq!(compiled[7].program.scenarios.len(), 2);
         assert_eq!(compiled[8].program.scenarios.len(), 3);
         assert_eq!(compiled[9].program.scenarios.len(), 3);

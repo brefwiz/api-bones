@@ -282,6 +282,11 @@ fn browser_session_member_rows() -> Vec<Row> {
             Kind::Sdk,
             |_, r| open_naming(r, HostSessionMember::ClientIdentity),
         ),
+        row(
+            "the caller opens the SDK with a session naming a server trust",
+            Kind::Sdk,
+            |_, r| open_naming(r, HostSessionMember::ServerTrust),
+        ),
     ]
 }
 
@@ -1218,6 +1223,10 @@ mod tests {
             (
                 "the caller opens the SDK with a session naming a client identity",
                 HostSessionMember::ClientIdentity,
+            ),
+            (
+                "the caller opens the SDK with a session naming a server trust",
+                HostSessionMember::ServerTrust,
             ),
         ] {
             let mut regs = in_browser();

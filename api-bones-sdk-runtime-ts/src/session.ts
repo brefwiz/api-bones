@@ -106,6 +106,22 @@ export interface SdkClientIdentity {
   readonly peerSpiffeIds?: readonly string[];
 }
 
+/**
+ * The one server a host holding no certificate calls under Node, with the
+ * `authorization` of its credential: the server's chain leads to `trustPem`,
+ * and its leaf either names the URL host with no workload authority in the path
+ * or names `serverSpiffeId` under a root of `trustPem` that signed it directly.
+ * Only `https` to a workload of the fleet is reached. The path is verified with
+ * Ed25519 and ECDSA P-256 with SHA-256 certificate signatures only. A new
+ * anchor is a new session.
+ */
+export interface SdkServerTrust {
+  /** The closed PEM CA set the server's certificate is verified against. */
+  readonly trustPem: string;
+  /** The SPIFFE ID of the server. */
+  readonly serverSpiffeId: string;
+}
+
 let entryJar: (() => SdkCookieJar) | undefined;
 let entryIsBrowser = false;
 
@@ -114,7 +130,7 @@ export function installEntryCookieJar(jar: () => SdkCookieJar): void {
   entryJar = jar;
 }
 
-/** Makes {@link hostOf} refuse a session naming a cookie jar or a client identity. Only the browser entry calls it: a browser keeps its own cookies and certificates. */
+/** Makes {@link hostOf} refuse a session naming a cookie jar, a client identity or a server trust. Only the browser entry calls it: a browser keeps its own cookies and certificates and verifies its own servers. */
 export function refuseNonBrowserMembers(): void {
   entryIsBrowser = true;
 }
@@ -143,6 +159,8 @@ export interface SdkSession {
   readonly cookieJar?: SdkCookieJar;
   /** The certificate this host calls with, outside a browser. A client refuses a base address that is not `https`. */
   readonly clientIdentity?: SdkClientIdentity;
+  /** The server this host calls with no certificate, outside a browser. Refused beside `clientIdentity` or `cookieJar`. A credential that names its peers opens, and every call of it is refused `failed_precondition` before it is sent. */
+  readonly serverTrust?: SdkServerTrust;
   /**
    * The language tag the viewer wants answers in, asked once per call. Every client opened over this session sends it as
    * `accept-language`; no answer, or text that is not a language tag, sends none.
@@ -179,8 +197,8 @@ export interface SdkHost {
   readonly navigate: ((href: string) => void) | null;
   /** The bytes of the session's cookie jar; `null` when it names none. */
   readonly cookieJar: SdkJarStore | null;
-  /** The certificate the session calls with; `null` when it names none. */
-  readonly clientIdentity: SdkClientIdentity | null;
+  /** The certificate the session calls with, or the server trust it calls under with none; `null` when it names neither. */
+  readonly clientIdentity: SdkClientIdentity | SdkServerTrust | null;
   /** The session's locale source; `null` when it names none. */
   readonly locale: (() => string | null | undefined) | null;
   /** The version of the SDK package the client is of; absent when it states none. */
@@ -223,13 +241,18 @@ export function hostOf(session: SdkSession, sink: JsSpanSink, sdkVersion?: strin
   const source = session.credential;
   if (entryIsBrowser && session.cookieJar !== undefined) throw refused("a browser keeps its own cookies: a cookie jar is for a host that is not one");
   if (entryIsBrowser && session.clientIdentity !== undefined) throw refused("a browser presents its own certificates: a client identity is for a host that is not one");
+  if (entryIsBrowser && session.serverTrust !== undefined) throw refused("a browser verifies its own servers: a server trust is for a host that is not one");
+  if (session.serverTrust !== undefined && (session.clientIdentity !== undefined || session.cookieJar !== undefined))
+    throw refused("a server trust calls with no certificate and no cookie: it is stated without a client identity and without a cookie jar");
   const common = {
     unauthenticated: (): void => session.onUnauthenticated?.(),
     start: (bytes: Uint8Array): Uint8Array => sink.start(bytes),
     end: (bytes: Uint8Array): void => sink.end(bytes),
     ...ioOf(session),
     cookieJar: session.cookieJar?.store ?? null,
-    clientIdentity: session.clientIdentity ?? null,
+    // A server trust travels in the identity's member: a core that does not
+    // know it refuses the member instead of calling without it.
+    clientIdentity: session.serverTrust ?? session.clientIdentity ?? null,
     locale: session.locale?.bind(session) ?? null,
     ...(sdkVersion === undefined ? {} : { sdkVersion }),
     sdkRuntime: entryIsBrowser ? ("browser" as const) : ("node" as const),

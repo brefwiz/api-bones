@@ -16,7 +16,11 @@
 //! (`chainPem`, `keyPem`, `trustPem`, all text, optionally `peerSpiffeIds`, an
 //! array of text, and no other member) is the certificate such a host calls
 //! with, the closed CA set of the server it is presented to and the SPIFFE IDs
-//! one of which that server must present.
+//! one of which that server must present. A `clientIdentity` with an own
+//! `serverSpiffeId` is a server trust instead (`trustPem`, `serverSpiffeId`,
+//! both text, and no other member): the closed CA set and SPIFFE ID of the one
+//! server a Node host holding no certificate calls, with its own
+//! `authorization`; it is refused beside `cookieJar`.
 //!
 //! An interface a Layer 2 declares for its host to implement is asked through
 //! `HostInterface`. A method declared to return `bool` reads every answer that
@@ -47,12 +51,13 @@ pub use browser::HostInterface;
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 mod browser {
+    use std::cell::RefCell;
     use std::collections::BTreeSet;
     use std::sync::Arc;
 
     use api_bones_batch::{CredentialAsk, CredentialFuture, CredentialSource};
     use api_bones_page::RevisionCache;
-    use api_bones_transport::ClientPresentation;
+    use api_bones_transport::{ClientPresentation, ServerTrust};
     use connectrpc::ConnectError;
     use js_sys::{Array, ArrayBuffer, Function, Promise, Reflect, Uint8Array};
     use wasm_bindgen::closure::Closure;
@@ -402,6 +407,7 @@ mod browser {
         };
         let held = match Reflect::get(host, &JsValue::from_str("clientIdentity")) {
             Ok(held) if held.is_undefined() || held.is_null() => return None,
+            Ok(held) if states_server_trust(&held) => return None,
             held => held,
         };
         let stated = || {
@@ -445,6 +451,82 @@ mod browser {
         Some(stated())
     }
 
+    /// Whether the `clientIdentity` object is a server trust: it has an own
+    /// `serverSpiffeId`.
+    fn states_server_trust(held: &JsValue) -> bool {
+        Reflect::own_keys(held).is_ok_and(|keys| {
+            keys.iter()
+                .any(|key| key.as_string().as_deref() == Some("serverSpiffeId"))
+        })
+    }
+
+    /// The members a server trust may state.
+    const TRUST_MEMBERS: [&str; 2] = ["trustPem", "serverSpiffeId"];
+
+    /// How many server trusts an instance keeps for the envs made later.
+    const TRUSTS_KEPT: usize = 8;
+
+    /// A server trust beside what it was stated as: `trustPem` and
+    /// `serverSpiffeId`.
+    type KeptTrust = ((String, String), Arc<ServerTrust>);
+
+    thread_local! {
+        /// The server trusts stated last. A new `ServerTrust` opens its own
+        /// connections, so every client of a session stating the same pair
+        /// holds the one made for it.
+        static TRUSTS: RefCell<Vec<KeptTrust>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// The trust of `stated`, made again only for a pair none is kept for.
+    fn kept_trust(stated: (String, String)) -> Result<Arc<ServerTrust>, ConnectError> {
+        TRUSTS.with_borrow_mut(|kept| {
+            if let Some((_, trust)) = kept.iter().find(|(pair, _)| *pair == stated) {
+                return Ok(Arc::clone(trust));
+            }
+            let trust = Arc::new(ServerTrust::from_pem(stated.0.as_bytes(), &stated.1)?);
+            if kept.len() == TRUSTS_KEPT {
+                kept.remove(0);
+            }
+            kept.push((stated, Arc::clone(&trust)));
+            Ok(trust)
+        })
+    }
+
+    /// The server trust the host's `clientIdentity` states; `None` when it
+    /// states none. A stated trust that is not usable is the refusal of the
+    /// env, never an env without one.
+    fn server_trust(host: &JsValue) -> Option<Result<Arc<ServerTrust>, ConnectError>> {
+        let unusable = || {
+            ConnectError::invalid_argument(
+                "the host's clientIdentity naming a serverSpiffeId must hold trustPem and serverSpiffeId as text, and nothing else",
+            )
+        };
+        let held = Reflect::get(host, &JsValue::from_str("clientIdentity"))
+            .ok()
+            .filter(states_server_trust)?;
+        let stated = || {
+            let known = |key: JsValue| {
+                key.as_string()
+                    .is_some_and(|key| TRUST_MEMBERS.contains(&key.as_str()))
+            };
+            if !Reflect::own_keys(&held)
+                .map_err(|_| unusable())?
+                .iter()
+                .all(known)
+            {
+                return Err(unusable());
+            }
+            let text = |name| {
+                Reflect::get(&held, &JsValue::from_str(name))
+                    .ok()
+                    .and_then(|value| value.as_string())
+                    .ok_or_else(unusable)
+            };
+            kept_trust((text("trustPem")?, text("serverSpiffeId")?))
+        };
+        Some(stated())
+    }
+
     impl CallEnv {
         /// The env a browser host describes: its `credential(refresh,
         /// signal)` is read before every send and a rejection or unreadable
@@ -456,7 +538,10 @@ mod browser {
         /// bound to its page origin by [`CallEnv::at`]; `clientIdentity` is
         /// the certificate every send presents, and an env holding one keeps a
         /// revision cache of its own; [`CallEnv::presenting_transport`] reads
-        /// it again for every request. Once bound with [`CallEnv::at`], the envs of
+        /// it again for every request; a `clientIdentity` naming a
+        /// `serverSpiffeId` is instead the anchor and SPIFFE ID of the server
+        /// every send under Node is held to, with no certificate, and is
+        /// refused beside `cookieJar` and in a browser. Once bound with [`CallEnv::at`], the envs of
         /// one host share the end of their session with the other instances of
         /// the origin through `durableStore`, `channel` and `onResume`, and
         /// `unauthenticated()` is told of each end once. Every call of the env shares the instance's one
@@ -490,6 +575,7 @@ mod browser {
                 .filter(JsValue::is_object)
                 .map(|cell| Arc::new(WebJar(cell)) as Arc<dyn JarCell>);
             let presented = client_identity(&host);
+            let trusted = server_trust(&host);
             let stating = host.clone();
             let restated: Restated = Arc::new(move |()| client_identity(&stating));
             let signals = WebSignals::new(host.clone(), durable, Arc::clone(&notify));
@@ -521,6 +607,7 @@ mod browser {
                 None => env,
             };
             env.restated = Some(restated);
+            env.server_trust = trusted;
             env.client = client;
             // A source that throws or answers anything but text names none.
             let env = env.with_locale(move || {
