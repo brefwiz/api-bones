@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [50.1.1] - 2026-12-23
+
+### Fixed
+
+- *(transport)* state the Workload API's gRPC refusal
+
 ## [50.1.0] - 2026-12-22
 
 ### Added
