@@ -20,7 +20,7 @@ import type { Credential, CredentialAsk, SdkSession } from "@brefwiz/api-bones-s
 import { apiBonesSdk } from "@brefwiz/api-bones-test-service-sdk";
 
 import { Provider } from "../../../sdk-call/typescript/steps/provider_process.ts";
-import { AmbientContextManager, beginScenario, endScenario, installTracer, settle } from "../../../sdk-call/typescript/steps/lane_support.ts";
+import { AmbientContextManager, beginScenario, describe, endScenario, installTracer, settle } from "../../../sdk-call/typescript/steps/lane_support.ts";
 import type { Sdk, Settled } from "../../../sdk-call/typescript/steps/lane_support.ts";
 import type { View } from "../../../sdk-call/typescript/steps/object_support.ts";
 import { readFirstPage, refusalOf, shared, startServer, stopServer } from "../../../sdk-call/typescript/steps/shared_steps.ts";
@@ -132,7 +132,10 @@ Given("the widget {string} has the parts {string}", async function (this: SdkCal
   await this.provider.configure({ parts: { [id]: pages.split("|").map((page) => page.split(",").filter((part) => part !== "")) } });
 });
 Given("the caller has aborted the signal of the list", shared.signalAborted);
-Then("the refusal says {string}", shared.refusalSays);
+Then("the refusal says {string}", function (this: SdkCallWorld, text: string) {
+  assert.ok(this.refusal, "the call was refused");
+  assert.ok(describe(this.refusal).includes(text), `refused with ${describe(this.refusal)}`);
+});
 Given("the SDK caller is {string} of organization {string}", function (this: SdkCallWorld, subject: string, org: string) {
   this.caller = { subject, org, authorization: "Bearer caller" };
 });
