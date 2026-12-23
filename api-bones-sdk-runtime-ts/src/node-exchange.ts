@@ -110,6 +110,8 @@ export interface ExchangeResponse {
   /** Lower-case names, no pseudo-headers. */
   readonly headers: Array<[string, string]>;
   readonly body: ReadableStream<Uint8Array>;
+  /** The trailers, as `headers` states headers; empty until `body` has ended. */
+  trailers(): Array<[string, string]>;
 }
 
 /** A connection {@link Exchange.sqlConnect} opened, opaque to the core. */
@@ -607,6 +609,10 @@ function send(session: http2.ClientHttp2Session, request: ExchangeRequest, attem
       resolve(headers);
     });
   });
+  let trailers: Array<[string, string]> = [];
+  stream.once("trailers", (received) => {
+    trailers = incoming(received);
+  });
   let bodyOpen = true;
   let ended = false;
   // The exchange ended, by its body's end or a failure: there is nothing left to abandon.
@@ -689,7 +695,7 @@ function send(session: http2.ClientHttp2Session, request: ExchangeRequest, attem
   });
   if (signal.aborted) onAbort();
 
-  return head.then((headers) => ({ status: Number(headers[":status"]), headers: incoming(headers), body }));
+  return head.then((headers) => ({ status: Number(headers[":status"]), headers: incoming(headers), body, trailers: () => trailers }));
 }
 
 // Read on every call: the platform rotates the files the core asks for.

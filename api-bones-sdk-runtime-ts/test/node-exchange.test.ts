@@ -1033,6 +1033,32 @@ describe("the exchange over a unix socket", () => {
       rmSync(directory, { recursive: true, force: true });
     }
   });
+
+  it("states the trailers once the body ended", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "abx-"));
+    const path = join(directory, "s.sock");
+    const server = http2.createServer();
+    server.on("stream", (stream) => {
+      stream.on("error", () => undefined);
+      stream.respond({ ":status": 200, "content-type": "application/grpc" }, { waitForTrailers: true });
+      stream.once("wantTrailers", () => stream.sendTrailers({ "grpc-status": "7", "grpc-message": "refused" }));
+      stream.end();
+    });
+    const peer = await listen(server, path);
+    try {
+      const response = await host.exchange(request(0, { connect: { unix: path } }));
+      expect(await read(response.body)).toBe("");
+      expect(response.trailers()).toEqual(
+        expect.arrayContaining([
+          ["grpc-status", "7"],
+          ["grpc-message", "refused"],
+        ]),
+      );
+    } finally {
+      await peer.stop();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("the installed slot", () => {

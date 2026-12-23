@@ -54,6 +54,7 @@
 //!   status: number;
 //!   headers: [string, string][];      // lower-case names, no pseudo-headers
 //!   body: ReadableStream<Uint8Array>;
+//!   trailers?(): [string, string][];  // as `headers`; empty until `body` has ended
 //! };
 //!
 //! // Properties of the exchange function.
@@ -214,7 +215,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use connectrpc::ConnectError;
+use connectrpc::{ConnectError, ErrorCode};
 use http::{HeaderMap, HeaderValue, Response, StatusCode, Uri};
 use http_body_util::BodyExt as _;
 use js_sys::{Array, Function, Object, Promise, Reflect, Symbol, Uint8Array};
@@ -971,8 +972,9 @@ impl Workload {
             Ok(guard) => guard,
             Err(error) => return Some(error.to_string()),
         };
-        let mut body = match open_stream(owner, &self.socket, &guard.controller.signal()).await {
-            Ok(body) => body,
+        let opened = open_stream(owner, &self.socket, &guard.controller.signal()).await;
+        let (head, mut body) = match opened {
+            Ok(opened) => opened,
             Err(ended) => return ended,
         };
         let mut pending = Vec::new();
@@ -995,7 +997,11 @@ impl Workload {
                 Err(detail) => return Some(detail),
             }
         }
-        Some("the Workload API stream ended".to_owned())
+        Some(
+            trailers_of(&head)
+                .and_then(|trailers| grpc_refusal(&trailers))
+                .unwrap_or_else(|| "the Workload API stream ended".to_owned()),
+        )
     }
 
     fn install(&self, svid: Svid) {
@@ -1293,7 +1299,7 @@ async fn open_stream(
     owner: &str,
     socket: &str,
     signal: &AbortSignal,
-) -> Result<FetchBody, Option<String>> {
+) -> Result<(JsValue, FetchBody), Option<String>> {
     let exchange = installed().map_err(|error| Some(error.to_string()))?;
     let headers = Array::of3(
         &Array::of2(&text("content-type"), &text("application/grpc")),
@@ -1324,11 +1330,48 @@ async fn open_stream(
         // No file at the socket path: nothing projects a Workload API here.
         (code.as_deref() != Some("ENOENT")).then(|| js_error(&error).to_string())
     })?;
-    let (status, _headers, body) = parse_head(&head).map_err(|error| Some(error.to_string()))?;
+    let (status, headers, body) = parse_head(&head).map_err(|error| Some(error.to_string()))?;
+    // A call refused before any message states its status in the headers.
+    if let Some(refusal) = grpc_refusal(&headers) {
+        return Err(Some(refusal));
+    }
     if status != StatusCode::OK {
         return Err(Some(format!("the Workload API answered {status}")));
     }
-    Ok(FetchBody::new(body))
+    Ok((head, FetchBody::new(body)))
+}
+
+/// The trailers of an exchange response whose body has ended; `None` from a
+/// host that states none.
+fn trailers_of(head: &JsValue) -> Option<HeaderMap> {
+    let trailers = lookup(head, &["trailers"])?.dyn_into::<Function>().ok()?;
+    let entries = trailers.call0(head).ok()?;
+    Some(header_map(&entries))
+}
+
+/// The refusal a `grpc-status` other than OK states, with its `grpc-message`.
+fn grpc_refusal(headers: &HeaderMap) -> Option<String> {
+    let status = headers.get("grpc-status")?.to_str().ok()?;
+    if status == "0" {
+        return None;
+    }
+    let code = status
+        .parse()
+        .ok()
+        .and_then(ErrorCode::from_grpc_code)
+        .map_or("unrecognized", |code| code.as_str());
+    let mut refusal = format!("the Workload API refused the stream: {code} (grpc-status {status})");
+    if let Some(message) = headers
+        .get("grpc-message")
+        .and_then(|value| value.to_str().ok())
+    {
+        // gRPC percent-encodes the message.
+        let message =
+            js_sys::decode_uri_component(message).map_or_else(|_| message.to_owned(), String::from);
+        refusal.push_str(": ");
+        refusal.push_str(&message);
+    }
+    Some(refusal)
 }
 
 /// The status, headers and body stream of an exchange response.
@@ -1340,18 +1383,24 @@ fn parse_head(
         .and_then(|value| value.to_string().parse::<u16>().ok())
         .and_then(|value| StatusCode::from_u16(value).ok())
         .ok_or_else(|| ConnectError::internal("the exchange answered no valid status"))?;
-    let mut headers = HeaderMap::new();
-    if let Some(entries) = lookup(head, &["headers"]) {
-        for entry in Array::from(&entries).iter() {
-            if let Some((name, value)) = header_of(&entry) {
-                headers.append(name, value);
-            }
-        }
-    }
+    let headers = lookup(head, &["headers"])
+        .map(|entries| header_map(&entries))
+        .unwrap_or_default();
     let body = lookup(head, &["body"])
         .filter(JsValue::is_object)
         .map(JsCast::unchecked_into::<ReadableStream>);
     Ok((status, headers, body))
+}
+
+/// The headers of the exchange's `[name, value]` entries.
+fn header_map(entries: &JsValue) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    for entry in Array::from(entries).iter() {
+        if let Some((name, value)) = header_of(&entry) {
+            headers.append(name, value);
+        }
+    }
+    headers
 }
 
 /// Where a URI is to be reached.

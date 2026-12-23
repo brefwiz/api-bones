@@ -116,6 +116,7 @@ const scripts = {
 };
 state.push = (id) => state.stream.enqueue(frame(id));
 state.end = () => state.stream.close();
+const refusal = () => [["grpc-status", "7"], ["grpc-message", "no%20identity%20for%20this%20caller"]];
 // Gives the exchange a `readText` that answers `content`, noting each path.
 const reads = [];
 state.project = (content) => {
@@ -141,6 +142,15 @@ globalThis[slot] = (request) => {
     }
     if (state.mode === "refuse") return Promise.reject(new Error("the socket is gone"));
     if (state.mode === "503") return Promise.resolve({ status: 503, headers: [], body: null });
+    if (state.mode === "denied") return Promise.resolve({ status: 200, headers: refusal(), body: null });
+    if (state.mode === "denied-trailers") {
+      return Promise.resolve({
+        status: 200,
+        headers: [],
+        body: new ReadableStream({ start: (controller) => controller.close() }),
+        trailers: refusal,
+      });
+    }
     const chunks = scripts[state.chunks]();
     return Promise.resolve({
       status: 200,
@@ -746,6 +756,23 @@ async fn an_in_fleet_call_is_made_with_the_workload_identity_or_refused() {
         ErrorCode::Unavailable,
     );
     assert!(error.to_string().contains("503"), "{error}");
+    // A gRPC refusal states its code and message, whether it arrives in the
+    // headers or in the trailers.
+    for mode in ["denied", "denied-trailers"] {
+        host.set("mode", mode);
+        let error = call("https://billing.prod.svc").await.expect_err(mode);
+        assert_refused(
+            &error,
+            WORKLOAD_IDENTITY_UNAVAILABLE,
+            ErrorCode::Unavailable,
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("permission_denied (grpc-status 7): no identity for this caller"),
+            "{mode}: {error}"
+        );
+    }
     host.set("mode", "stream");
     for (script, needle) in [("compressed", "compressed"), ("oversize", "exceeds")] {
         host.set("chunks", script);
@@ -758,7 +785,7 @@ async fn an_in_fleet_call_is_made_with_the_workload_identity_or_refused() {
         assert!(error.to_string().contains(needle), "{script}: {error}");
     }
     let streams = host.take();
-    assert_eq!(streams.len(), 4, "each failure reopened the stream");
+    assert_eq!(streams.len(), 6, "each failure reopened the stream");
     let stream = &streams[0];
     assert_eq!(
         get(stream, "connect.unix").as_string().as_deref(),

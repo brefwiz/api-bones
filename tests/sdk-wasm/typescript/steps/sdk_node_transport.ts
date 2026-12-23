@@ -146,14 +146,13 @@ Given("nothing listens on the platform Workload API socket", function () {
 });
 
 /** An h2c server on the platform socket; binding it takes a root test runner. */
-Given("an agent at the platform Workload API socket that answers 503", async function () {
+async function agentAtPlatformSocket(onStream: (stream: http2.ServerHttp2Stream, headers: http2.IncomingHttpHeaders) => void): Promise<void> {
   assertNoWorkloadApi();
   mkdirSync(dirname(PLATFORM_SOCKET), { recursive: true });
   const server = http2.createServer();
   server.on("stream", (stream, headers) => {
-    scenario.agentTokens.push(headers["x-brefwiz-workload-token"]);
     stream.on("error", () => undefined);
-    stream.respond({ ":status": 503 }, { endStream: true });
+    onStream(stream, headers);
   });
   server.on("session", (session) => {
     scenario.sessions.push(session);
@@ -165,6 +164,28 @@ Given("an agent at the platform Workload API socket that answers 503", async fun
   });
   // Closing the server removes the socket it bound.
   scenario.servers.push(server);
+}
+
+Given("an agent at the platform Workload API socket that answers 503", async function () {
+  await agentAtPlatformSocket((stream, headers) => {
+    scenario.agentTokens.push(headers["x-brefwiz-workload-token"]);
+    stream.respond({ ":status": 503 }, { endStream: true });
+  });
+});
+
+/** A gRPC refusal: `grpc-status` 7 with a percent-encoded message, in the headers of a bodiless answer or in the trailers. */
+Given(/^an agent at the platform Workload API socket that refuses the stream in its (headers|trailers)$/, async function (place: string) {
+  const refusal = { "grpc-status": "7", "grpc-message": "workload%20not%20registered" };
+  const head = { ":status": 200, "content-type": "application/grpc" };
+  await agentAtPlatformSocket((stream) => {
+    if (place === "headers") {
+      stream.respond({ ...head, ...refusal }, { endStream: true });
+      return;
+    }
+    stream.respond(head, { waitForTrailers: true });
+    stream.once("wantTrailers", () => stream.sendTrailers(refusal));
+    stream.end();
+  });
 });
 
 Given("the platform projects a workload token", function () {

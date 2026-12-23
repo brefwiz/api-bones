@@ -3290,6 +3290,8 @@ export interface ExchangeResponse {
     /** Lower-case names, no pseudo-headers. */
     readonly headers: Array<[string, string]>;
     readonly body: ReadableStream<Uint8Array>;
+    /** The trailers, as `headers` states headers; empty until `body` has ended. */
+    trailers(): Array<[string, string]>;
 }
 /** A connection {@link Exchange.sqlConnect} opened, opaque to the core. */
 export type SqlConnection = Readonly<{

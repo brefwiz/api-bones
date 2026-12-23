@@ -70,6 +70,23 @@ Feature: The SDK under Node reaches the fleet with its workload identity and the
     And the agent was sent no workload token
 
   @state:error
+  Scenario Outline: A call to the fleet whose Workload API agent refuses the stream states the refusal
+    Given the caller is anonymous
+    And an agent at the platform Workload API socket that refuses the stream in its <place>
+    And the SDK is opened at "https://billing.prod.svc"
+    When the caller gets the widget "w1" through the SDK
+    Then the call is refused with the code "WORKLOAD_IDENTITY_UNAVAILABLE"
+    And the call is refused with the platform code "SERVICE_UNAVAILABLE"
+    And the call is refused with the Connect code "unavailable"
+    And the call is refused by the emitter "bones"
+    And the refusal says "permission_denied (grpc-status 7): workload not registered"
+
+    Examples:
+      | place    |
+      | headers  |
+      | trailers |
+
+  @state:error
   Scenario Outline: A host that is not Node refuses a call to the fleet
     Given the caller is anonymous
     And the host defines the global "<global>"
