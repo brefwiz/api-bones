@@ -1,6 +1,6 @@
 [package]
 name = "api-bones-sdk-gen"
-version = "27.1.3"
+version = "27.1.4"
 publish = ["brefwiz"]
 edition = "2024"
 authors = ["Gregoire Salingue"]
@@ -18,10 +18,10 @@ name = "api-bones-sdk-gen"
 path = "src/main.rs"
 
 [dependencies]
-api-bones-i18n = { path = "../api-bones-i18n", version = "^0.11.8", registry = "brefwiz" }
-api-bones-protos = { path = "../api-bones-protos", version = "^0.16.8", registry = "brefwiz" }
+api-bones-i18n = { path = "../api-bones-i18n", version = "^0.11.9", registry = "brefwiz" }
+api-bones-protos = { path = "../api-bones-protos", version = "^0.16.9", registry = "brefwiz" }
 api-bones-progenitor = { path = "../api-bones-progenitor", version = "^4.4.2", registry = "brefwiz" }
-api-bones-sdk-model = { version = "0.14.8", path = "../api-bones-sdk-model", registry = "brefwiz" }
+api-bones-sdk-model = { version = "0.14.9", path = "../api-bones-sdk-model", registry = "brefwiz" }
 brotli = { version = "8", default-features = false, features = ["std"] }
 clap = { version = "4", features = ["derive"] }
 flate2 = "1"
@@ -37,6 +37,6 @@ serde_json = "1"
 
 [dev-dependencies]
 # Its version is the macros line the generator supports.
-api-bones-sdk-macros = { path = "../api-bones-sdk-macros", version = "0.20.22", registry = "brefwiz" }
+api-bones-sdk-macros = { path = "../api-bones-sdk-macros", version = "0.20.23", registry = "brefwiz" }
 api-bones-descriptor-support = { path = "../api-bones-descriptor-support" }
 protox = "0.9"

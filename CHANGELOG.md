@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [51.1.0] - 2026-12-24
+
+### Added
+
+- *(annotations)* let DefaultRole include roles and consume groups
+
 ## [51.0.1] - 2026-12-24
 
 ### Other
