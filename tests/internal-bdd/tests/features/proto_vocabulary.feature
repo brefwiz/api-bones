@@ -355,6 +355,14 @@ Feature: Proto vocabulary shipped to contract authors
     Given a contract declaring the default role "billing:front-desk" labelled "Front desk" over "billing.orders, billing.payments"
     When the contract is compiled against the shipped files
     Then its only default role is "billing:front-desk" labelled "Front desk" over "billing.orders, billing.payments"
+    And its only default role includes no role and consumes no group
+
+  Scenario: A default role composes other roles and consumed groups
+    Given a contract declaring the default role "billing:front-desk" including "member, viewer" and consuming "notify.templates, people.directory"
+    When the contract is compiled against the shipped files
+    Then its only default role includes "member, viewer" and consumes "notify.templates, people.directory"
+    And the field "includes" of "bones.v1.DefaultRole" is a repeated string numbered 4
+    And the field "consumed_groups" of "bones.v1.DefaultRole" is a repeated string numbered 5
 
   Scenario: A default role labelled with a plain string does not compile
     Given a contract declaring a default role with the plain string label "Front desk"

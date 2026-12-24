@@ -14,6 +14,7 @@ use crate::world::DelegationTemplatesWorld;
 const TEMPLATES: &str = "bones.v1.delegation_templates";
 const ATTRIBUTES: &str = "bones.v1.attributes";
 const APPROVALS: &str = "bones.v1.approval_capabilities";
+const DEFAULT_ROLES: &str = "bones.v1.default_roles";
 const SERVICE: &str = "contract.v1.ProviderService";
 const EVENTS_SERVICE: &str = "contract.v1.EventsService";
 
@@ -29,6 +30,14 @@ const FORMAT_RANGES: [(char, char); 6] = [
 ];
 
 impl DelegationTemplatesWorld {
+    /// The default role `name` the provider service asks for.
+    fn default_role(&self, name: &str) -> DynamicMessage {
+        declared_messages(self.pool.as_ref(), DEFAULT_ROLES)
+            .into_iter()
+            .find(|role| text(role, "name") == name)
+            .unwrap_or_else(|| panic!("no default role {name}"))
+    }
+
     fn source(&self) -> String {
         let singular = self
             .singular_capability
@@ -40,6 +49,12 @@ impl DelegationTemplatesWorld {
             .map(|audience| format!("  option (bones.v1.capability_audience) = {audience};"));
         let capabilities = self.capabilities.iter().map(|capability| {
             format!("  option (bones.v1.provided_capabilities) = \"{capability}\";")
+        });
+        let required = self.required_capabilities.iter().map(|capability| {
+            format!(
+                "  option (bones.v1.required_capabilities) = {{ name: {} }};",
+                quoted(capability)
+            )
         });
         let broker_scopes = self.broker_scopes.iter().map(|(capability, scope)| {
             format!(
@@ -82,8 +97,20 @@ impl DelegationTemplatesWorld {
                     )
                 })
                 .collect();
+            let listed = |field: &str, entries: &[(String, String)]| -> String {
+                entries
+                    .iter()
+                    .filter(|(role, _)| role == name)
+                    .map(|(_, values)| {
+                        let values: Vec<String> = values.split(',').map(quoted).collect();
+                        format!(" {field}: [{}]", values.join(", "))
+                    })
+                    .collect()
+            };
+            let includes = listed("includes", &self.default_role_includes);
+            let consumed = listed("consumed_groups", &self.default_role_consumed_groups);
             format!(
-                "  option (bones.v1.default_roles) = {{ name: {} label: {{ text: {}{translations} }} groups: [{}] }};",
+                "  option (bones.v1.default_roles) = {{ name: {} label: {{ text: {}{translations} }} groups: [{}]{includes}{consumed} }};",
                 quoted(name),
                 quoted(label),
                 groups.join(", ")
@@ -96,6 +123,7 @@ impl DelegationTemplatesWorld {
         let options: Vec<String> = singular
             .chain(audience)
             .chain(capabilities)
+            .chain(required)
             .chain(broker_scopes)
             .chain(groups)
             .chain(approvals)
@@ -202,13 +230,12 @@ fn declared_grant(pool: Option<&DescriptorPool>, index: usize) -> DynamicMessage
         .clone()
 }
 
-/// The approval capabilities the provider service declares, as read back from
-/// its options.
-fn declared_approvals(pool: Option<&DescriptorPool>) -> Vec<DynamicMessage> {
+/// The entries of the repeated message option `option` on the provider service.
+fn declared_messages(pool: Option<&DescriptorPool>, option: &str) -> Vec<DynamicMessage> {
     let pool = pool.expect("the provider contract was not compiled");
     let extension = pool
-        .get_extension_by_name(APPROVALS)
-        .unwrap_or_else(|| panic!("{APPROVALS} is not declared"));
+        .get_extension_by_name(option)
+        .unwrap_or_else(|| panic!("{option} is not declared"));
     let options = pool
         .get_service_by_name(SERVICE)
         .expect("the service is declared")
@@ -220,6 +247,12 @@ fn declared_approvals(pool: Option<&DescriptorPool>) -> Vec<DynamicMessage> {
         .iter()
         .map(|entry| entry.as_message().expect("a message").clone())
         .collect()
+}
+
+/// The approval capabilities the provider service declares, as read back from
+/// its options.
+fn declared_approvals(pool: Option<&DescriptorPool>) -> Vec<DynamicMessage> {
+    declared_messages(pool, APPROVALS)
 }
 
 /// The label text of the template `name`.
@@ -343,6 +376,17 @@ fn text(message: &DynamicMessage, name: &str) -> String {
         .to_owned()
 }
 
+/// The repeated string field `name`, comma-separated.
+fn joined(message: &DynamicMessage, name: &str) -> String {
+    field(message, name)
+        .as_list()
+        .expect("a repeated field")
+        .iter()
+        .map(|entry| entry.as_str().expect("a string"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 fn quoted(value: &str) -> String {
     format!("\"{value}\"")
 }
@@ -419,6 +463,11 @@ fn given_public_rpc_scope(world: &mut DelegationTemplatesWorld, scope: String) {
 #[given(expr = "the provider provides the capability {string}")]
 fn given_capability(world: &mut DelegationTemplatesWorld, capability: String) {
     world.capabilities.push(capability);
+}
+
+#[given(expr = "the provider requires the capability {string}")]
+fn given_required_capability(world: &mut DelegationTemplatesWorld, capability: String) {
+    world.required_capabilities.push(capability);
 }
 
 #[given(expr = "the provider declares the group {string} conferring the scope {string}")]
@@ -622,6 +671,34 @@ fn given_default_role_translation(
         .push((name, language, translated));
 }
 
+#[given(expr = "the default role {string} includes the roles {string}")]
+fn given_default_role_includes(world: &mut DelegationTemplatesWorld, name: String, roles: String) {
+    world.default_role_includes.push((name, roles));
+}
+
+#[given(expr = "the default role {string} holds the consumed groups {string}")]
+fn given_default_role_consumed_groups(
+    world: &mut DelegationTemplatesWorld,
+    name: String,
+    groups: String,
+) {
+    world.default_role_consumed_groups.push((name, groups));
+}
+
+#[then(expr = "the default role {string} reads back including {string} and consuming {string}")]
+fn then_default_role_holdings(
+    world: &mut DelegationTemplatesWorld,
+    name: String,
+    includes: String,
+    consumed: String,
+) {
+    let role = world.default_role(&name);
+    let read_includes = joined(&role, "includes");
+    let read_consumed = joined(&role, "consumed_groups");
+    assert_eq!(read_includes, includes);
+    assert_eq!(read_consumed, consumed);
+}
+
 #[then(expr = "the default role {string} reads back in {string} as {string}")]
 fn then_default_role_translation(
     world: &mut DelegationTemplatesWorld,
@@ -629,26 +706,8 @@ fn then_default_role_translation(
     language: String,
     expected: String,
 ) {
-    let pool = world
-        .pool
-        .as_ref()
-        .expect("the provider contract was not compiled");
-    let extension = pool
-        .get_extension_by_name("bones.v1.default_roles")
-        .expect("the extension is declared");
-    let options = pool
-        .get_service_by_name(SERVICE)
-        .expect("the service is declared")
-        .options();
-    let value = options.get_extension(&extension);
-    let role = value
-        .as_list()
-        .expect("a repeated option")
-        .iter()
-        .map(|role| role.as_message().expect("a DefaultRole"))
-        .find(|role| text(role, "name") == name)
-        .unwrap_or_else(|| panic!("no default role {name}"));
-    let label = field(role, "label");
+    let role = world.default_role(&name);
+    let label = field(&role, "label");
     let translations = field(label.as_message().expect("a label"), "translations");
     let read = translations
         .as_map()
@@ -661,24 +720,9 @@ fn then_default_role_translation(
 
 #[then(expr = "the default roles read back exactly {string}")]
 fn then_default_roles(world: &mut DelegationTemplatesWorld, expected: String) {
-    let pool = world
-        .pool
-        .as_ref()
-        .expect("the provider contract was not compiled");
-    let extension = pool
-        .get_extension_by_name("bones.v1.default_roles")
-        .expect("the extension is declared");
-    let options = pool
-        .get_service_by_name(SERVICE)
-        .expect("the service is declared")
-        .options();
-    let value = options.get_extension(&extension);
-    let read: Vec<String> = value
-        .as_list()
-        .expect("a repeated option")
+    let read: Vec<String> = declared_messages(world.pool.as_ref(), DEFAULT_ROLES)
         .iter()
         .map(|role| {
-            let role = role.as_message().expect("a DefaultRole");
             let label = field(role, "label");
             let groups = field(role, "groups");
             let groups: Vec<&str> = groups

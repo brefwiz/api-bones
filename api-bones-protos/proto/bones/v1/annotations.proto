@@ -452,14 +452,22 @@
 // `bones.v1.default_roles` declares the roles a product asks the authority to
 // create, locked, in every organization that enables it, and to include in
 // that organization's `admin`. Each entry names the role, the label a person
-// reads and the permission groups the role holds. A group is a capability this
-// contract provides, named in full ("billing.orders", never "orders").
+// reads and what the role holds: the permission groups of this contract
+// (`groups`), other roles (`includes`) and groups of consumed capabilities
+// (`consumed_groups`). A group is a capability, named in full
+// ("billing.orders", never "orders").
+//
+// An included role is a role of the same contract, a default role of a provider
+// the contract consumes, or the platform's `member` or `viewer`. A consumed
+// group is a capability the contract consumes from a provider that declares no
+// default role; it is granted bound to the product's own servers, as consumed
+// enablement is.
 //
 // Any service in the contract's descriptor set may carry the option. Roles are
 // merged across services, and each name is declared once across the whole set.
 //
 // A name is `<namespace>:<slug>`. `<namespace>` is the leading segment of
-// every group the role holds and equals the contract's registered namespace;
+// every group `groups` names and equals the contract's registered namespace;
 // the slug matches `[a-z0-9]+(-[a-z0-9]+)*`; the whole name is at most 64
 // bytes. The name is the role's permanent identity: renaming one removes a
 // role and adds another. A label is free to change.
@@ -469,7 +477,8 @@
 // Across one contract's descriptor set, a declaration is refused when any item
 // holds:
 //   D1: a group is not a capability this contract provides;
-//   D2: a role holds no group, or lists one group twice;
+//   D2: a role names no group, included role or consumed group, or lists one
+//       entry of a field twice;
 //   D3: a role name is declared twice;
 //   D4: a name is not `<namespace>:<slug>`, its namespace differs from its
 //       groups' or the registered namespace, or it is longer than 64 bytes;
@@ -480,7 +489,15 @@
 //       a default;
 //   D7: the contract declares default roles while a capability declares an
 //       audience other than CAPABILITY_AUDIENCE_UNSPECIFIED,
-//       CAPABILITY_AUDIENCE_MEMBERS_RELAYED included.
+//       CAPABILITY_AUDIENCE_MEMBERS_RELAYED included;
+//   D8: an included role is unknown, or the contract does not consume every
+//       group of its provider that the role holds;
+//   D9: includes form a cycle or run more than 4 levels deep;
+//   D10: an include or a consumed group reaches an approval group, a
+//       platform-operator group or a group conferring a service-only `svc:`
+//       scope;
+//   D11: a consumed group is one the contract does not consume, or its provider
+//       declares default roles.
 //
 // Usage:
 //
@@ -489,7 +506,9 @@
 //     option (bones.v1.default_roles) = {
 //       name: "billing:front-desk",
 //       label: { text: "Front desk" },
-//       groups: ["billing.orders"]
+//       groups: ["billing.orders"],
+//       includes: ["viewer"],
+//       consumed_groups: ["notify.templates"]
 //     };
 //   }
 
@@ -1086,6 +1105,14 @@ message DefaultRole {
   // Capabilities this contract provides, named exactly as `capability` or
   // `provided_capabilities` names them.
   repeated string groups = 3;
+
+  // Roles this role also holds, each by its full name: a role of this contract,
+  // a default role of a consumed provider, or `member` or `viewer`.
+  repeated string includes = 4;
+
+  // Capabilities this contract consumes that the role holds, from providers
+  // that declare no default role.
+  repeated string consumed_groups = 5;
 }
 
 // One permission of the declaring workload that a consumed capability's

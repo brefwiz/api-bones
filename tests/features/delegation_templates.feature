@@ -509,6 +509,21 @@ Feature: Delegation templates a provider ships
     And the delegation templates are accepted
 
   @state:happy
+  Scenario: A default role reads back the roles it includes and the groups it consumes
+    Given the provider provides the capability "billing.orders"
+    And the provider provides the capability "billing.reports"
+    And the provider requires the capability "ledger.entries"
+    And the provider requires the capability "ledger.reports"
+    And the provider asks for the default role "billing:manager" labelled "Manager" over the groups "billing.orders"
+    And the default role "billing:manager" includes the roles "billing:auditor,member"
+    And the default role "billing:manager" holds the consumed groups "ledger.entries,ledger.reports"
+    And the provider asks for the default role "billing:auditor" labelled "Auditor" over the groups "billing.reports"
+    When the provider contract is validated
+    Then the default role "billing:manager" reads back including "billing:auditor,member" and consuming "ledger.entries,ledger.reports"
+    And the default role "billing:auditor" reads back including "" and consuming ""
+    And the delegation templates are accepted
+
+  @state:happy
   Scenario: A provider that declares no default role asks for none
     When the provider contract is validated
     Then the default roles read back exactly ""
