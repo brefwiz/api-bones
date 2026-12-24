@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [51.0.0] - 2026-12-24
+
+### Added
+
+- *(sdk)* [**breaking**] a Node session calls a fleet server under a stated server trust
+
 ## [50.1.1] - 2026-12-23
 
 ### Fixed
