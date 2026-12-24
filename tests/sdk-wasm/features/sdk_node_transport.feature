@@ -267,3 +267,51 @@ Feature: The SDK under Node reaches the fleet with its workload identity and the
     Then the call is refused with the Connect code "unavailable"
     And the peer served 1 request
     And the request the peer saw was sent over the jar
+
+  @state:happy
+  Scenario: A call under a server trust sends the bearer with no client certificate over one connection
+    Given a fleet peer that asks for a client certificate and answers with the widget "w1"
+    When the caller gets the widget "w1" through a SDK opened under a server trust
+    And the caller gets the widget "w1" through a SDK opened under a server trust
+    Then the caller received the widget "w1"
+    And the peer saw the caller's bearer on 2 requests and no client certificate
+    And the peer served one connection
+
+  @state:error
+  Scenario: A server trust naming another server ID refuses the peer before anything is sent
+    Given a fleet peer that asks for a client certificate and answers with the widget "w1"
+    When the caller gets the widget "w1" through a SDK opened under a server trust naming another server
+    Then the call is refused with the code "PEER_IDENTITY_REFUSED"
+    And the peer served 0 requests
+
+  @state:error
+  Scenario Outline: A server trust stated beside <other> is refused
+    Given a fleet peer that asks for a client certificate and answers with the widget "w1"
+    When the caller gets the widget "w1" through a SDK opened under a server trust beside <other>
+    Then the call is refused with the Connect code "<code>"
+    And the peer served 0 requests
+
+    Examples:
+      | other                           | code                |
+      | a client identity               | invalid_argument    |
+      | a cookie jar                    | invalid_argument    |
+      | a client identity in one member | invalid_argument    |
+      | a credential naming its peers   | failed_precondition |
+
+  @state:happy
+  Scenario: A session under a server trust never replays another's cached pages
+    Given a fleet peer that asks for a client certificate and answers with the widget "w1"
+    And the caller has read the first page of numbers over a client under a server trust
+    When the caller reads the first page of numbers again over that client
+    Then the caller read the numbers "1,2" under a server trust
+    And the fleet peer was last offered a page revision
+    When the caller reads the first page of numbers over another client under a server trust
+    Then the caller read the numbers "1,2" under a server trust
+    And the fleet peer was last offered no page revision
+
+  @state:error
+  Scenario: A server trust reaches no host outside the fleet
+    Given a fleet peer that asks for a client certificate and answers with the widget "w1"
+    When the caller gets the widget "w1" through a SDK opened under a server trust at "https://widgets.example.test"
+    Then the call is refused with the code "PEER_DESTINATION_REFUSED"
+    And the peer served 0 requests

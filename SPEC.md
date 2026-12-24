@@ -501,8 +501,9 @@ sdk_surfaces:
   # alone, one exact server SPIFFE ID built in, no credential of the caller,
   # connections of its own. `HttpTransport::bootstrap_with(anchor, policy)` is
   # the same under the caller's `PeerPolicy` in place of the exact SPIFFE ID.
-  # `HttpTransport::operator(anchor, server_id)` (feature `operator-credential`,
-  # native) is for an operator holding a credential and no identity: it sends
+  # `HttpTransport::operator(anchor, server_id)` (feature `operator-credential`;
+  # native, and `wasm32` with `node-exchange`, where the sdk-node-transport
+  # contract covers it under Node) is for an operator holding a credential and no identity: it sends
   # `authorization`, and no other credential, to a workload of the fleet whose
   # leaf names the URL host on a path with no intermediate naming a SPIFFE ID,
   # or presents exactly `server_id` signed directly by a root of the anchor.
@@ -791,7 +792,9 @@ sdk_surfaces:
         delivery: package
         packages: ["@brefwiz/api-bones-test-service-sdk"]
   # The host exchange for workload identity exists only in wasm under Node, so
-  # this surface is TS alone.
+  # this surface is TS alone. That includes `SdkSession.serverTrust`, a call
+  # under a stated anchor and server SPIFFE ID with no client certificate:
+  # Rust states the same trust with `HttpTransport::operator`.
   sdk-node-transport:
     contract: tests/sdk-wasm/features/sdk_node_transport.feature
     l2_methods:

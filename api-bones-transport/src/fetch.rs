@@ -93,6 +93,10 @@ pub(crate) struct Anchoring {
     /// Set by `HttpTransport::presenting_each` alone: the identity is read
     /// again for every request.
     rotating: Option<IdentityRead>,
+    /// Set by `HttpTransport::operator` alone: the operator rule stands in
+    /// place of the host name, and the caller's `authorization` is sent.
+    #[cfg(feature = "operator-credential")]
+    pub(crate) operator: Option<std::sync::Arc<crate::node::Operator>>,
 }
 
 #[cfg(feature = "node-exchange")]
@@ -107,6 +111,20 @@ impl Anchoring {
             self.identity = Some((read)()?);
         }
         Ok(self)
+    }
+
+    /// Whether the call is an operator's: the caller's `authorization`, no
+    /// client certificate.
+    pub(crate) fn operated(&self) -> bool {
+        #[cfg(feature = "operator-credential")]
+        {
+            self.operator.is_some()
+        }
+        #[cfg(not(feature = "operator-credential"))]
+        {
+            let _ = self;
+            false
+        }
     }
 }
 
@@ -190,9 +208,40 @@ impl HttpTransport {
                 policing: None,
                 bootstrap: false,
                 rotating: None,
+                #[cfg(feature = "operator-credential")]
+                operator: None,
             }),
             ambient: None,
         }
+    }
+
+    /// The transport of an operator's tool through the Node host exchange: it
+    /// sends the caller's `authorization` to one peer under the caller's anchor,
+    /// with no client certificate.
+    ///
+    /// The peer's chain leads to `anchor` and either its leaf names the URL
+    /// host and no intermediate of the path names a SPIFFE ID, or its leaf's
+    /// one URI subjectAltName is the SPIFFE ID `server_id` and a self-signed
+    /// certificate of `anchor` signed it directly. Any other peer under the
+    /// anchor is `PEER_IDENTITY_REFUSED`. Under Node the path is proven with
+    /// Ed25519 and ECDSA P-256 with SHA-256 certificate signatures only.
+    ///
+    /// Only `https://` URIs without userinfo to a workload of the fleet are
+    /// served, and the destination is checked as [`anchored`](Self::anchored)
+    /// checks it. `authorization` is optional, marked sensitive and never
+    /// logged. A request carrying a cookie, a relayed credential, a CSRF
+    /// token, a cookie jar, a client presentation or a pinned peer set is
+    /// refused before it is sent. The transport and its clones share no
+    /// connection with any other transport. A browser refuses the call with
+    /// `invalid_argument`. Rotation is a new transport from the new anchor.
+    #[cfg(all(feature = "node-exchange", feature = "operator-credential"))]
+    #[must_use]
+    pub fn operator(anchor: &crate::anchor::ServerAnchor, server_id: &str) -> Self {
+        let mut transport = Self::anchored(anchor);
+        if let Some(anchoring) = &mut transport.anchoring {
+            anchoring.operator = Some(std::sync::Arc::new(crate::node::Operator::new(server_id)));
+        }
+        transport
     }
 
     /// [`anchored`](Self::anchored), presenting `identity` as the client
@@ -213,6 +262,8 @@ impl HttpTransport {
                 policing: None,
                 bootstrap: false,
                 rotating: None,
+                #[cfg(feature = "operator-credential")]
+                operator: None,
             }),
             ambient: None,
         }
@@ -355,6 +406,97 @@ impl ClientTransport for HttpTransport {
     }
 }
 
+/// The anchor of a server and its SPIFFE ID, for a caller that holds no client
+/// certificate. In the extensions of a request under Node, the request is sent
+/// as [`HttpTransport::operator`] would send it. A transport with an anchor or
+/// a peer policy of its own, an ambient one included, refuses it with
+/// `failed_precondition` before any connection. The clones of one trust share
+/// its connections, and a new one opens its own: hold one for as long as what
+/// it states.
+#[cfg(all(feature = "node-exchange", feature = "operator-credential"))]
+#[derive(Clone)]
+pub struct ServerTrust {
+    transport: HttpTransport,
+}
+
+#[cfg(all(feature = "node-exchange", feature = "operator-credential"))]
+impl ServerTrust {
+    /// The server `anchor` vouches for under the SPIFFE ID `server_id`.
+    #[must_use]
+    pub fn new(anchor: &crate::anchor::ServerAnchor, server_id: &str) -> Self {
+        Self {
+            transport: HttpTransport::operator(anchor, server_id),
+        }
+    }
+
+    /// The trust a host language describes in PEM text: `trust` is the closed
+    /// CA set of the server.
+    ///
+    /// # Errors
+    /// `UNUSABLE_ANCHOR` for a trust that is not a usable anchor.
+    pub fn from_pem(trust: &[u8], server_id: &str) -> Result<Self, ConnectError> {
+        let anchor = crate::anchor::ServerAnchor::from_pem(trust)
+            .map_err(crate::anchor::AnchorError::into_error)?;
+        Ok(Self::new(&anchor, server_id))
+    }
+
+    /// Refuses a server address, or a host, the trust cannot be used with.
+    ///
+    /// # Errors
+    /// `invalid_argument` in a browser; `INSECURE_ANCHORED_PEER` for an
+    /// address that is not `https` or carries userinfo;
+    /// `PEER_DESTINATION_REFUSED` for one that is no workload of the fleet.
+    pub fn admit(&self, base: &Uri) -> Result<(), ConnectError> {
+        if !crate::node::is_node() {
+            return Err(browser_verifies_its_own_servers());
+        }
+        crate::refuse_operator_url(base).map_or(Ok(()), Err)
+    }
+}
+
+#[cfg(all(feature = "node-exchange", feature = "operator-credential"))]
+impl fmt::Debug for ServerTrust {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ServerTrust").finish_non_exhaustive()
+    }
+}
+
+/// What a request is anchored to once its own [`ServerTrust`], if any, and the
+/// operator refusals are applied.
+#[cfg(all(feature = "node-exchange", feature = "operator-credential"))]
+fn operator_applied(
+    anchoring: Option<Anchoring>,
+    ambient: bool,
+    head: &Parts,
+) -> Result<Option<Anchoring>, ConnectError> {
+    let anchoring = match (anchoring, head.extensions.get::<ServerTrust>()) {
+        (own, None) => own,
+        (None, Some(trust)) if !ambient => trust.transport.anchoring.clone(),
+        _ => {
+            return Err(ConnectError::failed_precondition(
+                "the transport keeps to its own trust and identity: the request states a server trust",
+            )
+            .with_source(api_bones::connect::LocalPeerRefusal::new()));
+        }
+    };
+    if anchoring.as_ref().is_some_and(Anchoring::operated)
+        && let Some(refusal) = crate::refuse_operator_url(&head.uri)
+            .or_else(|| crate::refuse_beside_operator(&head.headers, &head.extensions))
+    {
+        return Err(refusal);
+    }
+    Ok(anchoring)
+}
+
+/// The refusal of a host that verifies the servers it connects to itself.
+#[cfg(feature = "node-exchange")]
+fn browser_verifies_its_own_servers() -> ConnectError {
+    ConnectError::invalid_argument(
+        "a browser verifies its own servers: a server trust is for a host that is not one",
+    )
+    .with_source(api_bones::connect::LocalPeerRefusal::new())
+}
+
 /// Which of a service's two paths a request takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Lane {
@@ -448,6 +590,8 @@ async fn exchange(
             "the transport keeps to the workload identity and its peer policy: the request presents a client identity",
         ));
     }
+    #[cfg(all(feature = "node-exchange", feature = "operator-credential"))]
+    let anchoring = operator_applied(anchoring, ambient.is_some(), &head)?;
     #[cfg(feature = "node-exchange")]
     let pin = head.extensions.get::<crate::PeerPin>().cloned();
     // An anchored transport keeps to its own anchor, identity and policy and
@@ -517,7 +661,17 @@ async fn exchange(
     let pinned = pin.is_some();
     #[cfg(not(feature = "node-exchange"))]
     let pinned = false;
-    if lane == Lane::Public || anchored || pinned {
+    #[cfg(feature = "node-exchange")]
+    let operated = anchoring.as_ref().is_some_and(Anchoring::operated);
+    #[cfg(not(feature = "node-exchange"))]
+    let operated = false;
+    // An operator's `authorization` is the caller's own, on every lane; every
+    // other identifying header is already refused.
+    if operated {
+        if let Some(value) = outgoing.headers.get_mut(http::header::AUTHORIZATION) {
+            value.set_sensitive(true);
+        }
+    } else if lane == Lane::Public || anchored || pinned {
         strip_identifying(&mut outgoing.headers);
     }
     // The pin is the only source of a pinned request's `authorization`.
@@ -575,6 +729,9 @@ async fn exchange(
                 outgoing.uri.host().unwrap_or_default(),
             )
             .with_source(api_bones::connect::LocalPeerRefusal::new()));
+        }
+        if operated {
+            return Err(browser_verifies_its_own_servers());
         }
         if anchoring.is_some_and(|pinned| pinned.identity.is_some()) {
             return Err(crate::client_identity::browser_refusal());

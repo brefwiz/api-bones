@@ -73,13 +73,18 @@ Nothing is deferred, allowlisted or skipped.
   `peerSpiffeId` included, or a member of the wrong type, is refused
   `invalid_argument` before anything is sent. A misspelled pin is never
   dropped with the server left unpinned. Rust has no cell: its type system
-  forbids an unknown member.
+  forbids an unknown member. A `clientIdentity` with an own `serverSpiffeId`
+  is a server trust, with its own closed set (`trustPem`, `serverSpiffeId`):
+  the TypeScript runtime writes `SdkSession.serverTrust` in this member, so a
+  mixed shape is refused.
 - A1.3 Boundary 3 (superseded from 2 by sdk-credential-peers).
   `api_bones_sdk::BOUNDARY`, `RUNTIME_BOUNDARY` and the generated
   `WRAPPER_BOUNDARY` are 3. A wrapper or runtime of another boundary
   is refused `SDK_BOUNDARY_MISMATCH` at client construction, naming the core,
   wrapper and runtime versions, before any request. Rust has no cell: a Rust
-  client compiles together with its core.
+  client compiles together with its core. The server trust keeps boundary 3: a
+  boundary-3 core that predates it refuses the unknown `serverSpiffeId` member
+  at construction, before any request.
 
 ### C2. Typed errors and async shape
 

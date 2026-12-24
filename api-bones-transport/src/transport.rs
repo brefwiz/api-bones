@@ -613,7 +613,8 @@ impl ClientTransport for HttpTransport {
         // anchoring to judge one by.
         #[cfg(feature = "operator-credential")]
         if self.mode == Mode::Operator
-            && let Some(refusal) = refuse_beside_operator(&request)
+            && let Some(refusal) =
+                crate::refuse_beside_operator(request.headers(), request.extensions())
         {
             return Box::pin(std::future::ready(Err(refusal)));
         }
@@ -769,7 +770,7 @@ impl Mode {
         }
         #[cfg(feature = "operator-credential")]
         if self == Self::Operator {
-            return refuse_operator_url(uri);
+            return crate::refuse_operator_url(uri);
         }
         if self == Self::Anchored {
             let authority = uri.authority().map_or("", |authority| authority.as_str());
@@ -808,44 +809,6 @@ fn refuse_outside_fleet(uri: &Uri) -> Option<ConnectError> {
         Refusal::PeerDestinationRefused.into_error(
             "an ambient transport reaches a workload of the fleet over https without userinfo",
         )
-    })
-}
-
-/// Refuses a URI that is not `https`, without userinfo, to a workload of the
-/// fleet.
-#[cfg(feature = "operator-credential")]
-fn refuse_operator_url(uri: &Uri) -> Option<ConnectError> {
-    let authority = uri.authority().map_or("", |authority| authority.as_str());
-    if let Err(refusal) = anchor::check_anchored_url(uri.scheme_str().unwrap_or(""), authority) {
-        return Some(refusal.into_error("an operator reaches a peer over https without userinfo"));
-    }
-    let in_fleet = uri
-        .host()
-        .is_some_and(|host| crate::identity::in_fleet_label(&host.to_ascii_lowercase()).is_some());
-    (!in_fleet).then(|| {
-        Refusal::PeerDestinationRefused
-            .into_error("an operator transport reaches a workload of the fleet alone")
-    })
-}
-
-/// The refusal of a request that carries, beside or instead of
-/// `authorization`, anything else that identifies a caller. It names no value
-/// of the request.
-#[cfg(feature = "operator-credential")]
-fn refuse_beside_operator(request: &Request<ClientBody>) -> Option<ConnectError> {
-    let (headers, extensions) = (request.headers(), request.extensions());
-    let carried = crate::IDENTIFYING
-        .iter()
-        .filter(|name| **name != "authorization")
-        .any(|name| headers.contains_key(*name))
-        || extensions.get::<crate::CookieJar>().is_some()
-        || extensions.get::<ClientPresentation>().is_some()
-        || extensions.get::<PeerPin>().is_some();
-    carried.then(|| {
-        ConnectError::failed_precondition(
-            "an operator transport sends no credential but authorization: the request carries another",
-        )
-        .with_source(api_bones::connect::LocalPeerRefusal::new())
     })
 }
 

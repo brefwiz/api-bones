@@ -8,6 +8,8 @@
 //! certificate signed by the next, ending at a self-signed certificate of the
 //! anchor.
 
+#[cfg(feature = "operator-credential")]
+use pki_types::ServerName;
 use pki_types::{CertificateDer, SignatureVerificationAlgorithm, UnixTime};
 
 use crate::anchor::LiveAnchor;
@@ -125,6 +127,39 @@ pub(crate) fn prove_through(
     );
     chain.extend(reached(&verified).map(|root| root.der.clone()));
     Ok(chain)
+}
+
+/// Whether a chain already proven to `anchor` is an operator's peer: the leaf
+/// names `server_name` and a path to the anchor passes no intermediate that
+/// names a SPIFFE ID, or the leaf's one URI subjectAltName is `server_id` and a
+/// root of the anchor signed it directly. A CA of a workload trust domain
+/// therefore cannot vouch for the host by name.
+#[cfg(feature = "operator-credential")]
+pub(crate) fn names_operator_peer(
+    presented: &[Vec<u8>],
+    anchor: &LiveAnchor,
+    now: UnixTime,
+    algorithms: &[&dyn SignatureVerificationAlgorithm],
+    server_id: &str,
+    server_name: Option<&ServerName<'_>>,
+) -> bool {
+    let Some(leaf) = presented.first() else {
+        return false;
+    };
+    let proven = |admits: &dyn Fn(&[u8]) -> bool| {
+        prove_through(presented, anchor, now, algorithms, admits).is_ok()
+    };
+    let leaf_der = CertificateDer::from(leaf.as_slice());
+    let names_host = server_name.is_some_and(|name| {
+        webpki::EndEntityCert::try_from(&leaf_der)
+            .is_ok_and(|leaf| leaf.verify_is_valid_for_subject_name(name).is_ok())
+    });
+    if names_host && proven(&|der: &[u8]| !crate::identity::may_name_spiffe_id(der)) {
+        return true;
+    }
+    server_id.starts_with("spiffe://")
+        && crate::identity::admits(std::slice::from_ref(leaf), server_id).is_ok()
+        && proven(&|_| false)
 }
 
 /// Whether a root limited to `limit` intermediates admits a path of `held`.

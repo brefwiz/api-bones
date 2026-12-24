@@ -71,6 +71,11 @@ connectrpc = { version = "0.9.1", default-features = false, features = ["client"
 async-trait = { version = "0.1", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "sync"], optional = true }
 
+# `serverTrust` of a TypeScript session under Node. A native caller turns
+# `operator-credential` on itself.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+api-bones-transport = { version = "0.31.3", path = "../api-bones-transport", registry = "brefwiz", features = ["node-exchange", "operator-credential"] }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "net", "time", "sync", "test-util"] }
 # Builds the descriptors the shared-read tests declare their reads in.

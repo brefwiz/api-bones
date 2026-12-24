@@ -998,6 +998,13 @@ mod tests {
         caches_apart(&cached_env().with_cookie_jar(Some(jar))).await;
     }
 
+    #[test]
+    fn a_client_identity_is_a_stated_trust_and_an_env_without_one_states_none() {
+        assert!(!cached_env().states_trust());
+        let presenting = cached_env().presenting(crate::call::peers::tests::presentation(&[]));
+        assert!(presenting.states_trust());
+    }
+
     #[tokio::test]
     async fn envs_presenting_a_client_identity_share_no_cached_pages() {
         caches_apart(&cached_env().presenting(presentation(&[]))).await;

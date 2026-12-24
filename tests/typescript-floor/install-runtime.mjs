@@ -58,6 +58,7 @@ function requirePlannedFloor(tokenFile) {
   if (!lane) {
     throw new Error(`the package-lane planner does not list ${RUNTIME} (${RUNTIME_DIR})`);
   }
+  console.log(`${RUNTIME}: floor ${floor}, planned ${lane.version ?? "none"} (${lane.reason})`);
   if (lane.version !== floor) {
     throw new Error(
       `the registry does not serve ${RUNTIME}@${floor} and the next version of its lane is ` +

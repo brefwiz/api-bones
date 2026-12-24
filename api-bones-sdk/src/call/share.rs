@@ -296,7 +296,7 @@ impl fmt::Debug for Who {
 /// The browser session `env` calls as, and the synchronizer its page holds.
 #[cfg(target_arch = "wasm32")]
 fn browser_session(env: &CallEnv) -> Option<String> {
-    if env.presentation.is_some() || env.jar.is_some() {
+    if env.states_trust() || env.jar.is_some() {
         return None;
     }
     let origin = env

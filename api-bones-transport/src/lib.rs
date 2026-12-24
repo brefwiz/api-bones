@@ -196,6 +196,12 @@ pub use client_identity::{
 #[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
 pub use cookies::{CookieJar, JarContents, JarHolder, SessionCookie};
 pub use deadline::Deadline;
+#[cfg(all(
+    target_arch = "wasm32",
+    feature = "node-exchange",
+    feature = "operator-credential"
+))]
+pub use fetch::ServerTrust;
 #[cfg(target_arch = "wasm32")]
 pub use fetch::{FetchBody, HttpTransport, forget_session_csrf, session_csrf};
 #[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
@@ -260,6 +266,52 @@ pub(crate) fn identified_refusal(
     identified.then(|| {
         connectrpc::ConnectError::failed_precondition(
             "a bootstrap transport sends no credential: the request carries one",
+        )
+        .with_source(api_bones::connect::LocalPeerRefusal::new())
+    })
+}
+
+/// Refuses a URI that is not `https`, without userinfo, to a workload of the
+/// fleet: the one destination of an operator's call.
+#[cfg(all(
+    feature = "operator-credential",
+    any(not(target_arch = "wasm32"), feature = "node-exchange")
+))]
+pub(crate) fn refuse_operator_url(uri: &http::Uri) -> Option<connectrpc::ConnectError> {
+    let authority = uri.authority().map_or("", |authority| authority.as_str());
+    if let Err(refusal) = anchor::check_anchored_url(uri.scheme_str().unwrap_or(""), authority) {
+        return Some(refusal.into_error("an operator reaches a peer over https without userinfo"));
+    }
+    let in_fleet = uri
+        .host()
+        .is_some_and(|host| identity::in_fleet_label(&host.to_ascii_lowercase()).is_some());
+    (!in_fleet).then(|| {
+        identity::Refusal::PeerDestinationRefused
+            .into_error("an operator transport reaches a workload of the fleet alone")
+    })
+}
+
+/// The refusal of an operator's request that carries, beside or instead of
+/// `authorization`, anything else that identifies a caller. It names no value
+/// of the request.
+#[cfg(all(
+    feature = "operator-credential",
+    any(not(target_arch = "wasm32"), feature = "node-exchange")
+))]
+pub(crate) fn refuse_beside_operator(
+    headers: &http::HeaderMap,
+    extensions: &http::Extensions,
+) -> Option<connectrpc::ConnectError> {
+    let carried = IDENTIFYING
+        .iter()
+        .filter(|name| **name != "authorization")
+        .any(|name| headers.contains_key(*name))
+        || extensions.get::<CookieJar>().is_some()
+        || extensions.get::<ClientPresentation>().is_some()
+        || extensions.get::<PeerPin>().is_some();
+    carried.then(|| {
+        connectrpc::ConnectError::failed_precondition(
+            "an operator transport sends no credential but authorization: the request carries another",
         )
         .with_source(api_bones::connect::LocalPeerRefusal::new())
     })

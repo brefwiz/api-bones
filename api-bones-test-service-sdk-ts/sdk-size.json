@@ -1,19 +1,19 @@
 {
   "crate": "api-bones-test-service-l2",
   "glue": {
-    "brotli": 8972,
-    "gzip": 10677,
-    "raw": 122394
+    "brotli": 9003,
+    "gzip": 10707,
+    "raw": 122642
   },
   "schema": "api-bones.sdk-size/v1",
   "typescript": {
-    "brotli": 122511,
-    "gzip": 152833,
-    "raw": 726460
+    "brotli": 98327,
+    "gzip": 120902,
+    "raw": 610862
   },
   "wasm": {
-    "brotli": 560607,
-    "gzip": 734387,
-    "raw": 1813562
+    "brotli": 567631,
+    "gzip": 743776,
+    "raw": 1836352
   }
 }

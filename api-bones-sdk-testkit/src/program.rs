@@ -92,11 +92,14 @@ pub enum BrowserBase {
 /// A member of a session that only a host outside a browser names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum HostSessionMember {
     /// The cookie jar.
     CookieJar,
     /// The client identity.
     ClientIdentity,
+    /// The server trust.
+    ServerTrust,
 }
 
 /// What the lane host does to the page of a tab.

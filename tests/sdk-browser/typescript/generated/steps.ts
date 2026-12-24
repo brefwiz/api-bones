@@ -8,7 +8,7 @@ import type { BrowserWorld } from "../support/host.ts";
 const pages = pageBridge(import.meta.url, "./pages.ts");
 
 Before(async function (this: BrowserWorld) {
-  await this.beginScenario("85844762bfc2c90cf5d514f6c5bcb59a176ca637efd4fa0966115211348a350b");
+  await this.beginScenario("2035b0550b5b5635c3783af189d0f060c9e9a7a87486c44b0af729421e5c720f");
 });
 
 Given(/^tab A asks who it is$/, async function (this: BrowserWorld) {
@@ -123,6 +123,10 @@ Given(/^the caller opens the SDK with a session naming a client identity$/, asyn
 
 Given(/^the caller opens the SDK with a session naming a cookie jar$/, async function (this: BrowserWorld) {
   this.answer(await pages.run(this.tab("A"), "open_naming_a_cookie_jar"));
+});
+
+Given(/^the caller opens the SDK with a session naming a server trust$/, async function (this: BrowserWorld) {
+  this.answer(await pages.run(this.tab("A"), "open_naming_a_server_trust"));
 });
 
 Given(/^the caller opens the SDK with no base address and gets the widget "w1"$/, async function (this: BrowserWorld) {

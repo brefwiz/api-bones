@@ -261,6 +261,8 @@ fn naming_body(member: &str, named: HostSessionMember) -> anyhow::Result<String>
     let named = match named {
         HostSessionMember::CookieJar => "cookieJar",
         HostSessionMember::ClientIdentity => "clientIdentity",
+        HostSessionMember::ServerTrust => "serverTrust",
+        other => bail!("the browser lane names no session member {other:?}"),
     };
     Ok(format!(
         r#"  try {{
@@ -492,6 +494,8 @@ fn open_naming(
     let stem = match named {
         HostSessionMember::CookieJar => "open_naming_a_cookie_jar",
         HostSessionMember::ClientIdentity => "open_naming_a_client_identity",
+        HostSessionMember::ServerTrust => "open_naming_a_server_trust",
+        other => bail!("the browser lane names no session member {other:?}"),
     };
     let key = pages.export(stem, naming_body(member(p, "open", OPEN), named)?);
     state.answers.push(Some(id.to_owned()));
@@ -1437,6 +1441,7 @@ mod tests {
         for (named, member) in [
             (HostSessionMember::CookieJar, "cookieJar: {}"),
             (HostSessionMember::ClientIdentity, "clientIdentity: {}"),
+            (HostSessionMember::ServerTrust, "serverTrust: {}"),
         ] {
             let op = Op::BrowserOpenNaming {
                 id: "o1".into(),
