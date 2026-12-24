@@ -307,7 +307,7 @@ pub(crate) fn idempotency_level(method: &MethodDescriptor) -> i32 {
 /// The declared authorization: its kind and its `requires` as a set, or `None`
 /// when the RPC declares none. An undeclared RPC is denied, so two undeclared
 /// RPCs agree, and a declared one never equals an undeclared one.
-fn authorization(
+pub(crate) fn authorization(
     method: &MethodDescriptor,
     authz: Option<&ExtensionDescriptor>,
 ) -> Option<(i32, BTreeSet<String>)> {

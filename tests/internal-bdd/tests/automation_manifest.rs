@@ -85,6 +85,45 @@ fn mutate(from: &str, to: &str) -> String {
     GOOD.replacen(from, to, 1)
 }
 
+/// The contract with `Ship` turned into a read that resolves orders, binds
+/// their `value` and looks saved ones up through `lookup`.
+fn looking_up(value: &str, lookup: &str) -> String {
+    mutate(
+        "effect: ACTION_EFFECT_COMPENSABLE",
+        &format!(
+            "effect: ACTION_EFFECT_PURE resolves: {{ query_field: \"order_id\", results_field: \"orders\", value_field: \"{value}\", label_field: \"id\", lookup_method: \"{lookup}\" }}"
+        ),
+    )
+    .replacen(
+        "message ShipResponse { string shipment_id = 1; }",
+        "message Found {\n\
+           string id = 1 [(bones.v1.classification) = DATA_CLASSIFICATION_INTERNAL];\n\
+           int64 quantity = 2 [(bones.v1.classification) = DATA_CLASSIFICATION_INTERNAL];\n\
+         }\n\
+         message ShipResponse { repeated Found orders = 1 [(bones.v1.classification) = DATA_CLASSIFICATION_INTERNAL]; }\n\
+         message GetOrderRequest { string id = 1; }\n\
+         message BatchGetOrdersRequest { repeated string ids = 1; }\n\
+         message OrderResult { string id = 1; oneof outcome { Found item = 2; bones.v1.ItemError error = 3; } }\n\
+         message BatchGetOrdersResponse { repeated OrderResult results = 1; }",
+        1,
+    )
+    .replacen(
+        "import \"bones/v1/annotations.proto\";",
+        "import \"bones/v1/annotations.proto\";\nimport \"bones/v1/batch.proto\";",
+        1,
+    )
+    .replacen(
+        "  rpc Ship(",
+        "  rpc GetOrder(GetOrderRequest) returns (Found) {\n\
+         option (bones.v1.authz) = { kind: AUTHZ_KIND_AUTHENTICATED, requires: \"orders:ship\" };\n\
+         option idempotency_level = NO_SIDE_EFFECTS; }\n\
+         rpc BatchGetOrders(BatchGetOrdersRequest) returns (BatchGetOrdersResponse) {\n\
+         option (bones.v1.batch_of) = \"GetOrder\"; option idempotency_level = NO_SIDE_EFFECTS;\n\
+         option (bones.v1.authz) = { kind: AUTHZ_KIND_AUTHENTICATED, requires: \"orders:ship\" }; }\n  rpc Ship(",
+        1,
+    )
+}
+
 fn defective(defect: &str) -> String {
     match defect {
         "a trigger without a label" => mutate("{ label: { text: \"Order placed\" } }", "{}"),
@@ -111,6 +150,10 @@ fn defective(defect: &str) -> String {
             "effect: ACTION_EFFECT_COMPENSABLE",
             "effect: ACTION_EFFECT_COMPENSABLE resolves: { query_field: \"order_id\", results_field: \"shipment_id\", value_field: \"x\", label_field: \"y\" }",
         ),
+        "a resolver whose lookup is not a batch get" => looking_up("id", "Ship"),
+        "a resolver that looks up a value that is not text" => {
+            looking_up("quantity", "BatchGetOrders")
+        }
         "a request that carries an untyped payload" => mutate(
             "message ShipRequest { string order_id = 1; }",
             "message ShipRequest { string order_id = 1; google.protobuf.Any extra = 2; }",
@@ -120,6 +163,13 @@ fn defective(defect: &str) -> String {
             "import \"bones/v1/annotations.proto\";\nimport \"google/protobuf/any.proto\";",
             1,
         ),
+        "a request that is itself an untyped payload" => {
+            mutate("rpc Ship(ShipRequest)", "rpc Ship(google.protobuf.Any)").replacen(
+                "import \"bones/v1/annotations.proto\";",
+                "import \"bones/v1/annotations.proto\";\nimport \"google/protobuf/any.proto\";",
+                1,
+            )
+        }
         "a trigger field without a classification" => mutate(
             " [(bones.v1.classification) = DATA_CLASSIFICATION_INTERNAL]",
             "",
@@ -153,6 +203,11 @@ fn descriptor_set(source: &str) -> Vec<u8> {
     compiler.include_imports(true);
     compiler.open_file(PATH).expect("fixture compiles");
     compiler.encode_file_descriptor_set()
+}
+
+#[given("an orders contract whose resolver looks saved orders up through their batch get")]
+fn given_lookup(world: &mut ManifestWorld) {
+    world.source = looking_up("id", "BatchGetOrders");
 }
 
 #[when("the declarations are checked without a product identity")]

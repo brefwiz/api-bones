@@ -570,6 +570,21 @@ fn given_resolver(world: &mut VocabularyWorld, query: String, results: String) {
     );
 }
 
+#[given(
+    expr = "a contract declaring a read action resolving entities by {string} into {string} and looking saved values up through {string}"
+)]
+fn given_lookup(world: &mut VocabularyWorld, query: String, results: String, lookup: String) {
+    world.source = contract(
+        "",
+        &action_options(&format!(
+            "label: {{ text: \"Find departures\" }}, effect: ACTION_EFFECT_PURE, \
+             resolves: {{ query_field: \"{query}\", results_field: \"{results}\", \
+             value_field: \"id\", label_field: \"title\", lookup_method: \"{lookup}\" }}"
+        )),
+        "",
+    );
+}
+
 #[given(expr = "a contract whose field is classified {string}")]
 fn given_classified(world: &mut VocabularyWorld, classification: String) {
     world.source = contract(
@@ -1029,6 +1044,18 @@ fn then_resolves(world: &mut VocabularyWorld, query: String, results: String) {
     assert_eq!(text(&resolves, "results_field"), results);
     assert_eq!(text(&resolves, "value_field"), "id");
     assert_eq!(text(&resolves, "label_field"), "title");
+}
+
+#[then(expr = "the action looks saved values up through {string}")]
+fn then_looks_up(world: &mut VocabularyWorld, lookup: String) {
+    let resolves = child(&action(world), "resolves");
+    assert_eq!(text(&resolves, "lookup_method"), lookup);
+}
+
+#[then("the action declares no lookup of a saved value")]
+fn then_no_lookup(world: &mut VocabularyWorld) {
+    let resolves = child(&action(world), "resolves");
+    assert_eq!(text(&resolves, "lookup_method"), "");
 }
 
 #[then(expr = "the field classification reads back as {string}")]

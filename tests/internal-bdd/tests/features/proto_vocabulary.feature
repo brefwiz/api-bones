@@ -438,6 +438,13 @@ Feature: Proto vocabulary shipped to contract authors
     Given a contract declaring a read action resolving entities by "query" into "departures"
     When the contract is compiled against the shipped files
     Then the action resolves search text in "query" to candidates in "departures"
+    And the action declares no lookup of a saved value
+
+  Scenario: A read action declares how a form finds a saved entity again
+    Given a contract declaring a read action resolving entities by "query" into "departures" and looking saved values up through "BatchGetDepartures"
+    When the contract is compiled against the shipped files
+    Then the action resolves search text in "query" to candidates in "departures"
+    And the action looks saved values up through "BatchGetDepartures"
 
   Scenario Outline: A classified field reads back its classification
     Given a contract whose field is classified "<classification>"

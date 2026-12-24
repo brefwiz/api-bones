@@ -564,6 +564,171 @@ fn a5_resolves_belongs_to_a_read_action_and_names_real_fields() {
     refused_with(Rule::A5, &single);
 }
 
+/// GOOD whose finder looks saved orders up through `BatchGetOrders`.
+fn looking_up() -> String {
+    mutated(
+        "label_field: \"title\"",
+        "label_field: \"title\", lookup_method: \"BatchGetOrders\"",
+    )
+    .replacen(
+        "message ShipRequest",
+        "message GetOrderRequest { string id = 1; }\n\
+         message GetOrderResponse { Found order = 1; }\n\
+         message BatchGetOrdersRequest { repeated string ids = 1; }\n\
+         message OrderResult { string id = 1; oneof outcome { Found item = 2; bones.v1.ItemError error = 3; } }\n\
+         message BatchGetOrdersResponse { repeated OrderResult results = 1; }\n\
+         message ShipRequest",
+        1,
+    )
+    .replacen(
+        "import \"bones/v1/annotations.proto\";",
+        "import \"bones/v1/annotations.proto\";\nimport \"bones/v1/batch.proto\";",
+        1,
+    )
+    .replacen(
+        "  rpc Ship(",
+        "  rpc GetOrder(GetOrderRequest) returns (GetOrderResponse) {\n\
+         option (bones.v1.authz) = { kind: AUTHZ_KIND_AUTHENTICATED, requires: \"orders:read\" };\n\
+         option idempotency_level = NO_SIDE_EFFECTS; }\n\
+         rpc BatchGetOrders(BatchGetOrdersRequest) returns (BatchGetOrdersResponse) {\n\
+         option (bones.v1.batch_of) = \"GetOrder\"; option idempotency_level = NO_SIDE_EFFECTS;\n\
+         option (bones.v1.authz) = { kind: AUTHZ_KIND_AUTHENTICATED, requires: \"orders:read\" }; }\n  rpc Ship(",
+        1,
+    )
+}
+
+/// The details of the refusals of `looking_up` with `from` replaced by `to`,
+/// all of them A5 on the finder.
+fn lookup_refusals(from: &str, to: &str) -> Vec<String> {
+    let good = looking_up();
+    assert!(good.contains(from), "fixture lacks {from:?}");
+    match compile_source(&good.replacen(from, to, 1)) {
+        Err(CompileError::Refused(list)) => list
+            .into_iter()
+            .map(|refusal| {
+                assert_eq!(refusal.rule, Rule::A5, "{from} replaced by {to}");
+                assert_eq!(refusal.site, "action orders.v1.Orders.Find");
+                refusal.detail
+            })
+            .collect(),
+        other => panic!("{from} replaced by {to}: expected refusals, got {other:?}"),
+    }
+}
+
+#[test]
+fn a5_a_lookup_is_the_batch_get_of_the_candidates() {
+    assert!(compile_source(&looking_up()).is_ok());
+    let qualified = looking_up().replacen("= \"GetOrder\"", "= \"orders.v1.Orders/GetOrder\"", 1);
+    assert!(compile_source(&qualified).is_ok());
+
+    for (from, to, why) in [
+        (
+            "lookup_method: \"BatchGetOrders\"",
+            "lookup_method: \"Nope\"",
+            "names a method the service does not declare",
+        ),
+        (
+            "option (bones.v1.batch_of) = \"GetOrder\"; ",
+            "",
+            "carries no batch_of",
+        ),
+        (
+            "batch_of) = \"GetOrder\"",
+            "batch_of) = \"Nope\"",
+            "batches \"Nope\", which the service does not declare",
+        ),
+        (
+            "{ repeated string ids = 1; }",
+            "{ repeated GetOrderRequest items = 1; }",
+            "batches \"GetOrder\", which is not a get by key",
+        ),
+        (
+            "{ repeated string ids = 1; }",
+            "{ string ids = 1; }",
+            "orders.v1.Orders.BatchGetOrders needs one repeated string key",
+        ),
+        (
+            "Found item = 2;",
+            "Found order = 2;",
+            "answers results without an item message",
+        ),
+        (
+            "Found item = 2;",
+            "string item = 2;",
+            "answers results without an item message",
+        ),
+        (
+            "repeated OrderResult results = 1;",
+            "repeated string results = 1;",
+            "answers results without an item message",
+        ),
+        (
+            "Found item = 2;",
+            "GetOrderResponse item = 2;",
+            "answers orders.v1.GetOrderResponse, not the candidate orders.v1.Found",
+        ),
+        (
+            "returns (BatchGetOrdersResponse)",
+            "returns (stream BatchGetOrdersResponse)",
+            "is not unary",
+        ),
+        (
+            "\"GetOrder\"; option idempotency_level = NO_SIDE_EFFECTS;",
+            "\"GetOrder\";",
+            "is not NO_SIDE_EFFECTS",
+        ),
+        (
+            "requires: \"orders:read\" }; }",
+            "requires: \"orders:audit\" }; }",
+            "does not keep the authorization of the action",
+        ),
+        (
+            "requires: \"orders:read\" }; }",
+            "requires: \"orders:read\", consumer_permission: \"read\" }; }",
+            "does not keep the authorization of the action",
+        ),
+        (
+            "requires: \"orders:read\" }; }",
+            "requires: \"orders:read\", admits: \"orders:all\" }; }",
+            "does not keep the authorization of the action",
+        ),
+        (
+            "requires: \"orders:read\" }; }",
+            "requires: \"orders:read\", owner_relayed_person: true }; }",
+            "does not keep the authorization of the action",
+        ),
+    ] {
+        let named = if to.contains("lookup_method") {
+            "Nope"
+        } else {
+            "BatchGetOrders"
+        };
+        assert_eq!(
+            lookup_refusals(from, to),
+            [format!("lookup_method {named:?}: {why}")]
+        );
+    }
+}
+
+#[test]
+fn a5_a_looked_up_value_is_a_singular_string() {
+    for value in ["int64 id = 1", "repeated string id = 1"] {
+        let from = "message Found { string id = 1";
+        let to = format!("message Found {{ {value}");
+        assert_eq!(
+            lookup_refusals(from, &to),
+            [
+                "value_field \"id\" is not a singular string, so lookup_method cannot take it as a key"
+            ],
+            "{value}"
+        );
+        assert!(
+            compile_source(&mutated(from, &to)).is_ok(),
+            "a resolver without a lookup keeps compiling: {value}"
+        );
+    }
+}
+
 fn with_import(extra: &str, from: &str, to: &str) -> String {
     mutated(from, to).replacen(
         "import \"bones/v1/annotations.proto\";",
@@ -595,6 +760,18 @@ fn a6_no_untyped_payload_is_reachable_from_a_request_or_response() {
         "message ShipResponse { string shipment_id = 1; map<string, google.protobuf.Value> m = 2; }",
     );
     refused_with(Rule::A6, &in_map);
+    let any_request = with_import(
+        "google/protobuf/any.proto",
+        "rpc Ship(ShipRequest)",
+        "rpc Ship(google.protobuf.Any)",
+    );
+    refused_with(Rule::A6, &any_request);
+    let struct_response = with_import(
+        "google/protobuf/struct.proto",
+        "returns (ShipResponse)",
+        "returns (google.protobuf.Struct)",
+    );
+    refused_with(Rule::A6, &struct_response);
     let typed = with_import(
         "google/protobuf/timestamp.proto",
         "message ShipRequest { string order_id = 1;",

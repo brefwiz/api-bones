@@ -223,6 +223,18 @@ sdk_surfaces:
       rust:
         delivery: package
         packages: [api-bones-protos]
+  # `EntityResolver.lookup_method` and the declaration checks
+  # api-bones-automation runs over a resolver: the lookup is the batch get of
+  # the searched candidates under the same authorization, and no request or
+  # response is an untyped payload. The artefacts are the shipped `bones/v1`
+  # proto and that check, which no TypeScript package wraps -- so this surface
+  # is Rust alone, the same way keyed-writes is.
+  automation-resolvers:
+    contract: tests/features/automation_resolvers.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones-protos, api-bones-automation]
   # The shared value messages `bones.v1.PostalAddress`,
   # `bones.v1.StructuredDataFragment` and `bones.v1.StructuredEvent` (the
   # event's typed twin: identity, timing, capacity, status, the series it

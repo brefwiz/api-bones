@@ -912,7 +912,12 @@
 //       KEYED and `idempotency_key_fields` is empty or names anything other
 //       than a top-level field of the request;
 //   A5. `resolves` is set on an action whose effect is not PURE, or names a
-//       field the request or response does not have;
+//       field the request or response does not have; or its `lookup_method`
+//       is set and is not a unary NO_SIDE_EFFECTS `batch_of` RPC of the same
+//       service that batches a get, answers the resolver's own candidate
+//       message as the `item` of each result and keeps the action's
+//       authorization, or is set while `value_field` is not a singular
+//       `string`;
 //   A6. the request or response reaches a `google.protobuf.Any`,
 //       `google.protobuf.Struct` or `google.protobuf.Value` field: an untyped
 //       payload is a generic dispatcher;
@@ -943,9 +948,18 @@
 //           query_field: "query",
 //           results_field: "departures",
 //           value_field: "id",
-//           label_field: "title"
+//           label_field: "title",
+//           lookup_method: "BatchGetDepartures"
 //         }
 //       };
+//     }
+//     rpc BatchGetDepartures(BatchGetDeparturesRequest) returns (BatchGetDeparturesResponse) {
+//       option (bones.v1.batch_of) = "GetDeparture";
+//       option (bones.v1.authz) = {
+//         kind: AUTHZ_KIND_AUTHENTICATED,
+//         requires: "departure:read"
+//       };
+//       option idempotency_level = NO_SIDE_EFFECTS;
 //     }
 //     rpc ConfirmDeparture(ConfirmDepartureRequest) returns (ConfirmDepartureResponse) {
 //       option (bones.v1.authz) = {
@@ -1728,6 +1742,11 @@ export declare const AutomationActionSchema: GenMessage<AutomationAction>;
  * How a read action turns a person's search text into candidates. Every path
  * is a dot-separated list of proto field names.
  *
+ * Paging is read from the RPC, never declared here: a resolver is paged when
+ * its request has a top-level `bones.v1.PageRequest` field and its response a
+ * top-level `bones.v1.PageResponse` field. Any other resolver answers all its
+ * candidates at once.
+ *
  * @generated from message bones.v1.EntityResolver
  */
 export declare type EntityResolver = Message<"bones.v1.EntityResolver"> & {
@@ -1758,6 +1777,21 @@ export declare type EntityResolver = Message<"bones.v1.EntityResolver"> & {
    * @generated from field: string label_field = 4;
    */
   labelField: string;
+
+  /**
+   * The bare name of the `bones.v1.batch_of` RPC of the same service that
+   * finds candidates again from the values bindings already hold, so a form
+   * shows the label of a saved value. It batches a get whose key is what
+   * `value_field` holds: the values are its request's keys, every other
+   * request field stays unset, and the `item` of each result is a candidate,
+   * read through `value_field` and `label_field`. It is a NO_SIDE_EFFECTS read
+   * under this action's own authorization, so whoever may search may look up.
+   * A value answered with an error has no label to show. Empty means the
+   * action only searches.
+   *
+   * @generated from field: string lookup_method = 5;
+   */
+  lookupMethod: string;
 };
 
 /**

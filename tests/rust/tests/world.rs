@@ -1856,6 +1856,27 @@ pub struct OwnerRelayedPersonWorld {
 
 brefwiz_cucumber_steps::refusal_ledger!(OwnerRelayedPersonWorld, refusals);
 
+/// The contract a scenario declares, its descriptors once compiled and what
+/// the declaration check answers.
+#[derive(Default, cucumber::World)]
+pub struct AutomationResolversWorld {
+    pub source: String,
+    pub pool: Option<prost_reflect::DescriptorPool>,
+    pub outcome:
+        Option<Result<api_bones_automation::CheckedSurface, api_bones_automation::CompileError>>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
+}
+
+brefwiz_cucumber_steps::refusal_ledger!(AutomationResolversWorld, refusals);
+
+impl std::fmt::Debug for AutomationResolversWorld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AutomationResolversWorld")
+            .finish_non_exhaustive()
+    }
+}
+
 /// The contract a scenario declares, and its descriptors once compiled.
 #[derive(Debug, Default, cucumber::World)]
 pub struct AgentDisclosureWorld {

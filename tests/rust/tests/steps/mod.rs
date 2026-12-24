@@ -31,6 +31,7 @@ mod agent_disclosure;
 mod ambient_peer;
 mod anchored_peer;
 mod authz_rule;
+mod automation_resolvers;
 mod batch;
 mod call_refusals;
 mod client_sdk_header;
