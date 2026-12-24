@@ -1297,6 +1297,20 @@ export type DefaultRole = Message<"bones.v1.DefaultRole"> & {
      * @generated from field: repeated string groups = 3;
      */
     groups: string[];
+    /**
+     * Roles this role also holds, each by its full name: a role of this contract,
+     * a default role of a consumed provider, or `member` or `viewer`.
+     *
+     * @generated from field: repeated string includes = 4;
+     */
+    includes: string[];
+    /**
+     * Capabilities this contract consumes that the role holds, from providers
+     * that declare no default role.
+     *
+     * @generated from field: repeated string consumed_groups = 5;
+     */
+    consumedGroups: string[];
 };
 /**
  * Describes the message bones.v1.DefaultRole.

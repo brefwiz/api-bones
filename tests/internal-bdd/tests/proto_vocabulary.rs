@@ -269,6 +269,36 @@ fn given_default_role(world: &mut VocabularyWorld, name: String, label: String, 
     );
 }
 
+#[given(
+    expr = "a contract declaring the default role {string} including {string} and consuming {string}"
+)]
+fn given_composed_default_role(
+    world: &mut VocabularyWorld,
+    name: String,
+    includes: String,
+    consumed: String,
+) {
+    let quoted = |list: &str| {
+        let items: Vec<String> = list.split(", ").map(|item| format!("\"{item}\"")).collect();
+        items.join(", ")
+    };
+    let required: String = consumed
+        .split(", ")
+        .map(|group| format!("option (bones.v1.required_capabilities) = {{ name: \"{group}\" }}; "))
+        .collect();
+    world.source = surface_contract(
+        "",
+        "",
+        "",
+        &format!(
+            "{required}option (bones.v1.default_roles) = {{ name: \"{name}\", \
+             label: {{ text: \"Front desk\" }}, includes: [{}], consumed_groups: [{}] }};",
+            quoted(&includes),
+            quoted(&consumed)
+        ),
+    );
+}
+
 #[given(expr = "a contract declaring a default role with the plain string label {string}")]
 fn given_default_role_string_label(world: &mut VocabularyWorld, label: String) {
     world.source = surface_contract(
@@ -845,6 +875,45 @@ fn then_no_methods(world: &mut VocabularyWorld) {
 
 #[then(expr = "its only default role is {string} labelled {string} over {string}")]
 fn then_default_role(world: &mut VocabularyWorld, name: String, label: String, groups: String) {
+    let role = only_default_role(world);
+    assert_eq!(text(&role, "name"), name);
+    assert_eq!(label_text(&role), label);
+    assert_eq!(strings(&role, "groups").join(", "), groups);
+}
+
+#[then(expr = "its only default role includes {string} and consumes {string}")]
+fn then_composed_default_role(world: &mut VocabularyWorld, includes: String, consumed: String) {
+    let role = only_default_role(world);
+    assert_eq!(strings(&role, "includes").join(", "), includes);
+    assert_eq!(strings(&role, "consumed_groups").join(", "), consumed);
+}
+
+#[then("its only default role includes no role and consumes no group")]
+fn then_uncomposed_default_role(world: &mut VocabularyWorld) {
+    let role = only_default_role(world);
+    assert_eq!(strings(&role, "includes"), Vec::<String>::new());
+    assert_eq!(strings(&role, "consumed_groups"), Vec::<String>::new());
+}
+
+#[then(expr = "the field {string} of {string} is a repeated string numbered {int}")]
+fn then_repeated_string_field(
+    world: &mut VocabularyWorld,
+    field: String,
+    message: String,
+    number: u32,
+) {
+    let descriptor = pool(world)
+        .get_message_by_name(&message)
+        .unwrap_or_else(|| panic!("no message {message}"));
+    let field = descriptor
+        .get_field_by_name(&field)
+        .unwrap_or_else(|| panic!("no field {field}"));
+    assert_eq!(field.number(), number);
+    assert!(field.is_list(), "{} is not repeated", field.name());
+    assert_eq!(field.kind(), prost_reflect::Kind::String);
+}
+
+fn only_default_role(world: &VocabularyWorld) -> DynamicMessage {
     let pool = pool(world);
     let ext = pool
         .get_extension_by_name("bones.v1.default_roles")
@@ -856,18 +925,17 @@ fn then_default_role(world: &mut VocabularyWorld, name: String, label: String, g
     let value = options.get_extension(&ext);
     let roles = value.as_list().expect("default_roles is repeated");
     assert_eq!(roles.len(), 1);
-    let role = roles[0].as_message().expect("a DefaultRole");
-    assert_eq!(text(role, "name"), name);
-    assert_eq!(label_text(role), label);
-    let declared: Vec<String> = role
-        .get_field_by_name("groups")
-        .expect("groups")
+    roles[0].as_message().expect("a DefaultRole").clone()
+}
+
+fn strings(msg: &DynamicMessage, field: &str) -> Vec<String> {
+    msg.get_field_by_name(field)
+        .unwrap_or_else(|| panic!("`{field}` is not a field"))
         .as_list()
-        .expect("groups is repeated")
+        .unwrap_or_else(|| panic!("`{field}` is not repeated"))
         .iter()
-        .map(|g| g.as_str().expect("a string").to_owned())
-        .collect();
-    assert_eq!(declared.join(", "), groups);
+        .map(|item| item.as_str().expect("a string").to_owned())
+        .collect()
 }
 
 #[then(expr = "the extension {string} has number {int}")]

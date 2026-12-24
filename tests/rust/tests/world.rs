@@ -434,6 +434,8 @@ pub struct DelegationTemplatesWorld {
     pub public_scopes: Vec<String>,
     pub capabilities: Vec<String>,
     pub singular_capability: Option<String>,
+    /// Each capability the provider consumes.
+    pub required_capabilities: Vec<String>,
     /// The `CapabilityAudience` value name the service declares, if any.
     pub audience: Option<String>,
     pub broker_scopes: Vec<(String, String)>,
@@ -453,6 +455,10 @@ pub struct DelegationTemplatesWorld {
     /// Each default role the provider asks for: name, label and groups.
     pub default_roles: Vec<(String, String, String)>,
     pub default_role_translations: Vec<(String, String, String)>,
+    /// Default role name and the comma-separated roles it includes.
+    pub default_role_includes: Vec<(String, String)>,
+    /// Default role name and the comma-separated consumed groups it holds.
+    pub default_role_consumed_groups: Vec<(String, String)>,
     pub second_rpc_scopes: Vec<String>,
     pub second_templates: Vec<String>,
     /// The contract leaves out the import that declares the templates option.
