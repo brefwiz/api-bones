@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.8] - 2026-12-24
+
+### Added
+
+- *(annotations)* let an entity resolver look saved values up
+
 ## [0.16.7] - 2026-12-20
 
 ### Added

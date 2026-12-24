@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [51.0.1] - 2026-12-24
+
+### Other
+
+- Merge pull request 'feat(annotations): let an entity resolver look saved values up' (#453) from feat/entity-resolver-lookup into rc
+
 ## [51.0.0] - 2026-12-24
 
 ### Added
