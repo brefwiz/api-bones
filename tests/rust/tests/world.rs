@@ -1766,6 +1766,8 @@ pub struct AmbientPeerWorld {
     /// The environment of the scenario's generated client.
     pub env: Option<api_bones_sdk::call::CallEnv>,
     pub ca: Option<AnchoredCa>,
+    /// The DER, back to back, of the bundle's roots besides `ca`.
+    pub other_roots: Vec<u8>,
     pub api: Option<WorkloadApi>,
     /// The DER leaf of each SVID the scenario issued, by SPIFFE ID.
     pub svids: HashMap<String, Vec<u8>>,

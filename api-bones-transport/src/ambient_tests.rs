@@ -175,6 +175,7 @@ fn holding(watcher: &Arc<SvidWatcher>) -> Source {
     Source {
         socket: String::new(),
         watcher: OnceCell::new_with(Some(Arc::clone(watcher))),
+        anchored: Mutex::default(),
         synced: Some(Instant::now()),
     }
 }
@@ -278,6 +279,64 @@ async fn an_svid_that_cannot_be_used_refuses_the_dial() {
         ServerAnchor::from_der_bundle(b"not a certificate").unwrap_err(),
         AnchorError::Malformed
     );
+}
+
+/// The DER of `count` roots of their own keys, back to back.
+fn der_roots(count: usize) -> Vec<u8> {
+    (0..count)
+        .flat_map(|_| Pki::new(&PKCS_ECDSA_P256_SHA256).ca.der().to_vec())
+        .collect()
+}
+
+#[tokio::test]
+async fn an_identity_with_a_large_trust_bundle_connects() {
+    let pki = Pki::new(&PKCS_ECDSA_P256_SHA256);
+    let (leaf, key) = pki.leaf(&[OWN], IsCa::NoCa);
+    let mut bundle: String = (0..82)
+        .map(|_| Pki::new(&PKCS_ECDSA_P256_SHA256).ca.pem())
+        .collect();
+    bundle.push_str(&pki.ca.pem());
+    let svid = ValidatedSvid::from_pem(&leaf.pem(), &key.serialize_pem(), &bundle).expect("svid");
+    let presented = svid.leaf_der.clone();
+    let (uri, served) = serve(pki.leaf(&[PEER], IsCa::NoCa), &pki).await;
+    let connector = connector(watching(svid), Recording::answering(true));
+    // Held until the peer has read the handshake.
+    let stream = connector.connect(&uri).await;
+    assert!(stream.is_ok());
+    assert_eq!(served.await.expect("served"), Some(presented));
+}
+
+#[test]
+fn a_der_bundle_is_held_to_the_bound_of_a_bundle() {
+    let roots = der_roots(1024);
+    assert_eq!(
+        ServerAnchor::from_der_bundle(&roots).expect("bundle").len(),
+        1024
+    );
+    let over = [roots, der_roots(1)].concat();
+    assert_eq!(
+        ServerAnchor::from_der_bundle(&over).unwrap_err(),
+        AnchorError::TooLarge {
+            found: 1025,
+            limit: 1024,
+            unit: "certificates"
+        }
+    );
+}
+
+#[test]
+fn an_anchor_is_built_once_for_the_bytes_of_a_bundle() {
+    let source = Source::at_for_test("");
+    let (one, two) = (der_roots(1), der_roots(2));
+    let first = source.anchor(&one).expect("anchor");
+    assert!(Arc::ptr_eq(&first, &source.anchor(&one).expect("anchor")));
+    assert_eq!(
+        source.anchor(b"not a certificate").unwrap_err(),
+        AnchorError::Malformed
+    );
+    assert!(Arc::ptr_eq(&first, &source.anchor(&one).expect("anchor")));
+    let changed = source.anchor(&two).expect("anchor");
+    assert_eq!((first.len(), changed.len()), (1, 2));
 }
 
 #[tokio::test]

@@ -203,3 +203,23 @@ Feature: Ambient workload transport
     When the workload calls the fleet peer "origin"
     Then the ambient call is refused with "WORKLOAD_IDENTITY_UNAVAILABLE"
     And the fleet peer "origin" accepted 0 connections
+
+  @state:happy
+  Scenario: A workload bundle of many roots admits the peer one of them issued
+    Given a workload bundle holding 83 roots
+    And a Workload API issuing the SVID "spiffe://prod/svc/caller"
+    And a fleet peer "origin" presenting "the identity spiffe://prod/svc/origin"
+    And an ambient transport whose policy accepts "spiffe://prod/svc/origin"
+    When the workload calls the fleet peer "origin"
+    Then the ambient call succeeds
+    And the fleet peer "origin" was presented the SVID "spiffe://prod/svc/caller"
+
+  @state:error
+  Scenario: A workload bundle of more roots than the bound opens no connection
+    Given a workload bundle holding 1025 roots
+    And a Workload API issuing the SVID "spiffe://prod/svc/caller"
+    And a fleet peer "origin" presenting "the identity spiffe://prod/svc/origin"
+    And an ambient transport whose policy accepts "spiffe://prod/svc/origin"
+    When the workload calls the fleet peer "origin"
+    Then the ambient call is refused with "UNUSABLE_ANCHOR"
+    And the fleet peer "origin" accepted 0 connections

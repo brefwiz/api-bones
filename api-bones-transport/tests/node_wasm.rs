@@ -95,7 +95,8 @@ const frame = (id) => {
   const bundle = state.bundle ? [...decode(state.bundle)] : der;
   const svid = [...field(1, text(id)), ...field(2, state.own ? [...decode(state.own)] : der), ...field(3, text("key")), ...field(4, bundle)];
   const message = field(1, svid);
-  return new Uint8Array([0, 0, 0, (message.length >> 8) & 255, message.length & 255, ...message]);
+  const size = message.length;
+  return new Uint8Array([0, (size >>> 24) & 255, (size >>> 16) & 255, (size >>> 8) & 255, size & 255, ...message]);
 };
 const join = (a, b) => {
   const out = new Uint8Array(a.length + b.length);
@@ -1960,6 +1961,85 @@ async fn an_ambient_policy_is_not_asked_about_a_chain_without_a_usable_identity_
         "{message}"
     );
     assert!(policy.chains().is_empty());
+    end_workload(&host).await;
+}
+
+// ---------------------------------------------------------------------------
+// The size of a trust bundle
+// ---------------------------------------------------------------------------
+
+fn base64(bytes: &[u8]) -> String {
+    let btoa: Function = get(&js_sys::global().into(), "btoa").unchecked_into();
+    let binary: String = bytes.iter().map(|&byte| char::from(byte)).collect();
+    btoa.call1(&JsValue::NULL, &JsValue::from_str(&binary))
+        .expect("base64")
+        .as_string()
+        .expect("a string")
+}
+
+/// `count` distinct roots: `ROOT` and copies of it that differ in the last two
+/// bytes of the signature, which this lane leaves to OpenSSL.
+fn distinct_roots(count: u16) -> Vec<Vec<u8>> {
+    let root = der(ROOT);
+    let mut roots = vec![root.clone()];
+    roots.extend(
+        (0..=u16::MAX)
+            .map(|n| {
+                let mut copy = root.clone();
+                let end = copy.len();
+                copy[end - 2..].copy_from_slice(&n.to_be_bytes());
+                copy
+            })
+            .filter(|copy| *copy != root)
+            .take(usize::from(count) - 1),
+    );
+    roots
+}
+
+fn pem_of(roots: &[Vec<u8>]) -> String {
+    roots
+        .iter()
+        .map(|root| {
+            format!(
+                "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
+                base64(root)
+            )
+        })
+        .collect()
+}
+
+#[wasm_bindgen_test]
+fn a_trust_bundle_holds_far_more_roots_than_a_callers_anchor() {
+    started("a_trust_bundle_holds_far_more_roots_than_a_callers_anchor");
+    let roots = distinct_roots(1025);
+    for held in [83, 1024] {
+        let anchor = ServerAnchor::from_pem_bundle(pem_of(&roots[..held]).as_bytes())
+            .expect("a usable anchor");
+        assert_eq!(anchor.len(), held);
+    }
+    let over = ServerAnchor::from_pem_bundle(pem_of(&roots).as_bytes()).unwrap_err();
+    assert_eq!(
+        over.to_string(),
+        "the anchor is over its cap: 1025 certificates, at most 1024"
+    );
+    let caller = ServerAnchor::from_pem(pem_of(&roots[..17]).as_bytes()).unwrap_err();
+    assert_eq!(
+        caller.to_string(),
+        "the anchor is over its cap: 17 certificates, at most 16"
+    );
+}
+
+#[wasm_bindgen_test]
+async fn an_ambient_policy_proves_a_chain_to_a_large_trust_bundle() {
+    started("an_ambient_policy_proves_a_chain_to_a_large_trust_bundle");
+    let host = Host::install();
+    workload_showing_b(&host);
+    host.set("bundle", &base64(&distinct_roots(83).concat()));
+    let policy = Fixed::accepting(ID_OF_B);
+    let transport = HttpTransport::ambient_with(shared(&policy));
+    let error = failed_over(&transport, FLEET).await;
+    assert_admitted(&host, &error);
+    assert_eq!(policy.chains().len(), 1);
     end_workload(&host).await;
 }
 
