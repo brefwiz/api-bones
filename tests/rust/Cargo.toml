@@ -254,6 +254,10 @@ name = "agent_disclosure"
 harness = false
 
 [[test]]
+name = "automation_resolvers"
+harness = false
+
+[[test]]
 name = "shared_value_types"
 harness = false
 

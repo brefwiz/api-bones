@@ -33,7 +33,10 @@ Feature: Automation manifest compilation, signature and admission
       | an action that is person-reserved and planner-pinned | A7 |
       | a lasting action that does not declare its idempotency | A4 |
       | a resolver on an action that is not a read | A5 |
+      | a resolver whose lookup is not a batch get | A5 |
+      | a resolver that looks up a value that is not text | A5 |
       | a request that carries an untyped payload | A6 |
+      | a request that is itself an untyped payload | A6 |
       | a trigger field without a classification | C1 |
       | a template with no steps                 | M1   |
 
@@ -59,9 +62,18 @@ Feature: Automation manifest compilation, signature and admission
       | an action that is person-reserved and planner-pinned | A7 |
       | a lasting action that does not declare its idempotency | A4 |
       | a resolver on an action that is not a read | A5 |
+      | a resolver whose lookup is not a batch get | A5 |
+      | a resolver that looks up a value that is not text | A5 |
       | a request that carries an untyped payload | A6 |
+      | a request that is itself an untyped payload | A6 |
       | a trigger field without a classification | C1 |
       | a template with no steps                 | M1   |
+
+  Scenario: A resolver that looks saved values up through a batch get is accepted
+    Given an orders contract whose resolver looks saved orders up through their batch get
+    When the declarations are checked without a product identity
+    Then the check lists the declared trigger, action and template
+    And the check gives the digest the release manifest of product "orders" carries
 
   Scenario: A template that names its own product is refused at release
     Given an orders contract with a template naming its own product

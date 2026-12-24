@@ -1923,6 +1923,11 @@ export declare const AutomationActionSchema: GenMessage<AutomationAction>;
  * How a read action turns a person's search text into candidates. Every path
  * is a dot-separated list of proto field names.
  *
+ * Paging is read from the RPC, never declared here: a resolver is paged when
+ * its request has a top-level `bones.v1.PageRequest` field and its response a
+ * top-level `bones.v1.PageResponse` field. Any other resolver answers all its
+ * candidates at once.
+ *
  * @generated from message bones.v1.EntityResolver
  */
 export type EntityResolver = Message<"bones.v1.EntityResolver"> & {
@@ -1950,6 +1955,20 @@ export type EntityResolver = Message<"bones.v1.EntityResolver"> & {
      * @generated from field: string label_field = 4;
      */
     labelField: string;
+    /**
+     * The bare name of the `bones.v1.batch_of` RPC of the same service that
+     * finds candidates again from the values bindings already hold, so a form
+     * shows the label of a saved value. It batches a get whose key is what
+     * `value_field` holds: the values are its request's keys, every other
+     * request field stays unset, and the `item` of each result is a candidate,
+     * read through `value_field` and `label_field`. It is a NO_SIDE_EFFECTS read
+     * under this action's own authorization, so whoever may search may look up.
+     * A value answered with an error has no label to show. Empty means the
+     * action only searches.
+     *
+     * @generated from field: string lookup_method = 5;
+     */
+    lookupMethod: string;
 };
 /**
  * Describes the message bones.v1.EntityResolver.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Descriptor-derived paging and batching policy shared by SDK policy emitters.
-use prost_reflect::{DescriptorPool, FieldDescriptor, Kind, MethodDescriptor};
+use prost_reflect::{DescriptorPool, FieldDescriptor, Kind, MessageDescriptor, MethodDescriptor};
 use serde::Serialize;
 
 /// JSON field names of a canonical paginated RPC.
@@ -161,4 +161,34 @@ pub fn batch_policy(
         keys_field: keys.json_name().into(),
         results_field: results.json_name().into(),
     }))
+}
+
+/// The message a `batch_of` RPC that batches a get answers as the `item` of
+/// each result.
+pub(crate) fn batch_get_item(batch: &MethodDescriptor) -> Result<MessageDescriptor, String> {
+    let pool = batch.parent_pool();
+    let named = option(pool, batch, "bones.v1.batch_of").ok_or("carries no batch_of")?;
+    let name = named.rsplit('/').next().unwrap_or_default();
+    let single = batch
+        .parent_service()
+        .methods()
+        .find(|method| method.name() == name)
+        .ok_or_else(|| format!("batches {named:?}, which the service does not declare"))?;
+    if batch_policy(pool, &single)?.is_none_or(|policy| policy.kind != "get") {
+        return Err(format!("batches {named:?}, which is not a get by key"));
+    }
+    let singular = |field: &FieldDescriptor| match field.kind() {
+        Kind::Message(message) if !field.is_list() => Some(message),
+        _ => None,
+    };
+    batch
+        .output()
+        .get_field_by_name("results")
+        .and_then(|results| match results.kind() {
+            Kind::Message(result) => result.get_field_by_name("item"),
+            _ => None,
+        })
+        .as_ref()
+        .and_then(singular)
+        .ok_or_else(|| "answers results without an item message".to_owned())
 }

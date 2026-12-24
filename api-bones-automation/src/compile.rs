@@ -10,9 +10,11 @@ use prost_reflect::{
     MethodDescriptor, Value, prost::Message,
 };
 
+use crate::batch_of::{NO_SIDE_EFFECTS, authorization, idempotency_level};
 use crate::digest::declaration_digest;
 use crate::document::{DocumentError, DocumentInput, DocumentPhase};
 use crate::manifest::MANIFEST_FORMAT;
+use crate::method_shape::batch_get_item;
 use crate::pool::{shipped, transcode};
 
 /// The enum number of `AUTHZ_KIND_AUTHENTICATED`.
@@ -907,10 +909,96 @@ impl<'a> Checker<'a> {
                 self.refuse(Rule::A5, site, format!("{name} {path:?}: {why}"));
             }
         }
+        self.lookup(site, action, &resolver, &candidate);
+    }
+
+    /// A5: `lookup_method` finds the resolver's candidates again from the text
+    /// a binding holds.
+    fn lookup(
+        &mut self,
+        site: &str,
+        action: &Action,
+        resolver: &DynamicMessage,
+        candidate: &MessageDescriptor,
+    ) {
+        let lookup = string(resolver, "lookup_method");
+        if lookup.is_empty() {
+            return;
+        }
+        if let Err(why) = self.looks_up(action, &lookup, candidate) {
+            self.refuse(Rule::A5, site, format!("lookup_method {lookup:?}: {why}"));
+        }
+        let value = string(resolver, "value_field");
+        if resolve_path(candidate, &value)
+            .is_ok_and(|field| field.is_list() || field.kind() != Kind::String)
+        {
+            self.refuse(
+                Rule::A5,
+                site,
+                format!("value_field {value:?} is not a singular string, so lookup_method cannot take it as a key"),
+            );
+        }
+    }
+
+    /// Whether `lookup` is the batch get of `candidate` under the action's own
+    /// authorization.
+    fn looks_up(
+        &self,
+        action: &Action,
+        lookup: &str,
+        candidate: &MessageDescriptor,
+    ) -> Result<(), String> {
+        let method = action
+            .descriptor
+            .parent_service()
+            .methods()
+            .find(|method| method.name() == lookup)
+            .ok_or("names a method the service does not declare")?;
+        let item = batch_get_item(&method)?;
+        if item.full_name() != candidate.full_name() {
+            return Err(format!(
+                "answers {}, not the candidate {}",
+                item.full_name(),
+                candidate.full_name()
+            ));
+        }
+        if method.is_client_streaming() || method.is_server_streaming() {
+            return Err("is not unary".to_owned());
+        }
+        if idempotency_level(&method) != NO_SIDE_EFFECTS {
+            return Err("is not NO_SIDE_EFFECTS".to_owned());
+        }
+        let authz = Some(&self.ext.authz);
+        if authorization(&method, authz) != authorization(&action.descriptor, authz)
+            || self.audience(&method) != self.audience(&action.descriptor)
+        {
+            return Err("does not keep the authorization of the action".to_owned());
+        }
+        Ok(())
+    }
+
+    /// What else in an `AuthzRule` decides who may call or what the handler
+    /// does: `consumer_permission`, `admits` and `owner_relayed_person`.
+    fn audience(&self, method: &MethodDescriptor) -> (String, BTreeSet<String>, bool) {
+        let options = method.options();
+        let value = options.get_extension(&self.ext.authz);
+        let Some(rule) = value.as_message() else {
+            return Default::default();
+        };
+        let admits = strings(rule, "admits").into_iter().collect();
+        let relayed = rule
+            .get_field_by_name("owner_relayed_person")
+            .and_then(|v| v.as_bool())
+            .unwrap_or_default();
+        (string(rule, "consumer_permission"), admits, relayed)
     }
 
     /// A6: nothing reachable from `root` is an untyped payload.
     fn untyped(&mut self, site: &str, root: &MessageDescriptor) {
+        if UNTYPED.contains(&root.full_name()) {
+            self.refuse(Rule::A6, site, format!("{} is untyped", root.full_name()));
+            return;
+        }
         walk_messages(root, |message| {
             let mut next_messages = Vec::new();
             for field in message.fields() {
