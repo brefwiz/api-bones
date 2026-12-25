@@ -10,7 +10,7 @@ import { RevisionCache } from "./revision-cache.js";
 import { descriptorBinding } from "./platform-client.js";
 import { activeLocale } from "./locale.js";
 import { sourceUnanswered } from "./batch-primitives.js";
-import { Total_Kind } from "./generated/bones/v1/pagination_pb.js";
+import { Total_Kind, type PageRequest, type PageResponse } from "./generated/bones/v1/pagination_pb.js";
 import { list_stream_of } from "./generated/bones/v1/annotations_pb.js";
 
 /** Generated discovery must account for every descriptor-shaped list. */
@@ -295,12 +295,16 @@ export function items<T>(fetchPage: PageFetch, request: Record<string, unknown>,
 // items, and an optional field must not widen the item with `undefined`.
 type MessageField<R> = Exclude<keyof R, `$${string}`>;
 type ListItem<R> = { [K in MessageField<R>]: NonNullable<R[K]> extends readonly (infer T)[] ? T : never }[MessageField<R>];
-type HasPage<R> = Extract<R[keyof R], { nextCursor: string; revision: string }> extends never ? false : true;
+type ListField<R> = { [K in MessageField<R>]: NonNullable<R[K]> extends readonly unknown[] ? K : never }[MessageField<R>];
+type IsSingle<K, All = K> = [K] extends [never] ? false : K extends unknown ? [All] extends [K] ? true : false : false;
+type Carries<M, Field> = Extract<M[keyof M], Field> extends never ? false : true;
+/** The type form of {@link hasPagingShape}. */
+type HasPage<R, O> = Carries<R, PageRequest> extends true ? Carries<O, PageResponse> extends true ? IsSingle<ListField<O>> : false : false;
 export type PagedClient<S extends DescService, C = Client<S>> = {
   [K in keyof C]: C[K] extends (request: infer R, ...args: never[]) => Promise<infer O>
-    ? HasPage<O> extends true ? (request: R, options?: PageOptions) => ListCall<ListItem<O>> : C[K]
+    ? HasPage<R, O> extends true ? (request: R, options?: PageOptions) => ListCall<ListItem<O>> : C[K]
     : C[K] extends (request: infer R, ...args: never[]) => AsyncIterable<infer O>
-      ? HasPage<O> extends true ? (request: R, options?: PageOptions) => ListCall<ListItem<O>> : C[K]
+      ? HasPage<R, O> extends true ? (request: R, options?: PageOptions) => ListCall<ListItem<O>> : C[K]
       : C[K];
 };
 export function pagedClient<S extends DescService, C extends Client<S> | BatchedClient<S> = Client<S>>(client: C, policy: GeneratedMethodPolicyDocument, cache?: RevisionCache): PagedClient<S, C> {

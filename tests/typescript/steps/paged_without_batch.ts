@@ -19,6 +19,36 @@ message ListNumbersResponse { repeated uint32 items = 1; bones.v1.PageResponse p
 service Numbers {
   rpc List(ListNumbersRequest) returns (ListNumbersResponse) { option idempotency_level = NO_SIDE_EFFECTS; }
 }`;
+const JOURNAL = `syntax = "proto3";
+package contract.v1;
+import "bones/v1/pagination.proto";
+message ListEntriesRequest { bones.v1.PageRequest page = 1; }
+message AppendEntryRequest { uint32 entry = 1; }
+message ListEntriesResponse { repeated uint32 items = 1; bones.v1.PageResponse page = 2; }
+message AppendEntryResponse { repeated uint32 items = 1; bones.v1.PageResponse page = 2; }
+service Journal {
+  rpc ListEntries(ListEntriesRequest) returns (ListEntriesResponse) { option idempotency_level = NO_SIDE_EFFECTS; }
+  rpc AppendEntry(AppendEntryRequest) returns (AppendEntryResponse);
+}`;
+const JOURNAL_POLICY: GeneratedMethodPolicyDocument = {
+  schemaVersion: 3,
+  methods: [{
+    rpc: "/contract.v1.Journal/ListEntries",
+    procedure: "unary",
+    idempotency: "NO_SIDE_EFFECTS",
+    browserCache: { scope: "NO_STORE", maxAgeSeconds: 0 },
+    sensitivity: "UNSPECIFIED",
+    maxEncodedUrlBytes: 4096,
+    paging: { kind: "unary", itemField: "items", pageField: "page", requestPageField: "page" },
+  }, {
+    rpc: "/contract.v1.Journal/AppendEntry",
+    procedure: "unary",
+    idempotency: "UNSPECIFIED",
+    browserCache: { scope: "NO_STORE", maxAgeSeconds: 0 },
+    sensitivity: "UNSPECIFIED",
+    maxEncodedUrlBytes: 4096,
+  }],
+};
 const NEITHER = `syntax = "proto3";
 package contract.v1;
 message Ping { string id = 1; }
@@ -40,14 +70,20 @@ const LIST_POLICY: GeneratedMethodPolicyDocument = {
 
 interface SeenListRequest { authorization: string; listCache: string; ifNoneMatch: string }
 type OwnClient = { list(request: object): { pages(): AsyncIterable<{ items: number[]; fromCache: boolean }> } };
+type JournalClient = {
+  appendEntry(request: object): Promise<{ items: number[] }>;
+  listEntries(request: object): { items(): AsyncIterable<number> };
+};
 interface UnbatchedPagingWorld extends World {
   unbatched?: {
     pages: number[][]; requests: number; server?: Server; workdir?: string; service?: DescService;
-    seen: SeenListRequest[]; who: string; baseUrl?: string; cache?: RevisionCache; sourceDown?: boolean;
+    seen: SeenListRequest[]; who: string; writes?: number; baseUrl?: string; cache?: RevisionCache; sourceDown?: boolean;
   };
   walkFailure?: unknown;
   constructionError?: unknown;
   items?: number[];
+  written?: number[];
+  journal?: JournalClient;
   walk?: { items: number[]; fromCache: boolean }[];
   replayed?: number;
 }
@@ -214,4 +250,43 @@ When("the SDK constructs a platform client for that service", function (this: Un
 Then("platform client construction fails with {string}", function (this: UnbatchedPagingWorld, message: string) {
   assert.ok(this.constructionError instanceof Error);
   assert.ok(this.constructionError.message.includes(message));
+});
+
+Given("a journal service holding {string} whose write answers its entries", async function (this: UnbatchedPagingWorld, entries: string) {
+  const s = unbatched(this);
+  s.pages = [numbers(entries)];
+  const compiled = compileContract("bones-journal", JOURNAL);
+  s.workdir = compiled.workdir;
+  s.service = compiled.registry.getService("contract.v1.Journal")!;
+  s.writes = 0;
+  const held = s.pages.flat();
+  const [list, append] = s.service.methods as [DescMethodUnary, DescMethodUnary];
+  s.server = createServer(connectNodeAdapter({ routes(router) {
+    router.rpc(list, async () => {
+      s.requests++;
+      return { items: held, page: {} } as never;
+    });
+    router.rpc(append, async request => {
+      s.writes = (s.writes ?? 0) + 1;
+      held.push((request as unknown as { entry: number }).entry);
+      return { items: held, page: {} } as never;
+    });
+  } }));
+  await new Promise<void>(resolve => s.server!.listen(0, "127.0.0.1", resolve));
+  const baseUrl = `http://127.0.0.1:${(s.server.address() as AddressInfo).port}`;
+  const transport = configureConnectTransport({ baseUrl, profile: "service", policy: JOURNAL_POLICY, session: anonymousSession });
+  this.journal = createPlatformClient(s.service, transport, JOURNAL_POLICY) as unknown as JournalClient;
+});
+When("the caller appends {int} to the journal", async function (this: UnbatchedPagingWorld, entry: number) {
+  this.written = (await this.journal!.appendEntry({ entry })).items;
+});
+When("the caller then pages the journal through its platform client", async function (this: UnbatchedPagingWorld) {
+  this.items = await Array.fromAsync(this.journal!.listEntries({}).items());
+});
+Then("the write answers the numbers {string} in one response", function (this: UnbatchedPagingWorld, expected: string) {
+  assert.deepEqual(this.written, numbers(expected));
+});
+Then("the journal service answered {int} write requests and {int} list requests", function (this: UnbatchedPagingWorld, writes: number, lists: number) {
+  assert.equal(unbatched(this).writes, writes);
+  assert.equal(unbatched(this).requests, lists);
 });

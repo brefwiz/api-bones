@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- `PagedClient` types a method as a list only when it takes a `PageRequest` and answers a `PageResponse` with exactly one repeated field, so a write that returns a list keeps its own signature.
 - `createPublicWriteTransport` returns a prepared platform transport bound to the anonymous session, so `createPlatformClient` and the generated platform clients accept it instead of throwing `platform client requires a prepared platform transport`.
 - A `RateLimitedError` keeps the refusal's details, so `findDetails` reads them from the rejection, and `RetryEvent.error` hands `onRetry` the failed attempt's `ConnectError`.
 - The error renderer (`localize`, `violationsOf` and the catalog functions) loads nothing from `@connectrpc/connect` or `@bufbuild/protobuf` at run time, so a page that only renders errors bundles neither. A `ConnectError` from any copy of Connect is recognised as before.

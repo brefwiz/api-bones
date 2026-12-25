@@ -57,3 +57,11 @@ Feature: Paged lists without batch siblings
     Then the paged walk fails as unavailable after 1 pages
     And the caller receives the numbers "1,2"
     And the caller's list cache holds no pages
+
+  Scenario: A write that answers a list keeps its single response
+    Given a journal service holding "1,2" whose write answers its entries
+    When the caller appends 6 to the journal
+    And the caller then pages the journal through its platform client
+    Then the write answers the numbers "1,2,6" in one response
+    And the caller receives the numbers "1,2,6"
+    And the journal service answered 1 write requests and 1 list requests
