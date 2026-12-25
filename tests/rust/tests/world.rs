@@ -661,6 +661,10 @@ pub struct SeenListRequest {
 pub struct UnbatchedPagingWorld {
     pub pages: Vec<Vec<u32>>,
     pub requests: Arc<std::sync::atomic::AtomicUsize>,
+    /// The writes the journal service answered.
+    pub writes: Arc<std::sync::atomic::AtomicUsize>,
+    /// The entries the journal's write answered.
+    pub written: Vec<u32>,
     pub server: Option<tokio::task::JoinHandle<()>>,
     pub items: Vec<u32>,
     pub refusal: Option<ConnectError>,
@@ -693,6 +697,8 @@ impl UnbatchedPagingWorld {
             refusals: Default::default(),
             pages: Vec::new(),
             requests: Arc::default(),
+            writes: Arc::default(),
+            written: Vec::new(),
             server: None,
             items: Vec::new(),
             refusal: None,

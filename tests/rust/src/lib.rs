@@ -37,6 +37,10 @@ pub use generated::bones::v1 as field_wire;
 pub use generated::bones::v1::PageResponse;
 pub use generated::bones::v1::{ErrorInfo as WireErrorInfo, ItemError, ValidationFailure};
 pub use generated::contract::v1::{
+    AppendEntryRequest, AppendEntryResponse, JournalService, JournalServiceClient,
+    JournalServiceExt, ListEntriesRequest, ListEntriesResponse,
+};
+pub use generated::contract::v1::{
     BatchDescribeWidgetsRequest, BatchDescribeWidgetsResponse, DescribeWidgetRequest,
     DescribeWidgetResponse, DescribeWidgetResult, describe_widget_result,
 };
@@ -70,6 +74,11 @@ mod paged {
     include!(concat!(env!("OUT_DIR"), "/paged.rs"));
 }
 pub use paged::{NumbersServiceLists, WidgetsServiceLists};
+
+mod paged_journal {
+    include!(concat!(env!("OUT_DIR"), "/paged_journal.rs"));
+}
+pub use paged_journal::JournalServiceLists;
 
 /// Compile gate: every generated list trait is implemented for `Paged` over its
 /// generated client, so a service whose generated glue omits the `Paged` impl

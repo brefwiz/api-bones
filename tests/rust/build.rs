@@ -18,6 +18,7 @@ const FIELD_CONTRACT: &str = "contract/v1/fields.proto";
 const EVENTS: &str = "contract/v1/events.proto";
 const SESSION: &str = "contract/v1/session.proto";
 const PUBLIC: &str = "pkg/v1/public.proto";
+const JOURNAL: &str = "contract/v1/journal.proto";
 
 fn main() {
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR is set by cargo"));
@@ -89,14 +90,21 @@ fn main() {
         std::fs::write(policy_path, policy_bytes).expect("write generated method policy");
     }
 
-    // The stream, session and public services are this lane's alone: they
+    // The stream, session, public and journal services are this lane's alone: they
     // join the descriptor set only after the method policy above was derived,
     // so the policy of the shipped contract does not carry a lane-local method.
     compiler
-        .open_files([EVENTS, SESSION, PUBLIC])
+        .open_files([EVENTS, SESSION, PUBLIC, JOURNAL])
         .expect("compile the lane-local contract protos");
     std::fs::write(&descriptor_set, compiler.encode_file_descriptor_set())
         .expect("write descriptor set");
+    let journal = api_bones_automation::emit_rust_paging(
+        &compiler.descriptor_pool(),
+        &["contract.v1.JournalService"],
+        &|package| format!("crate::generated::{}", package.replace('.', "::")),
+    )
+    .expect("emit Rust paging glue of the journal");
+    std::fs::write(out_dir.join("paged_journal.rs"), journal).expect("write journal paging glue");
 
     connectrpc_build::Config::new()
         .files(&[
@@ -113,6 +121,7 @@ fn main() {
             FIELDS,
             "bones/v1/annotations.proto",
             FIELD_CONTRACT,
+            JOURNAL,
         ])
         .descriptor_set(&descriptor_set)
         .generate_json(true)

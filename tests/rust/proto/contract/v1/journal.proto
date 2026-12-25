@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
+//
+// A paged list beside a write that answers a list: the write takes no
+// bones.v1.PageRequest, so no paging client treats it as a list.
+
+syntax = "proto3";
+
+package contract.v1;
+
+import "bones/v1/pagination.proto";
+
+message ListEntriesRequest {
+  bones.v1.PageRequest page = 1;
+}
+
+message AppendEntryRequest {
+  uint32 entry = 1;
+}
+
+message ListEntriesResponse {
+  repeated uint32 items = 1;
+  bones.v1.PageResponse page = 2;
+}
+
+message AppendEntryResponse {
+  repeated uint32 items = 1;
+  bones.v1.PageResponse page = 2;
+}
+
+service JournalService {
+  rpc ListEntries(ListEntriesRequest) returns (ListEntriesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  rpc AppendEntry(AppendEntryRequest) returns (AppendEntryResponse);
+}

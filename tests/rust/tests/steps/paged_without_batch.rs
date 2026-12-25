@@ -8,7 +8,9 @@ use super::support::serve_loopback;
 use crate::world::{BearerTransport, SeenListRequest, UnbatchedPagingWorld};
 use api_bones_batch::{Batched, Paged};
 use api_bones_contract_rust::{
-    FieldsServiceClient, ListIdempotentRequest, ListIdempotentResponse, ListNoSideEffectsRequest,
+    AppendEntryRequest, AppendEntryResponse, FieldsServiceClient, JournalService,
+    JournalServiceClient, JournalServiceExt, JournalServiceLists, ListEntriesRequest,
+    ListEntriesResponse, ListIdempotentRequest, ListIdempotentResponse, ListNoSideEffectsRequest,
     ListNoSideEffectsResponse, ListRequest, ListResponse, NumbersService, NumbersServiceClient,
     NumbersServiceExt, NumbersServiceLists, PageResponse,
 };
@@ -368,4 +370,107 @@ fn then_refused(world: &mut UnbatchedPagingWorld, message: String) {
         "expected {message:?}, got {:?}",
         error.message
     );
+}
+
+/// A journal whose write answers every entry it holds, in the shape of a page.
+#[derive(Clone)]
+struct Journal {
+    entries: Arc<Mutex<Vec<u32>>>,
+    requests: Arc<std::sync::atomic::AtomicUsize>,
+    writes: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Journal {
+    fn held(&self) -> Vec<u32> {
+        self.entries.lock().expect("entries").clone()
+    }
+}
+
+impl JournalService for Journal {
+    async fn list_entries<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        _request: ServiceRequest<'_, ListEntriesRequest>,
+    ) -> ServiceResult<impl connectrpc::Encodable<ListEntriesResponse> + Send + use<'a>> {
+        self.requests.fetch_add(1, Ordering::SeqCst);
+        Response::ok(ListEntriesResponse {
+            items: self.held(),
+            page: PageResponse::default().into(),
+            ..Default::default()
+        })
+    }
+
+    async fn append_entry<'a>(
+        &'a self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, AppendEntryRequest>,
+    ) -> ServiceResult<impl connectrpc::Encodable<AppendEntryResponse> + Send + use<'a>> {
+        self.writes.fetch_add(1, Ordering::SeqCst);
+        let entry = request.to_owned_message().entry;
+        self.entries.lock().expect("entries").push(entry);
+        Response::ok(AppendEntryResponse {
+            items: self.held(),
+            page: PageResponse::default().into(),
+            ..Default::default()
+        })
+    }
+}
+
+#[given(expr = "a journal service holding {string} whose write answers its entries")]
+async fn given_journal(world: &mut UnbatchedPagingWorld, entries: String) {
+    world.pages = vec![numbers(&entries)];
+    let service = Journal {
+        entries: Arc::new(Mutex::new(world.pages.concat())),
+        requests: world.requests.clone(),
+        writes: world.writes.clone(),
+    };
+    let router = JournalServiceExt::register(Arc::new(service), Router::new());
+    let (server, address) = serve_loopback(router).await;
+    world.server = Some(server);
+    world.config = Some(ClientConfig::new(
+        format!("http://{address}").parse().expect("a loopback uri"),
+    ));
+}
+
+/// The paged platform client of the journal at `config`.
+fn paged_journal(config: ClientConfig) -> Paged<JournalServiceClient<HttpTransport>> {
+    Paged::new(JournalServiceClient::new(HttpTransport::h2c(), config))
+}
+
+#[when(expr = "the caller appends {int} to the journal")]
+async fn when_append(world: &mut UnbatchedPagingWorld, entry: u32) {
+    let config = world.config.clone().expect("a journal service");
+    let answer = JournalServiceClient::new(HttpTransport::h2c(), config)
+        .append_entry(AppendEntryRequest {
+            entry,
+            ..Default::default()
+        })
+        .await
+        .expect("the write succeeds");
+    world.written = answer.into_owned().items;
+}
+
+#[when("the caller then pages the journal through its platform client")]
+async fn when_page_journal(world: &mut UnbatchedPagingWorld) {
+    let config = world.config.clone().expect("a journal service");
+    let pages: Vec<_> = paged_journal(config)
+        .list_entries(ListEntriesRequest::default())
+        .pages()
+        .collect()
+        .await;
+    world.items = pages
+        .into_iter()
+        .flat_map(|page| page.expect("every page is delivered").items.to_vec())
+        .collect();
+}
+
+#[then(expr = "the write answers the numbers {string} in one response")]
+fn then_write_answer(world: &mut UnbatchedPagingWorld, expected: String) {
+    assert_eq!(world.written, numbers(&expected));
+}
+
+#[then(expr = "the journal service answered {int} write requests and {int} list requests")]
+fn then_journal_requests(world: &mut UnbatchedPagingWorld, writes: usize, lists: usize) {
+    assert_eq!(world.writes.load(Ordering::SeqCst), writes);
+    assert_eq!(world.requests.load(Ordering::SeqCst), lists);
 }
