@@ -3,6 +3,12 @@
 All notable changes to `api-bones-sdk-gen` are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [27.1.5] - 2026-12-25
+
+### Other
+
+- updated the following local packages: api-bones-sdk-macros
+
 ## [27.1.4] - 2026-12-24
 
 ### Other
