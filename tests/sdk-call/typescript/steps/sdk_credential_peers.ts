@@ -35,6 +35,8 @@ interface Server {
   connections: number;
   /** The `authorization` header of each request. */
   requests: (string | undefined)[];
+  /** The `brefwiz-relayed-credential` header of each request. */
+  relayed: (string | undefined)[];
   close(): void;
 }
 
@@ -112,6 +114,7 @@ async function serve(world: SdkCallWorld, name: string, issuer: string, id: stri
     baseUrl: "",
     connections: 0,
     requests: [],
+    relayed: [],
     close: () => {
       for (const socket of sockets) socket.destroy();
       listener.close();
@@ -127,6 +130,8 @@ async function serve(world: SdkCallWorld, name: string, issuer: string, id: stri
   listener.on("sessionError", () => undefined);
   listener.on("stream", (stream, headers) => {
     server.requests.push(headers.authorization);
+    const relayed = headers["brefwiz-relayed-credential"];
+    server.relayed.push(Array.isArray(relayed) ? relayed.join(", ") : relayed);
     stream.on("error", () => undefined);
     stream.resume();
     stream.once("end", () => {
@@ -174,9 +179,9 @@ Given("the peer server {string} of {string} named by its address alone", async f
 // --- the credential object ---
 
 /** Holds the pinned credential object of `subject`, as a session client hands it out. */
-async function hold(world: SdkCallWorld, subject: string, org: string, peers: string[]): Promise<void> {
+async function hold(world: SdkCallWorld, subject: string, org: string, peers: string[], name = subject): Promise<void> {
   const maker = await apiBonesSdk({ credential: "anonymous" }, { baseUrl: "http://127.0.0.1:9" });
-  scenarioOf(world).held.set(subject, maker.sessionClient.holdPinnedCredential(subject, org, peers));
+  scenarioOf(world).held.set(name, maker.sessionClient.holdPinnedCredential(subject, org, peers));
 }
 
 Given("the pinned credential of {string} in {string} names {string}", async function (this: SdkCallWorld, subject: string, org: string, peer: string) {
@@ -186,6 +191,20 @@ Given("the pinned credential of {string} in {string} names {string}", async func
 Given("the pinned credential of {string} in {string} names no SPIFFE ID", async function (this: SdkCallWorld, subject: string, org: string) {
   await hold(this, subject, org, []);
 });
+
+Given(
+  "the pinned credential of {string} in {string} names {string} and relays the credential of {string}",
+  async function (this: SdkCallWorld, subject: string, org: string, peer: string, other: string) {
+    await hold(this, `${subject}+${other}`, org, [peer], subject);
+  },
+);
+
+Given(
+  "the pinned credential of {string} in {string} names {string} and relays the credential of {string} with no authorization of its own",
+  async function (this: SdkCallWorld, subject: string, org: string, peer: string, other: string) {
+    await hold(this, `+${other}`, org, [peer], subject);
+  },
+);
 
 When("the pinned credential of {string} is repinned to {string}", function (this: SdkCallWorld, subject: string, peer: string) {
   found(scenarioOf(this).held, subject, "credential of").repin([peer]);
@@ -250,5 +269,13 @@ Then(
     const last = found(scenarioOf(this).servers, server, "server").requests.at(-1);
     // The header is compared without being rendered into the failure.
     assert.ok(last === `Bearer bones:${subject}:${org}:0`, `the last request carried the bearer of "${subject}" in "${org}"`);
+  },
+);
+
+Then(
+  "the peer server {string} saw the relayed credential of {string} in {string} on its last request",
+  function (this: SdkCallWorld, server: string, other: string, org: string) {
+    const last = found(scenarioOf(this).servers, server, "server").relayed.at(-1);
+    assert.ok(last === `bones:${other}:${org}:0`, `the last request relayed the credential of "${other}" in "${org}"`);
   },
 );

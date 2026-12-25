@@ -9,8 +9,9 @@
 //! the connections that present its certificate; an anchored transport refuses
 //! one naming another anchor or identity. One carrying a
 //! [`PeerPin`](crate::PeerPin) is sent only over a presentation's connections
-//! that admit the pinned set, and refused without one. Its `authorization` is
-//! the value the pin carries and no other. An ambient transport, which keeps
+//! that admit the pinned set, and refused without one. Its `authorization` and
+//! `brefwiz-relayed-credential` are the values the pin carries and no others.
+//! An ambient transport, which keeps
 //! to the workload identity, refuses a presentation. An operator transport,
 //! built with the `operator-credential` feature, is the one that sends an
 //! `authorization` of the caller's own to a peer under a caller's anchor.
@@ -194,8 +195,9 @@ impl HttpTransport {
     /// certificate. Everything else is as there: the anchor is the only trust,
     /// the request's identifying headers and cookie jars are never sent, and
     /// the destination is checked. A request carrying a
-    /// [`PeerPin`](crate::PeerPin) sends as `authorization` the value the pin
-    /// carries, if any, taken from nowhere else. An identity that [expects a
+    /// [`PeerPin`](crate::PeerPin) sends as `authorization` and
+    /// `brefwiz-relayed-credential` the values the pin carries, if any, taken
+    /// from nowhere else. An identity that [expects a
     /// peer](crate::ClientIdentity::expecting_peer) admits the server by that
     /// SPIFFE ID in place of a name of the URL host. No ambient workload
     /// identity is read. Rotation is a new transport from the new identity.
@@ -229,7 +231,8 @@ impl HttpTransport {
     /// [`anchored_with`](Self::anchored_with) does, with the SPIFFE ID of
     /// `identity`'s leaf as the caller's own. SPIFFE IDs `identity` expects
     /// are required as well. Headers are sent as [`presenting`](Self::presenting)
-    /// sends them: a pinned request's `authorization` comes from its pin alone.
+    /// sends them: a pinned request's credential headers come from its pin
+    /// alone.
     ///
     /// # Panics
     ///
@@ -487,15 +490,14 @@ impl HttpTransport {
         if self.mode == Mode::Anchored {
             crate::strip_identifying(&mut head.headers);
             // A pinned request is on an anchored send. Its pin is the only
-            // source of `authorization`, and the public lane sends none.
-            if let Some(value) = head
+            // source of its credential headers, and the public lane sends
+            // none.
+            if let Some(pin) = head
                 .extensions
                 .get::<PeerPin>()
-                .and_then(PeerPin::carried)
                 .filter(|_| crate::takes_session_path(&head.uri))
             {
-                head.headers
-                    .insert(http::header::AUTHORIZATION, value.clone());
+                pin.write_carried(&mut head.headers);
             }
         }
         // Sensitive: printed as such and never indexed by HPACK.

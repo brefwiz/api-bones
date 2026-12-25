@@ -29,6 +29,7 @@
 //!   method: string;                   // "POST" for every Connect call
 //!   path: string;                     // path and query, e.g. "/pkg.Svc/Method"
 //!   headers: [string, string][];      // lower-case names, no pseudo-headers
+//!   sensitive: string[];              // names in `headers` HPACK never indexes
 //!   body: Uint8Array;                 // empty when the request has none
 //!   signal: AbortSignal;
 //!   peerAdmissible: ((chain: Uint8Array[]) => string | undefined) | null;
@@ -388,8 +389,9 @@ impl PeerCheck {
     /// set's, and `policy`, when there is one, admits it too.
     fn pinned(pin: &PeerPin, policy: Option<Arc<dyn PeerPolicy>>, svid: &Svid) -> Self {
         let ids: Vec<&str> = pin.ids().iter().map(String::as_str).collect();
+        // The check outlives the request: it holds the set, never the pin's credentials.
         let pinning = Pinning {
-            pin: pin.clone(),
+            ids: Arc::clone(pin.ids()),
             policy,
         };
         Self::proving(
@@ -1341,6 +1343,8 @@ struct Call<'a> {
     method: &'a str,
     path: &'a str,
     headers: Array,
+    /// The names among `headers` the host must send unindexed.
+    sensitive: Array,
     body: &'a [u8],
     signal: &'a AbortSignal,
     check: Option<&'a PeerCheck>,
@@ -1361,6 +1365,7 @@ impl Call<'_> {
             ("method", text(self.method)),
             ("path", text(self.path)),
             ("headers", self.headers.clone().into()),
+            ("sensitive", self.sensitive.clone().into()),
             ("body", Uint8Array::from(self.body).into()),
             ("signal", self.signal.clone().into()),
             (
@@ -1417,8 +1422,10 @@ async fn open_stream(
         &Array::of2(&text("te"), &text("trailers")),
         &Array::of2(&text("workload.spiffe.io"), &text("true")),
     );
+    let sensitive = Array::new();
     if let Some(token) = workload_token().await {
         headers.push(&Array::of2(&text(WORKLOAD_TOKEN_HEADER), &text(&token)));
+        sensitive.push(&text(WORKLOAD_TOKEN_HEADER));
     }
     let frame = identity::fetch_request_frame();
     let call = Call {
@@ -1428,6 +1435,7 @@ async fn open_stream(
         method: "POST",
         path: FETCH_X509_SVID,
         headers,
+        sensitive,
         body: &frame,
         signal,
         check: None,
@@ -1744,13 +1752,15 @@ pub(crate) async fn send(
     let path = uri
         .path_and_query()
         .map_or("/", http::uri::PathAndQuery::as_str);
+    let outgoing = stated(headers, &mut visit);
     let mut call = Call {
         connect,
         owner: &owner,
         generation,
         method: method.as_str(),
         path,
-        headers: pairs_of(&stated(headers, &mut visit)),
+        headers: pairs_of(&outgoing),
+        sensitive: sensitive_of(&outgoing),
         body: payload,
         signal: &signal,
         check: check.as_deref(),
@@ -1808,7 +1818,9 @@ pub(crate) async fn send(
             None => release(refused),
         }
     }
-    call.headers = pairs_of(&stated(&again, &mut visit));
+    let outgoing = stated(&again, &mut visit);
+    call.headers = pairs_of(&outgoing);
+    call.sensitive = sensitive_of(&outgoing);
     let head = parse_head(&call.send(&exchange).await.map_err(failed)?)?;
     keep(visit.as_ref(), &head);
     Ok(answered(guard, head, held, sink, reporting))
@@ -1870,6 +1882,20 @@ fn pairs_of(headers: &HeaderMap) -> Array {
                 &text(&String::from_utf8_lossy(value.as_bytes())),
             )
         })
+        .collect()
+}
+
+/// The names of the headers holding a value marked sensitive.
+fn sensitive_of(headers: &HeaderMap) -> Array {
+    headers
+        .keys()
+        .filter(|name| {
+            headers
+                .get_all(*name)
+                .iter()
+                .any(http::HeaderValue::is_sensitive)
+        })
+        .map(|name| text(name.as_str()))
         .collect()
 }
 

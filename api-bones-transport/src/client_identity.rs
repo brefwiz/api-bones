@@ -315,23 +315,32 @@ impl ClientIdentity {
 /// with `PEER_SET_UNANCHORED`; one whose identity expects other peers refuses
 /// it with `PEER_SET_CONFLICT`.
 ///
-/// A pin also carries the one `authorization` value a pinned request sends:
-/// the transport removes every identifying header of the request and writes
-/// this value, if any. `Debug` and `==` cover the IDs alone.
+/// A pin also carries the credential headers a pinned request sends: its own
+/// `authorization` and, beside it only, a `brefwiz-relayed-credential`. The
+/// transport removes every identifying header of the request and writes what
+/// the pin holds, if anything. `Debug` and `==` cover the IDs alone.
 #[derive(Clone)]
 pub struct PeerPin {
     ids: Arc<BTreeSet<String>>,
-    carried: Option<HeaderValue>,
+    carried: Option<Carried>,
 }
 
-/// Shows the IDs, never the carried value.
+/// The credential headers of a pinned request. A relayed credential has no
+/// place here without the sender's own.
+#[derive(Clone)]
+struct Carried {
+    authorization: HeaderValue,
+    relayed: Option<HeaderValue>,
+}
+
+/// Shows the IDs, never a carried value.
 impl std::fmt::Debug for PeerPin {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_tuple("PeerPin").field(&self.ids).finish()
     }
 }
 
-/// Compares the IDs, never the carried value.
+/// Compares the IDs, never a carried value.
 impl PartialEq for PeerPin {
     fn eq(&self, other: &Self) -> bool {
         self.ids == other.ids
@@ -371,17 +380,51 @@ impl PeerPin {
     /// As [`new`](Self::new).
     pub fn carrying(
         ids: Arc<BTreeSet<String>>,
+        authorization: HeaderValue,
+    ) -> Result<Self, ClientIdentityError> {
+        Self::holding(ids, authorization, None)
+    }
+
+    /// The pin to `ids` whose requests send `authorization` and, as
+    /// `brefwiz-relayed-credential`, `relayed`: another's credential that the
+    /// sender of `authorization` relays. Both are marked sensitive.
+    ///
+    /// # Errors
+    /// As [`new`](Self::new).
+    pub fn relaying(
+        ids: Arc<BTreeSet<String>>,
+        authorization: HeaderValue,
+        relayed: HeaderValue,
+    ) -> Result<Self, ClientIdentityError> {
+        Self::holding(ids, authorization, Some(relayed))
+    }
+
+    fn holding(
+        ids: Arc<BTreeSet<String>>,
         mut authorization: HeaderValue,
+        mut relayed: Option<HeaderValue>,
     ) -> Result<Self, ClientIdentityError> {
         authorization.set_sensitive(true);
+        if let Some(relayed) = &mut relayed {
+            relayed.set_sensitive(true);
+        }
         let mut pin = Self::new(ids)?;
-        pin.carried = Some(authorization);
+        pin.carried = Some(Carried {
+            authorization,
+            relayed,
+        });
         Ok(pin)
     }
 
-    /// The `authorization` value a pinned request sends.
-    pub(crate) fn carried(&self) -> Option<&HeaderValue> {
-        self.carried.as_ref()
+    /// Writes the credential headers a pinned request sends.
+    pub(crate) fn write_carried(&self, headers: &mut http::HeaderMap) {
+        let Some(carried) = &self.carried else {
+            return;
+        };
+        headers.insert(http::header::AUTHORIZATION, carried.authorization.clone());
+        if let Some(relayed) = &carried.relayed {
+            headers.insert(crate::RELAYED_HEADER, relayed.clone());
+        }
     }
 
     /// The set, never empty.
@@ -851,11 +894,23 @@ mod tests {
             PeerPin::carrying(Arc::clone(&ids), HeaderValue::from_static(value)).expect("usable")
         };
         let pin = carrying("Bearer fake-token");
-        assert!(pin.carried().expect("carried").is_sensitive());
-        let shown = format!("{pin:?}");
-        assert!(shown.contains("spiffe://prod/svc/a"), "{shown}");
-        assert!(!shown.contains("fake-token"), "{shown}");
+        let relaying = PeerPin::relaying(
+            Arc::clone(&ids),
+            HeaderValue::from_static("Bearer fake-token"),
+            HeaderValue::from_static("fake-relayed"),
+        )
+        .expect("usable");
+        for (pin, written) in [(&pin, 1), (&relaying, 2)] {
+            let mut headers = http::HeaderMap::new();
+            pin.write_carried(&mut headers);
+            assert_eq!(headers.len(), written);
+            assert!(headers.values().all(HeaderValue::is_sensitive));
+            let shown = format!("{pin:?}");
+            assert!(shown.contains("spiffe://prod/svc/a"), "{shown}");
+            assert!(!shown.contains("fake-"), "{shown}");
+        }
         assert_eq!(pin, carrying("Bearer other-fake-token"));
+        assert_eq!(pin, relaying);
         assert_eq!(pin, PeerPin::new(Arc::clone(&ids)).expect("usable"));
     }
 

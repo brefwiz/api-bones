@@ -970,18 +970,25 @@ async fn given_unnamed_peer(
     start_peer(world, name, &ip.to_string(), &issuer, names, Vec::new()).await;
 }
 
-/// A source declaring one peer and writing one `authorization`.
+/// A source declaring one peer and writing an `authorization`, when it has one,
+/// and each of its relayed credentials beside it.
 struct Declaring {
     peer: String,
-    authorization: String,
+    authorization: Option<String>,
+    relayed: Vec<String>,
 }
 
 impl CredentialSource for Declaring {
     fn current(&self, _ask: CredentialAsk) -> CredentialFuture<'_> {
-        let headers = vec![(
-            "authorization".to_owned(),
-            self.authorization.clone().into_bytes(),
-        )];
+        let authorization = self.authorization.iter().map(|v| ("authorization", v));
+        let relayed = self
+            .relayed
+            .iter()
+            .map(|v| ("brefwiz-relayed-credential", v));
+        let headers = authorization
+            .chain(relayed)
+            .map(|(name, value)| (name.to_owned(), value.clone().into_bytes()))
+            .collect();
         Box::pin(std::future::ready(Ok(Credential {
             identity: Identity {
                 subject: "declaring".to_owned(),
@@ -1088,7 +1095,59 @@ fn given_declaring_environment(
     let rule = policy(world, Some(declared.clone()), Ok(()));
     let base = CallEnv::new(Declaring {
         peer: declared,
+        authorization: Some(authorization),
+        relayed: Vec::new(),
+    });
+    world.env = Some(client_environment(world, base, &how, &own, &cas, rule));
+}
+
+#[given(
+    expr = "a {string} client environment of the client identity {string} on the CAs {string} declaring the peer {string} and writing the authorization {string} beside the relayed credential {string}"
+)]
+fn given_relaying_environment(
+    world: &mut AnchoredPeerWorld,
+    how: String,
+    own: String,
+    cas: String,
+    declared: String,
+    authorization: String,
+    relayed: String,
+) {
+    let rule = policy(world, Some(declared.clone()), Ok(()));
+    let base = CallEnv::new(Declaring {
+        peer: declared,
+        authorization: Some(authorization),
+        relayed: vec![relayed],
+    });
+    world.env = Some(client_environment(world, base, &how, &own, &cas, rule));
+}
+
+#[given(
+    regex = r#"^a "([^"]*)" client environment of the client identity "([^"]*)" on the CAs "([^"]*)" declaring the peer "([^"]*)" and writing a relayed credential (beside no authorization|twice beside one authorization|no header can carry beside one authorization)$"#
+)]
+fn given_unsendable_relay(
+    world: &mut AnchoredPeerWorld,
+    how: String,
+    own: String,
+    cas: String,
+    declared: String,
+    written: String,
+) {
+    let authorization = Some(String::from("Bearer own-not-a-token"));
+    let relayed = String::from("relayed-not-a-token");
+    let (authorization, relayed) = match written.as_str() {
+        "beside no authorization" => (None, vec![relayed]),
+        "twice beside one authorization" => (authorization, vec![relayed.clone(), relayed]),
+        "no header can carry beside one authorization" => {
+            (authorization, vec![String::from("relayed\nnot-a-token")])
+        }
+        other => panic!("the contract names no such relayed credential {other:?}"),
+    };
+    let rule = policy(world, Some(declared.clone()), Ok(()));
+    let base = CallEnv::new(Declaring {
+        peer: declared,
         authorization,
+        relayed,
     });
     world.env = Some(client_environment(world, base, &how, &own, &cas, rule));
 }
@@ -1104,22 +1163,33 @@ fn given_declaring_replacement(
     let env = world.env.take().expect("no client environment given");
     world.env = Some(env.with_credentials(Declaring {
         peer: declared,
-        authorization,
+        authorization: Some(authorization),
+        relayed: Vec::new(),
     }));
 }
 
 #[then(expr = "the peer {string} received the authorization {string} and no other")]
 fn then_authorization(world: &mut AnchoredPeerWorld, name: String, expected: String) {
-    let requests = peer(world, &name).log.requests.lock().expect("log");
+    assert_only_value(world, &name, "authorization", &expected);
+}
+
+#[then(expr = "the peer {string} received the relayed credential {string} and no other")]
+fn then_relayed(world: &mut AnchoredPeerWorld, name: String, expected: String) {
+    assert_only_value(world, &name, "brefwiz-relayed-credential", &expected);
+}
+
+/// The one request that reached the peer holds `header` once, as `expected`.
+fn assert_only_value(world: &AnchoredPeerWorld, name: &str, header: &str, expected: &str) {
+    let requests = peer(world, name).log.requests.lock().expect("log");
     assert_eq!(requests.len(), 1, "one request reached the peer");
     let received: Vec<&[u8]> = requests[0]
-        .get_all(http::header::AUTHORIZATION)
+        .get_all(header)
         .iter()
         .map(http::HeaderValue::as_bytes)
         .collect();
     assert!(
         received == [expected.as_bytes()],
-        "the peer received another authorization"
+        "the peer received another {header}"
     );
 }
 
@@ -1130,6 +1200,17 @@ fn then_refused_unsent(world: &mut AnchoredPeerWorld, code: String) {
     assert_eq!(
         (error.code.as_str(), error.emitter.as_str()),
         (code.as_str(), "bones"),
+        "{error:?}"
+    );
+}
+
+#[then(expr = "the call is refused before it is sent as {string} because {string}")]
+fn then_refused_unsent_because(world: &mut AnchoredPeerWorld, class: String, reason: String) {
+    assert!(world.outcomes.is_empty(), "{:?}", world.outcomes);
+    let error = world.unsent.as_ref().expect("the call must be refused");
+    assert_eq!(
+        (error.connect_code.as_wire(), error.message.as_str()),
+        (class.as_str(), reason.as_str()),
         "{error:?}"
     );
 }
@@ -1232,9 +1313,20 @@ pub(super) fn mutual_tls_acceptor(
 #[when(expr = "the workload gets a widget from the peer {string}")]
 async fn when_get_widget(world: &mut AnchoredPeerWorld, name: String) {
     let url = format!("https://{}:{}", routable_ip(), peer(world, &name).port);
-    let env = world.env.as_ref().expect("no client environment given");
-    let ended = get_widget(env, &url, HttpTransport::h2c()).await;
-    keep_widget(world, ended);
+    let (config, env) = world
+        .env
+        .as_ref()
+        .expect("no client environment given")
+        .at(&url)
+        .expect("an https peer is bound");
+    let seen = Seen::default();
+    let attempt = widget_attempt(HttpTransport::h2c(), config, Arc::clone(&seen));
+    let ended = env
+        .call("contract.v1.WidgetsService", "GetWidget")
+        .unary(Idempotency::NonIdempotent, attempt)
+        .await;
+    let seen = seen.lock().expect("refusal").take();
+    keep_widget(world, (ended, seen));
 }
 
 fn keep_widget(
@@ -1515,7 +1607,8 @@ fn given_declaring_presenting_env(
     let presented = ClientPresentation::new(&server_anchor(world, &cas), identity(world, &name));
     let base = CallEnv::new(Declaring {
         peer: declared,
-        authorization: String::from("unused"),
+        authorization: Some(String::from("unused")),
+        relayed: Vec::new(),
     });
     world.env = Some(base.presenting(presented));
 }

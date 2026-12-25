@@ -23,8 +23,8 @@ use api_bones_transport::anchor::ServerAnchor;
 use api_bones_transport::host::UnixLineError;
 use api_bones_transport::identity::{
     INSECURE_ANCHORED_PEER, INSECURE_IN_FLEET, PEER_ANCHOR_REFUSED, PEER_CHAIN_REFUSED,
-    PEER_DESTINATION_REFUSED, PEER_IDENTITY_REFUSED, PEER_SET_UNANCHORED, Refusal, UNUSABLE_ANCHOR,
-    UNUSABLE_PEER_IDENTITY, WORKLOAD_IDENTITY_UNAVAILABLE,
+    PEER_DESTINATION_REFUSED, PEER_IDENTITY_REFUSED, PEER_SET_CONFLICT, PEER_SET_UNANCHORED,
+    Refusal, UNUSABLE_ANCHOR, UNUSABLE_PEER_IDENTITY, WORKLOAD_IDENTITY_UNAVAILABLE,
 };
 use api_bones_transport::{
     Background, ClientIdentity, ClientPresentation, CookieJar, Deadline, HttpTransport, PeerPin,
@@ -252,6 +252,7 @@ return {
       destination:
         request.destinationAdmissible === null ? null : typeof request.destinationAdmissible,
       headers: request.headers,
+      sensitive: request.sensitive,
       peers: request.peers,
       background: request.background,
       sink: request.recordWire === null ? null : typeof request.recordWire,
@@ -2068,6 +2069,14 @@ async fn post_with(jar: &CookieJar) -> u16 {
     answer.status().as_u16()
 }
 
+/// The header names a request the host saw states as sensitive.
+fn sensitive_names(request: &JsValue) -> BTreeSet<String> {
+    js_sys::Array::from(&get(request, "sensitive"))
+        .iter()
+        .filter_map(|name| name.as_string())
+        .collect()
+}
+
 /// The value of the header `name` in a request the host saw.
 fn sent_header(request: &JsValue, name: &str) -> Option<String> {
     js_sys::Array::from(&get(request, "headers"))
@@ -2455,6 +2464,108 @@ async fn a_pinned_request_sends_the_carried_value_and_nothing_on_the_public_path
     for request in &seen {
         assert_eq!(sent_header(request, "cookie"), None);
     }
+}
+
+/// Every value of the header `name` in a request the host saw.
+fn sent_values(request: &JsValue, name: &str) -> Vec<String> {
+    js_sys::Array::from(&get(request, "headers"))
+        .iter()
+        .map(|pair| js_sys::Array::from(&pair))
+        .filter(|pair| pair.get(0).as_string().as_deref() == Some(name))
+        .filter_map(|pair| pair.get(1).as_string())
+        .collect()
+}
+
+/// A POST to `url` holding forged credential headers, pinned by `pin`.
+fn forging_post(
+    url: &str,
+    presented: &ClientPresentation,
+    pin: PeerPin,
+) -> http::Request<connectrpc::client::ClientBody> {
+    http::Request::post(url)
+        .header("authorization", "fake-from-request")
+        .header("brefwiz-relayed-credential", "fake-from-request")
+        .extension(presented.clone())
+        .extension(pin)
+        .body(full_body(bytes::Bytes::from_static(b"{}")))
+        .expect("request")
+}
+
+#[wasm_bindgen_test]
+async fn a_relaying_pin_sends_both_credentials_of_its_own_request() {
+    started("a_relaying_pin_sends_both_credentials_of_its_own_request");
+    let host = Host::install();
+    host.set("outcome", "reset");
+    let base = "https://relayed.peer.test:4436";
+    let presented = presentation();
+    let ids = || Arc::new(BTreeSet::from(["spiffe://prod/ns/a/svc/a".to_owned()]));
+    let value = http::HeaderValue::from_static;
+    let relaying =
+        |own, relayed| PeerPin::relaying(ids(), value(own), value(relayed)).expect("usable");
+    let session = format!("{base}{PROCEDURE}");
+    let public = format!("{base}/public{PROCEDURE}");
+    let transport = HttpTransport::presenting(presented.anchor(), presented.identity());
+    for (url, pin) in [
+        (&session, relaying("Bearer fake-own-a", "fake-relayed-a")),
+        (&session, relaying("Bearer fake-own-b", "fake-relayed-b")),
+        (&public, relaying("Bearer fake-own-c", "fake-relayed-c")),
+        (
+            &session,
+            PeerPin::carrying(ids(), value("Bearer fake-own-d")).expect("usable"),
+        ),
+    ] {
+        let request = forging_post(url, &presented, pin);
+        assert!(transport.send(request).await.is_err(), "the host resets");
+    }
+    let seen: Vec<_> = host
+        .take()
+        .iter()
+        .map(|request| {
+            (
+                sent_values(request, "authorization"),
+                sent_values(request, "brefwiz-relayed-credential"),
+                sensitive_names(request),
+            )
+        })
+        .collect();
+    let one = |value: &str| vec![value.to_owned()];
+    let names = |names: &[&str]| {
+        names
+            .iter()
+            .map(|&name| name.to_owned())
+            .collect::<BTreeSet<_>>()
+    };
+    let both = || names(&["authorization", "brefwiz-relayed-credential"]);
+    assert_eq!(
+        seen,
+        [
+            (one("Bearer fake-own-a"), one("fake-relayed-a"), both()),
+            (one("Bearer fake-own-b"), one("fake-relayed-b"), both()),
+            (Vec::new(), Vec::new(), names(&[])),
+            (
+                one("Bearer fake-own-d"),
+                Vec::new(),
+                names(&["authorization"])
+            ),
+        ]
+    );
+
+    let expecting = presented
+        .identity()
+        .clone()
+        .expecting_peers(&["spiffe://prod/ns/a/svc/other"])
+        .expect("usable");
+    let request = forging_post(
+        &session,
+        &presented,
+        relaying("Bearer fake-own-a", "fake-relayed-a"),
+    );
+    let error = HttpTransport::presenting(presented.anchor(), &expecting)
+        .send(request)
+        .await
+        .expect_err("refused");
+    assert_refused(&error, PEER_SET_CONFLICT, ErrorCode::InvalidArgument);
+    assert!(host.take().is_empty());
 }
 
 #[wasm_bindgen_test]

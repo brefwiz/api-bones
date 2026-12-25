@@ -21,16 +21,22 @@ use http::HeaderMap;
 use mtls::{Authority, Network};
 use rcgen::ExtendedKeyUsagePurpose;
 
+/// The credential headers of one request.
+#[derive(Clone)]
+struct Sent {
+    authorization: Option<String>,
+    relayed: Option<String>,
+}
+
 /// What reached one server.
 #[derive(Default)]
 struct Log {
     connections: AtomicUsize,
-    /// The `authorization` header of each request.
-    requests: Mutex<Vec<Option<String>>>,
+    requests: Mutex<Vec<Sent>>,
 }
 
 impl Log {
-    fn requests<T>(&self, read: impl FnOnce(&[Option<String>]) -> T) -> T {
+    fn requests<T>(&self, read: impl FnOnce(&[Sent]) -> T) -> T {
         read(&self.requests.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }
@@ -94,14 +100,23 @@ impl PeersWorld {
             move |_leaf| {
                 let log = Arc::clone(&seen);
                 move |headers: &HeaderMap| {
-                    let bearer = headers
-                        .get(http::header::AUTHORIZATION)
-                        .and_then(|value| value.to_str().ok())
-                        .map(str::to_owned);
+                    // Every value of a header, so a repeated one never
+                    // compares equal to one.
+                    let every = |name: &str| {
+                        let values: Vec<_> = headers
+                            .get_all(name)
+                            .iter()
+                            .filter_map(|value| value.to_str().ok())
+                            .collect();
+                        (!values.is_empty()).then(|| values.join(", "))
+                    };
                     log.requests
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
-                        .push(bearer);
+                        .push(Sent {
+                            authorization: every("authorization"),
+                            relayed: every("brefwiz-relayed-credential"),
+                        });
                 }
             },
         )
@@ -115,7 +130,8 @@ impl PeersWorld {
         let maker = SessionClient::new("http://127.0.0.1:9", CallEnv::anonymous())
             .expect("the client opens");
         let held = maker.hold_pinned_credential(subject.clone(), org, peers);
-        self.held.insert(subject, held);
+        let own = subject.split('+').next().unwrap_or_default().to_owned();
+        self.held.insert(own, held);
     }
 
     fn held(&self, subject: &str) -> &PinnedCredential {
@@ -181,20 +197,50 @@ fn names_no_peer(world: &mut PeersWorld, subject: String, org: String) {
     world.hold(subject, org, Vec::new());
 }
 
+#[given(
+    expr = "the pinned credential of {string} in {string} names {string} and relays the credential of {string}"
+)]
+fn names_a_peer_relaying(
+    world: &mut PeersWorld,
+    subject: String,
+    org: String,
+    peer: String,
+    other: String,
+) {
+    world.hold(format!("{subject}+{other}"), org, vec![peer]);
+}
+
+#[given(
+    expr = "the pinned credential of {string} in {string} names {string} and relays the credential of {string} with no authorization of its own"
+)]
+fn names_a_peer_relaying_alone(
+    world: &mut PeersWorld,
+    subject: String,
+    org: String,
+    peer: String,
+    other: String,
+) {
+    world.hold(format!("+{other}"), org, vec![peer]);
+    let held = world.held.remove("").expect("just held");
+    world.held.insert(subject, held);
+}
+
 #[when(
     expr = "a session over the pinned credential of {string} asks {string} who the caller is through the SDK"
 )]
 async fn asks(world: &mut PeersWorld, subject: String, server: String) {
     let base = format!("https://{}", world.network.server(&server).authority);
-    let mut env = CallEnv::new(world.held(&subject).clone());
-    if let Some(presentation) = world.presentation.clone() {
-        env = env.presenting(presentation);
-    }
+    let env = CallEnv::new(world.held(&subject).clone());
+    let env = if let Some(presentation) = world.presentation.clone() {
+        env.presenting(presentation)
+    } else {
+        env
+    };
     match SessionClient::new(&base, env) {
         Err(error) => world.answer = Some(Err(error)),
         Ok(client) => {
+            world.answer = Some(SessionClient::who_am_i(&client).await);
             world.session = Some(client);
-            world.ask().await;
         }
     }
 }
@@ -248,8 +294,22 @@ fn saw_the_bearer(world: &mut PeersWorld, server: String, subject: String, org: 
         .network
         .server(&server)
         .log
-        .requests(|requests| requests.last().cloned().flatten());
+        .requests(|requests| requests.last().cloned())
+        .and_then(|sent| sent.authorization);
     assert_eq!(last, Some(format!("Bearer bones:{subject}:{org}:0")));
+}
+
+#[then(
+    expr = "the peer server {string} saw the relayed credential of {string} in {string} on its last request"
+)]
+fn saw_the_relayed(world: &mut PeersWorld, server: String, other: String, org: String) {
+    let last = world
+        .network
+        .server(&server)
+        .log
+        .requests(|requests| requests.last().cloned())
+        .and_then(|sent| sent.relayed);
+    assert_eq!(last, Some(format!("bones:{other}:{org}:0")));
 }
 
 #[tokio::main]

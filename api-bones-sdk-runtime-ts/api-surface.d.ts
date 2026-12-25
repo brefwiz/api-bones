@@ -3286,6 +3286,8 @@ export interface ExchangeRequest {
     readonly path: string;
     /** Lower-case names, no pseudo-headers. */
     readonly headers: ReadonlyArray<readonly [string, string]>;
+    /** The names in `headers` the core marked sensitive: HPACK never indexes their values. */
+    readonly sensitive?: readonly string[];
     readonly body: Uint8Array;
     readonly signal: AbortSignal;
     /**

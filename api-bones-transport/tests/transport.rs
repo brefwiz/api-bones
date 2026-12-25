@@ -2263,6 +2263,16 @@ fn pinned_request(
         None => PeerPin::new(ids),
     }
     .expect("usable");
+    forging_request(uri, pin, presented)
+}
+
+/// A request holding a forged value of every identifying header, pinned by
+/// `pin`.
+fn forging_request(
+    uri: &str,
+    pin: PeerPin,
+    presented: Option<&ClientPresentation>,
+) -> Request<ClientBody> {
     let mut sent = request(uri, "pinned", None);
     for name in [
         "authorization",
@@ -2284,6 +2294,10 @@ fn pinned_request(
 fn identifying_seen(server: &Server) -> Vec<(&'static str, String)> {
     let seen = server.headers();
     assert_eq!(seen.len(), 1);
+    identifying(&seen[0])
+}
+
+fn identifying(headers: &http::HeaderMap) -> Vec<(&'static str, String)> {
     [
         "authorization",
         "brefwiz-relayed-credential",
@@ -2292,12 +2306,79 @@ fn identifying_seen(server: &Server) -> Vec<(&'static str, String)> {
     ]
     .into_iter()
     .flat_map(|name| {
-        seen[0]
+        headers
             .get_all(name)
             .iter()
             .map(move |value| (name, value.to_str().expect("text").to_owned()))
     })
     .collect()
+}
+
+/// A pin to `peer` relaying `relayed` beside `own`.
+fn relaying_pin(peer: &str, own: &'static str, relayed: &'static str) -> PeerPin {
+    let ids = Arc::new(BTreeSet::from([peer.to_owned()]));
+    let value = http::HeaderValue::from_static;
+    PeerPin::relaying(ids, value(own), value(relayed)).expect("usable")
+}
+
+/// What a server sees of a pin relaying `relayed` beside `own`.
+fn relayed_as(own: &str, relayed: &str) -> [(&'static str, String); 2] {
+    [
+        ("authorization", own.to_owned()),
+        ("brefwiz-relayed-credential", relayed.to_owned()),
+    ]
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relaying_pin_sends_both_credentials_to_its_peer_on_one_connection() {
+    let ip = routable_ip();
+    let (server, anchor) = pinned_server(ip).await;
+    let identity = client_identity();
+    let presented = ClientPresentation::new(&anchor, &identity);
+    let transport = HttpTransport::presenting(&anchor, &identity);
+    let session = anchored_uri(ip, &server);
+    let public = format!(
+        "https://{ip}:{}/public/test.v1.Echo/Call",
+        server.addr.port()
+    );
+    for (uri, own, relayed) in [
+        (&session, "Bearer fake-own-a", "fake-relayed-a"),
+        (&session, "Bearer fake-own-b", "fake-relayed-b"),
+        (&public, "Bearer fake-own-c", "fake-relayed-c"),
+    ] {
+        let pin = relaying_pin(PINNED_PEER, own, relayed);
+        let sent = forging_request(uri, pin, Some(&presented));
+        assert_eq!(call(&transport, sent).await.expect("served"), 200);
+    }
+    assert_eq!(server.connections(), 1);
+    let seen: Vec<_> = server.headers().iter().map(identifying).collect();
+    assert_eq!(
+        seen,
+        [
+            relayed_as("Bearer fake-own-a", "fake-relayed-a").to_vec(),
+            relayed_as("Bearer fake-own-b", "fake-relayed-b").to_vec(),
+            Vec::new(),
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_handshake_sends_nothing_of_a_relaying_pin() {
+    let ip = routable_ip();
+    let (server, anchor) = pinned_server(ip).await;
+    let identity = client_identity();
+    let presented = ClientPresentation::new(&anchor, &identity);
+    let pin = relaying_pin("spiffe://prod/svc/other", "Bearer fake-own", "fake-relayed");
+    let sent = forging_request(&anchored_uri(ip, &server), pin, Some(&presented));
+    let error = call(&HttpTransport::presenting(&anchor, &identity), sent)
+        .await
+        .expect_err("refused");
+    refused_with(
+        &error,
+        PEER_IDENTITY_REFUSED,
+        connectrpc::ErrorCode::Unavailable,
+    );
+    assert_eq!(server.headers(), [] as [http::HeaderMap; 0]);
 }
 
 /// Sends one pinned request from a presented identity to a new pinned server,

@@ -233,16 +233,15 @@ pub fn takes_session_path(uri: &http::Uri) -> bool {
 /// The request and response header that carries the BFF's CSRF token.
 pub(crate) const CSRF_HEADER: &str = "x-csrf-token";
 
+/// The header that carries a credential its sender relays beside its own.
+pub(crate) const RELAYED_HEADER: &str = "brefwiz-relayed-credential";
+
 /// The headers that identify the caller. A public request and a request to an
 /// anchored peer carry none of the request's own, on every lane. A request
-/// pinned to a peer set sends one of them, `authorization`, and only with the
-/// value its `PeerPin` carries; on the public lane it sends none.
-const IDENTIFYING: [&str; 4] = [
-    "authorization",
-    "brefwiz-relayed-credential",
-    "cookie",
-    CSRF_HEADER,
-];
+/// pinned to a peer set sends `authorization` and [`RELAYED_HEADER`] alone,
+/// only with the values its `PeerPin` carries, and the second never without
+/// the first; on the public lane it sends neither.
+const IDENTIFYING: [&str; 4] = ["authorization", RELAYED_HEADER, "cookie", CSRF_HEADER];
 
 /// Removes every header that identifies the caller.
 pub(crate) fn strip_identifying(headers: &mut http::HeaderMap) {

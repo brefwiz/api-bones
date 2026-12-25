@@ -72,6 +72,8 @@ export interface ExchangeRequest {
   readonly path: string;
   /** Lower-case names, no pseudo-headers. */
   readonly headers: ReadonlyArray<readonly [string, string]>;
+  /** The names in `headers` the core marked sensitive: HPACK never indexes their values. */
+  readonly sensitive?: readonly string[];
   readonly body: Uint8Array;
   readonly signal: AbortSignal;
   /**
@@ -531,6 +533,8 @@ function outgoing(request: ExchangeRequest): http2.OutgoingHttpHeaders {
     const earlier = headers[name];
     headers[name] = earlier === undefined ? value : [...(Array.isArray(earlier) ? earlier : [String(earlier)]), value];
   }
+  // A pooled session is shared: an indexed value would stay in its dynamic table.
+  if (request.sensitive !== undefined) Object.assign(headers, { [http2.sensitiveHeaders]: [...request.sensitive] });
   return headers;
 }
 

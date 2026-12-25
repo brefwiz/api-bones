@@ -1143,6 +1143,36 @@ impl CredentialSource for HeldCredential {
     }
 }
 
+/// What a pinned credential of `subject` writes in `org`. A subject
+/// `<own>+<other>` writes the bearer of `<own>` and relays the token of `<other>`,
+/// which carries no scheme; `+<other>` relays it beside no `authorization`.
+fn relaying_credential(subject: &str, org: &str) -> CredentialFuture<'static> {
+    let (own, other) = match subject.split_once('+') {
+        Some((own, other)) => (own, Some(other)),
+        None => (subject, None),
+    };
+    let token = |who: &str| format!("bones:{who}:{org}:0");
+    let mut headers = Vec::new();
+    if !own.is_empty() {
+        let bearer = format!("Bearer {}", token(own));
+        headers.push(("authorization".to_owned(), bearer.into_bytes()));
+    }
+    if let Some(other) = other {
+        headers.push((
+            "brefwiz-relayed-credential".to_owned(),
+            token(other).into_bytes(),
+        ));
+    }
+    let credential = Credential {
+        identity: Identity {
+            subject: subject.to_owned(),
+            org: org.to_owned(),
+        },
+        headers,
+    };
+    Box::pin(std::future::ready(Ok(credential)))
+}
+
 /// A credential that names the SPIFFE IDs a server it is sent to must present
 /// one of. Clones share one set.
 #[client(object, credential, ffi = false)]
@@ -1169,7 +1199,7 @@ impl PinnedCredential {
 
 impl CredentialSource for PinnedCredential {
     fn current(&self, _ask: CredentialAsk) -> CredentialFuture<'_> {
-        bearer_credential(&self.subject, &self.org, 0)
+        relaying_credential(&self.subject, &self.org)
     }
 
     fn peers(&self) -> Option<BTreeSet<String>> {

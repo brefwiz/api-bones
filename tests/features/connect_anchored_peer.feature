@@ -421,6 +421,53 @@ Feature: Anchored peer
       | trusting |
       | policed  |
 
+  @state:happy
+  Scenario Outline: A client environment sends a relayed credential beside its own to its declared peer
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for the SPIFFE ID "spiffe://prod/svc/ledger" alone issued by the CA "root"
+    And the client identity "own"
+    And a "<way>" client environment of the client identity "own" on the CAs "root" declaring the peer "spiffe://prod/svc/ledger" and writing the authorization "Bearer own-not-a-token" beside the relayed credential "relayed-not-a-token"
+    When the workload gets a widget from the peer "the peer"
+    Then every call succeeds
+    And the peer "the peer" received the authorization "Bearer own-not-a-token" and no other
+    And the peer "the peer" received the relayed credential "relayed-not-a-token" and no other
+
+    Examples:
+      | way      |
+      | trusting |
+      | policed  |
+
+  @state:error
+  Scenario Outline: A client environment sends neither credential to a server that is not its declared peer
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for the SPIFFE ID "spiffe://prod/svc/other" alone issued by the CA "root"
+    And the client identity "own"
+    And a "<way>" client environment of the client identity "own" on the CAs "root" declaring the peer "spiffe://prod/svc/ledger" and writing the authorization "Bearer own-not-a-token" beside the relayed credential "relayed-not-a-token"
+    When the workload gets a widget from the peer "the peer"
+    Then the call is refused with "PEER_IDENTITY_REFUSED" as "unavailable"
+    And the peer "the peer" handled no request
+
+    Examples:
+      | way      |
+      | trusting |
+      | policed  |
+
+  @state:error
+  Scenario Outline: A client environment refuses a relayed credential it cannot send
+    Given the CA "root"
+    And a peer "the peer" presenting a certificate for the SPIFFE ID "spiffe://prod/svc/ledger" alone issued by the CA "root"
+    And the client identity "own"
+    And a "trusting" client environment of the client identity "own" on the CAs "root" declaring the peer "spiffe://prod/svc/ledger" and writing a relayed credential <written>
+    When the workload gets a widget from the peer "the peer"
+    Then the call is refused before it is sent as "<class>" because "<reason>"
+    And the peer "the peer" handled no request
+
+    Examples:
+      | written                                      | class               | reason                                                                 |
+      | beside no authorization                      | failed_precondition | the credential relays a credential beside no authorization of its own |
+      | twice beside one authorization               | invalid_argument    | duplicate credential header                                            |
+      | no header can carry beside one authorization | unauthenticated     | the caller identity changed during the call                            |
+
   @state:error
   Scenario Outline: A client environment refuses replacement credentials that declare another peer set
     Given the CA "root"

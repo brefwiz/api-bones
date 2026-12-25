@@ -520,6 +520,11 @@ sdk_surfaces:
   # `ClientPresentation::policed` states it on a presentation. Under either the
   # policy admits the server in place of a name of the URL host, and
   # `CallEnv::with_credentials` replaces the credential source and keeps it.
+  # A send of a credential that declares its peers carries, of the identifying
+  # headers, the `authorization` that credential wrote and the
+  # `brefwiz-relayed-credential` it wrote beside it, and none of the request's;
+  # a relayed credential without that `authorization`, or two of them, is
+  # refused before the send.
   # A workload of the fleet is called only with a client certificate.
   # `CallEnv::presenting_transport(anchor, server_id)` is how a Layer 2 core
   # makes a call of its own as the env's client identity, pinned to one SPIFFE
@@ -545,7 +550,7 @@ sdk_surfaces:
     targets:
       rust:
         delivery: package
-        packages: [api-bones, api-bones-transport, api-bones-sdk]
+        packages: [api-bones, api-bones-transport, api-bones-sdk, api-bones-batch]
   # Mutual TLS between workloads of the fleet over the SPIFFE Workload API
   # (`HttpTransport::ambient_with`, feature `ambient`). The contract runs the
   # native transport; the Node exchange's constructor of the same name is
@@ -1056,8 +1061,8 @@ sdk_surfaces:
   sdk-credential-peers:
     contract: tests/sdk-call/features/sdk_credential_peers.feature
     targets:
-      rust: {delivery: package, packages: [api-bones-test-service-l2, api-bones-sdk]}
-      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk"]}
+      rust: {delivery: package, packages: [api-bones-test-service-l2, api-bones-sdk, api-bones-transport]}
+      typescript: {delivery: package, packages: ["@brefwiz/api-bones-test-service-sdk", "@brefwiz/api-bones-sdk-runtime"]}
   # An export answers a peer SDK opened on its credential object; Kotlin,
   # Swift, Dart, Python, Go are not targets. Each package list names the
   # opener alone: the steps reach the peer SDK only through what the opener
@@ -1239,6 +1244,12 @@ internal_behavior_owners:
       - api-bones-sdk-testkit/src/table/fleet
       - mk/sdk-call.mk
     feature: tests/sdk-call/features/sdk_call.feature
+  # The evidence of a lane's passes and the judgement of their union are testkit
+  # library code no declared sdk_surface exposes: a pipeline calls it directly.
+  - paths:
+      - api-bones-sdk-testkit/src/census/pass.rs
+      - api-bones-sdk-testkit/src/census/union.rs
+    feature: tests/internal-bdd/tests/features/lane_census_union.feature
   # The testkit build script cuts the lane canaries from the contract's feature.
   - paths:
       - api-bones-sdk-testkit/build.rs

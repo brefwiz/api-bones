@@ -56,13 +56,15 @@ fn validate_source_headers(pairs: &[HeaderPair]) -> Result<(), connectrpc::Conne
             let value =
                 std::str::from_utf8(value).map_err(|_| crate::item_error::identity_changed())?;
             let token = if name.eq_ignore_ascii_case("authorization") {
-                value
-                    .strip_prefix("Bearer ")
-                    .ok_or_else(crate::item_error::identity_changed)?
+                value.strip_prefix("Bearer ").ok_or_else(|| {
+                    tracing::warn!(header = %name, "credential header refused: not a bearer");
+                    crate::item_error::identity_changed()
+                })?
             } else {
                 value
             };
             if token.is_empty() || token.chars().any(char::is_whitespace) {
+                tracing::warn!(header = %name, "credential header refused: no single token");
                 return Err(crate::item_error::identity_changed());
             }
         }
