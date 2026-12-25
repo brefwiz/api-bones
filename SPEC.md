@@ -463,6 +463,14 @@ sdk_surfaces:
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-connect"]
+  # The SPIFFE client is a peer only the Node entry needs: the other entries of
+  # the packed package install, import, type-check and bundle without it.
+  connect-optional-spiffe-client:
+    contract: tests/features/connect_optional_spiffe_client.feature
+    targets:
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-connect"]
   # The keepalive an idle server stream carries so a proxy does not cut it:
   # the reserved-field payload, the opt-in header, and the reader that drops
   # it before the caller sees it. Both languages answer the one contract.

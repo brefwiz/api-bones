@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- The Node transport no longer replays a call whose connection wrote the request and then failed with `EPIPE`. A destroyed TLS socket read as never handshaken, which marked the request as not delivered and replayed it whatever its declared idempotency; the handshake is now recorded while the socket lives.
 - `PagedClient` types a method as a list only when it takes a `PageRequest` and answers a `PageResponse` with exactly one repeated field, so a write that returns a list keeps its own signature.
 - `createPublicWriteTransport` returns a prepared platform transport bound to the anonymous session, so `createPlatformClient` and the generated platform clients accept it instead of throwing `platform client requires a prepared platform transport`.
 - A `RateLimitedError` keeps the refusal's details, so `findDetails` reads them from the rejection, and `RetryEvent.error` hands `onRetry` the failed attempt's `ConnectError`.
@@ -14,6 +15,7 @@
 
 ### Changed
 
+- **BREAKING** `@brefwiz/spiffe-client` (`>=0.46.0`, unchanged) is an optional peer, so it is no longer installed automatically. Only the `./node` entry imports it: a `./node` consumer that relied on the automatic install must declare `@brefwiz/spiffe-client` in its own `package.json`. The `.`, `./retry`, `./web` and `./core` entries install and run without it.
 - The error decoders no longer import the encoders: argument bounds live in their own module and the wire writers apart from the wire reader, and the argument-free `ErrorInfo` encoder a third module, so a client that only decodes errors carries none of them, and a page whose eager chunk stamps a batch error shares no module with the lazily loaded error renderer. The package exports are unchanged.
 - The platform error catalogs' loader table is fetched on the first non-English `loadErrorCatalog` instead of with the barrel, so only the English catalog is in a page's eager graph. `loadErrorCatalog` was already asynchronous; `localize` is unchanged.
 - `listCall` sends `bones-list-cache: 1` only when a revision cache is configured; without one the header is never sent, and a per-call `cache: "bypass"` never sends it.

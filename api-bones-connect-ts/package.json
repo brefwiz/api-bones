@@ -54,6 +54,9 @@
     "@connectrpc/connect": "^2.0.0"
   },
   "peerDependenciesMeta": {
+    "@brefwiz/spiffe-client": {
+      "optional": true
+    },
     "@connectrpc/connect-web": {
       "optional": true
     },
