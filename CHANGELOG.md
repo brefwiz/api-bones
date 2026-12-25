@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [54.1.0] - 2026-12-25
+
+### Added
+
+- *(automation)* an automation declares the records it is a procedure for
+
 ## [54.0.0] - 2026-12-25
 
 ### Fixed
