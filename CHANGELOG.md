@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [54.0.0] - 2026-12-25
+
+### Fixed
+
+- *(connect-ts)* [**breaking**] optional spiffe-client peer; no replay after EPIPE on a destroyed TLS socket
+
 ## [53.0.1] - 2026-12-25
 
 ### Fixed
