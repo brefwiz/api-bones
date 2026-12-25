@@ -22,6 +22,8 @@
 //! refused. A call with a peer policy also proves the presented chain to the
 //! anchor in Rust, on both lanes, before the policy sees it (see `path.rs`).
 
+use std::borrow::Cow;
+use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use connectrpc::ConnectError;
@@ -32,19 +34,66 @@ use x509_parser::prelude::{FromDer, X509Certificate};
 
 use crate::identity::{self, Refusal};
 
-/// The most certificates an anchor may hold.
+/// The most certificates a caller-supplied anchor may hold.
 pub const MAX_ANCHOR_CERTIFICATES: usize = 16;
-/// The largest anchor PEM accepted, in bytes.
+/// The largest caller-supplied anchor PEM accepted, in bytes.
 pub const MAX_ANCHOR_PEM: usize = 64 << 10;
+/// The most certificates the trust bundle of a workload identity may hold. A
+/// bundle keeps every authority of a trust domain that may still have signed a
+/// live certificate, so it outgrows what a caller states.
+pub const MAX_BUNDLE_CERTIFICATES: usize = 1024;
+/// The most DER a trust bundle may hold, in bytes.
+pub const MAX_BUNDLE_DER: usize = 1 << 20;
+/// The largest trust bundle PEM accepted, in bytes: room for [`MAX_BUNDLE_DER`]
+/// in base64 with its line breaks and [`MAX_BUNDLE_CERTIFICATES`] block markers.
+pub const MAX_BUNDLE_PEM: usize = 2 << 20;
+
+/// What a set of certificates may hold.
+#[derive(Clone, Copy)]
+struct Bound {
+    certificates: usize,
+    der: usize,
+    pem: usize,
+}
+
+/// The bound of an anchor a caller states.
+const CALLER: Bound = Bound {
+    certificates: MAX_ANCHOR_CERTIFICATES,
+    der: MAX_ANCHOR_PEM,
+    pem: MAX_ANCHOR_PEM,
+};
+
+/// The bound of the trust bundle of a workload identity.
+const BUNDLE: Bound = Bound {
+    certificates: MAX_BUNDLE_CERTIFICATES,
+    der: MAX_BUNDLE_DER,
+    pem: MAX_BUNDLE_PEM,
+};
+
+fn within(found: usize, limit: usize, unit: &'static str) -> Result<(), AnchorError> {
+    if found > limit {
+        Err(AnchorError::TooLarge { found, limit, unit })
+    } else {
+        Ok(())
+    }
+}
 
 /// Why a PEM is not a usable anchor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnchorError {
     /// No certificate in the PEM.
     Empty,
-    /// The PEM is over [`MAX_ANCHOR_PEM`] bytes or holds more than
-    /// [`MAX_ANCHOR_CERTIFICATES`] certificates.
-    TooLarge,
+    /// Over a cap of its kind: [`MAX_ANCHOR_PEM`] and
+    /// [`MAX_ANCHOR_CERTIFICATES`] for a caller's anchor, [`MAX_BUNDLE_PEM`],
+    /// [`MAX_BUNDLE_DER`] and [`MAX_BUNDLE_CERTIFICATES`] for a trust bundle.
+    TooLarge {
+        /// How many of `unit` were stated.
+        found: usize,
+        /// The most of `unit` accepted.
+        limit: usize,
+        /// What is counted: certificates, PEM bytes or DER bytes.
+        unit: &'static str,
+    },
     /// A block that is not a parsable X.509 certificate.
     Malformed,
     /// A certificate that is not a CA allowed to sign certificates.
@@ -58,17 +107,22 @@ pub enum AnchorError {
 }
 
 impl AnchorError {
-    const fn reason(self) -> &'static str {
+    fn reason(self) -> Cow<'static, str> {
         match self {
-            Self::Empty => "the anchor holds no certificate",
-            Self::TooLarge => "the anchor is over the size or certificate count cap",
-            Self::Malformed => "the anchor holds a block that is not an X.509 certificate",
-            Self::NotCa => "every anchor certificate must be a CA that may sign certificates",
+            Self::Empty => "the anchor holds no certificate".into(),
+            Self::TooLarge { found, limit, unit } => {
+                format!("the anchor is over its cap: {found} {unit}, at most {limit}").into()
+            }
+            Self::Malformed => "the anchor holds a block that is not an X.509 certificate".into(),
+            Self::NotCa => {
+                "every anchor certificate must be a CA that may sign certificates".into()
+            }
             Self::NotClosed => {
-                "every anchor certificate must be self-issued or issued by another one"
+                "every anchor certificate must be self-issued or issued by another one".into()
             }
             Self::Expired => {
                 "no anchor certificate chains to a self-signed one within its validity period"
+                    .into()
             }
         }
     }
@@ -76,13 +130,13 @@ impl AnchorError {
     /// The error a call surfaces: `UNUSABLE_ANCHOR`, naming no PEM byte.
     #[must_use]
     pub fn into_error(self) -> ConnectError {
-        Refusal::UnusableAnchor.into_error(self.reason())
+        Refusal::UnusableAnchor.into_error(&self.reason())
     }
 }
 
 impl std::fmt::Display for AnchorError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.reason())
+        f.write_str(&self.reason())
     }
 }
 
@@ -95,7 +149,8 @@ pub struct ServerAnchor {
     /// DER, sorted and without duplicates, so equal sets compare equal.
     certs: Vec<Vec<u8>>,
     /// For each certificate, the indices of the certificates that issued it
-    /// (by name and by a verifying signature); its own index when self-signed.
+    /// (by name and by a verifying signature); its own index alone when
+    /// self-signed.
     issuers: Vec<Vec<usize>>,
     fingerprint: String,
 }
@@ -178,15 +233,29 @@ impl std::fmt::Debug for ServerAnchor {
 }
 
 impl ServerAnchor {
-    /// Parses one or more PEM certificates into an anchor.
+    /// Parses one or more PEM certificates a caller states into an anchor.
     ///
     /// # Errors
     ///
     /// [`AnchorError`] for an empty, oversize, unparsable, non-CA or non-closed set.
     pub fn from_pem(pem: &[u8]) -> Result<Self, AnchorError> {
-        if pem.len() > MAX_ANCHOR_PEM {
-            return Err(AnchorError::TooLarge);
-        }
+        Self::from_pem_within(pem, CALLER)
+    }
+
+    /// Parses the trust bundle of a workload identity, in PEM, into an anchor,
+    /// under the rules of [`from_pem`](Self::from_pem) and the caps of a bundle.
+    /// Not for a set a caller states: that one is held to
+    /// [`from_pem`](Self::from_pem).
+    ///
+    /// # Errors
+    ///
+    /// [`AnchorError`] for an empty, oversize, unparsable, non-CA or non-closed set.
+    pub fn from_pem_bundle(pem: &[u8]) -> Result<Self, AnchorError> {
+        Self::from_pem_within(pem, BUNDLE)
+    }
+
+    fn from_pem_within(pem: &[u8], bound: Bound) -> Result<Self, AnchorError> {
+        within(pem.len(), bound.pem, "PEM bytes")?;
         let mut certs: Vec<Vec<u8>> = Vec::new();
         for block in Pem::iter_from_buffer(pem) {
             let block = block.map_err(|_| AnchorError::Malformed)?;
@@ -195,11 +264,11 @@ impl ServerAnchor {
             }
             certs.push(block.contents);
         }
-        Self::from_certs(certs)
+        Self::from_certs(certs, bound)
     }
 
     /// An anchor of the certificates a trust bundle holds back to back in DER,
-    /// under the rules of [`from_pem`](Self::from_pem).
+    /// as [`from_pem_bundle`](Self::from_pem_bundle) reads them from PEM.
     #[cfg(all(feature = "ambient", not(target_arch = "wasm32")))]
     pub(crate) fn from_der_bundle(mut bundle: &[u8]) -> Result<Self, AnchorError> {
         let mut certs = Vec::new();
@@ -209,19 +278,18 @@ impl ServerAnchor {
             certs.push(bundle[..bundle.len() - rest.len()].to_vec());
             bundle = rest;
         }
-        Self::from_certs(certs)
+        Self::from_certs(certs, BUNDLE)
     }
 
     /// The one constructor of an anchor, over certificates in DER.
-    fn from_certs(mut certs: Vec<Vec<u8>>) -> Result<Self, AnchorError> {
+    fn from_certs(mut certs: Vec<Vec<u8>>, bound: Bound) -> Result<Self, AnchorError> {
         if certs.is_empty() {
             return Err(AnchorError::Empty);
         }
         certs.sort();
         certs.dedup();
-        if certs.len() > MAX_ANCHOR_CERTIFICATES {
-            return Err(AnchorError::TooLarge);
-        }
+        within(certs.len(), bound.certificates, "certificates")?;
+        within(certs.iter().map(Vec::len).sum(), bound.der, "DER bytes")?;
         let parsed = certs
             .iter()
             .map(|der| {
@@ -233,14 +301,7 @@ impl ServerAnchor {
         for cert in &parsed {
             check_ca(cert)?;
         }
-        let issuers: Vec<Vec<usize>> = parsed
-            .iter()
-            .map(|cert| {
-                (0..parsed.len())
-                    .filter(|&issuer| issued_by(cert, &parsed[issuer]))
-                    .collect()
-            })
-            .collect();
+        let issuers = issuers_of(&parsed);
         if standing(&issuers, &vec![true; parsed.len()]).contains(&Standing::Orphan) {
             return Err(AnchorError::NotClosed);
         }
@@ -363,10 +424,35 @@ fn path_len_of(der: &[u8]) -> Option<u32> {
         .and_then(|found| found.value.path_len_constraint)
 }
 
-/// Whether `cert` names `issuer` and its signature verifies under the issuer's
-/// key (a certificate is its own issuer when self-signed).
-fn issued_by(cert: &X509Certificate<'_>, issuer: &X509Certificate<'_>) -> bool {
-    cert.issuer().as_raw() == issuer.subject().as_raw() && signed_by(cert, issuer)
+/// For each certificate, the certificates of `certs` that carry its issuer's
+/// name and whose key verifies its signature. A self-signed certificate is its
+/// own issuer and no other is looked for: it is a root by itself. Candidates are
+/// indexed by subject, so a set of roots costs one verification each.
+fn issuers_of(certs: &[X509Certificate<'_>]) -> Vec<Vec<usize>> {
+    let mut named: HashMap<&[u8], Vec<usize>> = HashMap::new();
+    for (index, cert) in certs.iter().enumerate() {
+        named
+            .entry(cert.subject().as_raw())
+            .or_default()
+            .push(index);
+    }
+    certs
+        .iter()
+        .enumerate()
+        .map(|(index, cert)| {
+            let issuer = cert.issuer().as_raw();
+            if issuer == cert.subject().as_raw() && signed_by(cert, cert) {
+                return vec![index];
+            }
+            named
+                .get(issuer)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|&other| other != index && signed_by(cert, &certs[other]))
+                .collect()
+        })
+        .collect()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -678,16 +764,83 @@ mod tests {
         );
         assert_eq!(
             ServerAnchor::from_pem(&vec![b'x'; MAX_ANCHOR_PEM + 1]),
-            Err(AnchorError::TooLarge)
-        );
-        let many: String = (0..=MAX_ANCHOR_CERTIFICATES)
-            .map(|n| root(&format!("r{n}")).pem)
-            .collect();
-        assert_eq!(
-            ServerAnchor::from_pem(many.as_bytes()),
-            Err(AnchorError::TooLarge)
+            Err(AnchorError::TooLarge {
+                found: MAX_ANCHOR_PEM + 1,
+                limit: MAX_ANCHOR_PEM,
+                unit: "PEM bytes"
+            })
         );
         assert!(ServerAnchor::from_pem(a.pem.as_bytes()).is_ok());
+    }
+
+    /// The PEM of `count` roots, each with a name and a key of its own.
+    fn roots(count: usize) -> Vec<String> {
+        (0..count).map(|n| root(&format!("r{n}")).pem).collect()
+    }
+
+    #[test]
+    fn a_trust_bundle_holds_far_more_roots_than_a_callers_anchor() {
+        let pems = roots(MAX_BUNDLE_CERTIFICATES + 1);
+        for held in [83, MAX_BUNDLE_CERTIFICATES] {
+            let anchor =
+                ServerAnchor::from_pem_bundle(pems[..held].concat().as_bytes()).expect("bundle");
+            assert_eq!(anchor.len(), held);
+            assert_eq!(anchor.live_ders(now_unix()).expect("live").len(), held);
+        }
+        let over = ServerAnchor::from_pem_bundle(pems.concat().as_bytes()).unwrap_err();
+        assert_eq!(
+            over,
+            AnchorError::TooLarge {
+                found: 1025,
+                limit: 1024,
+                unit: "certificates"
+            }
+        );
+        assert_eq!(
+            over.to_string(),
+            "the anchor is over its cap: 1025 certificates, at most 1024"
+        );
+        let caller = pems[..=MAX_ANCHOR_CERTIFICATES].concat();
+        assert_eq!(
+            ServerAnchor::from_pem(caller.as_bytes()),
+            Err(AnchorError::TooLarge {
+                found: 17,
+                limit: 16,
+                unit: "certificates"
+            })
+        );
+        let held = pems[..MAX_ANCHOR_CERTIFICATES].concat();
+        assert!(ServerAnchor::from_pem(held.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn a_trust_bundle_is_capped_in_pem_and_in_der_bytes() {
+        assert_eq!(
+            ServerAnchor::from_pem_bundle(&vec![b'x'; MAX_BUNDLE_PEM + 1]),
+            Err(AnchorError::TooLarge {
+                found: MAX_BUNDLE_PEM + 1,
+                limit: MAX_BUNDLE_PEM,
+                unit: "PEM bytes"
+            })
+        );
+        let heavy = |name: &str| {
+            let mut params = ca_params(name);
+            params.custom_extensions = vec![rcgen::CustomExtension::from_oid_content(
+                &[1, 3, 6, 1, 4, 1, 55555, 1],
+                vec![0; 600 << 10],
+            )];
+            self_issued(params)
+        };
+        let (a, b) = (heavy("a"), heavy("b"));
+        let both = format!("{}{}", a.pem, b.pem);
+        assert_eq!(
+            ServerAnchor::from_pem_bundle(both.as_bytes()),
+            Err(AnchorError::TooLarge {
+                found: a.der.len() + b.der.len(),
+                limit: MAX_BUNDLE_DER,
+                unit: "DER bytes"
+            })
+        );
     }
 
     #[test]
@@ -888,7 +1041,11 @@ mod tests {
     fn an_anchor_error_is_unusable_anchor_without_the_pem() {
         for error in [
             AnchorError::Empty,
-            AnchorError::TooLarge,
+            AnchorError::TooLarge {
+                found: 17,
+                limit: 16,
+                unit: "certificates",
+            },
             AnchorError::Malformed,
             AnchorError::NotCa,
             AnchorError::NotClosed,

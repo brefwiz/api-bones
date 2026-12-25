@@ -142,7 +142,8 @@ fn mint(world: &mut AmbientPeerWorld, id: &str) -> Vec<u8> {
     } else {
         leaf_living(ca, &[id], IsCa::NoCa, lifetime)
     };
-    let bundle = ca.cert.der().to_vec();
+    let mut bundle = ca.cert.der().to_vec();
+    bundle.extend_from_slice(&world.other_roots);
     let response = WorkloadApi::response(id, cert.der(), &key.serialize_der(), &bundle);
     world.svids.insert(id.to_owned(), cert.der().to_vec());
     response
@@ -174,6 +175,15 @@ async fn when_workload_api_starts(world: &mut AmbientPeerWorld, id: String) {
 #[given("a workload bundle signed with ECDSA P-384")]
 fn given_p384_bundle(world: &mut AmbientPeerWorld) {
     world.ca = Some(signing_with("workload", &rcgen::PKCS_ECDSA_P384_SHA384));
+}
+
+/// A bundle of `roots` authorities: the one issuing the scenario's leaves and
+/// others of distinct names.
+#[given(expr = "a workload bundle holding {int} roots")]
+fn given_bundle_of(world: &mut AmbientPeerWorld, roots: usize) {
+    world.other_roots = (1..roots)
+        .flat_map(|n| authority(&format!("other-{n}")).cert.der().to_vec())
+        .collect();
 }
 
 #[given(expr = "a fleet peer {string} that accepts connections and never answers")]

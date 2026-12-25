@@ -26,6 +26,8 @@ use crate::pool::Pool;
 pub(crate) struct Source {
     socket: String,
     watcher: OnceCell<Arc<SvidWatcher>>,
+    /// The trust bundle the last dial read, with the anchor built of it.
+    anchored: Mutex<Option<(Vec<u8>, Arc<ServerAnchor>)>>,
     /// Reports the watch as live and last synced at this instant.
     #[cfg(test)]
     synced: Option<std::time::Instant>,
@@ -41,6 +43,7 @@ impl Source {
         Self {
             socket,
             watcher: OnceCell::new(),
+            anchored: Mutex::default(),
             #[cfg(test)]
             synced: None,
         }
@@ -127,6 +130,18 @@ impl Source {
         Ok(())
     }
 
+    /// The anchor of `bundle`, built again only when the bundle's bytes change.
+    fn anchor(&self, bundle: &[u8]) -> Result<Arc<ServerAnchor>, AnchorError> {
+        // A single assignment, so a poisoned state is whole.
+        let mut held = self.anchored.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, anchor)) = held.as_ref().filter(|(of, _)| of == bundle) {
+            return Ok(Arc::clone(anchor));
+        }
+        let anchor = Arc::new(ServerAnchor::from_der_bundle(bundle)?);
+        *held = Some((bundle.to_vec(), Arc::clone(&anchor)));
+        Ok(anchor)
+    }
+
     /// The identity the watch holds, once it has started.
     fn current(&self) -> Option<Arc<ValidatedSvid>> {
         self.watcher.get().map(|watcher| watcher.current())
@@ -147,8 +162,10 @@ impl Dialer {
     /// alone.
     pub(crate) async fn tls(&self) -> Result<TlsConnector, ConnectError> {
         let svid = self.source.svid().await?;
-        let anchor =
-            ServerAnchor::from_der_bundle(&svid.bundle_der).map_err(AnchorError::into_error)?;
+        let anchor = self
+            .source
+            .anchor(&svid.bundle_der)
+            .map_err(AnchorError::into_error)?;
         let chain = std::iter::once(&svid.leaf_der)
             .chain(&svid.intermediates_der)
             .map(|der| CertificateDer::from(der.clone()))

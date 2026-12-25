@@ -400,7 +400,7 @@ impl PeerCheck {
     }
 
     fn proving(expected: String, policed: Policed, bundle: &str) -> Self {
-        let anchor = ServerAnchor::from_pem(bundle.as_bytes());
+        let anchor = ServerAnchor::from_pem_bundle(bundle.as_bytes());
         Self::checking(expected, move |chain| {
             let anchor = anchor.as_ref().map_err(|_| Refused {
                 refusal: Refusal::UnusableAnchor,
