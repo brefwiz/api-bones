@@ -29,6 +29,9 @@ Feature: Automation manifest compilation, signature and admission
       | an action without a required grant       | A2   |
       | an action that streams its response      | A3   |
       | a template naming an undeclared trigger  | D1   |
+      | a template with neither trigger nor handles | D1 |
+      | a template taking tasks without saying how they start | D7 |
+      | a template taking tasks that reads its trigger | D8 |
       | a template step on a person-reserved action | D2 |
       | an action that is person-reserved and planner-pinned | A7 |
       | a lasting action that does not declare its idempotency | A4 |
@@ -58,6 +61,9 @@ Feature: Automation manifest compilation, signature and admission
       | an action without a required grant       | A2   |
       | an action that streams its response      | A3   |
       | a template naming an undeclared trigger  | D1   |
+      | a template with neither trigger nor handles | D1 |
+      | a template taking tasks without saying how they start | D7 |
+      | a template taking tasks that reads its trigger | D8 |
       | a template step on a person-reserved action | D2 |
       | an action that is person-reserved and planner-pinned | A7 |
       | a lasting action that does not declare its idempotency | A4 |
@@ -71,6 +77,12 @@ Feature: Automation manifest compilation, signature and admission
 
   Scenario: A resolver that looks saved values up through a batch get is accepted
     Given an orders contract whose resolver looks saved orders up through their batch get
+    When the declarations are checked without a product identity
+    Then the check lists the declared trigger, action and template
+    And the check gives the digest the release manifest of product "orders" carries
+
+  Scenario: A template that takes tasks and reads their subject is accepted
+    Given an orders contract whose template takes order tasks
     When the declarations are checked without a product identity
     Then the check lists the declared trigger, action and template
     And the check gives the digest the release manifest of product "orders" carries
@@ -96,6 +108,11 @@ Feature: Automation manifest compilation, signature and admission
       | 200 | orders  | its own digest   | key not valid    |
       | 150 | billing | its own digest   | product mismatch |
       | 150 | orders  | another digest   | digest mismatch  |
+
+  Scenario: A manifest that takes tasks under the older format is refused
+    Given a signed format-1 manifest of product "orders" that takes tasks, under key "k1" valid from 100 to 200
+    When the layer admits it at 150 for product "orders" serving its own digest
+    Then the admission is refused as "tasks need format 2"
 
   Scenario: A manifest altered after signing is refused
     Given a signed manifest of product "orders" under key "k1" valid from 100 to 200
@@ -126,6 +143,8 @@ Feature: Automation manifest compilation, signature and admission
       | matching message        |
       | matching map            |
       | matching resolver       |
+      | matching task subject   |
+      | identified task subject |
 
   Scenario Outline: Publishing obtains required parameter values from arguments or defaults
     Given a document with "<case>" against admitted product manifests
@@ -168,3 +187,6 @@ Feature: Automation manifest compilation, signature and admission
       | literal mismatch          | admission | D4   |
       | unknown parameter         | admission | D5   |
       | resolver without resolves | admission | D5   |
+      | task match without start  | admission | D7   |
+      | task subject not in every match | admission | D8 |
+      | unidentified task subject | admission | D8   |

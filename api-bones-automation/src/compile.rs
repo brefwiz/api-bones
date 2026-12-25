@@ -7,13 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use prost_reflect::{
     DescriptorPool, DynamicMessage, ExtensionDescriptor, FieldDescriptor, Kind, MessageDescriptor,
-    MethodDescriptor, Value, prost::Message,
+    MethodDescriptor, ReflectMessage, Value, prost::Message,
 };
 
 use crate::batch_of::{NO_SIDE_EFFECTS, authorization, idempotency_level};
 use crate::digest::declaration_digest;
 use crate::document::{DocumentError, DocumentInput, DocumentPhase};
-use crate::manifest::MANIFEST_FORMAT;
+use crate::manifest::{BASE_FORMAT, MANIFEST_FORMAT, declares_handles};
 use crate::method_shape::batch_get_item;
 use crate::pool::{shipped, transcode};
 
@@ -23,6 +23,12 @@ const AUTHZ_KIND_AUTHENTICATED: i32 = 4;
 const EFFECT_PURE: i32 = 1;
 /// The enum number of `IDEMPOTENCY_MODE_KEYED`.
 const IDEMPOTENCY_KEYED: i32 = 2;
+/// The enum numbers of `TASK_START_AUTOMATIC` and `TASK_START_OFFERED`.
+const TASK_STARTS: [i32; 2] = [1, 2];
+/// The enum numbers of `DATA_CLASSIFICATION_PUBLIC` and `_INTERNAL`.
+const OPEN_CLASSIFICATIONS: [i32; 2] = [1, 2];
+/// The most matches a document holds, and labels or subjects a match holds.
+const MAX_MATCH_ITEMS: usize = 20;
 /// Untyped payloads: a field of one of these types makes a generic dispatcher.
 const UNTYPED: [&str; 3] = [
     "google.protobuf.Any",
@@ -50,7 +56,7 @@ pub struct CompileInput<'a> {
     pub commit: &'a str,
 }
 
-/// The rule a refusal applies. `D1`-`D6` are the document rules of the
+/// The rule a refusal applies. `D1`-`D8` are the document rules of the
 /// manifest contract; `T1`, `A1`-`A7` and `C1` the declaration rules of
 /// `bones/v1/annotations.proto`; `U1` an unset closed choice; `M1` a template
 /// that is not shaped as the contract requires.
@@ -63,6 +69,8 @@ pub enum Rule {
     D4,
     D5,
     D6,
+    D7,
+    D8,
     T1,
     A1,
     A2,
@@ -87,6 +95,8 @@ impl Rule {
             Self::D4 => "D4",
             Self::D5 => "D5",
             Self::D6 => "D6",
+            Self::D7 => "D7",
+            Self::D8 => "D8",
             Self::T1 => "T1",
             Self::A1 => "A1",
             Self::A2 => "A2",
@@ -262,7 +272,12 @@ pub fn compile(input: &CompileInput<'_>) -> Result<Vec<u8>, CompileError> {
 
     templates.sort_by_cached_key(|t| string(t, "name"));
     let mut manifest = DynamicMessage::new(shipped("bones.v1.AutomationManifest"));
-    manifest.set_field_by_name("format", Value::U32(MANIFEST_FORMAT));
+    let format = if templates.iter().any(declares_handles) {
+        MANIFEST_FORMAT
+    } else {
+        BASE_FORMAT
+    };
+    manifest.set_field_by_name("format", Value::U32(format));
     manifest.set_field_by_name("product", Value::String(input.product.to_owned()));
     manifest.set_field_by_name("version", Value::String(input.version.to_owned()));
     manifest.set_field_by_name("commit", Value::String(input.commit.to_owned()));
@@ -1091,12 +1106,17 @@ impl<'a> Checker<'a> {
     }
 
     fn document(&mut self, site: &str, doc: &DynamicMessage, phase: Option<DocumentPhase>) {
-        let trigger_message = if let Some(reference) = sub(doc, "trigger") {
-            self.trigger_of(site, &reference)
-        } else {
-            self.refuse(Rule::D1, site, "the document names no trigger");
-            None
-        };
+        let handles = subs(doc, "handles");
+        let trigger = sub(doc, "trigger");
+        let trigger_message = trigger.as_ref().and_then(|r| self.trigger_of(site, r));
+        if trigger.is_none() && handles.is_empty() {
+            self.refuse(
+                Rule::D1,
+                site,
+                "the document names neither a trigger nor handles",
+            );
+        }
+        self.matches(site, &handles);
         let steps = subs(doc, "steps");
         if steps.is_empty() {
             self.refuse(Rule::M1, site, "the document has no steps");
@@ -1104,6 +1124,13 @@ impl<'a> Checker<'a> {
         if phase.is_none() && !subs(doc, "arguments").is_empty() {
             self.refuse(Rule::D6, site, "a template carries no arguments");
         }
+        self.task_sources(
+            site,
+            &steps,
+            &handles,
+            trigger.as_ref(),
+            trigger_message.as_ref(),
+        );
         let mut scope = Scope {
             trigger: trigger_message,
             params: self.parameters(site, doc),
@@ -1121,6 +1148,195 @@ impl<'a> Checker<'a> {
             }
             let output = self.step(&step_site, step, &scope);
             scope.earlier.insert(id, output);
+        }
+    }
+
+    /// D7: every match says what it takes and how a run starts on it.
+    fn matches(&mut self, site: &str, handles: &[DynamicMessage]) {
+        if handles.len() > MAX_MATCH_ITEMS {
+            self.refuse(Rule::D7, site, "the document has more than 20 matches");
+        }
+        for (index, task) in handles.iter().enumerate() {
+            let site = format!("{site} match {}", index + 1);
+            self.unknown_fields(&site, task);
+            let labels: Vec<(String, String)> = strings(task, "labels")
+                .into_iter()
+                .map(|label| (String::new(), label))
+                .collect();
+            let mut subjects = Vec::new();
+            for subject in subs(task, "subjects") {
+                self.unknown_fields(&site, &subject);
+                self.own_named(&site, &subject);
+                subjects.push(self.subject_kind(&subject));
+            }
+            if labels.is_empty() && subjects.is_empty() {
+                self.refuse(Rule::D7, &site, "the match names no label and no subject");
+            }
+            if !TASK_STARTS.contains(&enum_number(task, "start")) {
+                self.refuse(Rule::D7, &site, "start is unspecified or unknown");
+            }
+            self.match_values(&site, "label", &labels);
+            self.match_values(&site, "subject kind", &subjects);
+        }
+    }
+
+    /// D7 for one list of a match: `(product, value)` pairs.
+    fn match_values(&mut self, site: &str, what: &str, values: &[(String, String)]) {
+        if values.len() > MAX_MATCH_ITEMS {
+            self.refuse(Rule::D7, site, format!("more than 20 {what}s"));
+        }
+        let mut seen = BTreeSet::new();
+        for pair in values {
+            let value = &pair.1;
+            if !is_lower_snake_case(value) {
+                self.refuse(
+                    Rule::D7,
+                    site,
+                    format!("{what} {value:?} is not lower_snake_case"),
+                );
+            }
+            if value == "any" || value == "none" {
+                self.refuse(Rule::D7, site, format!("{what} {value:?} is reserved"));
+            }
+            if !seen.insert(pair) {
+                self.refuse(Rule::D7, site, format!("{what} {value:?} is listed twice"));
+            }
+        }
+    }
+
+    fn unknown_fields(&mut self, site: &str, message: &DynamicMessage) {
+        if message.unknown_fields().next().is_some() {
+            let name = message.descriptor().name().to_owned();
+            self.refuse(Rule::D7, site, format!("{name} carries an unknown field"));
+        }
+    }
+
+    /// M1: a build's subject kinds leave the declaring product empty, as its
+    /// references do.
+    fn own_named(&mut self, site: &str, subject: &DynamicMessage) {
+        let product = string(subject, "product");
+        if self.admitted.is_none() && !product.is_empty() && product == self.product {
+            self.refuse(
+                Rule::M1,
+                site,
+                format!("a subject of the declaring product leaves product empty, not {product:?}"),
+            );
+        }
+    }
+
+    /// `product` with empty read as the declaring product.
+    fn product_of(&self, message: &DynamicMessage) -> String {
+        let product = string(message, "product");
+        if product.is_empty() {
+            self.product.to_owned()
+        } else {
+            product
+        }
+    }
+
+    fn subject_kind(&self, subject: &DynamicMessage) -> (String, String) {
+        (self.product_of(subject), string(subject, "kind"))
+    }
+
+    /// D8: what a step reads from the task, and what a document that takes
+    /// tasks reads from its trigger. Runs over every binding, those of another
+    /// product's actions included.
+    fn task_sources(
+        &mut self,
+        site: &str,
+        steps: &[DynamicMessage],
+        handles: &[DynamicMessage],
+        trigger: Option<&DynamicMessage>,
+        event: Option<&MessageDescriptor>,
+    ) {
+        // Once per document: matches and bindings are both the author's to
+        // count, so no binding may walk the matches.
+        let common = self.common_subjects(handles);
+        for step in steps {
+            let Some(action) = sub(step, "action") else {
+                continue;
+            };
+            let site = format!("{site} step {}", string(step, "id"));
+            for binding in subs(&action, "inputs") {
+                match case(&binding, "source") {
+                    Some((source, _)) if source == "trigger_field" && !handles.is_empty() => {
+                        self.refuse(
+                            Rule::D8,
+                            &site,
+                            "a document with handles binds no trigger_field",
+                        );
+                    }
+                    Some((source, Value::Message(subject))) if source == "task_subject" => {
+                        self.task_subject(&site, &subject, &common, trigger, event);
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// The subject kinds every match takes; none without a match.
+    fn common_subjects(&self, handles: &[DynamicMessage]) -> BTreeSet<(String, String)> {
+        let mut matches = handles.iter().map(|task| {
+            subs(task, "subjects")
+                .iter()
+                .map(|s| self.subject_kind(s))
+                .collect::<BTreeSet<_>>()
+        });
+        let first = matches.next().unwrap_or_default();
+        matches.fold(first, |common, next| {
+            common.intersection(&next).cloned().collect()
+        })
+    }
+
+    fn task_subject(
+        &mut self,
+        site: &str,
+        subject: &DynamicMessage,
+        common: &BTreeSet<(String, String)>,
+        trigger: Option<&DynamicMessage>,
+        event: Option<&MessageDescriptor>,
+    ) {
+        self.unknown_fields(site, subject);
+        self.own_named(site, subject);
+        let wanted = self.subject_kind(subject);
+        let kind = &wanted.1;
+        if !common.contains(&wanted) {
+            self.refuse(
+                Rule::D8,
+                site,
+                format!("task subject {kind:?} is not a subject of every match"),
+            );
+        }
+        let Some(trigger) = trigger else {
+            return;
+        };
+        if self.product_of(trigger) != wanted.0 {
+            self.refuse(
+                Rule::D8,
+                site,
+                format!("the trigger and task subject {kind:?} are of different products"),
+            );
+            return;
+        }
+        // Another product's event is read once its manifest is admitted.
+        let Some(event) = event else {
+            return;
+        };
+        let identified = ["id", "key"].iter().any(|suffix| {
+            event
+                .get_field_by_name(&format!("{kind}_{suffix}"))
+                .is_some_and(|field| identifies(&field))
+        });
+        if !identified {
+            self.refuse(
+                Rule::D8,
+                site,
+                format!(
+                    "{} has no singular PUBLIC or INTERNAL string {kind}_id or {kind}_key",
+                    event.full_name()
+                ),
+            );
         }
     }
 
@@ -1387,6 +1603,17 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+            Value::Message(_) if source == "task_subject" => {
+                if field_shape(&destination) != Some(Shape::Text) {
+                    self.refuse(
+                        Rule::D8,
+                        site,
+                        format!(
+                            "input {field:?} takes a task subject and is not a singular string"
+                        ),
+                    );
+                }
+            }
             Value::Message(literal) => {
                 let shape = literal_shape(&literal);
                 if shape.is_none() || shape != field_shape(&destination) {
@@ -1445,6 +1672,11 @@ impl<'a> Checker<'a> {
         if let Some(trigger) = msg_mut(doc, "trigger") {
             fill(trigger);
         }
+        for task in list_mut(doc, "handles") {
+            for subject in list_mut(task, "subjects") {
+                fill(subject);
+            }
+        }
         for parameter in list_mut(doc, "parameters") {
             if let Some(resolver) =
                 msg_mut(parameter, "entity").and_then(|e| msg_mut(e, "resolver"))
@@ -1464,6 +1696,11 @@ impl<'a> Checker<'a> {
                 .and_then(Value::as_list_mut)
             {
                 inputs.sort_by_cached_key(|v| v.as_message().map(|m| string(m, "field")));
+                for input in inputs.iter_mut().filter_map(Value::as_message_mut) {
+                    if let Some(subject) = msg_mut(input, "task_subject") {
+                        fill(subject);
+                    }
+                }
             }
         }
     }
@@ -1578,6 +1815,36 @@ fn field_shape(field: &FieldDescriptor) -> Option<Shape> {
         | Kind::Sfixed64 => Some(Shape::Integer),
         _ => None,
     }
+}
+
+fn is_lower_snake_case(value: &str) -> bool {
+    value.starts_with(|c: char| c.is_ascii_lowercase())
+        && value.split('_').all(|word| {
+            !word.is_empty()
+                && word
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
+}
+
+/// Whether a trigger field can name a task's subject: a singular string
+/// classified PUBLIC or INTERNAL.
+fn identifies(field: &FieldDescriptor) -> bool {
+    // The field may come from an admitted manifest's pool, so the extension is
+    // looked up there.
+    let Some(classification) = field
+        .parent_pool()
+        .get_extension_by_name("bones.v1.classification")
+    else {
+        return false;
+    };
+    let options = field.options();
+    field_shape(field) == Some(Shape::Text)
+        && options.has_extension(&classification)
+        && options
+            .get_extension(&classification)
+            .as_enum_number()
+            .is_some_and(|class| OPEN_CLASSIFICATIONS.contains(&class))
 }
 
 /// The field a dot-separated path names, descending only through singular

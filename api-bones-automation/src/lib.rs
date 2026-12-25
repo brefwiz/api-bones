@@ -5,7 +5,7 @@
 //! layer:
 //!
 //! - [`compile`] turns a product's descriptor set into the serialized
-//!   `AutomationManifest`, refusing on rules D1-D6 of
+//!   `AutomationManifest`, refusing on rules D1-D8 of
 //!   `bones/v1/automation_manifest.proto`, byte-identically for equal input.
 //! - [`check_surface`] applies the same rules to a product's declarations
 //!   without its identity and returns the digest the manifest will carry, so

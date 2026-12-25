@@ -235,6 +235,17 @@ sdk_surfaces:
       rust:
         delivery: package
         packages: [api-bones-protos, api-bones-automation]
+  # `AutomationDocument.handles` and the checks api-bones-automation runs over
+  # it: which tasks a document takes, what a step may read of a task's subject,
+  # and which manifest format carries it. The artefacts are the shipped
+  # `bones/v1` proto and the compiler, which no TypeScript package wraps -- so
+  # this surface is Rust alone, the same way automation-resolvers is.
+  task-handles:
+    contract: tests/features/task_handles.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones-protos, api-bones-automation]
   # The shared value messages `bones.v1.PostalAddress`,
   # `bones.v1.StructuredDataFragment` and `bones.v1.StructuredEvent` (the
   # event's typed twin: identity, timing, capacity, status, the series it
