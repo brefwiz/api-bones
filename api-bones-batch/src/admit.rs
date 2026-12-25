@@ -31,6 +31,12 @@ pub struct Admission {
     state: Arc<Mutex<State>>,
 }
 
+impl std::fmt::Debug for Admission {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Admission").finish_non_exhaustive()
+    }
+}
+
 /// One wire slot, released on drop.
 pub struct Permit {
     state: Option<Arc<Mutex<State>>>,

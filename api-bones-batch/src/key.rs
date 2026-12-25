@@ -411,7 +411,7 @@ pub struct CoalesceKey {
 
 /// What bounds the queue of unsent chunks: the identity and the hash of its
 /// credential headers.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct QueueKey {
     /// Who the chunks are sent as.
     pub identity: Identity,

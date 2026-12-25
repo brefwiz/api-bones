@@ -7,6 +7,9 @@ use api_bones_sdk_macros::{client, error, l2};
 
 l2! { error_catalogs = &[] }
 
+/// Raw calls. Under `wasm` the artifact exports them as `RawClient`.
+pub use api_bones_sdk::call::raw;
+
 #[cfg(all(feature = "uniffi", not(target_arch = "wasm32")))]
 uniffi::setup_scaffolding!("api_bones_connect_l2");
 // The Kotlin and Swift code `l2!` and `#[client]` generate names this crate.

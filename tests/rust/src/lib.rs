@@ -65,6 +65,10 @@ pub use generated::contract::v1::{
     OpenSessionRequest, OpenSessionResponse, SessionService, SessionServiceClient,
     SessionServiceExt, WhoAmIRequest, WhoAmIResponse,
 };
+pub use generated::contract::v1::{
+    RotateRequest, RotateResponse, RotationService, RotationServiceClient, RotationServiceExt,
+    rotate_response,
+};
 pub use generated::pkg::v1::{JoinRequest, PublicServiceClient};
 
 /// Generated list glue. It lives in its own module so the root scope binds no
@@ -196,6 +200,7 @@ api_bones_batch::batch_client! {
 }
 
 api_bones_stream::stream_controlled!(WatchEvent, bones_control);
+api_bones_stream::stream_controlled!(RotateResponse, bones_control);
 
 /// The compiler's answer to whether a response type opens through
 /// [`api_bones_stream::rotating_stream`], which bounds its response type by

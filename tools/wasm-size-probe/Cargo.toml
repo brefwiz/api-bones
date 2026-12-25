@@ -31,7 +31,20 @@ stream = ["dep:api-bones-stream", "dep:futures-util"]
 retry = ["dep:api-bones"]
 # One identical-read-sharing unary call through the Layer 2 call helper. Not
 # part of `all`: its delta over the floor is reported, not gated.
-read-share = ["dep:api-bones", "dep:api-bones-sdk"]
+read-share = ["dep:api-bones", "dep:api-bones-sdk", "api-bones-sdk/node-exchange"]
+# The raw call entries of the Rust core, as the browser artifact links them:
+# without the Node exchange. `call` is what they share and no variant alone;
+# `call-all` is every entry, `call-all-node` the Node artifact of the same.
+# None is part of `all`: that variant stays comparable with its record.
+call = ["dep:api-bones-sdk", "api-bones-sdk/wasm", "dep:js-sys", "dep:web-sys"]
+call-unary = ["call"]
+call-stream = ["call"]
+call-list = ["call"]
+call-batch = ["call"]
+call-merged = ["call"]
+call-grouped = ["call"]
+call-all = ["call-unary", "call-stream", "call-list", "call-batch", "call-merged", "call-grouped"]
+call-all-node = ["call-all", "api-bones-sdk/node-exchange"]
 gzip = ["connectrpc/gzip"]
 # The Node host exchange and the workload identity policy of the transport; the
 # floor is the transport without them.
@@ -49,7 +62,7 @@ api-bones-rt = { path = "../../api-bones-rt", version = "0.3.0", registry = "bre
 api-bones-transport = { path = "../../api-bones-transport", version = "0.36.0", registry = "brefwiz" }
 api-bones = { path = "../..", version = "^55.0.0", registry = "brefwiz", default-features = false, features = ["connect-core"], optional = true }
 api-bones-batch = { path = "../../api-bones-batch", version = "0.41.0", registry = "brefwiz", optional = true }
-api-bones-sdk = { path = "../../api-bones-sdk", version = "0.36.0", registry = "brefwiz", optional = true }
+api-bones-sdk = { path = "../../api-bones-sdk", version = "0.36.0", registry = "brefwiz", default-features = false, optional = true }
 api-bones-stream = { path = "../../api-bones-stream", version = "0.3.0", registry = "brefwiz", optional = true }
 buffa = { version = "0.9", features = ["json"] }
 buffa-types = { version = "0.9", features = ["json"] }
@@ -60,8 +73,10 @@ serde = { workspace = true }
 serde_json = "1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { version = "0.3.105", optional = true }
 wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = "0.4.78"
+web-sys = { version = "0.3.105", optional = true, features = ["AbortSignal"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # A native build trusts a root store; the wasm32 build has none.

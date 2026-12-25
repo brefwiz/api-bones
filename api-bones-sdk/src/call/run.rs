@@ -4,19 +4,26 @@
 use std::pin::pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
-use api_bones::connect::fetch_with_retry;
+#[cfg(not(target_arch = "wasm32"))]
+use api_bones::Reach;
+use api_bones::connect::{Delivery, Idempotency, RetryPlan, fetch_with_retry_in};
 use api_bones_batch::{Credential, CredentialSource, HeaderPair, Refreshed};
 use api_bones_rt as rt;
 use api_bones_transport::Deadline;
-use connectrpc::ConnectError;
+#[cfg(not(target_arch = "wasm32"))]
+use api_bones_transport::{connection_reset, reach_of};
+use connectrpc::{ConnectError, ErrorCode};
 use futures_util::future::{Either, select};
 use serde_json::json;
 
 use super::abort::AbortFlag;
 use super::attempt::{Attempt, LatestAttempt};
 use super::identity::{IdentityGuard, WalkGuard};
-use super::{CallEnv, peers, refusal};
+#[cfg(exchange)]
+use super::peers;
+use super::{CallEnv, refusal};
 use crate::baggage::{self, Baggage};
 use crate::ctx::CallCtx;
 use crate::error::{CANCELED, Error};
@@ -45,6 +52,17 @@ impl Route {
     }
 }
 
+/// What a run's send answers with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Expects {
+    /// The RPC's one response.
+    Response,
+    /// A stream's open: the server is told no deadline, since the one it would
+    /// apply bounds the whole stream, not just the open. The open stays inside
+    /// the budget.
+    StreamOpen,
+}
+
 /// What one RPC attempt-set runs under.
 pub(crate) struct Plan<'a> {
     pub(crate) env: &'a CallEnv,
@@ -52,15 +70,16 @@ pub(crate) struct Plan<'a> {
     /// The context the RPC's span opens under.
     pub(crate) parent: &'a CallCtx,
     /// When the budget runs out; fixed by the caller, once.
-    pub(crate) deadline: rt::Instant,
+    pub(crate) deadline: Option<rt::Instant>,
     /// Repeats the method's idempotency permits.
     pub(crate) retries: u8,
+    pub(crate) idempotency: Idempotency,
     /// Whether a changed identity is the batch's own refusal.
     pub(crate) batch: bool,
-    /// Whether this is a stream's open: the server is told no deadline, since
-    /// the one it would apply bounds the whole stream, not just the open. The
-    /// open stays inside the budget.
-    pub(crate) stream: bool,
+    pub(crate) expects: Expects,
+    /// Whether the deadline is the whole call's, a raw call's timeout, and so
+    /// is stated to the server for a stream too.
+    pub(crate) whole: bool,
     /// Whether the env's sink sees the RPC's span. A call whose root span the
     /// sink did not record opens its spans unreported: the request still
     /// carries a trace context, and the host never hears of the children.
@@ -191,7 +210,13 @@ impl Plan<'_> {
             self.abort,
             // Boxed once here: the generic attempts future is large, and every
             // awaiter of an RPC would otherwise carry it inline.
-            Box::pin(self.attempts(&span, walk, &told, send, replay)),
+            Box::pin(async {
+                // The facts are attached before the expiry is judged: the
+                // budget's refusal replaces the error they are matched to.
+                self.attempts(&span, walk, &told, send, replay)
+                    .await
+                    .map_err(|error| self.latest.wire().attach(error))
+            }),
         )
         .await
         // The work is dropped by now, so an abandoned send has its record.
@@ -200,7 +225,7 @@ impl Plan<'_> {
             Ok(_) => {
                 // A stream's open is answered only by its first frame.
                 #[cfg(any(test, all(feature = "wasm", target_arch = "wasm32")))]
-                if !self.stream {
+                if self.expects == Expects::Response {
                     env.answered();
                 }
                 span.end(SpanStatus::Ok);
@@ -252,11 +277,15 @@ impl Plan<'_> {
         let language = walk.language(self.env.locale.as_ref());
         let baggage = baggage::parse(self.parent.baggage.as_deref());
         let trace = trace_headers(span, baggage.as_ref());
-        let stated = (!self.stream).then_some(Deadline(self.deadline));
+        let stated = self.stated_deadline();
         // A client identity that is unusable sends nothing, bound or not.
+        #[cfg(exchange)]
         let presentation = self.env.admitted()?;
-        #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+        #[cfg(not(exchange))]
+        self.env.admitted()?;
+        #[cfg(all(exchange, feature = "wasm", target_arch = "wasm32"))]
         let server_trust = self.env.lone_server_trust()?;
+        #[cfg(exchange)]
         let declared = self.env.peers.as_ref();
         // The sends take turns, but each one is made after an await.
         let send = Mutex::new(send);
@@ -265,22 +294,27 @@ impl Plan<'_> {
         if renewed.is_some() {
             spent.store(true, Ordering::SeqCst);
         }
+        let origin = self.env.origin.as_deref().unwrap_or_default();
+        let method = format!("/{}/{}", self.route.service, self.route.method);
+        let proof = |error: &ConnectError| delivery(error, latest);
         loop {
             // Only the first send carries the renewed or the seeded credential;
             // a retry reads the source again.
             let mut first = renewed.take().or_else(|| seed.take());
-            let answer = fetch_with_retry(
+            let answer = fetch_with_retry_in(
                 || {
                     let first = first.take();
                     let (guard, send, trace, carried) = (&guard, &send, &trace, carried);
+                    #[cfg(exchange)]
                     let (jar, presentation, declared) = (&self.env.jar, &presentation, declared);
-                    #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+                    #[cfg(all(exchange, feature = "wasm", target_arch = "wasm32"))]
                     let server_trust = &server_trust;
                     async move {
                         let credential = match first {
                             Some(credential) => credential,
                             None => guard.verify(source).await?,
                         };
+                        #[cfg(exchange)]
                         let attempt = Attempt::new(
                             credential.clone(),
                             trace,
@@ -288,10 +322,11 @@ impl Plan<'_> {
                             jar.clone(),
                             presentation.clone(),
                         )?
-                        .speaking(language)
-                        .pinned(peers::carried(declared, &credential.headers)?)
-                        .background(self.env.background);
-                        #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+                        .pinned(peers::carried(declared, &credential.headers)?);
+                        #[cfg(not(exchange))]
+                        let attempt = Attempt::new(credential.clone(), trace, stated)?;
+                        let attempt = attempt.speaking(language).background(self.env.background);
+                        #[cfg(all(exchange, feature = "wasm", target_arch = "wasm32"))]
                         let attempt = attempt.under(server_trust.clone());
                         *carried.lock().unwrap_or_else(PoisonError::into_inner) = Some(credential);
                         latest.sending(&attempt);
@@ -307,8 +342,9 @@ impl Plan<'_> {
                         answer
                     }
                 },
-                self.retries,
-                Some(self.deadline),
+                RetryPlan::new(&self.env.retry, self.retries, self.deadline)
+                    .to(origin, &method, self.idempotency)
+                    .proven_by(&proof),
             )
             .await;
             match answer {
@@ -334,6 +370,13 @@ impl Plan<'_> {
 }
 
 impl Plan<'_> {
+    /// The deadline the server is told.
+    fn stated_deadline(&self) -> Option<Deadline> {
+        self.deadline
+            .filter(|_| self.whole || self.expects == Expects::Response)
+            .map(Deadline)
+    }
+
     /// The renewal of the credential the latest send `carried`. When no send
     /// carried one, nothing renewable was refused and the call ends with
     /// `refused`.
@@ -399,18 +442,35 @@ pub(super) fn refused_credential(source: &dyn CredentialSource, error: &ConnectE
     !refusal::is_identity_changed(error) && api_bones_batch::refused_credential(source, error)
 }
 
+/// Whether `error` is the expiry of the budget ending at `deadline`, as the
+/// transport or the server reports it. A server is told the time left in whole
+/// milliseconds, rounded down, so its expiry may come up to one early.
+fn reports_expiry(error: &ConnectError, deadline: rt::Instant) -> bool {
+    error.code == ErrorCode::DeadlineExceeded
+        && rt::Instant::now() + Duration::from_millis(1) >= deadline
+}
+
 /// `work` inside the deadline, abandoned when the abort fires. Losing either
 /// race drops `work`, which aborts whatever it has in flight.
 pub(super) async fn guarded<T>(
-    deadline: rt::Instant,
+    deadline: Option<rt::Instant>,
     abort: Option<&AbortFlag>,
     work: impl Future<Output = Result<T, ConnectError>>,
 ) -> Result<T, ConnectError> {
-    let left = deadline.saturating_duration_since(rt::Instant::now());
     let bounded = async {
-        rt::timeout(left, work)
-            .await
-            .unwrap_or_else(|_| Err(refusal::budget_elapsed()))
+        let Some(deadline) = deadline else {
+            return work.await;
+        };
+        let left = deadline.saturating_duration_since(rt::Instant::now());
+        match rt::timeout(left, work).await {
+            // The transport and the server hold the same deadline and may
+            // report its passing first.
+            Ok(Err(error)) if reports_expiry(&error, deadline) => {
+                Err(refusal::budget_elapsed_as(&error))
+            }
+            Ok(outcome) => outcome,
+            Err(_) => Err(refusal::budget_elapsed()),
+        }
     };
     let Some(abort) = abort else {
         return bounded.await;
@@ -494,6 +554,26 @@ fn trace_headers(span: &ActiveSpan, baggage: Option<&Baggage>) -> Vec<HeaderPair
     headers
 }
 
+/// What the transport can prove about the failed attempt `latest` last sent.
+/// A browser or Node host proves nothing, so the method's declaration decides.
+#[cfg(not(target_arch = "wasm32"))]
+fn delivery(error: &ConnectError, latest: &LatestAttempt) -> Delivery {
+    if latest.wire().body_failed() {
+        Delivery::ResponseBegun
+    } else if reach_of(error) == Reach::Unreached {
+        Delivery::Undelivered
+    } else if connection_reset(error) {
+        Delivery::ResetBeforeResponse
+    } else {
+        Delivery::Unproven
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn delivery(_: &ConnectError, _: &LatestAttempt) -> Delivery {
+    Delivery::Unproven
+}
+
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use std::sync::Arc;
@@ -508,6 +588,25 @@ mod tests {
     use http_body_util::{BodyExt as _, Empty};
 
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn an_expiry_reported_at_the_deadline_is_the_budgets() {
+        let budget = Duration::from_secs(1);
+        for (spent, expected) in [
+            (budget, refusal::budget_elapsed()),
+            (Duration::from_millis(999), refusal::budget_elapsed()),
+            (budget / 2, ConnectError::deadline_exceeded("upstream")),
+        ] {
+            let deadline = rt::Instant::now() + budget;
+            let ended = guarded(Some(deadline), None, async {
+                rt::sleep(spent).await;
+                Err::<(), _>(ConnectError::deadline_exceeded("upstream"))
+            })
+            .await
+            .expect_err("expired");
+            assert_eq!(Error::from(ended), Error::from(expected), "{spent:?}");
+        }
+    }
 
     /// An env whose credential carries the header `name`, with another value
     /// once it was renewed.

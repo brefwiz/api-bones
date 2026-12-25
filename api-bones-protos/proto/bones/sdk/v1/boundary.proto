@@ -7,7 +7,8 @@
 // proto. No export takes or returns JSON text.
 //
 // There is no service in this file: it declares messages only. A service's
-// request and response messages cross as themselves, so none is wrapped here.
+// request and response messages cross as themselves, so none is wrapped here:
+// an envelope describes a call, it never holds the call's message.
 // Call context (traceparent, tracestate, abort signal, prefetch, first-only,
 // refresh) crosses as typed parameters, never as a field of a message.
 
@@ -327,4 +328,34 @@ message BinOutcome {
   string stdout = 1;
   string stderr = 2;
   int32 exit_code = 3;
+}
+
+// One header of a call or of its answer.
+message CallHeader {
+  string name = 1;
+  string value = 2;
+}
+
+// The RPC a raw call makes. Its message travels beside it, undecoded.
+message CallEnvelope {
+  enum Idempotency {
+    // Not retry-safe.
+    IDEMPOTENCY_UNSPECIFIED = 0;
+    IDEMPOTENCY_NO_SIDE_EFFECTS = 1;
+    IDEMPOTENCY_IDEMPOTENT = 2;
+  }
+
+  // `package.Service`.
+  string service = 1;
+  string method = 2;
+  Idempotency idempotency = 3;
+  // The caller's own headers. Framing, timeout, credential and trace headers
+  // are refused.
+  repeated CallHeader headers = 4;
+}
+
+// The headers and trailers a raw call was answered with.
+message CallMetadata {
+  repeated CallHeader headers = 1;
+  repeated CallHeader trailers = 2;
 }

@@ -9,6 +9,9 @@
 
 #![cfg(not(target_arch = "wasm32"))]
 
+#[path = "call_native/raw.rs"]
+mod raw;
+
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -2390,7 +2393,14 @@ mod body_failure_facts {
                     match read {
                         Some(read) => {
                             read.await;
-                            Err::<u32, _>(ConnectError::unavailable("try again"))
+                            // A response that began is replayed only for a
+                            // throttle.
+                            let mut throttle = ConnectError::resource_exhausted("try again");
+                            throttle.response_headers_mut().insert(
+                                http::header::RETRY_AFTER,
+                                http::HeaderValue::from_static("0"),
+                            );
+                            Err::<u32, _>(throttle)
                         }
                         None => Err(later),
                     }
@@ -2400,6 +2410,53 @@ mod body_failure_facts {
             .expect_err("failed");
         assert_eq!(sends.load(Ordering::SeqCst), 2);
         assert_eq!(error.wire(), None);
+    }
+
+    #[tokio::test]
+    async fn a_begun_response_answered_unavailable_is_not_replayed() {
+        let (broken, _) = broken().await;
+        let sends = AtomicUsize::new(0);
+        steady()
+            .call(SERVICE, "GetWidget")
+            .unary(Idempotency::NoSideEffects, |attempt| {
+                sends.fetch_add(1, Ordering::SeqCst);
+                let read = failed_read(&attempt, &broken);
+                async move {
+                    read.await;
+                    Err::<u32, _>(ConnectError::unavailable("try again"))
+                }
+            })
+            .await
+            .expect_err("failed");
+        assert_eq!(sends.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn the_budgets_expiry_keeps_the_facts_of_the_error_it_replaces() {
+        let (broken, facts) = broken().await;
+        // Paused only now: the refused connection above is real I/O.
+        tokio::time::pause();
+        for body_failed in [false, true] {
+            let error = steady()
+                .call(SERVICE, "GetWidget")
+                .unary(Idempotency::NoSideEffects, |attempt| {
+                    let read = body_failed.then(|| failed_read(&attempt, &broken));
+                    let unread = broken.clone();
+                    async move {
+                        let mut reported = match read {
+                            Some(read) => read.await,
+                            None => unread,
+                        };
+                        reported.code = connectrpc::ErrorCode::DeadlineExceeded;
+                        tokio::time::sleep(CALL_BUDGET).await;
+                        Err::<u32, _>(reported)
+                    }
+                })
+                .await
+                .expect_err("expired");
+            assert_eq!(error.code, CALL_BUDGET_ELAPSED, "{body_failed}");
+            assert_eq!(error.wire(), Some(&facts), "{body_failed}");
+        }
     }
 
     #[tokio::test]
@@ -2544,4 +2601,74 @@ mod client_header_wire {
             [format!("rust/{own};core={own};runtime=native")]
         );
     }
+}
+
+/// The sends of one idempotent call of `env` to a server that is down.
+async fn sends_while_down(env: &CallEnv) -> usize {
+    let sent = AtomicUsize::new(0);
+    env.call(SERVICE, "GetWidget")
+        .unary(Idempotency::Idempotent, |_| {
+            sent.fetch_add(1, Ordering::SeqCst);
+            std::future::ready(Err::<u32, _>(ConnectError::unavailable("down")))
+        })
+        .await
+        .expect_err("down");
+    sent.load(Ordering::SeqCst)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_credential_has_its_own_budget_and_pauses_and_the_same_observer() {
+    let told = Arc::new(tokio::sync::Semaphore::new(0));
+    let observed = Arc::clone(&told);
+    let (_, first) = steady()
+        .with_retry_observer(move |_| observed.add_permits(1))
+        .at("https://api.example.com")
+        .expect("bound");
+    // Ten tokens, one a replay, none granted at five or under.
+    assert_eq!(sends_while_down(&first).await, 3);
+    assert_eq!(sends_while_down(&first).await, 3);
+    assert_eq!(sends_while_down(&first).await, 1);
+    told.forget_permits(told.available_permits());
+
+    let throttled = first.clone();
+    let waiting = tokio::spawn(async move {
+        let sent = AtomicUsize::new(0);
+        throttled
+            .call(SERVICE, "GetWidget")
+            .unary(Idempotency::Idempotent, |_| {
+                let mut refusal = ConnectError::resource_exhausted("slow down");
+                refusal.response_headers_mut().insert(
+                    http::header::RETRY_AFTER,
+                    http::HeaderValue::from_static("3"),
+                );
+                let first = sent.fetch_add(1, Ordering::SeqCst) == 0;
+                std::future::ready(if first { Err(refusal) } else { Ok(1) })
+            })
+            .await
+    });
+    // The observer is told once the pause is held.
+    told.acquire().await.expect("told").forget();
+
+    let second = first
+        .clone()
+        .with_credentials(fixed(|| Ok(credential("b", 0))));
+    let started = tokio::time::Instant::now();
+    second
+        .call(SERVICE, "GetWidget")
+        .unary(Idempotency::Idempotent, |_| {
+            std::future::ready(Ok::<_, ConnectError>(1))
+        })
+        .await
+        .expect("served");
+    assert_eq!(started.elapsed(), Duration::ZERO);
+    assert_eq!(sends_while_down(&second).await, 3);
+    assert_eq!(told.available_permits(), 2);
+    waiting.await.expect("ran").expect("served");
+
+    // Another cookie jar is another caller too.
+    assert_eq!(sends_while_down(&first).await, 1);
+    assert_eq!(
+        sends_while_down(&first.clone().with_cookie_jar(None)).await,
+        3
+    );
 }

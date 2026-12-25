@@ -54,7 +54,7 @@ impl std::fmt::Display for UnixLineError {
 impl std::error::Error for UnixLineError {}
 
 /// The registry symbol of the Node host exchange.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "node-exchange"))]
 pub(crate) const EXCHANGE_SLOT: &str = "brefwiz.api-bones.node-exchange";
 
 /// The text of the file at `path`, or `None` when it is missing, unreadable or
@@ -248,8 +248,14 @@ fn rejected(rejection: &wasm_bindgen::JsValue) -> UnixLineError {
     }
 }
 
+/// A build without `node-exchange` names no exchange, so nothing answers.
+#[cfg(all(target_arch = "wasm32", not(feature = "node-exchange")))]
+fn ask(_member: &str, _arguments: &[wasm_bindgen::JsValue]) -> Option<wasm_bindgen::JsValue> {
+    None
+}
+
 /// Calls the exchange's `member` with `arguments`.
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", feature = "node-exchange"))]
 fn ask(member: &str, arguments: &[wasm_bindgen::JsValue]) -> Option<wasm_bindgen::JsValue> {
     use wasm_bindgen::{JsCast as _, JsValue};
 

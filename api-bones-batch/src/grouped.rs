@@ -14,6 +14,7 @@ use std::sync::Arc;
 use api_bones::connect::{Idempotency, error_info};
 use api_bones_page::reason::CURSOR_INVALID;
 use api_bones_page::{ListCall, Page, PagedRequest, PagedResponse};
+use api_bones_rt::MaybeSend;
 use connectrpc::ConnectError;
 use connectrpc::client::CallOptions;
 
@@ -168,10 +169,11 @@ where
                 let guard = guard.clone();
                 let headers = headers.clone();
                 Box::pin(async move {
-                    wire.send_single(&guard, &headers, request, &|request, options| {
-                        single(request, options)
-                    })
-                    .await
+                    wire.lane
+                        .send_single(&guard, &headers, request, &|request, options| {
+                            single(request, options)
+                        })
+                        .await
                 })
             });
         let page = Page {
@@ -204,7 +206,7 @@ pub async fn run_grouped<Tmpl, Req, Resp>(
     headers: &CallHeaders,
 ) -> BatchGroups<Req, Resp>
 where
-    Tmpl: Clone,
+    Tmpl: Clone + MaybeSend,
     Req: PagedRequest + ListRequestFor<Tmpl>,
     Resp: PagedResponse,
     Resp::Item: Clone,

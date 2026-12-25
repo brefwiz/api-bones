@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: MIT
-@library @connect @ts-sdk-only
+@library @connect
 Feature: Connect retry observability
 
-  A caller can attach `onRetry` to either transport to see each retried
-  attempt -- its method, 1-based attempt number, Connect code and the delay
-  before the next try -- as the interceptor makes it, rather than only the
-  outcome of the whole retrying call. Interceptor-pipeline concept, so this
-  surface is TypeScript-only: Rust has no equivalent to attach to.
+  A caller can attach a retry observer to see each retried attempt -- its
+  method, 1-based attempt number, Connect code and the delay before the next
+  try -- as it happens, rather than only the outcome of the whole retrying
+  call. TypeScript attaches it as `onRetry` on either transport, Rust on the
+  call environment.
 
   Scenario: Each retried attempt is reported before its sleep
     Given a retryable method that fails twice with code "unavailable" before succeeding
@@ -38,3 +38,9 @@ Feature: Connect retry observability
     When the call is sent with a retry observer attached
     Then the call succeeds
     And recorded attempt 1 carries the error code "KEY_BUDGET_SPENT"
+
+  @state:happy
+  Scenario: An observer that throws does not stop the retries after it
+    Given a retryable method that fails twice with code "unavailable" before succeeding
+    When the call is sent with an observer that throws
+    Then the call succeeds after 3 sends

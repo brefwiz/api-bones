@@ -51,12 +51,14 @@ pub use browser::HostInterface;
 
 #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
 mod browser {
+    #[cfg(exchange)]
     use std::cell::RefCell;
     use std::collections::BTreeSet;
     use std::sync::Arc;
 
     use api_bones_batch::{CredentialAsk, CredentialFuture, CredentialSource};
     use api_bones_page::RevisionCache;
+    #[cfg(exchange)]
     use api_bones_transport::{ClientPresentation, ServerTrust};
     use connectrpc::ConnectError;
     use js_sys::{Array, ArrayBuffer, Function, Promise, Reflect, Uint8Array};
@@ -67,10 +69,13 @@ mod browser {
 
     use super::{unanswered, unreadable};
     use crate::boundary::credential_read;
+    #[cfg(exchange)]
+    use crate::call::Restated;
+    #[cfg(exchange)]
     use crate::call::jar::JarCell;
     use crate::call::stamp::ClientStamp;
     use crate::call::web_signals::WebSignals;
-    use crate::call::{CallEnv, HostStore, Notify, Restated, StoreFault, StoreScope};
+    use crate::call::{CallEnv, HostStore, Notify, StoreFault, StoreScope};
     use crate::error::HostUnavailable;
     use crate::span::JsSink;
     use crate::{HostBytes, HostMessage};
@@ -373,8 +378,10 @@ mod browser {
     }
 
     /// The `cookieJar` object of the host: bytes it keeps and never reads.
+    #[cfg(exchange)]
     struct WebJar(JsValue);
 
+    #[cfg(exchange)]
     impl JarCell for WebJar {
         fn load(&self) -> Option<Vec<u8>> {
             function(&self.0, "load")?
@@ -394,11 +401,13 @@ mod browser {
 
     /// The members a `clientIdentity` may state. A member outside them is
     /// refused, so a misspelled pin never leaves a server unpinned.
+    #[cfg(exchange)]
     const IDENTITY_MEMBERS: [&str; 4] = ["chainPem", "keyPem", "trustPem", "peerSpiffeIds"];
 
     /// The `clientIdentity` object of the host as a presentation; `None`
     /// when the host states none. A stated identity that is not usable is the
     /// refusal of the env, never an env without one.
+    #[cfg(exchange)]
     fn client_identity(host: &JsValue) -> Option<Result<ClientPresentation, ConnectError>> {
         let unusable = || {
             ConnectError::invalid_argument(
@@ -453,6 +462,7 @@ mod browser {
 
     /// Whether the `clientIdentity` object is a server trust: it has an own
     /// `serverSpiffeId`.
+    #[cfg(exchange)]
     fn states_server_trust(held: &JsValue) -> bool {
         Reflect::own_keys(held).is_ok_and(|keys| {
             keys.iter()
@@ -461,15 +471,19 @@ mod browser {
     }
 
     /// The members a server trust may state.
+    #[cfg(exchange)]
     const TRUST_MEMBERS: [&str; 2] = ["trustPem", "serverSpiffeId"];
 
     /// How many server trusts an instance keeps for the envs made later.
+    #[cfg(exchange)]
     const TRUSTS_KEPT: usize = 8;
 
     /// A server trust beside what it was stated as: `trustPem` and
     /// `serverSpiffeId`.
+    #[cfg(exchange)]
     type KeptTrust = ((String, String), Arc<ServerTrust>);
 
+    #[cfg(exchange)]
     thread_local! {
         /// The server trusts stated last. A new `ServerTrust` opens its own
         /// connections, so every client of a session stating the same pair
@@ -478,6 +492,7 @@ mod browser {
     }
 
     /// The trust of `stated`, made again only for a pair none is kept for.
+    #[cfg(exchange)]
     fn kept_trust(stated: (String, String)) -> Result<Arc<ServerTrust>, ConnectError> {
         TRUSTS.with_borrow_mut(|kept| {
             if let Some((_, trust)) = kept.iter().find(|(pair, _)| *pair == stated) {
@@ -495,6 +510,7 @@ mod browser {
     /// The server trust the host's `clientIdentity` states; `None` when it
     /// states none. A stated trust that is not usable is the refusal of the
     /// env, never an env without one.
+    #[cfg(exchange)]
     fn server_trust(host: &JsValue) -> Option<Result<Arc<ServerTrust>, ConnectError>> {
         let unusable = || {
             ConnectError::invalid_argument(
@@ -527,6 +543,24 @@ mod browser {
         Some(stated())
     }
 
+    /// The refusal of a host that states a `clientIdentity` or a
+    /// `cookieJar`, neither of which this build carries. A member that cannot
+    /// be read counts as stated: it is never ignored.
+    #[cfg(not(exchange))]
+    fn refused_host(host: &JsValue) -> Option<ConnectError> {
+        ["clientIdentity", "cookieJar"]
+            .into_iter()
+            .find(|name| {
+                !Reflect::get(host, &JsValue::from_str(name))
+                    .is_ok_and(|held| held.is_undefined() || held.is_null())
+            })
+            .map(|name| {
+                ConnectError::failed_precondition(format!(
+                    "the host states {name}, which this build of the SDK cannot carry"
+                ))
+            })
+    }
+
     impl CallEnv {
         /// The env a browser host describes: its `credential(refresh,
         /// signal)` is read before every send and a rejection or unreadable
@@ -541,7 +575,10 @@ mod browser {
         /// it again for every request; a `clientIdentity` naming a
         /// `serverSpiffeId` is instead the anchor and SPIFFE ID of the server
         /// every send under Node is held to, with no certificate, and is
-        /// refused beside `cookieJar` and in a browser. Once bound with [`CallEnv::at`], the envs of
+        /// refused beside `cookieJar` and in a browser. A build without
+        /// `node-exchange` refuses a host stating `cookieJar` or
+        /// `clientIdentity`: [`CallEnv::at`] and every send answer
+        /// `failed_precondition`. Once bound with [`CallEnv::at`], the envs of
         /// one host share the end of their session with the other instances of
         /// the origin through `durableStore`, `channel` and `onResume`, and
         /// `unauthenticated()` is told of each end once. Every call of the env shares the instance's one
@@ -570,14 +607,21 @@ mod browser {
                 .iter()
                 .find(|(scope, _)| *scope == StoreScope::Durable)
                 .and_then(|(_, store)| store.clone());
+            #[cfg(exchange)]
             let jar = Reflect::get(&host, &JsValue::from_str("cookieJar"))
                 .ok()
                 .filter(JsValue::is_object)
                 .map(|cell| Arc::new(WebJar(cell)) as Arc<dyn JarCell>);
+            #[cfg(exchange)]
             let presented = client_identity(&host);
+            #[cfg(exchange)]
             let trusted = server_trust(&host);
+            #[cfg(exchange)]
             let stating = host.clone();
+            #[cfg(exchange)]
             let restated: Restated = Arc::new(move |()| client_identity(&stating));
+            #[cfg(not(exchange))]
+            let refused_host = refused_host(&host);
             let signals = WebSignals::new(host.clone(), durable, Arc::clone(&notify));
             let member = |name: &str| {
                 Reflect::get(&host, &JsValue::from_str(name))
@@ -598,16 +642,26 @@ mod browser {
                 notify,
             )
             .with_signals(Arc::new(signals));
+            #[cfg(exchange)]
             let env = match jar {
                 Some(cell) => env.with_jar_cell(cell),
                 None => env,
             };
-            let mut env = match presented {
+            #[cfg(exchange)]
+            let env = match presented {
                 Some(presented) => env.stating_presentation(presented),
                 None => env,
             };
-            env.restated = Some(restated);
-            env.server_trust = trusted;
+            let mut env = env;
+            #[cfg(exchange)]
+            {
+                env.restated = Some(restated);
+                env.server_trust = trusted;
+            }
+            #[cfg(not(exchange))]
+            {
+                env.refused_host = refused_host;
+            }
             env.client = client;
             // A source that throws or answers anything but text names none.
             let env = env.with_locale(move || {

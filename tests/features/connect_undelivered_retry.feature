@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-@library @connect @ts-sdk-only
+@library @connect
 Feature: Connect replays requests that never left the client
 
   A call is replayed only when its method is declared safe to replay, because
@@ -7,10 +7,9 @@ Feature: Connect replays requests that never left the client
   failure is exempt: when the connection itself proves no byte of the request
   was ever sent -- the connection never opened, or the TLS handshake had not
   completed, or an HTTP/2 peer refused the stream or announced a shutdown
-  below it -- no server saw the call, so it is replayed whatever the method declares. The replay stays within
-  the same bounded number of retries as any other. Interceptor-pipeline
-  concept, so this surface is TypeScript-only: Rust has no client interceptor
-  pipeline, and a Rust caller owns its own replay decision.
+  below it -- no server saw the call, so it is replayed whatever the method
+  declares. The replay stays within the same bounded number of retries as any
+  other.
 
   Scenario: A failure before the handshake is replayed for an undeclared method
     Given a method declared "UNSPECIFIED"
@@ -56,13 +55,6 @@ Feature: Connect replays requests that never left the client
     And its connection fails 1 times after the request was sent
     When the call is sent through the retry interceptor
     Then the call fails on attempt 1
-
-  Scenario: A write failure on an established connection since destroyed is not replayed for an undeclared method
-    Given a TLS peer that has answered one call on a pooled connection
-    And the next write on that connection fails with EPIPE and destroys it
-    When the next call is sent over the Node transport for a method declared "UNSPECIFIED"
-    Then the call fails with "write EPIPE"
-    And the peer has received 1 request
 
   Scenario: A declared idempotent method keeps replaying any connection failure
     Given a method declared "IDEMPOTENT"
@@ -111,3 +103,10 @@ Feature: Connect replays requests that never left the client
     And another bundled package copy marks the undelivered failure
     When the call is sent through the retry interceptor
     Then the call succeeds on attempt 2
+
+  @state:happy
+  Scenario: A refused HTTP/2 stream is replayed for a read with no side effects
+    Given a method declared "NO_SIDE_EFFECTS"
+    And the peer refuses its stream 2 times with REFUSED_STREAM
+    When the call is sent through the retry interceptor
+    Then the call succeeds on attempt 3

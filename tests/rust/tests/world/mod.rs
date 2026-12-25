@@ -522,15 +522,9 @@ impl std::fmt::Debug for StreamKeepaliveWorld {
     }
 }
 
-/// The rotation machine under test and the actions it has returned so far.
-/// Events are plain strings whose id doubles as their dedupe key.
-#[derive(cucumber::World)]
+/// The consumer of a rotating stream opened through the SDK call entry.
+#[derive(cucumber::World, Default)]
 pub struct StreamRotationWorld {
-    pub machine: api_bones_stream::RotationMachine<String>,
-    /// Frames the old stream has already received and the machine has not been shown.
-    pub buffered: Arc<Mutex<Vec<api_bones_stream::RotationFrame<String>>>>,
-    pub log: Vec<api_bones_stream::RotationAction<String>>,
-    /// The consumer driving the shipped `rotating_stream` through a scripted open function.
     pub consumer: Consumer,
     /// Refusals recorded by attempt steps and not yet asserted.
     pub refusals: brefwiz_cucumber_steps::Refusals,
@@ -540,11 +534,54 @@ brefwiz_cucumber_steps::refusal_ledger!(StreamRotationWorld, refusals);
 
 pub type WatchItem = Result<api_bones_contract_rust::WatchEvent, String>;
 
-/// A stream of what the consumer's open function returns.
-pub type WatchStream = std::pin::Pin<Box<dyn futures_util::Stream<Item = WatchItem> + Send>>;
+/// What a scripted stream of the consumer's open function yields.
+pub type LegItem = Result<api_bones_contract_rust::WatchEvent, connectrpc::ConnectError>;
+
+/// What the consumer reads off the call entry.
+pub type WatchStream = futures_util::stream::BoxStream<
+    'static,
+    Result<api_bones_contract_rust::WatchEvent, api_bones_sdk::Error>,
+>;
+
+/// A runtime of the scenario's own, whose clock moves only as far as a step
+/// takes it, whatever runtime the scenario itself runs on.
+pub struct VirtualClock(Option<tokio::runtime::Runtime>);
+
+impl Default for VirtualClock {
+    fn default() -> Self {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .expect("a paused runtime starts");
+        Self(Some(runtime))
+    }
+}
+
+impl VirtualClock {
+    /// Run the future `work` returns to completion on the scenario's runtime.
+    pub fn run<T: Send, F: Future<Output = T>>(&self, work: impl FnOnce() -> F + Send) -> T {
+        let runtime = self.0.as_ref().expect("the runtime lives until drop");
+        std::thread::scope(|scope| scope.spawn(|| runtime.block_on(work())).join())
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    }
+}
+
+impl Drop for VirtualClock {
+    fn drop(&mut self) {
+        // The scenario is dropped inside the runner's runtime, where a runtime
+        // cannot block on its own shutdown.
+        if let Some(runtime) = self.0.take() {
+            runtime.shutdown_background();
+        }
+    }
+}
+
+/// The stream control header one send carried, if any.
+pub type SentHeader = Option<(String, String)>;
 
 /// A consumer whose open function counts its calls, records the header each
-/// request carries and returns scripted streams, first the stream the
+/// send carries and returns scripted streams, first the stream the
 /// consumer reads and then its replacement.
 #[derive(Default)]
 pub struct Consumer {
@@ -555,33 +592,27 @@ pub struct Consumer {
     /// Whether the compiler lets the response type open through
     /// `rotating_stream`.
     pub client_accepts: bool,
-    /// One entry per open call `rotating_stream` made: the header its request
-    /// carried.
-    pub opens: Arc<Mutex<Vec<(String, String)>>>,
-    /// Feeds the first stream.
-    pub first: Option<tokio::sync::mpsc::UnboundedSender<WatchItem>>,
-    /// Feeds the replacement stream.
-    pub replacement: Option<tokio::sync::mpsc::UnboundedSender<WatchItem>>,
+    /// One entry per open the call entry made: the stream control header the
+    /// send carried, if any.
+    pub opens: Arc<Mutex<Vec<SentHeader>>>,
+    pub clock: Arc<VirtualClock>,
+    /// When the stream was opened: the zero of the scenario's times.
+    pub opened_at: Option<tokio::time::Instant>,
+    /// Feeds the first stream, until it is ended.
+    pub first: Option<tokio::sync::mpsc::UnboundedSender<LegItem>>,
+    /// Feeds the replacement stream, until it is ended.
+    pub replacement: Option<tokio::sync::mpsc::UnboundedSender<LegItem>>,
+    /// Set once the client drops the first stream.
+    pub first_closed: Arc<std::sync::atomic::AtomicBool>,
+    /// Set once the client drops the replacement stream.
+    pub replacement_closed: Arc<std::sync::atomic::AtomicBool>,
     /// What the consumer reads, when its response type is declared.
     pub stream: Option<WatchStream>,
-    /// The ids of the events the consumer has received.
-    pub received: Vec<String>,
-}
-
-impl Default for StreamRotationWorld {
-    fn default() -> Self {
-        let buffered: Arc<Mutex<Vec<api_bones_stream::RotationFrame<String>>>> = Arc::default();
-        let taken = buffered.clone();
-        Self {
-            refusals: Default::default(),
-            machine: api_bones_stream::RotationMachine::with_buffered_old(move || {
-                std::mem::take(&mut *taken.lock().expect("buffer"))
-            }),
-            buffered,
-            log: Vec::new(),
-            consumer: Consumer::default(),
-        }
-    }
+    /// The id of each event the consumer has received, and whether the first
+    /// stream was already closed when it arrived.
+    pub received: Vec<(String, bool)>,
+    /// The consumer's stream has ended.
+    pub ended: bool,
 }
 
 impl std::fmt::Debug for StreamRotationWorld {
@@ -655,6 +686,11 @@ pub struct SeenListRequest {
     pub if_none_match: String,
 }
 
+/// Set for the pass of a feature whose steps call the SDK core's raw entries in
+/// place of the Rust Layer 2.
+pub static THROUGH_RAW_ENTRIES: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// A list-only service, the client that pages it and what they returned.
 #[derive(cucumber::World)]
 #[world(init = Self::new)]
@@ -676,6 +712,8 @@ pub struct UnbatchedPagingWorld {
     /// Set once the identity source of the client stops answering.
     pub source_down: Arc<std::sync::atomic::AtomicBool>,
     pub walk_failure: Option<api_bones_page::PageError>,
+    /// The failure of a walk made through the raw list entry.
+    pub raw_failure: Option<api_bones_sdk::Error>,
     /// Refusals recorded by attempt steps and not yet asserted.
     pub refusals: brefwiz_cucumber_steps::Refusals,
 }
@@ -709,6 +747,7 @@ impl UnbatchedPagingWorld {
             replayed: 0,
             source_down: Arc::default(),
             walk_failure: None,
+            raw_failure: None,
         }
     }
 }
@@ -2005,6 +2044,56 @@ brefwiz_cucumber_steps::refusal_ledger!(CallRefusalWorld, refusals);
 impl std::fmt::Debug for CallRefusalWorld {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CallRefusalWorld").finish_non_exhaustive()
+    }
+}
+
+/// The raw client of a scenario, and what its one call answered: the message
+/// of a unary call, or every message of a stream.
+#[derive(Default, cucumber::World)]
+pub struct RawCallWorld {
+    pub client: Option<api_bones_connect_l2::raw::RawClient>,
+    pub outcome: Option<Result<Vec<bytes::Bytes>, api_bones_sdk::Error>>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
+}
+
+brefwiz_cucumber_steps::refusal_ledger!(RawCallWorld, refusals);
+
+impl std::fmt::Debug for RawCallWorld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RawCallWorld").finish_non_exhaustive()
+    }
+}
+
+/// When each call reached a server.
+pub type Arrivals = Arc<Mutex<Vec<std::time::Instant>>>;
+
+/// One client's env, the servers it calls, and how its calls ended.
+#[derive(Default, cucumber::World)]
+pub struct RetryBudgetWorld {
+    pub env: Option<api_bones_sdk::call::CallEnv>,
+    pub first: Arrivals,
+    pub first_url: String,
+    pub second: Arrivals,
+    pub second_url: String,
+    pub waiting: Option<tokio::task::JoinHandle<Result<(), api_bones_sdk::Error>>>,
+    pub outcomes: Vec<Result<(), api_bones_sdk::Error>>,
+    /// The throttle retry transport of the waiting call.
+    pub transport:
+        Option<api_bones::connect::ThrottleRetryTransport<api_bones_transport::HttpTransport>>,
+    /// The retry state of the waiting call's throttle retry transport.
+    pub retry_state: Option<api_bones::connect::RetryState>,
+    /// The sends the first server had seen before the When.
+    pub earlier_sends: usize,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
+}
+
+brefwiz_cucumber_steps::refusal_ledger!(RetryBudgetWorld, refusals);
+
+impl std::fmt::Debug for RetryBudgetWorld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RetryBudgetWorld").finish_non_exhaustive()
     }
 }
 

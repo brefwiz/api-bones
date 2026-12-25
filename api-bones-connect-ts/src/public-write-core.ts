@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: MIT
 //
 // The caller's half of an anonymous public write, answered by the Rust core
-// through the wasm this package ships in `dist/core`. Only loading and the
+// through the wasm this package ships in `dist/core/web`. Only loading and the
 // `bones.sdk.v1` field encoding live here.
 
 import { BinaryReader, BinaryWriter } from "@bufbuild/protobuf/wire";
 
-type Core = (typeof import("./core/api_bones_connect_l2.js"))["api_bones__public_write"];
+type Core = (typeof import("./core/web/api_bones_connect_l2.js"))["api_bones__public_write"];
 
 let loading: Promise<Core> | undefined;
 
 function load(): Promise<Core> {
   loading ??= (async () => {
-    const module = await import("./core/api_bones_connect_l2.js");
+    const module = await import("./core/web/api_bones_connect_l2.js");
     if (typeof process !== "undefined" && process.versions?.node) {
       // A variable specifier, so a browser bundle does not resolve a Node module.
       const specifier = "node:fs/promises";
@@ -20,7 +20,7 @@ function load(): Promise<Core> {
         /* @vite-ignore */ /* webpackIgnore: true */ specifier
       );
       await module.default({
-        module_or_path: await fs.readFile(new URL("./core/api_bones_connect_l2_bg.wasm", import.meta.url)),
+        module_or_path: await fs.readFile(new URL("./core/web/api_bones_connect_l2_bg.wasm", import.meta.url)),
       });
     } else {
       await module.default();

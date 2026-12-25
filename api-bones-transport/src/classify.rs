@@ -285,6 +285,26 @@ pub fn reach_of(error: &(dyn Error + 'static)) -> Reach {
     }
 }
 
+/// Whether `error` carries a reset of the connection itself (a TCP RST), as
+/// opposed to a peer closing it in order or ending one stream.
+#[must_use]
+pub fn connection_reset(error: &(dyn Error + 'static)) -> bool {
+    let reset = |io: &std::io::Error| io.kind() == std::io::ErrorKind::ConnectionReset;
+    let mut current: Option<&(dyn Error + 'static)> = Some(error);
+    while let Some(link) = current {
+        if link.downcast_ref::<std::io::Error>().is_some_and(reset)
+            || link
+                .downcast_ref::<h2::Error>()
+                .and_then(h2::Error::get_io)
+                .is_some_and(reset)
+        {
+            return true;
+        }
+        current = link.source();
+    }
+    false
+}
+
 fn has_elapsed_source(error: &(dyn Error + 'static)) -> bool {
     let mut current = error.source();
     while let Some(link) = current {
@@ -489,5 +509,44 @@ mod tests {
         let chain = connectrpc::ConnectError::internal("x")
             .with_source(connectrpc::ConnectError::unavailable("y"));
         assert_eq!(reach_of(&chain), Reach::Answered);
+    }
+
+    #[derive(Debug)]
+    struct Caused(std::io::Error);
+
+    impl std::fmt::Display for Caused {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("caused")
+        }
+    }
+
+    impl Error for Caused {
+        fn source(&self) -> Option<&(dyn Error + 'static)> {
+            Some(&self.0)
+        }
+    }
+
+    #[test]
+    fn a_reset_is_found_anywhere_in_the_chain() {
+        let reset = || std::io::Error::from(std::io::ErrorKind::ConnectionReset);
+        assert!(connection_reset(&reset()));
+        assert!(connection_reset(&Caused(reset())));
+        assert!(connection_reset(
+            &connectrpc::ConnectError::unavailable("x").with_source(Caused(reset()))
+        ));
+    }
+
+    #[test]
+    fn another_failure_is_not_a_connection_reset() {
+        for kind in [
+            std::io::ErrorKind::BrokenPipe,
+            std::io::ErrorKind::ConnectionAborted,
+            std::io::ErrorKind::UnexpectedEof,
+        ] {
+            assert!(!connection_reset(&Caused(kind.into())), "{kind:?}");
+        }
+        assert!(!connection_reset(&connectrpc::ConnectError::unavailable(
+            "connection reset by peer"
+        )));
     }
 }

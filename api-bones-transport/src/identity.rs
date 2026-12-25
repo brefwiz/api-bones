@@ -11,6 +11,7 @@
 //! module hands over. Only what a TLS stack cannot know is decided here: that
 //! the leaf carries exactly one URI SAN and that it is the expected peer's ID.
 
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
 use std::collections::BTreeSet;
 
 use api_bones::connect::{ErrorInfo, LocalPeerRefusal, with_error_info};
@@ -266,6 +267,7 @@ pub(crate) fn presented_uri(chain: &[Vec<u8>]) -> Result<String, Refusal> {
 
 /// Admits a presented chain as [`admits`] does for any one of `expected`; an
 /// empty set admits none.
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
 pub(crate) fn admits_any(chain: &[Vec<u8>], expected: &BTreeSet<String>) -> Result<(), Refusal> {
     expected
         .iter()
@@ -276,7 +278,10 @@ pub(crate) fn admits_any(chain: &[Vec<u8>], expected: &BTreeSet<String>) -> Resu
 
 /// Whether `certificate` (DER) may name a SPIFFE ID: any of its URI
 /// subjectAltNames is one, or its names cannot be read.
-#[cfg(feature = "operator-credential")]
+#[cfg(all(
+    feature = "operator-credential",
+    any(not(target_arch = "wasm32"), feature = "node-exchange")
+))]
 pub(crate) fn may_name_spiffe_id(certificate: &[u8]) -> bool {
     let Ok((_, cert)) = X509Certificate::from_der(certificate) else {
         return true;
@@ -291,6 +296,7 @@ pub(crate) fn may_name_spiffe_id(certificate: &[u8]) -> bool {
 }
 
 /// The SPIFFE ID `leaf` presents: its one URI subjectAltName.
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
 pub(crate) fn spiffe_id_of(leaf: &[u8]) -> Option<String> {
     let (_, cert) = X509Certificate::from_der(leaf).ok()?;
     let san = cert.subject_alternative_name().ok()??;

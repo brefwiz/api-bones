@@ -3,6 +3,7 @@
 //! call's one deadline, the env's cookie jar and its client identity. And what
 //! is recorded of that send on the wire.
 
+#[cfg(exchange)]
 use std::any::TypeId;
 use std::fmt;
 use std::pin::Pin;
@@ -12,24 +13,32 @@ use std::task::{Context, Poll};
 use api_bones::connect::SendsThrough;
 use api_bones_batch::{BONES_LIST_CACHE, CREDENTIAL_HEADERS, Credential, HeaderPair};
 use api_bones_page::ListMetadata;
-#[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+#[cfg(target_arch = "wasm32")]
+use api_bones_transport::HostFetch;
+#[cfg(all(exchange, feature = "wasm", target_arch = "wasm32"))]
 use api_bones_transport::ServerTrust;
 #[cfg(not(target_arch = "wasm32"))]
 use api_bones_transport::identity::unidentified_refusal;
+use api_bones_transport::{Background, Deadline};
+#[cfg(exchange)]
 use api_bones_transport::{
-    Background, ClientPresentation, CookieJar, Deadline, HttpTransport, PeerPin, WireErrorCode,
-    WireFacts, WireRecorder, stream_was_reset, wire_facts,
+    ClientPresentation, CookieJar, HttpTransport, PeerPin, stream_was_reset,
 };
+use api_bones_transport::{WireErrorCode, WireFacts, WireRecorder, wire_facts};
 use bytes::Bytes;
+use connectrpc::ConnectError;
+use connectrpc::ErrorCode;
 use connectrpc::client::{BoxFuture, CallOptions, ClientBody, ClientTransport};
-use connectrpc::{ConnectError, ErrorCode};
 use http::header::{ACCEPT_LANGUAGE, HeaderName, HeaderValue, IF_NONE_MATCH};
 use http::{Request, Response};
 use http_body::{Body, Frame, SizeHint};
 
-use super::{peers, refusal};
+#[cfg(exchange)]
+use super::peers;
+use super::refusal;
 use crate::baggage;
-use crate::error::{CALL_BUDGET_ELAPSED, CANCELED, Error, sdk_refusal, with_sdk_wire};
+use crate::error::with_sdk_wire;
+use crate::error::{CALL_BUDGET_ELAPSED, CANCELED, Error, sdk_refusal};
 
 /// The headers only the call itself writes; a credential naming one is refused.
 const CALL_HEADERS: [&str; 4] = ["traceparent", "tracestate", "baggage", "accept-language"];
@@ -123,15 +132,13 @@ impl AttemptWire {
         non_connect.then(|| facts.clone())
     }
 
-    /// `error`, the one a call ends with, with the facts of this send: those of
-    /// the abandoned send for the core's own `canceled` and budget refusals,
-    /// those of a failed response body otherwise.
-    pub(crate) fn delivered(&self, error: ConnectError) -> ConnectError {
-        if refusal::is(&error, CANCELED) || refusal::is(&error, CALL_BUDGET_ELAPSED) {
-            self.abandoned(error)
-        } else {
-            self.attach(error)
-        }
+    /// Whether the response began and its body then failed.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn body_failed(&self) -> bool {
+        self.body
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
     }
 
     /// The send answered with an error of its own, so it was not abandoned:
@@ -150,6 +157,19 @@ impl AttemptWire {
     }
 }
 
+impl AttemptWire {
+    /// `error`, the one a call ends with, with the facts of this send: those of
+    /// the abandoned send for the core's own `canceled` and budget refusals,
+    /// those of a failed response body otherwise.
+    pub(crate) fn delivered(&self, error: ConnectError) -> ConnectError {
+        if refusal::is(&error, CANCELED) || refusal::is(&error, CALL_BUDGET_ELAPSED) {
+            self.abandoned(error)
+        } else {
+            self.attach(error)
+        }
+    }
+}
+
 /// The record of the latest send of a call: the one a delivered failure came
 /// from. The record of a send that was replayed is let go.
 #[derive(Default, Debug)]
@@ -158,7 +178,7 @@ pub(crate) struct LatestAttempt(Mutex<AttemptWire>);
 impl LatestAttempt {
     /// `attempt` is now the latest send.
     pub(crate) fn sending(&self, attempt: &Attempt) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = attempt.wire.clone();
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = attempt.carried.wire.clone();
     }
 
     /// `canceled`, with the facts of the latest send when it was abandoned.
@@ -176,6 +196,25 @@ impl LatestAttempt {
     }
 }
 
+/// What a send carries beside its headers, the same in the [`Attempt`] and in
+/// the transport it wraps.
+#[derive(Clone)]
+struct Carried {
+    deadline: Option<Deadline>,
+    #[cfg(exchange)]
+    jar: Option<CookieJar>,
+    #[cfg(exchange)]
+    presentation: Option<ClientPresentation>,
+    #[cfg(all(exchange, feature = "wasm", target_arch = "wasm32"))]
+    server_trust: Option<Arc<ServerTrust>>,
+    #[cfg(exchange)]
+    pin: Option<PeerPin>,
+    background: bool,
+    #[cfg(target_arch = "wasm32")]
+    host_fetch: Option<HostFetch>,
+    wire: AttemptWire,
+}
+
 /// One send of a call, handed to the caller's fetch closure.
 ///
 /// The headers are the credential read just before this send, `traceparent`
@@ -189,14 +228,7 @@ impl LatestAttempt {
 #[derive(Clone)]
 pub struct Attempt {
     headers: Vec<HeaderPair>,
-    deadline: Option<Deadline>,
-    jar: Option<CookieJar>,
-    presentation: Option<ClientPresentation>,
-    #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
-    server_trust: Option<Arc<ServerTrust>>,
-    pin: Option<PeerPin>,
-    background: bool,
-    wire: AttemptWire,
+    carried: Carried,
 }
 
 /// Names the headers and shows no credential: the values of the credential
@@ -221,14 +253,18 @@ impl fmt::Debug for Attempt {
                 }
             })
             .collect();
-        f.debug_struct("Attempt")
+        let mut shown = f.debug_struct("Attempt");
+        shown
             .field("headers", &headers)
-            .field("deadline", &self.deadline)
-            .field("jar", &self.jar)
-            .field("presentation", &self.presentation)
-            .field("pin", &self.pin)
-            .field("background", &self.background)
-            .field("wire", &self.wire)
+            .field("deadline", &self.carried.deadline);
+        #[cfg(exchange)]
+        shown
+            .field("jar", &self.carried.jar)
+            .field("presentation", &self.carried.presentation)
+            .field("pin", &self.carried.pin);
+        shown
+            .field("background", &self.carried.background)
+            .field("wire", &self.carried.wire)
             .finish()
     }
 }
@@ -243,8 +279,8 @@ impl Attempt {
         credential: Credential,
         trace: &[HeaderPair],
         deadline: Option<Deadline>,
-        jar: Option<CookieJar>,
-        presentation: Option<ClientPresentation>,
+        #[cfg(exchange)] jar: Option<CookieJar>,
+        #[cfg(exchange)] presentation: Option<ClientPresentation>,
     ) -> Result<Self, ConnectError> {
         let mut headers = credential.headers;
         if headers.iter().any(|(name, _)| {
@@ -259,14 +295,21 @@ impl Attempt {
         headers.extend_from_slice(trace);
         Ok(Self {
             headers,
-            deadline,
-            jar,
-            presentation,
-            #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
-            server_trust: None,
-            pin: None,
-            background: false,
-            wire: AttemptWire::default(),
+            carried: Carried {
+                deadline,
+                #[cfg(exchange)]
+                jar,
+                #[cfg(exchange)]
+                presentation,
+                #[cfg(all(exchange, feature = "wasm", target_arch = "wasm32"))]
+                server_trust: None,
+                #[cfg(exchange)]
+                pin: None,
+                background: false,
+                #[cfg(target_arch = "wasm32")]
+                host_fetch: None,
+                wire: AttemptWire::default(),
+            },
         })
     }
 
@@ -280,21 +323,29 @@ impl Attempt {
     }
 
     /// This send held to the server trust of its env, when there is one.
-    #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+    #[cfg(all(exchange, feature = "wasm", target_arch = "wasm32"))]
     pub(crate) fn under(mut self, server_trust: Option<Arc<ServerTrust>>) -> Self {
-        self.server_trust = server_trust;
+        self.carried.server_trust = server_trust;
         self
     }
 
     /// This send pinned to the peers its credential declares.
+    #[cfg(exchange)]
     pub(crate) fn pinned(mut self, pin: Option<PeerPin>) -> Self {
-        self.pin = pin;
+        self.carried.pin = pin;
         self
     }
 
     /// This send marked as one nobody waits for, when `background`.
     pub(crate) fn background(mut self, background: bool) -> Self {
-        self.background = background;
+        self.carried.background = background;
+        self
+    }
+
+    /// This send made with the caller's own `fetch`, when it has one.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn fetching(mut self, fetch: Option<HostFetch>) -> Self {
+        self.carried.host_fetch = fetch;
         self
     }
 
@@ -315,6 +366,13 @@ impl Attempt {
         self
     }
 
+    /// This send with the header `name`, lower-case.
+    pub(super) fn with_header(mut self, name: &str, value: &str) -> Self {
+        self.headers
+            .push((name.to_owned(), value.as_bytes().to_vec()));
+        self
+    }
+
     /// The headers this send carries, names lower-case.
     #[must_use]
     pub fn headers(&self) -> &[HeaderPair] {
@@ -325,7 +383,7 @@ impl Attempt {
     /// states no budget to the server.
     #[must_use]
     pub fn deadline(&self) -> Option<Deadline> {
-        self.deadline
+        self.carried.deadline
     }
 
     /// The headers of this send as the generated client's call options.
@@ -351,14 +409,7 @@ impl Attempt {
     pub fn transport<T: ClientTransport + SendsThrough>(&self, inner: T) -> WithCall<T> {
         WithCall {
             inner,
-            deadline: self.deadline,
-            jar: self.jar.clone(),
-            presentation: self.presentation.clone(),
-            #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
-            server_trust: self.server_trust.clone(),
-            pin: self.pin.clone(),
-            background: self.background,
-            wire: self.wire.clone(),
+            carried: self.carried.clone(),
         }
     }
 }
@@ -384,14 +435,7 @@ impl Attempt {
 #[derive(Clone)]
 pub struct WithCall<T> {
     inner: T,
-    deadline: Option<Deadline>,
-    jar: Option<CookieJar>,
-    presentation: Option<ClientPresentation>,
-    #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
-    server_trust: Option<Arc<ServerTrust>>,
-    pin: Option<PeerPin>,
-    background: bool,
-    wire: AttemptWire,
+    carried: Carried,
 }
 
 impl<T: ClientTransport + SendsThrough> ClientTransport for WithCall<T>
@@ -409,7 +453,8 @@ where
         if let Some(refusal) = foreign_to_the_fleet(&self.inner, request.uri()) {
             return Box::pin(std::future::ready(Err(refusal)));
         }
-        if let Some(pin) = &self.pin {
+        #[cfg(exchange)]
+        if let Some(pin) = &self.carried.pin {
             if TypeId::of::<T>() != TypeId::of::<HttpTransport>() {
                 return Box::pin(std::future::ready(Err(peers::unanchored(
                     "the credential names its peers and the transport cannot verify them",
@@ -417,8 +462,8 @@ where
             }
             request.extensions_mut().insert(pin.clone());
         }
-        #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
-        if let Some(server_trust) = &self.server_trust {
+        #[cfg(all(exchange, feature = "wasm", target_arch = "wasm32"))]
+        if let Some(server_trust) = &self.carried.server_trust {
             if TypeId::of::<T>() != TypeId::of::<HttpTransport>() {
                 return Box::pin(std::future::ready(Err(sdk_refusal(
                     "the env states a server trust and the transport cannot hold to it",
@@ -428,21 +473,30 @@ where
                 .extensions_mut()
                 .insert(ServerTrust::clone(server_trust));
         }
-        if let Some(deadline) = self.deadline {
+        if let Some(deadline) = self.carried.deadline {
             request.extensions_mut().insert(deadline);
         }
-        if let Some(jar) = &self.jar {
+        #[cfg(exchange)]
+        if let Some(jar) = &self.carried.jar {
             request.extensions_mut().insert(jar.clone());
         }
-        if let Some(presentation) = &self.presentation {
+        #[cfg(exchange)]
+        if let Some(presentation) = &self.carried.presentation {
             request.extensions_mut().insert(presentation.clone());
         }
-        if self.background {
+        if self.carried.background {
             request.extensions_mut().insert(Background);
         }
-        request.extensions_mut().insert(self.wire.recorder.clone());
-        let failure = Arc::clone(&self.wire.body);
-        let hop = Arc::clone(&self.wire.hop);
+        #[cfg(target_arch = "wasm32")]
+        if let Some(fetch) = &self.carried.host_fetch {
+            request.extensions_mut().insert(fetch.clone());
+        }
+        request
+            .extensions_mut()
+            .insert(self.carried.wire.recorder.clone());
+        #[cfg(exchange)]
+        let failure = Arc::clone(&self.carried.wire.body);
+        let hop = Arc::clone(&self.carried.wire.hop);
         let sent = self.inner.send(request);
         Box::pin(async move {
             sent.await.map_err(send_failure).map(|response| {
@@ -454,6 +508,7 @@ where
                 }
                 response.map(|inner| RecordedBody {
                     inner: Box::pin(inner),
+                    #[cfg(exchange)]
                     failure,
                 })
             })
@@ -486,6 +541,7 @@ fn send_failure<E: std::error::Error + Send + Sync + 'static>(error: E) -> Conne
 #[derive(Debug)]
 pub struct RecordedBody<B> {
     inner: Pin<Box<B>>,
+    #[cfg(exchange)]
     failure: Arc<Mutex<Option<BodyFailure>>>,
 }
 
@@ -502,6 +558,7 @@ where
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, B::Error>>> {
         let polled = self.inner.as_mut().poll_frame(cx);
+        #[cfg(exchange)]
         if let Poll::Ready(Some(Err(error))) = &polled {
             *self.failure.lock().unwrap_or_else(PoisonError::into_inner) = Some((
                 wire_facts(error).cloned(),
@@ -747,7 +804,7 @@ mod tests {
         const PUBLIC: &str = "https://api.example.com/pkg.Service/Method";
         let to = |url: &str| Request::post(url).body(empty()).expect("request");
         let mut presenting = attempt(&[]);
-        presenting.presentation = Some(crate::call::peers::tests::presentation(&[]));
+        presenting.carried.presentation = Some(crate::call::peers::tests::presentation(&[]));
         for sent in [attempt(&[]), presenting] {
             let recorder = Recorder::default();
             let refused = sent
@@ -846,7 +903,7 @@ mod tests {
     #[tokio::test]
     async fn the_transport_puts_the_envs_cookie_jar_on_the_request() {
         let mut sent = attempt_with(&[], false);
-        sent.jar = Some(CookieJar::new("https://app.example.com").expect("origin"));
+        sent.carried.jar = Some(CookieJar::new("https://app.example.com").expect("origin"));
         let recorder = Recorder::default();
         for sent in [sent, attempt_with(&[], false)] {
             let body: ClientBody = Empty::<Bytes>::new()
@@ -1130,7 +1187,7 @@ mod tests {
                 .is_err(),
             "nothing answers"
         );
-        let error = Error::from(sent.wire.abandoned(refusal::canceled()));
+        let error = Error::from(sent.carried.wire.abandoned(refusal::canceled()));
         assert_eq!(error.code, crate::CANCELED);
         let facts = error.wire().expect("facts");
         assert_eq!(facts.remote, Some(addr));

@@ -4,6 +4,8 @@
 
 use std::sync::Arc;
 
+use api_bones_rt::MaybeSend;
+
 use crate::key::CallHeaders;
 use crate::results::BatchResults;
 use crate::wire::{BatchFn, Explicit, Wire};
@@ -39,9 +41,9 @@ pub async fn run_items<Tmpl, I, T>(
     headers: &CallHeaders,
 ) -> BatchResults<T>
 where
-    Tmpl: Clone,
-    I: Clone + PartialEq,
-    T: Clone,
+    Tmpl: Clone + MaybeSend,
+    I: Clone + PartialEq + MaybeSend,
+    T: Clone + MaybeSend,
 {
     let sizes: Vec<usize> = items.iter().map(spec.item_bytes).collect();
     let explicit = Explicit {

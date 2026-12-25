@@ -1,24 +1,18 @@
 // SPDX-License-Identifier: MIT
-//! One client's wire: credential checks, admission, the chunk send and the
-//! explicit batch call.
+//! One client's wire: admission, the chunk send and the explicit batch call.
 
-use std::future::Future;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
-use api_bones::connect::{Idempotency, fetch_with_retry, retries_for};
-use api_bones_rt::{BoxFuture, Instant};
+use api_bones_rt::{BoxFuture, Instant, MaybeSend};
 use connectrpc::ConnectError;
 use connectrpc::client::CallOptions;
-use tracing::Instrument as _;
 
 use crate::admit::Admission;
-use crate::chunk::{self, element_bytes};
+use crate::chunk::{self, delimited_bytes};
 use crate::item_error;
-use crate::key::{
-    CallHeaders, Credential, CredentialAsk, CredentialGuard, CredentialSource, QueueKey,
-};
-use crate::refresh::{RefreshFlights, Refreshed};
-use crate::span::{self, BatchRecord, Observer, Outcome};
+use crate::key::{CallHeaders, CredentialGuard, CredentialSource, QueueKey};
+use crate::lane::{CredentialLane, Lane, Rpc, SendFn};
+use crate::span::{BatchRecord, Completion, Observer, Outcome};
 
 /// A boxed future: sendable natively, not `Send` on `wasm32`.
 pub type Boxed<T> = BoxFuture<'static, T>;
@@ -28,73 +22,27 @@ pub type Boxed<T> = BoxFuture<'static, T>;
 /// single's request message of a message-item batch, echoed positionally.
 pub type WireResults<K, R> = Vec<(K, Result<R, ConnectError>)>;
 
-/// Sends one batch RPC: the template, the elements to put in it, the call
-/// options.
+/// Sends one batch RPC: the template, the elements to put in it, what the lane
+/// sends the attempt with.
 #[cfg(not(target_arch = "wasm32"))]
-pub type BatchFn<Tmpl, K, R> = Arc<
-    dyn Fn(Tmpl, Vec<K>, CallOptions) -> Boxed<Result<WireResults<K, R>, ConnectError>>
-        + Send
-        + Sync,
->;
-/// Sends one batch RPC: the template, the elements to put in it, the call
-/// options.
+pub type BatchFn<Tmpl, K, R, A = CallOptions> =
+    Arc<dyn Fn(Tmpl, Vec<K>, A) -> Boxed<Result<WireResults<K, R>, ConnectError>> + Send + Sync>;
+/// Sends one batch RPC: the template, the elements to put in it, what the lane
+/// sends the attempt with.
 #[cfg(target_arch = "wasm32")]
-pub type BatchFn<Tmpl, K, R> =
-    Arc<dyn Fn(Tmpl, Vec<K>, CallOptions) -> Boxed<Result<WireResults<K, R>, ConnectError>>>;
+pub type BatchFn<Tmpl, K, R, A = CallOptions> =
+    Arc<dyn Fn(Tmpl, Vec<K>, A) -> Boxed<Result<WireResults<K, R>, ConnectError>>>;
 
 /// Everything one client instance shares across its methods.
-pub struct Wire {
+pub struct Wire<L = CredentialLane> {
     pub(crate) admission: Admission,
-    pub(crate) credentials: Arc<dyn CredentialSource>,
     pub(crate) observer: Option<Observer>,
-    flights: RefreshFlights,
-}
-
-/// The credential one call sends: what the source holds, or the one it renewed
-/// after the server refused the first. Remembers what the latest send carried,
-/// which is what a refusal refused.
-#[derive(Clone, Default)]
-pub(crate) struct Lease {
-    renewed: Arc<Mutex<Option<Credential>>>,
-    carried: Arc<Mutex<Option<Credential>>>,
-}
-
-impl Lease {
-    /// The credential for the next send: the renewed one the first time after a
-    /// renewal, otherwise the source's current one checked against `guard`.
-    pub(crate) async fn credential(
-        &self,
-        wire: &Wire,
-        guard: &CredentialGuard,
-    ) -> Result<Credential, ConnectError> {
-        let renewed = self
-            .renewed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        let credential = match renewed {
-            Some(credential) => credential,
-            None => wire.verify(guard).await?,
-        };
-        *self.carried.lock().unwrap_or_else(PoisonError::into_inner) = Some(credential.clone());
-        Ok(credential)
-    }
-
-    fn carried(&self) -> Option<Credential> {
-        self.carried
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-    }
-
-    fn renew(&self, credential: Credential) {
-        *self.renewed.lock().unwrap_or_else(PoisonError::into_inner) = Some(credential);
-    }
+    pub(crate) lane: L,
 }
 
 /// One batch request about to be sent.
-pub(crate) struct ChunkCall<'a> {
-    pub guard: &'a CredentialGuard,
+pub(crate) struct ChunkCall<'a, L: Lane> {
+    pub caller: &'a L::Caller,
     pub queue: &'a QueueKey,
     pub rpc: &'static str,
     pub single: &'static str,
@@ -107,212 +55,82 @@ pub(crate) struct ChunkCall<'a> {
 }
 
 /// How an explicit batch is sent.
-pub(crate) struct Explicit<'a, Tmpl, K, R> {
+#[doc(hidden)]
+pub struct Explicit<'a, Tmpl, K, R, A = CallOptions> {
+    /// Full name of the batch RPC.
     pub rpc: &'static str,
+    /// Full name of the single RPC.
     pub single: &'static str,
-    pub batch: &'a BatchFn<Tmpl, K, R>,
+    /// Sends one batch request.
+    pub batch: &'a BatchFn<Tmpl, K, R, A>,
+    /// Encoded size of the template, with no elements.
     pub template_bytes: usize,
 }
 
-/// Completes every started wire span exactly once, including future drop.
-struct Completion {
-    span: tracing::Span,
-    observer: Option<Observer>,
-    record: BatchRecord,
-    finished: bool,
-}
-
-impl Completion {
-    fn finish(&mut self, item_errors: usize, outcome: Outcome) {
-        self.record.item_errors = item_errors;
-        self.record.outcome = outcome;
-        self.finished = true;
-        span::finish(&self.span, self.observer.as_ref(), &self.record);
+impl<L> std::fmt::Debug for Wire<L> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Wire").finish_non_exhaustive()
     }
 }
 
-impl Drop for Completion {
-    fn drop(&mut self) {
-        if !self.finished {
-            self.finish(0, Outcome::Cancelled);
-        }
-    }
-}
-
-impl Wire {
+impl Wire<CredentialLane> {
     pub(crate) fn new(credentials: Arc<dyn CredentialSource>, observer: Option<Observer>) -> Self {
         Self {
-            admission: Admission::default(),
-            credentials,
             observer,
-            flights: RefreshFlights::default(),
+            ..Self::over(CredentialLane::new(credentials))
         }
     }
+}
 
-    /// Runs `send`; when the server refused the credential that send carried,
-    /// the source is asked once to renew it, together with every other call
-    /// refused on the same credential, and `send` runs once more with the
-    /// renewed one.
-    ///
-    /// A renewal that speaks for another caller than `guard` captured, or a
-    /// source that cannot answer, fails the call closed: nothing more is sent.
-    /// A source with nothing newer, or a second refusal, ends the call with the
-    /// server's refusal. A call is sent at most twice.
-    pub(crate) async fn renewing<T, F, Fut>(
-        &self,
-        guard: &CredentialGuard,
-        mut send: F,
-    ) -> Result<T, ConnectError>
-    where
-        F: FnMut(Lease) -> Fut,
-        Fut: Future<Output = Result<T, ConnectError>>,
-    {
-        let lease = Lease::default();
-        let answer = send(lease.clone()).await;
-        let refused = match &answer {
-            Err(error) if item_error::refused_credential(&*self.credentials, error) => {
-                Some(error.clone())
-            }
-            _ => None,
-        };
-        let Some(refused) = refused else {
-            return answer;
-        };
-        // No send carried a credential: nothing renewable was refused.
-        let Some(held) = lease.carried() else {
-            return answer;
-        };
-        match self
-            .flights
-            .refresh(guard, &self.credentials, &held)
-            .await?
-        {
-            Refreshed::Replay(credential) => {
-                self.unpinned()?;
-                lease.renew(credential);
-                send(lease).await
-            }
-            Refreshed::Ended { error, .. } => Err(error.unwrap_or(refused)),
+impl<L> Wire<L> {
+    /// A wire that sends through `lane` and tells no observer.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn over(lane: L) -> Self {
+        Self {
+            admission: Admission::default(),
+            observer: None,
+            lane,
         }
     }
+}
 
-    /// Send one request of a single-call RPC under the renewing rule, then
-    /// check the credential still names the caller the call was started for.
-    /// `single` receives the request with the options the held credential
-    /// calls for; the call is retried once on a renewed credential.
-    pub(crate) async fn send_single<Req, T, S, Fut>(
-        &self,
-        guard: &CredentialGuard,
-        headers: &CallHeaders,
-        request: Req,
-        single: &S,
-    ) -> Result<T, ConnectError>
-    where
-        Req: Clone,
-        S: Fn(Req, CallOptions) -> Fut,
-        Fut: Future<Output = Result<T, ConnectError>>,
-    {
-        let response = self
-            .renewing(guard, move |lease| {
-                let request = request.clone();
-                async move {
-                    let credential = lease.credential(self, guard).await?;
-                    headers.validate(&credential.headers)?;
-                    single(request, headers.call_options(&credential.headers)?).await
-                }
-            })
-            .await;
-        self.verify(guard).await?;
-        response
-    }
-
-    /// The current credential, when its captured identity and required headers remain valid.
-    pub(crate) async fn verify(&self, guard: &CredentialGuard) -> Result<Credential, ConnectError> {
-        let credential = self.read().await?;
-        guard.verify(&credential)?;
-        Ok(credential)
-    }
-
-    /// The credential the source holds now. A source that cannot answer ends
-    /// the call as the fixed `unavailable` refusal; only a credential for a
-    /// different caller reads as a changed identity, and a source that
-    /// declares peers is refused.
-    pub(crate) async fn read(&self) -> Result<Credential, ConnectError> {
-        let credential = self
-            .credentials
-            .current(CredentialAsk::default())
-            .await
-            .map_err(|_| item_error::unanswered())?;
-        self.unpinned()?;
-        Ok(credential)
-    }
-
-    /// Refuses a source that declares peers, which this wire cannot verify.
-    fn unpinned(&self) -> Result<(), ConnectError> {
-        match self.credentials.peers() {
-            Some(_) => Err(item_error::peer_set_unanchored()),
-            None => Ok(()),
-        }
-    }
-
-    /// Send one batch request under a wire slot. The credential is re-read and
-    /// re-checked before every send or retry and before the answer is delivered.
+impl<L: Lane> Wire<L> {
+    /// Send one batch request under a wire slot, through the lane.
     ///
     /// The result holds one outcome per id, in `ids` order; an `Err` fails
     /// every position of the chunk.
-    pub(crate) async fn send_chunk<Tmpl: Clone, K: Clone + PartialEq, R>(
+    pub(crate) async fn send_chunk<Tmpl, K, R>(
         &self,
-        call: &ChunkCall<'_>,
-        batch: &BatchFn<Tmpl, K, R>,
+        call: &ChunkCall<'_, L>,
+        batch: &BatchFn<Tmpl, K, R, L::Attempt>,
         template: Tmpl,
         ids: Vec<K>,
-        headers: &CallHeaders,
-    ) -> Result<Vec<Result<R, ConnectError>>, ConnectError> {
+    ) -> Result<Vec<Result<R, ConnectError>>, ConnectError>
+    where
+        Tmpl: Clone + MaybeSend,
+        K: Clone + PartialEq + MaybeSend,
+        R: MaybeSend,
+    {
         let _slot = self.admission.acquire(call.queue).await?;
-        let credential = self.verify(call.guard).await?;
-        headers.validate(&credential.headers)?;
+        self.lane.ready(call.caller).await?;
         let begun = record(call, ids.len(), 0, Outcome::Ok);
-        let span = span::open(&begun);
-        let mut completion = Completion {
-            span: span.clone(),
-            observer: self.observer.clone(),
-            record: begun,
-            finished: false,
-        };
-        let (template, retry_ids) = (template, ids.clone());
-        // The call's own timeout bounds every retry wait: the batch ends as
-        // `deadline_exceeded` rather than sleeping past it.
-        let deadline = headers
-            .timeout_budget()
-            .and_then(|timeout| Instant::now().checked_add(timeout));
-        let answer = self
-            .renewing(call.guard, move |lease| {
-                let (template, ids) = (template.clone(), retry_ids.clone());
-                fetch_with_retry(
-                    move || {
-                        let template = template.clone();
-                        let ids = ids.clone();
-                        let lease = lease.clone();
-                        async move {
-                            let credential = lease.credential(self, call.guard).await?;
-                            let options = headers.call_options(&credential.headers)?;
-                            batch(template, ids, options).await
-                        }
-                    },
-                    retries_for(Idempotency::NoSideEffects),
-                    deadline,
-                )
-                .instrument(span.clone())
-            })
+        let mut completion = Completion::begin(begun, self.observer.clone());
+        let chunk = ids.clone();
+        let send: SendFn<'_, WireResults<K, R>, L::Attempt> =
+            Box::new(move |attempt| batch(template.clone(), chunk.clone(), attempt));
+        let answer = completion
+            .instrument(self.lane.run(call.caller, Rpc::Batch, send))
             .await;
-        if let Err(error) = self.verify(call.guard).await {
-            completion.finish(0, Outcome::Error);
-            return Err(error);
-        }
         let results = match answer {
             Ok(results) => results,
             Err(error) => {
-                completion.finish(0, Outcome::Error);
+                let outcome = if item_error::is_response_mismatch(&error) {
+                    Outcome::Mismatch
+                } else {
+                    Outcome::Error
+                };
+                completion.finish(0, outcome);
                 return Err(error);
             }
         };
@@ -332,75 +150,74 @@ impl Wire {
         Ok(outcomes)
     }
 
-    /// An explicit batch of ids: one outcome per input id, in input order.
-    ///
-    /// Ids are deduplicated, split into chunks and sent one chunk after the
-    /// other. The identity is checked before every chunk: once it changed,
-    /// every unsent chunk fails without being sent, and answers already
-    /// delivered stay.
-    pub(crate) async fn run_explicit<Tmpl: Clone, R: Clone>(
+    /// An explicit batch of ids sent as `caller`: one outcome per input id, in
+    /// input order. Ids are deduplicated; `tag_len` is the size of the tag of
+    /// the field they repeat in.
+    #[doc(hidden)]
+    pub async fn run_ids_as<Tmpl, R>(
         &self,
-        explicit: &Explicit<'_, Tmpl, String, R>,
+        explicit: &Explicit<'_, Tmpl, String, R, L::Attempt>,
         template: Tmpl,
         ids: &[String],
-        headers: &CallHeaders,
-    ) -> (Vec<Result<R, ConnectError>>, Option<CredentialGuard>) {
-        if ids.is_empty() {
-            return (Vec::new(), None);
-        }
+        tag_len: usize,
+        caller: &L::Caller,
+    ) -> Vec<Result<R, ConnectError>>
+    where
+        Tmpl: Clone + MaybeSend,
+        R: Clone + MaybeSend,
+    {
         let (distinct, positions) = chunk::dedup(ids);
-        let sizes: Vec<usize> = distinct.iter().map(|id| element_bytes(id)).collect();
-        self.run_elements(explicit, template, distinct, &sizes, &positions, headers)
+        let sizes: Vec<usize> = distinct
+            .iter()
+            .map(|id| delimited_bytes(tag_len, id.len()))
+            .collect();
+        self.run_elements(explicit, template, distinct, &sizes, &positions, caller)
             .await
     }
 
-    /// An explicit batch of message items: one outcome per input item, in
-    /// input order. Items are never deduplicated: every position is sent and
-    /// answered on its own. `sizes[i]` is the encoded size of item `i` as one
-    /// element of the request.
-    pub(crate) async fn run_items<Tmpl: Clone, K: Clone + PartialEq, R: Clone>(
+    /// An explicit batch of message items sent as `caller`: one outcome per
+    /// input item, in input order. Items are never deduplicated: every position
+    /// is sent and answered on its own. `sizes[i]` is the encoded size of item
+    /// `i` as one element of the request.
+    #[doc(hidden)]
+    pub async fn run_items_as<Tmpl, K, R>(
         &self,
-        explicit: &Explicit<'_, Tmpl, K, R>,
+        explicit: &Explicit<'_, Tmpl, K, R, L::Attempt>,
         template: Tmpl,
         items: Vec<K>,
         sizes: &[usize],
-        headers: &CallHeaders,
-    ) -> (Vec<Result<R, ConnectError>>, Option<CredentialGuard>) {
-        if items.is_empty() {
-            return (Vec::new(), None);
-        }
+        caller: &L::Caller,
+    ) -> Vec<Result<R, ConnectError>>
+    where
+        Tmpl: Clone + MaybeSend,
+        K: Clone + PartialEq + MaybeSend,
+        R: Clone + MaybeSend,
+    {
         let positions: Vec<usize> = (0..items.len()).collect();
-        self.run_elements(explicit, template, items, sizes, &positions, headers)
+        self.run_elements(explicit, template, items, sizes, &positions, caller)
             .await
     }
 
     /// Chunk `elements`, send the chunks in order and fan each element's
-    /// outcome back out to the input `positions` that share it.
-    async fn run_elements<Tmpl: Clone, K: Clone + PartialEq, R: Clone>(
+    /// outcome back out to the input `positions` that share it. The identity
+    /// is checked before every chunk: once it changed, every unsent chunk fails
+    /// without being sent, and answers already delivered stay.
+    async fn run_elements<Tmpl, K, R>(
         &self,
-        explicit: &Explicit<'_, Tmpl, K, R>,
+        explicit: &Explicit<'_, Tmpl, K, R, L::Attempt>,
         template: Tmpl,
         elements: Vec<K>,
         sizes: &[usize],
         positions: &[usize],
-        headers: &CallHeaders,
-    ) -> (Vec<Result<R, ConnectError>>, Option<CredentialGuard>) {
+        caller: &L::Caller,
+    ) -> Vec<Result<R, ConnectError>>
+    where
+        Tmpl: Clone + MaybeSend,
+        K: Clone + PartialEq + MaybeSend,
+        R: Clone + MaybeSend,
+    {
         let requested = positions.len();
-        let failed = |error: &ConnectError| -> Vec<Result<R, ConnectError>> {
-            (0..requested).map(|_| Err(error.clone())).collect()
-        };
-        let credential = match self.read().await {
-            Ok(credential) => credential,
-            Err(error) => return (failed(&error), None),
-        };
-        let guard = match CredentialGuard::capture(&credential) {
-            Ok(guard) => guard,
-            Err(error) => return (failed(&error), None),
-        };
-        if let Err(error) = headers.validate(&credential.headers) {
-            return (failed(&error), None);
-        }
-        let queue = QueueKey::of(&credential);
+        let queue = self.lane.joined(caller).queue;
         let plan = chunk::plan(explicit.template_bytes, sizes.iter().copied());
         let mut slots: Vec<Option<Result<R, ConnectError>>> =
             elements.iter().map(|_| None).collect();
@@ -418,7 +235,7 @@ impl Wire {
                 let bytes =
                     explicit.template_bytes + members.iter().map(|&i| sizes[i]).sum::<usize>();
                 let call = ChunkCall {
-                    guard: &guard,
+                    caller,
                     queue: &queue,
                     rpc: explicit.rpc,
                     single: explicit.single,
@@ -429,7 +246,7 @@ impl Wire {
                     bytes,
                     opened,
                 };
-                self.send_chunk(&call, explicit.batch, template.clone(), sent, headers)
+                self.send_chunk(&call, explicit.batch, template.clone(), sent)
                     .await
             };
             match outcome {
@@ -448,19 +265,81 @@ impl Wire {
                 }
             }
         }
-        let outcomes = positions
+        positions
             .iter()
             .map(|&p| {
                 slots[p].clone().unwrap_or_else(|| {
                     Err(ConnectError::internal("a batch position was not answered"))
                 })
             })
-            .collect();
-        (outcomes, Some(guard))
+            .collect()
     }
 }
 
-fn record(call: &ChunkCall<'_>, items: usize, item_errors: usize, outcome: Outcome) -> BatchRecord {
+impl Wire {
+    /// An explicit batch of ids under the client's credential: one outcome per
+    /// input id, in input order, with the identity the batch was sent as.
+    pub(crate) async fn run_explicit<Tmpl, R>(
+        &self,
+        explicit: &Explicit<'_, Tmpl, String, R>,
+        template: Tmpl,
+        ids: &[String],
+        headers: &CallHeaders,
+    ) -> (Vec<Result<R, ConnectError>>, Option<CredentialGuard>)
+    where
+        Tmpl: Clone + MaybeSend,
+        R: Clone + MaybeSend,
+    {
+        if ids.is_empty() {
+            return (Vec::new(), None);
+        }
+        let caller = match self.lane.open(headers).await {
+            Ok(caller) => caller,
+            Err(error) => return (failed(ids.len(), &error), None),
+        };
+        let outcomes = self.run_ids_as(explicit, template, ids, 1, &caller).await;
+        (outcomes, Some(caller.guard))
+    }
+
+    /// As [`Wire::run_explicit`], for message items.
+    pub(crate) async fn run_items<Tmpl, K, R>(
+        &self,
+        explicit: &Explicit<'_, Tmpl, K, R>,
+        template: Tmpl,
+        items: Vec<K>,
+        sizes: &[usize],
+        headers: &CallHeaders,
+    ) -> (Vec<Result<R, ConnectError>>, Option<CredentialGuard>)
+    where
+        Tmpl: Clone + MaybeSend,
+        K: Clone + PartialEq + MaybeSend,
+        R: Clone + MaybeSend,
+    {
+        if items.is_empty() {
+            return (Vec::new(), None);
+        }
+        let caller = match self.lane.open(headers).await {
+            Ok(caller) => caller,
+            Err(error) => return (failed(items.len(), &error), None),
+        };
+        let outcomes = self
+            .run_items_as(explicit, template, items, sizes, &caller)
+            .await;
+        (outcomes, Some(caller.guard))
+    }
+}
+
+/// `error` at every one of `requested` positions.
+fn failed<R>(requested: usize, error: &ConnectError) -> Vec<Result<R, ConnectError>> {
+    (0..requested).map(|_| Err(error.clone())).collect()
+}
+
+fn record<L: Lane>(
+    call: &ChunkCall<'_, L>,
+    items: usize,
+    item_errors: usize,
+    outcome: Outcome,
+) -> BatchRecord {
     BatchRecord {
         rpc_method: call.rpc,
         single_method: call.single,
@@ -485,7 +364,7 @@ mod tests {
     use connectrpc::ErrorCode;
 
     use super::*;
-    use crate::key::Anonymous;
+    use crate::key::{Anonymous, Credential, CredentialAsk};
 
     #[tokio::test(start_paused = true)]
     async fn batch_chunk_uses_existing_retry_policy_and_one_span() {
@@ -671,6 +550,23 @@ mod tests {
         let (outcome, _) = send_one(&batch, &headers).await;
         assert_eq!(outcome.expect("replayed"), 7);
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_lane_that_reports_a_mismatch_is_recorded_as_a_mismatch() {
+        let (attempts, batch) = fails_once(item_error::response_mismatch());
+        let outcomes = Arc::new(Mutex::new(Vec::new()));
+        let sink = outcomes.clone();
+        let wire = Wire::new(
+            Arc::new(Anonymous),
+            Some(Arc::new(move |record| {
+                sink.lock().expect("outcomes").push(record.outcome);
+            })),
+        );
+        let error = run_one(&wire, &batch).await.expect_err("mismatch");
+        assert!(item_error::is_response_mismatch(&error));
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(*outcomes.lock().expect("outcomes"), [Outcome::Mismatch]);
     }
 
     fn bearer(subject: &str, token: usize) -> Credential {

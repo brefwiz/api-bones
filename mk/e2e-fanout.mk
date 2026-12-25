@@ -250,6 +250,8 @@ ci-e2e-prebuild: ci-sdk-autogenerate ## Build every e2e binary, library and arch
 # anything else is still red. One line per package and feature graph.
 e2e-lane-rust-build: export CARGO_PROFILE_DEV_DEBUG := 0
 e2e-lane-rust-build: export CARGO_PROFILE_TEST_DEBUG := 0
+# A failed build ends with the compile errors of every target.
+e2e-lane-rust-build: SHELL := $(CURDIR)/mk/coverage-compile-errors.sh
 e2e-lane-rust-build: ## Compile the contract and golden test targets of the rust lane
 	cargo test --locked --no-run --timings -p api-bones-contract-rust --tests
 	cargo test --locked --no-run --timings -p api-bones-sdk-call-gen --test golden

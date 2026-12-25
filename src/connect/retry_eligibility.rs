@@ -21,6 +21,7 @@
 //! its own judgement about whether the specific RPC is safe to replay; these
 //! predicates only tell it whether the failure looked like one that never ran.
 
+use super::retry_state::{Delivery, RetryEvent, RetryState, spread};
 use connectrpc::{ConnectError, ErrorCode};
 use core::fmt;
 use core::time::Duration;
@@ -228,57 +229,195 @@ where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<Resp, ConnectError>>,
 {
-    retry_drawing(fetch, retries, deadline, random_sample).await
+    let state = RetryState::default();
+    let plan = RetryPlan::new(&state, retries, deadline);
+    retry_drawing(fetch, plan, random_sample).await
 }
 
-async fn retry_drawing<Resp, F, Fut>(
-    mut fetch: F,
+/// How one call is retried against the state its client shares.
+#[derive(Clone, Copy)]
+pub struct RetryPlan<'a> {
+    state: &'a RetryState,
     retries: u8,
     deadline: Option<api_bones_rt::Instant>,
-    draw: impl Fn() -> Result<f64, api_bones_rt::NoRandomSource>,
+    origin: &'a str,
+    method: &'a str,
+    idempotency: Idempotency,
+    delivery: &'a (dyn Fn(&ConnectError) -> Delivery + Sync),
+}
+
+impl fmt::Debug for RetryPlan<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RetryPlan")
+            .field("retries", &self.retries)
+            .field("method", &self.method)
+            .finish_non_exhaustive()
+    }
+}
+
+fn unproven(_: &ConnectError) -> Delivery {
+    Delivery::Unproven
+}
+
+impl<'a> RetryPlan<'a> {
+    /// A call with `retries` blind retries, sharing `state`.
+    #[must_use]
+    pub fn new(
+        state: &'a RetryState,
+        retries: u8,
+        deadline: Option<api_bones_rt::Instant>,
+    ) -> Self {
+        Self {
+            state,
+            retries,
+            deadline,
+            origin: "",
+            method: "",
+            idempotency: Idempotency::Unspecified,
+            delivery: &unproven,
+        }
+    }
+
+    /// The origin the call goes to, the `/package.Service/Method` it calls and
+    /// what that method declares.
+    #[must_use]
+    pub fn to(mut self, origin: &'a str, method: &'a str, idempotency: Idempotency) -> Self {
+        self.origin = origin;
+        self.method = method;
+        self.idempotency = idempotency;
+        self
+    }
+
+    /// What the transport can prove about a failed attempt.
+    #[must_use]
+    pub fn proven_by(mut self, delivery: &'a (dyn Fn(&ConnectError) -> Delivery + Sync)) -> Self {
+        self.delivery = delivery;
+        self
+    }
+}
+
+/// [`fetch_with_retry`] against shared state.
+///
+/// The call waits out its origin's pause, draws blind replays from the retry
+/// budget, replays what provably never reached a server whatever its method
+/// declares, and reports each retried attempt.
+///
+/// # Errors
+///
+/// The last attempt's failure, or deadline-exceeded when a wait would pass the
+/// deadline.
+pub async fn fetch_with_retry_in<Resp, F, Fut>(
+    fetch: F,
+    plan: RetryPlan<'_>,
 ) -> Result<Resp, ConnectError>
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<Resp, ConnectError>>,
 {
-    let policy = backoff_policy(retries);
+    retry_drawing(fetch, plan, random_sample).await
+}
+
+pub(super) async fn admitted(
+    state: &RetryState,
+    origin: &str,
+    deadline: Option<api_bones_rt::Instant>,
+    draw: &(impl Fn() -> Result<f64, api_bones_rt::NoRandomSource> + Sync),
+) -> Result<(), ConnectError> {
+    let mut held = None;
+    while let Some((left, pushback)) = state.paused(origin) {
+        if deadline
+            .is_some_and(|at| left >= at.saturating_duration_since(api_bones_rt::Instant::now()))
+        {
+            return Err(past_deadline());
+        }
+        held = Some(pushback);
+        api_bones_rt::sleep(left).await;
+    }
+    if let Some(pushback) = held {
+        api_bones_rt::sleep(spread(pushback, draw().map_err(no_jitter)?)).await;
+    }
+    Ok(())
+}
+
+async fn retry_drawing<Resp, F, Fut>(
+    mut fetch: F,
+    plan: RetryPlan<'_>,
+    draw: impl Fn() -> Result<f64, api_bones_rt::NoRandomSource> + Send + Sync,
+) -> Result<Resp, ConnectError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<Resp, ConnectError>>,
+{
+    let policy = backoff_policy(plan.retries);
     let mut attempt = 0_u8;
+    let mut reset_replayed = false;
     loop {
+        admitted(plan.state, plan.origin, plan.deadline, &draw).await?;
         let error = match fetch().await {
-            Ok(response) => return Ok(response),
+            Ok(response) => {
+                plan.state.succeeded();
+                return Ok(response);
+            }
             Err(error) => error,
         };
         let server_wait = throttle_wait(&error);
         let throttled = server_wait.is_some();
+        let within = attempt < THROTTLE_RETRIES;
         let eligible = if throttled {
-            attempt < THROTTLE_RETRIES
+            within
         } else {
-            attempt < retries
-                && is_unprompted_retryable(error.code)
-                && !is_local_peer_refusal(&error)
+            let replayable = !is_local_peer_refusal(&error)
+                && match (plan.delivery)(&error) {
+                    Delivery::Undelivered => within,
+                    Delivery::ResetBeforeResponse => {
+                        let once = within
+                            && !reset_replayed
+                            && plan.idempotency == Idempotency::NoSideEffects;
+                        reset_replayed |= once;
+                        once
+                    }
+                    Delivery::ResponseBegun => false,
+                    Delivery::Unproven => {
+                        attempt < plan.retries && is_unprompted_retryable(error.code)
+                    }
+                };
+            replayable && plan.state.draw()
         };
         if !eligible {
             return Err(handed_back(error, server_wait));
         }
         let server_wait = server_wait.unwrap_or_default();
         let jitter = draw().map_err(no_jitter)?;
-        let wait = match next_wait(&policy, attempt, server_wait, deadline, jitter) {
+        let wait = match next_wait(&policy, attempt, server_wait, plan.deadline, jitter) {
             Ok(wait) => wait,
-            Err(Stop::PastDeadline) => return Err(past_deadline()),
+            Err(Stop::PastDeadline) => return Err(past_deadline_in_place_of(&error)),
             Err(Stop::TooLong) => return Err(handed_back(error, Some(server_wait))),
         };
         if throttled {
+            plan.state.pause(plan.origin, server_wait);
             note_throttle_retry(None, attempt, server_wait, wait, error.response_headers());
         }
+        plan.state.report(&RetryEvent {
+            method: plan.method.to_owned(),
+            attempt: attempt + 1,
+            delay: wait,
+            error,
+        });
         api_bones_rt::sleep(wait).await;
         attempt += 1;
     }
 }
 
-/// A throttling refusal handed back to the caller, its `retry-after` header
-/// rewritten as whole seconds (rounded up, so a caller never waits less than
-/// the server named) whether the server named seconds or an HTTP-date. Any
-/// other refusal is returned unchanged.
+/// [`past_deadline`] in place of `error`, keeping its source, so what the
+/// transport recorded of the attempt stays on the failure that ends the call.
+fn past_deadline_in_place_of(error: &ConnectError) -> ConnectError {
+    let stop = past_deadline();
+    match error.source_arc() {
+        Some(source) => stop.with_shared_source(source),
+        None => stop,
+    }
+}
+
 fn handed_back(mut error: ConnectError, wait: Option<Duration>) -> ConnectError {
     if let Some(wait) = wait {
         state_whole_seconds(error.response_headers_mut(), wait);
@@ -811,13 +950,13 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_retry_due_on_a_host_without_randomness_is_refused() {
         let calls = AtomicUsize::new(0);
+        let state = RetryState::default();
         let result: Result<u32, ConnectError> = retry_drawing(
             || {
                 calls.fetch_add(1, Ordering::SeqCst);
                 async { Err(ConnectError::new(ErrorCode::Unavailable, "down")) }
             },
-            2,
-            None,
+            RetryPlan::new(&state, 2, None),
             || Err(api_bones_rt::NoRandomSource),
         )
         .await;
@@ -1003,13 +1142,13 @@ mod tests {
     async fn a_throttle_repeat_refused_for_want_of_jitter_is_not_announced() {
         let (events, _guard) = capture::Events::record();
         let calls = AtomicUsize::new(0);
+        let state = RetryState::default();
         let result: Result<u32, ConnectError> = retry_drawing(
             || {
                 calls.fetch_add(1, Ordering::SeqCst);
                 async { Err(throttled("0")) }
             },
-            0,
-            None,
+            RetryPlan::new(&state, 0, None),
             || Err(api_bones_rt::NoRandomSource),
         )
         .await;

@@ -20,9 +20,23 @@ workspace = true
 path = "src/lib.rs"
 
 [features]
+default = ["node-exchange"]
+# The Node host exchange on wasm32: cookie jar, client identity, peer pin,
+# server trust. A browser build turns it off; native targets
+# carry all of these whether or not it is on.
+node-exchange = ["api-bones-transport/node-exchange"]
 # The browser binding: the span sink that calls the host's `start` and `end`.
 # It builds on wasm32 only.
-wasm = ["dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys"]
+wasm = [
+    "dep:wasm-bindgen",
+    "dep:wasm-bindgen-futures",
+    "dep:js-sys",
+    "dep:web-sys",
+    "dep:send_wrapper",
+]
+# Exports the `RawClient` class from the wasm module. A module that only calls
+# the Rust API leaves it off and does not carry the class.
+raw-client = ["wasm"]
 # The test lane seam (`api_bones_sdk::lane`): lets a test run the calls of a
 # Layer 2 client through another language's binding. Native only. Never part of
 # a release build.
@@ -39,8 +53,9 @@ api-bones = { version = "^55.0.0", path = "..", registry = "brefwiz", default-fe
 api-bones-batch = { version = "0.41.0", path = "../api-bones-batch", registry = "brefwiz" }
 api-bones-page = { version = "0.41.0", path = "../api-bones-page", registry = "brefwiz" }
 api-bones-rt = { version = "0.3.0", path = "../api-bones-rt", registry = "brefwiz" }
+api-bones-stream = { version = "0.3.0", path = "../api-bones-stream", registry = "brefwiz" }
 api-bones-i18n = { version = "0.11.10", path = "../api-bones-i18n", registry = "brefwiz" }
-api-bones-transport = { version = "0.36.0", path = "../api-bones-transport", registry = "brefwiz", features = ["node-exchange"] }
+api-bones-transport = { version = "0.36.0", path = "../api-bones-transport", registry = "brefwiz" }
 buffa = "0.9"
 buffa-types = "0.9"
 bytes = "1"
@@ -49,11 +64,15 @@ futures-util = { version = "0.3", default-features = false, features = ["std"] }
 http = "1.4.2"
 # The response body of a call is wrapped to record why a frame failed.
 http-body = "1"
+# The bounds connectrpc puts on a message body.
+serde = "1"
 serde_json = "1"
 # Reads an address the way a browser does, before the page is moved to it.
 url.workspace = true
 js-sys = { version = "0.3.105", optional = true }
 wasm-bindgen = { workspace = true, optional = true }
+# Holds the JavaScript retry observer, which never leaves its thread.
+send_wrapper = { version = "0.6", optional = true }
 # The promise of the browser binding.
 wasm-bindgen-futures = { version = "0.4.78", optional = true }
 # The abort listener and the abort a credential read runs under, in the browser
@@ -64,6 +83,7 @@ web-sys = { version = "0.3.105", optional = true, features = ["AbortController",
 # browser owns the connection.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 api-bones = { version = "^55.0.0", path = "..", registry = "brefwiz", default-features = false, features = ["tls-webpki-roots"] }
+api-bones-transport = { version = "0.36.0", path = "../api-bones-transport", registry = "brefwiz", features = ["node-exchange"] }
 # connectrpc's own client starts tokio tasks a browser has not.
 connectrpc = { version = "0.9.1", default-features = false, features = ["client"] }
 # The lane seam's trait is async and blocks a sync call on the multi-thread
@@ -74,7 +94,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync"], optional = true
 # `serverTrust` of a TypeScript session under Node. A native caller turns
 # `operator-credential` on itself.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-api-bones-transport = { version = "0.36.0", path = "../api-bones-transport", registry = "brefwiz", features = ["node-exchange", "operator-credential"] }
+api-bones-transport = { version = "0.36.0", path = "../api-bones-transport", registry = "brefwiz", features = ["operator-credential"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "net", "time", "sync", "test-util"] }
@@ -83,12 +103,14 @@ prost-reflect = { workspace = true }
 # The server that reads back what the transport sends.
 h2 = "0.4"
 http-body-util = "0.1"
+# The server `tests/call_native/raw.rs` calls.
+api-bones-wasm-test-server = { path = "../tests/wasm-server" }
 # Issues the certificates the client identity tests present.
 rcgen = "0.13"
 # Tells which span a relayed event was emitted in.
 tracing-subscriber = { workspace = true }
 
-# The wasm suite (`tests/call_wasm.rs`) calls the real test server through
+# The wasm suite (`tests/call_wasm/`) calls the real test server through
 # globalThis.fetch, the way the transport's own suite does. It runs only under
 # this crate's own `wasm` feature.
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]

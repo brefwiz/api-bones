@@ -7,13 +7,19 @@
 //! a non-Connect HTTP 5xx.
 
 use std::error::Error;
-use std::fmt::{self, Write as _};
+use std::fmt;
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
+use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
+use std::time::Duration;
+use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
 use sha2::{Digest as _, Sha256};
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
 use x509_parser::prelude::{FromDer as _, X509Certificate};
 use x509_parser::time::ASN1Time;
 
@@ -236,7 +242,10 @@ impl FromStr for WireErrorCode {
 
 impl WireStage {
     /// The stage a host names, the inverse of [`WireStage::as_str`].
-    #[cfg(any(target_arch = "wasm32", test))]
+    #[cfg(any(
+        all(target_arch = "wasm32", feature = "node-exchange"),
+        all(test, not(target_arch = "wasm32"))
+    ))]
     pub(crate) fn from_name(name: &str) -> Option<Self> {
         [
             Self::Dns,
@@ -265,6 +274,7 @@ impl WireStage {
     }
 }
 
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
 /// A typed refusal's facts, between the refusal and its own source, so the
 /// refusal keeps its code and classification. The link reads as the refusal's
 /// cause and its `source()` is that cause, so the refusal's reason is still
@@ -277,6 +287,7 @@ pub(crate) struct Carried {
     stream_reset: bool,
 }
 
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
 impl Carried {
     /// `refusal` with `facts` in its `source()` chain.
     pub(crate) fn attach(
@@ -301,6 +312,7 @@ impl Carried {
     }
 }
 
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
 impl fmt::Display for Carried {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.refusal.source() {
@@ -310,6 +322,7 @@ impl fmt::Display for Carried {
     }
 }
 
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
 impl Error for Carried {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         self.refusal.source()
@@ -343,6 +356,7 @@ impl WireErrorCode {
     }
 
     /// The code of an HTTP/2 `RST_STREAM` or GOAWAY error code.
+    #[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
     pub(crate) const fn from_h2_code(code: u32) -> Self {
         match code {
             0 => Self::H2NoError,
@@ -365,6 +379,7 @@ impl WireErrorCode {
 
     /// The code of a failure at `stage` whose cause names `found`. A failed
     /// resolution is `dns_failed`, unless a bound elapsed during it.
+    #[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
     pub(crate) fn at(stage: WireStage, found: Option<Self>) -> Self {
         match (stage, found) {
             (WireStage::Dns, Some(Self::TimedOut)) => Self::TimedOut,
@@ -375,7 +390,10 @@ impl WireErrorCode {
 
     /// The code of a Node error `code`; `None` for one that names no cause, so
     /// the HTTP/2 code can.
-    #[cfg(any(target_arch = "wasm32", test))]
+    #[cfg(any(
+        all(target_arch = "wasm32", feature = "node-exchange"),
+        all(test, not(target_arch = "wasm32"))
+    ))]
     fn from_node_code(code: &str) -> Option<Self> {
         Some(match code {
             "ECONNRESET" => Self::ConnectionReset,
@@ -397,7 +415,10 @@ impl WireErrorCode {
     /// The code of a failed Node exchange, from the most telling fact down:
     /// the host's abort, a refusal this side made, the Node error code, the
     /// HTTP/2 error code.
-    #[cfg(any(target_arch = "wasm32", test))]
+    #[cfg(any(
+        all(target_arch = "wasm32", feature = "node-exchange"),
+        all(test, not(target_arch = "wasm32"))
+    ))]
     pub(crate) fn of_exchange(
         stage: WireStage,
         aborted: bool,
@@ -498,7 +519,10 @@ impl CertificateFault {
     }
 
     /// The fault a Node verification error `code` names.
-    #[cfg(any(target_arch = "wasm32", test))]
+    #[cfg(any(
+        all(target_arch = "wasm32", feature = "node-exchange"),
+        all(test, not(target_arch = "wasm32"))
+    ))]
     pub(crate) fn from_node_code(code: &str) -> Self {
         match code {
             "UNABLE_TO_GET_ISSUER_CERT"
@@ -681,6 +705,7 @@ impl fmt::Display for WireFacts {
 }
 
 /// What a handshake that sends the DER certificate `leaf` presents.
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
 pub(crate) fn presented(leaf: &[u8]) -> Option<PresentedIdentity> {
     let (_, certificate) = X509Certificate::from_der(leaf).ok()?;
     let not_after = u64::try_from(certificate.validity().not_after.timestamp()).ok()?;
@@ -711,12 +736,16 @@ impl WireRecorder {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
     }
 
+    #[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
     pub(crate) fn record(&self, facts: WireFacts) {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(facts);
     }
 
     /// What was recorded, left for [`take`](Self::take).
-    #[cfg(any(target_arch = "wasm32", test))]
+    #[cfg(any(
+        all(target_arch = "wasm32", feature = "node-exchange"),
+        all(test, not(target_arch = "wasm32"))
+    ))]
     pub(crate) fn recorded(&self) -> Option<WireFacts> {
         self.0
             .lock()
@@ -763,6 +792,7 @@ pub fn wire_facts<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a WireFacts>
                 return Some(body.wire());
             }
         }
+        #[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
         if let Some(carried) = link.downcast_ref::<Carried>() {
             return Some(&carried.facts);
         }
@@ -778,6 +808,7 @@ pub fn wire_facts<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a WireFacts>
 pub fn stream_was_reset<'a>(error: &'a (dyn Error + 'static)) -> bool {
     let mut current: Option<&(dyn Error + 'static)> = Some(error);
     while let Some(link) = current {
+        #[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
         if let Some(carried) = link.downcast_ref::<Carried>() {
             return carried.stream_reset;
         }
@@ -786,7 +817,7 @@ pub fn stream_was_reset<'a>(error: &'a (dyn Error + 'static)) -> bool {
     false
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(not(target_arch = "wasm32"), feature = "node-exchange")))]
 mod tests {
     use super::*;
 

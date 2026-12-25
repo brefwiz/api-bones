@@ -548,6 +548,11 @@ jobs:
       - id: sccache-stats
         if: ${{ always() }}
         uses: BREFWIZ/brefwiz/brefwiz/ci-workflows/sccache-stats@main
+      - id: upload-wasm-size-failure
+        if: ${{ failure() }}
+        uses: actions/uploadArtifact
+        with:
+          path: "target/wasm-size/failure.log"
       - id: upload-wasm-size-report
         uses: actions/uploadArtifact
         with:

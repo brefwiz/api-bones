@@ -144,9 +144,6 @@ mod driver;
 #[cfg(target_arch = "wasm32")]
 mod fetch;
 pub mod host;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod identity;
-#[cfg(all(target_arch = "wasm32", feature = "node-exchange"))]
 pub mod identity;
 #[cfg(all(target_arch = "wasm32", feature = "node-exchange"))]
 mod node;
@@ -164,28 +161,21 @@ mod replay;
 mod socket;
 #[cfg(not(target_arch = "wasm32"))]
 mod transport;
-#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
 mod wire;
 
 use std::time::Duration;
 
-// Outside `identity`, which a browser build without `node-exchange` lacks,
-// while every build has to name this refusal.
+// Its own module, so `identity` and the transport name one constant.
 mod peer_set {
     /// A request pinned to a set of peers that cannot be verified: no trust
     /// root of the set, or a transport that does not honor it.
     pub const PEER_SET_UNANCHORED: &str = "PEER_SET_UNANCHORED";
 }
-/// The refusal codes a browser build names; it runs no workload identity policy.
-#[cfg(all(target_arch = "wasm32", not(feature = "node-exchange")))]
-pub mod identity {
-    pub use crate::peer_set::PEER_SET_UNANCHORED;
-}
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use body::{ResponseBody, ResponseBodyError};
 #[cfg(not(target_arch = "wasm32"))]
-pub use classify::{NeverRan, failed_to_connect, never_ran, reach_of};
+pub use classify::{NeverRan, connection_reset, failed_to_connect, never_ran, reach_of};
 #[cfg(feature = "testkit")]
 pub use client_identity::ClientIdentityPem;
 #[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
@@ -203,12 +193,11 @@ pub use deadline::Deadline;
 ))]
 pub use fetch::ServerTrust;
 #[cfg(target_arch = "wasm32")]
-pub use fetch::{FetchBody, HttpTransport, forget_session_csrf, session_csrf};
+pub use fetch::{FetchBody, HostFetch, HttpTransport, forget_session_csrf, session_csrf};
 #[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
 pub use policy::PeerPolicy;
 #[cfg(not(target_arch = "wasm32"))]
 pub use transport::HttpTransport;
-#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
 pub use wire::{
     CertificateFault, HopHeader, PresentedIdentity, TlsVersion, WireErrorCode, WireFacts,
     WireRecorder, WireStage, hop_headers, stream_was_reset, wire_facts,

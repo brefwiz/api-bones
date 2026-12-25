@@ -39,6 +39,14 @@ fn main() {
         .compile()
         .expect("generate the boundary messages");
 
+    // `exchange`: native, or wasm32 with `node-exchange`. A browser build lacks
+    // the cookie jar, client identity, peer pin and server trust.
+    println!("cargo:rustc-check-cfg=cfg(exchange)");
+    if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("wasm32")
+        || std::env::var_os("CARGO_FEATURE_NODE_EXCHANGE").is_some()
+    {
+        println!("cargo:rustc-cfg=exchange");
+    }
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=bones_protos.rs");
     println!("cargo:rerun-if-env-changed=BREFWIZ_CODEGEN_INPUTS_SHA");

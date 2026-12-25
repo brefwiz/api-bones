@@ -11,7 +11,9 @@ use api_bones::connect::{ErrorInfo, error_info, with_error_info};
 use api_bones_batch::BATCH_IDENTITY_CHANGED;
 use connectrpc::ConnectError;
 
-use crate::error::{CALL_BUDGET_ELAPSED, CANCELED, EMITTER, IDENTITY_CHANGED};
+use crate::error::{
+    CALL_BUDGET_ELAPSED, CANCELED, EMITTER, IDENTITY_CHANGED, wire_of, with_sdk_wire,
+};
 
 pub(super) fn refusal(code: &str, error: ConnectError) -> ConnectError {
     let mut info = ErrorInfo::from_code(code);
@@ -25,6 +27,15 @@ pub(crate) fn budget_elapsed() -> ConnectError {
         CALL_BUDGET_ELAPSED,
         ConnectError::deadline_exceeded("the call did not finish within its call budget"),
     )
+}
+
+/// [`budget_elapsed`] in place of `reported`, the transport's or the server's
+/// expiry of the same budget, keeping the wire facts it states.
+pub(crate) fn budget_elapsed_as(reported: &ConnectError) -> ConnectError {
+    match wire_of(reported) {
+        Some(facts) => with_sdk_wire(budget_elapsed(), facts),
+        None => budget_elapsed(),
+    }
 }
 
 /// The call was aborted.

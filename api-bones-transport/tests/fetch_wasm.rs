@@ -130,19 +130,25 @@ fn millis(value: i64) -> Int64Value {
 }
 
 /// One unary call whose answer is a string.
-async fn unary<Req>(
-    probe: &Probe,
+async fn unary<T, Req>(
+    transport: &T,
     base: &str,
     procedure: &'static str,
     request: Req,
 ) -> Result<String, ConnectError>
 where
+    T: ClientTransport<ResponseBody = FetchBody, Error = ConnectError>,
     Req: buffa::Message + JsonSerialize,
 {
     let spec = Spec::client(procedure, StreamType::Unary);
-    let response =
-        call_unary::<_, Req, Text>(probe, &config(base), spec, request, CallOptions::default())
-            .await?;
+    let response = call_unary::<_, Req, Text>(
+        transport,
+        &config(base),
+        spec,
+        request,
+        CallOptions::default(),
+    )
+    .await?;
     Ok(response.into_owned().value)
 }
 
@@ -870,5 +876,46 @@ async fn an_inflated_body_is_not_decoded_again() {
     assert_eq!(
         outcome.expect("the stale encoding label is not acted on"),
         "inflated"
+    );
+}
+
+/// A transport whose requests carry a `fetch` of the host's own.
+#[derive(Clone)]
+struct Through(api_bones_transport::HostFetch);
+
+impl ClientTransport for Through {
+    type ResponseBody = FetchBody;
+    type Error = ConnectError;
+
+    fn send(
+        &self,
+        mut request: Request<ClientBody>,
+    ) -> BoxFuture<'static, Result<Response<FetchBody>, ConnectError>> {
+        request.extensions_mut().insert(self.0.clone());
+        HttpTransport::fetch().send(request)
+    }
+}
+
+#[wasm_bindgen_test]
+async fn a_host_fetch_in_the_request_is_called_in_place_of_the_global_one() {
+    let recorder = Recorder::install();
+    let own = Function::new_with_args(
+        "url, init",
+        "return Promise.reject(new TypeError('host fetch: ' + init.method + ' ' + init.credentials));",
+    );
+    let through = Through(api_bones_transport::HostFetch::new(own));
+    let error = unary(&through, &server(), READ, text("nobody"))
+        .await
+        .expect_err("the host's fetch refuses");
+
+    assert_eq!(error.code, ErrorCode::Unavailable, "{error:?}");
+    assert_eq!(
+        error.message.as_deref(),
+        Some("host fetch: POST include"),
+        "{error:?}"
+    );
+    assert!(
+        recorder.take().is_empty(),
+        "the global fetch was called too"
     );
 }

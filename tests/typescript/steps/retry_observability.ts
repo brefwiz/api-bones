@@ -21,6 +21,7 @@ const RPC_TYPE_NAME = "pkg.v1.RetryObservabilityService";
 const RPC_METHOD = "Method";
 
 interface RetryObservabilityWorld extends World {
+  sends: number;
   failuresBeforeSuccess: number;
   retryable: boolean;
   throttleCode?: string;
@@ -119,16 +120,21 @@ Given(
 );
 
 async function sendCall(world: RetryObservabilityWorld, onRetry: (event: RetryEvent) => void) {
+  const answer =
+    world.throttleCode === undefined
+      ? flakyFetch(world.failuresBeforeSuccess)
+      : throttledOnceFetch(world.throttleCode);
+  world.sends = 0;
   const transport = configureConnectTransport({
     baseUrl: "https://svc",
     profile: "service",
     policy: policyDoc(world.retryable),
     retry: { initialDelayMs: 0, maxDelayMs: 0 },
     onRetry,
-    fetch:
-      world.throttleCode === undefined
-        ? flakyFetch(world.failuresBeforeSuccess)
-        : throttledOnceFetch(world.throttleCode),
+    fetch: async (input, init) => {
+      world.sends += 1;
+      return answer(input, init);
+    },
   });
   try {
     await transport.unary(method(), undefined, undefined, undefined, { value: "x" });
@@ -152,6 +158,11 @@ When("the call is sent with an observer that throws", async function (this: Retr
 
 Then("the call succeeds", function (this: RetryObservabilityWorld) {
   assert.equal(this.succeeded, true);
+});
+
+Then("the call succeeds after {int} sends", function (this: RetryObservabilityWorld, sends: number) {
+  assert.equal(this.succeeded, true);
+  assert.equal(this.sends, sends);
 });
 
 Then("the call fails", function (this: RetryObservabilityWorld) {

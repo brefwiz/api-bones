@@ -64,6 +64,7 @@ fn coded(error: ConnectError, code: &str) -> ConnectError {
     with_error_info(error, &ErrorInfo::from_code(code))
 }
 
+#[must_use]
 pub(crate) fn item_too_large(item_bytes: usize) -> ConnectError {
     coded(
         ConnectError::invalid_argument(format!(
@@ -73,7 +74,9 @@ pub(crate) fn item_too_large(item_bytes: usize) -> ConnectError {
     )
 }
 
-pub(crate) fn response_mismatch() -> ConnectError {
+#[doc(hidden)]
+#[must_use]
+pub fn response_mismatch() -> ConnectError {
     coded(
         ConnectError::internal("the batch response does not answer the requested ids in order"),
         BATCH_RESPONSE_MISMATCH,
@@ -123,6 +126,10 @@ pub(crate) fn queue_full() -> ConnectError {
 
 pub(crate) fn abandoned() -> ConnectError {
     ConnectError::new(ErrorCode::Canceled, "the batch request was abandoned")
+}
+
+pub(crate) fn is_response_mismatch(error: &ConnectError) -> bool {
+    api_bones::connect::error_info(error).is_some_and(|i| i.code == BATCH_RESPONSE_MISMATCH)
 }
 
 pub(crate) fn is_identity_changed(error: &ConnectError) -> bool {

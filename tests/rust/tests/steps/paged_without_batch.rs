@@ -4,9 +4,11 @@
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
+use super::raw_entries::{read_envelope, through_raw};
 use super::support::serve_loopback;
 use crate::world::{BearerTransport, SeenListRequest, UnbatchedPagingWorld};
 use api_bones_batch::{Batched, Paged};
+use api_bones_batch::{Credential, CredentialAsk, Identity};
 use api_bones_contract_rust::{
     AppendEntryRequest, AppendEntryResponse, FieldsServiceClient, JournalService,
     JournalServiceClient, JournalServiceExt, JournalServiceLists, ListEntriesRequest,
@@ -15,7 +17,10 @@ use api_bones_contract_rust::{
     NumbersServiceExt, NumbersServiceLists, PageResponse,
 };
 use api_bones_page::{CacheIdentity, IdentityFn, PageErrorKind, PageOptions, RevisionCache};
+use api_bones_sdk::call::CallEnv;
+use api_bones_sdk::call::raw::{ListShape, RawClient, RawOptions};
 use api_bones_transport::HttpTransport;
+use buffa::Message as _;
 use connectrpc::client::ClientConfig;
 use connectrpc::{
     ConnectError, ErrorCode, RequestContext, Response, Router, ServiceRequest, ServiceResult,
@@ -157,6 +162,19 @@ async fn serve_pages(world: &mut UnbatchedPagingWorld) -> ClientConfig {
 #[when("the caller reads every item of the list-only service through its platform client")]
 async fn when_read_items(world: &mut UnbatchedPagingWorld) {
     let config = serve_pages(world).await;
+    if through_raw() {
+        let env = CallEnv::anonymous();
+        raw_walk(
+            world,
+            &env,
+            &config,
+            NUMBERS,
+            PageOptions::default(),
+            |_| {},
+        )
+        .await;
+        return;
+    }
     let client = Batched::anonymous(NumbersServiceClient::new(HttpTransport::h2c(), config))
         .expect("a list-only client binds without a batch method");
     let results: Vec<_> = api_bones_page::ListCall::items(
@@ -214,8 +232,122 @@ fn own_paged_client(
     }
 }
 
+const NUMBERS: (&str, &str) = ("contract.v1.NumbersService", "ListNoSideEffects");
+
+fn own_config(world: &UnbatchedPagingWorld) -> ClientConfig {
+    world.config.clone().expect("a service")
+}
+
+/// The raw lane's session: the credential the world names, read from a source
+/// the world can take down, and the world's list cache.
+fn raw_env(world: &UnbatchedPagingWorld) -> CallEnv {
+    let who = world.who.clone();
+    let down = world.source_down.clone();
+    let env = CallEnv::new(move |_: CredentialAsk| {
+        let answer = if down.load(Ordering::SeqCst) {
+            Err(ConnectError::unavailable("the identity source is down"))
+        } else {
+            let who = who.lock().expect("who").clone();
+            Ok(Credential {
+                headers: vec![(
+                    "authorization".to_owned(),
+                    format!("Bearer {who}").into_bytes(),
+                )],
+                identity: Identity {
+                    subject: who,
+                    org: "org".to_owned(),
+                },
+            })
+        };
+        async move { answer }
+    });
+    match world.cache.clone() {
+        Some(cache) => env.with_revision_cache(cache),
+        None => env,
+    }
+}
+
+/// The numbers of one packed field, which the raw entry hands over as bytes.
+fn unpacked(packed: &[u8]) -> Vec<u32> {
+    let (mut numbers, mut value, mut shift) = (Vec::new(), 0_u32, 0);
+    for byte in packed {
+        value |= u32::from(byte & 0x7f) << shift;
+        if byte & 0x80 == 0 {
+            numbers.push(value);
+            (value, shift) = (0, 0);
+        } else {
+            shift += 7;
+        }
+    }
+    numbers
+}
+
+/// Walks `(service, method)` through the raw list entry. Every list this file
+/// serves holds its page request at field 1, its numbers at field 1 and its
+/// page response at field 2. `delivered` hears the count after each page.
+async fn raw_walk(
+    world: &mut UnbatchedPagingWorld,
+    env: &CallEnv,
+    config: &ClientConfig,
+    (service, method): (&str, &str),
+    options: PageOptions,
+    mut delivered: impl FnMut(usize),
+) {
+    let shape = ListShape {
+        request_page: 1,
+        response_items: 1,
+        response_page: 2,
+    };
+    let body = ListNoSideEffectsRequest::default().encode_to_vec();
+    let call = RawClient::new(env, &config.base_uri().to_string())
+        .expect("a loopback env")
+        .over(HttpTransport::h2c())
+        .list(
+            &read_envelope(service, method),
+            body.into(),
+            shape,
+            RawOptions::default(),
+            options,
+        )
+        .expect("the list is planned");
+    world.raw_failure = None;
+    let mut pages = 0;
+    loop {
+        match call.next().await {
+            Ok(Some(page)) => {
+                world.replayed += usize::from(page.from_cache);
+                world
+                    .items
+                    .extend(page.items.iter().flat_map(|packed| unpacked(packed)));
+                pages += 1;
+                delivered(pages);
+            }
+            Ok(None) => break,
+            Err(failure) => {
+                world.raw_failure = Some(failure);
+                break;
+            }
+        }
+    }
+}
+
 #[when("the caller walks the paged list-only service through that client")]
 async fn when_page_own_client(world: &mut UnbatchedPagingWorld) {
+    if through_raw() {
+        let (env, config) = (raw_env(world), own_config(world));
+        world.items.clear();
+        raw_walk(
+            world,
+            &env,
+            &config,
+            NUMBERS,
+            PageOptions::default(),
+            |_| {},
+        )
+        .await;
+        assert!(world.raw_failure.is_none(), "every page is delivered");
+        return;
+    }
     let client = own_paged_client(world);
     let pages: Vec<_> = client
         .list_no_side_effects(ListNoSideEffectsRequest::default())
@@ -238,16 +370,25 @@ async fn when_page_own_client(world: &mut UnbatchedPagingWorld) {
 /// walk are not counted against the walk under test.
 #[given("the caller's list cache holds the pages of an earlier walk")]
 async fn given_occupied_cache(world: &mut UnbatchedPagingWorld) {
-    let pages: Vec<_> = own_paged_client(world)
-        .list_no_side_effects(ListNoSideEffectsRequest::default())
-        .options(PageOptions {
-            page_size: Some(7),
-            ..PageOptions::default()
-        })
-        .pages()
-        .collect()
-        .await;
-    assert!(pages.iter().all(Result::is_ok), "the earlier walk succeeds");
+    let options = PageOptions {
+        page_size: Some(7),
+        ..PageOptions::default()
+    };
+    if through_raw() {
+        let (env, config) = (raw_env(world), own_config(world));
+        raw_walk(world, &env, &config, NUMBERS, options, |_| {}).await;
+        assert!(world.raw_failure.is_none(), "the earlier walk succeeds");
+        world.items.clear();
+        world.replayed = 0;
+    } else {
+        let pages: Vec<_> = own_paged_client(world)
+            .list_no_side_effects(ListNoSideEffectsRequest::default())
+            .options(options)
+            .pages()
+            .collect()
+            .await;
+        assert!(pages.iter().all(Result::is_ok), "the earlier walk succeeds");
+    }
     assert!(!world.cache.as_ref().expect("a list cache").is_empty());
     world.requests.store(0, Ordering::SeqCst);
     world.seen.lock().expect("seen").clear();
@@ -262,8 +403,26 @@ fn then_cache_empty(world: &mut UnbatchedPagingWorld) {
     expr = "the caller walks the paged list-only service while its identity source stops answering after {int} pages"
 )]
 async fn when_source_stops_answering(world: &mut UnbatchedPagingWorld, answered: usize) {
-    let client = own_paged_client(world);
     world.source_down.store(answered == 0, Ordering::SeqCst);
+    if through_raw() {
+        let (env, config) = (raw_env(world), own_config(world));
+        let down = world.source_down.clone();
+        raw_walk(
+            world,
+            &env,
+            &config,
+            NUMBERS,
+            PageOptions::default(),
+            |delivered| {
+                if delivered == answered {
+                    down.store(true, Ordering::SeqCst);
+                }
+            },
+        )
+        .await;
+        return;
+    }
+    let client = own_paged_client(world);
     let mut pages = Box::pin(
         client
             .list_no_side_effects(ListNoSideEffectsRequest::default())
@@ -286,6 +445,17 @@ async fn when_source_stops_answering(world: &mut UnbatchedPagingWorld, answered:
 
 #[then(expr = "the paged walk fails as unavailable after {int} pages")]
 fn then_walk_unavailable(world: &mut UnbatchedPagingWorld, pages: u32) {
+    if through_raw() {
+        let failure = world.raw_failure.as_ref().expect("the walk failed");
+        assert_eq!(
+            failure.connect_code.as_wire(),
+            "unavailable",
+            "expected unavailable, got {failure:?}"
+        );
+        let page = failure.page().expect("a page was not delivered");
+        assert_eq!(page.delivered_pages, pages);
+        return;
+    }
     let failure = world.walk_failure.as_ref().expect("the walk failed");
     assert!(
         matches!(
@@ -453,6 +623,22 @@ async fn when_append(world: &mut UnbatchedPagingWorld, entry: u32) {
 #[when("the caller then pages the journal through its platform client")]
 async fn when_page_journal(world: &mut UnbatchedPagingWorld) {
     let config = world.config.clone().expect("a journal service");
+    if through_raw() {
+        let env = CallEnv::anonymous();
+        let journal = ("contract.v1.JournalService", "ListEntries");
+        world.items.clear();
+        raw_walk(
+            world,
+            &env,
+            &config,
+            journal,
+            PageOptions::default(),
+            |_| {},
+        )
+        .await;
+        assert!(world.raw_failure.is_none(), "every page is delivered");
+        return;
+    }
     let pages: Vec<_> = paged_journal(config)
         .list_entries(ListEntriesRequest::default())
         .pages()

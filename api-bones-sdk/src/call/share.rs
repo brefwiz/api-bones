@@ -39,7 +39,7 @@ use connectrpc::ConnectError;
 
 use super::attempt::LatestAttempt;
 use super::identity::WalkGuard;
-use super::run::{self, Plan};
+use super::run::{self, Expects, Plan};
 use super::{CALL_BUDGET, Call, CallEnv, child_ctx, refusal};
 use crate::baggage::{self, Baggage};
 use crate::error::{CANCELED, Error};
@@ -296,6 +296,7 @@ impl fmt::Debug for Who {
 /// The browser session `env` calls as, and the synchronizer its page holds.
 #[cfg(target_arch = "wasm32")]
 fn browser_session(env: &CallEnv) -> Option<String> {
+    #[cfg(exchange)]
     if env.states_trust() || env.jar.is_some() {
         return None;
     }
@@ -732,8 +733,10 @@ impl Call {
                     parent: &ctx,
                     deadline,
                     retries,
+                    idempotency,
                     batch: false,
-                    stream: false,
+                    expects: Expects::Response,
+                    whole: false,
                     record,
                     abort: None,
                     walk: Some(&walk),

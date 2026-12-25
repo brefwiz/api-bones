@@ -45,19 +45,21 @@ sdk-m-validate_definition_change = []
 sdk-m-validate_value = []
 sdk-m-violations_of = []
 sdk-typed-fields = []
-wasm = ["api-bones-sdk/wasm"]
+wasm = ["api-bones-sdk/wasm", "api-bones-sdk/raw-client"]
 # api-bones-sdk-gen features: end
 # The Kotlin and Swift binding: native only.
 uniffi = ["dep:api-bones-sdk-ffi", "dep:uniffi"]
 # The test lane seam of the SDK macros. Test builds only.
 testkit = ["api-bones-sdk/testkit"]
+# The Node host exchange, for the wasm32 build Node loads.
+node-exchange = ["api-bones-sdk/node-exchange"]
 
 [dependencies]
 # The client surface without a TLS root source, which wasm32 builds alone.
 api-bones = { version = "^55.0.0", path = "..", registry = "brefwiz", default-features = false, features = ["connect-core"] }
 api-bones-fields = { version = "0.3.19", path = "../api-bones-fields", registry = "brefwiz" }
 api-bones-i18n = { version = "0.11.10", path = "../api-bones-i18n", registry = "brefwiz" }
-api-bones-sdk = { version = "0.36.0", path = "../api-bones-sdk", registry = "brefwiz" }
+api-bones-sdk = { version = "0.36.0", path = "../api-bones-sdk", registry = "brefwiz", default-features = false }
 api-bones-sdk-macros = { version = "0.20.29", path = "../api-bones-sdk-macros", registry = "brefwiz" }
 buffa = "0.9"
 buffa-types = "0.9"

@@ -65,7 +65,7 @@ impl<C> Batched<C> {
         let capture: Capture = {
             let wire = Arc::clone(&wire);
             let reading: BoxFuture<'static, Result<CredentialGuard, ConnectError>> =
-                Box::pin(async move { CredentialGuard::capture(&wire.read().await?) });
+                Box::pin(async move { CredentialGuard::capture(&wire.lane.read().await?) });
             reading.shared()
         };
         let headers = headers.continuation();
@@ -81,7 +81,7 @@ impl<C> Batched<C> {
             Box::pin(async move {
                 let named = async {
                     let guard = capture.await?;
-                    wire.verify(&guard).await?;
+                    wire.lane.verify(&guard).await?;
                     guard
                         .cache_identity()
                         .ok_or_else(|| ConnectError::internal("no identity"))
@@ -94,7 +94,7 @@ impl<C> Batched<C> {
             })
         });
         let cache = self.revisions.clone();
-        let credentials = Arc::clone(&wire.credentials);
+        let credentials = Arc::clone(&wire.lane.credentials);
         let fetch: MetadataFetch<Req, Resp> = Arc::new(move |request, metadata| {
             let wire = Arc::clone(&wire);
             let capture = capture.clone();
@@ -110,16 +110,17 @@ impl<C> Batched<C> {
                     if let Some(revision) = metadata.if_none_match {
                         headers = headers.header(IF_NONE_MATCH.as_str(), revision.into_bytes());
                     }
-                    wire.send_single(&guard, &headers, request, &|request, options| {
-                        single(request, options)
-                    })
-                    .await
+                    wire.lane
+                        .send_single(&guard, &headers, request, &|request, options| {
+                            single(request, options)
+                        })
+                        .await
                 }
                 .await;
                 // A refused credential, a changed identity or a source that
                 // cannot answer ends the chain the cache holds for the walk.
                 if result.as_ref().is_err_and(|error| {
-                    refused_credential(&*wire.credentials, error)
+                    refused_credential(&*wire.lane.credentials, error)
                         || is_identity_changed(error)
                         || is_unanswered(error)
                 }) {

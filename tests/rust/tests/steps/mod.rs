@@ -61,9 +61,12 @@ mod print_redaction;
 mod public_write;
 mod public_write_core;
 pub mod rate_limit_retry;
+mod raw_call;
+mod raw_entries;
 mod read_coalescing;
 mod request_guard_factories;
 mod retry_after;
+mod retry_budget;
 mod root_store;
 mod shared_value_types;
 #[path = "../../../shared/shipped_resolver.rs"]

@@ -30,6 +30,7 @@ use futures_util::stream;
 use http::{HeaderMap, HeaderName, HeaderValue};
 
 pub mod fault;
+mod raw_echo;
 
 #[expect(
     clippy::too_many_lines,
@@ -267,11 +268,15 @@ fn route_path(path: &str) -> &str {
         .map_or(rest, |(at, _)| &rest[at + 1..])
 }
 
-/// Serves the public lane's paths as the RPCs they front.
-struct PublicLane<D>(D);
+/// Serves the public lane's paths as the RPCs they front, and the raw echo
+/// procedures.
+struct PublicLane<D>(D, Arc<raw_echo::Seen>);
 
 impl<D: Dispatcher> Dispatcher for PublicLane<D> {
     fn lookup(&self, path: &str) -> Option<MethodDescriptor> {
+        if route_path(path).starts_with(raw_echo::SERVICE) {
+            return Some(MethodDescriptor::unary(false));
+        }
         self.0.lookup(route_path(path))
     }
 
@@ -282,6 +287,9 @@ impl<D: Dispatcher> Dispatcher for PublicLane<D> {
         request: Payload,
         format: CodecFormat,
     ) -> UnaryResult {
+        if let Some(method) = route_path(path).strip_prefix(raw_echo::SERVICE) {
+            return raw_echo::call(method, &ctx, request.bytes().clone(), Arc::clone(&self.1));
+        }
         self.0.call_unary(route_path(path), ctx, request, format)
     }
 
@@ -388,21 +396,36 @@ async fn redirector(listener: TcpListener, target: String) {
 /// Returns an error when the listener cannot bind, the address file cannot be
 /// written, or the server fails.
 pub async fn serve(addr_file: &Path) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    serve_announcing(|url| {
+        let staging = addr_file.with_extension("tmp");
+        std::fs::write(&staging, url)?;
+        std::fs::rename(&staging, addr_file)
+    })
+    .await
+}
+
+/// As [`serve`], handing the base URL to `announce` once both listeners are
+/// bound.
+///
+/// # Errors
+///
+/// As [`serve`], or what `announce` returns.
+pub async fn serve_announcing(
+    announce: impl FnOnce(String) -> std::io::Result<()>,
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let bound = Server::bind("127.0.0.1:0").await?;
     let url = format!("http://{}", bound.local_addr()?);
     let redirecting = TcpListener::bind("127.0.0.1:0").await?;
     let redirector_url = format!("http://{}", redirecting.local_addr()?);
     tokio::spawn(redirector(redirecting, url.clone()));
-    let staging = addr_file.with_extension("tmp");
-    std::fs::write(&staging, url)?;
-    std::fs::rename(&staging, addr_file)?;
+    announce(url)?;
 
     let router = FetchExt::register(Arc::new(FetchService::new(redirector_url)), Router::new());
     // The server never gives up on a call before its client does: a client's
     // stated deadline is raised to a floor far above any the suite states, so
     // the client's own timer is always the one that ends a late call and
     // aborts its fetch.
-    let service = ConnectRpcService::new(PublicLane(router))
+    let service = ConnectRpcService::new(PublicLane(router, Arc::default()))
         .with_deadline_policy(DeadlinePolicy::new().with_min(DEADLINE_FLOOR));
     bound.serve_with_service(service).await
 }

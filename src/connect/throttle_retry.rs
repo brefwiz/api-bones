@@ -28,12 +28,13 @@ use http::{HeaderValue, Method, Request, Response, StatusCode};
 use http_body::Body;
 use http_body_util::{BodyExt as _, Either, Full, Limited};
 
+use super::retry_eligibility::admitted;
 use super::retry_eligibility::{
     Stop, THROTTLE_RETRIES, backoff_policy, next_wait, no_jitter, past_deadline, random_sample,
     state_whole_seconds,
 };
 use super::retry_eligibility::{note_throttle_retry, throttle_wait};
-use super::{ConnectCode, SendsThrough};
+use super::{ConnectCode, RetryEvent, RetryState, SendsThrough};
 
 /// The header a Connect client states its call's remaining time in.
 const CONNECT_TIMEOUT: &str = "connect-timeout-ms";
@@ -84,13 +85,24 @@ const MAX_TIMEOUT_DIGITS: usize = 10;
 #[derive(Clone)]
 pub struct ThrottleRetryTransport<T> {
     inner: T,
+    state: RetryState,
 }
 
 impl<T> ThrottleRetryTransport<T> {
     /// Wrap `inner`.
     #[must_use]
     pub fn new(inner: T) -> Self {
-        Self { inner }
+        Self {
+            inner,
+            state: RetryState::default(),
+        }
+    }
+
+    /// Shares `state` with this transport: its origin pauses and its observer.
+    #[must_use]
+    pub fn with_retry_state(mut self, state: RetryState) -> Self {
+        self.state = state;
+        self
     }
 }
 
@@ -117,7 +129,12 @@ where
             let sent = self.inner.send(request);
             return Box::pin(async move { Ok(sent.await?.map(Either::Right)) });
         }
-        Box::pin(send_throttled(self.inner.clone(), request, random_sample))
+        Box::pin(send_throttled(
+            self.inner.clone(),
+            self.state.clone(),
+            request,
+            random_sample,
+        ))
     }
 }
 
@@ -220,8 +237,9 @@ fn handed_back<B>(mut response: Response<B>, wait: Duration) -> Response<B> {
 
 async fn send_throttled<T>(
     inner: T,
+    state: RetryState,
     request: Request<ClientBody>,
-    draw: impl Fn() -> Result<f64, api_bones_rt::NoRandomSource>,
+    draw: impl Fn() -> Result<f64, api_bones_rt::NoRandomSource> + Send + Sync,
 ) -> Result<Response<Either<Full<Bytes>, T::ResponseBody>>, T::Error>
 where
     T: ClientTransport,
@@ -234,12 +252,26 @@ where
     let deadline = stated_timeout(&parts).and_then(|timeout| started.checked_add(timeout));
     let procedure = parts.uri.path().trim_start_matches('/').to_owned();
     let policy = backoff_policy(0);
+    let origin = format!(
+        "{}://{}",
+        parts.uri.scheme_str().unwrap_or_default(),
+        parts
+            .uri
+            .authority()
+            .map_or("", http::uri::Authority::as_str)
+    );
     let mut attempt = 0_u8;
     loop {
+        admitted(&state, &origin, deadline, &draw)
+            .await
+            .map_err(T::Error::from)?;
         let sent = Request::from_parts(parts.clone(), full_body(payload.clone()));
         let response = inner.send(sent).await?;
         let (response, server_wait) = read_refusal(response).await.map_err(T::Error::from)?;
         let Some(server_wait) = server_wait else {
+            if response.status().is_success() {
+                state.succeeded();
+            }
             return Ok(response);
         };
         if attempt >= THROTTLE_RETRIES {
@@ -258,6 +290,15 @@ where
             wait,
             response.headers(),
         );
+        state.pause(&origin, server_wait);
+        let mut error = ConnectError::resource_exhausted("throttled");
+        error.response_headers_mut().clone_from(response.headers());
+        state.report(&RetryEvent {
+            method: format!("/{procedure}"),
+            attempt: attempt + 1,
+            delay: wait,
+            error,
+        });
         drop(response);
         api_bones_rt::sleep(wait).await;
         attempt += 1;
@@ -661,7 +702,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_due_repeat_without_randomness_is_refused() {
         let script = Script::new(vec![throttled("0")]);
-        let refused = send_throttled(script.clone(), unary(None), || {
+        let refused = send_throttled(script.clone(), RetryState::default(), unary(None), || {
             Err(api_bones_rt::NoRandomSource)
         })
         .await
@@ -674,9 +715,11 @@ mod tests {
     async fn a_repeat_refused_for_want_of_jitter_is_not_announced() {
         let (events, _guard) = capture::Events::record();
         let script = Script::new(vec![throttled("0")]);
-        send_throttled(script, unary(None), || Err(api_bones_rt::NoRandomSource))
-            .await
-            .expect_err("no jitter source");
+        send_throttled(script, RetryState::default(), unary(None), || {
+            Err(api_bones_rt::NoRandomSource)
+        })
+        .await
+        .expect_err("no jitter source");
         assert!(events.throttle_retries().is_empty());
     }
 

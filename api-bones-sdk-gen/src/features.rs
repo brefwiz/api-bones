@@ -197,6 +197,16 @@ pub fn render(model: &Model) -> String {
     block
 }
 
+/// `block` with the `wasm` line of `existing`, the block being replaced, when
+/// that line enables more beside the SDK's wasm support.
+fn keep_wasm_extras(block: &str, existing: &[&str]) -> String {
+    let opening = WASM.trim_end_matches(']');
+    match existing.iter().find(|line| line.starts_with(opening)) {
+        Some(line) => block.replacen(WASM, line, 1),
+        None => block.to_owned(),
+    }
+}
+
 /// `manifest` with the lines from [`BEGIN`] to [`END`] replaced by `block`.
 pub fn splice(manifest: &str, block: &str) -> anyhow::Result<String> {
     let lines: Vec<&str> = manifest.lines().collect();
@@ -211,7 +221,7 @@ pub fn splice(manifest: &str, block: &str) -> anyhow::Result<String> {
         out.push_str(line);
         out.push('\n');
     }
-    out.push_str(block);
+    out.push_str(&keep_wasm_extras(block, &lines[begin..end]));
     for line in &lines[end + 1..] {
         out.push_str(line);
         out.push('\n');
@@ -510,5 +520,17 @@ wasm = [\"api-bones-sdk/wasm\"]\n\
             let file = syn::parse_file(source).expect("a source");
             assert!(!names_host_sql(&file), "{source}");
         }
+    }
+
+    #[test]
+    fn a_splice_keeps_what_the_wasm_line_also_enables() {
+        let kept = "wasm = [\"api-bones-sdk/wasm\", \"api-bones-sdk/raw-client\"]";
+        let manifest = format!("[features]\n{BEGIN}\n{kept}\n{END}\n");
+        let block = format!("{BEGIN}\nsdk-all = []\n{WASM}\n{END}\n");
+        let spliced = splice(&manifest, &block).expect("the markers are there");
+        assert_eq!(
+            spliced,
+            format!("[features]\n{BEGIN}\nsdk-all = []\n{kept}\n{END}\n")
+        );
     }
 }

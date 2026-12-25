@@ -9,14 +9,18 @@
 //! ships; this module is the only place that names them.
 
 use std::net::SocketAddr;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
+use std::time::SystemTime;
 
 use api_bones::connect::{ErrorInfo, MAX_ERROR_INFOS, ValidationFailureDetail};
 use api_bones_page::{Page, Total, TotalKind};
-#[cfg(any(
-    test,
-    feature = "testkit",
-    all(feature = "wasm", target_arch = "wasm32")
+#[cfg(all(
+    exchange,
+    any(
+        test,
+        feature = "testkit",
+        all(feature = "wasm", target_arch = "wasm32")
+    )
 ))]
 use api_bones_transport::JarContents;
 use api_bones_transport::{
@@ -49,7 +53,7 @@ mod generated {
 
 pub(crate) use generated::bones::sdk::v1 as pb;
 pub use generated::bones::sdk::v1::BinOutcome;
-use generated::bones::v1 as bones;
+pub(crate) use generated::bones::v1 as bones;
 
 fn arg(arg: &Arg) -> bones::ErrorArg {
     use bones::error_arg::Value;
@@ -94,10 +98,13 @@ pub(crate) fn session_ended_read(bytes: &[u8]) -> Option<u64> {
 }
 
 /// The bytes of the `bones.sdk.v1.CookieJarState` of a jar bound to `origin`.
-#[cfg(any(
-    test,
-    feature = "testkit",
-    all(feature = "wasm", target_arch = "wasm32")
+#[cfg(all(
+    exchange,
+    any(
+        test,
+        feature = "testkit",
+        all(feature = "wasm", target_arch = "wasm32")
+    )
 ))]
 pub(crate) fn jar_state_bytes(origin: &str, held: &JarContents) -> Vec<u8> {
     let cookies = held
@@ -120,10 +127,13 @@ pub(crate) fn jar_state_bytes(origin: &str, held: &JarContents) -> Vec<u8> {
 
 /// The origin and contents `bytes` hold; `None` when they are not a
 /// `bones.sdk.v1.CookieJarState`.
-#[cfg(any(
-    test,
-    feature = "testkit",
-    all(feature = "wasm", target_arch = "wasm32")
+#[cfg(all(
+    exchange,
+    any(
+        test,
+        feature = "testkit",
+        all(feature = "wasm", target_arch = "wasm32")
+    )
 ))]
 pub(crate) fn jar_state_read(bytes: &[u8]) -> Option<(String, JarContents)> {
     let state = pb::CookieJarState::decode_from_slice(bytes).ok()?;
@@ -411,7 +421,7 @@ fn presented_of(wire: &pb::PresentedIdentity) -> Option<PresentedIdentity> {
     })
 }
 
-fn call_error(error: &Error) -> pb::CallError {
+pub(crate) fn call_error(error: &Error) -> pb::CallError {
     pb::CallError {
         code: error.code.clone(),
         emitter: error.emitter.clone(),
@@ -469,7 +479,7 @@ pub fn decode_call_error(bytes: &[u8]) -> Result<Error, Error> {
         .map_err(|error| Error::invalid_argument(format!("the error does not decode: {error}")))
 }
 
-fn error_of(wire: &pb::CallError) -> Error {
+pub(crate) fn error_of(wire: &pb::CallError) -> Error {
     use bones::error_arg::Value;
     let args = wire
         .args
@@ -511,7 +521,7 @@ fn error_of(wire: &pb::CallError) -> Error {
     {
         error = error.with_retry_after(wait);
     }
-    error
+    let error = error
         .with_violations(wire.violations.iter().filter_map(violation_of).collect())
         .with_error_infos(
             wire.infos
@@ -519,8 +529,8 @@ fn error_of(wire: &pb::CallError) -> Error {
                 .take(MAX_ERROR_INFOS)
                 .filter_map(error_info_of)
                 .collect(),
-        )
-        .with_wire(wire.wire.as_option().and_then(socket_facts_of))
+        );
+    error.with_wire(wire.wire.as_option().and_then(socket_facts_of))
 }
 
 fn total(total: Total) -> bones::Total {

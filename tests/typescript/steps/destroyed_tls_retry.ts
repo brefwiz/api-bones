@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
- * The scenario of `tests/features/connect_undelivered_retry.feature` that needs
- * a real socket: a write failure that destroys an established TLS connection.
+ * The scenarios of `tests/features/connect_destroyed_connection_retry.feature`,
+ * which need a real socket: a write failure that destroys an established TLS connection.
  *
  * The call goes through the Node transport against a loopback TLS server. The
  * only injected fact is the failure itself: the pooled socket is destroyed with
@@ -18,7 +18,7 @@ import { join } from "node:path";
 
 import { After, Given, Then, When, World } from "@cucumber/cucumber";
 
-import { ConnectError } from "@connectrpc/connect";
+import { ConnectError, type UnaryResponse } from "@connectrpc/connect";
 import { configureNodeConnectTransport, type ClosableTransport } from "@brefwiz/api-bones-connect/node";
 
 import { authority, leaf } from "./pinned_peer_fixtures.ts";
@@ -46,6 +46,8 @@ interface DestroyedWorld extends World {
   destroyed?: Destroyed;
   destroyedTransport?: ClosableTransport;
   destroyedFailure?: ConnectError;
+  destroyedLater?: UnaryResponse;
+  destroyedLaterFailure?: unknown;
 }
 
 type AgentPrototype = { addRequest(request: ClientRequest, options: unknown): void };
@@ -129,6 +131,26 @@ When(
 Then("the call fails with {string}", function (this: DestroyedWorld, message: string) {
   assert.ok(this.destroyedFailure, "the call was replayed and succeeded");
   assert.ok(this.destroyedFailure.rawMessage.includes(message), this.destroyedFailure.rawMessage);
+});
+
+Given("the next call on that transport failed with {string}", async function (this: DestroyedWorld, message: string) {
+  await assert.rejects(
+    this.destroyedTransport!.unary(DESTROYED_METHOD, undefined, undefined, undefined, { value: "x" }),
+    (error: unknown) => ConnectError.from(error).rawMessage.includes(message),
+  );
+});
+
+When("a later call is sent over the same Node transport", async function (this: DestroyedWorld) {
+  try {
+    this.destroyedLater = await this.destroyedTransport!.unary(DESTROYED_METHOD, undefined, undefined, undefined, { value: "x" });
+  } catch (error) {
+    this.destroyedLaterFailure = error;
+  }
+});
+
+Then("the later call is answered", function (this: DestroyedWorld) {
+  const failure = `the later call failed: ${String(this.destroyedLaterFailure)}`;
+  assert.equal(this.destroyedLater?.method.name, RPC_METHOD, failure);
 });
 
 Then("the peer has received {int} request(s)", function (this: DestroyedWorld, requests: number) {

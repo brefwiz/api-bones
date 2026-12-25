@@ -13,7 +13,7 @@ use futures_util::{Stream as FutureStream, StreamExt as _, stream};
 use super::abort::AbortFlag;
 use super::attempt::{Attempt, LatestAttempt};
 use super::identity::WalkGuard;
-use super::run::{Plan, Route, guarded, refused_credential};
+use super::run::{Expects, Plan, Route, guarded, refused_credential};
 use super::{CALL_BUDGET, CallEnv};
 use crate::ctx::CallCtx;
 use crate::error::Error;
@@ -23,8 +23,11 @@ pub(super) struct Reopen<F> {
     pub(super) env: CallEnv,
     pub(super) route: Route,
     pub(super) ctx: CallCtx,
-    pub(super) deadline: api_bones_rt::Instant,
+    pub(super) deadline: Option<api_bones_rt::Instant>,
+    /// The deadline is a raw call's timeout: no fresh budget replaces it.
+    pub(super) whole: bool,
     pub(super) retries: u8,
+    pub(super) idempotency: api_bones::connect::Idempotency,
     pub(super) record: bool,
     pub(super) abort: Option<AbortFlag>,
     pub(super) walk: Arc<WalkGuard>,
@@ -61,8 +64,8 @@ impl<F> Reopen<F> {
         F: FnMut(Attempt) -> Fut,
         Fut: Future<Output = Result<S, ConnectError>>,
     {
-        let deadline = if renewed.is_some() {
-            api_bones_rt::Instant::now() + CALL_BUDGET
+        let deadline = if renewed.is_some() && !self.whole {
+            Some(api_bones_rt::Instant::now() + CALL_BUDGET)
         } else {
             self.deadline
         };
@@ -72,8 +75,10 @@ impl<F> Reopen<F> {
             parent: &self.ctx,
             deadline,
             retries: self.retries,
+            idempotency: self.idempotency,
             batch: false,
-            stream: true,
+            expects: Expects::StreamOpen,
+            whole: self.whole,
             record: self.record,
             abort: self.abort.as_ref(),
             walk: Some(self.walk.as_ref()),
@@ -168,7 +173,11 @@ impl<F> Reopen<F> {
         if self.spent.swap(true, Ordering::SeqCst) {
             return Err(told(&self.env, &self.walk, &self.latest, refused));
         }
-        let budget = api_bones_rt::Instant::now() + CALL_BUDGET;
+        let budget = if self.whole {
+            self.deadline
+        } else {
+            Some(api_bones_rt::Instant::now() + CALL_BUDGET)
+        };
         let (env, walk, carried) = (&self.env, &*self.walk, &self.carried);
         let renewal = guarded(budget, self.abort.as_ref(), async {
             Ok(renewal(env, walk, carried, refused).await)

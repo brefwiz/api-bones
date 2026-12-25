@@ -53,6 +53,8 @@ mod generated {
     connectrpc::include_generated!();
 }
 
+#[cfg(all(target_arch = "wasm32", feature = "call"))]
+mod call_entry;
 #[cfg(target_arch = "wasm32")]
 mod capability;
 #[cfg(target_arch = "wasm32")]

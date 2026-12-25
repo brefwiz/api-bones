@@ -362,23 +362,51 @@ sdk_surfaces:
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-connect"]
-  # `onRetry` is attached to the retry interceptor itself, and Rust has no
-  # client interceptor pipeline for one to live in -- so this surface is TS
-  # alone, the same way connect-workload-identity is. Rust reports the same
-  # repeats as the `connect.throttle_retry` tracing event, answered by the
-  # connect-throttle-retry-event surface below.
+  # Each retried attempt told to an observer: `onRetry` on either TypeScript
+  # transport, the call environment in Rust.
   connect-retry-observability:
     contract: tests/features/connect_retry_observability.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones-connect, api-bones-sdk]
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-connect"]
+  # What the calls of one client share about retrying: the budget failed
+  # attempts draw on, and the pause an origin asked for.
+  connect-retry-budget:
+    contract: tests/features/connect_retry_budget.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones, api-bones-connect, api-bones-sdk]
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-connect"]
+  # A full budget and no pause for a client given other credentials or another
+  # cookie jar. Only the Rust client takes either change.
+  connect-retry-budget-identity:
+    contract: tests/features/connect_retry_budget_identity.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones-connect, api-bones-sdk]
+  # The one replay refusal only the Node transport can reach.
+  connect-destroyed-connection-retry:
+    contract: tests/features/connect_destroyed_connection_retry.feature
     targets:
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-connect"]
-  # Replay of requests that provably never left the client lives in the retry
-  # interceptor, and Rust has no client interceptor pipeline -- so this surface
-  # is TS alone, the same way connect-retry-observability is.
+  # Replay of requests that provably never left the client, whatever the method
+  # declares.
   connect-undelivered-retry:
     contract: tests/features/connect_undelivered_retry.feature
     targets:
+      rust:
+        delivery: package
+        packages: [api-bones-connect, api-bones-sdk]
       typescript:
         delivery: package
         packages: ["@brefwiz/api-bones-connect"]
@@ -530,7 +558,7 @@ sdk_surfaces:
   # makes a call of its own as the env's client identity, pinned to one SPIFFE
   # ID, which must be one of any peers the credential declares. Under Node the
   # host's `clientIdentity` is read again for every request, and a browser
-  # refuses it `WORKLOAD_IDENTITY_UNAVAILABLE`; api-bones-sdk/tests/call_wasm.rs
+  # refuses it `WORKLOAD_IDENTITY_UNAVAILABLE`; api-bones-sdk/tests/call_wasm/exchange.rs
   # covers those two hosts.
   # The bootstrap and operator transports are the exceptions: they offer none.
   # `HttpTransport::bootstrap(anchor, server_id)` is https
@@ -679,6 +707,16 @@ sdk_surfaces:
   # answers no such question, so this surface is Rust alone.
   connect-call-credential-refusals:
     contract: tests/features/connect_call_credential_refusals.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones-sdk]
+  # The raw unary and stream entries: the caller's bytes under the call
+  # helper, with a timeout and an abort. They ship in the Rust core and the web
+  # artifact built from it; no TypeScript package exports them, so this surface
+  # is Rust alone.
+  connect-raw-call:
+    contract: tests/features/connect_raw_call.feature
     targets:
       rust:
         delivery: package

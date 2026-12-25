@@ -11,6 +11,11 @@
 //! connectrpc's client core, which is built without its `client` features: the
 //! host owns the connection.
 //!
+//! - **A host's own `fetch`.** A [`HostFetch`] in the request's extensions is
+//!   called in place of `globalThis.fetch`. Lane, credentials mode, CSRF,
+//!   header stripping, redirect mode and abort apply as they do to the global
+//!   one. A request that needs the Node exchange is refused with
+//!   `failed_precondition` before anything is sent.
 //! - **Credentials** follow the request's lane. A path whose first segment is
 //!   `public` is the public read lane: `omit`, with every header that
 //!   identifies the caller removed. Any other path is the session lane:
@@ -42,6 +47,7 @@
 
 use std::fmt;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::task::{Context, Poll, ready};
 
 use api_bones::connect::SendsThrough;
@@ -66,6 +72,25 @@ use crate::{CSRF_HEADER, deadline, strip_identifying};
 
 /// The key under which every wasm module of a page shares its state.
 const PAGE_SHARED: &str = "brefwiz.api-bones.page-shared";
+
+/// The `fetch` one request is sent with in place of `globalThis.fetch`, as a
+/// request extension.
+#[derive(Clone)]
+pub struct HostFetch(Arc<SendWrapper<Function>>);
+
+impl HostFetch {
+    /// `fetch`, a function with the signature of `globalThis.fetch`.
+    #[must_use]
+    pub fn new(fetch: Function) -> Self {
+        Self(Arc::new(SendWrapper::new(fetch)))
+    }
+}
+
+impl fmt::Debug for HostFetch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("HostFetch")
+    }
+}
 
 /// The Connect client transport of a browser or Node host: `globalThis.fetch`.
 ///
@@ -533,6 +558,7 @@ pub(crate) struct Outgoing {
     /// The request carries [`Background`](crate::Background).
     #[cfg(feature = "node-exchange")]
     pub(crate) background: bool,
+    host_fetch: Option<HostFetch>,
     lane: Lane,
 }
 
@@ -651,6 +677,7 @@ async fn exchange(
         uri: head.uri,
         headers: head.headers,
         payload,
+        host_fetch: head.extensions.get::<HostFetch>().cloned(),
         lane,
     };
     #[cfg(feature = "node-exchange")]
@@ -689,6 +716,11 @@ async fn exchange(
             outgoing.uri.scheme_str().unwrap_or_default(),
             outgoing.uri.host().unwrap_or_default(),
         ) {
+            if outgoing.host_fetch.is_some() {
+                return Err(ConnectError::failed_precondition(
+                    "the call needs the Node host exchange, which a host's own fetch cannot replace",
+                ));
+            }
             return crate::node::send(
                 anchoring.as_ref(),
                 ambient.as_deref(),
@@ -745,6 +777,10 @@ async fn exchange(
             return Err(crate::identity::Refusal::PeerSetUnanchored
                 .into_error("a pinned peer set needs the Node host exchange; this host has none"));
         }
+    }
+    #[cfg(not(feature = "node-exchange"))]
+    if refuses_fleet() {
+        refuse_in_fleet(&outgoing.uri)?;
     }
     let origin = origin_of(&outgoing.uri);
     if lane == Lane::Session {
@@ -953,7 +989,10 @@ impl Unanswered {
 async fn fetch_response(outgoing: &Outgoing) -> Result<web_sys::Response, Unanswered> {
     let guard = AbortOnDrop::new().map_err(Unanswered::Unstarted)?;
     let init = request_init(outgoing, &guard.controller.signal()).map_err(Unanswered::Unstarted)?;
-    let fetch = global_fetch().map_err(Unanswered::Unstarted)?;
+    let fetch = match &outgoing.host_fetch {
+        Some(own) => Function::clone(&own.0),
+        None => global_fetch().map_err(Unanswered::Unstarted)?,
+    };
     let global = js_sys::global();
     let promise = fetch
         .call2(
@@ -1318,17 +1357,25 @@ impl Drop for Reading {
 }
 
 /// Whether this host must not carry an in-fleet call on the `fetch` lane.
-#[cfg(feature = "node-exchange")]
 fn refuses_fleet() -> bool {
     let global: JsValue = js_sys::global().into();
-    crate::identity::fetch_lane_refuses_fleet(crate::node::has_node_version(), |name| {
+    crate::identity::fetch_lane_refuses_fleet(has_node_version(), |name| {
         Reflect::get(&global, &JsValue::from_str(name)).is_ok_and(|v| !v.is_undefined())
     })
 }
 
+/// Whether the host reports a Node version (`process.versions.node`).
+pub(crate) fn has_node_version() -> bool {
+    ["process", "versions", "node"]
+        .iter()
+        .try_fold(JsValue::from(js_sys::global()), |at, key| {
+            Reflect::get(&at, &JsValue::from_str(key)).ok()
+        })
+        .is_some_and(|version| version.as_string().is_some())
+}
+
 /// Refuses an in-fleet URL on a host that cannot carry the workload identity,
 /// before any request is sent.
-#[cfg(feature = "node-exchange")]
 fn refuse_in_fleet(uri: &Uri) -> Result<(), ConnectError> {
     crate::identity::refuse_without_identity(
         uri.scheme_str().unwrap_or("https"),

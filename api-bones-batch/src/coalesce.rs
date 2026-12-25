@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Same-tick coalescing of single Gets into one batch request.
+//! One engine, two lanes: the generated client and the raw call differ only in their `Lane`.
 //!
 //! A call opens a window keyed on the single method, the request with its id
 //! cleared, every effective header and the caller identity. Calls with the
@@ -12,7 +13,6 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use api_bones::connect::{Idempotency, fetch_with_retry, retries_for};
 use api_bones_rt::{Instant, MaybeSend};
 use connectrpc::ConnectError;
 use connectrpc::client::CallOptions;
@@ -21,28 +21,29 @@ use tokio::sync::oneshot;
 
 use crate::chunk::{MAX_ITEMS, MAX_REQUEST_BYTES, element_bytes};
 use crate::item_error;
-use crate::key::{CallHeaders, CoalesceKey, CredentialGuard, QueueKey, digest, header_hash};
+use crate::key::{CallHeaders, CoalesceKey, digest};
+use crate::lane::{CredentialLane, Lane, Rpc, SendFn};
 use crate::results::BatchResults;
 use crate::wire::{BatchFn, Boxed, ChunkCall, Explicit, Wire};
 
-/// Sends one single Get.
+/// Sends one single Get, given what the lane sends the attempt with.
 #[cfg(not(target_arch = "wasm32"))]
-pub type SingleFn<Get, T> =
-    Arc<dyn Fn(Get, CallOptions) -> Boxed<Result<T, ConnectError>> + Send + Sync>;
-/// Sends one single Get.
+pub type SingleFn<Get, T, A = CallOptions> =
+    Arc<dyn Fn(Get, A) -> Boxed<Result<T, ConnectError>> + Send + Sync>;
+/// Sends one single Get, given what the lane sends the attempt with.
 #[cfg(target_arch = "wasm32")]
-pub type SingleFn<Get, T> = Arc<dyn Fn(Get, CallOptions) -> Boxed<Result<T, ConnectError>>>;
+pub type SingleFn<Get, T, A = CallOptions> = Arc<dyn Fn(Get, A) -> Boxed<Result<T, ConnectError>>>;
 
 /// How one `Get<Resource>` and its `BatchGet<Resources>` sibling are called.
-pub struct GetPlan<Get, Tmpl, T> {
+pub struct GetPlan<Get, Tmpl, T, A = CallOptions> {
     /// The single method's full name.
     pub single_method: &'static str,
     /// The batch method's full name.
     pub batch_method: &'static str,
     /// Calls the single RPC.
-    pub single: SingleFn<Get, T>,
+    pub single: SingleFn<Get, T, A>,
     /// Calls the batch RPC.
-    pub batch: BatchFn<Tmpl, String, T>,
+    pub batch: BatchFn<Tmpl, String, T, A>,
     /// The id a Get asks for.
     pub id_of: fn(&Get) -> String,
     /// Set the id of a Get.
@@ -55,13 +56,11 @@ pub struct GetPlan<Get, Tmpl, T> {
     pub template_bytes: fn(&Tmpl) -> usize,
 }
 
-struct Window<Get, T> {
+struct Window<Get, T, C> {
     serial: u64,
     turn: Arc<Turn>,
     template: Get,
-    headers: CallHeaders,
-    queue: QueueKey,
-    guard: CredentialGuard,
+    caller: C,
     bytes: usize,
     ids: Vec<String>,
     waiters: HashMap<String, Vec<oneshot::Sender<Result<T, ConnectError>>>>,
@@ -103,11 +102,14 @@ impl<T, F: FnOnce()> Drop for Waiting<T, F> {
     }
 }
 
+/// The open window of each key.
+type Windows<Get, T, C> = HashMap<CoalesceKey, Window<Get, T, C>>;
+
 /// The coalescer of one single method on one client.
-pub struct Coalescer<Get, Tmpl, T> {
-    plan: GetPlan<Get, Tmpl, T>,
-    wire: Arc<Wire>,
-    windows: Mutex<HashMap<CoalesceKey, Window<Get, T>>>,
+pub struct Coalescer<Get, Tmpl, T, L: Lane = CredentialLane> {
+    plan: GetPlan<Get, Tmpl, T, L::Attempt>,
+    wire: Arc<Wire<L>>,
+    windows: Mutex<Windows<Get, T, L::Caller>>,
     serial: AtomicU64,
 }
 
@@ -117,17 +119,6 @@ where
     Tmpl: Clone + MaybeSend + 'static,
     T: Clone + MaybeSend + 'static,
 {
-    /// A coalescer over `plan`, sharing `wire` with the client's other methods.
-    #[must_use]
-    pub fn new(plan: GetPlan<Get, Tmpl, T>, wire: Arc<Wire>) -> Self {
-        Self {
-            plan,
-            wire,
-            windows: Mutex::new(HashMap::new()),
-            serial: AtomicU64::new(0),
-        }
-    }
-
     /// One Get, merged with the same-key Gets of this tick.
     ///
     /// # Errors
@@ -137,13 +128,79 @@ where
         request: Get,
         headers: CallHeaders,
     ) -> Result<T, ConnectError> {
+        let caller = self.wire.lane.open(&headers).await?;
+        self.get_as(request, caller).await
+    }
+
+    #[cfg(test)]
+    async fn enqueue(
+        self: &Arc<Self>,
+        request: Get,
+        headers: CallHeaders,
+    ) -> Result<PendingGet<T>, ConnectError> {
+        let caller = self.wire.lane.open(&headers).await?;
+        self.register(request, caller)
+    }
+
+    /// An explicit batch: one outcome per input id, in input order.
+    pub async fn explicit(
+        &self,
+        mut template: Tmpl,
+        ids: &[String],
+        headers: &CallHeaders,
+        template_bytes: usize,
+    ) -> BatchResults<T> {
+        let _ = &mut template;
+        let explicit = Explicit {
+            rpc: self.plan.batch_method,
+            single: self.plan.single_method,
+            batch: &self.plan.batch,
+            template_bytes,
+        };
+        BatchResults::new(
+            self.wire
+                .run_explicit(&explicit, template, ids, headers)
+                .await
+                .0,
+        )
+    }
+}
+
+impl<Get, Tmpl, T, L> Coalescer<Get, Tmpl, T, L>
+where
+    Get: Clone + MaybeSend + 'static,
+    Tmpl: Clone + MaybeSend + 'static,
+    T: Clone + MaybeSend + 'static,
+    L: Lane,
+{
+    /// A coalescer over `plan`, sharing `wire` with the client's other methods.
+    #[must_use]
+    pub fn new(plan: GetPlan<Get, Tmpl, T, L::Attempt>, wire: Arc<Wire<L>>) -> Self {
+        Self {
+            plan,
+            wire,
+            windows: Mutex::new(HashMap::new()),
+            serial: AtomicU64::new(0),
+        }
+    }
+
+    /// One Get sent as `caller`, merged with the same-key Gets of this tick.
+    ///
+    /// # Errors
+    /// The error the single Get would raise, or the batch's whole-chunk error.
+    #[doc(hidden)]
+    pub async fn get_as(
+        self: &Arc<Self>,
+        request: Get,
+        caller: L::Caller,
+    ) -> Result<T, ConnectError> {
         let PendingGet {
             key,
             serial,
             mut observed_ids,
             turn,
             receiver,
-        } = self.enqueue(request, headers).await?;
+        } = self.register(request, caller)?;
         let mut waiting = Waiting {
             receiver,
             close: Some(|| self.leave_window(&key, serial, &turn)),
@@ -169,23 +226,20 @@ where
             .unwrap_or_else(|_| Err(item_error::abandoned()))
     }
 
-    async fn enqueue(
+    /// Joins `request` to the open window of its key, opening one for `caller`
+    /// when there is none.
+    fn register(
         self: &Arc<Self>,
         request: Get,
-        headers: CallHeaders,
+        caller: L::Caller,
     ) -> Result<PendingGet<T>, ConnectError> {
-        let credential = self.wire.read().await?;
-        let guard = CredentialGuard::capture(&credential)?;
-        headers.validate(&credential.headers)?;
+        let joined = self.wire.lane.joined(&caller);
         let id = (self.plan.id_of)(&request);
-        let mut effective = credential.headers.clone();
-        effective.extend(headers.effective());
-        crate::key::validate_credentials(&effective)?;
         let key = CoalesceKey {
             method: self.plan.single_method,
             request: digest(&(self.plan.encode_cleared)(&request)),
-            headers: header_hash(&effective),
-            identity: credential.identity.clone(),
+            headers: joined.headers,
+            identity: joined.identity,
         };
         let template_bytes = (self.plan.template_bytes)(&(self.plan.to_template)(&request));
         let cost = element_bytes(&id);
@@ -212,9 +266,7 @@ where
                         serial,
                         turn: Arc::default(),
                         template: request,
-                        headers,
-                        queue: QueueKey::of(&credential),
-                        guard,
+                        caller,
                         bytes: template_bytes,
                         ids: Vec::new(),
                         waiters: HashMap::new(),
@@ -280,8 +332,8 @@ where
         &self,
         key: &CoalesceKey,
         serial: u64,
-        ready: impl FnOnce(&Window<Get, T>) -> bool,
-    ) -> Option<Window<Get, T>> {
+        ready: impl FnOnce(&Window<Get, T, L::Caller>) -> bool,
+    ) -> Option<Window<Get, T, L::Caller>> {
         let mut windows = self
             .windows
             .lock()
@@ -296,35 +348,10 @@ where
         }
     }
 
-    /// An explicit batch: one outcome per input id, in input order.
-    pub async fn explicit(
-        &self,
-        mut template: Tmpl,
-        ids: &[String],
-        headers: &CallHeaders,
-        template_bytes: usize,
-    ) -> BatchResults<T> {
-        let _ = &mut template;
-        let explicit = Explicit {
-            rpc: self.plan.batch_method,
-            single: self.plan.single_method,
-            batch: &self.plan.batch,
-            template_bytes,
-        };
-        BatchResults::new(
-            self.wire
-                .run_explicit(&explicit, template, ids, headers)
-                .await
-                .0,
-        )
-    }
-
-    async fn run_window(self: Arc<Self>, window: Window<Get, T>) {
+    async fn run_window(self: Arc<Self>, window: Window<Get, T, L::Caller>) {
         let Window {
             template,
-            headers,
-            queue,
-            guard,
+            caller,
             bytes,
             ids,
             mut waiters,
@@ -343,8 +370,9 @@ where
         if ids.is_empty() {
             return;
         }
+        let queue = self.wire.lane.joined(&caller).queue;
         let call = ChunkCall {
-            guard: &guard,
+            caller: &caller,
             queue: &queue,
             rpc: self.plan.batch_method,
             single: self.plan.single_method,
@@ -355,7 +383,7 @@ where
             bytes,
             opened,
         };
-        let work = self.send(&call, template, &headers, &ids);
+        let work = self.send(&call, template, &ids);
         let everyone_left = async {
             let gone: Vec<_> = waiters
                 .values_mut()
@@ -380,9 +408,8 @@ where
     /// The answer for each id: the single RPC for one id, the batch RPC for several.
     async fn send(
         &self,
-        call: &ChunkCall<'_>,
+        call: &ChunkCall<'_, L>,
         template: Get,
-        headers: &CallHeaders,
         ids: &[String],
     ) -> Vec<Result<T, ConnectError>> {
         let fail = |error: ConnectError| ids.iter().map(|_| Err(error.clone())).collect();
@@ -391,53 +418,19 @@ where
                 Ok(slot) => slot,
                 Err(error) => return fail(error),
             };
-            let credential = match self.wire.verify(call.guard).await {
-                Ok(credential) => credential,
-                Err(error) => return fail(error),
-            };
+            if let Err(error) = self.wire.lane.ready(call.caller).await {
+                return fail(error);
+            }
             let mut request = template;
-            if let Err(error) = headers.validate(&credential.headers) {
-                return fail(error);
-            }
             (self.plan.set_id)(&mut request, only);
-            // The call's own timeout bounds every retry wait, as for a batch.
-            let deadline = headers
-                .timeout_budget()
-                .and_then(|timeout| Instant::now().checked_add(timeout));
-            let answer = self
-                .wire
-                .renewing(call.guard, move |lease| {
-                    let request = request.clone();
-                    fetch_with_retry(
-                        move || {
-                            let request = request.clone();
-                            let lease = lease.clone();
-                            async move {
-                                let credential = lease.credential(&self.wire, call.guard).await?;
-                                let options = headers.call_options(&credential.headers)?;
-                                (self.plan.single)(request, options).await
-                            }
-                        },
-                        retries_for(Idempotency::NoSideEffects),
-                        deadline,
-                    )
-                })
-                .await;
-            if let Err(error) = self.wire.verify(call.guard).await {
-                return fail(error);
-            }
-            return vec![answer];
+            let send: SendFn<'_, T, L::Attempt> =
+                Box::new(move |attempt| (self.plan.single)(request.clone(), attempt));
+            return vec![self.wire.lane.run(call.caller, Rpc::Single, send).await];
         }
         let batch_template = (self.plan.to_template)(&template);
         match self
             .wire
-            .send_chunk(
-                call,
-                &self.plan.batch,
-                batch_template,
-                ids.to_vec(),
-                headers,
-            )
+            .send_chunk(call, &self.plan.batch, batch_template, ids.to_vec())
             .await
         {
             Ok(answers) => answers,
@@ -456,7 +449,8 @@ mod tests {
     use connectrpc::ErrorCode;
 
     use super::*;
-    use crate::key::Anonymous;
+    use crate::key::{Anonymous, Identity, QueueKey};
+    use crate::lane::Joined;
     use crate::span::BatchRecord;
 
     struct Harness {
@@ -815,6 +809,25 @@ mod tests {
         harness.assert_batches(&[]);
     }
 
+    /// A widget plan answering through `$single`, whose batch RPC is never sent.
+    macro_rules! singles_only {
+        ($single:expr) => {
+            GetPlan {
+                single_method: "/contract.Widgets/GetWidget",
+                batch_method: "/contract.Widgets/BatchGetWidgets",
+                single: $single,
+                batch: Arc::new(|(), _, _| {
+                    Box::pin(async { Err(ConnectError::unimplemented("no batch is sent")) })
+                }),
+                id_of: Clone::clone,
+                set_id: |request, id| id.clone_into(request),
+                encode_cleared: |_| Vec::new(),
+                to_template: |_| (),
+                template_bytes: |()| 0,
+            }
+        };
+    }
+
     /// A coalescer whose single RPC refuses its first `refusals` calls as rate
     /// limited with `retry_after`; the counter reports the calls it received.
     fn throttled_single(
@@ -823,36 +836,24 @@ mod tests {
     ) -> (Arc<AtomicUsize>, Coalescer<String, (), String>) {
         let attempts = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&attempts);
-        let plan = GetPlan {
-            single_method: "/contract.Widgets/GetWidget",
-            batch_method: "/contract.Widgets/BatchGetWidgets",
-            single: Arc::new(move |id, _| {
-                let attempt = counted.fetch_add(1, Ordering::SeqCst);
-                Box::pin(async move {
-                    if attempt >= refusals {
-                        Ok(id)
-                    } else {
-                        let mut headers = http::HeaderMap::new();
-                        headers.insert(
-                            http::header::RETRY_AFTER,
-                            http::HeaderValue::from_static(retry_after),
-                        );
-                        Err(
-                            ConnectError::new(ErrorCode::ResourceExhausted, "limit reached")
-                                .with_headers(headers),
-                        )
-                    }
-                })
-            }),
-            batch: Arc::new(|(), _, _| {
-                Box::pin(async { Err(ConnectError::unimplemented("no batch is sent")) })
-            }),
-            id_of: Clone::clone,
-            set_id: |request, id| id.clone_into(request),
-            encode_cleared: |_| Vec::new(),
-            to_template: |_| (),
-            template_bytes: |()| 0,
-        };
+        let plan = singles_only!(Arc::new(move |id, _| {
+            let attempt = counted.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async move {
+                if attempt >= refusals {
+                    Ok(id)
+                } else {
+                    let mut headers = http::HeaderMap::new();
+                    headers.insert(
+                        http::header::RETRY_AFTER,
+                        http::HeaderValue::from_static(retry_after),
+                    );
+                    Err(
+                        ConnectError::new(ErrorCode::ResourceExhausted, "limit reached")
+                            .with_headers(headers),
+                    )
+                }
+            })
+        }));
         let wire = Wire::new(Arc::new(Anonymous), None);
         (attempts, Coalescer::new(plan, Arc::new(wire)))
     }
@@ -885,5 +886,50 @@ mod tests {
         );
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
         assert_eq!(started.elapsed(), Duration::ZERO);
+    }
+
+    /// A lane whose caller is the byte its headers hash to.
+    struct Tagged;
+
+    impl Lane for Tagged {
+        type Attempt = ();
+        type Caller = u8;
+
+        fn joined(&self, caller: &u8) -> Joined {
+            Joined {
+                headers: [*caller; 32],
+                identity: Identity::default(),
+                queue: QueueKey::default(),
+            }
+        }
+
+        fn run<'a, T: MaybeSend + 'a>(
+            &'a self,
+            _: &'a u8,
+            _: Rpc,
+            mut send: SendFn<'a, T, ()>,
+        ) -> api_bones_rt::BoxFuture<'a, Result<T, ConnectError>> {
+            Box::pin(async move { send(()).await })
+        }
+    }
+
+    #[tokio::test]
+    async fn callers_with_different_joined_headers_never_share_a_window() {
+        let singles = Arc::new(Mutex::new(Vec::new()));
+        let sent = Arc::clone(&singles);
+        let plan = singles_only!(Arc::new(move |id: String, ()| {
+            sent.lock().expect("singles").push(id.clone());
+            Box::pin(async move { Ok(id) })
+        }));
+        let coalescer = Arc::new(Coalescer::new(plan, Arc::new(Wire::over(Tagged))));
+        let (first, second) = tokio::join!(
+            coalescer.get_as("w1".into(), 1),
+            coalescer.get_as("w2".into(), 2),
+        );
+        assert_eq!(first.expect("first answered"), "w1");
+        assert_eq!(second.expect("second answered"), "w2");
+        let mut singles = singles.lock().expect("singles").clone();
+        singles.sort();
+        assert_eq!(singles, ["w1", "w2"]);
     }
 }

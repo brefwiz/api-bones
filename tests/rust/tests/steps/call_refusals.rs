@@ -192,9 +192,18 @@ fn one_page() -> PageOptions {
 
 /// Sends the unary call to the server of `config`.
 async fn ping(config: ClientConfig, attempt: Attempt) -> Result<(), ConnectError> {
+    ping_procedure(config, attempt, PING).await
+}
+
+/// Sends the unary `procedure` with `attempt` to the server of `config`.
+pub(super) async fn ping_procedure(
+    config: ClientConfig,
+    attempt: Attempt,
+    procedure: Spec,
+) -> Result<(), ConnectError> {
     let options = attempt.options()?;
     let transport = attempt.transport(HttpTransport::h2c());
-    call_unary::<_, Empty, EmptyView>(&transport, &config, PING, Empty::default(), options)
+    call_unary::<_, Empty, EmptyView>(&transport, &config, procedure, Empty::default(), options)
         .await
         .map(drop)
 }

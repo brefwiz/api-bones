@@ -260,19 +260,13 @@ fn lookup(root: &JsValue, path: &[&str]) -> Option<JsValue> {
     Some(at)
 }
 
-/// Whether the host reports a Node version (`process.versions.node`).
-pub(crate) fn has_node_version() -> bool {
-    let global: JsValue = js_sys::global().into();
-    lookup(&global, &["process", "versions", "node"]).is_some_and(|v| v.as_string().is_some())
-}
-
 /// Whether the host is Node: a `process` with a Node version, and none of the
 /// globals of a browser (or of Deno and Bun).
 pub(crate) fn is_node() -> bool {
     let global: JsValue = js_sys::global().into();
     identity::is_node_host(
         |name| lookup(&global, &[name]).is_some(),
-        has_node_version(),
+        crate::fetch::has_node_version(),
     )
 }
 

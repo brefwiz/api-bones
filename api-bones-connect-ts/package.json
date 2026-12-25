@@ -28,10 +28,14 @@
       "types": "./dist/node.d.ts"
     },
     "./core": {
-      "import": "./dist/core/api_bones_connect_l2.js",
-      "types": "./dist/core/api_bones_connect_l2.d.ts"
+      "types": "./dist/core/web/api_bones_connect_l2.d.ts",
+      "node": "./dist/core/node/api_bones_connect_l2.js",
+      "import": "./dist/core/web/api_bones_connect_l2.js"
     },
-    "./core/wasm": "./dist/core/api_bones_connect_l2_bg.wasm"
+    "./core/wasm": {
+      "node": "./dist/core/node/api_bones_connect_l2_bg.wasm",
+      "default": "./dist/core/web/api_bones_connect_l2_bg.wasm"
+    }
   },
   "files": [
     "bin",

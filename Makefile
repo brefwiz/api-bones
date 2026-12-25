@@ -44,6 +44,10 @@ include build/brefwiz-coverage-split.mk
 
 # A failed instrumented compile names the rustc unit that exited non-zero.
 ci-coverage-archive: export CARGO_TERM_VERBOSE := true
+# Uncoloured, so a compiler error line starts with `error` in the job's log.
+ci-coverage-archive: export CARGO_TERM_COLOR := never
+# A failed archive build ends with the compile errors of every target.
+ci-coverage-archive: SHELL := $(CURDIR)/mk/coverage-compile-errors.sh
 
 # The release guard of the lane harness; it adds itself to ci-ffi-golden.
 include mk/testkit-guard.mk
@@ -80,6 +84,9 @@ ci-lint: ci-no-std ci-wasm library-darwin-tree-check ## Run Clippy (CI — zero 
 		rc=$$?; cat "$$log"; \
 		echo "==> ci-lint: clippy exited $$rc; its diagnostic lines:" >&2; \
 		grep -aE 'error|panicked|--> ' "$$log" | grep -av 'sccache-wrapper' | tail -n 120 >&2; \
+		echo "==> ci-lint: every finding of every crate, lints capped at warn so that no failed crate hides its dependents:" >&2; \
+		cargo clippy --locked --keep-going --workspace --all-targets --all-features --no-deps --color never --message-format short -- --cap-lints warn 2>&1 \
+			| grep -aE '^[^ ]+:[0-9]+:[0-9]+: |^error' | LC_ALL=C sort -u >&2; \
 		rm -f "$$log"; exit $$rc; \
 	fi
 
@@ -99,6 +106,7 @@ ci-no-std: ## Verify no_std compilation (core-only, alloc, alloc+serde regressio
 ci-wasm: ## Build the runtime seam, the browser transport and the crates on them for wasm32-unknown-unknown (CI)
 	cargo build --locked --keep-going --target wasm32-unknown-unknown -p api-bones-rt -p api-bones-transport -p api-bones-stream -p api-bones-page -p api-bones-batch -p api-bones-sdk --features wasm
 	cargo build --locked --keep-going --target wasm32-unknown-unknown -p api-bones-connect-l2 --features wasm,sdk-all
+	cargo build --locked --keep-going --target wasm32-unknown-unknown -p api-bones-connect-l2 --features wasm,sdk-all,node-exchange
 
 # Starts the native Connect server (tests/wasm-server) the wasm suites call and
 # stops it, by the pid it recorded, when the recipe's shell exits. The server
@@ -126,13 +134,17 @@ ci-wasm-test: ## Run the api-bones-rt, fetch-transport and SDK wasm-bindgen-test
 	# the module under Node when no browser is requested.
 	cargo build --locked --keep-going -p api-bones-wasm-test-server
 	$(start_wasm_test_server) \
-	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-rt --test wasm && \
-	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-transport --test fetch_wasm && \
-	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-sdk --features wasm --test call_wasm && \
-	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-sdk --features wasm,testkit --test call_wasm -- relay::
+	failed=; \
+	suite() { CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown "$$@" || { echo "error: ci-wasm-test: cargo test $$* exited $$?" >&2; failed="$$failed [$$*]"; }; }; \
+	suite -p api-bones-rt --test wasm; \
+	suite -p api-bones-transport --test fetch_wasm; \
+	suite -p api-bones-sdk --features wasm --test call_wasm; \
+	suite -p api-bones-sdk --no-default-features --features wasm --test call_wasm; \
+	suite -p api-bones-sdk --features wasm,testkit --test call_wasm -- relay::; \
+	[ -z "$$failed" ] || { echo "error: ci-wasm-test: failed suites:$$failed" >&2; exit 1; }
 
 ci-node-exchange-test: ## Run the Node-exchange wasm-bindgen-test suite against Postgres (CI)
-	cargo build --locked --keep-going -p api-bones-wasm-test-server
+	cargo build --locked --keep-going --color never -p api-bones-wasm-test-server || { echo "error: ci-node-exchange-test: building api-bones-wasm-test-server failed" >&2; exit 1; }
 	# The SQL cases run the runtime's own Node exchange, against the Postgres
 	# server DATABASE_URL names. The runner exits 0 when a test never settles, so
 	# only the summary line proves the suite ran to its end.
@@ -473,6 +485,9 @@ e2e-contract-rust: ## The Gherkin contracts of api-bones-contract-rust (gate-e2e
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test state_catalog
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_stream_control
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_stream_rotation
+	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test call_rotation
+	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_undelivered_retry
+	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_retry_observability
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_stream_keepalive
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_fleet_connect_bound
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_anchored_peer
@@ -485,7 +500,11 @@ e2e-contract-rust: ## The Gherkin contracts of api-bones-contract-rust (gate-e2e
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_batch_credential_renewal
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_read_coalescing
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_call_credential_refusals
+	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_raw_call
+	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_retry_budget
+	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_retry_budget_identity
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_paged_without_batch
+	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_paged_without_batch_raw
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_rate_limit_retry
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_rate_limit_retry_transport
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_throttle_retry_event

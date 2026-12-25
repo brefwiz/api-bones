@@ -36,6 +36,7 @@ mod grouped;
 mod item_error;
 mod items;
 mod key;
+mod lane;
 mod macros;
 mod paged;
 mod paged_client;
@@ -50,10 +51,15 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 pub use admit::{Admission, MAX_QUEUED_CHUNKS, MAX_WIRE_IN_FLIGHT, Permit};
 pub use chunk::{MAX_ITEMS, MAX_REQUEST_BYTES};
+// What the raw batch of the SDK core splits with.
+#[doc(hidden)]
+pub use chunk::delimited_bytes;
 pub use coalesce::{Coalescer, GetPlan, SingleFn};
 pub use grouped::{
     BatchGroups, FirstPage, Group, GroupError, GroupedSpec, ListRequestFor, SingleList, run_grouped,
 };
+#[doc(hidden)]
+pub use item_error::response_mismatch;
 pub use item_error::{
     BATCH_IDENTITY_CHANGED, BATCH_ITEM_TOO_LARGE, BATCH_RESPONSE_MISMATCH, BATCH_TOO_LARGE,
     ItemErrorParts, is_never_retried, item_error_to_connect, refused_credential, unanswered,
@@ -64,11 +70,16 @@ pub use key::{
     CredentialFuture, CredentialGuard, CredentialSource, HeaderPair, Identity, QueueKey,
     TIMEOUT_HEADER, digest, header_hash,
 };
+// What the two adapters of the one engine send through.
+#[doc(hidden)]
+pub use lane::{CredentialCaller, CredentialLane, Joined, Lane, Rpc, SendFn};
 pub use paged::{BONES_LIST_CACHE, BONES_NOT_MODIFIED, ListFn, not_modified};
 pub use paged_client::Paged;
 pub use refresh::{RefreshFlights, RefreshGuard, Refreshed};
 pub use results::{BatchResults, ItemResult};
 pub use span::{BatchRecord, Observer, Outcome};
+#[doc(hidden)]
+pub use wire::Explicit;
 pub use wire::{BatchFn, Boxed, Wire, WireResults};
 
 /// The producer's generated client over a credential-neutral HTTP transport.
@@ -220,7 +231,7 @@ impl<C> Batched<C> {
     /// Tell `observer` about every wire batch request when it ends.
     #[must_use]
     pub fn observed(self, observer: Observer) -> Self {
-        let credentials = Arc::clone(&self.wire.credentials);
+        let credentials = Arc::clone(&self.wire.lane.credentials);
         self.rewired(Wire::new(credentials, Some(observer)))
     }
 
@@ -431,6 +442,7 @@ mod tests {
         assert!(
             batched
                 .__wire()
+                .lane
                 .credentials
                 .current(crate::CredentialAsk::default())
                 .await

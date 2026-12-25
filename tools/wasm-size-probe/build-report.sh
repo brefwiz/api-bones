@@ -85,10 +85,22 @@ spec=(
   "second-service|api-bones-wasm|second-service|true"
   "all|api-bones-wasm|all|true"
   "all-s|api-bones-wasm-s|all|true"
+  "call-unary|api-bones-wasm|call-unary|true"
+  "call-stream|api-bones-wasm|call-stream|true"
+  "call-list|api-bones-wasm|call-list|true"
+  "call-batch|api-bones-wasm|call-batch|true"
+  "call-merged|api-bones-wasm|call-merged|true"
+  "call-grouped|api-bones-wasm|call-grouped|true"
+  "call-all|api-bones-wasm|call-all|true"
+  "call-all-node|api-bones-wasm|call-all-node|true"
 )
 
-# Runs a command, streaming its output; on failure ends the log with the
-# command, its exit status, its error blocks and its last lines.
+# Plain compiler output: the error filter below matches at the start of a line.
+export CARGO_TERM_COLOR=never
+
+# Runs a command, streaming its output; on failure prints the command, its exit
+# status, its error blocks and its last lines, and keeps them in
+# $work/failure.log and the step summary.
 run() {
   local status=0
   "$@" 2>&1 | tee "$work/command.log" || status=$?
@@ -98,7 +110,8 @@ run() {
     grep -E -A12 '^(error|Error)' "$work/command.log" | head -n 80 || true
     echo "wasm-size: last lines of the failing command:"
     tail -n 40 "$work/command.log"
-  } >&2
+  } | tee "$work/failure.log" >&2
+  cat "$work/failure.log" >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
   exit "$status"
 }
 
@@ -106,6 +119,7 @@ for entry in "${spec[@]}"; do
   IFS='|' read -r name profile features opt <<<"$entry"
   out="$variants/$name"
   mkdir -p "$out/bindgen"
+  echo "wasm-size: building variant $name (profile $profile, features $features)"
   run cargo build --locked --keep-going "${profile_config[@]}" -p "$package" --lib \
     --target wasm32-unknown-unknown \
     --profile "$profile" --no-default-features --features "$features"

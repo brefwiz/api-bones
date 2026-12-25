@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
 //! Runs the Gherkin contract both languages answer: the paged iterator on a
-//! service that declares List RPCs and no batch method.
+//! service that declares List RPCs and no batch method, through the Rust Layer 2.
 mod steps;
 mod world;
 

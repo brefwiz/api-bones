@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Brefwiz-Proprietary
-//! Runs the Gherkin contract both languages answer: the rotation state machine,
-//! driven on a virtual clock.
+//! Runs the Gherkin contract both languages answer: a rotating stream opened
+//! through the SDK call entry, on a virtual clock.
 //!
 //! `TwoPass` owns scenario selection, concurrency and the census.
 mod steps;
@@ -16,7 +16,7 @@ async fn main() {
         "/../features/connect_stream_rotation.feature"
     )
     .to_owned();
-    // Every scenario builds its own machine, so none shares state.
+    // Every scenario owns its stream and its clock, so none shares state.
     let two_pass = TwoPass {
         skip_tags: vec!["wip".into()],
         isolated_tag: "isolated".into(),

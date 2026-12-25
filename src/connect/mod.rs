@@ -77,6 +77,7 @@ pub mod precondition_client;
 pub mod public_write;
 mod retry_after;
 mod retry_eligibility;
+mod retry_state;
 mod scoped;
 mod sends_through;
 pub mod stream_control;
@@ -121,10 +122,11 @@ pub use retry_after::{
     with_retry_after,
 };
 pub use retry_eligibility::{
-    LocalPeerRefusal, MAX_THROTTLE_WAIT, connection_failure_as_unavailable, fetch_with_retry,
-    is_connection_write_failure, is_local_peer_refusal, is_replayable_transport_failure,
-    is_unprompted_retryable, retries_for,
+    LocalPeerRefusal, MAX_THROTTLE_WAIT, RetryPlan, connection_failure_as_unavailable,
+    fetch_with_retry, fetch_with_retry_in, is_connection_write_failure, is_local_peer_refusal,
+    is_replayable_transport_failure, is_unprompted_retryable, retries_for,
 };
+pub use retry_state::{Delivery, RetryEvent, RetryState};
 pub use scoped::{CallCredential, ScopeCall, ScopedClient, TokenInjector};
 pub use sends_through::SendsThrough;
 pub use stream_control::{

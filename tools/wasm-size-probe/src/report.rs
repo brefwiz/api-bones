@@ -25,7 +25,7 @@ pub const LOGIN_PAGE_CEILING: u64 = 149_261;
 
 /// The variants every report holds. The others (an `s` optimisation level of
 /// `floor` and `all`) are extra points, not requirements.
-pub const REQUIRED_VARIANTS: [&str; 12] = [
+pub const REQUIRED_VARIANTS: [&str; 20] = [
     "floor",
     "floor-no-opt",
     "page",
@@ -38,6 +38,14 @@ pub const REQUIRED_VARIANTS: [&str; 12] = [
     "methods-50",
     "second-service",
     "all",
+    "call-unary",
+    "call-stream",
+    "call-list",
+    "call-batch",
+    "call-merged",
+    "call-grouped",
+    "call-all",
+    "call-all-node",
 ];
 
 /// The one variant built without `wasm-opt`.

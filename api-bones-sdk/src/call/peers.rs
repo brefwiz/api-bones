@@ -8,13 +8,17 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use api_bones_batch::{
-    CREDENTIAL_HEADERS, CredentialAsk, CredentialFuture, CredentialSource, HeaderPair,
-};
-use api_bones_transport::identity::{PEER_SET_CONFLICT, PEER_SET_UNANCHORED};
+#[cfg(exchange)]
+use api_bones_batch::{CREDENTIAL_HEADERS, HeaderPair};
+use api_bones_batch::{CredentialAsk, CredentialFuture, CredentialSource};
+#[cfg(exchange)]
+use api_bones_transport::identity::PEER_SET_CONFLICT;
+use api_bones_transport::identity::PEER_SET_UNANCHORED;
+#[cfg(exchange)]
 use api_bones_transport::{ClientIdentity, ClientPresentation, PeerPin};
 use buffa::Message as _;
 use connectrpc::ConnectError;
+#[cfg(exchange)]
 use http::header::HeaderValue;
 
 use super::refusal::refusal;
@@ -22,6 +26,7 @@ use crate::boundary::pb;
 use crate::error::sdk_refusal;
 
 const EMPTY: &str = "PEER_SET_EMPTY";
+#[cfg(exchange)]
 const INVALID: &str = "PEER_SET_INVALID";
 const CHANGED: &str = "PEER_SET_CHANGED";
 
@@ -88,19 +93,21 @@ fn check(declared: &BTreeSet<String>) -> Result<(), ConnectError> {
             "the credential names an empty peer set".to_owned(),
         ));
     }
-    match declared.iter().find(|id| !ClientIdentity::names_peer(id)) {
-        Some(id) => Err(invalid(
+    // A browser build refuses every declared set, so it reads no ID of one.
+    #[cfg(exchange)]
+    if let Some(id) = declared.iter().find(|id| !ClientIdentity::names_peer(id)) {
+        return Err(invalid(
             INVALID,
             format!("the credential's peer {id:?} is not a SPIFFE ID"),
-        )),
-        None => Ok(()),
+        ));
     }
+    Ok(())
 }
 
 /// Whether the transport of this target can root a set no client identity
 /// states a root for: on `wasm32` the Node host's workload identity can, and
 /// the transport refuses where it cannot. Natively nothing can.
-const TRANSPORT_ROOTS: bool = cfg!(target_arch = "wasm32");
+const TRANSPORT_ROOTS: bool = cfg!(all(target_arch = "wasm32", exchange));
 
 /// Refuses a declared set that is unusable, or that nothing can state a trust
 /// root for. A credential that declares none is not refused.
@@ -144,6 +151,7 @@ pub(crate) fn unanchored(message: &str) -> ConnectError {
 /// # Errors
 /// `failed_precondition` when the credential relays two credentials, one
 /// without an `authorization` of its own, or one no header can carry.
+#[cfg(exchange)]
 pub(crate) fn carried(
     declared: Option<&Arc<BTreeSet<String>>>,
     written: &[HeaderPair],
@@ -190,6 +198,7 @@ pub(crate) fn carried(
 
 /// Refuses to pin `server_id` when the credential declares peers it is not
 /// one of.
+#[cfg(exchange)]
 pub(crate) fn admits(
     declared: Option<&BTreeSet<String>>,
     server_id: &str,
@@ -209,6 +218,7 @@ pub(crate) fn admits(
 
 /// `presentation` for a server that presents one of `declared`. An identity
 /// that expects peers of its own must expect exactly these.
+#[cfg(exchange)]
 pub(crate) fn pin(
     declared: Option<&BTreeSet<String>>,
     presentation: Result<ClientPresentation, ConnectError>,

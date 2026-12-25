@@ -71,7 +71,7 @@ pub(crate) fn with_sdk_wire(error: ConnectError, facts: WireFacts) -> ConnectErr
 
 /// The socket facts of `error`: the transport's own, else the ones the SDK
 /// attached.
-fn wire_of(error: &ConnectError) -> Option<WireFacts> {
+pub(crate) fn wire_of(error: &ConnectError) -> Option<WireFacts> {
     wire_facts(error).cloned().or_else(|| {
         error
             .source_arc()
@@ -409,6 +409,7 @@ impl Error {
     }
 
     /// The env has no client identity to present to another server.
+    #[cfg(exchange)]
     pub(crate) fn no_client_identity() -> Self {
         Self::local_mapped(
             ConnectCode::FailedPrecondition,
@@ -668,8 +669,8 @@ impl From<ConnectError> for Error {
             details: None,
         }
         .with_violations(violations)
-        .with_error_infos(infos)
-        .with_wire(wire);
+        .with_error_infos(infos);
+        let failure = failure.with_wire(wire);
         match retry_after {
             Some(wait) => failure.with_retry_after(wait),
             None => failure,
