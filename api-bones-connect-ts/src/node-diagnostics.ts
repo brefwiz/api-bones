@@ -162,14 +162,15 @@ interface TlsSocketFacets {
 }
 
 /**
- * TLS state as the socket holds it right now.
+ * TLS state of a socket, at failure.
  *
- * Read at failure rather than at handshake, because a socket that never
- * completed one has nothing to report at handshake time -- which is precisely
- * the case worth naming.
+ * Whether the handshake completed is the caller's record of it, taken while the
+ * socket lived: a destroyed TLS socket stays `encrypted` and answers null from
+ * `getProtocol()`, exactly as one that never finished a handshake does.
  */
 export function readTlsState(
   socket: unknown,
+  handshakeCompleted: boolean,
 ): Pick<
   ConnectionFacts,
   "tlsEstablished" | "alpnProtocol" | "tlsAuthorized" | "tlsAuthorizationError"
@@ -183,13 +184,9 @@ export function readTlsState(
       tlsAuthorizationError: null,
     };
   }
-  // `getProtocol()` answers null until the handshake completes, and a version
-  // string after -- the one signal that separates "never got a session" from
-  // "had one and lost it".
-  const negotiated = typeof tls.getProtocol === "function" ? tls.getProtocol() : null;
   const failure = tls.authorizationError ?? null;
   return {
-    tlsEstablished: negotiated !== null,
+    tlsEstablished: handshakeCompleted,
     alpnProtocol: typeof tls.alpnProtocol === "string" ? tls.alpnProtocol : null,
     tlsAuthorized: typeof tls.authorized === "boolean" ? tls.authorized : null,
     tlsAuthorizationError:
@@ -261,6 +258,7 @@ interface SocketRecord {
   keepAliveHeader: string | null;
   finAt: number | null;
   connected: boolean;
+  handshakeCompleted: boolean;
 }
 
 const RECORD = Symbol.for("brefwiz.apiBonesConnect.socketRecord");
@@ -341,6 +339,9 @@ function trackSocket(socket: TrackedSocket, authority: string): SocketRecord {
   const existing = socket[RECORD];
   if (existing) return existing;
 
+  // A socket first seen already open came from a pool; a fresh one is still
+  // connecting and reports through its `connect` and `secureConnect` events.
+  const open = !socket.connecting && socket.readyState !== "opening";
   const record: SocketRecord = {
     id: nextSocketId(),
     authority,
@@ -350,13 +351,15 @@ function trackSocket(socket: TrackedSocket, authority: string): SocketRecord {
     connectionHeader: null,
     keepAliveHeader: null,
     finAt: null,
-    // A socket first seen already open came from a pool; a fresh one is still
-    // connecting and reports through its `connect` event.
-    connected: !socket.connecting && socket.readyState !== "opening",
+    connected: open,
+    handshakeCompleted: open && (socket as TlsSocketFacets).getProtocol?.() != null,
   };
   socket[RECORD] = record;
   socket.once("connect", () => {
     record.connected = true;
+  });
+  socket.once("secureConnect", () => {
+    record.handshakeCompleted = true;
   });
   // `end` is the peer's FIN. Landing on an idle pooled socket, it is the exact
   // event that turns the next write into EPIPE.
@@ -496,7 +499,7 @@ export function createDiagnosticAgent(
           connected: current.connected,
           unprocessed: false,
           http2: false,
-          ...readTlsState(wire),
+          ...readTlsState(wire, current.handshakeCompleted),
         });
       });
     });

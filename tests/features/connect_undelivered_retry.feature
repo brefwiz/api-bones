@@ -57,6 +57,13 @@ Feature: Connect replays requests that never left the client
     When the call is sent through the retry interceptor
     Then the call fails on attempt 1
 
+  Scenario: A write failure on an established connection since destroyed is not replayed for an undeclared method
+    Given a TLS peer that has answered one call on a pooled connection
+    And the next write on that connection fails with EPIPE and destroys it
+    When the next call is sent over the Node transport for a method declared "UNSPECIFIED"
+    Then the call fails with "write EPIPE"
+    And the peer has received 1 request
+
   Scenario: A declared idempotent method keeps replaying any connection failure
     Given a method declared "IDEMPOTENT"
     And its connection fails 1 times after the request was sent

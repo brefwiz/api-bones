@@ -4,11 +4,16 @@
 // is what Node's socket pool does under a peer close, and a mocked agent would
 // assert our own idea of that rather than the runtime's.
 
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import http from "node:http";
-import type { AddressInfo } from "node:net";
+import https from "node:https";
+import type { AddressInfo, Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { authority, leaf } from "../../tests/typescript/steps/pinned_peer_fixtures.ts";
 import { isNotDelivered } from "./delivery-evidence.js";
 import {
   ConnectionFactsRecorder,
@@ -349,7 +354,7 @@ describe("TLS state on a failed connection", () => {
   });
 
   it("reads a socket with no TLS half as having none", () => {
-    expect(readTlsState({ encrypted: false })).toEqual({
+    expect(readTlsState({ encrypted: false }, false)).toEqual({
       tlsEstablished: null,
       alpnProtocol: null,
       tlsAuthorized: null,
@@ -358,15 +363,15 @@ describe("TLS state on a failed connection", () => {
   });
 
   it("reports an unfinished handshake as no session rather than as absent TLS", () => {
-    // `getProtocol()` answering null is the runtime's own way of saying the
-    // session was never established; absent TLS answers null for a different
-    // reason, and the two must not read the same.
-    expect(readTlsState({ encrypted: true, getProtocol: () => null })).toMatchObject({
+    // Absent TLS answers null for a different reason, and the two must not read
+    // the same.
+    expect(readTlsState({ encrypted: true }, false)).toMatchObject({
       tlsEstablished: false,
     });
-    expect(
-      readTlsState({ encrypted: true, getProtocol: () => "TLSv1.3", alpnProtocol: "h2" }),
-    ).toMatchObject({ tlsEstablished: true, alpnProtocol: "h2" });
+    expect(readTlsState({ encrypted: true, alpnProtocol: "h2" }, true)).toMatchObject({
+      tlsEstablished: true,
+      alpnProtocol: "h2",
+    });
   });
 });
 
@@ -411,5 +416,66 @@ describe("delivery evidence", () => {
   it("does not mark a failure on an established session", async () => {
     const err = await failWith({ tlsEstablished: true, bytesWritten: 900 });
     expect(isNotDelivered(err)).toBe(false);
+  });
+});
+
+describe("a destroyed TLS socket", () => {
+  const unary = { stream: false } as never;
+
+  it("is not read as never handshaken after EPIPE on an established session", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "destroyed-tls-"));
+    const ca = authority(dir);
+    const served = leaf(dir, ca, [], false, ["localhost"]);
+    let requests = 0;
+    const server = https.createServer({ cert: served.cert, key: served.key }, (req, res) => {
+      requests += 1;
+      req.resume();
+      res.end("ok");
+    });
+    await new Promise<void>((r) => server.listen(0, "localhost", r));
+    const { port } = server.address() as AddressInfo;
+    const recorder = new ConnectionFactsRecorder();
+    const agent = createDiagnosticAgent(true, recorder, { ca: readFileSync(ca.cert, "utf8") });
+    const call = (onSocket?: (socket: Socket) => void): Promise<void> =>
+      new Promise((resolve, reject) => {
+        const req = https.request(
+          { host: "localhost", port, method: "POST", path: "/rpc", agent },
+          (res) => {
+            res.resume();
+            res.on("end", () => resolve());
+          },
+        );
+        req.on("error", (cause) =>
+          reject(new ConnectError(cause.message, Code.Internal, undefined, undefined, cause)),
+        );
+        if (onSocket !== undefined) req.once("socket", onSocket);
+        req.end("body");
+      });
+
+    try {
+      await call();
+      const next = async (): Promise<never> => {
+        await call((socket) => {
+          socket.destroy(Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+        });
+        throw new Error("expected the write to fail");
+      };
+      const err = await makeConnectionDiagnosticsInterceptor(recorder)(next)(unary).then(
+        () => {
+          throw new Error("expected a failure");
+        },
+        (e: unknown) => ConnectError.from(e),
+      );
+      expect(err.rawMessage).toContain("write EPIPE");
+      expect(err.rawMessage).toContain("reused after 1 request(s)");
+      expect(err.rawMessage).not.toContain("TLS handshake had not completed");
+      expect(isNotDelivered(err)).toBe(false);
+      expect(requests).toBe(1);
+    } finally {
+      agent.destroy();
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => r()));
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

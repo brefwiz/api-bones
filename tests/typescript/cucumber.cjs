@@ -5,6 +5,7 @@
 // The rate-limit retry contract is answered by both lanes; its relative-base-URL contract is TypeScript-only.
 // The list-call mapping contract is TypeScript-only: it is a Layer 2 adapter of the TS package.
 // The package-shaking contract is TypeScript-only: Rust has no bundler.
+// The optional SPIFFE client contract is TypeScript-only: it is an npm peer of the TS package.
 // The catalog-loading contract is TypeScript-only: Rust embeds every locale at compile time.
 // It runs before error_localization.feature, whose Background loads every catalog into the one module instance.
 // The SDK runtime contract is TypeScript-only: Rust callers use api-bones-sdk directly.
@@ -19,6 +20,7 @@ module.exports = {
     paths: [
       "../features/connect_retry_eligibility.feature",
       "../features/connect_workload_identity.feature",
+      "../features/connect_optional_spiffe_client.feature",
       "../features/connect_public_read.feature",
       "../features/connect_public_write.feature",
       "../features/connect_csrf_synchronizer.feature",
@@ -65,6 +67,8 @@ module.exports = {
       "steps/precondition.ts",
       "steps/retry_observability.ts",
       "steps/undelivered_retry.ts",
+      "steps/destroyed_tls_retry.ts",
+      "steps/optional_spiffe_client.ts",
       "steps/rate_limit_retry.ts",
       "steps/error_info.ts",
       "steps/retry_after.ts",
