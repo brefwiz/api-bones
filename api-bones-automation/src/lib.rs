@@ -6,7 +6,8 @@
 //!
 //! - [`compile`] turns a product's descriptor set into the serialized
 //!   `AutomationManifest`, refusing on rules D1-D8 of
-//!   `bones/v1/automation_manifest.proto`, byte-identically for equal input.
+//!   `bones/v1/automation_manifest.proto` and S1-S3 of
+//!   `bones/v1/subject_check.proto`, byte-identically for equal input.
 //! - [`check_surface`] applies the same rules to a product's declarations
 //!   without its identity and returns the digest the manifest will carry, so
 //!   a product's build refuses what its release would, save a template
@@ -47,6 +48,7 @@ mod nested_write_of;
 mod pool;
 mod rust_paging;
 pub mod signature;
+mod subject_check;
 
 pub use batch_of::{
     BatchOfError, BatchOfReason, BatchOfRefusal, check_batch_of, check_batch_of_against_pool,

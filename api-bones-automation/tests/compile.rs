@@ -15,6 +15,8 @@ use resolver::{PATH, Resolver};
 
 #[path = "support/document_tests.rs"]
 mod document_tests;
+#[path = "support/subject_check_tests.rs"]
+mod subject_check;
 #[path = "support/task_handles.rs"]
 mod task_handles;
 
@@ -1182,6 +1184,9 @@ fn every_rule_names_itself() {
         Rule::A6,
         Rule::A7,
         Rule::C1,
+        Rule::S1,
+        Rule::S2,
+        Rule::S3,
         Rule::U1,
         Rule::M1,
     ]
@@ -1192,7 +1197,7 @@ fn every_rule_names_itself() {
         names,
         [
             "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "T1", "A1", "A2", "A3", "A4", "A5",
-            "A6", "A7", "C1", "U1", "M1"
+            "A6", "A7", "C1", "S1", "S2", "S3", "U1", "M1"
         ]
     );
 }
@@ -1208,12 +1213,12 @@ fn the_manifest_header_refuses_what_it_cannot_read() {
         read_header(&[]).unwrap_err(),
         ManifestError::UnknownFormat(0)
     );
-    for supported in [1, MANIFEST_FORMAT] {
+    for supported in [1, 2, MANIFEST_FORMAT] {
         assert!(read_header(&[0x08, u8::try_from(supported).unwrap()]).is_ok());
     }
-    let unknown = read_header(&[0x08, 0x03]).unwrap_err();
-    assert_eq!(unknown, ManifestError::UnknownFormat(3));
-    assert!(unknown.to_string().ends_with("supported formats: 1 to 2"));
+    let unknown = read_header(&[0x08, 0x04]).unwrap_err();
+    assert_eq!(unknown, ManifestError::UnknownFormat(4));
+    assert!(unknown.to_string().ends_with("supported formats: 1 to 3"));
 }
 
 #[test]

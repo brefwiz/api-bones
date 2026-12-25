@@ -14,6 +14,7 @@ Feature: Proto vocabulary shipped to contract authors
     And the shipped files include "bones/v1/annotations.proto"
     And the shipped files include "bones/v1/automation_manifest.proto"
     And the shipped files include "bones/v1/stream.proto"
+    And the shipped files include "bones/v1/subject_check.proto"
 
   Scenario: A resource declaration reads back its type, identity and method overrides
     Given a contract declaring a resource "reservation" identified by "id" with update "ReplaceReservation"
@@ -350,6 +351,7 @@ Feature: Proto vocabulary shipped to contract authors
       | bones.v1.default_roles        | 5102386 |
       | bones.v1.translatable         | 5102388 |
       | bones.v1.agent_disclosure     | 5102390 |
+      | bones.v1.subject_check        | 5102391 |
 
   Scenario: Default roles are shipped vocabulary a product declares on a service
     Given a contract declaring the default role "billing:front-desk" labelled "Front desk" over "billing.orders, billing.payments"

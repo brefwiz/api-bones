@@ -240,6 +240,8 @@ sdk_surfaces:
   # and which manifest format carries it. The artefacts are the shipped
   # `bones/v1` proto and the compiler, which no TypeScript package wraps -- so
   # this surface is Rust alone, the same way automation-resolvers is.
+  # It also carries `bones.v1.subject_check`, the mark on the read that checks a
+  # task subject.
   task-handles:
     contract: tests/features/task_handles.feature
     targets:
@@ -1276,6 +1278,7 @@ internal_behavior_owners:
       - api-bones-automation/src/manifest.rs
       - api-bones-automation/src/pool.rs
       - api-bones-automation/src/signature.rs
+      - api-bones-automation/src/subject_check.rs
     feature: tests/internal-bdd/tests/features/automation_manifest.feature
   # domain_to_connect attaches the error code a domain error names; callers
   # reach it directly as library code, not through a generated contract.

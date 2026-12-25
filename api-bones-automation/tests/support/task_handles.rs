@@ -137,7 +137,7 @@ fn admitted(source: &str) -> Result<(), DocumentError> {
 }
 
 /// The message values of a repeated field.
-fn messages(message: &DynamicMessage, field: &str) -> Vec<DynamicMessage> {
+pub(crate) fn messages(message: &DynamicMessage, field: &str) -> Vec<DynamicMessage> {
     let value = message.get_field_by_name(field).expect("field");
     let list = value.as_list().expect("a list");
     list.iter()

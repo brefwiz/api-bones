@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: MIT
+//
+// The mark a product puts on the read that checks one kind of subject, so that
+// a person can be asked whether they may see the things a task is about. A
+// product marks its reads and writes no handler:
+//
+//   rpc GetPriceList(GetPriceListRequest) returns (GetPriceListResponse) {
+//     option idempotency_level = NO_SIDE_EFFECTS;
+//     option (bones.v1.errors) = "NOT_FOUND";
+//     option (bones.v1.authz) = { kind: AUTHZ_KIND_AUTHENTICATED, requires: "catalog:read" };
+//     option (bones.v1.subject_check) = {
+//       subject: { kind: "price_list", field: "list_id" }
+//     };
+//   }
+//
+// A kind unique only within another binds both on the same read:
+//
+//     option (bones.v1.subject_check) = {
+//       subject: { kind: "item", field: "item_id" }
+//       within: { kind: "price_list", field: "list_id" }
+//     };
+//
+// A read that reports a missing entry inside a successful answer is never
+// marked: its success says nothing about the subject.
+//
+// Refusals, applied by the surface compiler. A mark is refused when any holds:
+//   S1. `subject` is unset; a kind is not lower_snake_case or is `any` or
+//       `none`; a field is not a singular string field of the request, or is
+//       a member of a `oneof`; `within` names the kind or the field of
+//       `subject`; or another read already checks the kind of `subject`;
+//   S2. the RPC is not unary; its `idempotency_level` is not NO_SIDE_EFFECTS;
+//       its `bones.v1.errors` does not list NOT_FOUND; it is a batch; it is a
+//       list (its request carries PageRequest or OffsetPageRequest, or its
+//       response PageResponse or OffsetPageResponse); or its request has a
+//       field no binding names that is not `optional`, or is REQUIRED;
+//   S3. the RPC is not AUTHZ_KIND_AUTHENTICATED with a non-empty `requires`,
+//       or declares a `consumer_permission`.
+
+syntax = "proto3";
+
+package bones.v1;
+
+import "google/protobuf/descriptor.proto";
+
+extend google.protobuf.MethodOptions {
+  // Declares this read the check of one subject kind. Absent means subjects of
+  // no kind are checked by it. See file header.
+  SubjectCheck subject_check = 5102391;
+}
+
+// Which subject kind a read checks, and where its request takes the id.
+message SubjectCheck {
+  // The kind this read checks.
+  SubjectBinding subject = 1;
+
+  // Set only when the kind of `subject` is unique within another kind: that
+  // kind, and the request field taking its id.
+  SubjectBinding within = 2;
+}
+
+// One subject kind bound to the request field that takes its id.
+message SubjectBinding {
+  // lower_snake_case, the kind as a task's subject names it.
+  string kind = 1;
+
+  // The name of a top-level string field of the read's request.
+  string field = 2;
+}

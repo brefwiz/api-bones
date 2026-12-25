@@ -10,6 +10,10 @@ Feature: An automation declares the records it is a procedure for
   Rust alone: the field ships in api-bones-protos and the compiler in
   api-bones-automation.
 
+  A product also marks the read that checks one kind of subject, so that a
+  person can be asked whether they may see what a task is about. The compiler
+  refuses a mark that could not answer that.
+
   @state:happy
   Scenario: A procedure that takes order tasks compiles into a format 2 manifest
     Given a shipping automation that takes order tasks
@@ -34,3 +38,21 @@ Feature: An automation declares the records it is a procedure for
       | a match that names nothing         | D7   | no label and no subject             |
       | a match without a start mode       | D7   | start is unspecified or unknown     |
       | a subject one match does not take  | D8   | is not a subject of every match     |
+
+  @state:happy
+  Scenario: A read marked as a subject check compiles into a format 3 manifest
+    Given a shipping contract that marks a read as a subject check
+    When the shipping release is compiled
+    Then the shipping manifest has format 3
+
+  @state:error
+  Scenario Outline: A read that cannot check its subject is refused
+    Given a shipping contract whose marked read <defect>
+    When the shipping release is compiled
+    Then the shipping release is refused under rule "<rule>" because "<reason>"
+
+    Examples:
+      | defect                        | rule | reason                                   |
+      | names no subject              | S1   | subject is unset                         |
+      | may have side effects         | S2   | idempotency_level is not NO_SIDE_EFFECTS |
+      | demands a consumer permission | S3   | declares a consumer_permission           |

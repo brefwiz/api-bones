@@ -58,6 +58,7 @@ const FIELDS_PROTO: &[u8] = include_bytes!("../proto/bones/v1/fields.proto");
 const ADDRESS_PROTO: &[u8] = include_bytes!("../proto/bones/v1/address.proto");
 const STRUCTURED_DATA_PROTO: &[u8] = include_bytes!("../proto/bones/v1/structured_data.proto");
 const STREAM_PROTO: &[u8] = include_bytes!("../proto/bones/v1/stream.proto");
+const SUBJECT_CHECK_PROTO: &[u8] = include_bytes!("../proto/bones/v1/subject_check.proto");
 const BOUNDARY_PROTO: &[u8] = include_bytes!("../proto/bones/sdk/v1/boundary.proto");
 const LIBRARY_PROTO: &[u8] = include_bytes!("../proto/bones/sdk/v1/library.proto");
 const FIELD_BEHAVIOR_PROTO: &[u8] = include_bytes!("../vendor/google/api/field_behavior.proto");
@@ -82,6 +83,7 @@ pub fn files() -> impl Iterator<Item = (&'static str, &'static [u8])> {
         ),
         ("bones/v1/delegation.proto", DELEGATION_PROTO),
         ("bones/v1/stream.proto", STREAM_PROTO),
+        ("bones/v1/subject_check.proto", SUBJECT_CHECK_PROTO),
         ("bones/v1/address.proto", ADDRESS_PROTO),
         ("bones/v1/structured_data.proto", STRUCTURED_DATA_PROTO),
         ("bones/v1/batch.proto", BATCH_PROTO),
@@ -98,9 +100,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ships_fifteen_files() {
+    fn ships_sixteen_files() {
         let v: Vec<_> = files().collect();
-        assert_eq!(v.len(), 15);
+        assert_eq!(v.len(), 16);
     }
 
     #[test]
@@ -827,6 +829,7 @@ mod tests {
             "message Step {",
             "message InputBinding {",
             "message Parameter {",
+            "message ManifestSubjectCheck {",
         ] {
             assert!(
                 body.contains(msg),
@@ -854,6 +857,7 @@ mod tests {
                 "repeated ManifestAction actions = 7;",
                 "repeated AutomationTemplate templates = 8;",
                 "google.protobuf.FileDescriptorSet schema = 9;",
+                "repeated ManifestSubjectCheck subject_checks = 10;",
             ],
             "AutomationManifest field set drifted"
         );

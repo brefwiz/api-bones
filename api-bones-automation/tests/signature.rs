@@ -278,10 +278,10 @@ fn admission_refuses_each_way_the_manifest_can_be_wrong() {
             found: DIGEST.to_owned()
         }
     );
-    let unknown = envelope_for(&manifest_for("orders", DIGEST, 3));
+    let unknown = envelope_for(&manifest_for("orders", DIGEST, 4));
     assert_eq!(
         admit(&unknown, &keys, 1, "orders", DIGEST).unwrap_err(),
-        AdmitError::Manifest(ManifestError::UnknownFormat(3))
+        AdmitError::Manifest(ManifestError::UnknownFormat(4))
     );
     let zero = envelope_for(&manifest_for("orders", DIGEST, 0));
     assert_eq!(

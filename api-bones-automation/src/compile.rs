@@ -13,12 +13,13 @@ use prost_reflect::{
 use crate::batch_of::{NO_SIDE_EFFECTS, authorization, idempotency_level};
 use crate::digest::declaration_digest;
 use crate::document::{DocumentError, DocumentInput, DocumentPhase};
-use crate::manifest::{BASE_FORMAT, MANIFEST_FORMAT, declares_handles};
+use crate::manifest::{BASE_FORMAT, HANDLES_FORMAT, MANIFEST_FORMAT, declares_handles};
 use crate::method_shape::batch_get_item;
 use crate::pool::{shipped, transcode};
+use crate::subject_check::{self, Mark};
 
 /// The enum number of `AUTHZ_KIND_AUTHENTICATED`.
-const AUTHZ_KIND_AUTHENTICATED: i32 = 4;
+pub(crate) const AUTHZ_KIND_AUTHENTICATED: i32 = 4;
 /// The enum number of `ACTION_EFFECT_PURE`.
 const EFFECT_PURE: i32 = 1;
 /// The enum number of `IDEMPOTENCY_MODE_KEYED`.
@@ -58,7 +59,8 @@ pub struct CompileInput<'a> {
 
 /// The rule a refusal applies. `D1`-`D8` are the document rules of the
 /// manifest contract; `T1`, `A1`-`A7` and `C1` the declaration rules of
-/// `bones/v1/annotations.proto`; `U1` an unset closed choice; `M1` a template
+/// `bones/v1/annotations.proto`; `S1`-`S3` the mark rules of
+/// `bones/v1/subject_check.proto`; `U1` an unset closed choice; `M1` a template
 /// that is not shaped as the contract requires.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -80,6 +82,9 @@ pub enum Rule {
     A6,
     A7,
     C1,
+    S1,
+    S2,
+    S3,
     U1,
     M1,
 }
@@ -106,6 +111,9 @@ impl Rule {
             Self::A6 => "A6",
             Self::A7 => "A7",
             Self::C1 => "C1",
+            Self::S1 => "S1",
+            Self::S2 => "S2",
+            Self::S3 => "S3",
             Self::U1 => "U1",
             Self::M1 => "M1",
         }
@@ -116,7 +124,8 @@ impl Rule {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
     pub rule: Rule,
-    /// Where: `trigger <event>`, `action <method>` or `template <name> ...`.
+    /// Where: `trigger <event>`, `action <method>`, `subject check <method>`
+    /// or `template <name> ...`.
     pub site: String,
     pub detail: String,
 }
@@ -219,6 +228,8 @@ pub struct CheckedSurface {
     pub actions: Vec<String>,
     /// Names of the templates the product ships, ordered.
     pub templates: Vec<String>,
+    /// Full names of the methods marked as subject checks, ordered.
+    pub subject_checks: Vec<String>,
     /// The `declaration_digest` of the manifest the release compiles from the
     /// same input, which the product serves in its `AutomationSurfaceRef`.
     pub declaration_digest: String,
@@ -249,6 +260,7 @@ pub fn check_surface(input: &SurfaceInput<'_>) -> Result<CheckedSurface, Compile
         triggers: checked.surface.triggers.keys().cloned().collect(),
         actions: checked.surface.actions.keys().cloned().collect(),
         templates,
+        subject_checks: checked.surface.marks.keys().cloned().collect(),
         declaration_digest: checked.declaration_digest,
     })
 }
@@ -272,8 +284,10 @@ pub fn compile(input: &CompileInput<'_>) -> Result<Vec<u8>, CompileError> {
 
     templates.sort_by_cached_key(|t| string(t, "name"));
     let mut manifest = DynamicMessage::new(shipped("bones.v1.AutomationManifest"));
-    let format = if templates.iter().any(declares_handles) {
+    let format = if !surface.marks.is_empty() {
         MANIFEST_FORMAT
+    } else if templates.iter().any(declares_handles) {
+        HANDLES_FORMAT
     } else {
         BASE_FORMAT
     };
@@ -286,6 +300,10 @@ pub fn compile(input: &CompileInput<'_>) -> Result<Vec<u8>, CompileError> {
     manifest.set_field_by_name("actions", messages(surface.manifest_actions()));
     manifest.set_field_by_name("templates", messages(templates));
     manifest.set_field_by_name("schema", Value::Message(schema));
+    manifest.set_field_by_name(
+        "subject_checks",
+        messages(surface.manifest_subject_checks()),
+    );
     Ok(manifest.encode_to_vec())
 }
 
@@ -308,17 +326,32 @@ fn check(
 ) -> Result<Checked, CompileError> {
     let pool = DescriptorPool::decode(descriptor_set)
         .map_err(|e| CompileError::Descriptors(e.to_string()))?;
+    if pool
+        .get_extension_by_name(subject_check::EXTENSION)
+        .is_some()
+        && pool.get_extension_by_name("bones.v1.authz").is_none()
+    {
+        return Err(CompileError::Descriptors(
+            "a subject check needs bones/v1/annotations.proto for the read's authorization"
+                .to_owned(),
+        ));
+    }
     let Some(ext) = Extensions::find(&pool) else {
         return Err(CompileError::NoDeclarations);
     };
     let surface = Surface::read(&pool, &ext);
-    if surface.triggers.is_empty() && surface.actions.is_empty() && surface.templates.is_empty() {
+    if surface.triggers.is_empty()
+        && surface.actions.is_empty()
+        && surface.templates.is_empty()
+        && surface.marks.is_empty()
+    {
         return Err(CompileError::NoDeclarations);
     }
     let own_files: BTreeSet<&str> = sources.iter().map(|(p, _)| p.as_str()).collect();
     let templates = {
         let mut checker = Checker::new(product.unwrap_or_default(), &surface, &ext, own_files);
         checker.declarations();
+        checker.subject_checks();
         let templates = checker.templates();
         if !checker.refusals.is_empty() {
             return Err(CompileError::Refused(checker.refusals));
@@ -370,14 +403,14 @@ fn check_release(input: &CompileInput<'_>) -> Result<(), CompileError> {
 
 // ---- reading dynamic messages ----
 
-fn string(message: &DynamicMessage, field: &str) -> String {
+pub(crate) fn string(message: &DynamicMessage, field: &str) -> String {
     message
         .get_field_by_name(field)
         .and_then(|v| v.as_str().map(str::to_owned))
         .unwrap_or_default()
 }
 
-fn sub(message: &DynamicMessage, field: &str) -> Option<DynamicMessage> {
+pub(crate) fn sub(message: &DynamicMessage, field: &str) -> Option<DynamicMessage> {
     if !message.has_field_by_name(field) {
         return None;
     }
@@ -402,14 +435,14 @@ fn case(message: &DynamicMessage, oneof: &str) -> Option<(String, Value)> {
     })
 }
 
-fn enum_number(message: &DynamicMessage, field: &str) -> i32 {
+pub(crate) fn enum_number(message: &DynamicMessage, field: &str) -> i32 {
     message
         .get_field_by_name(field)
         .and_then(|v| v.as_enum_number())
         .unwrap_or_default()
 }
 
-fn strings(message: &DynamicMessage, field: &str) -> Vec<String> {
+pub(crate) fn strings(message: &DynamicMessage, field: &str) -> Vec<String> {
     message
         .get_field_by_name(field)
         .and_then(|v| {
@@ -455,6 +488,7 @@ struct Extensions {
     trigger: Option<ExtensionDescriptor>,
     action: Option<ExtensionDescriptor>,
     templates: Option<ExtensionDescriptor>,
+    subject_check: Option<ExtensionDescriptor>,
     authz: ExtensionDescriptor,
     classification: ExtensionDescriptor,
 }
@@ -465,13 +499,15 @@ impl Extensions {
         let trigger = pool.get_extension_by_name("bones.v1.automation_trigger");
         let action = pool.get_extension_by_name("bones.v1.automation_action");
         let templates = pool.get_extension_by_name("bones.v1.automation_templates");
-        if trigger.is_none() && action.is_none() && templates.is_none() {
+        let subject_check = pool.get_extension_by_name(subject_check::EXTENSION);
+        if trigger.is_none() && action.is_none() && templates.is_none() && subject_check.is_none() {
             return None;
         }
         Some(Self {
             trigger,
             action,
             templates,
+            subject_check,
             authz: pool.get_extension_by_name("bones.v1.authz")?,
             classification: pool.get_extension_by_name("bones.v1.classification")?,
         })
@@ -504,6 +540,7 @@ struct Surface {
     triggers: BTreeMap<String, Trigger>,
     actions: BTreeMap<String, Action>,
     templates: Vec<DynamicMessage>,
+    marks: BTreeMap<String, Mark>,
     declaring_files: BTreeSet<String>,
 }
 
@@ -516,6 +553,7 @@ impl Surface {
             triggers: BTreeMap::new(),
             actions: BTreeMap::new(),
             templates: Vec::new(),
+            marks: BTreeMap::new(),
             declaring_files: BTreeSet::new(),
         };
         for trigger in subs(manifest, "triggers") {
@@ -583,6 +621,7 @@ impl Surface {
             triggers: BTreeMap::new(),
             actions: BTreeMap::new(),
             templates: Vec::new(),
+            marks: BTreeMap::new(),
             declaring_files: BTreeSet::new(),
         };
         for message in pool.all_messages() {
@@ -628,8 +667,33 @@ impl Surface {
         }
         for method in service.methods() {
             let options = method.options();
+            if let Some(mark) = ext
+                .subject_check
+                .as_ref()
+                .filter(|m| options.has_extension(m))
+            {
+                self.declaring_files
+                    .insert(method.parent_file().name().to_owned());
+                let declaration = options.get_extension(mark);
+                let authz = options
+                    .has_extension(&ext.authz)
+                    .then(|| options.get_extension(&ext.authz).as_message().cloned())
+                    .flatten();
+                self.marks.insert(
+                    method.full_name().to_owned(),
+                    Mark {
+                        declaration: transcode(
+                            declaration.as_message().expect("a mark is a message"),
+                            "bones.v1.SubjectCheck",
+                        ),
+                        authz: authz
+                            .unwrap_or_else(|| DynamicMessage::new(shipped("bones.v1.AuthzRule"))),
+                        descriptor: method.clone(),
+                    },
+                );
+            }
             let Some(action) = &ext.action else {
-                break;
+                continue;
             };
             if !options.has_extension(action) {
                 continue;
@@ -670,6 +734,27 @@ impl Surface {
             .collect()
     }
 
+    fn manifest_subject_checks(&self) -> Vec<DynamicMessage> {
+        self.marks
+            .iter()
+            .map(|(method, mark)| {
+                let mut m = DynamicMessage::new(shipped("bones.v1.ManifestSubjectCheck"));
+                m.set_field_by_name("method", Value::String(method.clone()));
+                m.set_field_by_name("declaration", Value::Message(mark.declaration.clone()));
+                m.set_field_by_name(
+                    "grants",
+                    Value::List(
+                        requires(&mark.authz)
+                            .into_iter()
+                            .map(Value::String)
+                            .collect(),
+                    ),
+                );
+                m
+            })
+            .collect()
+    }
+
     fn manifest_actions(&self) -> Vec<DynamicMessage> {
         self.actions
             .values()
@@ -687,7 +772,7 @@ impl Surface {
     }
 }
 
-fn requires(authz: &DynamicMessage) -> Vec<String> {
+pub(crate) fn requires(authz: &DynamicMessage) -> Vec<String> {
     strings(authz, "requires")
 }
 
@@ -1075,6 +1160,26 @@ impl<'a> Checker<'a> {
             }
             next_messages
         });
+    }
+
+    fn subject_checks(&mut self) {
+        let surface = self.surface;
+        let mut kinds = BTreeSet::new();
+        for (method, mark) in &surface.marks {
+            let site = format!("subject check {method}");
+            for (rule, detail) in subject_check::refusals(mark) {
+                self.refuse(rule, &site, detail);
+            }
+            if let Some(kind) = subject_check::checked_kind(mark)
+                && !kinds.insert(kind.clone())
+            {
+                self.refuse(
+                    Rule::S1,
+                    &site,
+                    format!("kind {kind:?} is already checked by another read"),
+                );
+            }
+        }
     }
 
     /// Check every template and return the resolved ones.
@@ -1817,7 +1922,7 @@ fn field_shape(field: &FieldDescriptor) -> Option<Shape> {
     }
 }
 
-fn is_lower_snake_case(value: &str) -> bool {
+pub(crate) fn is_lower_snake_case(value: &str) -> bool {
     value.starts_with(|c: char| c.is_ascii_lowercase())
         && value.split('_').all(|word| {
             !word.is_empty()

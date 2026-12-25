@@ -11,6 +11,29 @@ use super::compiled::compiled;
 use super::orders_contract::ORDERS_CONTRACT;
 use crate::world::TaskHandlesWorld;
 
+#[path = "../../../../api-bones-automation/tests/support/subject_checks.rs"]
+mod subject_checks;
+use subject_checks::CHECKED;
+
+/// One edit of `CHECKED` per way a mark is refused: name, text, replacement.
+const MARK_DEFECTS: [(&str, &str, &str); 3] = [
+    (
+        "names no subject",
+        r#"subject: { kind: "order", field: "order_id" }"#,
+        "",
+    ),
+    (
+        "may have side effects",
+        "option idempotency_level = NO_SIDE_EFFECTS;",
+        "",
+    ),
+    (
+        "demands a consumer permission",
+        r#"requires: "orders:read""#,
+        r#"requires: "orders:read", consumer_permission: "read""#,
+    ),
+];
+
 const ON_ORDERS: &str = r#"handles: { subjects: { kind: "order" } start: TASK_START_AUTOMATIC }"#;
 const TRIGGER: &str = r#"trigger: { event: "orders.v1.OrderPlaced" }"#;
 const FROM_TASK: &str = r#"task_subject: { kind: "order" }"#;
@@ -52,6 +75,21 @@ fn given_defect(world: &mut TaskHandlesWorld, defect: String) {
         other => panic!("the contract names a defect this step cannot build: {other}"),
     };
     world.source = contract(&starts, source);
+}
+
+#[given("a shipping contract that marks a read as a subject check")]
+fn given_marked_read(world: &mut TaskHandlesWorld) {
+    world.source = CHECKED.to_owned();
+}
+
+#[given(regex = r"^a shipping contract whose marked read (.+)$")]
+fn given_refused_mark(world: &mut TaskHandlesWorld, defect: String) {
+    let (_, from, to) = MARK_DEFECTS
+        .into_iter()
+        .find(|(name, ..)| *name == defect)
+        .unwrap_or_else(|| panic!("no edit for the defect `{defect}`"));
+    assert!(CHECKED.contains(from), "fixture lacks {from:?}");
+    world.source = CHECKED.replacen(from, to, 1);
 }
 
 #[when("the shipping release is compiled")]

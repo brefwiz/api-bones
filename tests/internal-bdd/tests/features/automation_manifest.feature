@@ -114,6 +114,33 @@ Feature: Automation manifest compilation, signature and admission
     When the layer admits it at 150 for product "orders" serving its own digest
     Then the admission is refused as "tasks need format 2"
 
+  Scenario: A product marks the read that checks a subject kind
+    Given an orders contract that marks a read as the check of a subject kind
+    When the release "1.2.3" of product "orders" is compiled
+    Then the manifest needs format 3 and lists the check "orders.v1.Orders.GetOrder" requiring "orders:read"
+
+  Scenario Outline: A marked read that breaks a rule is refused at release and at build
+    Given an orders contract whose marked read <defect>
+    When the release "1.2.3" of product "orders" is compiled
+    And the declarations are checked without a product identity
+    Then the compilation is refused under rule "<rule>"
+    And the check is refused under rule "<rule>"
+
+    Examples: refused marks
+      | defect                             | rule |
+      | names no subject                   | S1   |
+      | may have side effects              | S2   |
+      | declares no missing-record error   | S2   |
+      | requires no scope                  | S3   |
+      | binds members of a oneof           | S1   |
+      | pages its answer                   | S2   |
+      | demands a consumer permission      | S3   |
+
+  Scenario: A manifest with a subject check under an older format is refused
+    Given a signed format-2 manifest of product "orders" with a subject check, under key "k1" valid from 100 to 200
+    When the layer admits it at 150 for product "orders" serving its own digest
+    Then the admission is refused as "subject checks need format 3"
+
   Scenario: A manifest altered after signing is refused
     Given a signed manifest of product "orders" under key "k1" valid from 100 to 200
     And the manifest is altered after signing
