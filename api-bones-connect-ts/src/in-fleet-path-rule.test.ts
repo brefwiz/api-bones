@@ -5,45 +5,30 @@
 // both HTTP versions. Only the Workload API socket is substituted (its path is
 // fixed); the verification that decides the handshake is the SPIFFE client's
 // own, so a path rule the caller injected must be able to refuse the peer.
-import { createPrivateKey, X509Certificate } from "node:crypto";
 import http2 from "node:http2";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { PeerPathRule } from "@brefwiz/spiffe-client";
+import { startWatcherSafe, type PeerPathRule } from "@brefwiz/spiffe-client";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { authority, leaf, type Leaf } from "../../tests/typescript/steps/pinned_peer_fixtures.ts";
+import { authority, leaf, watcherFor, type Leaf } from "../../tests/typescript/steps/pinned_peer_fixtures.ts";
 import { unaryMethodFixture, unaryPolicyDoc } from "../../tests/typescript/steps/support.ts";
 
 import { configureNodeConnectTransport } from "./node.js";
 
-vi.mock("@brefwiz/spiffe-client", async () => {
-  const actual = await vi.importActual<Record<string, unknown>>("@brefwiz/spiffe-client");
-  return { ...actual, startWatcherSafe: vi.fn() };
-});
-
-const { startWatcherSafe } = await import("@brefwiz/spiffe-client");
+vi.mock("@brefwiz/spiffe-client", async () => (await import("./workload-api.fixtures.js")).spiffeClientWithoutSocket());
 
 const dir = mkdtempSync(join(tmpdir(), "in-fleet-path-rule-"));
 const ca = authority(dir);
-const caDer = new X509Certificate(readFileSync(ca.cert, "utf8")).raw;
 
 const OWN = "spiffe://prod.example/o/acme/svc/bff";
 // A managed peer: the same multi-segment shape the fleet issues.
 const LEDGER = "spiffe://prod.example/o/acme/svc/ledger";
 const own = leaf(dir, ca, [OWN]);
-const watcher = {
-  current: () => ({
-    spiffeId: OWN,
-    leafDer: new X509Certificate(own.cert).raw,
-    intermediatesDer: [],
-    privateKeyDer: createPrivateKey(own.key).export({ type: "pkcs8", format: "der" }),
-    bundleDer: caDer,
-  }),
-} as never;
+const watcher = watcherFor(OWN, own, ca) as never;
 
 const admit: PeerPathRule = () => {};
 const refuse: PeerPathRule = () => {

@@ -45,11 +45,14 @@ export type WorkloadIdentityErrorKind =
  */
 export class WorkloadIdentityError extends Error {
   readonly kind: WorkloadIdentityErrorKind;
+  /** The platform error code: set when no Workload API answered. */
+  readonly code: "WORKLOAD_IDENTITY_UNAVAILABLE" | undefined;
 
   constructor(message: string, kind: WorkloadIdentityErrorKind) {
     super(message);
     this.name = "WorkloadIdentityError";
     this.kind = kind;
+    this.code = kind === "workload_api_unavailable" ? "WORKLOAD_IDENTITY_UNAVAILABLE" : undefined;
   }
 }
 
@@ -188,7 +191,7 @@ export interface WorkloadPeer {
 }
 
 /** A single RFC-1123 DNS label: it is interpolated into a URL and a SPIFFE ID. */
-const DNS_LABEL = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
+export const DNS_LABEL = /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/;
 
 /**
  * The SPIFFE ID of `workload` in the same trust domain and organization as

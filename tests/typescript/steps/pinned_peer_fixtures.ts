@@ -5,9 +5,11 @@
  */
 
 import { execFileSync } from "node:child_process";
+import { createPrivateKey, X509Certificate } from "node:crypto";
+import dns from "node:dns";
 import { readFileSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:https";
-import type { AddressInfo } from "node:net";
+import { createSecureServer, type Http2SecureServer, type ServerHttp2Session } from "node:http2";
+import type { AddressInfo, Socket } from "node:net";
 import { join } from "node:path";
 
 export interface Authority {
@@ -54,6 +56,7 @@ export function leaf(
   ca: Authority,
   uris: readonly string[],
   asCa = false,
+  dnsNames: readonly string[] = [],
 ): Leaf {
   const name = `leaf${counter++}`;
   const key = join(dir, `${name}.key`);
@@ -65,13 +68,30 @@ export function leaf(
   // A CA leaf that also carries the server-auth usages passes OpenSSL's own
   // purpose check, so any refusal is the caller's.
   if (asCa) lines.push("keyUsage=digitalSignature,keyCertSign", "extendedKeyUsage=serverAuth");
-  if (uris.length > 0) lines.push(`subjectAltName=${uris.map((u) => `URI:${u}`).join(",")}`);
+  const names = [...uris.map((u) => `URI:${u}`), ...dnsNames.map((n) => `DNS:${n}`)];
+  if (names.length > 0) lines.push(`subjectAltName=${names.join(",")}`);
   writeFileSync(ext, `${lines.join("\n")}\n`);
   openssl(
     "x509", "-req", "-in", csr, "-CA", ca.cert, "-CAkey", ca.key, "-CAcreateserial",
     "-out", cert, "-days", "1", "-extfile", ext,
   );
   return { cert: readFileSync(cert, "utf8"), key: readFileSync(key, "utf8") };
+}
+
+/**
+ * A Workload API watcher holding `svid`, issued by `ca`, as this workload's
+ * identity under `spiffeId`.
+ */
+export function watcherFor(spiffeId: string, svid: Leaf, ca: Authority) {
+  return {
+    current: () => ({
+      spiffeId,
+      leafDer: new X509Certificate(svid.cert).raw,
+      intermediatesDer: [],
+      privateKeyDer: createPrivateKey(svid.key).export({ type: "pkcs8", format: "der" }),
+      bundleDer: new X509Certificate(readFileSync(ca.cert, "utf8")).raw,
+    }),
+  };
 }
 
 /** A self-signed certificate carrying no basicConstraints extension at all. */
@@ -103,9 +123,10 @@ export async function listen(
 ): Promise<Listener> {
   let saw = false;
   let completed = 0;
-  const https: Server = createServer(
+  const https: Http2SecureServer = createSecureServer(
     {
       ...server,
+      allowHTTP1: true,
       requestCert: true,
       rejectUnauthorized: false,
       ...(tlsVersion ? { minVersion: tlsVersion, maxVersion: tlsVersion } : {}),
@@ -121,9 +142,13 @@ export async function listen(
       res.end();
     },
   );
-  https.on("secureConnection", () => {
+  const sockets = new Set<Socket>();
+  const sessions = new Set<ServerHttp2Session>();
+  https.on("secureConnection", (socket) => {
     completed += 1;
+    sockets.add(socket);
   });
+  https.on("session", (session) => sessions.add(session));
   https.on("tlsClientError", () => {});
   await new Promise<void>((resolve) => https.listen(0, "127.0.0.1", resolve));
   return {
@@ -132,7 +157,31 @@ export async function listen(
     handshakes: () => completed,
     close: () => {
       https.close();
-      https.closeAllConnections();
+      for (const session of sessions) session.destroy();
+      for (const socket of sockets) socket.destroy();
     },
+  };
+}
+
+/**
+ * Resolve `name` to loopback for this process, so a call to an in-fleet or
+ * public host name reaches a real local listener. Returns the undo.
+ */
+export function resolveToLoopback(name: string): () => void {
+  const system = dns.lookup;
+  const loopback = (host: string, ...rest: unknown[]): void => {
+    if (host !== name) {
+      (system as unknown as (...args: unknown[]) => void)(host, ...rest);
+      return;
+    }
+    const callback = rest[rest.length - 1] as (...args: unknown[]) => void;
+    const all = (rest[0] as { all?: boolean }).all === true;
+    process.nextTick(() =>
+      all ? callback(null, [{ address: "127.0.0.1", family: 4 }]) : callback(null, "127.0.0.1", 4),
+    );
+  };
+  dns.lookup = loopback as unknown as typeof dns.lookup;
+  return () => {
+    dns.lookup = system;
   };
 }

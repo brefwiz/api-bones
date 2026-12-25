@@ -5,7 +5,6 @@
  */
 
 import assert from "node:assert/strict";
-import { createPrivateKey, X509Certificate } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { access } from "node:fs/promises";
 import { createServer, type Server } from "node:http";
@@ -27,7 +26,15 @@ import {
   workloadPeerFor,
 } from "@brefwiz/api-bones-connect/node";
 
-import { authority, leaf, listen, type Authority, type Listener } from "./pinned_peer_fixtures.ts";
+import {
+  authority,
+  leaf,
+  listen,
+  resolveToLoopback,
+  watcherFor,
+  type Authority,
+  type Listener,
+} from "./pinned_peer_fixtures.ts";
 import { unaryMethodFixture, unaryPolicyDoc } from "./support.ts";
 
 const admit: PeerPathRule = () => {};
@@ -57,6 +64,9 @@ interface WorkloadWorld extends World {
   fleetCa?: Authority;
   fleetListener?: Listener;
   fleetCall?: { completed: boolean; failure?: unknown };
+  peerName?: string;
+  pinnedId?: string;
+  restoreLookup?: () => void;
 }
 
 Given("a workload whose SVID names {string}", function (this: WorkloadWorld, spiffeId: string) {
@@ -166,6 +176,24 @@ Then("configuring fails because the peer path rule is missing", function (this: 
   assert.match(failure.message, /needs `pathRule`/);
 });
 
+When(
+  "it configures an in-fleet https transport with a peer path rule",
+  { timeout: REFUSAL_TIMEOUT_MS },
+  async function (this: WorkloadWorld) {
+    try {
+      await configureNodeConnectTransport({ baseUrl: "https://ledger:8080", profile: "service", pathRule: admit });
+    } catch (error) {
+      this.peerFailure = error;
+    }
+  },
+);
+
+Then("configuring fails with the code {string}", function (this: WorkloadWorld, code: string) {
+  const failure = this.peerFailure;
+  assert.ok(failure instanceof WorkloadIdentityError, `expected a WorkloadIdentityError, got ${String(failure)}`);
+  assert.equal(failure.code, code);
+});
+
 Given(
   "a Node transport that has served a call over HTTP 1.1",
   async function (this: WorkloadWorld) {
@@ -227,15 +255,7 @@ When(
   async function (this: WorkloadWorld, verdict: string) {
     assert.ok(this.fleetDir && this.fleetCa && this.fleetListener, "no server is listening");
     const own = leaf(this.fleetDir, this.fleetCa, [this.spiffeId]);
-    const watcher = {
-      current: () => ({
-        spiffeId: this.spiffeId,
-        leafDer: new X509Certificate(own.cert).raw,
-        intermediatesDer: [],
-        privateKeyDer: createPrivateKey(own.key).export({ type: "pkcs8", format: "der" }),
-        bundleDer: new X509Certificate(readFileSync(this.fleetCa.cert, "utf8")).raw,
-      }),
-    } as unknown as SvidWatcher;
+    const watcher = watcherFor(this.spiffeId, own, this.fleetCa) as unknown as SvidWatcher;
     const rule: PeerPathRule =
       verdict === "admits"
         ? () => {}
@@ -280,7 +300,97 @@ Then("the call is refused by the peer path rule", function (this: WorkloadWorld)
   assert.match(causeMessages(this.fleetCall.failure).join(" <- "), /peer chain refused: path not admitted/);
 });
 
+async function callOnce(
+  world: WorkloadWorld,
+  opts: Pick<Parameters<typeof configureNodeConnectTransport>[0], "baseUrl" | "tls" | "pinnedPeer">,
+): Promise<void> {
+  const transport = await configureNodeConnectTransport({
+    profile: "service",
+    policy: unaryPolicyDoc("/pkg.v1.Fleet/Get", "UNSPECIFIED"),
+    httpVersion: "1.1",
+    retry: { initialDelayMs: 0, maxDelayMs: 0 },
+    defaultTimeoutMs: 8000,
+    ...opts,
+  });
+  try {
+    await transport.unary(unaryMethodFixture("pkg.v1.Fleet", "Get"), undefined, undefined, undefined, {
+      value: "x",
+    });
+    world.fleetCall = { completed: true };
+  } catch (failure) {
+    world.fleetCall = { completed: false, failure };
+  } finally {
+    transport.close();
+  }
+}
+
+When(
+  "a Node transport holding no client certificate calls {string}",
+  async function (this: WorkloadWorld, baseUrl: string) {
+    await callOnce(this, { baseUrl, tls: {} });
+  },
+);
+
+Then("the call is refused {string} before it is sent", function (this: WorkloadWorld, code: string) {
+  assert.ok(this.fleetCall && !this.fleetCall.completed, "no refused call was made");
+  // The names do not resolve, so a call that had dialed would fail otherwise.
+  assert.match(causeMessages(this.fleetCall.failure)[0] ?? "", new RegExp(`\\b${code}: `));
+});
+
+async function serveAt(world: WorkloadWorld, name: string, uris: string[], dnsNames: string[]): Promise<void> {
+  world.fleetDir = mkdtempSync(join(tmpdir(), "in-fleet-name-"));
+  world.fleetCa = authority(world.fleetDir);
+  world.fleetListener = await listen(leaf(world.fleetDir, world.fleetCa, uris, false, dnsNames));
+  world.restoreLookup = resolveToLoopback(name);
+  world.peerName = name;
+}
+
+Given("a server at the public name {string}", async function (this: WorkloadWorld, name: string) {
+  await serveAt(this, name, [], [name]);
+});
+
+Given(
+  "a server in the fleet at {string} presenting an SVID for {string}",
+  async function (this: WorkloadWorld, name: string, peer: string) {
+    this.pinnedId = peer;
+    await serveAt(this, name, [peer], []);
+  },
+);
+
+Given("a server in the fleet at {string}", async function (this: WorkloadWorld, name: string) {
+  await serveAt(this, name, [], [name]);
+});
+
+When("a Node transport holding a client certificate calls it", async function (this: WorkloadWorld) {
+  assert.ok(this.fleetDir && this.fleetCa && this.fleetListener, "no server is listening");
+  const baseUrl = `https://${this.peerName}:${this.fleetListener.port}`;
+  const tls = { ca: readFileSync(this.fleetCa.cert, "utf8"), ...leaf(this.fleetDir, this.fleetCa, []) };
+  await callOnce(this, { baseUrl, tls });
+});
+
+Then("the server saw the client certificate", function (this: WorkloadWorld) {
+  assert.equal(this.fleetListener?.sawClientCert(), true);
+});
+
+When("a Node transport holding only its CA calls it", async function (this: WorkloadWorld) {
+  assert.ok(this.fleetCa && this.fleetListener, "no server is listening");
+  const baseUrl = `https://${this.peerName}:${this.fleetListener.port}`;
+  await callOnce(this, { baseUrl, tls: { ca: readFileSync(this.fleetCa.cert, "utf8") } });
+});
+
+When("a Node transport pinned to that peer calls it", async function (this: WorkloadWorld) {
+  assert.ok(this.fleetCa && this.fleetListener && this.pinnedId, "no server is listening");
+  const baseUrl = `https://${this.peerName}:${this.fleetListener.port}`;
+  const bundle = readFileSync(this.fleetCa.cert, "utf8");
+  await callOnce(this, { baseUrl, pinnedPeer: { bundle, peer: this.pinnedId, pathRule: admit } });
+});
+
+Then("the server saw no client certificate", function (this: WorkloadWorld) {
+  assert.equal(this.fleetListener?.sawClientCert(), false);
+});
+
 After(function (this: WorkloadWorld) {
+  this.restoreLookup?.();
   this.fleetListener?.close();
   if (this.fleetDir !== undefined) rmSync(this.fleetDir, { recursive: true, force: true });
 });

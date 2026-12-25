@@ -88,6 +88,44 @@ Feature: Connect workload identity
     When it calls that server over an in-fleet transport whose peer path rule admits every path
     Then the call completes
 
+  # A host holding no client certificate has no identity in the fleet. The
+  # refusal is the Rust transport's, for the same hosts and with the same codes.
+  Scenario Outline: A call to the fleet with no client certificate is refused before it is sent
+    When a Node transport holding no client certificate calls "<base_url>"
+    Then the call is refused "<code>" before it is sent
+
+    Examples:
+      | base_url                              | code                          |
+      | https://ledger:8080                   | WORKLOAD_IDENTITY_UNAVAILABLE |
+      | https://ledger.prod.svc:8080          | WORKLOAD_IDENTITY_UNAVAILABLE |
+      | https://ledger.prod.svc.cluster.local | WORKLOAD_IDENTITY_UNAVAILABLE |
+      | http://ledger.prod.svc:8080           | INSECURE_IN_FLEET             |
+
+  Scenario: A workload in the fleet is reached with a client certificate
+    Given a server in the fleet at "ledger.prod.svc"
+    When a Node transport holding a client certificate calls it
+    Then the call completes
+    And the server saw the client certificate
+
+  Scenario: An in-fleet transport with no Workload API has no workload identity
+    Given the workload's first SVID fetch window is 1 second
+    And a process with no Workload API socket
+    When it configures an in-fleet https transport with a peer path rule
+    Then configuring fails with the code "WORKLOAD_IDENTITY_UNAVAILABLE"
+
+  Scenario: A public host is reached over server-only TLS
+    Given a server at the public name "api.example.com"
+    When a Node transport holding only its CA calls it
+    Then the call completes
+    And the server saw no client certificate
+
+  # A pin names the one peer it reaches, so it stands without a certificate.
+  Scenario: A pinned peer in the fleet is reached with no client certificate
+    Given a server in the fleet at "signer.prod.svc" presenting an SVID for "spiffe://prod.example/svc/signer"
+    When a Node transport pinned to that peer calls it
+    Then the call completes
+    And the server saw no client certificate
+
   # The Node transport owns the connections it opens, so the caller that is
   # done with it can release them and let the process exit. Closing twice is
   # harmless.
