@@ -13,6 +13,7 @@ use api_bones_automation::{
     SurfaceInput, check_surface, compile, declaration_digest, read_header,
 };
 use cucumber::{World, given, then, when};
+use prost_reflect::DynamicMessage;
 use protox::Compiler;
 
 #[path = "../../../api-bones-automation/tests/support/document.rs"]
@@ -21,8 +22,11 @@ mod document;
 mod orders_contract;
 #[path = "../../../api-bones-automation/tests/support/resolver.rs"]
 mod resolver;
+#[path = "../../../api-bones-automation/tests/support/subject_checks.rs"]
+mod subject_checks;
 use orders_contract::ORDERS_CONTRACT as GOOD;
 use resolver::{PATH, Resolver};
+use subject_checks::CHECKED;
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
 #[derive(Default, World)]
@@ -176,6 +180,93 @@ fn defective(defect: &str) -> String {
         }
         other => panic!("unknown defect {other}"),
     }
+}
+
+fn defective_mark(defect: &str) -> String {
+    let (from, to) = match defect {
+        "names no subject" => (r#"subject: { kind: "order", field: "order_id" }"#, ""),
+        "may have side effects" => ("option idempotency_level = NO_SIDE_EFFECTS;", ""),
+        "declares no missing-record error" => (r#"option (bones.v1.errors) = "NOT_FOUND";"#, ""),
+        "requires no scope" => (r#", requires: "orders:read""#, ""),
+        "binds members of a oneof" => (
+            "string order_id = 1;\n  string list_id = 2;",
+            "oneof target { string order_id = 1; string list_id = 2; }",
+        ),
+        "pages its answer" => (
+            "optional string view = 3;",
+            "optional bones.v1.OffsetPageRequest page = 3;",
+        ),
+        "demands a consumer permission" => (
+            r#"requires: "orders:read""#,
+            r#"requires: "orders:read", consumer_permission: "read""#,
+        ),
+        other => panic!("unknown defect {other}"),
+    };
+    assert!(CHECKED.contains(from), "fixture lacks {from:?}");
+    CHECKED.replacen(from, to, 1)
+}
+
+#[given("an orders contract that marks a read as the check of a subject kind")]
+fn given_marked(world: &mut ManifestWorld) {
+    world.source = CHECKED.to_owned();
+}
+
+#[given(expr = "an orders contract whose marked read {}")]
+fn given_defective_mark(world: &mut ManifestWorld, defect: String) {
+    world.source = defective_mark(&defect);
+}
+
+#[then(expr = "the manifest needs format {int} and lists the check {string} requiring {string}")]
+fn then_lists_check(world: &mut ManifestWorld, format: u32, method: String, grant: String) {
+    let bytes = world.outcome.as_ref().unwrap().as_ref().expect("compiled");
+    assert_eq!(read_header(bytes).unwrap().format, format);
+    let mut compiler = Compiler::with_file_resolver(Resolver(world.source.clone()));
+    compiler.include_imports(true);
+    compiler
+        .open_file("bones/v1/automation_manifest.proto")
+        .expect("the shipped manifest compiles");
+    let manifest = DynamicMessage::decode(
+        compiler
+            .descriptor_pool()
+            .get_message_by_name("bones.v1.AutomationManifest")
+            .expect("manifest message"),
+        bytes.as_slice(),
+    )
+    .expect("the manifest decodes");
+    let checks = manifest.get_field_by_name("subject_checks").expect("field");
+    let check = checks.as_list().expect("a list")[0]
+        .as_message()
+        .expect("a check")
+        .clone();
+    let listed = check.get_field_by_name("method").expect("method");
+    assert_eq!(listed.as_str(), Some(method.as_str()));
+    let grants = check.get_field_by_name("grants").expect("grants");
+    let grants: Vec<_> = grants
+        .as_list()
+        .expect("a list")
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert_eq!(grants, [grant.as_str()]);
+}
+
+#[given(
+    expr = "a signed format-2 manifest of product {string} with a subject check, under key {string} valid from {int} to {int}"
+)]
+fn given_downgraded_check(
+    world: &mut ManifestWorld,
+    product: String,
+    keyid: String,
+    from: i64,
+    to: i64,
+) {
+    world.source = CHECKED.to_owned();
+    compile_world(world, &product, "1.2.3");
+    let manifest = world.outcome.take().unwrap().expect("compiled");
+    // `format` is field 1, so it leads the bytes as a two-byte varint field.
+    assert_eq!(manifest[..2], [0x08, 3]);
+    world.manifest = [&[0x08, 2], &manifest[2..]].concat();
+    sign_world(world, &keyid, from, to);
 }
 
 fn compile_world(world: &mut ManifestWorld, product: &str, version: &str) {
@@ -380,6 +471,9 @@ fn then_admission_refused(world: &mut ManifestWorld, reason: String) {
         AdmitError::DigestMismatch { .. } => "digest mismatch",
         AdmitError::Manifest(ManifestError::Undecodable(why)) if why.contains("needs format 2") => {
             "tasks need format 2"
+        }
+        AdmitError::Manifest(ManifestError::Undecodable(why)) if why.contains("needs format 3") => {
+            "subject checks need format 3"
         }
         other => panic!("unexpected refusal {other:?}"),
     };

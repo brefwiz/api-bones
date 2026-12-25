@@ -20,6 +20,7 @@ proto/
     ├── address.proto      # PostalAddress
     ├── structured_data.proto # StructuredDataFragment, StructuredEvent, StructuredEventStatus
     ├── errors.proto       # ValidationFailure
+    ├── subject_check.proto # subject_check mark: the read that checks one subject kind
     └── ratelimit.proto    # RateLimitInfo
 ```
 
