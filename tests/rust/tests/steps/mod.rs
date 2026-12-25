@@ -35,6 +35,7 @@ mod automation_resolvers;
 mod batch;
 mod call_refusals;
 mod client_sdk_header;
+mod compiled;
 mod csrf_replay_rule;
 mod delegation_templates;
 mod docs_public;
@@ -48,6 +49,8 @@ mod fleet_connect_bound;
 #[path = "../../../shared/keyed_write_contract.rs"]
 mod keyed_write_contract;
 mod keyed_writes;
+#[path = "../../../shared/orders_contract.rs"]
+mod orders_contract;
 mod overridable_defaults;
 mod owner_relayed_person;
 mod paged_without_batch;
@@ -70,6 +73,7 @@ mod stream_control;
 mod stream_keepalive;
 mod stream_rotation;
 mod support;
+mod task_handles;
 mod tracing_fields;
 mod translatable_fields;
 mod wire_facts;

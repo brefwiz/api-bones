@@ -1891,6 +1891,23 @@ impl std::fmt::Debug for AutomationResolversWorld {
     }
 }
 
+/// The contract a scenario declares and what the release compiler answers.
+#[derive(Default, cucumber::World)]
+pub struct TaskHandlesWorld {
+    pub source: String,
+    pub outcome: Option<Result<Vec<u8>, api_bones_automation::CompileError>>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
+}
+
+brefwiz_cucumber_steps::refusal_ledger!(TaskHandlesWorld, refusals);
+
+impl std::fmt::Debug for TaskHandlesWorld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TaskHandlesWorld").finish_non_exhaustive()
+    }
+}
+
 /// The contract a scenario declares, and its descriptors once compiled.
 #[derive(Debug, Default, cucumber::World)]
 pub struct AgentDisclosureWorld {

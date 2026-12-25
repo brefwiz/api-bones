@@ -19,7 +19,7 @@ automation manifest shares (`bones/v1/automation_manifest.proto`):
 
 ## Rules enforced by `compile`
 
-D1-D6 (document rules), T1 (trigger label), A1-A7 (action
+D1-D8 (document rules), T1 (trigger label), A1-A7 (action
 declarations), C1 (field classification), U1 (unset closed choice) and M1 (template shape). A refusal
 names the rule and the site.
 

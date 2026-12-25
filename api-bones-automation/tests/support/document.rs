@@ -40,6 +40,7 @@ message Placed {
   State state = 3 [(bones.v1.classification) = DATA_CLASSIFICATION_INTERNAL];
   Item item = 4 [(bones.v1.classification) = DATA_CLASSIFICATION_INTERNAL];
   map<string, string> labels = 5 [(bones.v1.classification) = DATA_CLASSIFICATION_INTERNAL];
+  string order_id = 6 [(bones.v1.classification) = DATA_CLASSIFICATION_INTERNAL];
 }
 message Request { string text = 1; repeated string texts = 2; State state = 3; Item item = 4; map<string, string> labels = 5; }
 message Response { string text = 1; }
@@ -122,6 +123,14 @@ fn child(message: &DynamicMessage, field: &str) -> DynamicMessage {
         .clone()
 }
 
+fn first_match(document: &mut DynamicMessage) -> &mut DynamicMessage {
+    document
+        .get_field_by_name_mut("handles")
+        .and_then(Value::as_list_mut)
+        .and_then(|list| list[0].as_message_mut())
+        .unwrap()
+}
+
 fn argument(pool: &DescriptorPool, name: &str, kind: &str) -> Value {
     let mut value = DynamicMessage::new(pool.get_message_by_name("bones.v1.Value").unwrap());
     value.set_field_by_name(
@@ -168,6 +177,18 @@ fn template_source(case: &str) -> String {
             template = template.replace("      steps:", &format!("      {earlier}\n      steps:"))
                 .replace("parameter: \"channel\"", "step_output: { step: \"first\" field: \"text\" }");
             if case == "later output" { template = template.replace("step: \"first\"", "step: \"send\""); }
+        }
+        "matching task subject" | "task match without start" | "task subject not in every match" => {
+            template = template
+                .replace("trigger: { event: \"orders.v1.Placed\" }", "handles: { subjects: { kind: \"order\" } start: TASK_START_OFFERED }")
+                .replace("parameter: \"channel\"", "task_subject: { kind: \"order\" }");
+        }
+        "identified task subject" | "unidentified task subject" => {
+            let kind = if case == "identified task subject" { "order" } else { "purchase" };
+            let subject = format!("{{ product: \"warehouse\" kind: \"{kind}\" }}");
+            template = template
+                .replace("trigger: { event: \"orders.v1.Placed\" }", &format!("trigger: {{ product: \"warehouse\" event: \"orders.v1.Placed\" }} handles: {{ subjects: {subject} start: TASK_START_OFFERED }}"))
+                .replace("parameter: \"channel\"", &format!("task_subject: {subject}"));
         }
         "literal mismatch" => template = template.replace("parameter: \"channel\"", "literal: { boolean: true }"),
         "default value" => template = template.replace("required: true text: {}", "required: true text: {} default_value: { text: \"dispatch\" }"),
@@ -232,6 +253,22 @@ pub fn fixture(case: &str) -> Fixture {
         _ => Vec::new(),
     };
     document.set_field_by_name("arguments", Value::List(arguments));
+    // What a release refuses to compile is altered on the compiled document.
+    match case {
+        "task match without start" => first_match(&mut document).clear_field_by_name("start"),
+        "task subject not in every match" => {
+            let mut other = first_match(&mut document).clone();
+            other.clear_field_by_name("subjects");
+            let labels = Value::List(vec![Value::String("late".to_owned())]);
+            other.set_field_by_name("labels", labels);
+            document
+                .get_field_by_name_mut("handles")
+                .and_then(Value::as_list_mut)
+                .unwrap()
+                .push(Value::Message(other));
+        }
+        _ => {}
+    }
     let mut fixture = Fixture {
         document: document.encode_to_vec(),
         manifests: vec![own, remote],

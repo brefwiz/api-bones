@@ -15,6 +15,8 @@ use resolver::{PATH, Resolver};
 
 #[path = "support/document_tests.rs"]
 mod document_tests;
+#[path = "support/task_handles.rs"]
+mod task_handles;
 
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -207,7 +209,7 @@ fn text(message: &DynamicMessage, field: &str) -> String {
 fn the_good_contract_compiles_into_a_complete_manifest() {
     let bytes = compile_source(GOOD).unwrap();
     let header = read_header(&bytes).unwrap();
-    assert_eq!(header.format, MANIFEST_FORMAT);
+    assert_eq!(header.format, 1);
     assert_eq!(header.product, "orders");
     assert_eq!(header.version, "1.2.3");
     assert_eq!(header.commit, COMMIT);
@@ -1169,6 +1171,8 @@ fn every_rule_names_itself() {
         Rule::D4,
         Rule::D5,
         Rule::D6,
+        Rule::D7,
+        Rule::D8,
         Rule::T1,
         Rule::A1,
         Rule::A2,
@@ -1187,8 +1191,8 @@ fn every_rule_names_itself() {
     assert_eq!(
         names,
         [
-            "D1", "D2", "D3", "D4", "D5", "D6", "T1", "A1", "A2", "A3", "A4", "A5", "A6", "A7",
-            "C1", "U1", "M1"
+            "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "T1", "A1", "A2", "A3", "A4", "A5",
+            "A6", "A7", "C1", "U1", "M1"
         ]
     );
 }
@@ -1204,10 +1208,12 @@ fn the_manifest_header_refuses_what_it_cannot_read() {
         read_header(&[]).unwrap_err(),
         ManifestError::UnknownFormat(0)
     );
-    assert_eq!(
-        read_header(&[0x08, 0x02]).unwrap_err(),
-        ManifestError::UnknownFormat(2)
-    );
+    for supported in [1, MANIFEST_FORMAT] {
+        assert!(read_header(&[0x08, u8::try_from(supported).unwrap()]).is_ok());
+    }
+    let unknown = read_header(&[0x08, 0x03]).unwrap_err();
+    assert_eq!(unknown, ManifestError::UnknownFormat(3));
+    assert!(unknown.to_string().ends_with("supported formats: 1 to 2"));
 }
 
 #[test]

@@ -9,7 +9,7 @@ use api_bones_automation::{CompileError, SurfaceInput, check_surface};
 use cucumber::{given, then, when};
 use prost_reflect::Value;
 
-use super::shipped_resolver::{CONTRACT, compiler};
+use super::compiled::compiled;
 use crate::world::AutomationResolversWorld;
 
 const SEARCH: &str = "contract.v1.Departures.FindDepartures";
@@ -142,13 +142,7 @@ fn given_untyped(world: &mut AutomationResolversWorld) {
 
 #[when("the departure declarations are checked")]
 fn when_checked(world: &mut AutomationResolversWorld) {
-    let mut compiler = compiler(world.source.clone(), api_bones_protos::files());
-    compiler.include_imports(true);
-    compiler
-        .open_file(CONTRACT)
-        .unwrap_or_else(|e| panic!("contract failed to compile: {e}"));
-    let set = compiler.encode_file_descriptor_set();
-    let sources = [(CONTRACT.to_owned(), world.source.as_bytes().to_vec())];
+    let (compiler, set, sources) = compiled(&world.source);
     world.outcome = Some(check_surface(&SurfaceInput {
         descriptor_set: &set,
         sources: &sources,

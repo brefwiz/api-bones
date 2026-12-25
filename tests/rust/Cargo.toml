@@ -258,6 +258,10 @@ name = "automation_resolvers"
 harness = false
 
 [[test]]
+name = "task_handles"
+harness = false
+
+[[test]]
 name = "shared_value_types"
 harness = false
 

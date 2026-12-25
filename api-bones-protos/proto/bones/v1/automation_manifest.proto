@@ -3,9 +3,10 @@
 // The automation document, the templates a product ships, and the manifest a
 // release signs.
 //
-// An automation document is one trigger and an ordered list of steps; each
-// step calls one declared action, binding the action's request fields from
-// the trigger payload, a parameter, a literal or an earlier step's output.
+// An automation document says what starts it (a trigger, the tasks it
+// handles, or both) and lists ordered steps; each step calls one declared
+// action, binding the action's request fields from the trigger payload, a
+// subject of the task, a parameter, a literal or an earlier step's output.
 // A template is a document a product ships with parameter slots a form
 // renders. The organization's automation, whether configured from a template
 // or written in a step editor, is the same document with arguments for its
@@ -50,9 +51,15 @@
 // `Step.kind`, so a reader that predates it refuses the step instead of
 // skipping it. No step kind dispatches raw HTTP, proto, shell or SQL.
 //
+// A document with `handles` takes tasks. A task matches a `TaskMatch` when it
+// carries one of `labels` (none listed: any label or no label) and exactly one
+// subject of each kind in `subjects`; subjects of other kinds are ignored. The
+// document handles a task that any of its matches takes.
+//
 // Refusals, applied identically by the surface compiler, the layer's
 // admission and its authoring compiler. A document is refused when any holds:
-//   D1. a reference names no declared trigger or action;
+//   D1. a reference names no declared trigger or action, or the document has
+//       neither `trigger` nor `handles`;
 //   D2. a step calls a `person_reserved` action;
 //   D3. two steps share an `id`, or a step output names the step itself or a
 //       later one;
@@ -63,7 +70,17 @@
 //       or an `entity` resolver is not an action that `resolves`;
 //   D6. an argument names an undeclared parameter, its value does not match
 //       the parameter's type, or a required parameter has neither argument
-//       nor default when the document is published.
+//       nor default when the document is published;
+//   D7. a match names neither a label nor a subject; its `start` is
+//       unspecified or unknown; a label or subject kind is not
+//       lower_snake_case, is `any` or `none`, or is listed twice; there are
+//       more than 20 matches, or more than 20 labels or subjects in one; or a
+//       `TaskMatch` or `SubjectKind` carries an unknown field;
+//   D8. a `task_subject` names a kind that some match does not list (or the
+//       document has no `handles`), or binds a field that is not a singular
+//       string; a document with `handles` binds a `trigger_field`; or its
+//       trigger is of another product than a bound subject kind, or has no
+//       singular PUBLIC or INTERNAL string `<kind>_id` or `<kind>_key`.
 // The surface compiler resolves references to the declaring product; a
 // reference to another product is resolved by the layer against that
 // product's admitted manifest, and a template naming one is admitted only
@@ -116,19 +133,56 @@ message AutomationTemplate {
 
 // One automation: a trigger, typed parameters, and ordered steps.
 message AutomationDocument {
-  // The event that starts a run.
+  // The event that starts a run. Unset when only tasks start one.
   TriggerRef trigger = 1;
 
   // Values a person supplies through a form, typed so the form can render
   // them.
   repeated Parameter parameters = 2;
 
-  // Run in order. The first step runs when the trigger fires.
+  // Run in order. The first step runs when the run starts.
   repeated Step steps = 3;
 
   // The values supplied for `parameters`, at most one per parameter, ordered
   // by parameter name. Empty in a template.
   repeated Argument arguments = 4;
+
+  // The tasks this automation takes. A task any one match takes is handled.
+  repeated TaskMatch handles = 5;
+}
+
+// One shape of task an automation takes.
+message TaskMatch {
+  // The task carries one of these. Empty means any label or none.
+  repeated string labels = 1;
+
+  // The task has exactly one subject of each of these kinds. Subjects of
+  // other kinds are ignored.
+  repeated SubjectKind subjects = 2;
+
+  // How a run starts on a matching task. Unspecified is refused.
+  TaskStart start = 3;
+}
+
+// A kind of thing a task is about.
+message SubjectKind {
+  // The service name of the product that owns the kind. Empty means the
+  // declaring product.
+  string product = 1;
+
+  // lower_snake_case.
+  string kind = 2;
+}
+
+// How a run starts on a matching task.
+enum TaskStart {
+  TASK_START_UNSPECIFIED = 0;
+
+  // The run starts when the task matches.
+  TASK_START_AUTOMATIC = 1;
+
+  // The automation is offered on the task and a person starts it.
+  TASK_START_OFFERED = 2;
 }
 
 // A declared trigger.
@@ -189,6 +243,9 @@ message InputBinding {
 
     // A fixed value.
     Value literal = 5;
+
+    // The task's subject of this kind.
+    SubjectKind task_subject = 6;
   }
 }
 
@@ -273,9 +330,10 @@ message Argument {
 // Every repeated field is ordered as stated, so one set of declarations
 // compiles to one sequence of bytes.
 message AutomationManifest {
-  // The revision of this contract the manifest was compiled against; 1 for
-  // this revision. A reader refuses 0 and any revision it does not know, so a
-  // rule added later is never silently skipped.
+  // The revision of this contract the manifest needs: 2 when any template's
+  // document has `handles`, else 1. A reader refuses 0, any revision it does
+  // not know and a revision 1 manifest carrying `handles`, so a rule added
+  // later is never silently skipped.
   uint32 format = 1;
 
   // The product: the service segment of the SVID its workloads present,

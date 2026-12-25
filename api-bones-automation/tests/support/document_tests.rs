@@ -19,6 +19,8 @@ fn admission_resolves_cross_product_bindings_and_keeps_parameter_slots_open() {
         "matching message",
         "matching map",
         "matching resolver",
+        "matching task subject",
+        "identified task subject",
     ] {
         support::fixture(case)
             .check(DocumentPhase::Admission)
@@ -57,6 +59,9 @@ fn document_rules_refuse_invalid_cross_product_references_and_bindings() {
         ("later output", Rule::D3),
         ("literal mismatch", Rule::D4),
         ("missing manifest", Rule::D1),
+        ("task match without start", Rule::D7),
+        ("task subject not in every match", Rule::D8),
+        ("unidentified task subject", Rule::D8),
     ] {
         assert_rule(case, DocumentPhase::Admission, rule);
     }

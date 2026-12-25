@@ -9,16 +9,19 @@ use api_bones_automation::signature::{
     AdmitError, SigningKey, TrustedKey, VerifyError, admit, sign, signed_manifest,
 };
 use api_bones_automation::{
-    CheckedSurface, CompileError, CompileInput, DocumentError, DocumentPhase, SurfaceInput,
-    check_surface, compile, declaration_digest, read_header,
+    CheckedSurface, CompileError, CompileInput, DocumentError, DocumentPhase, ManifestError,
+    SurfaceInput, check_surface, compile, declaration_digest, read_header,
 };
 use cucumber::{World, given, then, when};
 use protox::Compiler;
 
 #[path = "../../../api-bones-automation/tests/support/document.rs"]
 mod document;
+#[path = "../../shared/orders_contract.rs"]
+mod orders_contract;
 #[path = "../../../api-bones-automation/tests/support/resolver.rs"]
 mod resolver;
+use orders_contract::ORDERS_CONTRACT as GOOD;
 use resolver::{PATH, Resolver};
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
@@ -40,45 +43,6 @@ impl std::fmt::Debug for ManifestWorld {
         f.debug_struct("ManifestWorld").finish()
     }
 }
-
-const GOOD: &str = r#"
-syntax = "proto3";
-package orders.v1;
-import "bones/v1/annotations.proto";
-import "bones/v1/automation_manifest.proto";
-
-message OrderPlaced {
-  option (bones.v1.automation_trigger) = { label: { text: "Order placed" } };
-  string order_id = 1 [(bones.v1.classification) = DATA_CLASSIFICATION_INTERNAL];
-}
-message ShipRequest { string order_id = 1; }
-message ShipResponse { string shipment_id = 1; }
-
-service Orders {
-  option (bones.v1.automation_templates) = {
-    name: "ship-on-order"
-    label: { text: "Ship on order" }
-    document: {
-      trigger: { event: "orders.v1.OrderPlaced" }
-      steps: {
-        id: "ship"
-        action: {
-          action: { method: "orders.v1.Orders.Ship" }
-          inputs: { field: "order_id" trigger_field: "order_id" }
-        }
-      }
-    }
-  };
-  rpc Ship(ShipRequest) returns (ShipResponse) {
-    option (bones.v1.authz) = { kind: AUTHZ_KIND_AUTHENTICATED, requires: "orders:ship" };
-    option (bones.v1.automation_action) = {
-      label: { text: "Ship an order" }
-      effect: ACTION_EFFECT_COMPENSABLE
-      idempotency: IDEMPOTENCY_MODE_NATURAL
-    };
-  }
-}
-"#;
 
 fn mutate(from: &str, to: &str) -> String {
     assert!(GOOD.contains(from), "fixture lacks {from:?}");
@@ -124,8 +88,36 @@ fn looking_up(value: &str, lookup: &str) -> String {
     )
 }
 
+/// The contract whose template also takes order tasks, with `start` set on its
+/// match when it is not empty.
+fn taking_tasks(start: &str) -> String {
+    mutate(
+        "trigger: { event: \"orders.v1.OrderPlaced\" }",
+        &format!(
+            "trigger: {{ event: \"orders.v1.OrderPlaced\" }} handles: {{ subjects: {{ kind: \"order\" }} {start} }}"
+        ),
+    )
+}
+
+fn reading_the_subject(source: &str) -> String {
+    source.replacen(
+        "trigger_field: \"order_id\"",
+        "task_subject: { kind: \"order\" }",
+        1,
+    )
+}
+
 fn defective(defect: &str) -> String {
     match defect {
+        "a template with neither trigger nor handles" => {
+            mutate("      trigger: { event: \"orders.v1.OrderPlaced\" }\n", "")
+        }
+        "a template taking tasks without saying how they start" => {
+            reading_the_subject(&taking_tasks(""))
+        }
+        "a template taking tasks that reads its trigger" => {
+            taking_tasks("start: TASK_START_OFFERED")
+        }
         "a trigger without a label" => mutate("{ label: { text: \"Order placed\" } }", "{}"),
         "an action without an effect" => mutate("      effect: ACTION_EFFECT_COMPENSABLE\n", ""),
         "an action without a required grant" => mutate(", requires: \"orders:ship\"", ""),
@@ -208,6 +200,11 @@ fn descriptor_set(source: &str) -> Vec<u8> {
 #[given("an orders contract whose resolver looks saved orders up through their batch get")]
 fn given_lookup(world: &mut ManifestWorld) {
     world.source = looking_up("id", "BatchGetOrders");
+}
+
+#[given("an orders contract whose template takes order tasks")]
+fn given_task_template(world: &mut ManifestWorld) {
+    world.source = reading_the_subject(&taking_tasks("start: TASK_START_AUTOMATIC"));
 }
 
 #[when("the declarations are checked without a product identity")]
@@ -307,11 +304,29 @@ fn given_signed(world: &mut ManifestWorld, product: String, keyid: String, from:
     world.source = GOOD.to_owned();
     compile_world(world, &product, "1.2.3");
     world.manifest = world.outcome.take().unwrap().expect("compiled");
-    let signature = sign(&world.manifest, &keyid, &key(&keyid));
+    sign_world(world, &keyid, from, to);
+}
+
+#[given(
+    expr = "a signed format-1 manifest of product {string} that takes tasks, under key {string} valid from {int} to {int}"
+)]
+fn given_downgraded(world: &mut ManifestWorld, product: String, keyid: String, from: i64, to: i64) {
+    world.source = reading_the_subject(&taking_tasks("start: TASK_START_AUTOMATIC"));
+    compile_world(world, &product, "1.2.3");
+    let manifest = world.outcome.take().unwrap().expect("compiled");
+    // `format` is field 1, so it leads the bytes as a two-byte varint field.
+    assert_eq!(manifest[..2], [0x08, 2]);
+    world.manifest = [&[0x08, 1], &manifest[2..]].concat();
+    sign_world(world, &keyid, from, to);
+}
+
+/// Sign `world.manifest` and trust the signing key over `from..to`.
+fn sign_world(world: &mut ManifestWorld, keyid: &str, from: i64, to: i64) {
+    let signature = sign(&world.manifest, keyid, &key(keyid));
     world.envelope = signed_manifest(&world.manifest, &signature);
     world.trusted = vec![TrustedKey {
-        keyid: keyid.clone(),
-        key: key(&keyid).verifying_key(),
+        keyid: keyid.to_owned(),
+        key: key(keyid).verifying_key(),
         not_before: from,
         not_after: to,
     }];
@@ -337,9 +352,11 @@ fn given_other_key(world: &mut ManifestWorld, keyid: String) {
 
 #[when(expr = "the layer admits it at {int} for product {string} serving {}")]
 fn when_admitted(world: &mut ManifestWorld, at: i64, product: String, digest: String) {
-    let own = read_header(&world.manifest).unwrap().declaration_digest;
     let served = if digest == "its own digest" {
-        own
+        // A manifest the reader refuses has no digest to read back.
+        read_header(&world.manifest)
+            .map(|header| header.declaration_digest)
+            .unwrap_or_default()
     } else {
         "sha256:0000".to_owned()
     };
@@ -361,6 +378,9 @@ fn then_admission_refused(world: &mut ManifestWorld, reason: String) {
         AdmitError::Verify(VerifyError::BadSignature(_)) => "bad signature",
         AdmitError::ProductMismatch { .. } => "product mismatch",
         AdmitError::DigestMismatch { .. } => "digest mismatch",
+        AdmitError::Manifest(ManifestError::Undecodable(why)) if why.contains("needs format 2") => {
+            "tasks need format 2"
+        }
         other => panic!("unexpected refusal {other:?}"),
     };
     assert_eq!(named, reason);
