@@ -37,6 +37,7 @@ import {
   type NodeTlsIdentity,
   type NodeTlsIdentitySource,
 } from "./node-diagnostics.js";
+import { unidentifiedRefusal } from "./in-fleet.js";
 import { assertSupportedPolicySchema, indexGeneratedPolicy, type SdkTransportProfile } from "./policy.js";
 import {
   makeConnectionFailureNormalizer,
@@ -140,6 +141,14 @@ export interface NodeConnectTransportOptions {
    * omits it and gets its identity from the Workload API — naming a cert, key
    * or CA here is the consumer assembling trust, which is what this transport
    * exists to stop.
+   *
+   * Without both `cert` and `key` the peer must be outside the fleet: a call to
+   * an in-fleet host (a single DNS label, `<label>.<ns>.svc` or
+   * `<label>.<ns>.svc.cluster.local`; not `localhost`) is refused before
+   * anything is dialed, `WORKLOAD_IDENTITY_UNAVAILABLE` over `https` and
+   * `INSECURE_IN_FLEET` otherwise. An `https` transport with neither `tls`,
+   * `pinnedPeer` nor a Workload API is not composed at all: it throws
+   * {@link WorkloadIdentityError} with code `WORKLOAD_IDENTITY_UNAVAILABLE`.
    */
   tls?: NodeTlsIdentity | (() => NodeTlsIdentity);
   /**
@@ -147,6 +156,9 @@ export interface NodeConnectTransportOptions {
    * `bundle` and name exactly `peer`. No client certificate is sent and the
    * Workload API is never read. An `https://` base URL only, and exclusive of
    * `tls`, which would be a second identity mode.
+   *
+   * A pin reaches an in-fleet host although it sends no certificate: the peer
+   * is named exactly, as by the Rust transport's `bootstrap`.
    *
    * The pin is the SPIFFE client's `pinnedPeerTlsOptions`, handed to the agent
    * unchanged; this transport adds no verification of its own.
@@ -174,6 +186,10 @@ export interface NodeConnectTransportOptions {
 }
 
 
+
+function holdsCertificate({ cert, key }: NodeTlsIdentity): boolean {
+  return Boolean(cert?.length) && Boolean(key?.length);
+}
 
 function makeUnauthInterceptor(onUnauthorized: () => void): Interceptor {
   return (next) => async (req) => {
@@ -244,50 +260,6 @@ export async function configureNodeConnectTransport(
 
   const httpVersion = opts.httpVersion ?? "2";
 
-  // HTTP/1.1 pools sockets through an Agent, and a pooled socket the peer has
-  // already closed is what turns a healthy call into `write EPIPE`. Own the
-  // agent so the failure can name its own cause: a consumer that had to pass
-  // one in would be carrying a knob for something the transport already knows.
-  // HTTP/2 shares one session between calls; its session manager records, per
-  // call, whether the request provably never reached the peer.
-  const diagnostics = new ConnectionFactsRecorder();
-
-  const interceptors: Interceptor[] = [
-    ...(opts.interceptors ?? []).map(preparationMetadata),
-    // After the product interceptors: an identity they set is the one sent.
-    makeSdkClientInterceptor(),
-    // Outermost of the core interceptors: nothing below it, a rotating
-    // stream's legs included, ever reads a keepalive.
-    makeStreamKeepaliveInterceptor(),
-    ...(opts.session ? [preparationSession(opts.session)] : getToken ? [preparationAuth(getToken)] : []),
-    ...(onUnauthorized ? [makeUnauthInterceptor(onUnauthorized)] : []),
-    // Ahead of retry: a mutating call carries its default precondition on
-    // every attempt, not just the first.
-    preparationMetadata(makePreconditionInterceptor({ policyByRpc })),
-    preparationBoundary,
-    // Outside the retry interceptor: `isConnectionWriteFailure` matches on the
-    // Internal code, so re-coding any earlier would make these unretryable.
-    makeConnectionFailureNormalizer(),
-    makeRetryInterceptor({ policyByRpc, backoff: retry, onRetry }),
-    preparationAttempt(getToken, opts.session),
-    // Inside the retry interceptor: a failure the policy lets us replay never
-    // reaches a caller, so only the ones that actually surface get rewritten.
-    makeConnectionDiagnosticsInterceptor(diagnostics),
-  ];
-
-  const common = {
-    baseUrl,
-    useBinaryFormat: useBinaryFormat ?? true,
-    interceptors,
-    acceptCompression: [compressionGzip, compressionBrotli],
-    ...(opts.defaultTimeoutMs === undefined
-      ? {}
-      : { defaultTimeoutMs: opts.defaultTimeoutMs }),
-  };
-
-  // Spelled out per version rather than spread: ConnectTransportOptions is a
-  // union discriminated on httpVersion, and each arm accepts a different
-  // nodeOptions shape (Agent for h1, session options for h2).
   // An https:// peer is an in-fleet peer unless the caller said otherwise by
   // passing `tls`. Resolving the watcher here — once per transport — keeps the
   // per-connection hook below synchronous, so a rotating SVID still takes
@@ -319,13 +291,77 @@ export async function configureNodeConnectTransport(
       throw new WorkloadIdentityError(
         `SPIFFE Workload API unavailable after ${WATCHER_ATTEMPTS} attempts; ` +
           `cannot open an in-fleet transport to ${baseUrl}. Pass \`tls\` explicitly ` +
-          `if this caller is outside the mesh.`,
+          `if this caller is outside the mesh and the host is outside the fleet.`,
         "workload_api_unavailable",
       );
     }
     tlsSource = () => clientTlsIdentityFor(watcher, pathRule);
   }
 
+  // h2 resolves the identity once, at composition: the session manager owns
+  // the session and there is no per-connection hook to re-resolve through. A
+  // rotating identity therefore wants httpVersion "1.1" until that lands.
+  const h2Identity = httpVersion === "2" && tlsSource ? resolveTlsIdentity(tlsSource) : undefined;
+
+  // No certificate goes over cleartext, nor with a `tls` that holds none. The
+  // Workload API identity always holds one. A `pinnedPeer` sends none by design
+  // and is admitted: it names the one peer it reaches.
+  const { hostname, protocol } = new URL(baseUrl);
+  const sendsNoCertificate = (): boolean =>
+    !isTls || (opts.tls !== undefined && !holdsCertificate(h2Identity ?? resolveTlsIdentity(opts.tls)));
+  const refuseUnidentified: Interceptor = (next) => async (req) => {
+    const refusal = unidentifiedRefusal(protocol.slice(0, -1), hostname);
+    if (refusal !== undefined && sendsNoCertificate()) throw refusal;
+    return next(req);
+  };
+
+  // HTTP/1.1 pools sockets through an Agent, and a pooled socket the peer has
+  // already closed is what turns a healthy call into `write EPIPE`. Own the
+  // agent so the failure can name its own cause: a consumer that had to pass
+  // one in would be carrying a knob for something the transport already knows.
+  // HTTP/2 shares one session between calls; its session manager records, per
+  // call, whether the request provably never reached the peer.
+  const diagnostics = new ConnectionFactsRecorder();
+
+  const interceptors: Interceptor[] = [
+    ...(opts.interceptors ?? []).map(preparationMetadata),
+    // After the product interceptors: an identity they set is the one sent.
+    makeSdkClientInterceptor(),
+    // Outermost of the core interceptors: nothing below it, a rotating
+    // stream's legs included, ever reads a keepalive.
+    makeStreamKeepaliveInterceptor(),
+    ...(opts.session ? [preparationSession(opts.session)] : getToken ? [preparationAuth(getToken)] : []),
+    ...(onUnauthorized ? [makeUnauthInterceptor(onUnauthorized)] : []),
+    // Ahead of retry: a mutating call carries its default precondition on
+    // every attempt, not just the first.
+    preparationMetadata(makePreconditionInterceptor({ policyByRpc })),
+    preparationBoundary,
+    // Outside the retry interceptor: the refusal is this client's own verdict
+    // and is never retried.
+    refuseUnidentified,
+    // Outside the retry interceptor: `isConnectionWriteFailure` matches on the
+    // Internal code, so re-coding any earlier would make these unretryable.
+    makeConnectionFailureNormalizer(),
+    makeRetryInterceptor({ policyByRpc, backoff: retry, onRetry }),
+    preparationAttempt(getToken, opts.session),
+    // Inside the retry interceptor: a failure the policy lets us replay never
+    // reaches a caller, so only the ones that actually surface get rewritten.
+    makeConnectionDiagnosticsInterceptor(diagnostics),
+  ];
+
+  const common = {
+    baseUrl,
+    useBinaryFormat: useBinaryFormat ?? true,
+    interceptors,
+    acceptCompression: [compressionGzip, compressionBrotli],
+    ...(opts.defaultTimeoutMs === undefined
+      ? {}
+      : { defaultTimeoutMs: opts.defaultTimeoutMs }),
+  };
+
+  // Spelled out per version rather than spread: ConnectTransportOptions is a
+  // union discriminated on httpVersion, and each arm accepts a different
+  // nodeOptions shape (Agent for h1, session options for h2).
   if (httpVersion === "1.1") {
     const agent = createDiagnosticAgent(isTls, diagnostics, tlsSource);
     return withClose(
@@ -338,14 +374,7 @@ export async function configureNodeConnectTransport(
       opts.session,
     );
   }
-  // h2 resolves the identity once, at composition: the session manager owns
-  // the session and there is no per-connection hook to re-resolve through. A
-  // rotating identity therefore wants httpVersion "1.1" until that lands.
-  const sessionManager = new ObservedHttp2SessionManager(
-    baseUrl,
-    diagnostics,
-    tlsSource ? resolveTlsIdentity(tlsSource) : undefined,
-  );
+  const sessionManager = new ObservedHttp2SessionManager(baseUrl, diagnostics, h2Identity);
   return withClose(
     createConnectTransport({ ...common, httpVersion: "2", sessionManager }),
     () => sessionManager.abort(),
