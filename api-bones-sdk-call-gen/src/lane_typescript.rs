@@ -993,6 +993,19 @@ mod tests {
     }
 
     #[test]
+    fn a_session_credential_is_an_object_that_answers_its_peers() {
+        let session = TEMPLATE
+            .split("async function sessionOf(")
+            .nth(1)
+            .and_then(|rest| rest.split("\n}\n").next())
+            .expect("sessionOf");
+        assert!(session.contains("[credentialAnswer]: async ("), "{session}");
+        assert!(session.contains("[credentialPeers]: ()"), "{session}");
+        assert!(session.contains("case: \"credentialPeers\""), "{session}");
+        assert!(!session.contains("credential: async"), "{session}");
+    }
+
+    #[test]
     fn what_a_test_only_export_names_of_the_wrapper_is_untyped() {
         assert_eq!(typed_arm("W.x".to_owned(), true), "W.x");
         assert_eq!(typed_arm("W.x".to_owned(), false), "(W as any).x");

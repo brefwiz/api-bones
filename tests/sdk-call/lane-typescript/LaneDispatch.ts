@@ -30,7 +30,7 @@ import type {
   TracerProvider,
 } from "@opentelemetry/api";
 import { CompositePropagator, W3CTraceContextPropagator } from "@opentelemetry/core";
-import { mapCallError } from "@brefwiz/api-bones-sdk-runtime";
+import { credentialAnswer, credentialPeers, mapCallError } from "@brefwiz/api-bones-sdk-runtime";
 import type { BatchItem, ListCall, Page, SdkSession } from "@brefwiz/api-bones-sdk-runtime";
 import type * as Pkg from "@brefwiz/api-bones-test-service-sdk";
 import type * as Pkg1 from "@brefwiz/api-bones-test-service-opener";
@@ -644,12 +644,18 @@ async function sessionOf(bridge: Bridge, host: bigint): Promise<SdkSession> {
   return {
     ...held,
     onUnauthenticated,
-    credential: async ({ refresh, signal }) => {
-      const answer = await bridge.ask(host, { case: "credential", value: create(CredentialAskSchema, { refresh }) }, signal);
-      if (answer.case !== "credential") throw new Error("the harness answered a credential ask with something else");
-      const given = fromBinary(CredentialAnswerSchema, answer.value).answer;
-      if (given.case !== "credential") throw new Error("the session has ended");
-      return { subject: given.value.subject, org: given.value.org, headers: { ...given.value.headers } };
+    // A credential object, not a function: only an object tells the wrapper the peers its credential names.
+    credential: {
+      [credentialAnswer]: async (refresh: boolean, signal: AbortSignal): Promise<Uint8Array> => {
+        const answer = await bridge.ask(host, { case: "credential", value: create(CredentialAskSchema, { refresh }) }, signal);
+        if (answer.case !== "credential") throw new Error("the harness answered a credential ask with something else");
+        if (fromBinary(CredentialAnswerSchema, answer.value).answer.case !== "credential") throw new Error("the session has ended");
+        return answer.value;
+      },
+      [credentialPeers]: (): Uint8Array => {
+        const answer = bridge.askNow(host, { case: "credentialPeers", value: create(UnitSchema) });
+        return answer.case === "credentialPeers" ? answer.value : bridge.fault("the harness answered a peers ask with something else");
+      },
     },
   };
 }

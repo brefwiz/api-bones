@@ -370,6 +370,8 @@ message HostCall {
     // is when its call ended unless the export retains it, is answered with
     // `error`.
     InterfaceCall interface_call = 11;
+    // Asks which peers the client's credential names.
+    Unit credential_peers = 12;
   }
 }
 
@@ -395,5 +397,7 @@ message HostAnswer {
     Unit unavailable = 10;
     // The bytes of a host interface method.
     bytes bytes = 11;
+    // A `bones.sdk.v1.CredentialPeers`.
+    bytes credential_peers = 12;
   }
 }

@@ -374,6 +374,7 @@ fn serve(host: &LaneHost, ask: pb::host_call::Ask) -> pb::host_answer::Answer {
             Ok(answer) => Answer::Credential(answer),
             Err(error) => failed(error),
         },
+        Ask::CredentialPeers(_) => Answer::CredentialPeers(host.credential_peers()),
         Ask::ClientIdentity(_) => match host.client_identity() {
             None => Answer::Done(Box::default()),
             Some(Ok(stated)) => Answer::ClientIdentity(Box::new(identity_of(stated))),
@@ -1162,12 +1163,13 @@ mod tests {
             Ask::JarLoad(Box::default()),
             Ask::JarStore(Vec::new()),
             Ask::ClientIdentity(Box::default()),
+            Ask::CredentialPeers(Box::default()),
         ];
         for (call, ask) in (1_u64..).zip(asks) {
             peer.send(&asked(call, host, ask)).await;
         }
         let mut answers = std::collections::BTreeMap::new();
-        for _ in 0..8 {
+        for _ in 0..9 {
             let Some(pb::child_frame::Frame::HostAnswer(answer)) = peer.read().await.frame else {
                 panic!("not a host answer");
             };
@@ -1181,6 +1183,7 @@ mod tests {
         assert!(matches!(answers[&6], Some(Answer::Done(_))));
         assert!(matches!(answers[&7], Some(Answer::Error(_))));
         assert!(matches!(answers[&8], Some(Answer::Done(_))));
+        assert!(matches!(answers[&9], Some(Answer::CredentialPeers(_))));
         assert_eq!(rig.finish(&mut peer, 0).await, Ok(0));
     }
 
