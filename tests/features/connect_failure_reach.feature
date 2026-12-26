@@ -25,3 +25,22 @@ Feature: Connect call-failure reach
     When the workload classifies the failure of a fleet call to it
     Then the failure reach is "answered"
     And the failure is not replayable
+
+  Scenario: A refused TCP connect is replayed once
+    Given a peer that refuses connections
+    When the workload makes a fleet call to it through the SDK transport
+    Then the transport replays the call once
+    And the failure reach is "unreached"
+
+  Scenario: A timed-out TCP connect is replayed once
+    Given a peer whose TCP connect times out
+    When the workload makes a fleet call to it through the SDK transport
+    Then the transport replays the call once
+    And the failure reach is "unreached"
+
+  Scenario: A TLS peer the workload does not trust is not replayed
+    Given a peer presenting a certificate the workload does not trust
+    When the workload makes a fleet call to it through the SDK transport
+    Then the transport does not replay the call
+    And the peer was dialed once
+    And the failure reach is "unreached"

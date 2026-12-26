@@ -969,7 +969,7 @@ async fn a_failed_dial_is_shared_with_every_caller_queued_behind_it() {
     for result in &results {
         let error = result.as_ref().expect_err("the peer hangs up");
         assert!(failed_to_connect(error), "{error:?}");
-        assert_eq!(never_ran(error), None, "a connect failure is not replayed");
+        assert_eq!(never_ran(error), None, "a TLS failure is not replayed");
     }
     assert_eq!(
         accepted.load(Ordering::SeqCst),
@@ -984,6 +984,34 @@ async fn a_failed_dial_is_shared_with_every_caller_queued_behind_it() {
         2,
         "a caller arriving after the failure dials afresh"
     );
+}
+
+#[tokio::test]
+async fn a_refused_certificate_is_never_replayed() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let accepted = Arc::new(AtomicUsize::new(0));
+    let counting = Arc::clone(&accepted);
+    let (acceptor, _trusting) = tls_pair();
+    let (_other, distrusting) = tls_pair();
+    tokio::spawn(async move {
+        while let Ok((tcp, _)) = listener.accept().await {
+            counting.fetch_add(1, Ordering::SeqCst);
+            drop(acceptor.accept(tcp).await);
+        }
+    });
+    let uri = format!("https://localhost:{port}/test.v1.Echo/Call");
+
+    let error = call(
+        &HttpTransport::tls(distrusting),
+        request(&uri, "untrusted", None),
+    )
+    .await
+    .expect_err("the certificate is not trusted");
+
+    assert!(failed_to_connect(&error), "{error:?}");
+    assert_eq!(never_ran(&error), None);
+    assert_eq!(accepted.load(Ordering::SeqCst), 1, "one dial");
 }
 
 #[tokio::test(flavor = "multi_thread")]
