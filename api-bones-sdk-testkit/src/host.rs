@@ -87,6 +87,22 @@ impl LaneHost {
             .map_err(|error| FfiError::from(api_bones_sdk::Error::from(error)))
     }
 
+    /// The `bones.sdk.v1.CredentialPeers` bytes of what the credential source
+    /// declares. A source that names no peers declares no set.
+    pub(crate) fn credential_peers(&self) -> Vec<u8> {
+        let declared = self
+            .parts
+            .credentials
+            .as_ref()
+            .and_then(|source| source.peers());
+        bpb::CredentialPeers {
+            declared: declared.is_some(),
+            spiffe_ids: declared.into_iter().flatten().collect(),
+            ..bpb::CredentialPeers::default()
+        }
+        .encode_to_vec()
+    }
+
     /// What the client presents; `None` when it presents no certificate of its
     /// own.
     pub(crate) fn client_identity(&self) -> Option<Result<lane::ClientIdentityPem, FfiError>> {
@@ -324,10 +340,11 @@ impl FfiHost for LaneHost {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    use api_bones_batch::Identity;
+    use api_bones_batch::{CredentialFuture, CredentialSource, Identity};
     use api_bones_sdk::__private::{
         credential_read, decode_call_error, span_end, span_start, span_started,
     };
@@ -454,6 +471,44 @@ mod tests {
             panic!("answered");
         };
         assert!(decode_call_error(&bytes).is_ok());
+    }
+
+    /// A source that names the peers it holds.
+    struct Naming(Option<&'static [&'static str]>);
+
+    impl CredentialSource for Naming {
+        fn current(&self, _ask: CredentialAsk) -> CredentialFuture<'_> {
+            Box::pin(async { Ok(credential()) })
+        }
+
+        fn peers(&self) -> Option<BTreeSet<String>> {
+            self.0
+                .map(|ids| ids.iter().map(|&id| id.to_owned()).collect())
+        }
+    }
+
+    #[test]
+    fn the_peers_of_a_credential_cross_as_it_declares_them() {
+        const ID: &str = "spiffe://example.test/svc/vault";
+        let answered = |credentials: Option<Arc<dyn CredentialSource>>| {
+            let parts = HostParts {
+                credentials,
+                ..HostParts::default()
+            };
+            let bytes = host_with(parts, None).credential_peers();
+            let peers = bpb::CredentialPeers::decode_from_slice(&bytes).expect("peers");
+            (peers.declared, peers.spiffe_ids)
+        };
+        assert_eq!(
+            answered(Some(Arc::new(Naming(Some(&[ID]))))),
+            (true, vec![ID.to_owned()])
+        );
+        assert_eq!(
+            answered(Some(Arc::new(Naming(Some(&[]))))),
+            (true, Vec::new())
+        );
+        assert_eq!(answered(Some(Arc::new(Naming(None)))), (false, Vec::new()));
+        assert_eq!(answered(None), (false, Vec::new()));
     }
 
     struct Held;
