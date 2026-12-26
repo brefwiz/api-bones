@@ -9,7 +9,7 @@
 
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createPrivateKey, randomUUID, X509Certificate } from "node:crypto";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as http from "node:http";
 import * as http2 from "node:http2";
@@ -18,6 +18,8 @@ import { connect, createServer, type AddressInfo, type Socket } from "node:net";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { After, Given, Then, When } from "@cucumber/cucumber";
@@ -26,6 +28,7 @@ import { apiBonesSdk } from "@brefwiz/api-bones-test-service-sdk";
 import { getGlobalDispatcher, ProxyAgent, setGlobalDispatcher, type Dispatcher } from "undici";
 
 import { leaf, newAuthority } from "../../../sdk-call/typescript/steps/peer_certificates.ts";
+import type { Settled } from "../../../sdk-call/typescript/steps/lane_support.ts";
 import { routableAddress } from "../../../sdk-call/typescript/steps/routable_address.ts";
 import { defineHostGlobal, restoreHost, withdrawRandomValues } from "./host_globals.ts";
 import { settle } from "./sdk_call.ts";
@@ -864,4 +867,291 @@ Then("the fleet peer was last offered a page revision", function () {
 
 Then("the fleet peer was last offered no page revision", function () {
   assert.equal(fleet.revisions.at(-1), undefined);
+});
+
+// --- a call waiting on its handshake ---
+
+/** The caller's own SPIFFE ID; the peer it reaches is the workload its host names, beside it. */
+const CALLER_ID = "spiffe://acme.test/svc/caller";
+
+/** The peer that holds its first handshake, the calls made to it, and the agent that issues the caller's identity. */
+const fresh = () => ({
+  baseUrl: "",
+  serverId: "",
+  authority: undefined as ReturnType<typeof newAuthority> | undefined,
+  /** Both ends of every connection, to close with the scenario. */
+  sockets: [] as Socket[],
+  accepted: 0,
+  /** The caller's end of the first connection. */
+  first: undefined as Socket | undefined,
+  /** The peer's half of the first handshake, until it is let through. */
+  flight: [] as Buffer[],
+  holding: true,
+  closed: false,
+  calls: [] as { widget: Promise<Settled<{ id: string }>>; abort: AbortController }[],
+  issued: 0,
+  /** What the caller does once the get it is about to make waits on the handshake. */
+  meanwhile: undefined as ((abort: AbortController) => Promise<void>) | undefined,
+  /** The open `FetchX509SVID` streams of the agent, and whether the connection of each closed. */
+  identities: [] as { stream: http2.ServerHttp2Stream; session: http2.Http2Session; closed: boolean }[],
+  uncaught: [] as unknown[],
+});
+let held = fresh();
+
+const onUncaught = (error: unknown): void => void held.uncaught.push(error);
+
+async function eventually(what: string, holds: () => boolean): Promise<void> {
+  for (let waited = 0; waited < 400 && !holds(); waited += 1) await delay(10);
+  assert.ok(holds(), what);
+}
+
+After({ tags: "@node-transport" }, async function () {
+  const { calls, identities, sockets } = held;
+  process.off("uncaughtException", onUncaught);
+  held = fresh();
+  for (const call of calls) call.abort.abort();
+  for (const socket of sockets) socket.destroy();
+  // The identity is the module's, not the scenario's: the core forgets it once it read the end of the
+  // stream, and only then does its side close the connection.
+  for (const { stream, session } of identities) {
+    stream.end();
+    session.close();
+  }
+  await eventually("the caller kept the Workload API stream", () => identities.every(({ closed }) => closed));
+});
+
+/** Lets the peer's half of the held handshake through; the kernel has it when this returns. */
+function letThrough(): void {
+  held.holding = false;
+  for (const bytes of held.flight.splice(0)) held.first?.write(bytes);
+}
+
+Given("a fleet peer that holds its first handshake and answers with the widget {string}", async function (id: string) {
+  assert.equal(id, "w1", "the peer's answer is the widget w1");
+  const authority = newAuthority("held");
+  scenario.directory = authority.directory;
+  held.authority = authority;
+  const name = hostname().toLowerCase();
+  held.serverId = `spiffe://acme.test/svc/${name.split(".")[0]}`;
+  const served = leaf(authority, "peer", "serverAuth", [`URI:${held.serverId}`]);
+  const server = http2.createSecureServer({ key: served.keyPem, cert: served.certPem, ca: authority.certPem, requestCert: true, rejectUnauthorized: false });
+  server.on("stream", (stream) => {
+    stream.on("error", () => undefined);
+    stream.respond({ ":status": 200, "content-type": "application/proto" });
+    stream.end(WIDGET_W1);
+  });
+  const behind = await listen(server);
+  // The TLS peer is reached through this relay, which keeps what the peer answers on the first connection.
+  const relay = createServer({ allowHalfOpen: true }, (caller) => {
+    held.accepted += 1;
+    const first = held.accepted === 1;
+    if (first) held.first = caller;
+    const peer = connect(behind, "127.0.0.1");
+    held.sockets.push(caller, peer);
+    for (const socket of [caller, peer]) socket.on("error", () => undefined);
+    caller.pipe(peer);
+    peer.on("data", (bytes: Buffer) => {
+      if (first && held.holding) held.flight.push(bytes);
+      else if (caller.writable) caller.write(bytes);
+    });
+    peer.once("end", () => caller.end());
+    caller.once("end", () => {
+      if (!first) return;
+      held.closed = true;
+      letThrough();
+      caller.end();
+    });
+  });
+  // A listener never holds the process; the scenario's end closes its connections.
+  relay.unref();
+  await new Promise<void>((resolve) => relay.listen(0, "0.0.0.0", resolve));
+  held.baseUrl = `https://${name}:${(relay.address() as AddressInfo).port}`;
+});
+
+/** A length-delimited protobuf field. */
+function field(number: number, value: Buffer): Buffer {
+  const length: number[] = [];
+  let rest = value.length;
+  for (; rest >= 0x80; rest >>= 7) length.push((rest & 0x7f) | 0x80);
+  return Buffer.concat([Buffer.from([(number << 3) | 2, ...length, rest]), value]);
+}
+
+/** The gRPC message of an `X509SVIDResponse` holding a new X509-SVID of the caller. */
+function nextIdentity(): Buffer {
+  assert.ok(held.authority, "a Given started the peer");
+  held.issued += 1;
+  const issued = leaf(held.authority, `caller-${held.issued}`, "clientAuth", [`URI:${CALLER_ID}`]);
+  const svid = Buffer.concat([
+    field(1, Buffer.from(CALLER_ID)),
+    field(2, new X509Certificate(issued.certPem).raw),
+    field(3, createPrivateKey(issued.keyPem).export({ type: "pkcs8", format: "der" })),
+    field(4, new X509Certificate(held.authority.certPem).raw),
+  ]);
+  const message = field(1, svid);
+  const prefix = Buffer.alloc(5);
+  prefix.writeUInt32BE(message.length, 1);
+  return Buffer.concat([prefix, message]);
+}
+
+Given("an agent at the platform Workload API socket that issues the caller's identity", async function () {
+  const identity = nextIdentity();
+  await agentAtPlatformSocket((stream) => {
+    const { session } = stream;
+    assert.ok(session, "an open stream has a session");
+    const opened = { stream, session, closed: false };
+    session.once("close", () => {
+      opened.closed = true;
+    });
+    held.identities.push(opened);
+    stream.resume();
+    stream.respond({ ":status": 200, "content-type": "application/grpc" });
+    stream.write(identity);
+  });
+});
+
+/** A get through an SDK of its own, which nothing but the call keeps. */
+async function getUnkept(session: object, baseUrl: string, id: string, signal: AbortSignal) {
+  const sdk = await apiBonesSdk(session, { baseUrl });
+  return sdk.widgetsClient.getWidget(id, { signal });
+}
+
+async function waitOnHandshake(): Promise<void> {
+  await eventually("the peer never answered the handshake", () => held.flight.length > 0);
+}
+
+Given("a get of the widget {string} with the workload identity is waiting on the handshake", async function (this: SdkCallWorld, id: string) {
+  const abort = new AbortController();
+  held.calls.push({ widget: settle(getUnkept(this.session(), held.baseUrl, id, abort.signal)), abort });
+  await waitOnHandshake();
+});
+
+/**
+ * The caller has the identity once it acknowledges a ping sent after it: the
+ * core takes it up in the microtasks of the read that carries both frames,
+ * ahead of the turn that brings the acknowledgement back.
+ */
+When("the agent rotates the caller's identity", async function () {
+  assert.ok(held.identities.length > 0, "the caller asked the agent for its identity");
+  const identity = nextIdentity();
+  await Promise.all(
+    held.identities.map(({ stream, session }) => {
+      stream.write(identity);
+      return new Promise<void>((resolve, reject) => {
+        session.ping((error) => (error ? reject(error) : resolve()));
+      });
+    }),
+  );
+});
+
+When("the caller gets the widget {string} with the rotated identity", async function (this: SdkCallWorld, id: string) {
+  const sdk = await apiBonesSdk(this.session(), { baseUrl: held.baseUrl });
+  this.widget = await sdk.widgetsClient.getWidget(id);
+  assert.equal(held.accepted, 2, "the call was not made with the rotated identity");
+});
+
+/**
+ * The SDK keeps the server trusts stated last, and their connections, for the
+ * clients made later: this many others displace the one the waiting call states.
+ */
+async function openUnderOtherTrusts(session: object, count: number): Promise<void> {
+  assert.ok(held.authority, "a Given started the peer");
+  const trustPem = held.authority.certPem;
+  for (let other = 1; other <= count; other += 1) {
+    const serverTrust = { trustPem, serverSpiffeId: `${held.serverId}-${other}` };
+    await apiBonesSdk({ ...session, serverTrust }, { baseUrl: held.baseUrl });
+  }
+}
+
+/** A full collection of the host's garbage; the finalizers of what it freed run on a later turn. */
+function garbageCollector(): () => void {
+  setFlagsFromString("--expose-gc");
+  return runInNewContext("gc") as () => void;
+}
+
+When("the peer completes the handshake it held", function () {
+  letThrough();
+});
+
+Given(
+  "once a get waits on the handshake the caller opens SDKs under {int} other server trusts, lets go of its own and lets the handshake complete",
+  function (this: SdkCallWorld, count: number) {
+    held.meanwhile = async () => {
+      await waitOnHandshake();
+      await openUnderOtherTrusts(this.session(), count);
+      const collect = garbageCollector();
+      for (let round = 0; round < 5 && !held.closed; round += 1) {
+        collect();
+        await delay(20);
+      }
+      letThrough();
+    };
+  },
+);
+
+Given(
+  "once a get waits on the handshake the caller opens SDKs under {int} other server trusts, aborts the get and lets go of its own",
+  function (this: SdkCallWorld, count: number) {
+    held.meanwhile = async (abort) => {
+      await waitOnHandshake();
+      await openUnderOtherTrusts(this.session(), count);
+      process.on("uncaughtException", onUncaught);
+      abort.abort();
+    };
+  },
+);
+
+When("the caller gets the widget {string} under a server trust through a SDK it does not keep", { timeout: 20_000 }, async function (this: SdkCallWorld, id: string) {
+  assert.ok(held.authority && held.meanwhile, "a Given started the peer and said what happens meanwhile");
+  const serverTrust = { trustPem: held.authority.certPem, serverSpiffeId: held.serverId };
+  const abort = new AbortController();
+  const meanwhile = held.meanwhile(abort);
+  try {
+    this.widget = await getUnkept({ ...this.session(), serverTrust }, held.baseUrl, id, abort.signal);
+  } catch (error) {
+    this.refusal = error;
+    // An error keeps what its stack frames ran on, the SDK among them, until its stack is first read.
+    for (let each: unknown = error; each instanceof Error; each = each.cause) void each.stack;
+  }
+  await meanwhile;
+});
+
+/** Aborts the calls that wait on the held handshake. */
+function abortWaiting(): void {
+  const waiting = held.calls.splice(0);
+  assert.ok(waiting.length > 0, "a call waits on the handshake");
+  process.on("uncaughtException", onUncaught);
+  for (const call of waiting) call.abort.abort();
+}
+
+When("the peer's half of the handshake arrives as the caller aborts the waiting call", function () {
+  // One turn: the bytes wait in the kernel while the abort closes the connection they are for.
+  letThrough();
+  abortWaiting();
+});
+
+Then("the peer saw the held connection close", async function () {
+  const collect = garbageCollector();
+  await eventually("the held connection stayed open", () => {
+    if (!held.closed) collect();
+    return held.closed;
+  });
+});
+
+Then("the process saw no uncaught error", async function () {
+  // What the peer sent last reaches the caller on a later turn.
+  await delay(50);
+  assert.deepEqual(held.uncaught, []);
+});
+
+Then("every call the caller kept is answered with the widget {string}", async function (id: string) {
+  assert.ok(held.calls.length > 0, "the caller kept a call");
+  for (const call of held.calls) {
+    const outcome = await call.widget;
+    if (!outcome.ok) assert.fail(`refused with ${String(outcome.error)}`);
+    assert.equal(outcome.value.id, id);
+  }
+});
+
+Then("the peer accepted {int} connection(s)", function (count: number) {
+  assert.equal(held.accepted, count);
 });

@@ -315,3 +315,47 @@ Feature: The SDK under Node reaches the fleet with its workload identity and the
     When the caller gets the widget "w1" through a SDK opened under a server trust at "https://widgets.example.test"
     Then the call is refused with the code "PEER_DESTINATION_REFUSED"
     And the peer served 0 requests
+
+  @state:happy
+  Scenario: A call waiting on its handshake is answered after the workload identity rotated
+    Given the caller is anonymous
+    And a fleet peer that holds its first handshake and answers with the widget "w1"
+    And an agent at the platform Workload API socket that issues the caller's identity
+    And a get of the widget "w1" with the workload identity is waiting on the handshake
+    When the agent rotates the caller's identity
+    And the caller gets the widget "w1" with the rotated identity
+    And the peer completes the handshake it held
+    Then the caller received the widget "w1"
+    And every call the caller kept is answered with the widget "w1"
+    And the peer accepted 2 connections
+
+  @state:happy
+  Scenario: Aborting a call during its handshake after the workload identity rotated leaves the Node process running
+    Given the caller is anonymous
+    And a fleet peer that holds its first handshake and answers with the widget "w1"
+    And an agent at the platform Workload API socket that issues the caller's identity
+    And a get of the widget "w1" with the workload identity is waiting on the handshake
+    When the agent rotates the caller's identity
+    And the caller gets the widget "w1" with the rotated identity
+    And the peer's half of the handshake arrives as the caller aborts the waiting call
+    Then the peer saw the held connection close
+    And the process saw no uncaught error
+    And the caller received the widget "w1"
+
+  @state:happy
+  Scenario: A call waiting on its handshake is answered after the caller let go of the SDK
+    Given a fleet peer that holds its first handshake and answers with the widget "w1"
+    And once a get waits on the handshake the caller opens SDKs under 8 other server trusts, lets go of its own and lets the handshake complete
+    When the caller gets the widget "w1" under a server trust through a SDK it does not keep
+    Then the caller received the widget "w1"
+    And the peer accepted 1 connection
+    And the peer saw the held connection close
+
+  @state:happy
+  Scenario: Letting go of the SDK after aborting a call during its handshake leaves the Node process running
+    Given a fleet peer that holds its first handshake and answers with the widget "w1"
+    And once a get waits on the handshake the caller opens SDKs under 8 other server trusts, aborts the get and lets go of its own
+    When the caller gets the widget "w1" under a server trust through a SDK it does not keep
+    Then the call is refused with the code "CANCELED"
+    And the peer saw the held connection close
+    And the process saw no uncaught error
