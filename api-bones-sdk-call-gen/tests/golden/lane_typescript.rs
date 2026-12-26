@@ -87,6 +87,26 @@ fn a_testkit_command_runs_only_a_testkit_export_on_an_object_the_lane_keeps() {
 }
 
 #[test]
+fn an_object_a_static_call_returns_is_kept_without_a_host() {
+    let text = lane().text();
+    let method = text
+        .split("\n  #hostOf(")
+        .nth(1)
+        .and_then(|rest| rest.split("\n  }\n").next())
+        .expect("the host lookup");
+    let exempt = method
+        .find("if (c.client === 0n) return 0n;")
+        .expect("client 0 is accepted");
+    let refused = method.find("throw new Unsupported(").expect("the refusal");
+    assert!(exempt < refused, "{method}");
+    assert!(
+        lane()
+            .arm("api_bones__sql_fixtures__sql_session")
+            .contains("return this.object(c, W.sqlSession());")
+    );
+}
+
+#[test]
 fn the_file_states_mit_whatever_the_lane_crate_declares() {
     lane().file_states("MIT", "MIT");
 }

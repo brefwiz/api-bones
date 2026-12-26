@@ -957,6 +957,8 @@ class Lane {
   }
 
   #hostOf(c: Call): bigint {
+    // A static call names client 0 and has no host.
+    if (c.client === 0n) return 0n;
     const found = this.#clients.get(c.client);
     if (found === undefined) throw new Unsupported(`client ${c.client}`);
     return found.host;
