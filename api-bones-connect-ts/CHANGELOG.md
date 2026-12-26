@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Every JavaScript entry point can be required from CommonJS: the `exports` map names a `default` condition, so a CommonJS loader no longer fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`. Requiring the package needs a Node version with `require(esm)` (20.19, 22.12 or later).
 - The Node transport no longer replays a call whose connection wrote the request and then failed with `EPIPE`. A destroyed TLS socket read as never handshaken, which marked the request as not delivered and replayed it whatever its declared idempotency; the handshake is now recorded while the socket lives.
 - `PagedClient` types a method as a list only when it takes a `PageRequest` and answers a `PageResponse` with exactly one repeated field, so a write that returns a list keeps its own signature.
 - `createPublicWriteTransport` returns a prepared platform transport bound to the anonymous session, so `createPlatformClient` and the generated platform clients accept it instead of throwing `platform client requires a prepared platform transport`.

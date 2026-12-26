@@ -21,3 +21,8 @@ Feature: Only the Node entry of the Connect package needs the SPIFFE client
     When the project imports the entry "./node"
     Then the import is refused, naming the SPIFFE client
     And the workspace Node entry, beside its SPIFFE client, builds a transport
+
+  Scenario: A CommonJS caller requires the packed package
+    Given a Node project that installs the packed Connect package with the SPIFFE client and both transports
+    Then a CommonJS module there requires the entries ".", "./retry", "./web", "./node" and "./core"
+    And the web entry required there builds a transport with the same operations as the workspace one
