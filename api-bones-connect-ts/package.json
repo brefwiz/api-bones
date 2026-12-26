@@ -13,23 +13,28 @@
   "exports": {
     ".": {
       "import": "./dist/index.js",
-      "types": "./dist/index.d.ts"
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
     },
     "./retry": {
       "import": "./dist/retry.js",
-      "types": "./dist/retry.d.ts"
+      "types": "./dist/retry.d.ts",
+      "default": "./dist/retry.js"
     },
     "./web": {
       "import": "./dist/web.js",
-      "types": "./dist/web.d.ts"
+      "types": "./dist/web.d.ts",
+      "default": "./dist/web.js"
     },
     "./node": {
       "import": "./dist/node.js",
-      "types": "./dist/node.d.ts"
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
     },
     "./core": {
       "import": "./dist/core/api_bones_connect_l2.js",
-      "types": "./dist/core/api_bones_connect_l2.d.ts"
+      "types": "./dist/core/api_bones_connect_l2.d.ts",
+      "default": "./dist/core/api_bones_connect_l2.js"
     },
     "./core/wasm": "./dist/core/api_bones_connect_l2_bg.wasm"
   },

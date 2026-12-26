@@ -116,6 +116,47 @@ Given(
   },
 );
 
+Given(
+  "a Node project that installs the packed Connect package with the SPIFFE client and both transports",
+  STEP,
+  function (this: OptionalPeerWorld) {
+    installPacked(this, {
+      [SPIFFE]: manifestOf(CONNECT_DIR).peerDependencies[SPIFFE]!,
+      "@connectrpc/connect-node": "^2.0.0",
+      "@connectrpc/connect-web": "^2.0.0",
+    });
+  },
+);
+
+Then(
+  "a CommonJS module there requires the entries {string}, {string}, {string}, {string} and {string}",
+  STEP,
+  function (this: OptionalPeerWorld, first: string, second: string, third: string, fourth: string, fifth: string) {
+    const source = [first, second, third, fourth, fifth]
+      .map((entry) => `require(${JSON.stringify(specifierOf(entry))});\n`)
+      .join("");
+    writeFileSync(join(this.spiffeFreeProject, "require.cjs"), source);
+    execFileSync(process.execPath, ["require.cjs"], { cwd: this.spiffeFreeProject, stdio: "inherit" });
+  },
+);
+
+Then(
+  "the web entry required there builds a transport with the same operations as the workspace one",
+  STEP,
+  function (this: OptionalPeerWorld) {
+    const operations = Object.keys(configureConnectTransport(WEB_OPTIONS)).sort();
+    assert.ok(operations.includes("unary"), `the workspace transport has no unary: ${operations.join(", ")}`);
+    writeFileSync(
+      join(this.spiffeFreeProject, "web.cjs"),
+      `const { configureConnectTransport } = require(${JSON.stringify(specifierOf("./web"))});\n` +
+        `const transport = configureConnectTransport(${JSON.stringify(WEB_OPTIONS)});\n` +
+        "process.stdout.write(JSON.stringify(Object.keys(transport).sort()));\n",
+    );
+    const built = execFileSync(process.execPath, ["web.cjs"], { cwd: this.spiffeFreeProject, encoding: "utf8" });
+    assert.deepEqual(JSON.parse(built), operations);
+  },
+);
+
 Then("the project holds no SPIFFE client", function (this: OptionalPeerWorld) {
   assert.ok(!existsSync(join(this.spiffeFreeProject, "node_modules", SPIFFE)), `${SPIFFE} was installed`);
 });
