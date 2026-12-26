@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.2] - 2026-12-26
+
+### Fixed
+
+- *(sdk-call-gen)* a static TypeScript lane call may return a kept object
+
 ## [0.31.1] - 2026-12-26
 
 ### Other
