@@ -13,6 +13,9 @@
 //!   peer said so for that stream: a remote GOAWAY with `NO_ERROR` (h2 gives a
 //!   stream that error only when its id is above the frame's last-stream-id)
 //!   or a remote `RST_STREAM` with `REFUSED_STREAM`;
+//! - a dial whose TCP connect was refused or timed out made no connection, so
+//!   the peer saw nothing. A failure at any other stage of a dial (DNS, TLS,
+//!   peer identity, the HTTP/2 handshake) is not classified;
 //! - everything else (an error-coded GOAWAY, an I/O error, a keepalive
 //!   timeout, an idle close, any error after the response head) may have run.
 
@@ -23,14 +26,15 @@ use std::io;
 use api_bones::Reach;
 use connectrpc::ErrorCode;
 
-use crate::WireFacts;
+use crate::{WireErrorCode, WireFacts, WireStage};
 
 /// Why a failed request provably never ran, so sending it again cannot run it
 /// twice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NeverRan {
-    /// The connection refused the request before opening a stream for it: the
-    /// connection had closed or received a GOAWAY.
+    /// No stream was opened for the request: the connection had closed or
+    /// received a GOAWAY, or there was no connection because TCP connect was
+    /// refused or timed out.
     Unsent,
     /// The peer's GOAWAY carried `NO_ERROR` and excluded the request's stream
     /// (its id is above the frame's last-stream-id).
@@ -176,9 +180,22 @@ impl TransportError {
         self.wire.as_deref()
     }
 
-    pub(crate) const fn never_ran(&self) -> Option<NeverRan> {
+    pub(crate) fn never_ran(&self) -> Option<NeverRan> {
+        if self.kind == Kind::Connect && self.wire().is_some_and(tcp_connect_unmade) {
+            return Some(NeverRan::Unsent);
+        }
         self.never_ran
     }
+}
+
+/// Whether the dial `facts` describe ended with TCP connect refused or timed
+/// out.
+fn tcp_connect_unmade(facts: &WireFacts) -> bool {
+    facts.stage == WireStage::TcpConnect
+        && matches!(
+            facts.error_code,
+            WireErrorCode::ConnectionRefused | WireErrorCode::TimedOut
+        )
 }
 
 impl fmt::Display for TransportError {
@@ -201,15 +218,17 @@ impl Error for TransportError {
 /// Answers from the verdict the transport recorded where the failure arose
 /// (see the module documentation), found by walking the `source()` chain:
 /// `Some` only for the three cases RFC 9113 section 8.7 defines as not
-/// processed. A bare h2 or I/O error that did not come through the transport
-/// answers `None`, as does an error-coded GOAWAY, any other reset, an I/O
-/// error, a timeout or a failure to connect.
+/// processed, and for a TCP connect that was refused or timed out. A bare h2
+/// or I/O error that did not come through the transport answers `None`, as
+/// does an error-coded GOAWAY, any other reset, an I/O error or timeout on a
+/// connection, and any other failure to connect (DNS, TLS, peer identity, the
+/// HTTP/2 handshake).
 #[must_use]
 pub fn never_ran(error: &(dyn Error + 'static)) -> Option<NeverRan> {
     let mut current: Option<&(dyn Error + 'static)> = Some(error);
     while let Some(link) = current {
         if let Some(transport) = link.downcast_ref::<TransportError>() {
-            return transport.never_ran;
+            return transport.never_ran();
         }
         current = link.source();
     }
@@ -264,7 +283,7 @@ pub fn reach_of(error: &(dyn Error + 'static)) -> Reach {
     let mut current: Option<&(dyn Error + 'static)> = Some(error);
     while let Some(link) = current {
         if let Some(transport) = link.downcast_ref::<TransportError>() {
-            return if transport.kind == Kind::Connect || transport.never_ran.is_some() {
+            return if transport.kind == Kind::Connect || transport.never_ran().is_some() {
                 Reach::Unreached
             } else {
                 Reach::Unanswered
@@ -405,12 +424,46 @@ mod tests {
     }
 
     #[test]
-    fn a_connect_failure_is_flagged_and_never_replayable() {
+    fn only_a_refused_or_timed_out_tcp_connect_never_ran() {
+        let socket = crate::socket::Socket::default();
+        for (stage, code, expected) in [
+            (
+                WireStage::TcpConnect,
+                WireErrorCode::ConnectionRefused,
+                Some(NeverRan::Unsent),
+            ),
+            (
+                WireStage::TcpConnect,
+                WireErrorCode::TimedOut,
+                Some(NeverRan::Unsent),
+            ),
+            (WireStage::TcpConnect, WireErrorCode::Other, None),
+            (WireStage::Dns, WireErrorCode::TimedOut, None),
+            (WireStage::TlsHandshake, WireErrorCode::TimedOut, None),
+            (
+                WireStage::TlsHandshake,
+                WireErrorCode::ConnectionRefused,
+                None,
+            ),
+            (
+                WireStage::TlsHandshake,
+                WireErrorCode::CertificateRefused,
+                None,
+            ),
+            (WireStage::BeforeRequestWrite, WireErrorCode::TimedOut, None),
+        ] {
+            let error = TransportError::connect(io::Error::other("dial"))
+                .with_wire(socket.facts(stage, code));
+            let wrapped = connectrpc::ConnectError::unavailable_from_transport("failed", error);
+            assert!(failed_to_connect(&wrapped));
+            assert_eq!(never_ran(&wrapped), expected, "{stage:?} {code:?}");
+        }
+    }
+
+    #[test]
+    fn a_connect_failure_without_socket_facts_is_not_proven() {
         let error = TransportError::connect(io::Error::other("refused"));
         assert_eq!(error.never_ran(), None);
-        let wrapped = connectrpc::ConnectError::unavailable_from_transport("failed", error);
-        assert!(failed_to_connect(&wrapped));
-        assert_eq!(never_ran(&wrapped), None);
     }
 
     #[test]

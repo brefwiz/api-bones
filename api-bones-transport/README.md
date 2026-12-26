@@ -85,8 +85,10 @@ of an identity, a browser included.
 - **HTTP/2 only, one connection per peer.** ALPN offers `h2` alone, so a burst
   of calls to one peer waits on one connect and multiplexes as streams.
 - **A request that never ran is replayed once.** The connection refused it
-  before opening a stream, a GOAWAY with `NO_ERROR` excluded its stream, or
-  the peer refused the stream with `REFUSED_STREAM` (RFC 9113 section 8.7).
+  before opening a stream, a GOAWAY with `NO_ERROR` excluded its stream, the
+  peer refused the stream with `REFUSED_STREAM` (RFC 9113 section 8.7), or TCP
+  connect was refused or timed out. A TLS or peer-identity failure is never
+  replayed.
   The verdict is taken where the failure arose: a GOAWAY counts only when it
   reached the request's own stream. The replay goes to a fresh
   connection, inside the caller's deadline, with `connect-timeout-ms` or

@@ -42,7 +42,8 @@
 //! not process a request (the connection refused it before opening a stream,
 //! a GOAWAY with `NO_ERROR` excluded its stream, or the peer refused the
 //! stream with `REFUSED_STREAM`, the cases RFC 9113 section 8.7 defines as
-//! not processed), the transport sends it once more on a fresh connection,
+//! not processed, or TCP connect was refused or timed out; never a TLS or
+//! peer-identity failure), the transport sends it once more on a fresh connection,
 //! inside the caller's deadline, with the timeout header rewritten to the
 //! time remaining. The verdict is taken where the failure arose: a GOAWAY
 //! counts only when it reached the request's own stream. A request that may

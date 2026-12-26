@@ -1315,6 +1315,15 @@ pub struct FailureReachWorld {
     pub port: u16,
     pub peer: Option<tokio::task::JoinHandle<()>>,
     pub reach: Option<api_bones::Reach>,
+    /// Client trust for a TLS peer; a cleartext peer leaves it unset.
+    pub trust: Option<Arc<connectrpc::rustls::ClientConfig>>,
+    pub accepted: Arc<std::sync::atomic::AtomicUsize>,
+    /// Connections held open so a full accept queue stays full.
+    pub held: Vec<tokio::net::TcpStream>,
+    /// Keeps a listener that never accepts bound.
+    pub listener: Option<tokio::net::TcpListener>,
+    /// How many transport events preceded the scenario's call.
+    pub events_from: usize,
     /// Refusals recorded by attempt steps and not yet asserted.
     pub refusals: brefwiz_cucumber_steps::Refusals,
 }
