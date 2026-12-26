@@ -220,11 +220,14 @@ impl HttpTransport {
     /// with no client certificate.
     ///
     /// The peer's chain leads to `anchor` and either its leaf names the URL
-    /// host and no intermediate of the path names a SPIFFE ID, or its leaf's
-    /// one URI subjectAltName is the SPIFFE ID `server_id` and a self-signed
-    /// certificate of `anchor` signed it directly. Any other peer under the
-    /// anchor is `PEER_IDENTITY_REFUSED`. Under Node the path is proven with
+    /// host and no intermediate of the path names a SPIFFE ID, or `server_id`
+    /// is given, its leaf's one URI subjectAltName is that SPIFFE ID and a
+    /// self-signed certificate of `anchor` signed it directly. A chain not
+    /// proven to the anchor is `PEER_ANCHOR_REFUSED`; a proven peer that is not
+    /// the one named is `PEER_IDENTITY_REFUSED`. Under Node the path is proven with
     /// Ed25519 and ECDSA P-256 with SHA-256 certificate signatures only.
+    /// A `server_id` that is given and is not an exact SPIFFE ID refuses every
+    /// call before any connection, as this client's own verdict.
     ///
     /// Only `https://` URIs without userinfo to a workload of the fleet are
     /// served, and the destination is checked as [`anchored`](Self::anchored)
@@ -236,7 +239,7 @@ impl HttpTransport {
     /// `invalid_argument`. Rotation is a new transport from the new anchor.
     #[cfg(all(feature = "node-exchange", feature = "operator-credential"))]
     #[must_use]
-    pub fn operator(anchor: &crate::anchor::ServerAnchor, server_id: &str) -> Self {
+    pub fn operator(anchor: &crate::anchor::ServerAnchor, server_id: Option<&str>) -> Self {
         let mut transport = Self::anchored(anchor);
         if let Some(anchoring) = &mut transport.anchoring {
             anchoring.operator = Some(std::sync::Arc::new(crate::node::Operator::new(server_id)));
@@ -425,7 +428,7 @@ impl ServerTrust {
     #[must_use]
     pub fn new(anchor: &crate::anchor::ServerAnchor, server_id: &str) -> Self {
         Self {
-            transport: HttpTransport::operator(anchor, server_id),
+            transport: HttpTransport::operator(anchor, Some(server_id)),
         }
     }
 
@@ -482,6 +485,10 @@ fn operator_applied(
     if anchoring.as_ref().is_some_and(Anchoring::operated)
         && let Some(refusal) = crate::refuse_operator_url(&head.uri)
             .or_else(|| crate::refuse_beside_operator(&head.headers, &head.extensions))
+            .or_else(|| {
+                let operator = anchoring.as_ref()?.operator.as_ref()?;
+                operator.server_id().and_then(crate::refuse_operator_id)
+            })
     {
         return Err(refusal);
     }

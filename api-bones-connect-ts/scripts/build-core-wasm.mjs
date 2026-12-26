@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Builds the Rust core's Layer 2 for the browser into `dist/core`, the package's
-// `./core` entry: wasm32 under the size profile `api-bones-sdk-gen` ships
+// `./core` entry, and the operator rule into `dist/operator-core`, for Node
+// alone: wasm32 under the size profile `api-bones-sdk-gen` ships
 // packages with, bound by wasm-bindgen and shrunk by wasm-opt. A missing tool
 // fails the build.
 import { execFileSync } from "node:child_process";
@@ -10,7 +11,6 @@ import { fileURLToPath } from "node:url";
 
 const pkg = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const root = resolve(pkg, "..");
-const out = join(pkg, "dist", "core");
 const profile = "api-bones-wasm";
 const settings = [
   'inherits="release"',
@@ -22,22 +22,32 @@ const settings = [
 ].flatMap((value) => ["--config", `profile.${profile}.${value}`]);
 const run = (program, args) => execFileSync(program, args, { cwd: root, stdio: "inherit" });
 const target = resolve(root, process.env.CARGO_TARGET_DIR || "target");
-const name = "api_bones_connect_l2";
+// Builds one module into `dist/<dir>`; `cargo` names the crate.
+function build(dir, name, cargo) {
+  const out = join(pkg, "dist", dir);
+  run("cargo", [
+    ...cargo, "--locked", "--target", "wasm32-unknown-unknown", "--profile", profile, ...settings,
+  ]);
+  rmSync(out, { recursive: true, force: true });
+  run("wasm-bindgen", [
+    "--target", "web", "--weak-refs", "--out-name", name, "--out-dir", out,
+    join(target, "wasm32-unknown-unknown", profile, `${name}.wasm`),
+  ]);
+  const wasm = join(out, `${name}_bg.wasm`);
+  run("wasm-opt", [
+    "-Oz",
+    "--enable-bulk-memory", "--enable-bulk-memory-opt", "--enable-sign-ext",
+    "--enable-nontrapping-float-to-int", "--enable-mutable-globals",
+    "--enable-reference-types", "--enable-multivalue",
+    wasm, "-o", wasm,
+  ]);
+}
 
-run("cargo", [
-  "build", "--locked", "--target", "wasm32-unknown-unknown", "--profile", profile, ...settings,
-  "-p", "api-bones-connect-l2", "--features", "wasm,sdk-all",
+build("core", "api_bones_connect_l2", [
+  "build", "-p", "api-bones-connect-l2", "--features", "wasm,sdk-all",
 ]);
-rmSync(out, { recursive: true, force: true });
-run("wasm-bindgen", [
-  "--target", "web", "--weak-refs", "--out-name", name, "--out-dir", out,
-  join(target, "wasm32-unknown-unknown", profile, `${name}.wasm`),
-]);
-const wasm = join(out, `${name}_bg.wasm`);
-run("wasm-opt", [
-  "-Oz",
-  "--enable-bulk-memory", "--enable-bulk-memory-opt", "--enable-sign-ext",
-  "--enable-nontrapping-float-to-int", "--enable-mutable-globals",
-  "--enable-reference-types", "--enable-multivalue",
-  wasm, "-o", wasm,
+// The operator rule, which only Node loads: the transport crate built alone as
+// a module.
+build("operator-core", "api_bones_transport", [
+  "rustc", "-p", "api-bones-transport", "--lib", "--crate-type", "cdylib", "--features", "operator-wasm",
 ]);

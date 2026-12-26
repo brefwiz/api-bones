@@ -204,16 +204,42 @@ fn issue_intermediate(
     names: Vec<SanType>,
 ) {
     let key = KeyPair::generate().expect("key");
+    let subject = name.clone();
+    sign_intermediate(world, name, &subject, key, issuer, names);
+}
+
+/// Certifies `key` under `issuer` as an authority named `subject`.
+fn sign_intermediate(
+    world: &mut AnchoredPeerWorld,
+    name: String,
+    subject: &str,
+    key: KeyPair,
+    issuer: &str,
+    names: Vec<SanType>,
+) {
     let mut params = CertificateParams::new(Vec::new()).expect("params");
     params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
     params.subject_alt_names = names;
-    params.distinguished_name.push(DnType::CommonName, &name);
+    params.distinguished_name.push(DnType::CommonName, subject);
     let issuer = ca(world, issuer);
     let cert = params
         .signed_by(&key, &issuer.cert, &issuer.key)
         .expect("intermediate");
     world.cas.insert(name, AnchoredCa { cert, key });
+}
+
+#[given(
+    expr = "an intermediate CA {string} holding the name and key of the CA {string}, issued by the CA {string}"
+)]
+fn given_reissued_intermediate(
+    world: &mut AnchoredPeerWorld,
+    name: String,
+    of: String,
+    issuer: String,
+) {
+    let key = KeyPair::from_pem(&ca(world, &of).key.serialize_pem()).expect("key");
+    sign_intermediate(world, name, &of, key, &issuer, Vec::new());
 }
 
 #[given(expr = "a CA {string} that only carries the subject name of the CA {string}")]
@@ -747,6 +773,18 @@ async fn when_call_at(world: &mut AnchoredPeerWorld, name: String, template: Str
     send_once(world, request).await;
 }
 
+#[when(expr = "the workload calls the peer {string} at {string} carrying {string}")]
+async fn when_call_at_carrying(
+    world: &mut AnchoredPeerWorld,
+    name: String,
+    template: String,
+    carried: String,
+) {
+    let url = url_of(world, &name, &template);
+    let request = identifying_request(world, &url, &carried);
+    send_once(world, request).await;
+}
+
 #[when(expr = "the workload sends {int} concurrent calls to the peer {string}")]
 async fn when_burst(world: &mut AnchoredPeerWorld, calls: usize, name: String) {
     let url = default_url(world, &name);
@@ -760,10 +798,14 @@ async fn when_burst(world: &mut AnchoredPeerWorld, calls: usize, name: String) {
 #[when(expr = "the workload calls the peer {string} {int} times in sequence")]
 async fn when_sequence(world: &mut AnchoredPeerWorld, name: String, calls: usize) {
     let url = default_url(world, &name);
+    send_sequence(world, &url, calls).await;
+}
+
+async fn send_sequence(world: &mut AnchoredPeerWorld, url: &str, calls: usize) {
     let transport = world.transport.as_ref().expect("no anchor given");
     world.outcomes = futures_util::stream::iter(0..calls)
         .then(|_| async {
-            status_of(tokio::time::timeout(CALL_TIMEOUT, transport.send(post(&url))).await).await
+            status_of(tokio::time::timeout(CALL_TIMEOUT, transport.send(post(url))).await).await
         })
         .collect::<Vec<_>>()
         .await;
@@ -828,6 +870,23 @@ fn then_preconnect_succeeds(world: &mut AnchoredPeerWorld) {
             "{outcome:?}"
         );
     }
+}
+
+/// This host judges every path the peer offers, so the refusal named is another host's.
+#[then(
+    expr = "a host judging every path admits the call and a host judging one path refuses it with {string}"
+)]
+fn then_admitted_by_every_path(world: &mut AnchoredPeerWorld, _refusal_elsewhere: String) {
+    assert!(
+        !world.outcomes.is_empty()
+            && world
+                .outcomes
+                .iter()
+                .all(|outcome| matches!(outcome, Ok(200))),
+        "the call is admitted: {:?}, unsent {:?}",
+        world.outcomes,
+        world.unsent
+    );
 }
 
 #[then("every call succeeds")]
@@ -1379,14 +1438,20 @@ impl<T: ClientTransport> ClientTransport for Layered<T> {
     }
 }
 
-#[given(expr = "a fleet peer {string} requiring a client certificate issued by the CA {string}")]
-async fn given_fleet_peer(world: &mut AnchoredPeerWorld, name: String, issuer: String) {
-    let issuer = ca(world, &issuer);
+/// A new key and the parameters of a leaf naming the fleet host.
+fn fleet_host_leaf() -> (KeyPair, CertificateParams) {
     let key = KeyPair::generate().expect("leaf key");
     let mut params = CertificateParams::new(Vec::new()).expect("leaf params");
     params.subject_alt_names = vec![SanType::DnsName(
         fleet_host().as_str().try_into().expect("dns name"),
     )];
+    (key, params)
+}
+
+#[given(expr = "a fleet peer {string} requiring a client certificate issued by the CA {string}")]
+async fn given_fleet_peer(world: &mut AnchoredPeerWorld, name: String, issuer: String) {
+    let issuer = ca(world, &issuer);
+    let (key, params) = fleet_host_leaf();
     let leaf = params
         .signed_by(&key, &issuer.cert, &issuer.key)
         .expect("leaf");
@@ -1551,12 +1616,184 @@ async fn given_fleet_host_peer(world: &mut AnchoredPeerWorld, name: String, issu
     start_peer(world, name, "0.0.0.0", &issuer, names, Vec::new()).await;
 }
 
+#[given(
+    expr = "a fleet peer {string} presenting a certificate for its host name and then the CAs {string}"
+)]
+async fn given_fleet_host_peer_offering(
+    world: &mut AnchoredPeerWorld,
+    name: String,
+    offered: String,
+) {
+    let (key, params) = fleet_host_leaf();
+    let signer = ca(world, offered.split(',').next().expect("a CA is offered"));
+    let leaf = params
+        .signed_by(&key, &signer.cert, &signer.key)
+        .expect("leaf");
+    let mut chain = vec![leaf.der().clone()];
+    chain.extend(
+        offered
+            .split(',')
+            .map(|each| ca(world, each).cert.der().clone()),
+    );
+    let acceptor = serving(chain, &key);
+    world
+        .peers
+        .insert(name, AnchoredPeer::start("0.0.0.0", acceptor).await);
+}
+
+#[given(
+    expr = "a fleet peer {string} presenting a certificate for the host name {string} issued by the CA {string}"
+)]
+async fn given_fleet_other_host_peer(
+    world: &mut AnchoredPeerWorld,
+    name: String,
+    host: String,
+    issuer: String,
+) {
+    let names = vec![SanType::DnsName(
+        host.as_str().try_into().expect("dns name"),
+    )];
+    start_peer(world, name, "0.0.0.0", &issuer, names, Vec::new()).await;
+}
+
+/// The authorities between `root` and a leaf whose chain has `fault`, root side first.
+fn faulty_path(root: &AnchoredCa, fault: &str) -> Vec<AnchoredCa> {
+    let under = |issuer: &AnchoredCa, is_ca: IsCa, constraints: Option<NameConstraints>| {
+        let key = KeyPair::generate().expect("key");
+        let mut params = CertificateParams::new(Vec::new()).expect("params");
+        if matches!(is_ca, IsCa::Ca(_)) {
+            params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
+        }
+        params.is_ca = is_ca;
+        params.name_constraints = constraints;
+        params
+            .distinguished_name
+            .push(DnType::CommonName, "intermediate");
+        let cert = params
+            .signed_by(&key, &issuer.cert, &issuer.key)
+            .expect("intermediate");
+        AnchoredCa { cert, key }
+    };
+    let unconstrained = IsCa::Ca(BasicConstraints::Unconstrained);
+    match fault {
+        "exceeds a path length" => {
+            let limited = under(root, IsCa::Ca(BasicConstraints::Constrained(0)), None);
+            let below = under(&limited, unconstrained, None);
+            vec![limited, below]
+        }
+        "is outside a name constraint" => {
+            let constraints = NameConstraints {
+                permitted_subtrees: vec![GeneralSubtree::DnsName("example.invalid".to_owned())],
+                excluded_subtrees: Vec::new(),
+            };
+            vec![under(root, unconstrained, Some(constraints))]
+        }
+        "is issued by a certificate that is no CA" => {
+            vec![under(root, IsCa::ExplicitNoCa, None)]
+        }
+        "is issued by a CA lacking keyCertSign" => {
+            let key = KeyPair::generate().expect("key");
+            let mut params = CertificateParams::new(Vec::new()).expect("params");
+            params.is_ca = unconstrained;
+            params.key_usages = vec![KeyUsagePurpose::DigitalSignature];
+            params
+                .distinguished_name
+                .push(DnType::CommonName, "intermediate");
+            let cert = params
+                .signed_by(&key, &root.cert, &root.key)
+                .expect("intermediate");
+            vec![AnchoredCa { cert, key }]
+        }
+        _ => Vec::new(),
+    }
+}
+
+#[given(
+    expr = "a fleet peer {string} presenting a host name certificate that {string} under the CA {string}"
+)]
+async fn given_faulty_fleet_peer(
+    world: &mut AnchoredPeerWorld,
+    name: String,
+    fault: String,
+    issuer: String,
+) {
+    let root = ca(world, &issuer);
+    let path = faulty_path(root, &fault);
+    let signer = path.last().unwrap_or(root);
+    let (key, mut params) = fleet_host_leaf();
+    params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+    match fault.as_str() {
+        "is itself a CA" => {
+            params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+            params.key_usages = vec![
+                KeyUsagePurpose::DigitalSignature,
+                KeyUsagePurpose::KeyCertSign,
+            ];
+        }
+        "has expired" => {
+            params.not_before = rcgen::date_time_ymd(2000, 1, 1);
+            params.not_after = rcgen::date_time_ymd(2001, 1, 1);
+        }
+        "is not yet valid" => {
+            params.not_before = rcgen::date_time_ymd(3000, 1, 1);
+            params.not_after = rcgen::date_time_ymd(3001, 1, 1);
+        }
+        "is not for server authentication" => {
+            params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+        }
+        "lacks the digitalSignature key usage" => {
+            params.key_usages = vec![KeyUsagePurpose::KeyEncipherment];
+        }
+        "carries only the Microsoft SGC usage" => {
+            params.extended_key_usages = vec![ExtendedKeyUsagePurpose::Other(vec![
+                1, 3, 6, 1, 4, 1, 311, 10, 3, 3,
+            ])];
+        }
+        "is issued by a CA lacking keyCertSign"
+        | "has a forged signature"
+        | "is self-signed"
+        | "exceeds a path length"
+        | "is outside a name constraint"
+        | "is issued by a certificate that is no CA" => {}
+        other => panic!("no fixture for a certificate that {other}"),
+    }
+    let leaf = if fault == "is self-signed" {
+        params.self_signed(&key)
+    } else {
+        params.signed_by(&key, &signer.cert, &signer.key)
+    }
+    .expect("leaf");
+    let mut der = leaf.der().to_vec();
+    if fault == "has a forged signature" {
+        *der.last_mut().expect("a signature") ^= 1;
+    }
+    let mut chain = vec![rustls::pki_types::CertificateDer::from(der)];
+    chain.extend(path.iter().rev().map(|ca| ca.cert.der().clone()));
+    let acceptor = serving(chain, &key);
+    world
+        .peers
+        .insert(name, AnchoredPeer::start("0.0.0.0", acceptor).await);
+}
+
 #[given(expr = "an operator transport for {string} on the server anchor of the CAs {string}")]
 fn given_operator(world: &mut AnchoredPeerWorld, server_id: String, cas: String) {
     world.transport = Some(HttpTransport::operator(
         &server_anchor(world, &cas),
-        &server_id,
+        Some(&server_id),
     ));
+}
+
+#[given(expr = "an operator transport with no server ID on the server anchor of the CAs {string}")]
+fn given_operator_without_id(world: &mut AnchoredPeerWorld, cas: String) {
+    world.transport = Some(HttpTransport::operator(&server_anchor(world, &cas), None));
+}
+
+#[given(expr = "the operator speaks HTTP {string}")]
+fn given_operator_http(_world: &mut AnchoredPeerWorld, version: String) {
+    assert_eq!(
+        version, "2",
+        "the Rust operator transport speaks HTTP/2 only"
+    );
 }
 
 #[given(expr = "a bootstrap transport for {string} on the server anchor of the CAs {string}")]
@@ -1682,6 +1919,49 @@ async fn when_call_fleet_carrying(world: &mut AnchoredPeerWorld, name: String, c
     send_once(world, request).await;
 }
 
+#[given(expr = "the workload has called the fleet peer {string} {int} times")]
+async fn given_called_fleet(world: &mut AnchoredPeerWorld, name: String, calls: usize) {
+    let url = fleet_url(world, &name, "https");
+    send_sequence(world, &url, calls).await;
+    then_succeeds(world);
+    world.outcomes.clear();
+}
+
+/// This transport speaks HTTP/2 alone, so its default needs no selection.
+#[when(
+    expr = "the workload calls the fleet peer {string} carrying {string} on the default HTTP version"
+)]
+async fn when_call_fleet_default(world: &mut AnchoredPeerWorld, name: String, carried: String) {
+    when_call_fleet_carrying(world, name, carried).await;
+}
+
+/// The peer serves HTTP/2 alone: a request it handled arrived over it.
+#[then(expr = "the peer {string} was reached over h2")]
+fn then_reached_over_h2(world: &mut AnchoredPeerWorld, name: String) {
+    assert!(
+        !peer(world, &name)
+            .log
+            .requests
+            .lock()
+            .expect("log")
+            .is_empty()
+    );
+}
+
+/// An all-digit host is a single DNS label, so a fleet name, that the system
+/// resolver reads as the IPv4 address of that number.
+#[when(expr = "the workload calls the peer {string} at a fleet name resolving only to {string}")]
+async fn when_call_never_dialed(world: &mut AnchoredPeerWorld, name: String, address: String) {
+    let address: std::net::Ipv4Addr = address.parse().expect("an IPv4 address");
+    let url = format!(
+        "https://{}:{}/test.v1.Echo/Call",
+        u32::from(address),
+        peer(world, &name).port
+    );
+    let request = post(&url);
+    send_once(world, request).await;
+}
+
 /// A request to `url` that identifies its caller by `carried`.
 fn identifying_request(world: &AnchoredPeerWorld, url: &str, carried: &str) -> Request<ClientBody> {
     let mut request = post(url);
@@ -1713,6 +1993,8 @@ fn identifying_request(world: &AnchoredPeerWorld, url: &str, carried: &str) -> R
     request
 }
 
+/// This transport judges a second identity when the request carrying it is sent.
+#[then("the second identity is refused")]
 #[then("the call is refused as the client's own verdict")]
 fn then_own_verdict(world: &mut AnchoredPeerWorld) {
     assert_eq!(world.outcomes.len(), 1, "exactly one call was made");
@@ -1729,4 +2011,117 @@ fn then_own_verdict(world: &mut AnchoredPeerWorld) {
     );
     let local = api_bones::connect::is_local_peer_refusal(error);
     assert!(local, "{error:?}");
+}
+
+/// The bundle of PEM certificates `content` names, about the CA `root`.
+fn bundle_holding(world: &AnchoredPeerWorld, content: &str) -> String {
+    let root = ca(world, "root");
+    let key = KeyPair::generate().expect("key");
+    let mut params = CertificateParams::new(Vec::new()).expect("params");
+    params.is_ca = IsCa::ExplicitNoCa;
+    let leaf = params
+        .clone()
+        .signed_by(&key, &root.cert, &root.key)
+        .expect("leaf")
+        .pem();
+    params.is_ca = IsCa::NoCa;
+    let bare = params
+        .clone()
+        .self_signed(&key)
+        .expect("bare certificate")
+        .pem();
+    match content {
+        "nothing" => String::new(),
+        "only a leaf certificate" => leaf,
+        "the CA and a leaf certificate" => root.cert.pem() + &leaf,
+        "a certificate with no basicConstraints" => bare,
+        "seventeen certificates" => (0..17)
+            .map(|i| ca_named(&format!("root-{i}"), None, None, None).cert.pem())
+            .collect(),
+        "more than 64 KiB" => root.cert.pem() + &"#\n".repeat(33 << 10),
+        "the CA and a private key block" => root.cert.pem() + &root.key.serialize_pem(),
+        "the CA and a truncated block" => {
+            let pem = root.cert.pem();
+            pem.clone() + &pem[..pem.len() / 2]
+        }
+        "an intermediate CA without its root" => {
+            params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+            params.key_usages = vec![KeyUsagePurpose::KeyCertSign];
+            params
+                .distinguished_name
+                .push(DnType::CommonName, "intermediate");
+            params
+                .signed_by(&key, &root.cert, &root.key)
+                .expect("intermediate")
+                .pem()
+        }
+        other => panic!("the contract names a bundle this step cannot make: {other}"),
+    }
+}
+
+#[when(
+    expr = "the workload builds an operator transport on a server anchor from a bundle holding {string}"
+)]
+fn when_build_operator(world: &mut AnchoredPeerWorld, content: String) {
+    let bundle = bundle_holding(world, &content);
+    world.built = Some(
+        ServerAnchor::from_pem(bundle.as_bytes())
+            .map(|anchor| {
+                drop(HttpTransport::operator(
+                    &anchor,
+                    Some("spiffe://prod/ns/auth/svc/origin"),
+                ));
+            })
+            .map_err(AnchorError::into_error),
+    );
+}
+
+#[then("the call is refused because the anchor does not vouch for the peer")]
+fn then_unvouched(world: &mut AnchoredPeerWorld) {
+    assert_eq!(world.outcomes.len(), 1, "exactly one call was made");
+    let error = world
+        .outcomes
+        .first()
+        .expect("one call was made")
+        .as_ref()
+        .expect_err("the call must be refused");
+    let info = api_bones::connect::error_info(error).expect("a typed refusal");
+    assert_eq!(
+        info.code,
+        api_bones_transport::identity::PEER_ANCHOR_REFUSED
+    );
+    assert_eq!(error.code, connectrpc::ErrorCode::Unavailable, "{error:?}");
+}
+
+#[then("the operator's bundle is refused")]
+fn then_operator_bundle_refused(world: &mut AnchoredPeerWorld) {
+    let error = world
+        .built
+        .as_ref()
+        .expect("no anchor was built")
+        .as_ref()
+        .expect_err("the bundle must be refused");
+    let info = api_bones::connect::error_info(error).expect("a typed refusal");
+    assert_eq!(info.code, api_bones_transport::identity::UNUSABLE_ANCHOR);
+}
+
+#[then("the operator's SPIFFE ID is refused")]
+fn then_operator_id_refused(world: &mut AnchoredPeerWorld) {
+    assert_eq!(world.outcomes.len(), 1, "exactly one call was made");
+    let error = world
+        .outcomes
+        .first()
+        .expect("one call was made")
+        .as_ref()
+        .expect_err("the call must be refused");
+    assert_eq!(
+        error.code,
+        connectrpc::ErrorCode::FailedPrecondition,
+        "{error:?}"
+    );
+    assert_eq!(
+        error.message.as_deref(),
+        Some("an operator's peer is one exact SPIFFE ID"),
+        "{error:?}"
+    );
 }

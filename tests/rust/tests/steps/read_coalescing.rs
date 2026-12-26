@@ -140,7 +140,16 @@ impl WidgetsService for HoldingServer {
         _ctx: RequestContext,
         _request: ServiceRequest<'_, UpdateWidgetPartsRequest>,
     ) -> ServiceResult<impl connectrpc::Encodable<UpdateWidgetPartsResponse> + Send + use<'a>> {
-        let _answered = self.0.hold().await;
+        if self.0.writes_refused.load(Ordering::SeqCst) {
+            self.0.requests.fetch_add(1, Ordering::SeqCst);
+            return Err(ConnectError::failed_precondition("the write is refused"));
+        }
+        let _answered = if self.0.writes_answer_at_once.load(Ordering::SeqCst) {
+            self.0.requests.fetch_add(1, Ordering::SeqCst);
+            None
+        } else {
+            Some(self.0.hold().await)
+        };
         Response::ok(UpdateWidgetPartsResponse::default())
     }
 
@@ -349,6 +358,60 @@ async fn given_write_on_wire(world: &mut ReadCoalescingWorld, id: String) {
     arrived(world, before + 1).await;
 }
 
+#[given("the reads on the wire were retired")]
+fn given_reads_retired(_world: &mut ReadCoalescingWorld) {
+    api_bones_sdk::call::retire_reads();
+}
+
+#[given(expr = "the caller has written the widget {string} and got the answer")]
+async fn given_write_answered(world: &mut ReadCoalescingWorld, id: String) {
+    speak_as(world, DEFAULT_CALLER);
+    let client = client_of(world);
+    world
+        .server
+        .writes_answer_at_once
+        .store(true, Ordering::SeqCst);
+    let written = client.write_widget(id.clone()).await;
+    assert!(written.is_ok(), "the write of {id} failed: {written:?}");
+}
+
+#[given(expr = "the caller has written the widget {string} and been refused")]
+async fn given_write_refused(world: &mut ReadCoalescingWorld, id: String) {
+    speak_as(world, DEFAULT_CALLER);
+    let client = client_of(world);
+    world.server.writes_refused.store(true, Ordering::SeqCst);
+    let written = client.write_widget(id.clone()).await;
+    assert!(written.is_err(), "the write of {id} was not refused");
+}
+
+#[given(expr = "the caller has given up on a write of the widget {string}")]
+async fn given_write_abandoned(world: &mut ReadCoalescingWorld, id: String) {
+    let before = world.server.requests.load(Ordering::SeqCst);
+    start_write(world, id);
+    arrived(world, before + 1).await;
+    let write = world.writes.pop().expect("the write was started");
+    write.abort();
+    assert!(
+        write.await.is_err_and(|ended| ended.is_cancelled()),
+        "the write was not abandoned"
+    );
+    let abandoned = Arc::clone(&world.server.abandoned);
+    eventually(PATIENCE, move || {
+        let seen = abandoned.load(Ordering::SeqCst);
+        async move {
+            if seen == 1 {
+                Probe::Done(())
+            } else {
+                Probe::Pending("the server still holds the write".to_owned())
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|unsettled| panic!("{unsettled}"));
+    // What the server counts from here on is the reads'.
+    world.server.abandoned.store(0, Ordering::SeqCst);
+}
+
 #[when(expr = "the caller writes the widget {string} again")]
 async fn when_write_again(world: &mut ReadCoalescingWorld, id: String) {
     let release = join_as(world, DEFAULT_CALLER);
@@ -510,7 +573,12 @@ async fn then_first_answered(world: &mut ReadCoalescingWorld) {
     open_gate(world);
     let read = world.reads.first_mut().expect("no first read was kept");
     let id = read.id.clone();
-    let outcome = settled(&format!("the read of {id}"), &mut read.task).await;
+    // A step that made a read of its own has already settled this one, ahead
+    // of its own outcome.
+    let outcome = match world.answers.first() {
+        Some((_, outcome)) => outcome.clone(),
+        None => settled(&format!("the read of {id}"), &mut read.task).await,
+    };
     assert!(outcome.is_ok(), "the read of {id} failed: {outcome:?}");
     let widget = answered_widget(&id, &outcome);
     assert_eq!(widget.id, id, "the first read got another widget's answer");

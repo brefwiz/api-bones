@@ -12,6 +12,48 @@ Feature: Identical reads already on the wire are sent once
   call made as someone else, or a call whose caller is unknown is always sent
   on its own.
 
+  A read on the wire may have been answered before a change. Once a write has
+  finished, or the caller says the reads on the wire are retired, a later read
+  is sent on its own; whoever was already waiting still gets the earlier answer.
+
+  Scenario: A read made after the reads on the wire were retired is sent again
+    Given a client whose server holds its answers
+    And the caller has a read of the widget "w1" on the wire
+    And the reads on the wire were retired
+    When the caller reads the widget "w1" again
+    Then the server was sent 2 requests
+    And the read got the answer
+    And once the server answers, the first read gets the answer
+
+  Scenario: A read made after a write finished is sent again
+    Given a client whose server holds its answers
+    And the caller has a read of the widget "w1" on the wire
+    And the caller has written the widget "w1" and got the answer
+    When the caller reads the widget "w1" again
+    Then the server was sent 3 requests
+    And the read got the answer
+    And once the server answers, the first read gets the answer
+
+  @state:error
+  Scenario: A read made after a write was refused is sent again
+    Given a client whose server holds its answers
+    And the caller has a read of the widget "w1" on the wire
+    And the caller has written the widget "w1" and been refused
+    When the caller reads the widget "w1" again
+    Then the server was sent 3 requests
+    And the read got the answer
+    And once the server answers, the first read gets the answer
+
+  @state:error
+  Scenario: A read made after a write was abandoned is sent again
+    Given a client whose server holds its answers
+    And the caller has a read of the widget "w1" on the wire
+    And the caller has given up on a write of the widget "w1"
+    When the caller reads the widget "w1" again
+    Then the server was sent 3 requests
+    And the read got the answer
+    And once the server answers, the first read gets the answer
+
   Scenario: Two identical reads on the wire together are sent once
     Given a client whose server holds its answers
     And the caller has a read of the widget "w1" on the wire

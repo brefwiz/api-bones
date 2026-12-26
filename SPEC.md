@@ -537,12 +537,9 @@ sdk_surfaces:
   # alone, one exact server SPIFFE ID built in, no credential of the caller,
   # connections of its own. `HttpTransport::bootstrap_with(anchor, policy)` is
   # the same under the caller's `PeerPolicy` in place of the exact SPIFFE ID.
-  # `HttpTransport::operator(anchor, server_id)` (feature `operator-credential`;
-  # native, and `wasm32` with `node-exchange`, where the sdk-node-transport
-  # contract covers it under Node) is for an operator holding a credential and no identity: it sends
-  # `authorization`, and no other credential, to a workload of the fleet whose
-  # leaf names the URL host on a path with no intermediate naming a SPIFFE ID,
-  # or presents exactly `server_id` signed directly by a root of the anchor.
+  # `HttpTransport::operator(anchor, server_id)`, `server_id` optional, is the
+  # operator's, under the
+  # connect-operator-peer surface below.
   # No other constructor admits such a call. `HttpTransport::preconnect` opens
   # a peer's connection ahead of its first request, under the same judgement.
   connect-anchored-peer:
@@ -551,6 +548,35 @@ sdk_surfaces:
       rust:
         delivery: package
         packages: [api-bones, api-bones-transport, api-bones-sdk, api-bones-batch]
+  # The peer of an operator, who holds a credential and no workload identity:
+  # `HttpTransport::operator(anchor, server_id)` (feature `operator-credential`;
+  # native, and `wasm32` with `node-exchange`) and, under Node,
+  # `configureNodeConnectTransport({ operatorPeer })`. It sends `authorization`,
+  # and no other credential, to a workload of the fleet whose leaf names the URL
+  # host on a path with no intermediate naming a SPIFFE ID, or presents exactly
+  # the server SPIFFE ID signed directly by a root of the anchor. The server ID
+  # is optional (Rust `Option<&str>`, TypeScript `serverId?`): absent, the host
+  # name and its path decide alone; present and inexact, it is refused.
+  # TypeScript runs the same rule, built as WASM from `api-bones-transport`
+  # (feature `operator-wasm`); its TLS stack builds one path, and only that
+  # path is judged, so a chain with a second admissible path may be refused
+  # there and admitted by Rust. No refusal of the client is retried. A
+  # second identity is refused: in Rust a client presentation or a pinned peer
+  # set on the request, in TypeScript `tls` or `pinnedPeer` beside
+  # `operatorPeer`. Node has no cookie jar, so refusing one is Rust's alone,
+  # under connect-anchored-peer. A SPIFFE ID that is not exact is refused
+  # before any connection (Rust: by each call; TypeScript: at composition), as
+  # is a bundle that is not a set of CAs (Rust: by the anchor; TypeScript:
+  # `UNUSABLE_ANCHOR` at composition).
+  connect-operator-peer:
+    contract: tests/features/connect_operator_peer.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones-transport, api-bones-sdk]
+      typescript:
+        delivery: package
+        packages: ["@brefwiz/api-bones-connect"]
   # Mutual TLS between workloads of the fleet over the SPIFFE Workload API
   # (`HttpTransport::ambient_with`, feature `ambient`). The contract runs the
   # native transport; the Node exchange's constructor of the same name is

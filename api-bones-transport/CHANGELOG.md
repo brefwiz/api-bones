@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** `HttpTransport::operator(anchor, server_id)` takes `server_id` as `Option<&str>`. Pass `Some(id)` for the previous behaviour; `None` admits a peer by the URL host name and its path alone, for a caller with no trust domain to name.
+- **Breaking:** an operator URL names its host by name (no numeric or `0x` last label) with no port or one in 1 to 65535; a port that is no port number is refused on every transport instead of dialed on the default one.
+- **Breaking:** under Node a chain not proven to the anchor is `PEER_ANCHOR_REFUSED`, not `PEER_IDENTITY_REFUSED`.
+- A certificate that carries `keyUsage` needs `keyCertSign` as an intermediate and `digitalSignature` as a leaf.
+- An operator transport refuses every call once all anchor roots have expired.
+
+### Fixed
+
+- An `HttpTransport::operator` whose `server_id` is not an exact SPIFFE ID refuses every call before any connection, as TypeScript's `operatorPeer` refuses it; such an ID no longer reaches a peer certified for the URL host.
+
 ## [0.36.4] - 2026-12-27
 
 ### Other

@@ -106,6 +106,7 @@ pub use api_bones_page::{CanonicalPagedRequest, ListMetadata, ListResponse};
 pub use api_bones_transport::{CookieJar, SessionCookie};
 pub(crate) use attempt::LatestAttempt;
 pub use attempt::{Attempt, WithCall};
+pub use share::retire_reads;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use store::service_origin;
 pub use store::{HostStore, KEY_PREFIX, Store, StoreFault, StoreScope};
@@ -881,6 +882,7 @@ impl Call {
         F: FnMut(Attempt) -> Fut,
         Fut: Future<Output = Result<T, ConnectError>>,
     {
+        let _retire = share::retiring(idempotency);
         self.unary_as(idempotency, None, send).await
     }
 
@@ -1067,6 +1069,7 @@ impl Call {
         let latest = Arc::new(LatestAttempt::default());
         let sends = Arc::clone(&latest);
         let chunk = async move {
+            let _retire = share::retiring(idempotency);
             let deadline = api_bones_rt::Instant::now() + CALL_BUDGET;
             Plan {
                 env: &env,

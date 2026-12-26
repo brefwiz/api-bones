@@ -23,6 +23,7 @@ import { createConnectTransport, createGrpcWebTransport } from "@connectrpc/conn
 import { preparedTransport, preparationMetadata, preparationBoundary, preparationAttempt, preparationAuth, preparationSession, anonymousSession, type SessionSource } from "./platform-client.js";
 export { createPlatformClient, anonymousSession, type SessionSource, type SessionSnapshot } from "./platform-client.js";
 export { createPublicWriteTransport, type PublicWriteTransportOptions } from "./public-write.js";
+export { retireReads } from "./inflight.js";
 export { localeInterceptor, setLocaleSource, type LocaleSource } from "./locale.js";
 import type { BackoffOptions } from "./backoff.js";
 import {
@@ -384,7 +385,8 @@ export function configureConnectTransport(opts: ConnectTransportOptions): Transp
     ? createGrpcWebTransport(transportOpts)
     : createConnectTransport(transportOpts);
   // Concurrent identical side-effect-free reads share one request; see
-  // `coalesceReads`. Mutations and calls under another identity never do.
+  // `coalesceReads`. Mutations and calls under another identity never do, and a
+  // finished mutation retires the reads on the wire.
   const shared = (transport: Transport): Transport =>
     preparedTransport(coalesceReads(transport, policyByRpc, callerIdentity(baseUrl, opts.session, getToken)), opts.session);
   if (profile !== "webapp" || useGrpcWeb) return shared(postTransport);

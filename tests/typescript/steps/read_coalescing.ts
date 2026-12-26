@@ -16,10 +16,10 @@ import { create, toBinary } from "@bufbuild/protobuf";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { After, Before, Given, Then, When, World } from "@cucumber/cucumber";
 
-import { configureConnectTransport, createPlatformClient } from "@brefwiz/api-bones-connect/web";
+import { configureConnectTransport, createPlatformClient, retireReads } from "@brefwiz/api-bones-connect/web";
 import { contractRegistry } from "@brefwiz/api-bones-test-service";
 
-import { abortSoon, heldServer } from "./coalesce_fixtures.ts";
+import { abortSoon, heldServer, settle } from "./coalesce_fixtures.ts";
 
 const registry = contractRegistry();
 const widgetsService = registry.getService("contract.v1.WidgetsService")!;
@@ -145,6 +145,36 @@ Given("the caller has read the widget {string} and got the answer", async functi
   const widgets = createPlatformClient(widgetsService, this.coalesceTransport) as unknown as Widgets;
   const response = await widgets.getWidget({ id });
   assert.equal(response.widget?.name, "answer");
+});
+
+Given("the reads on the wire were retired", function () {
+  retireReads();
+});
+
+Given("the caller has written the widget {string} and got the answer", async function (this: CoalesceWorld, id: string) {
+  this.coalesceServer.answerAtOnce("UpdateWidgetParts");
+  const widgets = createPlatformClient(widgetsService, this.coalesceTransport) as unknown as Widgets;
+  const response = await widgets.updateWidgetParts({ widgetId: id });
+  assert.equal(response.items[0], "answer");
+});
+
+Given("the caller has written the widget {string} and been refused", async function (this: CoalesceWorld, id: string) {
+  this.coalesceServer.refuseAtOnce("UpdateWidgetParts");
+  const widgets = createPlatformClient(widgetsService, this.coalesceTransport) as unknown as Widgets;
+  await assert.rejects(widgets.updateWidgetParts({ widgetId: id }));
+});
+
+Given("the caller has given up on a write of the widget {string}", async function (this: CoalesceWorld, id: string) {
+  const widgets = createPlatformClient(widgetsService, this.coalesceTransport) as unknown as Widgets;
+  const writer = new AbortController();
+  const sent = this.coalesceServer.received.length;
+  const write = settled(widgets.updateWidgetParts({ widgetId: id }, { signal: writer.signal }), (m) => m.items[0]);
+  for (let i = 0; i < 50 && this.coalesceServer.received.length === sent; i++) await settle();
+  assert.equal(this.coalesceServer.received.length, sent + 1, "the write did not reach the server");
+  writer.abort();
+  const outcome = await write;
+  assert.ok(!outcome.ok, "the write succeeded");
+  assert.equal(outcome.code, Code.Canceled);
 });
 
 When(

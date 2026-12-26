@@ -24,7 +24,7 @@ export function inFleetLabel(host: string): string | undefined {
   return DNS_LABEL.test(namespace) && (zone === "svc" || zone === "svc.cluster.local") ? label : undefined;
 }
 
-function refusal(code: string, status: Code, detail: string): ConnectError {
+export function refusal(code: string, status: Code, detail: string): ConnectError {
   const error = new ConnectError(`${code}: ${detail}`, status);
   error.details = [{ type: ERROR_INFO_TYPE, value: encodeErrorInfo({ code, emitter: "bones" }) }];
   return error;

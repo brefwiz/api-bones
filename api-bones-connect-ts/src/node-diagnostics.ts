@@ -64,10 +64,11 @@ export type NodeTlsIdentity = Pick<
 /**
  * What the transport hands to a connection: a caller's {@link NodeTlsIdentity}
  * or a SPIFFE client's pin, whose TLS floor and session scope ride along
- * unchanged. Not accepted from callers, who pass {@link NodeTlsIdentity}.
+ * unchanged, or an operator's, whose resolver bounds the addresses dialed. Not
+ * accepted from callers, who pass {@link NodeTlsIdentity}.
  */
 export type NodeTlsOptions = NodeTlsIdentity &
-  Pick<https.AgentOptions, "minVersion" | "sessionIdContext">;
+  Pick<https.AgentOptions, "minVersion" | "sessionIdContext" | "lookup">;
 
 /** Live identity, resolved per connection so a rotating SVID needs no rebuild. */
 export type NodeTlsIdentitySource = NodeTlsOptions | (() => NodeTlsOptions);

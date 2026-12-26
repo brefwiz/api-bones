@@ -13,6 +13,7 @@
 // The test service preflight contract is TypeScript-only: the Rust test service serves no browser page.
 // The package-build contract is TypeScript-only: wasm-bindgen snippets exist only in a JavaScript package.
 // The client SDK header contract is answered by both lanes.
+// The operator peer contract is answered by both lanes.
 // The in-flight read sharing contract is answered by both lanes.
 // The error-info, retry-after, CSRF replay-rule, pinned-peer, field-labels and stream-rotation, stream-keepalive, error-localization and wire-facts contracts are answered by both lanes.
 module.exports = {
@@ -33,6 +34,7 @@ module.exports = {
       "../features/connect_retry_after.feature",
       "../features/connect_csrf_replay_rule.feature",
       "../features/connect_pinned_peer.feature",
+      "../features/connect_operator_peer.feature",
       "../features/field_labels.feature",
       "../features/overridable_defaults.feature",
       "../features/connect_stream_rotation.feature",
@@ -75,6 +77,7 @@ module.exports = {
       "steps/public_write_core.ts",
       "steps/csrf_replay_rule.ts",
       "steps/pinned_peer.ts",
+      "steps/operator_peer.ts",
       "steps/field_labels.ts",
       "steps/overridable_defaults.ts",
       "steps/stream_rotation.ts",

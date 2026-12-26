@@ -42,10 +42,13 @@ to `anchor` and either
 
 - whose leaf names the URL host, on a path with no intermediate that names a
   SPIFFE ID, or
-- whose leaf carries exactly the SPIFFE ID `server_id` and is signed directly
-  by a self-signed certificate of `anchor`.
+- where `server_id` is `Some`, whose leaf carries exactly that SPIFFE ID and is
+  signed directly by a self-signed certificate of `anchor`.
 
-Any other peer is `PEER_IDENTITY_REFUSED`. A request carrying a cookie, a
+With `None`, the host name and its path decide alone.
+
+A chain not proven to the anchor is `PEER_ANCHOR_REFUSED`; a proven peer that is
+not the one named is `PEER_IDENTITY_REFUSED`. A request carrying a cookie, a
 relayed credential, a CSRF token, a cookie jar, a client presentation or a
 pinned peer set is refused before it is sent. It offers no client certificate,
 never resumes a TLS session and shares no connection with any other transport.

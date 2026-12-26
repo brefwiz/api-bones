@@ -185,6 +185,12 @@ fn millis(micros: u64) -> String {
     format!("{}.{:03}ms", micros / 1000, micros % 1000)
 }
 
+/// The operator rule of a dial, holding the SPIFFE ID admitted beside the host
+/// name, if any.
+#[cfg(feature = "operator-credential")]
+#[derive(Clone)]
+struct OperatorRule(Option<Arc<str>>);
+
 /// Opens byte streams to peers: cleartext when it holds no TLS config,
 /// ALPN-checked TLS when it does.
 #[derive(Clone)]
@@ -195,10 +201,9 @@ pub(crate) struct Connector {
     identity: Option<ClientIdentity>,
     /// What an anchored dial further requires of its peer, when anything.
     policed: Option<Policed>,
-    /// The SPIFFE ID of an operator dial's peer; set, the dial admits its
-    /// peer by the operator rule.
+    /// Set, the dial admits its peer by the operator rule.
     #[cfg(feature = "operator-credential")]
-    operator: Option<Arc<str>>,
+    operator: Option<OperatorRule>,
     /// Where an ambient dial takes its identity and trust from.
     #[cfg(feature = "ambient")]
     ambient: Option<crate::ambient::Dialer>,
@@ -243,16 +248,16 @@ impl Connector {
     }
 
     /// [`anchored`](Self::anchored), admitting the peer by the operator rule
-    /// for `server_id`: see [`path::names_operator_peer`].
+    /// for the optional `server_id`: see [`path::names_operator_peer`].
     #[cfg(feature = "operator-credential")]
     pub(crate) fn operator(
         anchor: Arc<ServerAnchor>,
-        server_id: &str,
+        server_id: Option<&str>,
         tcp: Duration,
         establishment: Duration,
     ) -> Self {
         Self {
-            operator: Some(Arc::from(server_id)),
+            operator: Some(OperatorRule(server_id.map(Arc::from))),
             ..Self::anchored(anchor, tcp, establishment)
         }
     }
@@ -291,6 +296,12 @@ impl Connector {
     }
 
     async fn connect_recording(&self, uri: &Uri, socket: &Socket) -> Result<Io, ConnectError> {
+        #[cfg(feature = "operator-credential")]
+        if let Some(OperatorRule(Some(server_id))) = &self.operator
+            && let Some(refusal) = crate::refuse_operator_id(server_id)
+        {
+            return Err(refusal);
+        }
         // Taken before the bound starts: the bound is on reaching the peer,
         // and a first dial also starts the watch on the Workload API.
         #[cfg(feature = "ambient")]
@@ -356,9 +367,9 @@ impl Connector {
             Some(anchor) => Some(self.anchor_tls(anchor)?),
             None => workload.or_else(|| self.tls.clone()),
         };
-        let tcp = self
-            .tcp_connect(host, uri.port_u16().unwrap_or(default_port), phases, socket)
-            .await?;
+        let port = crate::dialed_port(uri, default_port)
+            .ok_or_else(|| ConnectError::invalid_argument("the URL states no port number"))?;
+        let tcp = self.tcp_connect(host, port, phases, socket).await?;
         let tcp = Tap::socket(tcp, socket.clone());
         let Some(tls) = tls else {
             return Ok(erase(tcp));
@@ -399,8 +410,8 @@ impl Connector {
     /// The TLS client of one dial that trusts `anchor` alone.
     fn anchor_tls(&self, anchor: &ServerAnchor) -> Result<TlsConnector, ConnectError> {
         #[cfg(feature = "operator-credential")]
-        if let Some(server_id) = &self.operator {
-            return operator_tls(anchor, Arc::clone(server_id));
+        if let Some(rule) = &self.operator {
+            return operator_tls(anchor, rule.clone());
         }
         anchored_tls(anchor, self.identity.as_ref(), self.policed.as_ref())
     }
@@ -517,13 +528,12 @@ fn anchored_tls(
 }
 
 /// The TLS client of one operator dial: the trust of [`anchored_tls`], no
-/// client certificate, and the peer admitted by the operator rule for
-/// `server_id`.
+/// client certificate, and the peer admitted by `rule`.
 #[cfg(feature = "operator-credential")]
-fn operator_tls(anchor: &ServerAnchor, server_id: Arc<str>) -> Result<TlsConnector, ConnectError> {
+fn operator_tls(anchor: &ServerAnchor, rule: OperatorRule) -> Result<TlsConnector, ConnectError> {
     let provider = Arc::new(connectrpc::rustls::crypto::aws_lc_rs::default_provider());
     let mut verifier = anchored_verifier(anchor, &provider)?;
-    verifier.operator = Some(server_id);
+    verifier.operator = Some(rule);
     verified_client(provider, verifier, None, || {
         Refusal::UnusableAnchor.into_error("no client certificate is presented")
     })
@@ -627,7 +637,7 @@ struct AnchoredVerifier {
     /// The SPIFFE ID of an operator dial's peer. Set, the operator rule
     /// stands in place of `peers`, `policed` and the host name.
     #[cfg(feature = "operator-credential")]
-    operator: Option<Arc<str>>,
+    operator: Option<OperatorRule>,
 }
 
 impl std::fmt::Debug for AnchoredVerifier {
@@ -724,13 +734,13 @@ impl ServerCertVerifier for AnchoredVerifier {
         let chain = path::prove(&presented, &self.live, now, &self.proof)
             .map_err(|unproven| certificate_refusal(unproven.0))?;
         #[cfg(feature = "operator-credential")]
-        if let Some(server_id) = &self.operator {
+        if let Some(OperatorRule(server_id)) = &self.operator {
             return if path::names_operator_peer(
                 &presented,
                 &self.live,
                 now,
                 &self.proof,
-                server_id,
+                server_id.as_deref(),
                 Some(server_name),
             ) {
                 Ok(ServerCertVerified::assertion())
@@ -928,7 +938,7 @@ mod tests {
     #[cfg(feature = "operator-credential")]
     fn operator_over(root: &Issued) -> AnchoredVerifier {
         let mut verifier = verifier_over(&[root]);
-        verifier.operator = Some(Arc::from(SERVER_ID));
+        verifier.operator = Some(OperatorRule(Some(Arc::from(SERVER_ID))));
         verifier
     }
 
@@ -981,6 +991,20 @@ mod tests {
                 &[between.cert.der().clone()]
             )));
         }
+    }
+
+    #[cfg(feature = "operator-credential")]
+    #[test]
+    fn an_operator_with_no_server_id_admits_the_host_name_alone() {
+        let root = authority("root", None, None);
+        let mut verifier = verifier_over(&[&root]);
+        verifier.operator = Some(OperatorRule(None));
+        verify(&verifier, &leaf_under(&root), &[]).expect("names the host");
+        assert!(refused_as_unnamed(verify(
+            &verifier,
+            &id_only_under(&root, SERVER_ID),
+            &[]
+        )));
     }
 
     #[cfg(feature = "operator-credential")]

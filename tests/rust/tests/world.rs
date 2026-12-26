@@ -2021,6 +2021,10 @@ pub struct ReadServer {
     pub missing: Arc<Mutex<std::collections::BTreeSet<String>>>,
     /// Whether the server answers the requests it holds.
     pub gate: Arc<tokio::sync::watch::Sender<bool>>,
+    /// Whether a write is answered without waiting for the gate.
+    pub writes_answer_at_once: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether a write is refused without waiting for the gate.
+    pub writes_refused: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Default for ReadServer {
@@ -2030,6 +2034,8 @@ impl Default for ReadServer {
             abandoned: Arc::default(),
             missing: Arc::default(),
             gate: Arc::new(tokio::sync::watch::channel(false).0),
+            writes_answer_at_once: Arc::default(),
+            writes_refused: Arc::default(),
         }
     }
 }

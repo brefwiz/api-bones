@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { descriptors } from "../../tests/typescript/steps/csrf_fixtures.ts";
 import { coalescePolicy, heldServer, settle } from "../../tests/typescript/steps/coalesce_fixtures.ts";
-import { coalesceReads } from "./inflight.js";
+import { coalesceReads, retireReads } from "./inflight.js";
 import { indexGeneratedPolicy } from "./policy.js";
 import { configureConnectTransport, type SessionSource } from "./web.js";
 
@@ -152,6 +152,48 @@ describe("in-flight read sharing", () => {
       "Bearer token-a",
       "Bearer token-b",
     ]);
+  });
+
+  it("does not join a read sent before retireReads, whose callers keep its answer", async () => {
+    const server = heldServer("day");
+    const t = transportFor(server.fetch);
+    const before = call(t, "GetDay");
+    await vi.waitFor(() => expect(server.received).toHaveLength(1));
+    retireReads();
+    const after = [call(t, "GetDay"), call(t, "GetDay")];
+    server.release();
+    const answers = await Promise.all([before, ...after]);
+    expect(server.received).toHaveLength(2);
+    expect(answers.map((a) => a.message.value)).toEqual(["day", "day", "day"]);
+  });
+
+  it.each(["PutDay", "Book"])("does not join a read sent before the write %s finished", async (write) => {
+    const server = heldServer("day");
+    const t = transportFor(server.fetch);
+    server.answerAtOnce(write);
+    const before = call(t, "GetDay");
+    await vi.waitFor(() => expect(server.received).toHaveLength(1));
+    await call(t, write);
+    const after = call(t, "GetDay");
+    server.release();
+    await Promise.all([before, after]);
+    expect(server.received.map((r) => r.method)).toEqual(["GetDay", write, "GetDay"]);
+  });
+
+  it("does not join a read sent before a write that failed", async () => {
+    const server = heldServer("day");
+    const t = transportFor(server.fetch);
+    const before = call(t, "GetDay");
+    await vi.waitFor(() => expect(server.received).toHaveLength(1));
+    const gone = new AbortController();
+    const write = call(t, "Book", "monday", { signal: gone.signal });
+    await vi.waitFor(() => expect(server.received).toHaveLength(2));
+    gone.abort();
+    await expect(write).rejects.toMatchObject({ code: Code.Canceled });
+    const after = call(t, "GetDay");
+    server.release();
+    await Promise.all([before, after]);
+    expect(server.received.map((r) => r.method)).toEqual(["GetDay", "Book", "GetDay"]);
   });
 
   it("lets one caller abort while the others keep the shared call", async () => {

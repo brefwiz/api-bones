@@ -38,6 +38,8 @@ import {
   type NodeTlsIdentitySource,
 } from "./node-diagnostics.js";
 import { unidentifiedRefusal } from "./in-fleet.js";
+import { neverRetryingRefusals } from "./local-refusal.js";
+import { operatorPeerConnection, type OperatorPeer } from "./operator-peer.js";
 import { assertSupportedPolicySchema, indexGeneratedPolicy, type SdkTransportProfile } from "./policy.js";
 import {
   makeConnectionFailureNormalizer,
@@ -64,7 +66,7 @@ export {
   MANAGED_APPLICATION_PORT,
   WATCHER_ATTEMPTS,
 } from "./workload-identity.js";
-export type { PinnedPeer };
+export type { OperatorPeer, PinnedPeer };
 export type { WorkloadIdentityErrorKind, WorkloadPeer } from "./workload-identity.js";
 
 /**
@@ -168,6 +170,30 @@ export interface NodeConnectTransportOptions {
    */
   pinnedPeer?: PinnedPeer;
   /**
+   * A caller holding a credential and no workload identity reaches one fleet
+   * peer: the server must chain to `bundle`, and either its leaf names the
+   * host of the base URL on a path with no intermediate naming a SPIFFE ID, or
+   * it presents exactly `serverId` signed directly by a root. A server whose
+   * chain does not verify, or whose leaf is a CA, is `PEER_ANCHOR_REFUSED`; any
+   * other is `PEER_IDENTITY_REFUSED`. The rule is that of
+   * `HttpTransport::operator`, run as WASM.
+   *
+   * No client certificate is sent, the Workload API is never read, TLS sessions
+   * are never resumed, and `authorization` is the only credential sent. A call
+   * is refused before anything is dialed when the request carries a cookie, a
+   * relayed credential or a CSRF token (`failed_precondition`, no code), when
+   * the base URL is not `https://` or carries userinfo
+   * (`INSECURE_ANCHORED_PEER`), and when the host is outside the fleet or
+   * resolves to any loopback, link-local or cloud metadata address
+   * (`PEER_DESTINATION_REFUSED`). No refusal of this client is retried.
+   * Exclusive of `tls` and `pinnedPeer`.
+   *
+   * @throws {SpiffeError} `invalid_peer_id`, before any connection.
+   * @throws {ConnectError} `UNUSABLE_ANCHOR` for a bundle that is no anchor,
+   * before any connection.
+   */
+  operatorPeer?: OperatorPeer;
+  /**
    * Admits the path an in-fleet server's leaf was issued through. Required
    * whenever the transport takes its identity from the Workload API (an
    * `https://` base URL with neither `tls` nor `pinnedPeer`); the caller
@@ -226,7 +252,7 @@ function makeUnauthInterceptor(onUnauthorized: () => void): Interceptor {
 export async function configureNodeConnectTransport(
   opts: NodeConnectTransportOptions,
 ): Promise<ClosableTransport> {
-  const { baseUrl, profile, policy, getToken, onUnauthorized, useBinaryFormat, retry, onRetry } =
+  const { profile, policy, getToken, onUnauthorized, useBinaryFormat, retry, onRetry } =
     opts;
   if (opts.session && getToken) throw new Error("session and getToken are exclusive credential sources");
 
@@ -260,6 +286,16 @@ export async function configureNodeConnectTransport(
 
   const httpVersion = opts.httpVersion ?? "2";
 
+  if (opts.operatorPeer !== undefined && (opts.tls !== undefined || opts.pinnedPeer !== undefined)) {
+    throw new Error(
+      "configureNodeConnectTransport: `operatorPeer`, `pinnedPeer` and `tls` are exclusive identity modes",
+    );
+  }
+  // Ahead of every reading of the base URL: the operator rule judges it first.
+  const operator =
+    opts.operatorPeer === undefined ? undefined : await operatorPeerConnection(opts.baseUrl, opts.operatorPeer);
+  const baseUrl = operator?.baseUrl ?? opts.baseUrl;
+
   // An https:// peer is an in-fleet peer unless the caller said otherwise by
   // passing `tls`. Resolving the watcher here — once per transport — keeps the
   // per-connection hook below synchronous, so a rotating SVID still takes
@@ -278,6 +314,8 @@ export async function configureNodeConnectTransport(
     }
     tlsSource = pinnedPeerTlsOptions(opts.pinnedPeer);
   }
+
+  if (operator !== undefined && isTls) tlsSource = operator.tls;
 
   if (tlsSource === undefined && isTls) {
     const pathRule = opts.pathRule;
@@ -304,11 +342,12 @@ export async function configureNodeConnectTransport(
   const h2Identity = httpVersion === "2" && tlsSource ? resolveTlsIdentity(tlsSource) : undefined;
 
   // No certificate goes over cleartext, nor with a `tls` that holds none. The
-  // Workload API identity always holds one. A `pinnedPeer` sends none by design
-  // and is admitted: it names the one peer it reaches.
+  // Workload API identity always holds one. A `pinnedPeer` and an `operatorPeer`
+  // send none by design and are admitted: each judges the peer it reaches.
   const { hostname, protocol } = new URL(baseUrl);
   const sendsNoCertificate = (): boolean =>
-    !isTls || (opts.tls !== undefined && !holdsCertificate(h2Identity ?? resolveTlsIdentity(opts.tls)));
+    operator === undefined &&
+    (!isTls || (opts.tls !== undefined && !holdsCertificate(h2Identity ?? resolveTlsIdentity(opts.tls))));
   const refuseUnidentified: Interceptor = (next) => async (req) => {
     const refusal = unidentifiedRefusal(protocol.slice(0, -1), hostname);
     if (refusal !== undefined && sendsNoCertificate()) throw refusal;
@@ -342,11 +381,13 @@ export async function configureNodeConnectTransport(
     // Outside the retry interceptor: `isConnectionWriteFailure` matches on the
     // Internal code, so re-coding any earlier would make these unretryable.
     makeConnectionFailureNormalizer(),
-    makeRetryInterceptor({ policyByRpc, backoff: retry, onRetry }),
+    neverRetryingRefusals(makeRetryInterceptor({ policyByRpc, backoff: retry, onRetry })),
     preparationAttempt(getToken, opts.session),
     // Inside the retry interceptor: a failure the policy lets us replay never
     // reaches a caller, so only the ones that actually surface get rewritten.
     makeConnectionDiagnosticsInterceptor(diagnostics),
+    // Innermost: it judges the headers as they go on the wire.
+    ...(operator ? [operator.guard] : []),
   ];
 
   const common = {
@@ -364,6 +405,8 @@ export async function configureNodeConnectTransport(
   // nodeOptions shape (Agent for h1, session options for h2).
   if (httpVersion === "1.1") {
     const agent = createDiagnosticAgent(isTls, diagnostics, tlsSource);
+    // A resumed session runs no identity check, so an operator caches none.
+    if (operator !== undefined) Object.assign(agent, { maxCachedSessions: 0 });
     return withClose(
       createConnectTransport({
         ...common,

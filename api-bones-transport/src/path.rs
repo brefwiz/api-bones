@@ -11,12 +11,14 @@
 #[cfg(feature = "operator-credential")]
 use pki_types::ServerName;
 use pki_types::{CertificateDer, SignatureVerificationAlgorithm, UnixTime};
+use x509_parser::extensions::KeyUsage;
+use x509_parser::prelude::{FromDer as _, X509Certificate};
 
 use crate::anchor::LiveAnchor;
 
 /// What a refused proof states.
 #[cfg(any(target_arch = "wasm32", test))]
-const UNPROVEN: &str = "the chain does not verify to the anchor";
+pub(crate) const UNPROVEN: &str = "the chain does not verify to the anchor";
 
 /// What a proof refused for a signature algorithm Rust does not verify states.
 #[cfg(any(target_arch = "wasm32", test))]
@@ -74,6 +76,9 @@ pub(crate) fn prove_through(
     let (leaf, rest) = presented
         .split_first()
         .ok_or(Unproven(webpki::Error::UnknownIssuer))?;
+    if !key_usage_admits(leaf, KeyUsage::digital_signature) {
+        return Err(Unproven(webpki::Error::UnknownIssuer));
+    }
     let leaf_der = CertificateDer::from(leaf.as_slice());
     let cert = webpki::EndEntityCert::try_from(&leaf_der).map_err(Unproven)?;
     let root_ders: Vec<CertificateDer<'_>> = anchor
@@ -104,7 +109,11 @@ pub(crate) fn prove_through(
         let limit = reached(path).map_or(Some(0), |root| root.path_len);
         admits_path_len(limit, path.intermediate_certificates().count())?;
         path.intermediate_certificates()
-            .all(|cert| admits_intermediate(cert.der().as_ref()))
+            .all(|cert| {
+                let der = cert.der();
+                key_usage_admits(der.as_ref(), KeyUsage::key_cert_sign)
+                    && admits_intermediate(der.as_ref())
+            })
             .then_some(())
             .ok_or(webpki::Error::UnknownIssuer)
     };
@@ -129,10 +138,23 @@ pub(crate) fn prove_through(
     Ok(chain)
 }
 
+/// Whether `certificate` (DER) may be used as `usage` asks: it carries no
+/// `keyUsage`, or one that states that use. webpki reads no `keyUsage`.
+fn key_usage_admits(certificate: &[u8], usage: fn(&KeyUsage) -> bool) -> bool {
+    X509Certificate::from_der(certificate)
+        .ok()
+        .and_then(|(_, cert)| {
+            cert.key_usage()
+                .ok()
+                .map(|found| found.is_none_or(|found| usage(found.value)))
+        })
+        .unwrap_or(false)
+}
+
 /// Whether a chain already proven to `anchor` is an operator's peer: the leaf
 /// names `server_name` and a path to the anchor passes no intermediate that
-/// names a SPIFFE ID, or the leaf's one URI subjectAltName is `server_id` and a
-/// root of the anchor signed it directly. A CA of a workload trust domain
+/// names a SPIFFE ID, or `server_id` is given, the leaf's one URI
+/// subjectAltName is it and a root of the anchor signed it directly. A CA of a workload trust domain
 /// therefore cannot vouch for the host by name.
 #[cfg(feature = "operator-credential")]
 pub(crate) fn names_operator_peer(
@@ -140,7 +162,7 @@ pub(crate) fn names_operator_peer(
     anchor: &LiveAnchor,
     now: UnixTime,
     algorithms: &[&dyn SignatureVerificationAlgorithm],
-    server_id: &str,
+    server_id: Option<&str>,
     server_name: Option<&ServerName<'_>>,
 ) -> bool {
     let Some(leaf) = presented.first() else {
@@ -157,9 +179,11 @@ pub(crate) fn names_operator_peer(
     if names_host && proven(&|der: &[u8]| !crate::identity::may_name_spiffe_id(der)) {
         return true;
     }
-    server_id.starts_with("spiffe://")
-        && crate::identity::admits(std::slice::from_ref(leaf), server_id).is_ok()
-        && proven(&|_| false)
+    server_id.is_some_and(|id| {
+        id.starts_with("spiffe://")
+            && crate::identity::admits(std::slice::from_ref(leaf), id).is_ok()
+            && proven(&|_| false)
+    })
 }
 
 /// Whether a root limited to `limit` intermediates admits a path of `held`.
@@ -530,5 +554,35 @@ mod tests {
             let refused = proof(&presented, &tree.root).expect_err("refused");
             assert_eq!(refused.detail(), UNPROVEN);
         }
+    }
+
+    #[test]
+    fn a_key_usage_that_omits_the_use_is_refused() {
+        use rcgen::KeyUsagePurpose as Purpose;
+        let certificate = |usages: &[Purpose]| {
+            let key = rcgen::KeyPair::generate().expect("key");
+            let mut params = rcgen::CertificateParams::new(Vec::new()).expect("params");
+            params.key_usages = usages.to_vec();
+            // rcgen writes no extension at all for `key_usages` alone.
+            params.is_ca = rcgen::IsCa::ExplicitNoCa;
+            params
+                .self_signed(&key)
+                .expect("certificate")
+                .der()
+                .to_vec()
+        };
+        let signs: fn(&KeyUsage) -> bool = KeyUsage::digital_signature;
+        let issues: fn(&KeyUsage) -> bool = KeyUsage::key_cert_sign;
+        for (usages, may_sign, may_issue) in [
+            (&[][..], true, true),
+            (&[Purpose::DigitalSignature], true, false),
+            (&[Purpose::KeyCertSign], false, true),
+            (&[Purpose::KeyEncipherment], false, false),
+        ] {
+            let der = certificate(usages);
+            assert_eq!(key_usage_admits(&der, signs), may_sign, "{usages:?}");
+            assert_eq!(key_usage_admits(&der, issues), may_issue, "{usages:?}");
+        }
+        assert!(!key_usage_admits(b"no certificate", signs));
     }
 }
