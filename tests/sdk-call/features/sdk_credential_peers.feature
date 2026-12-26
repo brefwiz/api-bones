@@ -108,3 +108,23 @@ Feature: A credential object names the peers it may be sent to
     And the session over the pinned credential of "ada" asks again through the SDK
     Then the pinned session is refused with "PEER_SET_CHANGED"
     And the peer server "vault" saw 1 request
+
+  @state:happy
+  Scenario: A credential relaying another beside its own sends both to the server it names
+    Given the peer session holds a certificate of "callers" and trusts "servers"
+    And the peer server "vault" of "servers" identified as "spiffe://example.test/svc/vault"
+    And the pinned credential of "ada" in "acme" names "spiffe://example.test/svc/vault" and relays the credential of "grace"
+    When a session over the pinned credential of "ada" asks "vault" who the caller is through the SDK
+    Then the pinned session is answered by "vault"
+    And the peer server "vault" saw 1 request
+    And the peer server "vault" saw the bearer of "ada" in "acme" on its last request
+    And the peer server "vault" saw the relayed credential of "grace" in "acme" on its last request
+
+  @state:error
+  Scenario: A credential relaying another beside no authorization of its own is refused
+    Given the peer session holds a certificate of "callers" and trusts "servers"
+    And the peer server "vault" of "servers" identified as "spiffe://example.test/svc/vault"
+    And the pinned credential of "ada" in "acme" names "spiffe://example.test/svc/vault" and relays the credential of "grace" with no authorization of its own
+    When a session over the pinned credential of "ada" asks "vault" who the caller is through the SDK
+    Then the pinned session is refused with "PRECONDITION_FAILED"
+    And the peer server "vault" saw 0 requests

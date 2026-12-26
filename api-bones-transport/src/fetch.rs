@@ -346,8 +346,8 @@ impl HttpTransport {
     /// [`anchored_with`](Self::anchored_with) does, with the SPIFFE ID of
     /// `identity`'s leaf as the caller's own. SPIFFE IDs `identity` expects
     /// are required as well. A request pinned to a peer set sends as
-    /// `authorization` the value its pin carries, if any, taken from nowhere
-    /// else.
+    /// `authorization` and `brefwiz-relayed-credential` the values its pin
+    /// carries, if any, taken from nowhere else.
     #[cfg(feature = "node-exchange")]
     #[must_use]
     pub fn presenting_with(
@@ -674,16 +674,10 @@ async fn exchange(
     } else if lane == Lane::Public || anchored || pinned {
         strip_identifying(&mut outgoing.headers);
     }
-    // The pin is the only source of a pinned request's `authorization`.
+    // The pin is the only source of a pinned request's credential headers.
     #[cfg(feature = "node-exchange")]
-    if let Some(value) = pin
-        .as_ref()
-        .and_then(crate::PeerPin::carried)
-        .filter(|_| lane == Lane::Session)
-    {
-        outgoing
-            .headers
-            .insert(http::header::AUTHORIZATION, value.clone());
+    if let Some(pin) = pin.as_ref().filter(|_| lane == Lane::Session) {
+        pin.write_carried(&mut outgoing.headers);
     }
     // Under Node there is no browser session: a request's own cookie jar is
     // its session. A call that needs an identity or a trust of its own, or one

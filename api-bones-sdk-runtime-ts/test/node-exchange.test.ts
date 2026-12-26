@@ -187,6 +187,32 @@ describe("the exchange over h2c", () => {
     }
   });
 
+  it("sends the headers the core marks sensitive as never indexed", async () => {
+    const unindexed: unknown[] = [];
+    const peer = await h2c((stream, headers) => {
+      unindexed.push((headers as unknown as Record<symbol, unknown>)[http2.sensitiveHeaders as symbol]);
+      stream.respond({ ":status": 200 });
+      stream.end();
+    });
+    try {
+      const response = await host.exchange(
+        request(peer.port, {
+          headers: [
+            ["authorization", "Bearer fake-own"],
+            ["brefwiz-relayed-credential", "fake-relayed"],
+            ["x-plain", "shown"],
+          ],
+          sensitive: ["authorization", "brefwiz-relayed-credential"],
+        }),
+      );
+      await read(response.body);
+      expect(unindexed).toEqual([expect.arrayContaining(["authorization", "brefwiz-relayed-credential"])]);
+      expect(unindexed[0]).not.toContain("x-plain");
+    } finally {
+      await peer.stop();
+    }
+  });
+
   it("carries method, path, headers and body, and returns the response bytes as sent", async () => {
     const seen: http2.IncomingHttpHeaders[] = [];
     const sent: string[] = [];

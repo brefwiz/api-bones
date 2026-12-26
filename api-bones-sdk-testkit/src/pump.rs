@@ -16,6 +16,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use api_bones_sdk::lane::HostSlot;
+use sha2::{Digest as _, Sha256};
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot, watch};
 
 use crate::census::{self, Provenance, owed_idioms};
@@ -158,6 +159,21 @@ impl Contract {
             }
         }
         Ok(Self::surfaced(exports))
+    }
+
+    /// The SHA-256, in hex, of what the contract declares and what the lane
+    /// executes of it, whatever the order the exports were declared in: what
+    /// binds the evidence of a pass to the contract it was judged against.
+    #[must_use]
+    pub fn digest(&self) -> String {
+        let mut exports: Vec<_> = self
+            .exports
+            .iter()
+            .map(|d| (d.name.as_str(), d.shape.idiom(), d.surface.as_str()))
+            .collect();
+        exports.sort_unstable();
+        let canonical = serde_json::json!({"exports": exports, "executed": self.executed});
+        format!("{:x}", Sha256::digest(canonical.to_string()))
     }
 
     /// Whether the lane executes the contract of `surface`.

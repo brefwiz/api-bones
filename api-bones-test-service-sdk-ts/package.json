@@ -1,44 +1,7 @@
 {
-  "name": "@brefwiz/api-bones-test-service-sdk",
-  "version": "0.0.0",
-  "license": "MIT",
-  "type": "module",
-  "main": "./dist/generated-l2/index.js",
-  "types": "./dist/generated-l2/index.d.ts",
-  "exports": {
-    ".": {
-      "types": "./dist/generated-l2/index.d.ts",
-      "import": "./dist/generated-l2/index.js",
-      "require": "./dist/generated-l2/index.js"
-    }
-  },
-  "files": [
-    "dist"
-  ],
-  "sideEffects": [
-    "./dist/generated-l2/api_bones_test_service_l2.js",
-    "./dist/generated-l2/init.js",
-    "./dist/generated-l2/error-catalogs/*",
-    "./dist/generated-l2/snippets/**"
-  ],
-  "scripts": {
-    "prebuild": "node -e \"const fs=require('fs');const {version}=JSON.parse(fs.readFileSync('package.json','utf8'));fs.mkdirSync('src/generated',{recursive:true});fs.writeFileSync('src/generated/sdk-package-version.generated.ts','export const SDK_PACKAGE_VERSION: string = '+JSON.stringify(version)+';\\n')\"",
-    "pretest": "node -e \"const fs=require('fs');const {version}=JSON.parse(fs.readFileSync('package.json','utf8'));fs.mkdirSync('src/generated',{recursive:true});fs.writeFileSync('src/generated/sdk-package-version.generated.ts','export const SDK_PACKAGE_VERSION: string = '+JSON.stringify(version)+';\\n')\"",
-    "pretypecheck": "node -e \"const fs=require('fs');const {version}=JSON.parse(fs.readFileSync('package.json','utf8'));fs.mkdirSync('src/generated',{recursive:true});fs.writeFileSync('src/generated/sdk-package-version.generated.ts','export const SDK_PACKAGE_VERSION: string = '+JSON.stringify(version)+';\\n')\"",
-    "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs');for (const f of ['api_bones_test_service_l2.js','api_bones_test_service_l2.d.ts','api_bones_test_service_l2_bg.wasm']) fs.copyFileSync('src/generated/'+f,'dist/generated-l2/'+f);const s='src/generated/snippets';if(fs.existsSync(s))fs.cpSync(s,'dist/generated-l2/snippets',{recursive:true})\""
-  },
   "dependencies": {
     "@bufbuild/protobuf": "^2.2.0",
     "@opentelemetry/api": ">=1.9.0 <1.10.0"
-  },
-  "peerDependencies": {
-    "@brefwiz/api-bones-sdk-runtime": ">=0.19.0",
-    "pg": ">=8.16.0"
-  },
-  "peerDependenciesMeta": {
-    "pg": {
-      "optional": true
-    }
   },
   "devDependencies": {
     "@brefwiz/api-bones-sdk-runtime": "file:../api-bones-sdk-runtime-ts",
@@ -47,8 +10,45 @@
     "@types/node": "^22.20.1",
     "typescript": "^5.0.0"
   },
+  "exports": {
+    ".": {
+      "import": "./dist/generated-l2/index.js",
+      "require": "./dist/generated-l2/index.js",
+      "types": "./dist/generated-l2/index.d.ts"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "license": "MIT",
+  "main": "./dist/generated-l2/index.js",
+  "name": "@brefwiz/api-bones-test-service-sdk",
+  "peerDependencies": {
+    "@brefwiz/api-bones-sdk-runtime": ">=0.20.0",
+    "pg": ">=8.16.0"
+  },
+  "peerDependenciesMeta": {
+    "pg": {
+      "optional": true
+    }
+  },
   "publishConfig": {
-    "registry": "https://git.brefwiz.com/api/packages/brefwiz/npm/",
-    "access": "public"
-  }
+    "access": "public",
+    "registry": "https://git.brefwiz.com/api/packages/brefwiz/npm/"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && node -e \"const fs=require('fs');for (const f of ['api_bones_test_service_l2.js','api_bones_test_service_l2.d.ts','api_bones_test_service_l2_bg.wasm']) fs.copyFileSync('src/generated/'+f,'dist/generated-l2/'+f);const s='src/generated/snippets';if(fs.existsSync(s))fs.cpSync(s,'dist/generated-l2/snippets',{recursive:true})\"",
+    "prebuild": "node -e \"const fs=require('fs');const {version}=JSON.parse(fs.readFileSync('package.json','utf8'));fs.mkdirSync('src/generated',{recursive:true});fs.writeFileSync('src/generated/sdk-package-version.generated.ts','export const SDK_PACKAGE_VERSION: string = '+JSON.stringify(version)+';\\n')\"",
+    "pretest": "node -e \"const fs=require('fs');const {version}=JSON.parse(fs.readFileSync('package.json','utf8'));fs.mkdirSync('src/generated',{recursive:true});fs.writeFileSync('src/generated/sdk-package-version.generated.ts','export const SDK_PACKAGE_VERSION: string = '+JSON.stringify(version)+';\\n')\"",
+    "pretypecheck": "node -e \"const fs=require('fs');const {version}=JSON.parse(fs.readFileSync('package.json','utf8'));fs.mkdirSync('src/generated',{recursive:true});fs.writeFileSync('src/generated/sdk-package-version.generated.ts','export const SDK_PACKAGE_VERSION: string = '+JSON.stringify(version)+';\\n')\""
+  },
+  "sideEffects": [
+    "./dist/generated-l2/api_bones_test_service_l2.js",
+    "./dist/generated-l2/init.js",
+    "./dist/generated-l2/error-catalogs/*",
+    "./dist/generated-l2/snippets/**"
+  ],
+  "type": "module",
+  "types": "./dist/generated-l2/index.d.ts",
+  "version": "0.0.0"
 }

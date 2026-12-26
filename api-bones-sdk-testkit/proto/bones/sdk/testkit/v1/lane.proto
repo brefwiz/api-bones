@@ -303,6 +303,11 @@ message LaneConfig {
   string tags = 2;
   // The directory evidence is written to; empty reads `BREFWIZ_SDK_EVIDENCE`.
   string evidence_dir = 3;
+  // The run is one partial pass: it is judged on its own commands and
+  // scenarios, and the exports, idioms and guard factories are judged with the
+  // other passes when the evidence is closed. It requires an evidence
+  // directory.
+  bool partial_pass = 4;
 }
 
 // One frame on the socket of a child process: a varint length prefix, then the

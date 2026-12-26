@@ -8,17 +8,22 @@
 //! [`LaneHarness::next`] until the run ends with a `finish`. The census closes
 //! with the run: a command with no native report, an export no step called or
 //! an idiom nothing exercised fails the run.
+//!
+//! A run configured as a partial pass (`LaneConfig.partial_pass`) is judged on
+//! its own commands and scenarios only; its exports, idioms and guard factories
+//! are judged with those of the other passes by [`census::close`] over the
+//! evidence directory, which a partial pass therefore requires.
 
 use std::fmt;
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
 
 use api_bones_sdk::lane;
 use api_bones_sdk_ffi::FfiHost;
 
-use crate::census::{self, Census};
+use crate::census::{self, Census, Pass};
 use crate::lane::ForeignLane;
 use crate::pump::{Contract, Core};
 use crate::wire;
@@ -105,7 +110,8 @@ impl LaneHarness {
     ///
     /// # Errors
     /// [`HarnessError`] when no runner was registered, the configuration does
-    /// not decode or the runtime does not start.
+    /// not decode or the runtime does not start. A partial pass with no
+    /// evidence directory starts no step: the run ends with exit code 2.
     #[uniffi::constructor]
     pub fn new(config: Vec<u8>) -> Result<Arc<Self>, HarnessError> {
         let runner = RUNNER.get().cloned().ok_or(HarnessError::NoRunner)?;
@@ -146,6 +152,18 @@ impl LaneHarness {
         runner: Runner,
         census: &'static Census,
     ) -> Result<Arc<Self>, HarnessError> {
+        let fallback = census::evidence_dir(std::env::var_os(census::EVIDENCE_ENV));
+        Self::start_with(config, runner, census, fallback)
+    }
+
+    /// [`Self::start`] with the evidence directory a configuration that names
+    /// none falls back to.
+    fn start_with(
+        config: &[u8],
+        runner: Runner,
+        census: &'static Census,
+        fallback: Option<PathBuf>,
+    ) -> Result<Arc<Self>, HarnessError> {
         let config = wire::decode_config(config).map_err(|error| HarnessError::Config(error.0))?;
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -159,12 +177,24 @@ impl LaneHarness {
         let evidence = Some(config.evidence_dir.as_str())
             .filter(|dir| !dir.is_empty())
             .map(PathBuf::from)
-            .or_else(|| census::evidence_dir(std::env::var_os(census::EVIDENCE_ENV)));
-        let run = RunConfig {
-            features: config.features.clone(),
-            tags: config.tags.clone(),
-        };
-        runtime.spawn(drive(Arc::clone(&core), runner.run, run, census, evidence));
+            .or(fallback);
+        let partial = config.partial_pass;
+        if partial && evidence.is_none() {
+            let why = format!(
+                "a partial pass needs an evidence directory: set LaneConfig.evidence_dir or {}",
+                census::EVIDENCE_ENV
+            );
+            eprintln!("the lane run ended: {why}");
+            core.end(2, &why);
+        } else {
+            let pass = evidence.map(|dir| Pass::start(&dir, &runner.contract.digest()));
+            let run = RunConfig {
+                features: config.features.clone(),
+                tags: config.tags.clone(),
+            };
+            let core = Arc::clone(&core);
+            runtime.spawn(drive(core, runner.run, run, census, pass, partial));
+        }
         Ok(Arc::new(Self {
             core,
             runtime: Some(runtime),
@@ -186,7 +216,8 @@ async fn drive(
     run: Arc<Run>,
     config: RunConfig,
     census: &'static Census,
-    evidence: Option<PathBuf>,
+    pass: Option<Pass>,
+    partial: bool,
 ) {
     let ran = tokio::spawn(run(config)).await;
     let passed = ran.unwrap_or_else(|error| {
@@ -197,23 +228,34 @@ async fn drive(
     // run whose steps sent nothing still waits for the lane to introduce itself;
     // a foreign side that never does leaves the process to its own timeout.
     let _ = core.ready().await;
-    let exit = conclude(&core, census, passed, evidence.as_deref());
+    let exit = conclude(&core, census, passed, partial, pass.as_ref());
     core.finish(exit);
 }
 
 /// The exit code of a run: 0 when every scenario passed and the census is
 /// green, 2 when the run was ended because the foreign side does not match the
-/// contract, 1 otherwise.
-fn conclude(core: &Core, census: &Census, passed: bool, evidence: Option<&Path>) -> i32 {
+/// contract, 1 otherwise. A run ended that way leaves its pass unfinished.
+fn conclude(core: &Core, census: &Census, passed: bool, partial: bool, pass: Option<&Pass>) -> i32 {
     if let Some(why) = core.ended() {
         eprintln!("the lane run ended: {why}");
         return 2;
     }
-    let owed = core.contract().owed_idioms();
-    let census_green = match census.finish(&core.contract().required(), &owed, evidence) {
+    let judged = match pass {
+        Some(pass) if partial => census.finish_partial(pass),
+        _ => {
+            let owed = core.contract().owed_idioms();
+            census.finish(&core.contract().required(), &owed, pass)
+        }
+    };
+    let census_green = match judged {
         Ok(summary) => {
+            let scope = if partial {
+                " (partial pass: coverage is owed to the close of its evidence)"
+            } else {
+                ""
+            };
             println!(
-                "lane {}: {} commands, {} with a native report",
+                "lane {}: {} commands, {} with a native report{scope}",
                 core.name(),
                 summary.commands,
                 summary.reported
@@ -317,13 +359,52 @@ mod tests {
                 .report();
         }
         let directory = std::env::temp_dir().join(format!("lane-harness-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
         let harness =
             LaneHarness::start(&config(&directory.to_string_lossy()), runner(true), census)
                 .expect("starts");
         assert_eq!(exit_code(&harness, good_hello()).await, 0);
-        let evidence =
-            std::fs::read_to_string(directory.join(census::EVIDENCE_FILE)).expect("evidence");
+        let evidence = evidence_in(&directory);
         assert!(evidence.contains("\"export\":\"a__list\""));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    /// The evidence of the one pass of `directory`.
+    fn evidence_in(directory: &std::path::Path) -> String {
+        let mut files = std::fs::read_dir(directory).expect("evidence");
+        let file = files.next().expect("one pass").expect("entry").path();
+        assert!(files.next().is_none(), "one file per pass");
+        std::fs::read_to_string(file).expect("evidence")
+    }
+
+    fn partial_config(evidence_dir: &str) -> Vec<u8> {
+        pb::LaneConfig {
+            evidence_dir: evidence_dir.to_owned(),
+            partial_pass: true,
+            ..pb::LaneConfig::default()
+        }
+        .encode_to_vec()
+    }
+
+    #[tokio::test]
+    async fn a_partial_pass_without_an_evidence_directory_ends_with_exit_code_two() {
+        let harness = LaneHarness::start_with(&partial_config(""), runner(true), leaked(), None)
+            .expect("starts");
+        assert_eq!(exit_code(&harness, good_hello()).await, 2);
+        let why = harness.core().ended().expect("ended").to_owned();
+        assert!(why.contains("needs an evidence directory"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn a_partial_pass_that_covers_nothing_is_green_and_finishes_its_evidence() {
+        let directory = std::env::temp_dir().join(format!("lane-partial-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let config = partial_config(&directory.to_string_lossy());
+        let harness = LaneHarness::start(&config, runner(true), leaked()).expect("starts");
+        assert_eq!(exit_code(&harness, good_hello()).await, 0);
+        let evidence = evidence_in(&directory);
+        assert!(evidence.contains("\"record\":\"started\""));
+        assert!(evidence.contains("\"record\":\"finished\""));
         let _ = std::fs::remove_dir_all(&directory);
     }
 

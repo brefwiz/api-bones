@@ -546,6 +546,7 @@ e2e-lane-rust: sdk-call-record ## The generated suites, then the archived suites
 	$(E2E_CARGO_TEST) -p api-bones-internal-bdd --test automation_manifest
 	$(E2E_CARGO_TEST) -p api-bones-internal-bdd --test sdk_wasm_integrity
 	$(E2E_CARGO_TEST) -p api-bones-internal-bdd --test sdk_ffi_layer
+	$(E2E_CARGO_TEST) -p api-bones-internal-bdd --test lane_census_union
 
 ci-coverage: ci-e2e-rust sdk-call-tracked-guard ## Enforce the line and function floor (one-shot local run with the same gate knobs CI reads)
 	cargo llvm-cov nextest --locked --no-fail-fast --workspace $(foreach c,$(COVERAGE_EXCLUDE),--exclude $(c)) --all-features --profile $(COVERAGE_NEXTEST_PROFILE) $(_COVERAGE_IGNORE) $(_COVERAGE_LINE_GATE) $(_COVERAGE_FUNCTION_GATE)

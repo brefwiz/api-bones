@@ -1097,6 +1097,23 @@ refused unless declared `local`.
 
 ### C15. Evidence and gate interpretation
 
+Lane census passes. A lane run is judged whole by default. It may instead be
+split into partial passes (`LaneConfig.partial_pass`), each held to the same
+contract. A partial pass is red on its own commands with no native report, its
+scenarios that sent no command and evidence it could not write; it owes no
+export, idiom or guard factory. A partial pass with no evidence directory ends
+with exit code 2. Each pass, whole or partial, writes a file of its own
+(`sdk-provenance-<nanos>-<pid>-<n>.jsonl`): a `started` record at launch
+(contract digest), then at conclude its command lines and a `finished` record,
+written also when it sent no command (lane, package, version, runtime, dispatch
+SHA-256, contract digest, owed guard factories). `census::close(dir, &Contract)`
+is the gate of a split run: red on no evidence or a line that is no record, a
+pass started and not finished, passes of different lane, package, version,
+dispatch digest or contract digest (the contract closed against included), and
+any required export, owed idiom or owed guard factory that no pass answered with
+a native report. It does not re-judge a pass: the gate also requires every pass
+to have exited 0.
+
 Evidence per mobile cell: Kotlin = JVM host smoke and Android emulator (API 26
 and 36); Swift = Swift on Linux host smoke and iOS Simulator (iOS 16 and 26);
 Dart = Android emulator and iOS Simulator only, since Pigeon needs a Flutter

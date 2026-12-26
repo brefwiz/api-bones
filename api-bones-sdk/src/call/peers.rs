@@ -8,7 +8,9 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use api_bones_batch::{CredentialAsk, CredentialFuture, CredentialSource, HeaderPair};
+use api_bones_batch::{
+    CREDENTIAL_HEADERS, CredentialAsk, CredentialFuture, CredentialSource, HeaderPair,
+};
 use api_bones_transport::identity::{PEER_SET_CONFLICT, PEER_SET_UNANCHORED};
 use api_bones_transport::{ClientIdentity, ClientPresentation, PeerPin};
 use buffa::Message as _;
@@ -136,24 +138,54 @@ pub(crate) fn unanchored(message: &str) -> ConnectError {
 
 /// The pin a send of a credential that declares `declared` carries, so the
 /// transport verifies the server against the set or refuses the request. It
-/// carries the `authorization` the credential wrote in `written`, the only one
-/// the send puts on the wire.
+/// carries the `authorization` and the relayed credential the credential wrote
+/// in `written`, the only ones the send puts on the wire.
+///
+/// # Errors
+/// `failed_precondition` when the credential relays two credentials, one
+/// without an `authorization` of its own, or one no header can carry.
 pub(crate) fn carried(
     declared: Option<&Arc<BTreeSet<String>>>,
     written: &[HeaderPair],
 ) -> Result<Option<PeerPin>, ConnectError> {
-    let authorization = written
-        .iter()
-        .find(|(name, _)| name.eq_ignore_ascii_case("authorization"))
-        // A value HTTP cannot hold is refused by the send's call options.
-        .and_then(|(_, value)| HeaderValue::from_bytes(value).ok());
-    declared
-        .map(|set| match authorization {
-            Some(value) => PeerPin::carrying(Arc::clone(set), value),
-            None => PeerPin::new(Arc::clone(set)),
-        })
-        .transpose()
-        .map_err(api_bones_transport::ClientIdentityError::into_error)
+    let Some(set) = declared else {
+        return Ok(None);
+    };
+    let [own, relay] = CREDENTIAL_HEADERS;
+    let values = |header: &'static str| {
+        written
+            .iter()
+            .filter(move |(name, _)| name.eq_ignore_ascii_case(header))
+            .map(|(_, value)| value)
+    };
+    let authorization = values(own).next();
+    let mut relays = values(relay);
+    let relayed = relays.next();
+    if relays.next().is_some() {
+        return Err(sdk_refusal("the credential relays two credentials"));
+    }
+    if relayed.is_some() && authorization.is_none() {
+        return Err(sdk_refusal(
+            "the credential relays a credential beside no authorization of its own",
+        ));
+    }
+    // A send without its relayed credential would act on the workload's own
+    // authority, so a relay is never dropped.
+    let held = |value: &Vec<u8>| HeaderValue::from_bytes(value).ok();
+    let unholdable = || sdk_refusal("the relayed credential cannot be sent in a header");
+    let authorization = authorization.and_then(held);
+    let relayed = relayed
+        .map(|value| held(value).ok_or_else(unholdable))
+        .transpose()?;
+    let set = Arc::clone(set);
+    match (authorization, relayed) {
+        (Some(authorization), Some(relayed)) => PeerPin::relaying(set, authorization, relayed),
+        (Some(authorization), None) => PeerPin::carrying(set, authorization),
+        (None, Some(_)) => return Err(unholdable()),
+        (None, None) => PeerPin::new(set),
+    }
+    .map(Some)
+    .map_err(api_bones_transport::ClientIdentityError::into_error)
 }
 
 /// Refuses to pin `server_id` when the credential declares peers it is not
@@ -440,6 +472,32 @@ pub(crate) mod tests {
             .expect("pinned");
         assert_eq!(**pin.ids(), *declared);
         assert!(carried(Some(&Arc::new(set(&["prod/a"]))), &[]).is_err());
+    }
+
+    #[test]
+    fn a_relayed_credential_is_pinned_only_beside_one_authorization() {
+        let pair = |name: &str| (name.to_owned(), b"not-a-token".to_vec());
+        let own = pair("Authorization");
+        let relay = pair("Brefwiz-Relayed-Credential");
+        let declared = Arc::new(set(&[A]));
+        let pinned = |written: &[HeaderPair]| carried(Some(&declared), written);
+        assert!(pinned(&[own.clone(), relay.clone()]).is_ok());
+        for written in [
+            vec![relay.clone()],
+            vec![own.clone(), relay.clone(), relay.clone()],
+        ] {
+            let refused = pinned(&written).expect_err("refused");
+            assert!(is_sdk_refusal(&refused), "{refused:?}");
+        }
+        let malformed = |name: &str| (name.to_owned(), b"not\na-token".to_vec());
+        for written in [
+            vec![own.clone(), malformed("brefwiz-relayed-credential")],
+            vec![malformed("authorization"), relay.clone()],
+        ] {
+            let refused = pinned(&written).expect_err("refused");
+            assert!(is_sdk_refusal(&refused), "{refused:?}");
+        }
+        assert_eq!(carried(None, &[relay]).expect("nothing declared"), None);
     }
 
     #[test]

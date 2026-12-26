@@ -552,6 +552,13 @@ jobs:
         uses: actions/uploadArtifact
         with:
           path: "target/wasm-size/wasm-size-report"
+      # The streamed step log can end before the failing command's output; the
+      # output itself survives as a result.
+      - id: upload-wasm-size-command-log
+        if: ${{ failure() }}
+        uses: actions/uploadArtifact
+        with:
+          path: "target/wasm-size/command.log"
 
   # The instrumented suite from coverage-build's archive, then the report that
   # grades it (the platform default line floor, from the shared recipe) and stages target/nextest/ci/junit.xml.

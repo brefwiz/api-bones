@@ -21,6 +21,8 @@ http-body-util = "0.1"
 api-bones-protos = { path = "../../api-bones-protos" }
 api-bones-sdk = { path = "../../api-bones-sdk" }
 api-bones-sdk-ffi = { path = "../../api-bones-sdk-ffi" }
+api-bones-sdk-testkit = { path = "../../api-bones-sdk-testkit", features = ["lane"] }
+buffa = "0.9"
 api-bones-transport = { path = "../../api-bones-transport" }
 api-bones-i18n = { path = "../../api-bones-i18n" }
 api-bones-automation = { path = "../../api-bones-automation" }
@@ -90,4 +92,8 @@ harness = false
 
 [[test]]
 name = "sdk_ffi_layer"
+harness = false
+
+[[test]]
+name = "lane_census_union"
 harness = false

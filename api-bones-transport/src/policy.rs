@@ -82,18 +82,18 @@ impl PeerPolicy for ExactPeer {
 /// the peer passes both.
 #[cfg(target_arch = "wasm32")]
 pub(crate) struct Pinning {
-    pub(crate) pin: crate::PeerPin,
+    pub(crate) ids: Arc<BTreeSet<String>>,
     pub(crate) policy: Option<Arc<dyn PeerPolicy>>,
 }
 
 #[cfg(target_arch = "wasm32")]
 impl PeerPolicy for Pinning {
     fn accepted(&self, _own: Option<&str>) -> Result<BTreeSet<String>, Refusal> {
-        Ok(self.pin.ids().as_ref().clone())
+        Ok(self.ids.as_ref().clone())
     }
 
     fn admits(&self, own: Option<&str>, presented: &str) -> Result<bool, Refusal> {
-        if !self.pin.ids().contains(presented) {
+        if !self.ids.contains(presented) {
             return Ok(false);
         }
         self.policy

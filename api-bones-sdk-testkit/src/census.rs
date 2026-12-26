@@ -8,24 +8,36 @@
 //! surfaces whose contract the lane executed) or one of the idioms the steps
 //! use. A scenario that sent no command to a foreign lane is
 //! red too: it was answered by the Rust steps alone, so it proves nothing of
-//! the lane. What each lane carried is written to
-//! `$BREFWIZ_SDK_EVIDENCE/sdk-provenance.jsonl`, one line per command, naming
-//! the lane, the package and version that answered, the runtime it ran on and
-//! the SHA-256 of the dispatch file it ran.
+//! the lane. What each pass carried is written to a file of its own in
+//! `$BREFWIZ_SDK_EVIDENCE` ([`Pass`]), one line per command, naming the lane,
+//! the package and version that answered, the runtime it ran on and the
+//! SHA-256 of the dispatch file it ran.
+//!
+//! A run is judged whole ([`Census::finish`]), or split into partial passes
+//! ([`Census::finish_partial`]) whose exports, idioms and guard factories are
+//! judged together by `close`.
 //!
 //! [`v2`] is the evidence of the generated native suites, which replace the
 //! dispatch files; this wire-tier census goes with them.
 
+mod pass;
+#[cfg(feature = "lane")]
+mod union;
 pub mod v2;
 
+pub use pass::{EVIDENCE_PREFIX, EVIDENCE_SUFFIX, Pass};
+#[cfg(feature = "lane")]
+pub use union::{Closed, UnionRed, close};
+
+use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 /// The environment variable naming the directory evidence is written to.
 pub const EVIDENCE_ENV: &str = "BREFWIZ_SDK_EVIDENCE";
 
-/// The file of the evidence directory the census writes.
+/// The file of the evidence directory the [`v2`] census writes.
 pub const EVIDENCE_FILE: &str = "sdk-provenance.jsonl";
 
 /// The lane that calls the Rust client with no foreign dispatcher; it sends no
@@ -121,8 +133,69 @@ impl Subject {
     fn key(&self) -> String {
         match self {
             Self::Export(name) => name.clone(),
-            Self::Idiom(name) => format!("idiom:{name}"),
-            Self::Guard(factory) => format!("guard:{factory}"),
+            Self::Idiom(name) => idiom_key(name),
+            Self::Guard(factory) => guard_key(factory),
+        }
+    }
+}
+
+fn idiom_key(name: &str) -> String {
+    format!("idiom:{name}")
+}
+
+fn guard_key(factory: &str) -> String {
+    format!("guard:{factory}")
+}
+
+/// What is owed that no command covers.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Uncovered {
+    exports: Vec<String>,
+    idioms: Vec<String>,
+    guards: Vec<String>,
+}
+
+/// The owed `exports`, `idioms` and `guards` that no subject of `carried`, by
+/// evidence key, covers: the one judgement of coverage, of a whole run and of
+/// the union of its passes.
+fn uncovered<'a>(
+    carried: &BTreeSet<String>,
+    exports: &[&str],
+    idioms: &[&str],
+    guards: impl IntoIterator<Item = &'a String>,
+) -> Uncovered {
+    let owed = |names: &[&str], key: fn(&str) -> String| -> Vec<String> {
+        names
+            .iter()
+            .filter(|name| !carried.contains(&key(name)))
+            .map(|name| (*name).to_owned())
+            .collect()
+    };
+    Uncovered {
+        exports: owed(exports, str::to_owned),
+        idioms: owed(idioms, idiom_key),
+        guards: guards
+            .into_iter()
+            .filter(|factory| !carried.contains(&guard_key(factory)))
+            .cloned()
+            .collect(),
+    }
+}
+
+/// The lines a red judgement says about coverage.
+fn coverage_lines(
+    lines: &mut Vec<String>,
+    exports: &[String],
+    idioms: &[String],
+    guards: &[String],
+) {
+    for (what, names) in [
+        ("exports no command called", exports),
+        ("idioms no command exercised", idioms),
+        ("guard factories no request ran through", guards),
+    ] {
+        if !names.is_empty() {
+            lines.push(format!("{what}: {}", names.join(", ")));
         }
     }
 }
@@ -149,7 +222,7 @@ struct State {
     entries: Vec<Entry>,
     scenarios: Vec<Scenario>,
     /// The guard factories the run owes a request each.
-    guards: std::collections::BTreeSet<String>,
+    guards: BTreeSet<String>,
 }
 
 impl State {
@@ -213,24 +286,7 @@ impl fmt::Display for Red {
                 self.unreported.join("; ")
             ));
         }
-        if !self.exports.is_empty() {
-            lines.push(format!(
-                "exports no command called: {}",
-                self.exports.join(", ")
-            ));
-        }
-        if !self.idioms.is_empty() {
-            lines.push(format!(
-                "idioms no command exercised: {}",
-                self.idioms.join(", ")
-            ));
-        }
-        if !self.guards.is_empty() {
-            lines.push(format!(
-                "guard factories no request ran through: {}",
-                self.guards.join(", ")
-            ));
-        }
+        coverage_lines(&mut lines, &self.exports, &self.idioms, &self.guards);
         if !self.silent.is_empty() {
             lines.push(format!(
                 "scenarios that sent no command to the lane: {}",
@@ -335,11 +391,12 @@ impl Census {
         self.lock().summary()
     }
 
-    /// Closes the census: red when a command has no native report, and, for a
-    /// foreign lane, when an export of `exports` or an idiom of `idioms` has no
+    /// Closes the census of a whole run: red when a command has no native
+    /// report, and, for a foreign lane, when a scenario sent none, or an export
+    /// of `exports`, an idiom of `idioms` or an owed guard factory has no
     /// command. `exports` are the exports the run requires: those whose surface
     /// contract the lane executed, never the exports of a surface another lane
-    /// proves. Evidence goes to `evidence` when given, red or not.
+    /// proves. Evidence goes to `pass` when given, red or not.
     ///
     /// # Errors
     ///
@@ -348,7 +405,28 @@ impl Census {
         &self,
         exports: &[&str],
         idioms: &[&str],
-        evidence: Option<&Path>,
+        pass: Option<&Pass>,
+    ) -> Result<Summary, Box<Red>> {
+        self.judge(Some((exports, idioms)), pass)
+    }
+
+    /// Closes the census of one partial pass of a run: red on what the pass
+    /// alone answers for, a command with no native report, a scenario that
+    /// sent no command to a foreign lane and evidence that could not be
+    /// written. The exports, idioms and guard factories are owed by the passes
+    /// together and are judged by `close` over their evidence.
+    ///
+    /// # Errors
+    ///
+    /// [`Red`], naming every reason.
+    pub fn finish_partial(&self, pass: &Pass) -> Result<Summary, Box<Red>> {
+        self.judge(None, Some(pass))
+    }
+
+    fn judge(
+        &self,
+        owed: Option<(&[&str], &[&str])>,
+        pass: Option<&Pass>,
     ) -> Result<Summary, Box<Red>> {
         let state = self.lock();
         let mut red = Red::default();
@@ -365,35 +443,18 @@ impl Census {
                     .filter(|scenario| scenario.commands == 0)
                     .map(|scenario| scenario.name.clone()),
             );
-            for export in exports {
-                let subject = Subject::Export((*export).to_owned());
-                if !state.entries.iter().any(|e| e.subject == subject) {
-                    red.exports.push((*export).to_owned());
-                }
-            }
-            for idiom in idioms {
-                if !state
-                    .entries
-                    .iter()
-                    .any(|e| matches!(&e.subject, Subject::Idiom(name) if name == idiom))
-                {
-                    red.idioms.push((*idiom).to_owned());
-                }
+            if let Some((exports, idioms)) = owed {
+                let carried = state.entries.iter().map(|e| e.subject.key()).collect();
+                let missing = uncovered(&carried, exports, idioms, &state.guards);
+                red.exports = missing.exports;
+                red.idioms = missing.idioms;
+                red.guards = missing.guards;
             }
         }
-        if state.foreign() {
-            for factory in &state.guards {
-                let subject = Subject::Guard(factory.clone());
-                if !state.entries.iter().any(|e| e.subject == subject) {
-                    red.guards.push(factory.clone());
-                }
-            }
-        }
-        if let Some(directory) = evidence
-            && !state.entries.is_empty()
-            && let Err(error) = write_evidence(directory, &state)
+        if let Some(pass) = pass
+            && let Err(why) = pass.finish(&state)
         {
-            red.evidence = Some(error.to_string());
+            red.evidence = Some(why);
         }
         if red.is_green() {
             Ok(summary)
@@ -401,27 +462,6 @@ impl Census {
             Err(Box::new(red))
         }
     }
-}
-
-fn write_evidence(directory: &Path, state: &State) -> std::io::Result<()> {
-    std::fs::create_dir_all(directory)?;
-    let mut text = String::new();
-    for entry in &state.entries {
-        let provenance = &state.provenance;
-        let _ = writeln!(
-            text,
-            "{{\"lane\":{},\"package\":{},\"version\":{},\"runtime\":{},\"dispatch_sha256\":{},\"step\":{},\"export\":{},\"reported\":{}}}",
-            json(&entry.lane),
-            json(&provenance.package),
-            json(&provenance.version),
-            json(&provenance.runtime),
-            json(&provenance.dispatch_sha256),
-            json(&entry.step),
-            json(&entry.subject.key()),
-            entry.reported,
-        );
-    }
-    std::fs::write(directory.join(EVIDENCE_FILE), text)
 }
 
 /// `text` as a JSON string.
@@ -478,17 +518,6 @@ pub fn end_scenario() {
 /// States on the census of the process that a command went to the lane.
 pub fn sent() {
     global().sent();
-}
-
-/// Closes the census of the process, writing evidence to the directory
-/// [`EVIDENCE_ENV`] names.
-///
-/// # Errors
-///
-/// [`Red`], naming every reason.
-pub fn finish(exports: &[&str], idioms: &[&str]) -> Result<Summary, Box<Red>> {
-    let directory = evidence_dir(std::env::var_os(EVIDENCE_ENV));
-    global().finish(exports, idioms, directory.as_deref())
 }
 
 #[cfg(test)]
@@ -712,6 +741,14 @@ mod tests {
         }
     }
 
+    fn evidence_of(pass: &Pass) -> Vec<String> {
+        std::fs::read_to_string(pass.path())
+            .expect("evidence")
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
     #[test]
     fn the_evidence_names_each_command_with_the_provenance_of_the_lane() {
         let dir = scratch("evidence");
@@ -721,17 +758,26 @@ mod tests {
             .record("say \"hi\"\n", "kotlin", Subject::Export(GET.into()))
             .report();
         census.record("wait", "kotlin", Subject::Idiom("gc"));
+        census.owe_guards(["requireAuth".to_owned()]);
+        let pass = Pass::start(&dir, "cd34");
         let red = census
-            .finish(&[], &[], Some(&dir))
+            .finish(&[], &[], Some(&pass))
             .expect_err("one is unanswered");
         assert_eq!(red.unreported.len(), 1);
-        let text = std::fs::read_to_string(dir.join(EVIDENCE_FILE)).expect("evidence");
-        let lines: Vec<&str> = text.lines().collect();
+        let provenance = "\"lane\":\"kotlin\",\"package\":\"com.brefwiz.apibones.testservice\",\"version\":\"0.0.0\",\"runtime\":\"jvm 21\",\"dispatch_sha256\":\"ab12\"";
         assert_eq!(
-            lines,
+            evidence_of(&pass),
             [
-                format!("{{\"lane\":\"kotlin\",\"package\":\"com.brefwiz.apibones.testservice\",\"version\":\"0.0.0\",\"runtime\":\"jvm 21\",\"dispatch_sha256\":\"ab12\",\"step\":\"say \\\"hi\\\"\\n\",\"export\":\"{GET}\",\"reported\":true}}"),
-                "{\"lane\":\"kotlin\",\"package\":\"com.brefwiz.apibones.testservice\",\"version\":\"0.0.0\",\"runtime\":\"jvm 21\",\"dispatch_sha256\":\"ab12\",\"step\":\"wait\",\"export\":\"idiom:gc\",\"reported\":false}".to_owned(),
+                "{\"record\":\"started\",\"contract_sha256\":\"cd34\"}".to_owned(),
+                format!(
+                    "{{{provenance},\"step\":\"say \\\"hi\\\"\\n\",\"export\":\"{GET}\",\"reported\":true}}"
+                ),
+                format!(
+                    "{{{provenance},\"step\":\"wait\",\"export\":\"idiom:gc\",\"reported\":false}}"
+                ),
+                format!(
+                    "{{\"record\":\"finished\",{provenance},\"contract_sha256\":\"cd34\",\"owed_guards\":[\"requireAuth\"]}}"
+                ),
             ]
         );
         std::fs::remove_dir_all(&dir).expect("cleaned");
@@ -748,20 +794,58 @@ mod tests {
         census
             .record("get", "kotlin", Subject::Export(GET.into()))
             .report();
-        let red = census
-            .finish(&[GET], &[], Some(&file.join("below")))
-            .expect_err("red");
-        assert!(red.evidence.is_some());
-        assert!(red.to_string().contains("the evidence was not written"));
+        let never_started = Pass::start(&file.join("below"), "cd34");
+        let lost = Pass::start(&dir, "cd34");
+        std::fs::remove_file(lost.path()).expect("removed");
+        for pass in [&never_started, &lost] {
+            for red in [
+                census.finish(&[GET], &[], Some(pass)).expect_err("red"),
+                census.finish_partial(pass).expect_err("red"),
+            ] {
+                assert!(red.evidence.is_some());
+                assert!(red.to_string().contains("the evidence was not written"));
+            }
+        }
         std::fs::remove_dir_all(&dir).expect("cleaned");
     }
 
     #[test]
-    fn a_run_with_no_command_writes_no_evidence() {
+    fn a_pass_with_no_command_is_still_started_and_finished() {
         let dir = scratch("none");
+        let pass = Pass::start(&dir, "cd34");
+        assert_eq!(evidence_of(&pass).len(), 1);
+        Census::default()
+            .finish(&[], &[], Some(&pass))
+            .expect("green");
+        assert_eq!(evidence_of(&pass).len(), 2);
+        std::fs::remove_dir_all(&dir).expect("cleaned");
+    }
+
+    #[test]
+    fn two_passes_of_one_directory_write_a_file_each() {
+        let dir = scratch("two");
+        let (first, second) = (Pass::start(&dir, "a"), Pass::start(&dir, "b"));
+        assert_ne!(first.path(), second.path());
+        assert_eq!(std::fs::read_dir(&dir).expect("dir").count(), 2);
+        std::fs::remove_dir_all(&dir).expect("cleaned");
+    }
+
+    #[test]
+    fn a_partial_pass_is_judged_on_its_own_commands_and_scenarios_only() {
+        let dir = scratch("partial");
         let census = Census::default();
-        census.finish(&[], &[], Some(&dir)).expect("green");
-        assert!(!dir.exists());
+        census.set_provenance(kotlin());
+        census.owe_guards(["requireAuth".to_owned()]);
+        let pass = Pass::start(&dir, "cd34");
+        census.finish_partial(&pass).expect("coverage is not owed");
+        census.begin_scenario("the steps answer alone");
+        census.end_scenario();
+        let _lost = census.record("a step", "kotlin", Subject::Idiom("gc"));
+        let red = census.finish_partial(&pass).expect_err("red");
+        assert_eq!(red.silent, ["the steps answer alone"]);
+        assert_eq!(red.unreported, ["a step: idiom:gc"]);
+        assert!(red.exports.is_empty() && red.idioms.is_empty() && red.guards.is_empty());
+        std::fs::remove_dir_all(&dir).expect("cleaned");
     }
 
     #[test]
@@ -782,7 +866,9 @@ mod tests {
     #[test]
     fn the_census_of_the_process_records_and_finishes() {
         record("global", DIRECT, Subject::Idiom("gc")).report();
-        let summary = finish(&[], &[]).expect("a direct lane asks for no coverage");
+        let summary = global()
+            .finish(&[], &[], None)
+            .expect("a direct lane asks for no coverage");
         assert!(summary.commands >= 1);
         assert_eq!(summary.commands, summary.reported);
     }
