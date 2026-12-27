@@ -125,6 +125,18 @@ impl WidgetsService for HoldingServer {
         if self.0.refuses(&asked.id) {
             return Err(ConnectError::not_found(format!("no widget {}", asked.id)));
         }
+        let throttled = self
+            .0
+            .throttled
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&asked.id)
+            .copied();
+        if let Some(seconds) = throttled {
+            let mut headers = http::HeaderMap::new();
+            headers.insert("retry-after", http::HeaderValue::from(seconds));
+            return Err(ConnectError::resource_exhausted("slow down").with_headers(headers));
+        }
         Response::ok(GetWidgetResponse {
             widget: buffa::MessageField::some(Widget {
                 id: asked.id.clone(),
@@ -326,6 +338,16 @@ fn given_missing(world: &mut ReadCoalescingWorld, id: String) {
         .insert(id);
 }
 
+#[given(expr = "the server will refuse the widget {string} as rate limited for {int} seconds")]
+fn given_throttled(world: &mut ReadCoalescingWorld, id: String, seconds: u64) {
+    world
+        .server
+        .throttled
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(id, seconds);
+}
+
 #[given(expr = "the caller has a read of the widget {string} on the wire")]
 async fn given_read_on_wire(world: &mut ReadCoalescingWorld, id: String) {
     let before = world.server.requests.load(Ordering::SeqCst);
@@ -513,6 +535,37 @@ async fn then_both_not_found(world: &mut ReadCoalescingWorld) {
     assert_eq!(first.connect_code.as_wire(), "not_found", "{first:?}");
     assert_eq!(second.connect_code.as_wire(), "not_found", "{second:?}");
     assert!(!first.message.is_empty(), "{first:?}");
+    assert_eq!(first, second);
+    assert_ne!(
+        first.message.as_ptr(),
+        second.message.as_ptr(),
+        "the two readers share one copy of the error"
+    );
+}
+
+#[then(
+    expr = "both reads failed as rate limited for {int} ms, each with its own copy of the error"
+)]
+async fn then_both_rate_limited(world: &mut ReadCoalescingWorld, wait_ms: u64) {
+    assert_eq!(world.answers.len(), 2, "the scenario started two reads");
+    let (Some((_, Err(first))), Some((_, Err(second)))) =
+        (world.answers.first(), world.answers.last())
+    else {
+        panic!("a read was answered: {:?}", world.answers);
+    };
+    let wait = Some(Duration::from_millis(wait_ms));
+    assert_eq!(
+        first.connect_code.as_wire(),
+        "resource_exhausted",
+        "{first:?}"
+    );
+    assert_eq!(
+        second.connect_code.as_wire(),
+        "resource_exhausted",
+        "{second:?}"
+    );
+    assert_eq!(first.retry_after(), wait, "{first:?}");
+    assert_eq!(second.retry_after(), wait, "{second:?}");
     assert_eq!(first, second);
     assert_ne!(
         first.message.as_ptr(),

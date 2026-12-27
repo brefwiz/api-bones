@@ -49,7 +49,8 @@ function stringValue(value: string): Uint8Array {
 /**
  * A server that records every request and holds each answer until `release()`.
  * A request whose signal aborts fails as a browser fetch does. `refuse` makes
- * the held answers a `not_found` refusal instead. `encode` turns the answer
+ * the held answers a `not_found` refusal instead, and `throttle` a rate-limit
+ * refusal naming its wait. `encode` turns the answer
  * into the response body of the named method; by default every method answers
  * a `google.protobuf.StringValue`.
  */
@@ -61,6 +62,7 @@ export function heldServer(
   let open!: () => void;
   let gate = new Promise<void>((resolve) => (open = resolve));
   let refusing = false;
+  let retryAfter: number | undefined;
   const prompt = new Set<string>();
   const refusedAtOnce = new Set<string>();
   const fetch: typeof globalThis.fetch = (input, init) => {
@@ -79,7 +81,12 @@ export function heldServer(
       signal?.addEventListener("abort", abort, { once: true });
       void (prompt.has(method) ? Promise.resolve() : gate).then(() =>
         resolve(
-          refusing || refusedAtOnce.has(method)
+          retryAfter !== undefined
+            ? new Response(JSON.stringify({ code: "resource_exhausted", message: "slow down" }), {
+                status: 429,
+                headers: { "content-type": "application/json", "retry-after": String(retryAfter) },
+              })
+            : refusing || refusedAtOnce.has(method)
             ? new Response(JSON.stringify({ code: "not_found", message: "no such day" }), {
                 status: 404,
                 headers: { "content-type": "application/json" },
@@ -97,6 +104,10 @@ export function heldServer(
     fetch,
     refuse() {
       refusing = true;
+    },
+    /** Refuse the held answers for rate limiting, naming a wait of `seconds`. */
+    throttle(seconds: number) {
+      retryAfter = seconds;
     },
     /** Answer requests of `method` without holding them. */
     answerAtOnce(method: string) {

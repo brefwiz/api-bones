@@ -8,6 +8,7 @@ import { descriptors } from "../../tests/typescript/steps/csrf_fixtures.ts";
 import { coalescePolicy, heldServer, settle } from "../../tests/typescript/steps/coalesce_fixtures.ts";
 import { coalesceReads, retireReads } from "./inflight.js";
 import { indexGeneratedPolicy } from "./policy.js";
+import { RateLimitedError } from "./retry.js";
 import { configureConnectTransport, type SessionSource } from "./web.js";
 
 const { unary, watch } = descriptors(StringValueSchema, StringValueSchema);
@@ -461,6 +462,29 @@ describe("in-flight read sharing, transport level", () => {
     const streamCall = vi.fn(() => Promise.resolve({}));
     return { transport: { unary: unaryCall, stream: streamCall } as unknown as Transport, unaryCall, streamCall };
   };
+
+  it("hands each caller of a rate-limited shared call its own RateLimitedError", async () => {
+    const refusal = new ConnectError("quota", Code.ResourceExhausted, { "retry-after": "7" });
+    refusal.details = [{ type: "pkg.v1.Detail", value: new Uint8Array([1]) }];
+    const unaryCall = vi.fn(() => Promise.reject(new RateLimitedError(7000, refusal)));
+    const t = coalesceReads({ unary: unaryCall } as unknown as Transport, policyByRpc, () => "ada");
+    const read = () => t.unary(getDay, undefined, undefined, undefined, { value: "monday" }).catch((e: unknown) => e);
+    const [a, b] = (await Promise.all([read(), read()])) as RateLimitedError[];
+    expect(unaryCall).toHaveBeenCalledTimes(1);
+    expect(a).not.toBe(b);
+    for (const error of [a, b]) {
+      expect(error).toBeInstanceOf(RateLimitedError);
+      expect(error.retryAfterMs).toBe(7000);
+      expect(error.code).toBe(Code.ResourceExhausted);
+      expect(error.rawMessage).toBe("quota");
+      expect(error.metadata.get("retry-after")).toBe("7");
+      expect(error.details).toEqual(refusal.details);
+      expect(error.cause).toBeInstanceOf(ConnectError);
+    }
+    expect(a.metadata).not.toBe(b.metadata);
+    expect(a.details).not.toBe(b.details);
+    expect(a.cause).not.toBe(b.cause);
+  });
 
   it("sends a call alone when the identity cannot be read", async () => {
     const { transport, unaryCall } = inner();

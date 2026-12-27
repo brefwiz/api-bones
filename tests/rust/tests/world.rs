@@ -2019,6 +2019,9 @@ pub struct ReadServer {
     pub abandoned: Arc<std::sync::atomic::AtomicUsize>,
     /// The widget ids the server refuses as not found.
     pub missing: Arc<Mutex<std::collections::BTreeSet<String>>>,
+    /// The widget ids the server refuses for rate limiting, each with the
+    /// seconds its `retry-after` names.
+    pub throttled: Arc<Mutex<std::collections::BTreeMap<String, u64>>>,
     /// Whether the server answers the requests it holds.
     pub gate: Arc<tokio::sync::watch::Sender<bool>>,
     /// Whether a write is answered without waiting for the gate.
@@ -2033,6 +2036,7 @@ impl Default for ReadServer {
             requests: Arc::default(),
             abandoned: Arc::default(),
             missing: Arc::default(),
+            throttled: Arc::default(),
             gate: Arc::new(tokio::sync::watch::channel(false).0),
             writes_answer_at_once: Arc::default(),
             writes_refused: Arc::default(),

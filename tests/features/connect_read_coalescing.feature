@@ -97,6 +97,15 @@ Feature: Identical reads already on the wire are sent once
     Then the server was sent 1 request
     And both reads failed as not found, each with its own copy of the error
 
+  @state:error
+  Scenario: Identical reads refused for rate limiting each get the rate limit
+    Given a client whose server holds its answers
+    And the server will refuse the widget "w9" as rate limited for 6 seconds
+    And the caller has a read of the widget "w9" on the wire
+    When the caller reads the widget "w9" again
+    Then the server was sent 1 request
+    And both reads failed as rate limited for 6000 ms, each with its own copy of the error
+
   Scenario: One reader giving up leaves the other's read on the wire
     Given a client whose server holds its answers
     And the caller has a read of the widget "w1" on the wire
