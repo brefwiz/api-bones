@@ -10,6 +10,7 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { createPrivateKey, randomUUID, X509Certificate } from "node:crypto";
+import dns from "node:dns";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import * as http from "node:http";
 import * as http2 from "node:http2";
@@ -1096,6 +1097,50 @@ Given(
       await openUnderOtherTrusts(this.session(), count);
       process.on("uncaughtException", onUncaught);
       abort.abort();
+    };
+  },
+);
+
+/**
+ * Holds what Node's resolver answers for `name`, the exchange's dial among the
+ * askers. `answer` gives each held answer on a turn of its own, as the resolver does.
+ */
+function holdResolution(name: string): { asked: () => boolean; answer: () => void } {
+  const lookup = dns.lookup;
+  const answers: (() => void)[] = [];
+  const holding = (hostname: string, ...rest: unknown[]): void => {
+    const callback = rest.pop() as (...answer: unknown[]) => void;
+    const deliver = hostname === name ? (...answer: unknown[]) => void answers.push(() => callback(...answer)) : callback;
+    Reflect.apply(lookup, dns, [hostname, ...rest, deliver]);
+  };
+  dns.lookup = holding as unknown as typeof dns.lookup;
+  return {
+    asked: () => answers.length > 0,
+    answer: () => {
+      dns.lookup = lookup;
+      for (const each of answers.splice(0)) setImmediate(each);
+    },
+  };
+}
+
+Given(
+  "once a get is resolving the peer's name the caller opens SDKs under {int} other server trusts, aborts the get and lets go of its own before the name resolves",
+  function (this: SdkCallWorld, count: number) {
+    held.meanwhile = async (abort) => {
+      const resolution = holdResolution(new URL(held.baseUrl).hostname);
+      try {
+        await eventually("the peer's name was never resolved", resolution.asked);
+        await openUnderOtherTrusts(this.session(), count);
+        process.on("uncaughtException", onUncaught);
+        abort.abort();
+        const collect = garbageCollector();
+        for (let round = 0; round < 5; round += 1) {
+          collect();
+          await delay(20);
+        }
+      } finally {
+        resolution.answer();
+      }
     };
   },
 );

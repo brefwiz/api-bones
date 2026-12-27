@@ -359,3 +359,12 @@ Feature: The SDK under Node reaches the fleet with its workload identity and the
     Then the call is refused with the code "CANCELED"
     And the peer saw the held connection close
     And the process saw no uncaught error
+
+  @state:happy
+  Scenario: Letting go of the SDK after aborting a call before its connection is up leaves the Node process running
+    Given a fleet peer that holds its first handshake and answers with the widget "w1"
+    And once a get is resolving the peer's name the caller opens SDKs under 8 other server trusts, aborts the get and lets go of its own before the name resolves
+    When the caller gets the widget "w1" under a server trust through a SDK it does not keep
+    Then the call is refused with the code "CANCELED"
+    And the process saw no uncaught error
+    And the peer accepted 0 connections

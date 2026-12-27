@@ -1515,6 +1515,85 @@ describe("the exchange over TLS", () => {
     }
   });
 
+  it.each(["127.0.0.1", "localhost"])("survives a destination check that throws once the call to %s was released while dialing, as a dropped closure does", async (name) => {
+    const peer = await secure();
+    const uncaught = vi.fn();
+    process.on("uncaughtException", uncaught);
+    try {
+      const abort = new AbortController();
+      let dropped = false;
+      let thrown = 0;
+      const pending = host.exchange(
+        request(peer.port, {
+          connect: { tcp: { host: name, port: peer.port, servername: "localhost", tls: { ca, cert: null, key: null } } },
+          generation: 1,
+          signal: abort.signal,
+          peerAdmissible: () => undefined,
+          destinationAdmissible: () => {
+            if (!dropped) return undefined;
+            thrown += 1;
+            throw new Error("closure dropped");
+          },
+        }),
+      );
+      const outcome = pending.then(
+        () => "answered",
+        () => "rejected",
+      );
+      abort.abort();
+      host.exchange.release("module-a");
+      dropped = true;
+      await within(5000, () => thrown > 0);
+      expect(uncaught).not.toHaveBeenCalled();
+      expect(await outcome).toBe("rejected");
+    } finally {
+      process.off("uncaughtException", uncaught);
+      await peer.stop();
+    }
+  });
+
+  it.each(["127.0.0.1", "localhost"])("refuses the destination %s when the check throws, as a dropped closure does", async (name) => {
+    const peer = await secure();
+    try {
+      const refused = host.exchange(
+        request(peer.port, {
+          connect: { tcp: { host: name, port: peer.port, servername: "localhost", tls: { ca, cert: null, key: null } } },
+          generation: 1,
+          peerAdmissible: () => undefined,
+          destinationAdmissible: () => {
+            throw new Error("closure dropped");
+          },
+        }),
+      );
+      await expect(refused).rejects.toMatchObject({ code: "PEER_DESTINATION_REFUSED", message: "closure dropped" });
+      expect(peer.sessions.length).toBe(0);
+    } finally {
+      await peer.stop();
+    }
+  });
+
+  it("refuses a connected address the check throws on after it admitted the IP literal, and sends no request", async () => {
+    const peer = await secure();
+    try {
+      let asked = 0;
+      const refused = host.exchange(
+        tlsRequest(peer.port, { ca, cert: null, key: null }, {
+          peerAdmissible: () => undefined,
+          destinationAdmissible: () => {
+            asked += 1;
+            if (asked > 1) throw new Error("closure dropped");
+            return undefined;
+          },
+        }),
+      );
+      await expect(refused).rejects.toMatchObject({ code: "PEER_DESTINATION_REFUSED", message: "closure dropped" });
+      expect(asked).toBe(2);
+      expect(peer.sessions.length).toBe(0);
+    } finally {
+      await peer.stop();
+    }
+  });
+
   it("counts the bytes it read when the peer refuses the client certificate", async () => {
     const peer = await secure(() => undefined, { rejectUnauthorized: true });
     try {
