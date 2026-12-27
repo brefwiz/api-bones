@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [55.0.4] - 2026-12-27
+
+### Fixed
+
+- *(sdk-runtime)* a connection closed during its handshake no longer kills the process
+
 ## [55.0.3] - 2026-12-26
 
 ### Fixed
