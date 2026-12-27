@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [56.0.0] - 2026-12-27
+
+### Added
+
+- *(connect)* [**breaking**] retire stale reads and add the TypeScript operator peer
+
 ## [55.0.4] - 2026-12-27
 
 ### Fixed

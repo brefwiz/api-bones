@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-27
+
+### Added
+
+- *(connect)* [**breaking**] retire stale reads and add the TypeScript operator peer
+
 ### Fixed
 
 - A read made after a change no longer joins one already on the wire. `call::retire_reads()` retires the reads on the wire of the whole process; a write made through `Call::unary` or `Call::batch` does the same by itself when it ends, however it ends. Callers already waiting keep their answer.

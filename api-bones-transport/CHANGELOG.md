@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.37.0] - 2026-12-27
+
+### Added
+
+- *(connect)* [**breaking**] retire stale reads and add the TypeScript operator peer
+
 ### Changed
 
 - **Breaking:** `HttpTransport::operator(anchor, server_id)` takes `server_id` as `Option<&str>`. Pass `Some(id)` for the previous behaviour; `None` admits a peer by the URL host name and its path alone, for a caller with no trust domain to name.
