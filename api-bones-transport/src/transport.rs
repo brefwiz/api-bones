@@ -55,6 +55,10 @@ pub struct HttpTransport {
     connections: Connections,
     /// What an anchored transport keeps to.
     anchoring: Option<Arc<Anchoring>>,
+    /// An operator's anchor, held to be live on every call: a pooled connection
+    /// outlives the dial that checked it.
+    #[cfg(feature = "operator-credential")]
+    operator_anchor: Option<Arc<ServerAnchor>>,
     /// Whether the connections offer a client certificate of the transport's
     /// own, without which no workload of the fleet is called.
     presents_certificate: bool,
@@ -257,10 +261,14 @@ impl HttpTransport {
     /// sends the request's `authorization` under a caller's anchor.
     ///
     /// The peer's chain leads to `anchor` and either its leaf names the URL
-    /// host and no intermediate of the path names a SPIFFE ID, or its leaf's
-    /// one URI subjectAltName is the SPIFFE ID `server_id` and a self-signed
-    /// certificate of `anchor` signed it directly. Any other peer under the
-    /// anchor is `PEER_IDENTITY_REFUSED`.
+    /// host and no intermediate of the path names a SPIFFE ID, or `server_id`
+    /// is given, its leaf's one URI subjectAltName is that SPIFFE ID and a
+    /// self-signed certificate of `anchor` signed it directly. A chain not
+    /// proven to the anchor is `PEER_ANCHOR_REFUSED`; a proven peer that is not
+    /// the one named is `PEER_IDENTITY_REFUSED`. With no `server_id`, the
+    /// host name and the path decide alone.
+    /// A `server_id` that is given and is not an exact SPIFFE ID refuses every
+    /// call before any connection, as this client's own verdict.
     ///
     /// Only `https://` URIs without userinfo to a workload of the fleet are
     /// served, and the destination is checked as [`anchored`](Self::anchored)
@@ -278,14 +286,16 @@ impl HttpTransport {
     /// construction, cannot start its threads.
     #[cfg(feature = "operator-credential")]
     #[must_use]
-    pub fn operator(anchor: &ServerAnchor, server_id: &str) -> Self {
+    pub fn operator(anchor: &ServerAnchor, server_id: Option<&str>) -> Self {
         driver::handle();
         let (tcp, establishment) = Mode::Operator.bounds();
-        let connector =
-            Connector::operator(Arc::new(anchor.clone()), server_id, tcp, establishment);
+        let anchor = Arc::new(anchor.clone());
+        let connector = Connector::operator(Arc::clone(&anchor), server_id, tcp, establishment);
         Self {
             mode: Mode::Operator,
             anchoring: None,
+            #[cfg(feature = "operator-credential")]
+            operator_anchor: Some(anchor),
             presents_certificate: false,
             bootstraps: false,
             connections: Connections::Held(Arc::new(Pool::new(
@@ -410,6 +420,8 @@ impl HttpTransport {
     pub(crate) fn calling_through(ambient: Ambient) -> Self {
         Self {
             mode: Mode::Ambient,
+            #[cfg(feature = "operator-credential")]
+            operator_anchor: None,
             anchoring: None,
             presents_certificate: true,
             bootstraps: false,
@@ -531,6 +543,8 @@ impl HttpTransport {
             mode: Mode::Anchored,
             presents_certificate: identity.is_some(),
             bootstraps: false,
+            #[cfg(feature = "operator-credential")]
+            operator_anchor: None,
             anchoring: Some(Arc::new(Anchoring {
                 anchor,
                 identity,
@@ -563,6 +577,8 @@ impl HttpTransport {
             .is_some_and(|config| config.client_auth_cert_resolver.has_certs());
         Self {
             mode,
+            #[cfg(feature = "operator-credential")]
+            operator_anchor: None,
             anchoring: None,
             presents_certificate,
             bootstraps: false,
@@ -610,6 +626,12 @@ impl ClientTransport for HttpTransport {
                 crate::identified_refusal(request.headers(), request.extensions())
         {
             return Box::pin(std::future::ready(Err(refusal)));
+        }
+        #[cfg(feature = "operator-credential")]
+        if let Some(anchor) = &self.operator_anchor
+            && let Err(error) = anchor.live_chain(anchor::now_unix())
+        {
+            return Box::pin(std::future::ready(Err(error.into_error())));
         }
         // Before a presentation is handed on: an operator transport has no
         // anchoring to judge one by.
@@ -829,7 +851,7 @@ mod tests {
         params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
         let root = params.self_signed(&key).expect("root").pem();
         let anchor = ServerAnchor::from_pem(root.as_bytes()).expect("anchor");
-        HttpTransport::operator(&anchor, "spiffe://td/o/A/svc/peer")
+        HttpTransport::operator(&anchor, Some("spiffe://td/o/A/svc/peer"))
     }
 
     #[cfg(feature = "operator-credential")]

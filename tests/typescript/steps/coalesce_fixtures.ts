@@ -61,6 +61,8 @@ export function heldServer(
   let open!: () => void;
   let gate = new Promise<void>((resolve) => (open = resolve));
   let refusing = false;
+  const prompt = new Set<string>();
+  const refusedAtOnce = new Set<string>();
   const fetch: typeof globalThis.fetch = (input, init) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
     const signal = init?.signal ?? undefined;
@@ -75,9 +77,9 @@ export function heldServer(
       const abort = () => reject(new DOMException("The operation was aborted.", "AbortError"));
       if (signal?.aborted) return abort();
       signal?.addEventListener("abort", abort, { once: true });
-      void gate.then(() =>
+      void (prompt.has(method) ? Promise.resolve() : gate).then(() =>
         resolve(
-          refusing
+          refusing || refusedAtOnce.has(method)
             ? new Response(JSON.stringify({ code: "not_found", message: "no such day" }), {
                 status: 404,
                 headers: { "content-type": "application/json" },
@@ -95,6 +97,15 @@ export function heldServer(
     fetch,
     refuse() {
       refusing = true;
+    },
+    /** Answer requests of `method` without holding them. */
+    answerAtOnce(method: string) {
+      prompt.add(method);
+    },
+    /** Refuse requests of `method` without holding them. */
+    refuseAtOnce(method: string) {
+      prompt.add(method);
+      refusedAtOnce.add(method);
     },
     /** Let every held and future request answer. */
     release() {

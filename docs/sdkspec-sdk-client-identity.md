@@ -277,7 +277,7 @@ configuration, whose verifier holds the in-fleet rule.
   leaf again, for server authentication, to the anchor it set as `ca`
   (`anchored_with`, `presenting_with`) or to the identity's trust bundle
   (`ambient_with`), and `admit_chain` is shown that proven path alone, ending
-  at the root. A chain that does not prove is `PEER_IDENTITY_REFUSED` and the
+  at the root. A chain that does not prove is `PEER_ANCHOR_REFUSED` and the
   policy's chain check is not asked.
 - That proof verifies Ed25519 and ECDSA P-256 with SHA-256 certificate
   signatures only; a chain signed any other way (RSA, P-384) is refused, and

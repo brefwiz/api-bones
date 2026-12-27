@@ -8,11 +8,15 @@
 // holds nothing past the request: the entry is gone the moment the shared call
 // settles, so a later call always goes to the network (where a GET read may
 // still be answered 304 by the browser cache).
+//
+// A read already on the wire may predate a change, so it is not joined once
+// the reads are retired: by `retireReads`, or by a mutation finishing.
 
 import { clone, create, toBinary, type DescMessage, type DescMethodUnary, type MessageInitShape } from "@bufbuild/protobuf";
 import { base64Encode } from "@bufbuild/protobuf/wire";
 import { Code, ConnectError, type ContextValues, type Transport, type UnaryResponse } from "@connectrpc/connect";
 
+import { pageShared } from "./page-state.js";
 import type { GeneratedMethodPolicy } from "./policy.js";
 import { rpcIdentity } from "./retry.js";
 
@@ -21,6 +25,27 @@ interface Flight {
   readonly upstream: AbortController;
   callers: number;
   settled: boolean;
+}
+
+/** Counts retirements; part of every flight key, and one per page. */
+function readEpoch(): { value: number } {
+  return pageShared(
+    "read-epoch",
+    () => ({ value: 0 }),
+    (v): v is { value: number } => typeof (v as { value?: unknown } | undefined)?.value === "number",
+  );
+}
+
+/**
+ * Stop later reads from joining a request already on the wire: call it when
+ * something changed that such a request may not have seen, before asking
+ * again. Callers already waiting keep waiting for their answer. It applies to
+ * every transport on the page. A finished mutation sent through the same
+ * transport does this itself, so only a change learned of another way (a
+ * change notification, another tab, another client) needs the call.
+ */
+export function retireReads(): void {
+  readEpoch().value++;
 }
 
 /**
@@ -75,7 +100,9 @@ function copiedError(error: unknown): unknown {
  * Each caller receives its own copy of the answer or the error. A caller that aborts
  * leaves with `Canceled` while the others keep waiting; the shared request is
  * aborted only once every caller has left, and an aborted request is never
- * joined. Streams are passed through untouched.
+ * joined. A finished call to any other unary method, answered or failed,
+ * retires the reads on the wire (see `retireReads`). Streams are passed
+ * through untouched.
  */
 export function coalesceReads(
   transport: Transport,
@@ -94,7 +121,7 @@ export function coalesceReads(
       const who = identity();
       if (who === null) return null;
       const payload = toBinary(method.input, create(method.input, input));
-      return JSON.stringify([rpcIdentity(method), who, timeoutMs ?? null, callerHeaders(header), base64Encode(payload)]);
+      return JSON.stringify([readEpoch().value, rpcIdentity(method), who, timeoutMs ?? null, callerHeaders(header), base64Encode(payload)]);
     } catch {
       return null;
     }
@@ -108,11 +135,11 @@ export function coalesceReads(
     input: MessageInitShape<I>,
     contextValues?: ContextValues,
   ): Promise<UnaryResponse<I, O>> {
-    if (
-      contextValues !== undefined ||
-      signal?.aborted ||
-      !coalescibleRead(policyByRpc.get(rpcIdentity(method)))
-    ) {
+    if (!coalescibleRead(policyByRpc.get(rpcIdentity(method)))) {
+      // Failed or not, the call may have changed what a read on the wire saw.
+      return transport.unary(method, signal, timeoutMs, header, input, contextValues).finally(retireReads);
+    }
+    if (contextValues !== undefined || signal?.aborted) {
       return transport.unary(method, signal, timeoutMs, header, input, contextValues);
     }
     const key = keyOf(method, timeoutMs, header, input);

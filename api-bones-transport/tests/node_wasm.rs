@@ -1460,10 +1460,13 @@ async fn a_policy_cannot_admit_what_the_transport_refuses() {
         PEER_DESTINATION_REFUSED,
         ErrorCode::FailedPrecondition,
     );
-    for outcome in ["empty-chain", "not-bytes"] {
+    for (outcome, code) in [
+        ("empty-chain", PEER_ANCHOR_REFUSED),
+        ("not-bytes", PEER_IDENTITY_REFUSED),
+    ] {
         host.set("outcome", outcome);
         let error = failed_over(&transport, base).await;
-        assert_refused(&error, PEER_IDENTITY_REFUSED, ErrorCode::Unavailable);
+        assert_refused(&error, code, ErrorCode::Unavailable);
     }
     let error = failed_over(&transport, "http://policy.peer.test").await;
     assert_refused(
@@ -1712,10 +1715,14 @@ async fn an_ambient_policy_only_adds_refusals() {
     assert!(host.take().is_empty());
 
     // A chain the host does not verify or the core cannot read.
-    for outcome in ["verify", "empty-chain", "not-bytes"] {
+    for (outcome, code) in [
+        ("verify", PEER_IDENTITY_REFUSED),
+        ("empty-chain", PEER_ANCHOR_REFUSED),
+        ("not-bytes", PEER_IDENTITY_REFUSED),
+    ] {
         host.set("outcome", outcome);
         let error = failed_over(&transport, FLEET).await;
-        assert_refused(&error, PEER_IDENTITY_REFUSED, ErrorCode::Unavailable);
+        assert_refused(&error, code, ErrorCode::Unavailable);
     }
     assert!(refused.chains().is_empty());
 
@@ -1872,8 +1879,14 @@ async fn shows_only_the_proven_path(
             let verdict = get(&host.state(), "verdict")
                 .as_string()
                 .expect("the check refused");
-            assert!(verdict.contains(PEER_IDENTITY_REFUSED), "{verdict}");
-            assert_refused(&error, PEER_IDENTITY_REFUSED, ErrorCode::Unavailable);
+            // A chain with no proven path never reaches the policy.
+            let code = if asked.is_some() {
+                PEER_IDENTITY_REFUSED
+            } else {
+                PEER_ANCHOR_REFUSED
+            };
+            assert!(verdict.contains(code), "{verdict}");
+            assert_refused(&error, code, ErrorCode::Unavailable);
         }
         let expected: Vec<_> = asked.map(proven).into_iter().collect();
         assert_eq!(*policy.chains.lock().expect("unpoisoned"), expected);
@@ -1912,7 +1925,7 @@ async fn refuses_p384_by_name(
 ) {
     host.set("leaf", LEAF_P384);
     let error = failed_over(transport, base).await;
-    assert_refused(&error, PEER_IDENTITY_REFUSED, ErrorCode::Unavailable);
+    assert_refused(&error, PEER_ANCHOR_REFUSED, ErrorCode::Unavailable);
     let message = error.to_string();
     assert!(
         message.contains("takes Ed25519 and ECDSA P-256 with SHA-256 certificate signatures only"),
@@ -3465,7 +3478,7 @@ mod operator {
         let host = Host::install();
         host.set("leaf", LEAF_B);
         host.set("outcome", "chain");
-        let transport = HttpTransport::operator(&root_anchor(), ID_OF_B);
+        let transport = HttpTransport::operator(&root_anchor(), Some(ID_OF_B));
         let error = call_over(&transport, BASE, bearing())
             .await
             .expect_err("the host resets the call");
@@ -3502,7 +3515,7 @@ mod operator {
             ("spiffe://td/o/A/w", behind.as_str()),
         ] {
             host.set("leaf", leaf);
-            let transport = HttpTransport::operator(&root_anchor(), server_id);
+            let transport = HttpTransport::operator(&root_anchor(), Some(server_id));
             let error = call_over(&transport, BASE, bearing())
                 .await
                 .expect_err("refused");
@@ -3520,7 +3533,7 @@ mod operator {
             "an_operator_call_is_refused_before_the_host_for_any_other_credential_or_destination",
         );
         let host = Host::install();
-        let transport = HttpTransport::operator(&root_anchor(), ID_OF_B);
+        let transport = HttpTransport::operator(&root_anchor(), Some(ID_OF_B));
         let stated = stating_trust();
         for header in ["cookie", "brefwiz-relayed-credential", "x-csrf-token"] {
             let carrying = bearing().with_header(header, "opaque-test-value");
@@ -3544,13 +3557,13 @@ mod operator {
         for transport in [
             anchored(&[CA_A]),
             HttpTransport::ambient_with(Fixed::accepting(ID_OF_B)),
-            HttpTransport::operator(&root_anchor(), ID_OF_B),
+            HttpTransport::operator(&root_anchor(), Some(ID_OF_B)),
         ] {
             let stated = Stating(transport, ServerTrust::new(&root_anchor(), ID_OF_B));
             let error = refused_stating(&stated, BASE, bearing()).await;
             assert_eq!(error.code, ErrorCode::FailedPrecondition, "{error}");
         }
-        let transport = HttpTransport::operator(&root_anchor(), ID_OF_B);
+        let transport = HttpTransport::operator(&root_anchor(), Some(ID_OF_B));
         let error = call_over(&transport, "https://peer.example.com", bearing())
             .await
             .expect_err("refused");

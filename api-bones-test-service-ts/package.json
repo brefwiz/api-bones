@@ -29,8 +29,8 @@
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.16.0",
-    "@connectrpc/connect": "^2.0.0",
-    "@connectrpc/connect-node": "^2.0.0"
+    "@connectrpc/connect": "^2.3.0",
+    "@connectrpc/connect-node": "^2.3.0"
   },
   "peerDependencies": {
     "@brefwiz/api-bones-connect": ">=0.9.1"

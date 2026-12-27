@@ -145,7 +145,7 @@
 //!   within the root's path length, to the anchor it set as `ca` (an anchored
 //!   call) or to the trust bundle of its own identity (an ambient one). The
 //!   policy is shown that proven path alone; a chain that does not prove is
-//!   `PEER_IDENTITY_REFUSED`. The proof verifies Ed25519 and ECDSA P-256 with
+//!   `PEER_ANCHOR_REFUSED`. The proof verifies Ed25519 and ECDSA P-256 with
 //!   SHA-256 certificate signatures only: a policed call over a chain signed
 //!   any other way (RSA, P-384) is refused, and the refusal says so. A bundle
 //!   that is not a usable anchor is `UNUSABLE_ANCHOR`.
@@ -163,6 +163,8 @@
 //!   verification failure (`UNABLE_TO_VERIFY_LEAF_SIGNATURE`,
 //!   `SELF_SIGNED_CERT_IN_CHAIN`, `CERT_HAS_EXPIRED`, `ERR_TLS_CERT_*` and the
 //!   like): `PEER_IDENTITY_REFUSED`, `unavailable`;
+//! - a chain that does not prove to the anchor or, for an ambient policy, to
+//!   the identity's trust bundle: `PEER_ANCHOR_REFUSED`, `unavailable`;
 //! - `name === "AbortError"` or `"TimeoutError"`: `canceled`;
 //! - anything else: `unavailable` with the error's `message`.
 //!
@@ -330,7 +332,7 @@ impl From<Refusal> for Refused {
 impl From<Unproven> for Refused {
     fn from(unproven: Unproven) -> Self {
         Self {
-            refusal: Refusal::PeerIdentityRefused,
+            refusal: Refusal::PeerAnchorRefused,
             detail: Some(unproven.detail()),
         }
     }
@@ -517,6 +519,7 @@ impl AnchoredPeer {
         let unproven = Rc::new(Cell::new(None::<&'static str>));
         let why = Rc::clone(&unproven);
         let chain = Closure::<dyn Fn(JsValue) -> JsValue>::new(move |chain: JsValue| {
+            why.set(None);
             let der = der_of(&chain).ok();
             let admitted = der.as_deref().filter(|der| {
                 if !spiffe_ids.is_empty() {
@@ -546,7 +549,7 @@ impl AnchoredPeer {
                     counted.set(counted.get().saturating_add(1));
                     return text(&format!(
                         "{}: {}",
-                        identity::PEER_IDENTITY_REFUSED,
+                        unproven.refusal.code(),
                         unproven.stated(&want)
                     ));
                 }
@@ -601,7 +604,7 @@ impl AnchoredPeer {
 fn operator_admits(
     chain: &[Vec<u8>],
     anchor: &ServerAnchor,
-    server_id: &str,
+    server_id: Option<&str>,
     host: &str,
 ) -> Result<(), Refused> {
     // States why a chain does not verify at all.
@@ -627,7 +630,7 @@ fn operator_admits(
 #[cfg(feature = "operator-credential")]
 impl AnchoredPeer {
     /// The checks of an operator's peer: the chain check is the operator rule.
-    fn operator(host: &str, server_id: Arc<str>, anchor: ServerAnchor) -> Self {
+    fn operator(host: &str, server_id: Option<Arc<str>>, anchor: ServerAnchor) -> Self {
         let mut peer = Self::new(
             host,
             Arc::default(),
@@ -642,7 +645,7 @@ impl AnchoredPeer {
         peer.chain = Closure::<dyn Fn(JsValue) -> JsValue>::new(move |chain: JsValue| {
             let admitted = der_of(&chain)
                 .map_err(Refused::from)
-                .and_then(|der| operator_admits(&der, &anchor, &server_id, &host));
+                .and_then(|der| operator_admits(&der, &anchor, server_id.as_deref(), &host));
             match admitted {
                 Ok(()) => JsValue::UNDEFINED,
                 Err(refused) => {
@@ -650,8 +653,8 @@ impl AnchoredPeer {
                     counted.set(counted.get().saturating_add(1));
                     text(&format!(
                         "{}: {}",
-                        identity::PEER_IDENTITY_REFUSED,
-                        refused.stated(&server_id)
+                        refused.refusal.code(),
+                        refused.stated(server_id.as_deref().unwrap_or(&host))
                     ))
                 }
             }
@@ -710,7 +713,7 @@ impl Drop for Policing {
 /// opened under another rule serves them, nor theirs another.
 #[cfg(feature = "operator-credential")]
 pub(crate) struct Operator {
-    server_id: Arc<str>,
+    server_id: Option<Arc<str>>,
     /// Unique among the policed transports of this module instance.
     id: u64,
     peers: SendWrapper<RefCell<AnchoredPeers>>,
@@ -718,12 +721,17 @@ pub(crate) struct Operator {
 
 #[cfg(feature = "operator-credential")]
 impl Operator {
-    pub(crate) fn new(server_id: &str) -> Self {
+    pub(crate) fn new(server_id: Option<&str>) -> Self {
         Self {
-            server_id: Arc::from(server_id),
+            server_id: server_id.map(Arc::from),
             id: next_policy_id(),
             peers: SendWrapper::new(RefCell::default()),
         }
+    }
+
+    /// The SPIFFE ID as the caller stated it.
+    pub(crate) fn server_id(&self) -> Option<&str> {
+        self.server_id.as_deref()
     }
 
     /// The exchange owner of these calls, under the module's `owner`.
@@ -737,7 +745,7 @@ impl Operator {
         Rc::clone(self.peers.borrow_mut().entry(key).or_insert_with(|| {
             Rc::new(AnchoredPeer::operator(
                 &target.host,
-                Arc::clone(&self.server_id),
+                self.server_id.clone(),
                 anchor.clone(),
             ))
         }))
@@ -1544,9 +1552,8 @@ impl Target {
             .ok_or_else(|| ConnectError::invalid_argument("the base URL names no host"))?
             .trim_matches(['[', ']'])
             .to_owned();
-        let port = uri
-            .port_u16()
-            .unwrap_or(if scheme == "https" { 443 } else { 80 });
+        let port = crate::dialed_port(uri, if scheme == "https" { 443 } else { 80 })
+            .ok_or_else(|| ConnectError::invalid_argument("the base URL states no port number"))?;
         Ok(Self { scheme, host, port })
     }
 
@@ -1973,13 +1980,15 @@ fn anchored_error(
         return unadmitted(refused.into_error("the peer was refused by the caller's peer policy"));
     }
     if peer.expects_identity && peer.chain_refusals.get() > before.0 {
-        return unadmitted(
-            Refusal::PeerIdentityRefused.into_error(
-                peer.unproven
-                    .get()
-                    .unwrap_or("the peer did not present the expected identity"),
+        // A detail is stated by an unproven chain alone.
+        let (refusal, detail) = peer.unproven.get().map_or(
+            (
+                Refusal::PeerIdentityRefused,
+                "the peer did not present the expected identity",
             ),
+            |detail| (Refusal::PeerAnchorRefused, detail),
         );
+        return unadmitted(refusal.into_error(detail));
     }
     if peer.chain_refusals.get() > before.0
         || code

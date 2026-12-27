@@ -9,6 +9,10 @@
 //! before. The table keeps a flight only while it is in flight; there is no
 //! cache behind it and nothing to configure.
 //!
+//! A read on the wire may have been answered before a change, so it is not
+//! joined once the reads are retired: by [`retire_reads`], or by a write of
+//! this process finishing. Callers already waiting keep their answer.
+//!
 //! A call is shared only with calls of the same server: the origin the env is
 //! bound to is part of what two calls must agree on, and an env bound to none
 //! shares nothing. An env derived with another credential source, trust, client
@@ -28,6 +32,7 @@
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Poll, Waker};
 use std::time::Duration;
@@ -336,6 +341,38 @@ impl Caller {
     }
 }
 
+/// Counts retirements; part of every key, and one per process.
+static READ_EPOCH: AtomicU64 = AtomicU64::new(0);
+
+/// Stops later reads from joining a request already on the wire: call it when
+/// something changed that such a request may not have seen, before asking
+/// again. Callers already waiting keep waiting for their answer. It applies to
+/// every env of the process.
+///
+/// A write made through [`Call::unary`] or [`Call::batch`] does this itself
+/// when it ends, so only a change learned of another way (a change
+/// notification, another client) needs the call.
+pub fn retire_reads() {
+    READ_EPOCH.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Retires the reads on the wire when dropped.
+pub(super) struct RetireOnEnd;
+
+impl Drop for RetireOnEnd {
+    fn drop(&mut self) {
+        retire_reads();
+    }
+}
+
+/// Held for as long as a call of `idempotency` runs: a call that is no read
+/// may have changed what a read on the wire saw, however it ends (answered,
+/// failed or abandoned).
+pub(super) fn retiring(idempotency: Idempotency) -> Option<RetireOnEnd> {
+    // Lazy: a guard built and discarded would retire on drop.
+    (idempotency != Idempotency::NoSideEffects).then(|| RetireOnEnd)
+}
+
 /// What two calls must agree on to share one request.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) struct Key {
@@ -350,6 +387,8 @@ pub(super) struct Key {
     who: Who,
     /// The server the call is made to.
     origin: Arc<str>,
+    /// The retirements before this call: see [`retire_reads`].
+    epoch: u64,
 }
 
 impl Key {
@@ -399,6 +438,7 @@ impl Key {
             budget,
             who,
             origin,
+            epoch: READ_EPOCH.load(Ordering::SeqCst),
         }
     }
 }
@@ -1276,6 +1316,40 @@ mod tests {
         .await;
         assert_eq!(a.expect("answered"), b.expect("answered"));
         assert_eq!(probe.started(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_key_made_after_a_write_or_a_retirement_is_another_one() {
+        let who = Who::of(Some(&ada()), || None).expect("ada is named");
+        let key = || {
+            Key::with_headers(
+                "acme.v1.Widgets/GetWidget".to_owned(),
+                b"w1".to_vec(),
+                Vec::new(),
+                Duration::from_secs(30),
+                who.clone(),
+                Arc::from("https://widgets.example/"),
+            )
+        };
+        let before = key();
+        drop(retiring(Idempotency::NoSideEffects));
+        assert!(key() == before, "a read retired the reads on the wire");
+        for write in [Idempotency::Idempotent, Idempotency::Unspecified] {
+            let before = key();
+            drop(retiring(write));
+            assert!(key() != before, "a write left the reads on the wire");
+        }
+        let before = key();
+        retire_reads();
+        assert!(key() != before, "retire_reads left the reads on the wire");
+        let before = key();
+        let batch = CallEnv::anonymous()
+            .call(SERVICE, "UpdateWidgetParts")
+            .batch(Idempotency::Idempotent, |_| async {
+                Ok::<_, ConnectError>(vec![Ok(1_u32)])
+            });
+        batch.next().await.expect("a chunk");
+        assert!(key() != before, "a batch write left the reads on the wire");
     }
 
     #[test]

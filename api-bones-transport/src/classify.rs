@@ -146,14 +146,17 @@ impl TransportError {
         )
     }
 
-    /// The typed refusal this failure carries, when the connector refused the
-    /// peer itself (an anchored peer's destination or chain): it reaches the
-    /// caller as it is, not wrapped as a transport failure.
+    /// The refusal this failure carries, when the connector refused the peer
+    /// itself, typed (an anchored peer's destination or chain) or as this
+    /// client's own verdict (an operator's SPIFFE ID that is not exact): it
+    /// reaches the caller as it is, not wrapped as a transport failure.
     pub(crate) fn refusal(&self) -> Option<connectrpc::ConnectError> {
         self.source
             .downcast_ref::<connectrpc::ConnectError>()
             .filter(|error| {
-                api_bones::connect::error_info(error).is_some_and(|info| info.emitter == "bones")
+                api_bones::connect::is_local_peer_refusal(error)
+                    || api_bones::connect::error_info(error)
+                        .is_some_and(|info| info.emitter == "bones")
             })
             .cloned()
     }

@@ -128,6 +128,7 @@ ci-wasm-test: ## Run the api-bones-rt, fetch-transport and SDK wasm-bindgen-test
 	$(start_wasm_test_server) \
 	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-rt --test wasm && \
 	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-transport --test fetch_wasm && \
+	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-transport --features operator-wasm --lib && \
 	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-sdk --features wasm --test call_wasm && \
 	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-sdk --features wasm,testkit --test call_wasm -- relay::
 
@@ -476,6 +477,7 @@ e2e-contract-rust: ## The Gherkin contracts of api-bones-contract-rust (gate-e2e
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_stream_keepalive
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_fleet_connect_bound
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_anchored_peer
+	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_operator_peer
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_ambient_peer
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_root_store
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_pagination
@@ -859,7 +861,7 @@ ts-test: ts-types-generate ## Test TypeScript packages
 	@set -e; for pkg in $(TS_TEST_PACKAGES); do \
 		echo "==> test $$pkg"; \
 		log=$$(mktemp); rcf=$$(mktemp); \
-		{ ( cd $$pkg && if [ -f install-runtime.mjs ]; then node install-runtime.mjs; else npm install --no-audit --no-fund; fi && BREFWIZ_SDK_EVIDENCE="$$(mktemp -d)" FAULT_PEER="$(abspath $(or $(CARGO_TARGET_DIR),target))/debug/fault-peer" npm run test&& npm run --if-present test:bare-host ) 2>&1 && rc=0 || rc=$$?; echo $$rc > "$$rcf"; } | tee "$$log"; \
+		{ ( cd $$pkg && if [ -f install-runtime.mjs ]; then node install-runtime.mjs; else npm install --no-audit --no-fund; fi && export BREFWIZ_SDK_EVIDENCE="$$(mktemp -d)" FAULT_PEER="$(abspath $(or $(CARGO_TARGET_DIR),target))/debug/fault-peer" && npm run test && npm run --if-present test:bare-host ) 2>&1 && rc=0 || rc=$$?; echo $$rc > "$$rcf"; } | tee "$$log"; \
 		rc=$$(cat "$$rcf"); rm -f "$$rcf"; \
 		if [ "$$rc" = 0 ]; then \
 			rm -f "$$log"; \

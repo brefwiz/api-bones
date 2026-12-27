@@ -150,6 +150,8 @@ pub mod identity;
 pub mod identity;
 #[cfg(all(target_arch = "wasm32", feature = "node-exchange"))]
 mod node;
+#[cfg(all(target_arch = "wasm32", feature = "operator-wasm"))]
+mod operator_wasm;
 #[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
 mod path;
 #[cfg(not(target_arch = "wasm32"))]
@@ -270,8 +272,76 @@ pub(crate) fn identified_refusal(
     })
 }
 
+/// The refusal of an operator whose SPIFFE ID is not exact: `spiffe://`, a
+/// trust domain of `a-z 0-9 . _ -`, then path segments of
+/// `A-Z a-z 0-9 . _ -`, none of them empty, `.` or `..`.
+#[cfg(all(
+    feature = "operator-credential",
+    any(not(target_arch = "wasm32"), feature = "node-exchange")
+))]
+pub(crate) fn refuse_operator_id(server_id: &str) -> Option<connectrpc::ConnectError> {
+    let plain = |byte: u8| byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-');
+    let exact = server_id.len() <= 2048
+        && server_id.strip_prefix("spiffe://").is_some_and(|rest| {
+            let mut parts = rest.split('/');
+            parts.next().is_some_and(|domain| {
+                !domain.is_empty() && domain.bytes().all(|b| b.is_ascii_lowercase() || plain(b))
+            }) && parts.all(|segment| {
+                !matches!(segment, "" | "." | "..")
+                    && segment.bytes().all(|b| b.is_ascii_alphabetic() || plain(b))
+            })
+        });
+    (!exact).then(|| {
+        connectrpc::ConnectError::failed_precondition("an operator's peer is one exact SPIFFE ID")
+            .with_source(api_bones::connect::LocalPeerRefusal::new())
+    })
+}
+
+/// The port `uri` is dialed on: `default` when it states none, and `None` when
+/// it states one that is no port number.
+#[cfg(any(not(target_arch = "wasm32"), feature = "node-exchange"))]
+pub(crate) fn dialed_port(uri: &http::Uri, default: u16) -> Option<u16> {
+    if let Some(port) = uri.port_u16() {
+        return Some(port);
+    }
+    let authority = uri.authority().map_or("", http::uri::Authority::as_str);
+    let host_and_port = authority.rsplit('@').next().unwrap_or(authority);
+    let after_host = host_and_port
+        .rsplit_once(']')
+        .map_or(host_and_port, |(_, rest)| rest);
+    (!after_host.contains(':')).then_some(default)
+}
+
+/// Whether `authority` is a host name, not an address, with no port or one in
+/// 1 to 65535. A last label that is decimal or `0x` hexadecimal makes a host
+/// an address to a URL parser.
+#[cfg(all(
+    feature = "operator-credential",
+    any(not(target_arch = "wasm32"), feature = "node-exchange")
+))]
+fn names_a_host(authority: &str) -> bool {
+    let (host, port) = authority
+        .split_once(':')
+        .map_or((authority, None), |(host, port)| (host, Some(port)));
+    let port_admitted = port.is_none_or(|port| {
+        port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok_and(|port| port != 0)
+    });
+    let last = host
+        .trim_end_matches('.')
+        .rsplit('.')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let numeric = last.bytes().all(|b| b.is_ascii_digit())
+        || last
+            .strip_prefix("0x")
+            .is_some_and(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()));
+    !host.is_empty() && !host.starts_with('[') && !numeric && port_admitted
+}
+
 /// Refuses a URI that is not `https`, without userinfo, to a workload of the
-/// fleet: the one destination of an operator's call.
+/// fleet named by host name, with no port or one in 1 to 65535: the one
+/// destination of an operator's call.
 #[cfg(all(
     feature = "operator-credential",
     any(not(target_arch = "wasm32"), feature = "node-exchange")
@@ -281,9 +351,10 @@ pub(crate) fn refuse_operator_url(uri: &http::Uri) -> Option<connectrpc::Connect
     if let Err(refusal) = anchor::check_anchored_url(uri.scheme_str().unwrap_or(""), authority) {
         return Some(refusal.into_error("an operator reaches a peer over https without userinfo"));
     }
-    let in_fleet = uri
-        .host()
-        .is_some_and(|host| identity::in_fleet_label(&host.to_ascii_lowercase()).is_some());
+    let in_fleet = names_a_host(authority)
+        && uri
+            .host()
+            .is_some_and(|host| identity::in_fleet_label(&host.to_ascii_lowercase()).is_some());
     (!in_fleet).then(|| {
         identity::Refusal::PeerDestinationRefused
             .into_error("an operator transport reaches a workload of the fleet alone")

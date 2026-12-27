@@ -40,6 +40,9 @@ ambient = ["dep:quorumauth-spiffe-client"]
 # workload never turns it on. On wasm32 it needs `node-exchange` and adds
 # `ServerTrust`, which the SDK states per request.
 operator-credential = []
+# The operator rule as exports for a JavaScript host under Node. On only in the
+# module `@brefwiz/api-bones-connect` builds from this crate for it.
+operator-wasm = ["node-exchange", "operator-credential"]
 
 # Depends on api-bones only for `Reach`, a plain enum with no dependencies
 # (default features off), and not on api-bones-connect.

@@ -184,7 +184,7 @@ only, so browser bundles never see `node:http2`):
   and proves the leaf again, for server authentication and within the root's
   path length, to the anchor Rust set as `ca` (an anchored call) or to the
   trust bundle of the identity (an ambient one). The policy is shown that
-  proven path alone; a chain that does not prove is `PEER_IDENTITY_REFUSED`.
+  proven path alone; a chain that does not prove is `PEER_ANCHOR_REFUSED`.
 - The proof verifies Ed25519 and ECDSA P-256 with SHA-256 certificate
   signatures only. A policed call over a chain signed any other way (RSA,
   P-384) is refused, and the refusal says so. A bundle that is not a usable
