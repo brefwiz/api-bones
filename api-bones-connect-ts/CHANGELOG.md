@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- A shared read refused for rate limiting rejects each caller with a `RateLimitedError` carrying `retryAfterMs`, not a plain `ConnectError`.
 - Every JavaScript entry point can be required from CommonJS: the `exports` map names a `default` condition, so a CommonJS loader no longer fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`. Requiring the package needs a Node version with `require(esm)` (20.19, 22.12 or later).
 - The Node transport no longer replays a call whose connection wrote the request and then failed with `EPIPE`. A destroyed TLS socket read as never handshaken, which marked the request as not delivered and replayed it whatever its declared idempotency; the handshake is now recorded while the socket lives.
 - `PagedClient` types a method as a list only when it takes a `PageRequest` and answers a `PageResponse` with exactly one repeated field, so a write that returns a list keeps its own signature.

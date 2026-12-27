@@ -17,6 +17,7 @@ import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { After, Before, Given, Then, When, World } from "@cucumber/cucumber";
 
 import { configureConnectTransport, createPlatformClient, retireReads } from "@brefwiz/api-bones-connect/web";
+import { RateLimitedError } from "@brefwiz/api-bones-connect/retry";
 import { contractRegistry } from "@brefwiz/api-bones-test-service";
 
 import { abortSoon, heldServer, settle } from "./coalesce_fixtures.ts";
@@ -122,6 +123,13 @@ Given("a client that knows no caller, whose server holds its answers", function 
 Given("the server will refuse the widget {string} as not found", function (this: CoalesceWorld, _id: string) {
   this.coalesceServer.refuse();
 });
+
+Given(
+  "the server will refuse the widget {string} as rate limited for {int} seconds",
+  function (this: CoalesceWorld, _id: string, seconds: number) {
+    this.coalesceServer.throttle(seconds);
+  },
+);
 
 Given(
   /^(?:the caller|"([^"]*)") has a (read|write) of the widget "([^"]*)" on the wire$/,
@@ -249,6 +257,21 @@ Then("both reads failed as not found, each with its own copy of the error", asyn
   assert.equal(second.code, Code.NotFound);
   assert.notEqual(first.error, second.error, "both readers hold the same error object");
 });
+
+Then(
+  "both reads failed as rate limited for {int} ms, each with its own copy of the error",
+  async function (this: CoalesceWorld, waitMs: number) {
+    const first = await this.coalesceOnWire[0];
+    const second = this.coalesceAnswer;
+    assert.ok(!first.ok && second !== undefined && !second.ok, "a read succeeded");
+    for (const { error } of [first, second]) {
+      assert.ok(error instanceof RateLimitedError, `not a rate limit: ${error.message}`);
+      assert.equal(error.retryAfterMs, waitMs);
+      assert.equal(error.code, Code.ResourceExhausted);
+    }
+    assert.notEqual(first.error, second.error, "both readers hold the same error object");
+  },
+);
 
 Then("that read was cancelled", function (this: CoalesceWorld) {
   const answer = this.coalesceAnswer;

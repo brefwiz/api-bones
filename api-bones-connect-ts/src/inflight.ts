@@ -18,7 +18,7 @@ import { Code, ConnectError, type ContextValues, type Transport, type UnaryRespo
 
 import { pageShared } from "./page-state.js";
 import type { GeneratedMethodPolicy } from "./policy.js";
-import { rpcIdentity } from "./retry.js";
+import { RateLimitedError, rpcIdentity } from "./retry.js";
 
 interface Flight {
   readonly response: Promise<UnaryResponse<DescMessage, DescMessage>>;
@@ -81,6 +81,9 @@ function copied<I extends DescMessage, O extends DescMessage>(response: UnaryRes
 
 function copiedError(error: unknown): unknown {
   if (!(error instanceof ConnectError)) return error;
+  if (error instanceof RateLimitedError) {
+    return new RateLimitedError(error.retryAfterMs, copiedError(error.cause) as ConnectError);
+  }
   const copy = new ConnectError(error.rawMessage, error.code, new Headers(error.metadata), undefined, error.cause);
   copy.details = [...error.details];
   return copy;
@@ -135,15 +138,11 @@ export function coalesceReads(
     input: MessageInitShape<I>,
     contextValues?: ContextValues,
   ): Promise<UnaryResponse<I, O>> {
-    if (!coalescibleRead(policyByRpc.get(rpcIdentity(method)))) {
-      // Failed or not, the call may have changed what a read on the wire saw.
-      return transport.unary(method, signal, timeoutMs, header, input, contextValues).finally(retireReads);
-    }
-    if (contextValues !== undefined || signal?.aborted) {
-      return transport.unary(method, signal, timeoutMs, header, input, contextValues);
-    }
-    const key = keyOf(method, timeoutMs, header, input);
-    if (key === null) return transport.unary(method, signal, timeoutMs, header, input, contextValues);
+    const alone = () => transport.unary(method, signal, timeoutMs, header, input, contextValues);
+    // Failed or not, a call that is not a shared read may have changed what a read on the wire saw.
+    if (!coalescibleRead(policyByRpc.get(rpcIdentity(method)))) return alone().finally(retireReads);
+    const key = contextValues === undefined && !signal?.aborted ? keyOf(method, timeoutMs, header, input) : null;
+    if (key === null) return alone();
 
     let flight = flights.get(key);
     if (!flight) {
@@ -172,29 +171,26 @@ export function coalesceReads(
     const shared = joined.response as unknown as Promise<UnaryResponse<I, O>>;
 
     return new Promise<UnaryResponse<I, O>>((resolve, reject) => {
-      let left = false;
+      // Added with `once`, and only ever on a signal that exists.
       const onAbort = () => {
-        if (left || !signal) return;
-        left = true;
+        const aborted = signal as AbortSignal;
         joined.callers--;
         if (joined.callers === 0 && !joined.settled) {
           if (flights.get(key) === joined) flights.delete(key);
-          joined.upstream.abort(signal.reason);
+          joined.upstream.abort(aborted.reason);
         }
-        reject(canceled(signal));
+        reject(canceled(aborted));
       };
       signal?.addEventListener("abort", onAbort, { once: true });
+      // After an abort the promise is already rejected, so settling it again changes nothing.
+      const stopListening = () => signal?.removeEventListener("abort", onAbort);
       shared.then(
         (response) => {
-          if (left) return;
-          left = true;
-          signal?.removeEventListener("abort", onAbort);
+          stopListening();
           resolve(copied(response));
         },
         (error: unknown) => {
-          if (left) return;
-          left = true;
-          signal?.removeEventListener("abort", onAbort);
+          stopListening();
           reject(copiedError(error));
         },
       );
