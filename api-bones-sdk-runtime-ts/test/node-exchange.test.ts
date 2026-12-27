@@ -909,6 +909,35 @@ describe("releasing an owner", () => {
     }
   });
 
+  it("lets a call still waiting on its dial finish, and serves the next one from a new session", async () => {
+    const peer = await answering();
+    try {
+      const pending = host.exchange(request(peer.port));
+      host.exchange.release("module-a");
+      expect(await read((await pending).body)).toBe("ok");
+      await settled(() => peer.closed() === 1);
+      await read((await host.exchange(request(peer.port))).body);
+      expect(peer.sessions.length).toBe(2);
+    } finally {
+      await peer.stop();
+    }
+  });
+
+  it("lets a call still waiting on its dial finish when a newer generation replaces its connection", async () => {
+    const peer = await answering();
+    try {
+      const older = host.exchange(request(peer.port, { generation: 1 }));
+      const newer = host.exchange(request(peer.port, { generation: 2 }));
+      expect(await read((await older).body)).toBe("ok");
+      expect(await read((await newer).body)).toBe("ok");
+      await settled(() => peer.closed() === 1);
+      await read((await host.exchange(request(peer.port, { generation: 2 }))).body);
+      expect(peer.sessions.length).toBe(2);
+    } finally {
+      await peer.stop();
+    }
+  });
+
   it("cannot be replaced on the exchange", () => {
     expect(Object.isFrozen(host.exchange)).toBe(true);
     expect(host.exchange.keysPeers).toBe(true);
@@ -1408,6 +1437,80 @@ describe("the exchange over TLS", () => {
       });
       expect(await read((await host.exchange(named)).body)).toBe("secure");
     } finally {
+      await peer.stop();
+    }
+  });
+
+  it("closes a released connection still dialing once its last waiting call gave up", async () => {
+    let accepted = 0;
+    let closed = 0;
+    const server = net.createServer((socket) => {
+      accepted += 1;
+      socket.on("error", () => undefined);
+      // Reads the handshake and never answers it.
+      socket.resume();
+      socket.once("close", () => {
+        closed += 1;
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as AddressInfo;
+    try {
+      const abort = new AbortController();
+      const pending = host.exchange(tlsRequest(port, { ca, cert: null, key: null }, { peerAdmissible: () => undefined, signal: abort.signal }));
+      pending.catch(() => undefined);
+      await within(5000, () => accepted === 1);
+      host.exchange.release("module-a");
+      await new Promise((resolve) => globalThis.setTimeout(resolve, 25));
+      expect(closed).toBe(0);
+      abort.abort();
+      await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+      await within(5000, () => closed === 1);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("survives a release during the handshake when the peer's flight arrives before the connection has ended", async () => {
+    const peer = await secure();
+    const uncaught = vi.fn();
+    process.on("uncaughtException", uncaught);
+    const connect = vi.spyOn(net.Socket.prototype, "connect");
+    try {
+      const abort = new AbortController();
+      const pending = host.exchange(tlsRequest(peer.port, { ca, cert: null, key: null }, { peerAdmissible: () => undefined, signal: abort.signal }));
+      const outcome = pending.then(
+        () => "answered",
+        () => "rejected",
+      );
+      const tcp = connect.mock.contexts[0] as Socket;
+      connect.mockRestore();
+      const emit = Reflect.get(net.Socket.prototype, "emit") as (...args: unknown[]) => boolean;
+      // The first bytes are the server's flight, which TLS answers with a write. They are handed on
+      // after the release ended the TLS side and before the TCP socket finished its own end.
+      await new Promise<void>((resolve) => {
+        tcp.emit = (event: string | symbol, ...args: unknown[]): boolean => {
+          if (event !== "data") return emit.call(tcp, event, ...args);
+          Reflect.deleteProperty(tcp, "emit");
+          // A released connection closes once no call waits on its dial.
+          host.exchange.release("module-a");
+          abort.abort();
+          void outcome.then(() =>
+            process.nextTick(() => {
+              expect.soft(tcp.writableEnded).toBe(true);
+              expect.soft(tcp.writableFinished).toBe(false);
+              tcp.emit("data", args[0] as Buffer);
+              resolve();
+            }),
+          );
+          return true;
+        };
+      });
+      expect(uncaught).not.toHaveBeenCalled();
+      expect(await outcome).toBe("rejected");
+    } finally {
+      connect.mockRestore();
+      process.off("uncaughtException", uncaught);
       await peer.stop();
     }
   });

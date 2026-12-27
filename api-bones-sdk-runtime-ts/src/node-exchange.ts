@@ -188,6 +188,24 @@ interface Entry {
   readonly socket: SocketState | null;
   /** Calls that hold the session open for the process: connecting, or a stream read from. */
   active: number;
+  /** Calls that picked the connection and still wait for their answer's head. */
+  waiting: number;
+  /** No further call picks it. */
+  retired: boolean;
+}
+
+/**
+ * Closes a retired connection once no call waits for its answer's head on it; open streams finish.
+ * A close sends GOAWAY ahead of a request still queued, which the peer then refuses.
+ */
+function drain(entry: Entry): void {
+  if (entry.retired && entry.waiting === 0) entry.session.close();
+}
+
+/** Takes `entry` out of service without failing a call that already picked it. */
+function retire(entry: Entry): void {
+  entry.retired = true;
+  drain(entry);
 }
 
 interface Group {
@@ -258,7 +276,13 @@ function carrier(tcp: net.Socket): Duplex {
       if (tcp.writableEnded) return done();
       tcp.write(chunk, (error) => done(error ? (tcp.errored ?? error) : null));
     },
-    final: (done) => void tcp.end(() => done()),
+    final: (done) => {
+      // TLS is ending. Bytes it reads now can make it write, as a handshake does, and Node aborts the
+      // process on a TLS write during its shutdown: what still arrives is dropped, up to the peer's end.
+      stream.removeAllListeners("data");
+      stream.resume();
+      tcp.end(() => done());
+    },
     destroy: (error, done) => {
       tcp.destroy();
       done(error);
@@ -524,7 +548,7 @@ function open(request: ExchangeRequest): Entry {
     toldToGoAway.add(session);
     if (code !== http2.constants.NGHTTP2_NO_ERROR) failedByPeer.add(session);
   });
-  return { generation: request.generation, session, ready, socket: state, active: 0 };
+  return { generation: request.generation, session, ready, socket: state, active: 0, waiting: 0, retired: false };
 }
 
 function outgoing(request: ExchangeRequest): http2.OutgoingHttpHeaders {
@@ -891,9 +915,9 @@ export function createNodeExchange(): NodeExchange {
       group.newest = request.generation;
       for (const [name, older] of group.entries) {
         if (older.generation >= group.newest) continue;
-        // Closing lets the calls in flight finish; no new call is served from it.
+        // The calls in flight finish on it; no new call is served from it.
         group.entries.delete(name);
-        older.session.close();
+        retire(older);
       }
     }
     const name = `${request.generation}:${materialOf(request.connect)}`;
@@ -918,8 +942,8 @@ export function createNodeExchange(): NodeExchange {
     for (const [key, group] of groups) {
       if (group.owner !== owner) continue;
       groups.delete(key);
-      // Closing lets the calls in flight finish.
-      for (const entry of group.entries.values()) entry.session.close();
+      // The calls in flight finish, those still waiting on a dial included.
+      for (const entry of group.entries.values()) retire(entry);
     }
   }
 
@@ -928,6 +952,7 @@ export function createNodeExchange(): NodeExchange {
     const { entry, pooled, reused, forget } = sessionFor(request);
     const attempt: Attempt = { socket: entry.socket, reused, sent: false, headed: false };
     const hold = retain(request, entry);
+    entry.waiting += 1;
     try {
       await until(entry.ready, request.signal, () => {
         const wire = wireOf(attempt);
@@ -944,10 +969,13 @@ export function createNodeExchange(): NodeExchange {
       else if ((error as { neverRan?: boolean }).neverRan === true) {
         // No later call is served from this connection; the calls on it finish.
         forget();
-        entry.session.close();
+        retire(entry);
       }
       // A failure of the stream already states its facts; one before the stream states them here.
       throw error instanceof Error && "wire" in error ? error : stating(error, wireOf(attempt));
+    } finally {
+      entry.waiting -= 1;
+      drain(entry);
     }
   };
   // Frozen: what is installed in the slot, `release` included, cannot be replaced.
