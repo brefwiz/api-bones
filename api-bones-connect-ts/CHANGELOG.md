@@ -17,6 +17,7 @@
 
 ### Changed
 
+- **BREAKING** `operatorPeer` with a `serverId` admits only a server whose leaf carries exactly that SPIFFE ID, signed directly by a root of the bundle. A certificate that names the host of the base URL without that ID is `PEER_IDENTITY_REFUSED`. Omit `serverId` to admit a server by its host name.
 - **BREAKING** The `@connectrpc/connect` peer floor rises from `^2.0.0` to `^2.3.0`, and `@connectrpc/connect-node` and `@connectrpc/connect-web` are declared as optional peers at `^2.3.0`: a consumer on an older Connect must upgrade.
 - **BREAKING** `@brefwiz/spiffe-client` (`>=0.46.0`, unchanged) is an optional peer, so it is no longer installed automatically. Only the `./node` entry imports it: a `./node` consumer that relied on the automatic install must declare `@brefwiz/spiffe-client` in its own `package.json`. The `.`, `./retry`, `./web` and `./core` entries install and run without it.
 - The error decoders no longer import the encoders: argument bounds live in their own module and the wire writers apart from the wire reader, and the argument-free `ErrorInfo` encoder a third module, so a client that only decodes errors carries none of them, and a page whose eager chunk stamps a batch error shares no module with the lazily loaded error renderer. The package exports are unchanged.

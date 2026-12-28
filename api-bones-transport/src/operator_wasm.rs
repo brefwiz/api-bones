@@ -426,13 +426,17 @@ WEWFEnBjmKVGFAIgPWtriNCQvbuDcP5A9OfC/4iIQfPxLK3thjt269V50to=
     }
 
     #[wasm_bindgen_test]
-    fn a_chain_is_admitted_by_name_or_by_server_id() {
+    fn a_server_id_alone_admits_a_chain_where_given_and_the_host_name_where_not() {
         let verify = root_signature();
         assert_eq!(judged("peer.ns.svc.", None, &verify), None);
         assert_eq!(judged("other.ns.svc", Some(PEER_ID), &verify), None);
-        for server_id in [None, Some("spiffe://td/o/A/svc/other")] {
+        for (host, server_id) in [
+            ("other.ns.svc", None),
+            ("other.ns.svc", Some("spiffe://td/o/A/svc/other")),
+            ("peer.ns.svc", Some("spiffe://td/o/A/svc/other")),
+        ] {
             assert_refused(
-                judged("other.ns.svc", server_id, &verify),
+                judged(host, server_id, &verify),
                 Refusal::PeerIdentityRefused,
             );
         }

@@ -151,11 +151,12 @@ fn key_usage_admits(certificate: &[u8], usage: fn(&KeyUsage) -> bool) -> bool {
         .unwrap_or(false)
 }
 
-/// Whether a chain already proven to `anchor` is an operator's peer: the leaf
-/// names `server_name` and a path to the anchor passes no intermediate that
-/// names a SPIFFE ID, or `server_id` is given, the leaf's one URI
-/// subjectAltName is it and a root of the anchor signed it directly. A CA of a workload trust domain
-/// therefore cannot vouch for the host by name.
+/// Whether a chain already proven to `anchor` is an operator's peer. With a
+/// `server_id`, the leaf's one URI subjectAltName is it and a root of the
+/// anchor signed it directly; a name of the host admits nothing. With none, the
+/// leaf names `server_name` and a path to the anchor passes no intermediate
+/// that names a SPIFFE ID, so a CA of a workload trust domain cannot vouch for
+/// the host by name.
 #[cfg(feature = "operator-credential")]
 pub(crate) fn names_operator_peer(
     presented: &[Vec<u8>],
@@ -171,19 +172,17 @@ pub(crate) fn names_operator_peer(
     let proven = |admits: &dyn Fn(&[u8]) -> bool| {
         prove_through(presented, anchor, now, algorithms, admits).is_ok()
     };
+    if let Some(id) = server_id {
+        return id.starts_with("spiffe://")
+            && crate::identity::admits(std::slice::from_ref(leaf), id).is_ok()
+            && proven(&|_| false);
+    }
     let leaf_der = CertificateDer::from(leaf.as_slice());
     let names_host = server_name.is_some_and(|name| {
         webpki::EndEntityCert::try_from(&leaf_der)
             .is_ok_and(|leaf| leaf.verify_is_valid_for_subject_name(name).is_ok())
     });
-    if names_host && proven(&|der: &[u8]| !crate::identity::may_name_spiffe_id(der)) {
-        return true;
-    }
-    server_id.is_some_and(|id| {
-        id.starts_with("spiffe://")
-            && crate::identity::admits(std::slice::from_ref(leaf), id).is_ok()
-            && proven(&|_| false)
-    })
+    names_host && proven(&|der: &[u8]| !crate::identity::may_name_spiffe_id(der))
 }
 
 /// Whether a root limited to `limit` intermediates admits a path of `held`.

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Breaking:** a session's `serverTrust` admits only a server whose leaf carries exactly `serverSpiffeId`, signed directly by a root of `trustPem`. A certificate that names the URL host without that ID is refused.
+
 ## [0.37.4] - 2026-12-28
 
 ### Fixed

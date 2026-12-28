@@ -25,9 +25,9 @@ export interface OperatorPeer {
   /** PEM bundle of the CA certificates that are the only trust of the connection. */
   bundle: string;
   /**
-   * A SPIFFE ID admitted when it is the leaf's one URI subjectAltName and a
-   * root of the bundle signed the leaf directly. Omitted, the host name and
-   * its path decide alone.
+   * The SPIFFE ID that alone admits the server: it is the leaf's one URI
+   * subjectAltName and a root of the bundle signed the leaf directly. The host
+   * name then admits nothing. Omitted, the host name and its path decide alone.
    */
   serverId?: string;
 }

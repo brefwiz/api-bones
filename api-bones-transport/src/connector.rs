@@ -185,8 +185,8 @@ fn millis(micros: u64) -> String {
     format!("{}.{:03}ms", micros / 1000, micros % 1000)
 }
 
-/// The operator rule of a dial, holding the SPIFFE ID admitted beside the host
-/// name, if any.
+/// The operator rule of a dial, holding the SPIFFE ID that alone admits the
+/// peer; `None` admits by host name.
 #[cfg(feature = "operator-credential")]
 #[derive(Clone)]
 struct OperatorRule(Option<Arc<str>>);
@@ -951,7 +951,8 @@ mod tests {
     #[test]
     fn an_operator_takes_a_host_name_only_off_a_path_without_workload_authorities() {
         let root = authority("root", None, None);
-        let verifier = operator_over(&root);
+        let mut verifier = verifier_over(&[&root]);
+        verifier.operator = Some(OperatorRule(None));
         verify(&verifier, &leaf_under(&root), &[]).expect("signed by the root");
         let plain = authority("issuing", None, Some(&root));
         verify(&verifier, &leaf_under(&plain), &[plain.cert.der().clone()])
@@ -981,6 +982,11 @@ mod tests {
             &id_only_under(&root, "spiffe://td/o/A/svc/other"),
             &[]
         )));
+        assert!(refused_as_unnamed(verify(
+            &verifier,
+            &leaf_under(&root),
+            &[]
+        )));
         for between in [
             authority("issuing", None, Some(&root)),
             workload_authority("spiffe://td", &root),
@@ -991,6 +997,18 @@ mod tests {
                 &[between.cert.der().clone()]
             )));
         }
+    }
+
+    #[cfg(feature = "operator-credential")]
+    #[test]
+    fn an_operator_refuses_the_host_name_and_server_id_below_an_intermediate() {
+        let root = authority("root", None, None);
+        let plain = authority("issuing", None, Some(&root));
+        assert!(refused_as_unnamed(verify(
+            &operator_over(&root),
+            &workload_under(&plain, SERVER_ID),
+            &[plain.cert.der().clone()]
+        )));
     }
 
     #[cfg(feature = "operator-credential")]

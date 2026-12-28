@@ -171,12 +171,13 @@ export interface NodeConnectTransportOptions {
   pinnedPeer?: PinnedPeer;
   /**
    * A caller holding a credential and no workload identity reaches one fleet
-   * peer: the server must chain to `bundle`, and either its leaf names the
-   * host of the base URL on a path with no intermediate naming a SPIFFE ID, or
-   * it presents exactly `serverId` signed directly by a root. A server whose
-   * chain does not verify, or whose leaf is a CA, is `PEER_ANCHOR_REFUSED`; any
-   * other is `PEER_IDENTITY_REFUSED`. The rule is that of
-   * `HttpTransport::operator`, run as WASM.
+   * peer: the server must chain to `bundle`. Where `serverId` is given, its
+   * leaf presents exactly that ID and a root signed it directly; where it is
+   * omitted, its leaf names the host of the base URL on a path with no
+   * intermediate naming a SPIFFE ID. A server whose chain does not verify, or
+   * whose leaf is a CA, is `PEER_ANCHOR_REFUSED`; any other is
+   * `PEER_IDENTITY_REFUSED`. The rule is that of `HttpTransport::operator`, run
+   * as WASM.
    *
    * No client certificate is sent, the Workload API is never read, TLS sessions
    * are never resumed, and `authorization` is the only credential sent. A call

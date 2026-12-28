@@ -552,11 +552,11 @@ sdk_surfaces:
   # `HttpTransport::operator(anchor, server_id)` (feature `operator-credential`;
   # native, and `wasm32` with `node-exchange`) and, under Node,
   # `configureNodeConnectTransport({ operatorPeer })`. It sends `authorization`,
-  # and no other credential, to a workload of the fleet whose leaf names the URL
-  # host on a path with no intermediate naming a SPIFFE ID, or presents exactly
-  # the server SPIFFE ID signed directly by a root of the anchor. The server ID
-  # is optional (Rust `Option<&str>`, TypeScript `serverId?`): absent, the host
-  # name and its path decide alone; present and inexact, it is refused.
+  # and no other credential, to a workload of the fleet. The server ID is
+  # optional (Rust `Option<&str>`, TypeScript `serverId?`): present, the leaf
+  # carries exactly that SPIFFE ID signed directly by a root of the anchor, and
+  # the URL host names nothing; absent, the leaf names the URL host on a path
+  # with no intermediate naming a SPIFFE ID; present and inexact, it is refused.
   # TypeScript runs the same rule, built as WASM from `api-bones-transport`
   # (feature `operator-wasm`); its TLS stack builds one path, and only that
   # path is judged, so a chain with a second admissible path may be refused
