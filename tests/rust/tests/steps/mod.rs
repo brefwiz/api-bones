@@ -65,6 +65,7 @@ mod read_coalescing;
 mod request_guard_factories;
 mod retry_after;
 mod root_store;
+mod server_only_peer;
 mod shared_value_types;
 #[path = "../../../shared/shipped_resolver.rs"]
 mod shipped_resolver;

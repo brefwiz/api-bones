@@ -8,7 +8,7 @@
 //! certificate signed by the next, ending at a self-signed certificate of the
 //! anchor.
 
-#[cfg(feature = "operator-credential")]
+#[cfg(any(not(target_arch = "wasm32"), feature = "operator-credential"))]
 use pki_types::ServerName;
 use pki_types::{CertificateDer, SignatureVerificationAlgorithm, UnixTime};
 use x509_parser::extensions::KeyUsage;
@@ -183,6 +183,58 @@ pub(crate) fn names_operator_peer(
             .is_ok_and(|leaf| leaf.verify_is_valid_for_subject_name(name).is_ok())
     });
     names_host && proven(&|der: &[u8]| !crate::identity::may_name_spiffe_id(der))
+}
+
+/// The operator rule by host name, over the trust anchors of a root store:
+/// `leaf` names `server_name`, a path leads to `roots`, and neither the leaf
+/// nor an intermediate names a SPIFFE ID. The leaf is checked too because a
+/// root store may hold the CA that issued a workload's certificate.
+///
+/// # Errors
+///
+/// `Some` when no path verifies to `roots`; `None` when one does and the peer
+/// is not the host.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn names_rooted_host(
+    leaf: &CertificateDer<'_>,
+    intermediates: &[CertificateDer<'_>],
+    roots: &[pki_types::TrustAnchor<'_>],
+    now: UnixTime,
+    algorithms: &[&dyn SignatureVerificationAlgorithm],
+    server_name: &ServerName<'_>,
+) -> Result<(), Option<webpki::Error>> {
+    if !key_usage_admits(leaf, KeyUsage::digital_signature) {
+        return Err(Some(webpki::Error::UnknownIssuer));
+    }
+    let cert = webpki::EndEntityCert::try_from(leaf).map_err(Some)?;
+    let proven = |admits: fn(&[u8]) -> bool| {
+        let signs_and_is_admitted = |path: &webpki::VerifiedPath<'_>| {
+            path.intermediate_certificates()
+                .all(|cert| {
+                    let der = cert.der();
+                    key_usage_admits(der.as_ref(), KeyUsage::key_cert_sign) && admits(der.as_ref())
+                })
+                .then_some(())
+                .ok_or(webpki::Error::UnknownIssuer)
+        };
+        cert.verify_for_usage(
+            algorithms,
+            roots,
+            intermediates,
+            now,
+            webpki::KeyUsage::server_auth(),
+            None,
+            Some(&signs_and_is_admitted),
+        )
+        .map(|_| ())
+    };
+    proven(|_| true).map_err(Some)?;
+    if crate::identity::may_name_spiffe_id(leaf) {
+        return Err(None);
+    }
+    proven(|der| !crate::identity::may_name_spiffe_id(der)).map_err(|_| None)?;
+    cert.verify_is_valid_for_subject_name(server_name)
+        .map_err(|_| None)
 }
 
 /// Whether a root limited to `limit` intermediates admits a path of `held`.

@@ -2249,6 +2249,18 @@ async fn refuses_before_sending(
     assert!(host.take().is_empty());
 }
 
+#[wasm_bindgen_test]
+async fn a_presenting_transport_names_the_spiffe_id_of_its_identity() {
+    started("a_presenting_transport_names_the_spiffe_id_of_its_identity");
+    let presented = presentation();
+    let presenting = HttpTransport::presenting(presented.anchor(), presented.identity());
+    let own = presenting.own_spiffe_id().await.expect("own id");
+    assert_eq!(own, presented.identity().spiffe_id());
+    for anonymous in [HttpTransport::fetch(), anchored(&[CA_A])] {
+        assert_eq!(anonymous.own_spiffe_id().await.expect("own id"), None);
+    }
+}
+
 /// A new identity, presented to a server `CA_A` vouches for.
 fn presentation() -> ClientPresentation {
     presentation_to(CA_A)

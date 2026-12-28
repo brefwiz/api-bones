@@ -1787,8 +1787,10 @@ pub struct AmbientPeerWorld {
     /// A transport built apart from `transport`, from the same policy.
     pub second_transport: Option<api_bones_transport::HttpTransport>,
     pub outcome: Option<Result<u16, ConnectError>>,
-    /// The SPIFFE ID the transport last named as its own.
+    /// The SPIFFE ID last named as the caller's own.
     pub own_id: Option<String>,
+    /// The client certificate a renewable resolver answers with.
+    pub certificate: Option<Arc<Mutex<Arc<connectrpc::rustls::sign::CertifiedKey>>>>,
     /// The call a peer is holding the answer of.
     pub held: Option<(String, tokio::task::JoinHandle<Result<u16, ConnectError>>)>,
     /// The lifetime of the SVIDs the scenario issues, when it names one.
@@ -2183,3 +2185,22 @@ pub struct PublicWriteWorld {
 }
 
 brefwiz_cucumber_steps::refusal_ledger!(PublicWriteWorld, refusals);
+
+/// The peers of a server-only scenario, the caller's transport and how its
+/// call ended.
+#[derive(Default, cucumber::World)]
+pub struct ServerOnlyWorld {
+    pub peers: HashMap<String, AnchoredPeer>,
+    pub transport: Option<api_bones_transport::HttpTransport>,
+    pub outcome: Option<Result<u16, ConnectError>>,
+    /// Refusals recorded by attempt steps and not yet asserted.
+    pub refusals: brefwiz_cucumber_steps::Refusals,
+}
+
+brefwiz_cucumber_steps::refusal_ledger!(ServerOnlyWorld, refusals);
+
+impl std::fmt::Debug for ServerOnlyWorld {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ServerOnlyWorld").finish_non_exhaustive()
+    }
+}

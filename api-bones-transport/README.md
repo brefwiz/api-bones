@@ -23,7 +23,7 @@ A peer outside the host's root store is reached through
 or `HttpTransport::presenting(anchor, identity)`, which also presents a client
 certificate.
 
-A workload of the fleet is called only with a client certificate, with two
+A workload of the fleet is called only with a client certificate, with three
 exceptions. The first is `HttpTransport::bootstrap(anchor, server_id)`, for the call a caller
 makes before it has an identity. It admits only the server whose leaf carries
 exactly the SPIFFE ID `server_id` and chains to `anchor`, serves `https` alone,
@@ -52,6 +52,16 @@ relayed credential, a CSRF token, a cookie jar, a client presentation or a
 pinned peer set is refused before it is sent. It offers no client certificate,
 never resumes a TLS session and shares no connection with any other transport.
 
+The third is `HttpTransport::server_only(authority)`, native only, for a caller
+that presents no client certificate. It is bound to one `host:port` and refuses
+every other target, and it sends the caller's `authorization`, marked
+sensitive. It sends no other credential but a cookie jar of its own origin.
+Its trust is `api_bones::connect::root_store()`, so `SSL_CERT_FILE`
+and `SSL_CERT_DIR` apply and `NODE_EXTRA_CA_CERTS` does not. The server's leaf
+names the host, and neither the leaf nor an intermediate names a SPIFFE ID. It
+presents no client certificate, never resumes a TLS session and shares no
+connection with any other transport.
+
 ### A caller's peer policy
 
 `anchored_with(anchor, policy)` and `presenting_with(anchor, identity, policy)`
@@ -78,9 +88,12 @@ refused. With the `testkit` feature, `ambient_at(socket, policy)` reads the
 Workload API at `socket` instead; no release build has it.
 
 `own_spiffe_id()` reads the SPIFFE ID the transport calls with now, never key
-material. It follows each rotation, is `None` on a transport that is not
-ambient, and is `WORKLOAD_IDENTITY_UNAVAILABLE` where a call would be for lack
-of an identity, a browser included.
+material. An ambient transport follows each rotation and is
+`WORKLOAD_IDENTITY_UNAVAILABLE` where a call would be for lack of an identity,
+a browser included. A presenting transport names its client identity, and a
+native transport built from a TLS configuration names the leaf its certificate
+resolver answers with; neither needs `ambient`. It is `None` without a client
+certificate, and for a leaf without exactly one `spiffe://` URI.
 
 ## What every constructor does
 

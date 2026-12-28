@@ -23,7 +23,8 @@ use connectrpc::rustls::pki_types::{
     CertificateDer, PrivateKeyDer, ServerName, SignatureVerificationAlgorithm, UnixTime,
 };
 use connectrpc::rustls::{
-    CertificateError, ClientConfig, DigitallySignedStruct, OtherError, SignatureScheme,
+    CertificateError, ClientConfig, DigitallySignedStruct, OtherError, RootCertStore,
+    SignatureScheme,
 };
 use http::Uri;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -204,6 +205,9 @@ pub(crate) struct Connector {
     /// Set, the dial admits its peer by the operator rule.
     #[cfg(feature = "operator-credential")]
     operator: Option<OperatorRule>,
+    /// Set, a dial under `tls` is held to an anchored dial's destination check
+    /// and refusal codes.
+    guarded: bool,
     /// Where an ambient dial takes its identity and trust from.
     #[cfg(feature = "ambient")]
     ambient: Option<crate::ambient::Dialer>,
@@ -226,6 +230,7 @@ impl Connector {
             policed: None,
             #[cfg(feature = "operator-credential")]
             operator: None,
+            guarded: false,
             #[cfg(feature = "ambient")]
             ambient: None,
             tcp,
@@ -262,6 +267,17 @@ impl Connector {
         }
     }
 
+    /// A connector of a server-only transport: the platform's roots, the peer
+    /// admitted by [`path::names_rooted_host`], under an anchored dial's
+    /// destination check.
+    pub(crate) fn server_only(tcp: Duration, establishment: Duration) -> Self {
+        Self {
+            tls: Some(server_only_tls()),
+            guarded: true,
+            ..Self::new(None, tcp, establishment)
+        }
+    }
+
     /// A connector whose identity, trust and peer rule come from `dialer`,
     /// under an anchored dial's destination check.
     #[cfg(feature = "ambient")]
@@ -283,7 +299,7 @@ impl Connector {
         if self.ambient.is_some() {
             return true;
         }
-        self.anchor.is_some()
+        self.anchor.is_some() || self.guarded
     }
 
     /// Opens a stream to the peer `uri` names. A bound that elapses surfaces
@@ -592,6 +608,94 @@ fn verified_client(
     Ok(TlsConnector::from(Arc::new(config)))
 }
 
+/// The TLS client of every server-only dial, built once and held by nothing
+/// else: the platform's root certificates, no client certificate, resumption
+/// off and ALPN `h2` alone.
+fn server_only_tls() -> TlsConnector {
+    static TLS: std::sync::OnceLock<TlsConnector> = std::sync::OnceLock::new();
+    TLS.get_or_init(|| {
+        let roots = api_bones::connect::root_store().unwrap_or_else(|error| {
+            tracing::error!(target: "api_bones_transport", %error, "no root certificates loaded; every server-only handshake will fail");
+            RootCertStore::empty()
+        });
+        let provider = Arc::new(connectrpc::rustls::crypto::aws_lc_rs::default_provider());
+        let verifier = RootedHostVerifier {
+            roots,
+            algorithms: provider.signature_verification_algorithms,
+        };
+        let mut config = ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("the aws-lc-rs provider supports rustls' default protocol versions")
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(verifier))
+            .with_no_client_auth();
+        config.resumption = Resumption::disabled();
+        config.alpn_protocols = vec![b"h2".to_vec()];
+        TlsConnector::from(Arc::new(config))
+    })
+    .clone()
+}
+
+/// The handshake signature checks of a verifier holding `algorithms`.
+macro_rules! handshake_signatures {
+    () => {
+        fn verify_tls12_signature(
+            &self,
+            message: &[u8],
+            cert: &CertificateDer<'_>,
+            dss: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, connectrpc::rustls::Error> {
+            verify_tls12_signature(message, cert, dss, &self.algorithms)
+        }
+
+        fn verify_tls13_signature(
+            &self,
+            message: &[u8],
+            cert: &CertificateDer<'_>,
+            dss: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, connectrpc::rustls::Error> {
+            verify_tls13_signature(message, cert, dss, &self.algorithms)
+        }
+
+        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+            self.algorithms.supported_schemes()
+        }
+    };
+}
+
+/// [`path::names_rooted_host`] over a root store.
+#[derive(Debug)]
+struct RootedHostVerifier {
+    roots: RootCertStore,
+    algorithms: WebPkiSupportedAlgorithms,
+}
+
+impl ServerCertVerifier for RootedHostVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, connectrpc::rustls::Error> {
+        path::names_rooted_host(
+            end_entity,
+            intermediates,
+            &self.roots.roots,
+            now,
+            self.algorithms.all,
+            server_name,
+        )
+        .map(|()| ServerCertVerified::assertion())
+        .map_err(|unproven| {
+            unproven.map_or_else(|| certificate_error(PeerNotNamed), certificate_refusal)
+        })
+    }
+
+    handshake_signatures!();
+}
+
 /// The verifier of the anchor's certificates that are live now.
 fn anchored_verifier(
     anchor: &ServerAnchor,
@@ -767,27 +871,7 @@ impl ServerCertVerifier for AnchoredVerifier {
         Ok(ServerCertVerified::assertion())
     }
 
-    fn verify_tls12_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, connectrpc::rustls::Error> {
-        verify_tls12_signature(message, cert, dss, &self.algorithms)
-    }
-
-    fn verify_tls13_signature(
-        &self,
-        message: &[u8],
-        cert: &CertificateDer<'_>,
-        dss: &DigitallySignedStruct,
-    ) -> Result<HandshakeSignatureValid, connectrpc::rustls::Error> {
-        verify_tls13_signature(message, cert, dss, &self.algorithms)
-    }
-
-    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.algorithms.supported_schemes()
-    }
+    handshake_signatures!();
 }
 
 /// Whether a handshake failed on the peer's certificate chain.
@@ -1382,6 +1466,122 @@ mod tests {
             for leaked in ["alice", "hunter2", "private", "token"] {
                 assert!(!event.contains(leaked), "{leaked} in {event}");
             }
+        }
+    }
+
+    /// A certificate authority's parameters and key, naming `uri` when given.
+    fn ca_params(uri: Option<&str>) -> (rcgen::CertificateParams, rcgen::KeyPair) {
+        let mut params = rcgen::CertificateParams::new(Vec::new()).expect("params");
+        params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        if let Some(uri) = uri {
+            params.subject_alt_names = vec![rcgen::SanType::URI(uri.try_into().expect("uri"))];
+        }
+        (params, rcgen::KeyPair::generate().expect("key"))
+    }
+
+    /// A root authority and, under it, an intermediate naming `uri` when given:
+    /// the root store that trusts the root, the leaf for `name` and what a
+    /// server presents beside it.
+    fn rooted(name: &str, uri: Option<&str>) -> (RootCertStore, Vec<CertificateDer<'static>>) {
+        let (params, root_key) = ca_params(None);
+        let root = params.self_signed(&root_key).expect("root");
+        let (params, mid_key) = ca_params(uri);
+        let mid = params.signed_by(&mid_key, &root, &root_key).expect("mid");
+        let leaf_key = rcgen::KeyPair::generate().expect("key");
+        let leaf = rcgen::CertificateParams::new(vec![name.to_owned()])
+            .expect("params")
+            .signed_by(&leaf_key, &mid, &mid_key)
+            .expect("leaf");
+        let mut roots = RootCertStore::empty();
+        roots.add(root.der().clone()).expect("anchor");
+        (roots, vec![leaf.der().clone(), mid.der().clone()])
+    }
+
+    fn rooted_verdict(
+        roots: RootCertStore,
+        chain: &[CertificateDer<'static>],
+        host: &str,
+    ) -> Result<(), std::io::Error> {
+        let verifier = RootedHostVerifier {
+            roots,
+            algorithms: connectrpc::rustls::crypto::aws_lc_rs::default_provider()
+                .signature_verification_algorithms,
+        };
+        let name = ServerName::try_from(host.to_owned()).expect("name");
+        verifier
+            .verify_server_cert(&chain[0], &chain[1..], &name, &[], UnixTime::now())
+            .map(|_| ())
+            .map_err(std::io::Error::other)
+    }
+
+    #[test]
+    fn a_server_only_dial_admits_a_host_name_off_a_path_without_workload_authorities() {
+        const HOST: &str = "openbao.vault.svc";
+        let (roots, chain) = rooted(HOST, None);
+        rooted_verdict(roots.clone(), &chain, HOST).expect("admitted");
+
+        let other = rooted_verdict(roots, &chain, "vault.vault.svc").expect_err("wrong host");
+        assert!(is_identity_refusal(&other), "{other}");
+
+        let (roots, spiffe) = rooted(HOST, Some("spiffe://td/o/A/svc/ca"));
+        let issued = rooted_verdict(roots, &spiffe, HOST).expect_err("SPIFFE-issued");
+        assert!(is_identity_refusal(&issued), "{issued}");
+
+        let (foreign, _) = rooted(HOST, None);
+        let unrooted = rooted_verdict(foreign, &chain, HOST).expect_err("another root");
+        assert!(!is_identity_refusal(&unrooted), "{unrooted}");
+        assert!(is_certificate_refusal(&unrooted), "{unrooted}");
+    }
+
+    #[test]
+    fn a_server_only_dial_refuses_a_leaf_naming_a_spiffe_id() {
+        const HOST: &str = "secrets-origin";
+        let (params, root_key) = ca_params(None);
+        let root = params.self_signed(&root_key).expect("root");
+        let intermediate = |uri: Option<&str>| {
+            let (params, key) = ca_params(uri);
+            let cert = params.signed_by(&key, &root, &root_key).expect("mid");
+            (cert, key)
+        };
+        let leaf = |issuer: &rcgen::Certificate, issuer_key: &rcgen::KeyPair| {
+            let mut params = rcgen::CertificateParams::new(vec![HOST.to_owned()]).expect("params");
+            params.subject_alt_names.push(rcgen::SanType::URI(
+                "spiffe://td/o/A/svc/x".try_into().expect("uri"),
+            ));
+            let key = rcgen::KeyPair::generate().expect("key");
+            let cert = params.signed_by(&key, issuer, issuer_key).expect("leaf");
+            cert.der().clone()
+        };
+        let trusting = |certs: &[&rcgen::Certificate]| {
+            let mut roots = RootCertStore::empty();
+            for cert in certs {
+                roots.add(cert.der().clone()).expect("anchor");
+            }
+            roots
+        };
+        let (named, named_key) = intermediate(Some("spiffe://td/o/A/svc/ca"));
+        let (plain, plain_key) = intermediate(None);
+
+        let cases = [
+            (
+                "signed by the root",
+                trusting(&[&root]),
+                vec![leaf(&root, &root_key)],
+            ),
+            (
+                "issuer held as a root",
+                trusting(&[&root, &named]),
+                vec![leaf(&named, &named_key), named.der().clone()],
+            ),
+            (
+                "under a plain intermediate",
+                trusting(&[&root]),
+                vec![leaf(&plain, &plain_key), plain.der().clone()],
+            ),
+        ];
+        for (case, roots, chain) in cases {
+            let refused = rooted_verdict(roots, &chain, HOST).expect_err(case);
+            assert!(is_identity_refusal(&refused), "{case}: {refused}");
         }
     }
 }

@@ -93,10 +93,60 @@ async fn a_workload_is_not_reached_without_a_workload_api() {
     assert_eq!(code(&error), "WORKLOAD_IDENTITY_UNAVAILABLE", "{error:?}");
 }
 
+/// A self-signed client leaf and its key, made for the test.
+fn client_leaf(ids: &[&str]) -> (Certificate, KeyPair) {
+    let key = KeyPair::generate().expect("key");
+    let mut params = CertificateParams::default();
+    params.subject_alt_names = ids
+        .iter()
+        .map(|&id| rcgen::SanType::URI(id.try_into().expect("uri")))
+        .collect();
+    let certificate = params.self_signed(&key).expect("leaf");
+    (certificate, key)
+}
+
 #[tokio::test]
-async fn only_an_ambient_transport_has_a_spiffe_id_of_its_own() {
+async fn a_tls_configuration_names_the_one_spiffe_id_of_its_client_leaf() {
+    use connectrpc::rustls::pki_types::PrivatePkcs8KeyDer;
+    use connectrpc::rustls::{ClientConfig, RootCertStore};
+
+    const OWN: &str = "spiffe://prod/svc/own";
+    let builder = || {
+        ClientConfig::builder_with_provider(Arc::new(
+            connectrpc::rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .expect("protocol versions")
+        .with_root_certificates(RootCertStore::empty())
+    };
+    for (ids, named) in [
+        (&[OWN][..], Some(OWN)),
+        (&[][..], None),
+        (&[OWN, "spiffe://prod/svc/other"][..], None),
+    ] {
+        let (certificate, key) = client_leaf(ids);
+        let config = builder()
+            .with_client_auth_cert(
+                vec![certificate.der().clone()],
+                PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
+            )
+            .expect("client certificate");
+        let transport = HttpTransport::fleet(Arc::new(config));
+        let own = transport.own_spiffe_id().await.expect("no read");
+        assert_eq!(own.as_deref(), named, "{ids:?}");
+    }
+    let anonymous = HttpTransport::tls(Arc::new(builder().with_no_client_auth()));
+    assert_eq!(anonymous.own_spiffe_id().await.expect("no read"), None);
+}
+
+#[tokio::test]
+async fn a_transport_without_a_client_certificate_has_no_spiffe_id() {
     let own = HttpTransport::h2c().own_spiffe_id().await.expect("no read");
     assert_eq!(own, None);
+}
+
+#[tokio::test]
+async fn an_ambient_transport_without_a_workload_api_has_no_identity_to_name() {
     let source = Source::at_for_test("unix:///nonexistent/agent.sock");
     let transport = HttpTransport::ambient_over(source, Arc::new(Refusing));
     let error = transport.own_spiffe_id().await.expect_err("no identity");

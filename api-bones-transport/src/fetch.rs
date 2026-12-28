@@ -177,19 +177,31 @@ impl HttpTransport {
         }
     }
 
-    /// The SPIFFE ID of the workload identity an ambient transport calls with
-    /// now, following each rotation; `None` for every other transport. It is
-    /// the public name alone: no certificate or key is handed out.
+    /// The SPIFFE ID the transport names its caller with now: of the workload
+    /// identity for an ambient transport, following each rotation, and of the
+    /// [`ClientIdentity`](crate::ClientIdentity) for a presenting one. `None`
+    /// for a transport presenting no client certificate, and for a leaf that
+    /// does not carry exactly one `spiffe://` URI. It is the public name
+    /// alone: no certificate or key is handed out.
     ///
     /// # Errors
     ///
-    /// `WORKLOAD_IDENTITY_UNAVAILABLE` when the host is not Node, no Workload
-    /// API answers or the identity it delivered has expired.
+    /// For an ambient transport, `WORKLOAD_IDENTITY_UNAVAILABLE` when the host
+    /// is not Node, no Workload API answers or the identity it delivered has
+    /// expired. For one that reads its identity for every request, why that
+    /// read is refused.
     #[cfg(feature = "node-exchange")]
     pub async fn own_spiffe_id(&self) -> Result<Option<String>, ConnectError> {
         match &self.ambient {
             Some(ambient) => crate::node::own_spiffe_id(ambient).await.map(Some),
-            None => Ok(None),
+            None => Ok(match self.anchoring.clone() {
+                Some(anchoring) => anchoring
+                    .current()?
+                    .identity
+                    .as_ref()
+                    .and_then(crate::ClientIdentity::spiffe_id),
+                None => None,
+            }),
         }
     }
 

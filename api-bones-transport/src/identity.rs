@@ -276,7 +276,7 @@ pub(crate) fn admits_any(chain: &[Vec<u8>], expected: &BTreeSet<String>) -> Resu
 
 /// Whether `certificate` (DER) may name a SPIFFE ID: any of its URI
 /// subjectAltNames is one, or its names cannot be read.
-#[cfg(feature = "operator-credential")]
+#[cfg(any(not(target_arch = "wasm32"), feature = "operator-credential"))]
 pub(crate) fn may_name_spiffe_id(certificate: &[u8]) -> bool {
     let Ok((_, cert)) = X509Certificate::from_der(certificate) else {
         return true;

@@ -861,6 +861,33 @@ mod tests {
     }
 
     #[test]
+    fn an_env_names_the_spiffe_id_of_the_identity_it_presents() {
+        use api_bones_transport::ClientPresentation;
+        use rcgen::{CertificateParams, KeyPair, SanType};
+
+        const OWN: &str = "spiffe://prod/svc/own";
+        let key = KeyPair::generate().expect("key");
+        let mut params = CertificateParams::default();
+        params.subject_alt_names = vec![SanType::URI(OWN.try_into().expect("uri"))];
+        let leaf = params.self_signed(&key).expect("leaf");
+        let named = ClientPresentation::from_pem(
+            authority().as_bytes(),
+            leaf.pem().as_bytes(),
+            key.serialize_pem().into_bytes(),
+            &[],
+        )
+        .expect("usable");
+        let own = |env: &CallEnv| env.own_spiffe_id().expect("usable");
+
+        assert_eq!(own(&CallEnv::anonymous()), None);
+        assert_eq!(own(&cached_env().presenting(presentation(&[]))), None);
+        assert_eq!(own(&cached_env().presenting(named)).as_deref(), Some(OWN));
+        let unusable = CallEnv::anonymous()
+            .stating_presentation(Err(ConnectError::invalid_argument("unusable")));
+        assert!(unusable.own_spiffe_id().is_err());
+    }
+
+    #[test]
     fn a_presenting_transport_needs_an_identity_and_a_spiffe_id_the_credential_allows() {
         use api_bones_transport::anchor::ServerAnchor;
 

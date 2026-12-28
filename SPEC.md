@@ -581,12 +581,26 @@ sdk_surfaces:
   # (`HttpTransport::ambient_with`, feature `ambient`). The contract runs the
   # native transport; the Node exchange's constructor of the same name is
   # covered by unit tests, as nothing TypeScript-side can pass a PeerPolicy.
+  # The contract also covers the caller's own SPIFFE ID, which needs no
+  # `ambient`: `HttpTransport::own_spiffe_id` of fleet and presenting
+  # transports, and `CallEnv::own_spiffe_id`. Under Node the host's rotating
+  # `clientIdentity` is covered by api-bones-sdk/tests/call_wasm.rs.
   connect-ambient-peer:
     contract: tests/features/connect_ambient_peer.feature
     targets:
       rust:
         delivery: package
         packages: [api-bones-transport, api-bones-sdk]
+  # Server-only TLS to one server under the platform's roots, with the caller's
+  # `authorization` and no client certificate
+  # (`HttpTransport::server_only`). Native only: no `wasm32` build can hold a
+  # peer to the rule, so this surface is Rust alone.
+  connect-server-only-peer:
+    contract: tests/features/connect_server_only_peer.feature
+    targets:
+      rust:
+        delivery: package
+        packages: [api-bones-transport]
   # Page iteration on generated platform clients in Rust and TypeScript. The
   # Rust paging glue of a generated client is emitted by api-bones-automation
   # (emit_rust_paging), so that crate ships this surface's Rust target too.

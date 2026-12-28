@@ -19,6 +19,9 @@
 //! sends no credential, for the call a caller makes before it has an identity.
 //! [`HttpTransport::bootstrap_with`] is the same under the caller's
 //! [`PeerPolicy`] in place of the exact SPIFFE ID.
+//! [`HttpTransport::server_only`] is bound to one `host:port` under the
+//! platform's roots, for a caller with an `authorization` of its own and no
+//! client certificate.
 //! [`HttpTransport::anchored_with`] and [`HttpTransport::presenting_with`] add
 //! a [`PeerPolicy`], whose `admits` decides on the server's one SPIFFE ID (by
 //! default, membership in the set it accepts) in place of a name of the URL
@@ -162,6 +165,8 @@ mod policy;
 mod pool;
 #[cfg(not(target_arch = "wasm32"))]
 mod replay;
+#[cfg(not(target_arch = "wasm32"))]
+mod server_only;
 #[cfg(not(target_arch = "wasm32"))]
 mod socket;
 #[cfg(not(target_arch = "wasm32"))]

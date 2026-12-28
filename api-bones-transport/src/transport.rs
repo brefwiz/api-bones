@@ -28,6 +28,7 @@ use connectrpc::client::{
     DEFAULT_TCP_CONNECT_TIMEOUT,
 };
 use connectrpc::rustls::ClientConfig;
+use connectrpc::rustls::client::ResolvesClientCert;
 use http::{Request, Response, Uri};
 
 #[cfg(feature = "ambient")]
@@ -41,6 +42,7 @@ use crate::cookies::Visit;
 use crate::identity::{Refusal, unidentified_refusal};
 use crate::policy::{ExactPeer, PeerPolicy, Policed};
 use crate::pool::Pool;
+use crate::server_only::Target;
 use crate::socket::{Probe, Unfinished};
 use crate::{FLEET_CONNECT_BOUND, WireRecorder, deadline, driver, replay};
 
@@ -59,9 +61,15 @@ pub struct HttpTransport {
     /// outlives the dial that checked it.
     #[cfg(feature = "operator-credential")]
     operator_anchor: Option<Arc<ServerAnchor>>,
+    /// Set by [`HttpTransport::server_only`] alone: the one target it sends
+    /// to.
+    server_only: Option<Arc<Target>>,
     /// Whether the connections offer a client certificate of the transport's
     /// own, without which no workload of the fleet is called.
     presents_certificate: bool,
+    /// The certificate resolver of the TLS configuration the transport was
+    /// built from, asked for the caller's own name.
+    client_certificates: Option<Arc<dyn ResolvesClientCert>>,
     /// Set by [`HttpTransport::bootstrap_with`] alone, beside its peer
     /// policy: a workload of the fleet is called with no client certificate,
     /// and a request that identifies its caller is refused.
@@ -256,6 +264,54 @@ impl HttpTransport {
         )
     }
 
+    /// Server-only TLS to the one server at `authority` (`host` or
+    /// `host:port`, 443 when it states none), for a caller that presents no
+    /// client certificate and sends an `authorization` of its own.
+    ///
+    /// The peer's chain leads to a root certificate of the platform
+    /// ([`api_bones::connect::root_store`]), the leaf names the host and
+    /// neither the leaf nor an intermediate names a SPIFFE ID. A chain not proven to a
+    /// root is `PEER_ANCHOR_REFUSED`; a proven peer that is not the host is
+    /// `PEER_IDENTITY_REFUSED`. The destination is checked as
+    /// [`anchored`](Self::anchored) checks it.
+    ///
+    /// Every other target is refused before anything is sent, by this
+    /// transport and every clone of it: another scheme or userinfo is
+    /// `INSECURE_ANCHORED_PEER`, another host or port
+    /// `PEER_DESTINATION_REFUSED`. An `authority` that is no host with an
+    /// optional port in 1 to 65535 refuses every call. A redirect is never
+    /// followed. `authorization` is marked sensitive and never logged. A
+    /// request carrying a cookie, a relayed credential, a CSRF token, a client
+    /// presentation, a pinned peer set or a cookie jar of another origin is
+    /// refused. TLS sessions are never resumed, and the transport and its
+    /// clones share no connection with any other transport. Nothing falls back
+    /// to this transport.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the process driver runtime, started on the first
+    /// construction, cannot start its threads.
+    #[must_use]
+    pub fn server_only(authority: &str) -> Self {
+        driver::handle();
+        let mode = Mode::ServerOnly;
+        let (tcp, establishment) = mode.bounds();
+        Self {
+            mode,
+            server_only: Some(Arc::new(Target::new(authority))),
+            anchoring: None,
+            #[cfg(feature = "operator-credential")]
+            operator_anchor: None,
+            presents_certificate: false,
+            client_certificates: None,
+            bootstraps: false,
+            connections: Connections::Held(Arc::new(Pool::new(
+                Connector::server_only(tcp, establishment),
+                mode.lifecycle(),
+            ))),
+        }
+    }
+
     /// Server-only TLS to a workload of the fleet for an operator who holds a
     /// credential and no workload identity. It is the one constructor that
     /// sends the request's `authorization` under a caller's anchor.
@@ -296,7 +352,9 @@ impl HttpTransport {
             anchoring: None,
             #[cfg(feature = "operator-credential")]
             operator_anchor: Some(anchor),
+            server_only: None,
             presents_certificate: false,
+            client_certificates: None,
             bootstraps: false,
             connections: Connections::Held(Arc::new(Pool::new(
                 connector,
@@ -387,19 +445,39 @@ impl HttpTransport {
         Self::ambient_over(Source::at(socket.to_owned()), policy)
     }
 
-    /// The SPIFFE ID of the workload identity an ambient transport calls with
-    /// now, following each rotation; `None` for every other transport. It is
-    /// the public name alone: no certificate or key is handed out.
+    /// The SPIFFE ID the transport names its caller with now: of the workload
+    /// identity for an ambient transport, of the [`ClientIdentity`] for a
+    /// presenting one, and for any other of the leaf its TLS configuration's
+    /// certificate resolver answers with, asked on every call. Both the
+    /// workload identity and the resolver are followed through each rotation.
+    /// `None` for a transport presenting no client certificate, and for a leaf
+    /// that does not carry exactly one `spiffe://` URI. It is the public name
+    /// alone: no certificate or key is handed out.
     ///
     /// # Errors
     ///
-    /// `WORKLOAD_IDENTITY_UNAVAILABLE` when no Workload API answers or the
-    /// identity it delivered is no longer current or has expired.
-    #[cfg(feature = "ambient")]
+    /// For an ambient transport alone: `WORKLOAD_IDENTITY_UNAVAILABLE` when no
+    /// Workload API answers or the identity it delivered is no longer current
+    /// or has expired.
     pub async fn own_spiffe_id(&self) -> Result<Option<String>, ConnectError> {
         match &self.connections {
+            #[cfg(feature = "ambient")]
             Connections::Ambient(ambient) => ambient.own_spiffe_id().await.map(Some),
-            Connections::Held(_) => Ok(None),
+            Connections::Held(_) => Ok(std::future::ready(self.held_spiffe_id()).await),
+        }
+    }
+
+    /// The SPIFFE ID of the client certificate held connections offer.
+    fn held_spiffe_id(&self) -> Option<String> {
+        match &self.anchoring {
+            Some(anchoring) => anchoring
+                .identity
+                .as_ref()
+                .and_then(ClientIdentity::spiffe_id),
+            None => self
+                .client_certificates
+                .as_deref()
+                .and_then(resolved_spiffe_id),
         }
     }
 
@@ -423,7 +501,9 @@ impl HttpTransport {
             #[cfg(feature = "operator-credential")]
             operator_anchor: None,
             anchoring: None,
+            server_only: None,
             presents_certificate: true,
+            client_certificates: None,
             bootstraps: false,
             connections: Connections::Ambient(Arc::new(ambient)),
         }
@@ -456,7 +536,13 @@ impl HttpTransport {
     /// connection time, or `deadline_exceeded` when the dial outlasts its
     /// bound.
     pub async fn preconnect(&self, uri: &Uri) -> Result<(), ConnectError> {
-        if let Some(refusal) = self.mode.refuse(uri).or_else(|| self.unidentified(uri)) {
+        if let Some(refusal) = self
+            .server_only
+            .as_ref()
+            .and_then(|target| target.refuse_url(uri))
+            .or_else(|| self.mode.refuse(uri))
+            .or_else(|| self.unidentified(uri))
+        {
             return Err(refusal);
         }
         #[cfg(feature = "ambient")]
@@ -487,9 +573,10 @@ impl HttpTransport {
         if self.mode == Mode::Operator {
             return None;
         }
-        let host = uri
-            .host()
-            .filter(|_| !self.presents_certificate && !self.bootstraps)?;
+        // Bound to one target, under its own peer rule.
+        let host = uri.host().filter(|_| {
+            !self.presents_certificate && !self.bootstraps && self.server_only.is_none()
+        })?;
         unidentified_refusal(uri.scheme_str().unwrap_or_default(), host)
     }
 
@@ -513,8 +600,7 @@ impl HttpTransport {
             }
         }
         // Sensitive: printed as such and never indexed by HPACK.
-        #[cfg(feature = "operator-credential")]
-        if self.mode == Mode::Operator
+        if self.mode.hides_authorization()
             && let http::header::Entry::Occupied(mut authorization) =
                 head.headers.entry(http::header::AUTHORIZATION)
         {
@@ -541,7 +627,9 @@ impl HttpTransport {
         }
         Self {
             mode: Mode::Anchored,
+            server_only: None,
             presents_certificate: identity.is_some(),
+            client_certificates: None,
             bootstraps: false,
             #[cfg(feature = "operator-credential")]
             operator_anchor: None,
@@ -575,12 +663,17 @@ impl HttpTransport {
         let presents_certificate = tls
             .as_ref()
             .is_some_and(|config| config.client_auth_cert_resolver.has_certs());
+        let client_certificates = tls
+            .as_ref()
+            .map(|config| Arc::clone(&config.client_auth_cert_resolver));
         Self {
             mode,
             #[cfg(feature = "operator-credential")]
             operator_anchor: None,
             anchoring: None,
+            server_only: None,
             presents_certificate,
+            client_certificates,
             bootstraps: false,
             connections: Connections::Held(Arc::new(Pool::new(
                 Connector::new(tls, tcp, establishment),
@@ -588,6 +681,16 @@ impl HttpTransport {
             ))),
         }
     }
+}
+
+/// The SPIFFE ID of the leaf `resolver` answers with now, for a server that
+/// names no issuer and takes every signature scheme. The key is not used.
+fn resolved_spiffe_id(resolver: &dyn ResolvesClientCert) -> Option<String> {
+    let schemes = connectrpc::rustls::crypto::aws_lc_rs::default_provider()
+        .signature_verification_algorithms
+        .supported_schemes();
+    let certified = resolver.resolve(&[], &schemes)?;
+    crate::identity::spiffe_id_of(certified.cert.first()?.as_ref())
 }
 
 /// What a request that names no SDK is sent naming: this transport.
@@ -621,6 +724,13 @@ impl ClientTransport for HttpTransport {
         &self,
         request: Request<ClientBody>,
     ) -> BoxFuture<'static, Result<Response<ResponseBody>, ConnectError>> {
+        // First: a presentation is otherwise handed on to its own transport.
+        if let Some(target) = &self.server_only
+            && let Some(refusal) =
+                target.refuse_request(request.uri(), request.headers(), request.extensions())
+        {
+            return Box::pin(std::future::ready(Err(refusal)));
+        }
         if self.bootstraps
             && let Some(refusal) =
                 crate::identified_refusal(request.headers(), request.extensions())
@@ -739,6 +849,7 @@ enum Mode {
     Ambient,
     #[cfg(feature = "operator-credential")]
     Operator,
+    ServerOnly,
     H2c,
 }
 
@@ -752,6 +863,7 @@ impl Mode {
             Self::Ambient => "ambient",
             #[cfg(feature = "operator-credential")]
             Self::Operator => "operator",
+            Self::ServerOnly => "server_only",
             Self::H2c => "h2c",
         }
     }
@@ -763,7 +875,7 @@ impl Mode {
             Self::Fleet => Lifecycle::Pinned,
             #[cfg(feature = "ambient")]
             Self::Ambient => Lifecycle::Pinned,
-            Self::Tls | Self::Anchored | Self::H2c => Lifecycle::IdleClose,
+            Self::Tls | Self::Anchored | Self::ServerOnly | Self::H2c => Lifecycle::IdleClose,
             #[cfg(feature = "operator-credential")]
             Self::Operator => Lifecycle::IdleClose,
         }
@@ -775,12 +887,21 @@ impl Mode {
             Self::Fleet => (FLEET_CONNECT_BOUND, FLEET_CONNECT_BOUND),
             #[cfg(feature = "ambient")]
             Self::Ambient => (FLEET_CONNECT_BOUND, FLEET_CONNECT_BOUND),
-            Self::Tls | Self::Anchored | Self::H2c => {
+            Self::Tls | Self::Anchored | Self::ServerOnly | Self::H2c => {
                 (DEFAULT_TCP_CONNECT_TIMEOUT, DEFAULT_ESTABLISHMENT_TIMEOUT)
             }
             #[cfg(feature = "operator-credential")]
             Self::Operator => (DEFAULT_TCP_CONNECT_TIMEOUT, DEFAULT_ESTABLISHMENT_TIMEOUT),
         }
+    }
+
+    /// Whether the caller's `authorization` leaves marked sensitive.
+    fn hides_authorization(self) -> bool {
+        #[cfg(feature = "operator-credential")]
+        if self == Self::Operator {
+            return true;
+        }
+        self == Self::ServerOnly
     }
 
     /// Refuses a URI whose scheme the mode does not serve, so a TLS transport
@@ -950,6 +1071,123 @@ mod tests {
             format!("{transport:?}"),
             r#"HttpTransport { mode: "operator", .. }"#
         );
+    }
+
+    fn bearing(uri: &str, header: (&str, &str)) -> Request<ClientBody> {
+        Request::post(uri)
+            .header(header.0, header.1)
+            .body(connectrpc::client::full_body(bytes::Bytes::new()))
+            .expect("request")
+    }
+
+    async fn refusal_of(transport: &HttpTransport, request: Request<ClientBody>) -> ConnectError {
+        let Err(error) = transport.send(request).await else {
+            panic!("the request was sent");
+        };
+        error
+    }
+
+    #[tokio::test]
+    async fn a_server_only_transport_and_its_clones_send_to_their_target_alone() {
+        const BEARER: (&str, &str) = ("authorization", "value");
+        let transport = HttpTransport::server_only("no-such-openbao.vault.svc:8200");
+        let cloned = transport.clone();
+        for (base, code) in [
+            (
+                "http://no-such-openbao.vault.svc:8200",
+                "INSECURE_ANCHORED_PEER",
+            ),
+            (
+                "https://user@no-such-openbao.vault.svc:8200",
+                "INSECURE_ANCHORED_PEER",
+            ),
+            (
+                "https://no-such-openbao.vault.svc:8201",
+                "PEER_DESTINATION_REFUSED",
+            ),
+            (
+                "https://no-such-openbao.vault.svc",
+                "PEER_DESTINATION_REFUSED",
+            ),
+            ("https://billing.prod.svc:8200", "PEER_DESTINATION_REFUSED"),
+        ] {
+            let sent = refusal_of(&cloned, bearing(base, BEARER)).await;
+            let dialed = cloned
+                .preconnect(&base.parse().expect("uri"))
+                .await
+                .expect_err(base);
+            for refused in [sent, dialed] {
+                let info = api_bones::connect::error_info(&refused).expect("info");
+                assert_eq!(info.code, code, "{base}");
+            }
+        }
+        // The target itself passes every refusal and fails only at the dial.
+        let target = "https://No-Such-OpenBao.vault.svc:8200/a.B/C";
+        let error = refusal_of(&transport, bearing(target, BEARER)).await;
+        assert_eq!(error.code, connectrpc::ErrorCode::Unavailable, "{error:?}");
+        assert!(!transport.shares_pool_with(&HttpTransport::server_only(
+            "no-such-openbao.vault.svc:8200"
+        )));
+    }
+
+    #[tokio::test]
+    async fn a_server_only_transport_refuses_every_credential_but_authorization() {
+        let transport = HttpTransport::server_only("openbao.vault.svc:8200");
+        let uri = "https://openbao.vault.svc:8200/a.B/C";
+        let mut refused: Vec<Request<ClientBody>> =
+            ["cookie", crate::RELAYED_HEADER, crate::CSRF_HEADER]
+                .into_iter()
+                .map(|name| bearing(uri, (name, "value")))
+                .collect();
+        let mut jarred = bearing(uri, ("x-other", "value"));
+        jarred
+            .extensions_mut()
+            .insert(crate::CookieJar::new("https://billing.prod.svc:8200").expect("jar"));
+        refused.push(jarred);
+        let key = rcgen::KeyPair::generate().expect("key");
+        let mut params = rcgen::CertificateParams::new(Vec::new()).expect("params");
+        params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let root = params.self_signed(&key).expect("root").pem();
+        let anchor = ServerAnchor::from_pem(root.as_bytes()).expect("anchor");
+        let leaf_key = rcgen::KeyPair::generate().expect("key");
+        let leaf = rcgen::CertificateParams::new(vec!["client.test".to_owned()])
+            .expect("params")
+            .self_signed(&leaf_key)
+            .expect("leaf");
+        let identity =
+            ClientIdentity::from_pem(leaf.pem().as_bytes(), leaf_key.serialize_pem().as_bytes())
+                .expect("identity");
+        let mut presenting = bearing(uri, ("x-other", "value"));
+        presenting
+            .extensions_mut()
+            .insert(crate::ClientPresentation::new(&anchor, &identity));
+        refused.push(presenting);
+        let ids = std::collections::BTreeSet::from(["spiffe://td/o/A/svc/peer".to_owned()]);
+        let mut pinned = bearing(uri, ("x-other", "value"));
+        pinned
+            .extensions_mut()
+            .insert(crate::PeerPin::new(Arc::new(ids)).expect("pin"));
+        refused.push(pinned);
+        for request in refused {
+            let error = refusal_of(&transport, request).await;
+            assert_eq!(error.code, connectrpc::ErrorCode::FailedPrecondition);
+            assert!(api_bones::connect::is_local_peer_refusal(&error));
+        }
+        let (mut head, _) = bearing(uri, ("authorization", "value")).into_parts();
+        transport.dress(&mut head);
+        assert!(head.headers[http::header::AUTHORIZATION].is_sensitive());
+    }
+
+    #[tokio::test]
+    async fn a_server_only_authority_that_is_no_host_and_port_refuses_every_call() {
+        for authority in ["", "user@peer.ns.svc", "peer.ns.svc:0", "peer.ns.svc/a"] {
+            let refused = HttpTransport::server_only(authority)
+                .preconnect(&"https://peer.ns.svc".parse().expect("uri"))
+                .await
+                .expect_err(authority);
+            let info = api_bones::connect::error_info(&refused).expect("info");
+            assert_eq!(info.code, "PEER_DESTINATION_REFUSED", "{authority:?}");
+        }
     }
 
     #[test]

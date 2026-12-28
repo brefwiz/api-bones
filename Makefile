@@ -133,6 +133,7 @@ ci-wasm-test: ## Run the api-bones-rt, fetch-transport and SDK wasm-bindgen-test
 	CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=wasm-bindgen-test-runner cargo test --locked --target wasm32-unknown-unknown -p api-bones-sdk --features wasm,testkit --test call_wasm -- relay::
 
 ci-node-exchange-test: ## Run the Node-exchange wasm-bindgen-test suite against Postgres (CI)
+	@date -u '+ts-stage %FT%TZ ci-node-exchange-test'
 	cargo build --locked --keep-going -p api-bones-wasm-test-server
 	# The SQL cases run the runtime's own Node exchange, against the Postgres
 	# server DATABASE_URL names. The runner exits 0 when a test never settles, so
@@ -352,6 +353,7 @@ LANE_TS_WASM_TARGET := $(or $(RUST_CACHE_TARGET_DIR_TS_LANEWASM),$(abspath $(or 
 ci-e2e-typescript-lane: export CARGO_PROFILE_DEV_DEBUG := 0
 ci-e2e-typescript-lane: export CARGO_PROFILE_TEST_DEBUG := 0
 ci-e2e-typescript-lane: ## Run the sdk-call steps through the generated TypeScript dispatch over the TypeScript wrapper (SDK_LANE=typescript)
+	@date -u '+ts-stage %FT%TZ ci-e2e-typescript-lane'
 	@test -f $(LANE_DESCRIPTOR) || { echo "ci-e2e-typescript-lane: $(LANE_DESCRIPTOR) is missing; ts-test builds it"; exit 1; }
 	@test -f api-bones-test-service-sdk-ts/l2-methods.json || { echo "ci-e2e-typescript-lane: the test service wrapper is not built; ts-test builds it"; exit 1; }
 	rm -f target/sdk-evidence-typescript.tar.gz target/sdk-evidence-typescript-host-interface.tar.gz
@@ -482,6 +484,7 @@ e2e-contract-rust: ## The Gherkin contracts of api-bones-contract-rust (gate-e2e
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_anchored_peer
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_operator_peer
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_ambient_peer
+	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_server_only_peer
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_root_store
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_pagination
 	cargo test --locked --no-fail-fast -p api-bones-contract-rust --test connect_batch
@@ -780,6 +783,7 @@ ci-sdk-api-surface-generate: ts-build ## CI: emit the sdk-runtime public .d.ts s
 	@echo "sdk-api-surface: wrote api-bones-sdk-runtime-ts/api-surface.generated.d.ts ($$(wc -l < api-bones-sdk-runtime-ts/api-surface.generated.d.ts) lines)"
 
 sdk-api-surface: ci-sdk-api-surface-generate ## Diff the regenerated sdk-runtime public surface against the committed baseline
+	@date -u '+ts-stage %FT%TZ sdk-api-surface'
 	@if [ -f .ci-workflows/ci-scripts/sdk-api-surface-diff.py ]; then SDK_DIFF=.ci-workflows/ci-scripts/sdk-api-surface-diff.py; \
 	elif [ -f /tmp/ci-workflows/ci-scripts/sdk-api-surface-diff.py ]; then SDK_DIFF=/tmp/ci-workflows/ci-scripts/sdk-api-surface-diff.py; \
 	elif [ -f /opt/ci-workflows/ci-scripts/sdk-api-surface-diff.py ]; then SDK_DIFF=/opt/ci-workflows/ci-scripts/sdk-api-surface-diff.py; \
@@ -788,9 +792,11 @@ sdk-api-surface: ci-sdk-api-surface-generate ## Diff the regenerated sdk-runtime
 	python3 "$$SDK_DIFF" --baseline api-bones-sdk-runtime-ts/api-surface.d.ts --current api-bones-sdk-runtime-ts/api-surface.generated.d.ts
 
 ts-types-generate: ## Generate the api-bones-types schema and TypeScript sources from the Rust crate
+	@date -u '+ts-stage %FT%TZ ts-types-generate'
 	cd api-bones-types && npm install --no-audit --no-fund && npm run generate
 
 ts-build: ts-types-generate ## Build TypeScript packages
+	@date -u '+ts-stage %FT%TZ ts-build'
 	@set -e; for pkg in $(TS_PACKAGES); do \
 		echo "==> build $$pkg"; \
 		( cd $$pkg && npm install --no-audit --no-fund && npm run build ); \
@@ -804,6 +810,7 @@ l2-surface: ## Regenerate the test service and opener api-surface.d.ts from the 
 	cargo run --locked -p api-bones-sdk-gen -- wrapper typescript --crate tests/l2-opener --spec SPEC.md --wasm-sha256 abababababababababababababababababababababababababababababababab --descriptor api-bones-test-service-ts/dist/contract.binpb --out api-bones-test-service-opener-ts
 
 ts-test: ts-types-generate ## Test TypeScript packages
+	@date -u '+ts-stage %FT%TZ ts-test'
 	: 'Iterates the TEST set, which adds the contract lane. That lane consumes'
 	: '@brefwiz/api-bones-connect through its published entry points, so the'
 	: 'packages it depends on are built first.'
@@ -877,6 +884,7 @@ ts-test: ts-types-generate ## Test TypeScript packages
 	done
 
 ts-lint: ## Lint TypeScript packages (format check + biome)
+	@date -u '+ts-stage %FT%TZ ts-lint'
 	@set -e; for pkg in $(TS_PACKAGES); do \
 		( cd $$pkg && npm install --no-audit --no-fund ); \
 	done
