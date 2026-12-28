@@ -65,6 +65,35 @@ Feature: Ambient workload transport
     When the Workload API rotates the SVID to "spiffe://prod/svc/caller-rotated"
     Then the transport comes to name the workload "spiffe://prod/svc/caller-rotated"
 
+  @state:happy
+  Scenario: A transport over a TLS configuration names the workload of its current certificate
+    Given a fleet transport whose client certificate names "spiffe://prod/svc/held"
+    When the workload asks the transport for its own SPIFFE ID
+    Then the transport names the workload "spiffe://prod/svc/held"
+    When the client certificate is renewed to name "spiffe://prod/svc/held-renewed"
+    And the workload asks the transport for its own SPIFFE ID
+    Then the transport names the workload "spiffe://prod/svc/held-renewed"
+
+  @state:happy
+  Scenario: A presenting transport names the workload of its client identity
+    Given a transport presenting a client identity that names "spiffe://prod/svc/presented"
+    When the workload asks the transport for its own SPIFFE ID
+    Then the transport names the workload "spiffe://prod/svc/presented"
+
+  @state:happy
+  Scenario: A call environment names the workload of the identity it presents
+    Given a call environment presenting a client identity that names "spiffe://prod/svc/env"
+    When the workload asks the call environment for its own SPIFFE ID
+    Then the call environment names the workload "spiffe://prod/svc/env"
+
+  @state:happy
+  Scenario: Without a client identity no workload is named
+    Given an anchored transport presenting no client identity
+    When the workload asks the transport for its own SPIFFE ID
+    Then the transport names no workload
+    When the workload asks the call environment for its own SPIFFE ID
+    Then the call environment names no workload
+
   @state:error
   Scenario: Without a Workload API the transport names no workload
     Given no Workload API

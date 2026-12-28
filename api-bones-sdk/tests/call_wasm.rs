@@ -34,7 +34,7 @@ use api_bones_transport::HttpTransport;
 use api_bones_transport::anchor::ServerAnchor;
 use buffa_types::google::protobuf::{Empty, Int64Value, StringValue};
 use connectrpc::client::{CallOptions, ClientConfig, call_unary};
-use connectrpc::{ConnectError, HasMessageView, Spec, StreamType};
+use connectrpc::{ConnectError, ErrorCode, HasMessageView, Spec, StreamType};
 use futures_util::future::join;
 use http::Uri;
 use js_sys::{Array, Function, Object, Reflect};
@@ -53,7 +53,7 @@ mod test_server;
 use test_server::server;
 #[path = "../../api-bones-transport/tests/support/tls_fixtures.rs"]
 mod tls_fixtures;
-use tls_fixtures::{CA_A, CA_B, LEAF_OF_B_ID, client_pair};
+use tls_fixtures::{CA_A, CA_B, LEAF_OF_B_ID, client_pair, client_pair_of};
 
 /// The host the suite runs in: an exchange in the slot, unless one is already
 /// there, that opens one plaintext HTTP/2 session per request to the test
@@ -729,7 +729,7 @@ fn a_client_identity_of_unusable_pem_is_refused_without_repeating_it() {
 /// The env of a host that calls as the anonymous identity and presents a client
 /// certificate to a server `CA_A` vouches for.
 fn presenting_env() -> CallEnv {
-    let identity = stated_identity();
+    let identity = stated_identity(client_pair());
     let stated = host("anonymous: true");
     Reflect::set(&stated, &"clientIdentity".into(), &identity).expect("a member is set");
     CallEnv::from_host(stated)
@@ -1095,9 +1095,29 @@ fn peer_checked(name: &str) -> Array {
         .unchecked_into()
 }
 
-/// A `clientIdentity` of a key generated now.
-fn stated_identity() -> Object {
-    let [chain, key] = client_pair();
+/// The SPIFFE ID of [`LEAF_OF_B_ID`], and one of the same length.
+const FIRST_ID: &str = "spiffe://prod/ns/a/svc/b";
+const NEXT_ID: &str = "spiffe://prod/ns/a/svc/d";
+
+/// [`LEAF_OF_B_ID`] with `id` written over its own SPIFFE ID.
+fn leaf_naming(id: &str) -> String {
+    Function::new_with_args(
+        "leaf, held, named",
+        "return Buffer.from(Buffer.from(leaf, 'base64').toString('latin1').replace(held, named), 'latin1').toString('base64');",
+    )
+    .call3(
+        &JsValue::NULL,
+        &LEAF_OF_B_ID.into(),
+        &FIRST_ID.into(),
+        &id.into(),
+    )
+    .expect("the leaf is rewritten")
+    .as_string()
+    .expect("base64 text")
+}
+
+/// A `clientIdentity` of the certificate chain and key `pair`.
+fn stated_identity([chain, key]: [String; 2]) -> Object {
     let identity = Object::new();
     for (name, pem) in [
         ("chainPem", chain.as_str()),
@@ -1132,15 +1152,32 @@ async fn a_presenting_transport_presents_the_identity_the_host_states_at_each_re
     const NAME: &str = "rotating.peer.test";
     let stated = host("anonymous: true");
     let identity = JsValue::from_str("clientIdentity");
-    Reflect::set(&stated, &identity, &stated_identity()).expect("a member is set");
+    Reflect::set(
+        &stated,
+        &identity,
+        &stated_identity(client_pair_of(&leaf_naming(FIRST_ID))),
+    )
+    .expect("a member is set");
     let env = CallEnv::from_host(stated.clone());
     let anchor = ServerAnchor::from_pem(CA_A.as_bytes()).expect("an anchor");
     let transport = env
         .presenting_transport(&anchor, "spiffe://prod/ns/a/svc/b")
         .expect("presenting");
     let seen = peer_checked(NAME);
+    let named = |id: &str| Some(id.to_owned());
+    assert_eq!(env.own_spiffe_id().expect("usable"), named(FIRST_ID));
+    let own = transport.own_spiffe_id().await.expect("usable");
+    assert_eq!(own, named(FIRST_ID));
     post_over(&transport, NAME).await;
-    Reflect::set(&stated, &identity, &stated_identity()).expect("a member is set");
+    Reflect::set(
+        &stated,
+        &identity,
+        &stated_identity(client_pair_of(&leaf_naming(NEXT_ID))),
+    )
+    .expect("a member is set");
+    assert_eq!(env.own_spiffe_id().expect("usable"), named(NEXT_ID));
+    let own = transport.own_spiffe_id().await.expect("usable");
+    assert_eq!(own, named(NEXT_ID));
     post_over(&transport, NAME).await;
     assert_eq!(seen.length(), 2);
     assert_ne!(
@@ -1153,6 +1190,16 @@ async fn a_presenting_transport_presents_the_identity_the_host_states_at_each_re
     let refused = post_over(&transport, NAME).await;
     assert_eq!(Error::from(refused).code, "WORKLOAD_IDENTITY_UNAVAILABLE");
     assert_eq!(seen.length(), 2);
+    // A host that states none has no name; its transport has lost its identity.
+    assert_eq!(env.own_spiffe_id().expect("none stated"), None);
+    let unnamed = transport.own_spiffe_id().await.expect_err("no identity");
+    assert_eq!(Error::from(unnamed).code, "WORKLOAD_IDENTITY_UNAVAILABLE");
+
+    Reflect::set(&stated, &identity, &Object::new()).expect("a member is set");
+    let unusable = env.own_spiffe_id().expect_err("unusable");
+    assert_eq!(unusable.code, ErrorCode::InvalidArgument);
+    let unusable = transport.own_spiffe_id().await.expect_err("unusable");
+    assert_eq!(unusable.code, ErrorCode::InvalidArgument);
 }
 
 #[wasm_bindgen_test]

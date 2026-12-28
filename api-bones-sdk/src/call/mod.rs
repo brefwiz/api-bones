@@ -600,6 +600,27 @@ impl CallEnv {
         self.client_changed()
     }
 
+    /// The SPIFFE ID of the client identity the env presents; `None` for an
+    /// env that presents none, and for a leaf that does not carry exactly one
+    /// `spiffe://` URI. Under Node the host's `clientIdentity` is read again on
+    /// every call, so the answer follows its rotation. It is the public name
+    /// alone: no certificate or key is handed out.
+    ///
+    /// # Errors
+    /// Why a stated client identity is unusable.
+    pub fn own_spiffe_id(&self) -> Result<Option<String>, ConnectError> {
+        #[cfg(all(feature = "wasm", target_arch = "wasm32"))]
+        let stated = match &self.restated {
+            Some(restated) => restated(()),
+            None => self.presentation.clone(),
+        };
+        #[cfg(not(all(feature = "wasm", target_arch = "wasm32")))]
+        let stated = self.presentation.clone();
+        Ok(stated
+            .transpose()?
+            .and_then(|presentation| presentation.identity().spiffe_id()))
+    }
+
     /// A transport presenting the env's client identity to the one server
     /// whose leaf presents the SPIFFE ID `server_id` and chains to `anchor`.
     /// The anchor and peers the identity was stated with are not used. Natively

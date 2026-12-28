@@ -19,6 +19,11 @@ use api_bones_transport::{
 use brefwiz_cucumber_steps::{assert_refused_with, record_refusal};
 use bytes::Bytes;
 use connectrpc::client::{ClientBody, ClientTransport, full_body};
+use connectrpc::rustls::client::ResolvesClientCert;
+use connectrpc::rustls::crypto::aws_lc_rs;
+use connectrpc::rustls::pki_types::PrivatePkcs8KeyDer;
+use connectrpc::rustls::sign::CertifiedKey;
+use connectrpc::rustls::{ClientConfig, RootCertStore, SignatureScheme};
 use connectrpc::{ConnectError, ErrorCode};
 use cucumber::{given, then, when};
 use http::Request;
@@ -281,7 +286,7 @@ fn peer_url(world: &AmbientPeerWorld, name: &str) -> String {
     format!("https://{}:{}/", fleet_host(), peer(world, name).port)
 }
 
-async fn status_of(
+pub(super) async fn status_of(
     sent: Result<http::Response<<HttpTransport as ClientTransport>::ResponseBody>, ConnectError>,
 ) -> Result<u16, ConnectError> {
     let response = sent?;
@@ -293,7 +298,7 @@ async fn status_of(
     Ok(status)
 }
 
-fn bounded(mut request: Request<ClientBody>) -> Request<ClientBody> {
+pub(super) fn bounded(mut request: Request<ClientBody>) -> Request<ClientBody> {
     request
         .extensions_mut()
         .insert(Deadline(Instant::now() + CALL_TIMEOUT));
@@ -305,7 +310,10 @@ fn transport(world: &AmbientPeerWorld) -> &HttpTransport {
 }
 
 /// A refused call must be asserted by the scenario.
-fn record<T>(world: &mut AmbientPeerWorld, outcome: &Result<T, ConnectError>) {
+pub(super) fn record<T>(
+    world: &mut impl brefwiz_cucumber_steps::RefusalLedger,
+    outcome: &Result<T, ConnectError>,
+) {
     if let Err(error) = outcome {
         let code = api_bones::connect::error_info(error).map(|info| info.code.clone());
         record_refusal(world, format!("{:?} {code:?}", error.code));
@@ -491,6 +499,108 @@ async fn then_no_resumption(world: &mut AmbientPeerWorld, name: String, full: us
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     assert_eq!(log.resumed_handshakes.load(Ordering::SeqCst), 0);
+}
+
+/// Answers every handshake with the certificate the scenario last issued.
+#[derive(Debug)]
+struct Renewable(Arc<Mutex<Arc<CertifiedKey>>>);
+
+impl ResolvesClientCert for Renewable {
+    fn resolve(&self, _: &[&[u8]], _: &[SignatureScheme]) -> Option<Arc<CertifiedKey>> {
+        Some(Arc::clone(&self.0.lock().expect("certificate")))
+    }
+
+    fn has_certs(&self) -> bool {
+        true
+    }
+}
+
+fn certified(world: &mut AmbientPeerWorld, id: &str) -> Arc<CertifiedKey> {
+    let (cert, key) = leaf(workload_ca(world), &[id], IsCa::NoCa);
+    let key = PrivatePkcs8KeyDer::from(key.serialize_der());
+    let signer = aws_lc_rs::default_provider()
+        .key_provider
+        .load_private_key(key.into())
+        .expect("signing key");
+    Arc::new(CertifiedKey::new(vec![cert.der().clone()], signer))
+}
+
+#[given(expr = "a fleet transport whose client certificate names {string}")]
+fn given_fleet_certificate(world: &mut AmbientPeerWorld, id: String) {
+    let current = Arc::new(Mutex::new(certified(world, &id)));
+    let config = ClientConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()
+        .expect("protocol versions")
+        .with_root_certificates(RootCertStore::empty())
+        .with_client_cert_resolver(Arc::new(Renewable(Arc::clone(&current))));
+    world.certificate = Some(current);
+    world.transport = Some(HttpTransport::fleet(Arc::new(config)));
+}
+
+#[when(expr = "the client certificate is renewed to name {string}")]
+fn when_renewed(world: &mut AmbientPeerWorld, id: String) {
+    let renewed = certified(world, &id);
+    let current = world.certificate.as_ref().expect("no certificate given");
+    *current.lock().expect("certificate") = renewed;
+}
+
+/// The anchor, certificate and key PEMs of a client identity naming `id`.
+fn client_pems(world: &mut AmbientPeerWorld, id: &str) -> (ServerAnchor, String, String) {
+    let ca = workload_ca(world);
+    let (cert, key) = leaf(ca, &[id], IsCa::NoCa);
+    let anchor = ServerAnchor::from_pem(ca.cert.pem().as_bytes()).expect("anchor");
+    (anchor, cert.pem(), key.serialize_pem())
+}
+
+#[given(expr = "a transport presenting a client identity that names {string}")]
+fn given_presenting(world: &mut AmbientPeerWorld, id: String) {
+    let (anchor, cert, key) = client_pems(world, &id);
+    let identity = ClientIdentity::from_pem(cert.as_bytes(), key.as_bytes()).expect("identity");
+    world.transport = Some(HttpTransport::presenting(&anchor, &identity));
+}
+
+#[given(expr = "a call environment presenting a client identity that names {string}")]
+fn given_presenting_env(world: &mut AmbientPeerWorld, id: String) {
+    let (anchor, cert, key) = client_pems(world, &id);
+    let identity = ClientIdentity::from_pem(cert.as_bytes(), key.as_bytes()).expect("identity");
+    let presentation = ClientPresentation::new(&anchor, &identity);
+    world.env = Some(CallEnv::anonymous().presenting(presentation));
+}
+
+#[given("an anchored transport presenting no client identity")]
+fn given_anchored(world: &mut AmbientPeerWorld) {
+    let ca = workload_ca(world);
+    let anchor = ServerAnchor::from_pem(ca.cert.pem().as_bytes()).expect("anchor");
+    world.transport = Some(HttpTransport::anchored(&anchor));
+    world.env = Some(CallEnv::anonymous());
+}
+
+#[when("the workload asks the call environment for its own SPIFFE ID")]
+fn when_env_own_id(world: &mut AmbientPeerWorld) {
+    let env = world.env.as_ref().expect("no call environment given");
+    let answer = CallEnv::own_spiffe_id(env);
+    record(world, &answer);
+    match answer {
+        Ok(named) => world.own_id = named,
+        Err(error) => world.outcome = Some(Err(error)),
+    }
+}
+
+#[then(expr = "the call environment names the workload {string}")]
+fn then_env_names(world: &mut AmbientPeerWorld, id: String) {
+    assert_eq!(world.own_id.as_deref(), Some(id.as_str()));
+}
+
+#[then("the transport names no workload")]
+fn then_names_none(world: &mut AmbientPeerWorld) {
+    assert!(world.outcome.is_none(), "{:?}", world.outcome);
+    assert_eq!(world.own_id, None);
+}
+
+#[then("the call environment names no workload")]
+fn then_env_names_none(world: &mut AmbientPeerWorld) {
+    assert!(world.outcome.is_none(), "{:?}", world.outcome);
+    assert_eq!(world.own_id, None);
 }
 
 #[when("the workload asks the transport for its own SPIFFE ID")]

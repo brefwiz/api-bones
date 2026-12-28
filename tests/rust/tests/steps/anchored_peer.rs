@@ -49,7 +49,7 @@ const CREDENTIALS: [&str; 4] = [
 
 /// The address of the interface the default route leaves by: a destination an
 /// anchored peer may be dialed at, unlike loopback.
-fn routable_ip() -> IpAddr {
+pub(super) fn routable_ip() -> IpAddr {
     let probe = std::net::UdpSocket::bind("0.0.0.0:0").expect("udp socket");
     probe
         .connect("192.0.2.1:9")

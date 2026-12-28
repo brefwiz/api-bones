@@ -251,8 +251,10 @@ impl ClientIdentity {
         &self.peers
     }
 
-    /// The SPIFFE ID the leaf presents, when it presents exactly one.
-    pub(crate) fn spiffe_id(&self) -> Option<String> {
+    /// The SPIFFE ID the leaf presents, when it presents exactly one. It is
+    /// the public name alone: no certificate or key is handed out.
+    #[must_use]
+    pub fn spiffe_id(&self) -> Option<String> {
         identity::spiffe_id_of(self.chain.first()?)
     }
 
