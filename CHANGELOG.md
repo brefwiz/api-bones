@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [57.0.0] - 2026-12-28
+
+### Fixed
+
+- *(transport)* [**breaking**] an operator's server ID alone admits its peer
+
 ## [56.0.4] - 2026-12-28
 
 ### Fixed

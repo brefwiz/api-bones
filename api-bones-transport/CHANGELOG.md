@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.38.0] - 2026-12-28
+
+### Fixed
+
+- *(transport)* [**breaking**] an operator's server ID alone admits its peer
+
 ### Changed
 
 - **Breaking:** `HttpTransport::operator(anchor, Some(id))` and `ServerTrust` admit only a leaf that carries exactly `id`, signed directly by a root of the anchor. A certificate that names the URL host without that ID is `PEER_IDENTITY_REFUSED`. Pass `None` to `operator` to admit a peer by its host name.
