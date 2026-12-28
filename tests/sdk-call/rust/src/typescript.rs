@@ -236,6 +236,16 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_contract_of_the_object_surface_owes_await_and_stream() {
+        let held = surface_contract("sdk-object").expect("a contract");
+        assert_eq!(held.required().len(), 10);
+        assert_eq!(
+            held.owed_idioms(),
+            api_bones_sdk_testkit::census::SDK_OBJECT_IDIOMS
+        );
+    }
+
     #[tokio::test]
     async fn the_literal_steps_give_the_verdict_of_the_run() {
         async fn named(features: String) -> bool {

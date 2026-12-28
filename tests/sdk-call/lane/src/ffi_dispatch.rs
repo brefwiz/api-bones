@@ -547,7 +547,11 @@ impl Dispatcher {
         use pb::handle_op::Kind;
         let kind = op.kind.as_known();
         if kind == Some(Kind::KIND_DROP) {
-            locked(&self.handles).remove(&op.handle);
+            // No handle of that id: the caller dropped a client or an object.
+            if locked(&self.handles).remove(&op.handle).is_none() {
+                locked(&self.objects).remove(&op.handle);
+                locked(&self.clients).remove(&op.handle);
+            }
             return unit();
         }
         if kind == Some(Kind::KIND_RELEASE) {
@@ -772,6 +776,13 @@ mod tests {
         match run(dispatcher, 1, open_op(client, 1, Vec::new())).await {
             Outcome::Kept(id) => id,
             other => panic!("not a client: {other:?}"),
+        }
+    }
+
+    fn unit_of(outcome: Outcome) {
+        match outcome {
+            Outcome::Unit(_) => {}
+            other => panic!("not a unit: {other:?}"),
         }
     }
 
@@ -1119,6 +1130,21 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_drop_of_an_id_that_is_no_handle_forgets_it() {
+        use pb::handle_op::Kind;
+        let dispatcher = dispatcher();
+        let widgets = open(&dispatcher, "WidgetsClient").await;
+        let object = kept_as_object(&dispatcher, widgets);
+        unit_of(run(&dispatcher, 70, handle_op(object, Kind::KIND_DROP, 0)).await);
+        assert!(!locked(&dispatcher.clients).contains_key(&object));
+        assert!(!locked(&dispatcher.objects).contains(&object));
+        assert!(locked(&dispatcher.clients).contains_key(&widgets));
+        unit_of(run(&dispatcher, 71, handle_op(widgets, Kind::KIND_DROP, 0)).await);
+        assert!(!locked(&dispatcher.clients).contains_key(&widgets));
+        unit_of(run(&dispatcher, 72, handle_op(widgets, Kind::KIND_DROP, 0)).await);
+    }
+
+    #[tokio::test]
     async fn a_collection_with_objects_forgets_every_object_and_no_client() {
         let dispatcher = dispatcher();
         let widgets = open(&dispatcher, "WidgetsClient").await;
@@ -1247,7 +1273,6 @@ mod tests {
         assert_ne!(numbers_list, parts);
         let read = run(&dispatcher, 14, handle_op(numbers_list, Kind::KIND_NEXT, 0)).await;
         assert!(matches!(read, Outcome::Error(_)), "{read:?}");
-        let unit_of = |outcome: Outcome| assert!(matches!(outcome, Outcome::Unit(_)));
         unit_of(run(&dispatcher, 15, handle_op(parts, Kind::KIND_PREFETCH, 3)).await);
         unit_of(run(&dispatcher, 16, handle_op(parts, Kind::KIND_PREFETCH, 9000)).await);
         let span = run(&dispatcher, 17, handle_op(parts, Kind::KIND_SPAN, 0)).await;

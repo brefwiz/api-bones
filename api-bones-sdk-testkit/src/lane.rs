@@ -128,14 +128,25 @@ impl ForeignLane {
             self.runtime.clone(),
         );
         let host = self.core.register_host(host);
-        self.report(pb::command::Op::Open(Box::new(pb::Open {
-            client: client.to_owned(),
-            base_url,
-            host,
-            options,
-            ..pb::Open::default()
-        })))
-        .await
+        let outcome = self
+            .report(pb::command::Op::Open(Box::new(pb::Open {
+                client: client.to_owned(),
+                base_url,
+                host,
+                options,
+                ..pb::Open::default()
+            })))
+            .await;
+        match &outcome {
+            pb::report::Outcome::Kept(id) => self.core.hold(*id, host),
+            pb::report::Outcome::OpenedSdk(opened) => {
+                for client in &opened.clients {
+                    self.core.hold(client.id, host);
+                }
+            }
+            _ => self.core.forget_host(host),
+        }
+        outcome
     }
 
     /// The refusal a lane answered to an `open` of `client`; an answer that is
@@ -445,7 +456,7 @@ impl Lane for ForeignLane {
             export: export.to_owned(),
             args,
             ctx: Some(wire_ctx(&ctx)).into(),
-            objects,
+            objects: objects.clone(),
             hosts: hosts.iter().map(|(id, _)| *id).collect(),
             ..pb::Call::default()
         }));
@@ -459,6 +470,14 @@ impl Lane for ForeignLane {
             LaneValue::Handle(object) => *object,
             _ => client,
         };
+        // A returned object keeps the host of the client that made it, and
+        // whatever took objects keeps theirs.
+        if let LaneValue::Handle(kept) = &value {
+            self.core.hold_as(*kept, &[client]);
+        }
+        if !failed {
+            self.core.hold_as(owner, &objects);
+        }
         let interfaces = self.core.interfaces();
         for (id, retained) in hosts {
             if retained && !failed {
@@ -503,6 +522,40 @@ impl Lane for ForeignLane {
             ..pb::HandleOp::default()
         };
         self.on_handle("resume_at", sent).await
+    }
+
+    fn forget(&self, id: u64) {
+        let sent = pb::HandleOp {
+            handle: id,
+            kind: pb::handle_op::Kind::KIND_DROP.into(),
+            ..pb::HandleOp::default()
+        };
+        // Queued before this returns, so the foreign side releases it ahead of
+        // any later command. It stays out of the census, being no call under
+        // test; a run that has ended holds nothing to release.
+        let Ok((command, report)) = self.core.submit(pb::command::Op::Handle(Box::new(sent)))
+        else {
+            return;
+        };
+        let core = Arc::clone(&self.core);
+        self.runtime.spawn(async move {
+            // Lost only when the run ends first.
+            if let Ok(report) = core.await_report(command, report).await
+                && !matches!(report.outcome, Some(pb::report::Outcome::Unit(_)))
+            {
+                core.end(
+                    2,
+                    &format!("forgetting id {id} was answered {:?}", report.outcome),
+                );
+            }
+            // Only an object a call returned has a shape and may own a retained
+            // host interface; a client's interfaces outlive it.
+            if core.handle_shape(id).is_some() {
+                core.forget_handle(id);
+            } else {
+                core.let_go(id);
+            }
+        });
     }
 
     async fn gc(&self) -> LaneValue {
@@ -1378,6 +1431,73 @@ mod tests {
             ("WidgetsClient", Some("http://x"), 1, &[3][..])
         );
         assert!(core.host(open.host).is_some());
+    }
+
+    #[tokio::test]
+    async fn a_forgotten_client_and_its_object_are_dropped_and_their_host_with_them() {
+        let core = Core::new(contract());
+        let seen = foreign(&core, |command| match &command.op {
+            Some(pb::command::Op::Open(_)) => pb::report::Outcome::Kept(7),
+            Some(pb::command::Op::Call(_)) => pb::report::Outcome::Kept(8),
+            _ => unit(),
+        });
+        let lane = lane_over(&core);
+        let client = lane
+            .open("Widgets", "http://x", CallEnv::anonymous(), Vec::new())
+            .await
+            .expect("opens");
+        lane.call(client, "a__get", Vec::new(), CallCtx::default())
+            .await;
+        let host = {
+            let seen = seen.lock().expect("lock");
+            let Some(pb::command::Op::Open(open)) = &seen[0].op else {
+                panic!("not an open");
+            };
+            open.host
+        };
+        lane.forget(client);
+        forgotten(|| seen.lock().expect("lock").len() == 3).await;
+        assert!(core.host(host).is_some(), "the object keeps it");
+        lane.forget(8);
+        forgotten(|| core.host(host).is_none()).await;
+        assert_eq!(core.handle_shape(8), None);
+        let seen = seen.lock().expect("lock");
+        let Some(pb::command::Op::Handle(dropped)) = &seen[2].op else {
+            panic!("not a handle op");
+        };
+        assert_eq!(
+            (dropped.handle, dropped.kind.as_known()),
+            (7, Some(pb::handle_op::Kind::KIND_DROP))
+        );
+    }
+
+    #[tokio::test]
+    async fn forgetting_after_the_run_finished_sends_nothing() {
+        let core = Core::new(contract());
+        core.finish(0);
+        core.hold(7, 1);
+        lane_over(&core).forget(7);
+    }
+
+    #[tokio::test]
+    async fn a_forget_the_lane_does_not_answer_with_a_unit_ends_the_run() {
+        let core = Core::new(contract());
+        let _seen = foreign(&core, |_| failed(&Error::internal("not released")));
+        lane_over(&core).forget(7);
+        forgotten(|| core.ended().is_some()).await;
+        let why = core.ended().expect("ended");
+        assert!(why.contains("forgetting id 7"), "{why}");
+    }
+
+    /// Waits until `done`.
+    async fn forgotten(done: impl Fn() -> bool) {
+        for _ in 0..200 {
+            if done() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        panic!("never forgotten");
     }
 
     #[tokio::test]

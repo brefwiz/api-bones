@@ -6,8 +6,8 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use api_bones_sdk::Handle;
-use api_bones_test_service_l2::Tick;
+use api_bones_sdk::lane::Stream;
+use api_bones_test_service_l2::{EventsClientProxy, Tick};
 use connectrpc::{ConnectError, RequestContext};
 use cucumber::{given, then, when};
 
@@ -43,9 +43,9 @@ fn given_tick_wait(world: &mut SdkCallWorld, millis: u64) {
     world.shared.tick_ms.store(millis, Ordering::SeqCst);
 }
 
-async fn open_watch(world: &SdkCallWorld) -> Handle<Tick> {
+async fn open_watch(world: &SdkCallWorld) -> Stream<Tick> {
     let count = world.shared.ticks.load(Ordering::SeqCst);
-    api_bones_test_service_l2::EventsClient::new(&base_url(world), call_env(world))
+    EventsClientProxy::new(&base_url(world), call_env(world))
         .expect("the lane's server address is a URI")
         .watch(count)
         .await

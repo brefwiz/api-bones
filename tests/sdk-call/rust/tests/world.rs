@@ -712,7 +712,7 @@ pub struct SdkCallWorld {
     /// The ticks the caller received.
     ticks: Vec<Tick>,
     /// The watch the caller opened and reads tick by tick.
-    watch: Option<Handle<Tick>>,
+    watch: Option<api_bones_sdk::lane::Stream<Tick>>,
     /// Whether the watch gave nothing more after it ended.
     watch_over: bool,
     /// The pages that filled the revision cache, as the caller still holds

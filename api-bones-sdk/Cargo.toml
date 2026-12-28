@@ -66,8 +66,7 @@ web-sys = { version = "0.3.105", optional = true, features = ["AbortController",
 api-bones = { version = "^56.0.3", path = "..", registry = "brefwiz", default-features = false, features = ["tls-webpki-roots"] }
 # connectrpc's own client starts tokio tasks a browser has not.
 connectrpc = { version = "0.9.1", default-features = false, features = ["client"] }
-# The lane seam's trait is async and blocks a sync call on the multi-thread
-# runtime it runs under.
+# The lane seam's trait is async and blocks a sync call until it answers.
 async-trait = { version = "0.1", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "sync"], optional = true }
 

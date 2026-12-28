@@ -303,6 +303,16 @@ private class Lane(private val h: LaneHarness, private val scope: CoroutineScope
         objects.clear()
     }
 
+    /** Releases the object an id names, if it names one, and keeps the id no longer: what the caller's last drop asks. A second time is a no-op. */
+    private fun forget(id: Long): Wire.Report.Builder {
+        // A client a call returned as an object has no release member: the refusal
+        // is expected, and forgetting its id is all its drop asks.
+        if (objects.contains(id)) release(id)
+        objects.remove(id)
+        clients.remove(id)
+        return unit()
+    }
+
     /** The clients of one SDK, registered together and reported by the name each is opened under. */
     private fun sdk(vararg opened: Pair<String, Any>): Wire.Report.Builder {
         val built = Wire.OpenedSdk.newBuilder()
@@ -374,6 +384,7 @@ private class Lane(private val h: LaneHarness, private val scope: CoroutineScope
 
     suspend fun op(o: Wire.HandleOp): Wire.Report.Builder {
         if (o.kind == Wire.HandleOp.Kind.KIND_RELEASE) return release(o.handle)
+        if (o.kind == Wire.HandleOp.Kind.KIND_DROP && !handles.containsKey(o.handle)) return forget(o.handle)
         val entry = handles[o.handle] ?: return unsupported("handle ${o.handle}")
         return when (o.kind) {
             Wire.HandleOp.Kind.KIND_NEXT -> item(entry.next())

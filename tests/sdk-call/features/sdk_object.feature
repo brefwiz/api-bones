@@ -62,6 +62,7 @@ Feature: A Layer 2 export returns and accepts a stateful object
     And the caller has read the label of the view
     When the caller lets go of the view
     Then the label read before still reads "Anvil (tool)"
+    And the live views are 0
 
   @isolated @state:happy
   Scenario: Objects the caller dropped are freed once the host collects its garbage
