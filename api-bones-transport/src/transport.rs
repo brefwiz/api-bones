@@ -260,13 +260,13 @@ impl HttpTransport {
     /// credential and no workload identity. It is the one constructor that
     /// sends the request's `authorization` under a caller's anchor.
     ///
-    /// The peer's chain leads to `anchor` and either its leaf names the URL
-    /// host and no intermediate of the path names a SPIFFE ID, or `server_id`
-    /// is given, its leaf's one URI subjectAltName is that SPIFFE ID and a
-    /// self-signed certificate of `anchor` signed it directly. A chain not
-    /// proven to the anchor is `PEER_ANCHOR_REFUSED`; a proven peer that is not
-    /// the one named is `PEER_IDENTITY_REFUSED`. With no `server_id`, the
-    /// host name and the path decide alone.
+    /// The peer's chain leads to `anchor`. Where `server_id` is given, the
+    /// leaf's one URI subjectAltName is that SPIFFE ID and a self-signed
+    /// certificate of `anchor` signed it directly; the URL host names nothing.
+    /// With no `server_id`, the leaf names the URL host and no intermediate of
+    /// the path names a SPIFFE ID. A chain not proven to the anchor is
+    /// `PEER_ANCHOR_REFUSED`; a proven peer that is not the one named is
+    /// `PEER_IDENTITY_REFUSED`.
     /// A `server_id` that is given and is not an exact SPIFFE ID refuses every
     /// call before any connection, as this client's own verdict.
     ///

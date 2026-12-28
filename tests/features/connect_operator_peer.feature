@@ -4,10 +4,10 @@ Feature: Operator peer
 
   An operator holds a credential and no workload identity. Its transport sends
   the request's authorization, and no other credential, to a workload of the
-  fleet that either a certificate naming the URL host vouches for without any
-  workload authority between it and the anchor, or a root of the anchor
-  certified directly under the exact SPIFFE ID, where one is given. With no
-  server ID the host name and its path decide alone. No client certificate is
+  fleet. Where a server ID is given, only a peer a root of the anchor certified
+  directly under that exact SPIFFE ID is admitted, whatever host it names. With
+  no server ID, only a certificate naming the URL host, without any workload
+  authority between it and the anchor, is admitted. No client certificate is
   sent and TLS sessions are never resumed. A refusal names its code.
 
   The Rust operator transport speaks HTTP/2 only, so the HTTP/1.1 rows are
@@ -33,11 +33,11 @@ Feature: Operator peer
       | 1.1  |
 
   @state:happy
-  Scenario Outline: An operator sends its authorization to the fleet peer whose certificate names the host
+  Scenario Outline: An operator with no server ID sends its authorization to a fleet peer certified for its host name through an intermediate
     Given the CA "root"
     And an intermediate CA "issuing" issued by the CA "root"
     And a fleet peer "the peer" presenting a certificate for its host name issued by the CA "issuing"
-    And an operator transport for "spiffe://prod/ns/auth/svc/origin" on the server anchor of the CAs "root,issuing"
+    And an operator transport with no server ID on the server anchor of the CAs "root,issuing"
     And the operator speaks HTTP "<http>"
     When the workload calls the fleet peer "the peer" carrying "authorization"
     Then every call succeeds
@@ -291,6 +291,26 @@ Feature: Operator peer
       | presented                                                        | http |
       | spiffe://prod/ns/auth/svc/other                                  | 1.1  |
       | spiffe://prod/ns/auth/svc/origin,spiffe://prod/ns/auth/svc/other | 1.1  |
+
+  @state:error
+  Scenario Outline: An operator with a server ID refuses a certificate that names the host without the SPIFFE ID
+    Given the CA "root"
+    And a fleet peer "the peer" presenting a certificate for its host name issued by the CA "root"
+    And an operator transport for "spiffe://prod/ns/auth/svc/origin" on the server anchor of the CAs "root"
+    And the operator speaks HTTP "<http>"
+    When the workload calls the fleet peer "the peer" carrying "authorization"
+    Then the call is refused with "PEER_IDENTITY_REFUSED" as "unavailable"
+    And the peer "the peer" handled no request
+    And the peer "the peer" accepted 1 connection
+
+    Examples:
+      | http |
+      | 2    |
+
+    @typescript
+    Examples:
+      | http |
+      | 1.1  |
 
   @state:error
   Scenario Outline: An operator refuses cleartext

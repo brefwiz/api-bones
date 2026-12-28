@@ -285,6 +285,13 @@ Feature: The SDK under Node reaches the fleet with its workload identity and the
     And the peer served 0 requests
 
   @state:error
+  Scenario: A server trust refuses a peer that names the URL host and no SPIFFE ID
+    Given a fleet peer whose certificate names its URL host and no SPIFFE ID
+    When the caller gets the widget "w1" through a SDK opened under a server trust
+    Then the call is refused with the code "PEER_IDENTITY_REFUSED"
+    And the peer served 0 requests
+
+  @state:error
   Scenario Outline: A server trust stated beside <other> is refused
     Given a fleet peer that asks for a client certificate and answers with the widget "w1"
     When the caller gets the widget "w1" through a SDK opened under a server trust beside <other>

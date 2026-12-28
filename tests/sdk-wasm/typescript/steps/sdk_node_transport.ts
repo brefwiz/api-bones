@@ -751,10 +751,19 @@ const NUMBERS_PAGE = Buffer.from([0x0a, 0x02, 0x01, 0x02, 0x12, 0x04, 0x12, 0x02
 /** This host's own name has the shape of a workload of the fleet and resolves to an address that is not loopback. */
 Given("a fleet peer that asks for a client certificate and answers with the widget {string}", async function (id: string) {
   assert.equal(id, "w1", "the peer's answer is the widget w1");
+  await startFleetPeer([`URI:${SERVER_ID}`]);
+});
+
+Given("a fleet peer whose certificate names its URL host and no SPIFFE ID", async function () {
+  await startFleetPeer([`DNS:${hostname().toLowerCase()}`]);
+});
+
+/** Starts the fleet peer under a leaf carrying `names`. */
+async function startFleetPeer(names: string[]): Promise<void> {
   const authority = newAuthority("fleet");
   scenario.directory = authority.directory;
   fleet.authority = authority;
-  const served = leaf(authority, "peer", "serverAuth", [`URI:${SERVER_ID}`]);
+  const served = leaf(authority, "peer", "serverAuth", names);
   const server = http2.createSecureServer({ key: served.keyPem, cert: served.certPem, ca: authority.certPem, requestCert: true, rejectUnauthorized: false });
   server.on("secureConnection", (socket) => {
     scenario.connections += 1;
@@ -771,7 +780,7 @@ Given("a fleet peer that asks for a client certificate and answers with the widg
   });
   const port = await listen(server, "0.0.0.0");
   fleet.baseUrl = `https://${hostname().toLowerCase()}:${port}`;
-});
+}
 
 /** Opens an SDK of its own from the session and calls it; a refusal of either is the scenario's. */
 async function getUnderTrust(world: SdkCallWorld, id: string, session: object, baseUrl = fleet.baseUrl): Promise<void> {

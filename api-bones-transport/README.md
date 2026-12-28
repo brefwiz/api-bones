@@ -38,14 +38,13 @@ The second is `HttpTransport::operator(anchor, server_id)`, behind the
 credential and no workload identity. It is the only constructor that sends the
 request's `authorization` under a caller's anchor, marked sensitive. It serves
 `https` to a workload of the fleet alone and admits a server whose chain leads
-to `anchor` and either
+to `anchor` and
 
-- whose leaf names the URL host, on a path with no intermediate that names a
-  SPIFFE ID, or
 - where `server_id` is `Some`, whose leaf carries exactly that SPIFFE ID and is
-  signed directly by a self-signed certificate of `anchor`.
-
-With `None`, the host name and its path decide alone.
+  signed directly by a self-signed certificate of `anchor`; the URL host names
+  nothing;
+- where it is `None`, whose leaf names the URL host, on a path with no
+  intermediate that names a SPIFFE ID.
 
 A chain not proven to the anchor is `PEER_ANCHOR_REFUSED`; a proven peer that is
 not the one named is `PEER_IDENTITY_REFUSED`. A request carrying a cookie, a
