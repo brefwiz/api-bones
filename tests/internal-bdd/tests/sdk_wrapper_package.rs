@@ -1069,18 +1069,39 @@ fn then_succeeded(world: &mut WrapperWorld) {
     }
 }
 
+/// `text` without the terminal color sequences cargo writes under
+/// `CARGO_TERM_COLOR=always`.
+fn uncolored(text: &str) -> String {
+    let mut rest = text.chars();
+    let mut kept = String::with_capacity(text.len());
+    while let Some(next) = rest.next() {
+        if next == '\u{1b}' {
+            rest.by_ref().find(char::is_ascii_alphabetic);
+        } else {
+            kept.push(next);
+        }
+    }
+    kept
+}
+
 /// The exit status and errors of a failed generation on one line, ahead of the
-/// rest of its stderr without cargo's progress lines: a kept log holds only the
+/// rest of its stderr without build progress lines: a kept log holds only the
 /// first lines of a failed step.
 fn failure_of(output: &Output) -> String {
-    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = uncolored(&String::from_utf8_lossy(&output.stderr));
     let lines: Vec<&str> = stderr
         .lines()
         .filter(|line| {
             let line = line.trim_start();
-            !["Compiling ", "Downloading ", "Downloaded "]
-                .iter()
-                .any(|progress| line.starts_with(progress))
+            ![
+                "Compiling ",
+                "Checking ",
+                "Downloading ",
+                "Downloaded ",
+                "sccache-wrapper: compile ",
+            ]
+            .iter()
+            .any(|progress| line.starts_with(progress))
         })
         .collect();
     let errors: Vec<&str> = lines

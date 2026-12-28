@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { constants as cryptoConstants, createHash } from "node:crypto";
-import * as dns from "node:dns";
+// The default import reads `lookup` off the module at each call, so a resolver replaced on it applies here.
+import dns from "node:dns";
 import { readFile, stat } from "node:fs/promises";
 import * as http2 from "node:http2";
 import * as net from "node:net";
@@ -427,6 +428,17 @@ function guardedLookup(admit: (address: string) => string | undefined): net.Look
 
 /** The TLS socket of one connection. `hold` is the request's peer check, dropped as soon as the handshake ended. */
 function secureSocket(host: string, port: number, servername: string, material: TlsMaterial, hold: { admit: ExchangeRequest["peerAdmissible"] }, destination: ExchangeRequest["destinationAdmissible"], state: SocketState): tls.TLSSocket {
+  // The check's owner may free it while the dial is still running, and it then throws: that refuses the destination.
+  const check: ExchangeRequest["destinationAdmissible"] =
+    destination === null
+      ? null
+      : (address) => {
+          try {
+            return destination(address);
+          } catch (error) {
+            return error instanceof Error ? error.message : String(error);
+          }
+        };
   const options: tls.ConnectionOptions = {
     host,
     port,
@@ -454,9 +466,9 @@ function secureSocket(host: string, port: number, servername: string, material: 
       }
     };
   }
-  if (destination !== null) {
-    options.lookup = guardedLookup(destination);
-    const refusal = net.isIP(host) === 0 ? undefined : destination(host);
+  if (check !== null) {
+    options.lookup = guardedLookup(check);
+    const refusal = net.isIP(host) === 0 ? undefined : check(host);
     if (refusal !== undefined) {
       // An IP literal is never looked up: refuse it before any socket is opened.
       const refused = new tls.TLSSocket(new net.Socket());
@@ -466,10 +478,10 @@ function secureSocket(host: string, port: number, servername: string, material: 
   }
   const tcp = net.connect({ host, port, lookup: options.lookup });
   watchTcp(tcp, state, port, true);
-  if (destination !== null) {
+  if (check !== null) {
     // Listens before TLS queues its first bytes, so a refused destination is sent none.
     tcp.once("connect", () => {
-      const refusal = destination(tcp.remoteAddress ?? "");
+      const refusal = check(tcp.remoteAddress ?? "");
       if (refusal !== undefined) tcp.destroy(refusedDestination(refusal));
     });
   }
