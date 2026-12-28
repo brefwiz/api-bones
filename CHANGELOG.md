@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [56.0.2] - 2026-12-28
+
+### Fixed
+
+- *(sdk-runtime-ts)* a destination check that throws refuses the destination
+
 ## [56.0.1] - 2026-12-27
 
 ### Fixed
