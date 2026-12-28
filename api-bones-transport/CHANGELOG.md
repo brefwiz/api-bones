@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.38.1] - 2026-12-28
+
+### Added
+
+- *(transport)* expose the caller's own SPIFFE ID, add a server-only transport
+
 ## [0.38.0] - 2026-12-28
 
 ### Fixed
