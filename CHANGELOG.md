@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [56.0.3] - 2026-12-28
+
+### Fixed
+
+- *(sdk-gen)* raise the generated wrapper's runtime floor to 0.20.2
+
 ## [56.0.2] - 2026-12-28
 
 ### Fixed
