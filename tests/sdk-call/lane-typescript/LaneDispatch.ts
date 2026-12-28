@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname, join } from "node:path";
+import { monitorEventLoopDelay } from "node:perf_hooks";
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
@@ -796,6 +797,9 @@ function wrapperVersion(): string {
   }
 }
 
+/** The linear memory of the current instance's lane module. */
+let wasmMemory: { readonly buffer: ArrayBuffer } | undefined;
+
 /** Replaces the wrapper instance with a fresh one whose wasm holds an empty revision cache and no catalog chunk, and starts a new record of its chunk imports. */
 async function renewInstance(): Promise<void> {
   const imported: string[] = [];
@@ -806,6 +810,9 @@ async function renewInstance(): Promise<void> {
   // The one call outside the declared surface: the export exists only in the module built for the lane.
   const glue = (await laneGlue()) as unknown as { __testkit_clear_revisions: () => void };
   glue.__testkit_clear_revisions();
+  // Initialized already, so this only answers with the exports.
+  const loaded = glue as unknown as { default?: () => Promise<{ memory: { readonly buffer: ArrayBuffer } }> };
+  wasmMemory = (await loaded.default?.())?.memory;
 }
 
 /** The wasm module of the current instance, loaded: of the modules the instance imported, the one that exports what the module built for the lane adds. `init` and the declared surface hand it to no caller. */
@@ -928,6 +935,27 @@ class Lane {
   forgetObjects(): void {
     for (const id of this.#objects) this.#clients.delete(id);
     this.#objects.clear();
+  }
+
+  /** Releases the object an id names, if it names one, and keeps the id no longer: what the caller's last drop asks. A second time is a no-op. */
+  forget(id: bigint): Outcome {
+    // A client a call returned as an object has no release member: the refusal
+    // is expected, and forgetting its id is all its drop asks.
+    if (this.#objects.has(id)) this.release(id);
+    this.#objects.delete(id);
+    this.#clients.delete(id);
+    return unit();
+  }
+
+  /** What the lane holds, as its `[lane-live]` line counts it. */
+  live(): string {
+    const byType = new Map<string, number>();
+    for (const { client } of this.#clients.values()) {
+      const type = (client as object).constructor.name;
+      byType.set(type, (byType.get(type) ?? 0) + 1);
+    }
+    const types = [...byType].map(([type, count]) => `${type}:${count}`).join(",");
+    return `clients=${this.#clients.size - this.#objects.size} objects=${this.#objects.size} by_type=${types}`;
   }
 
   /** The client a call names. */
@@ -1262,6 +1290,7 @@ class Lane {
 
   async op(o: HandleOp): Promise<Outcome> {
     if (o.kind === HandleOp_Kind.RELEASE) return this.release(o.handle);
+    if (o.kind === HandleOp_Kind.DROP && !this.#handles.has(o.handle)) return this.forget(o.handle);
     const entry = this.#handles.get(o.handle);
     if (entry === undefined) return unsupported(`handle ${o.handle}`);
     return hostScope.run(entry.host, async () => {
@@ -1411,6 +1440,16 @@ class VerbatimBaggagePropagator implements TextMapPropagator {
   }
 }
 
+/** Says every 30s what the lane holds, the longest its event loop stalled and the memory it takes. */
+function watchLive(lane: Lane): void {
+  const delay = monitorEventLoopDelay();
+  delay.enable();
+  setInterval(() => {
+    console.error(`[lane-live] ${lane.live()} loop_lag_ms=${Math.round(delay.max / 1e6)} rss=${process.memoryUsage.rss()} wasm_bytes=${wasmMemory?.buffer.byteLength ?? 0}`);
+    delay.reset();
+  }, 30_000).unref();
+}
+
 async function main(): Promise<void> {
   const socketPath = process.env["BREFWIZ_LANE_SOCKET"];
   if (socketPath === undefined || socketPath === "") throw new Error("BREFWIZ_LANE_SOCKET is not set");
@@ -1431,6 +1470,7 @@ async function main(): Promise<void> {
   const tracer = forwardingTracer(bridge);
   trace.setGlobalTracerProvider({ getTracer: () => tracer } satisfies TracerProvider);
   lane = new Lane(bridge, collect);
+  watchLive(lane);
 
   await renewInstance();
   const hello = create(HelloSchema, {

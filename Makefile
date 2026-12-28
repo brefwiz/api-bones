@@ -401,7 +401,10 @@ ci-e2e-typescript-lane: ## Run the sdk-call steps through the generated TypeScri
 	{ SDK_LANE=typescript BREFWIZ_SDK_EVIDENCE=$(LANE_EVIDENCE)/typescript-peer-refusal SDK_LANE_NODE_DISPATCH="$(CURDIR)/$(LANE_TS_DIST)/lane-typescript/LaneDispatch.js" \
 		cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_peer_refusal_lane 2>&1; echo $$? > $(LANE_TS_RUNLOG)/peer-refusal.status; } | tee $(LANE_TS_RUNLOG)/peer-refusal.log; \
 	s=$$(cat $(LANE_TS_RUNLOG)/peer-refusal.status); test "$$s" = 0 || status=$$s; \
-	for run in direct host-interface test-only client-constructor peer-refusal; do \
+	{ SDK_LANE=typescript BREFWIZ_SDK_EVIDENCE=$(LANE_EVIDENCE)/typescript-object SDK_LANE_NODE_DISPATCH="$(CURDIR)/$(LANE_TS_DIST)/lane-typescript/LaneDispatch.js" \
+		cargo test --locked --no-fail-fast -p api-bones-sdk-call-contract-rust --test sdk_object 2>&1; echo $$? > $(LANE_TS_RUNLOG)/object.status; } | tee $(LANE_TS_RUNLOG)/object.log; \
+	s=$$(cat $(LANE_TS_RUNLOG)/object.status); test "$$s" = 0 || status=$$s; \
+	for run in direct host-interface test-only client-constructor peer-refusal object; do \
 		echo "lane typescript: cargo test $$run exited $$(cat $(LANE_TS_RUNLOG)/$$run.status 2>/dev/null || echo unrun)"; \
 		grep -E "stopped at|panicked|recorded against|Step failed|failed|error(\[|:)" $(LANE_TS_RUNLOG)/$$run.log 2>/dev/null | grep -v "sccache-wrapper" | tail -n 25 | sed "s/^/lane typescript [$$run]: /"; \
 	done; \

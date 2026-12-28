@@ -1020,13 +1020,14 @@ impl DirectBackend {
                 Ok(Outcome::Unit)
             }
             Op::ObjectCollect => {
-                // The host drops what it let go of without releasing, then
-                // collects its garbage.
-                locked(&self.held)
-                    .retain(|_, held| !matches!(held, Held::View(_) | Held::Label(_)));
+                // The lane lets go of its objects and collects before the
+                // caller drops its own, so the collection frees them and not
+                // the release a drop asks for.
                 if let LaneValue::Error(error) = api_bones_sdk::lane::gc_objects().await {
                     return Err(error);
                 }
+                locked(&self.held)
+                    .retain(|_, held| !matches!(held, Held::View(_) | Held::Label(_)));
                 Ok(Outcome::Unit)
             }
             other => route_object_method!(

@@ -403,6 +403,19 @@ fn serve(host: &LaneHost, ask: pb::host_call::Ask) -> pb::host_answer::Answer {
     }
 }
 
+/// The answer to `ask` of a host that was forgotten: what a call abandoned by
+/// its caller may still ask after the last id keeping its host is gone.
+fn serve_forgotten(ask: &pb::host_call::Ask) -> pb::host_answer::Answer {
+    use pb::host_answer::Answer;
+    use pb::host_call::Ask;
+    match ask {
+        Ask::SpanStart(_) => Answer::SpanStarted(Vec::new()),
+        Ask::Anonymous(_) => Answer::Anonymous(true),
+        Ask::Credential(_) | Ask::CredentialPeers(_) => failed(FfiError::from(lane::host_ended())),
+        _ => Answer::Done(Box::default()),
+    }
+}
+
 /// The answer of the host interface `kept` to `call`.
 async fn serve_interface(kept: Kept, call: pb::InterfaceCall) -> pb::host_answer::Answer {
     use pb::host_answer::Answer;
@@ -549,16 +562,20 @@ impl Session {
             });
             return Ok(());
         }
-        let host = self.core.host(call.host).ok_or_else(|| {
-            format!(
+        let host = self.core.host(call.host);
+        if host.is_none() && !self.core.forgot_host(call.host) {
+            return Err(format!(
                 "host call {} names host {}, which no open registered",
                 call.call, call.host
-            )
-        })?;
+            ));
+        }
         let ask = call
             .ask
             .ok_or_else(|| format!("host call {} asks nothing", call.call))?;
-        self.answer(call.call, move || serve(&host, ask));
+        self.answer(call.call, move || match host {
+            Some(host) => serve(&host, ask),
+            None => serve_forgotten(&ask),
+        });
         Ok(())
     }
 
@@ -1184,6 +1201,50 @@ mod tests {
         assert!(matches!(answers[&7], Some(Answer::Error(_))));
         assert!(matches!(answers[&8], Some(Answer::Done(_))));
         assert!(matches!(answers[&9], Some(Answer::CredentialPeers(_))));
+        assert_eq!(rig.finish(&mut peer, 0).await, Ok(0));
+    }
+
+    #[tokio::test]
+    async fn a_forgotten_host_is_still_answered() {
+        use pb::host_answer::Answer;
+        use pb::host_call::Ask;
+        let mut rig = Rig::waiting();
+        let host = rig
+            .core
+            .register_host(LaneHost::detached(rig.core.name_cell()));
+        rig.core.hold(7, host);
+        let mut peer = rig.peer().await;
+        peer.send(&good_hello()).await;
+        peer.send(&asked(1, host, Ask::SpanStart(Vec::new()))).await;
+        let Some(pb::child_frame::Frame::HostAnswer(started)) = peer.read().await.frame else {
+            panic!("not a host answer");
+        };
+        assert!(matches!(started.answer, Some(Answer::SpanStarted(_))));
+        rig.core.let_go(7);
+        let asks = [
+            Ask::SpanEnd(Vec::new()),
+            Ask::SpanStart(Vec::new()),
+            Ask::Anonymous(Box::default()),
+            Ask::Credential(Box::default()),
+            Ask::CredentialPeers(Box::default()),
+            Ask::Unauthenticated(Box::default()),
+        ];
+        for (call, ask) in (2_u64..).zip(asks) {
+            peer.send(&asked(call, host, ask)).await;
+        }
+        let mut answers = std::collections::BTreeMap::new();
+        for _ in 0..6 {
+            let Some(pb::child_frame::Frame::HostAnswer(answer)) = peer.read().await.frame else {
+                panic!("not a host answer");
+            };
+            answers.insert(answer.call, answer.answer);
+        }
+        assert!(matches!(answers[&2], Some(Answer::Done(_))));
+        assert!(matches!(&answers[&3], Some(Answer::SpanStarted(span)) if span.is_empty()));
+        assert!(matches!(answers[&4], Some(Answer::Anonymous(true))));
+        assert!(matches!(answers[&5], Some(Answer::Error(_))));
+        assert!(matches!(answers[&6], Some(Answer::Error(_))));
+        assert!(matches!(answers[&7], Some(Answer::Done(_))));
         assert_eq!(rig.finish(&mut peer, 0).await, Ok(0));
     }
 

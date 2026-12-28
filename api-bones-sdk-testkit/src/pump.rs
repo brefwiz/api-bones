@@ -9,7 +9,7 @@
 //! of a step that joins several calls or reads a handle while another call
 //! cancels it.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -35,6 +35,9 @@ pub const HOST_INTERFACE_SURFACE: &str = "sdk-host-interface";
 
 /// The surface whose exports open a client over another client.
 pub const CLIENT_CONSTRUCTOR_SURFACE: &str = "sdk-client-constructor";
+
+/// The surface whose exports hand back objects the caller keeps.
+const SDK_OBJECT_SURFACE: &str = "sdk-object";
 
 /// The surface of a second wrapper package's typed refusal.
 const PEER_REFUSAL_SURFACE: &str = "sdk-peer-refusal";
@@ -250,7 +253,8 @@ impl Contract {
     /// [`HOST_INTERFACE_SURFACE`] alone owes
     /// [`census::HOST_INTERFACE_IDIOMS`], the ones that contract exercises, one
     /// executing [`CLIENT_CONSTRUCTOR_SURFACE`] alone owes
-    /// [`census::CLIENT_CONSTRUCTOR_IDIOMS`], one executing `sdk-peer-refusal`
+    /// [`census::CLIENT_CONSTRUCTOR_IDIOMS`], one executing `sdk-object` alone
+    /// owes [`census::SDK_OBJECT_IDIOMS`], one executing `sdk-peer-refusal`
     /// alone owes `await` alone, its one export being a call that refuses, and
     /// a lane whose surfaces publish no export and owe no catalogs owes `await`
     /// alone.
@@ -265,6 +269,8 @@ impl Contract {
             census::HOST_INTERFACE_IDIOMS.to_vec()
         } else if alone(CLIENT_CONSTRUCTOR_SURFACE) {
             census::CLIENT_CONSTRUCTOR_IDIOMS.to_vec()
+        } else if alone(SDK_OBJECT_SURFACE) {
+            census::SDK_OBJECT_IDIOMS.to_vec()
         } else if alone(PEER_REFUSAL_SURFACE)
             || (self.executed.is_some() && self.required().is_empty() && !self.catalogs())
         {
@@ -371,7 +377,9 @@ pub struct Core {
     contract: Contract,
     timeout: Duration,
     ids: AtomicU64,
-    hosts: Mutex<HashMap<u64, Arc<LaneHost>>>,
+    hosts: Mutex<Hosts>,
+    /// The hosts each client, object or handle id keeps registered.
+    holders: Mutex<HashMap<u64, Vec<u64>>>,
     host_ids: AtomicU64,
     interfaces: Interfaces,
     shapes: Mutex<HashMap<u64, Shape>>,
@@ -381,6 +389,13 @@ pub struct Core {
     hello: watch::Sender<Option<Arc<pb::Hello>>>,
     name: Arc<OnceLock<&'static str>>,
     ended: OnceLock<String>,
+}
+
+/// The registered hosts, and the ids of those that were and no longer are.
+#[derive(Default)]
+struct Hosts {
+    live: HashMap<u64, Arc<LaneHost>>,
+    forgotten: HashSet<u64>,
 }
 
 impl fmt::Debug for Core {
@@ -408,6 +423,7 @@ impl Core {
             timeout,
             ids: AtomicU64::new(1),
             hosts: Mutex::default(),
+            holders: Mutex::default(),
             host_ids: AtomicU64::new(1),
             interfaces: Interfaces::default(),
             shapes: Mutex::default(),
@@ -466,14 +482,63 @@ impl Core {
     /// Makes `host` the one the foreign side reaches with the returned id.
     pub fn register_host(&self, host: Arc<LaneHost>) -> u64 {
         let id = self.host_ids.fetch_add(1, Ordering::SeqCst);
-        locked(&self.hosts).insert(id, host);
+        locked(&self.hosts).live.insert(id, host);
         id
     }
 
     /// The host registered under `id`.
     #[must_use]
     pub fn host(&self, id: u64) -> Option<Arc<LaneHost>> {
-        locked(&self.hosts).get(&id).cloned()
+        locked(&self.hosts).live.get(&id).cloned()
+    }
+
+    /// Whether a host was registered under `id` and has since been forgotten.
+    pub(crate) fn forgot_host(&self, id: u64) -> bool {
+        locked(&self.hosts).forgotten.contains(&id)
+    }
+
+    /// Has `owner` keep the host `host` registered.
+    pub(crate) fn hold(&self, owner: u64, host: u64) {
+        locked(&self.holders).entry(owner).or_default().push(host);
+    }
+
+    /// Has `owner` keep every host one of the ids `from` keeps. Id 0 is the
+    /// exports no client owns, which keep none.
+    pub(crate) fn hold_as(&self, owner: u64, from: &[u64]) {
+        if owner == 0 {
+            return;
+        }
+        let mut holders = locked(&self.holders);
+        let hosts: Vec<u64> = from
+            .iter()
+            .filter_map(|id| holders.get(id))
+            .flatten()
+            .copied()
+            .collect();
+        if !hosts.is_empty() {
+            let held = holders.entry(owner).or_default();
+            held.extend(hosts);
+            held.sort_unstable();
+            held.dedup();
+        }
+    }
+
+    /// Stops `owner` keeping hosts; a host no id keeps any longer is forgotten.
+    pub(crate) fn let_go(&self, owner: u64) {
+        let mut holders = locked(&self.holders);
+        for host in holders.remove(&owner).unwrap_or_default() {
+            if !holders.values().any(|held| held.contains(&host)) {
+                self.forget_host(host);
+            }
+        }
+    }
+
+    /// Forgets the host registered under `id`.
+    pub(crate) fn forget_host(&self, id: u64) {
+        let mut hosts = locked(&self.hosts);
+        if hosts.live.remove(&id).is_some() {
+            hosts.forgotten.insert(id);
+        }
     }
 
     /// Makes `slot` the host interface the foreign side asks under the
@@ -503,6 +568,7 @@ impl Core {
     pub fn forget_handle(&self, handle: u64) {
         self.interfaces.release(handle);
         locked(&self.shapes).remove(&handle);
+        self.let_go(handle);
     }
 
     /// Sends `op` to the foreign side and waits for its report.
@@ -1302,6 +1368,23 @@ mod tests {
                 .await,
             None
         );
+    }
+
+    #[tokio::test]
+    async fn a_host_is_forgotten_with_the_last_id_that_keeps_it() {
+        let core = Core::new(contract());
+        let host = core.register_host(LaneHost::detached(core.name_cell()));
+        core.hold(7, host);
+        core.hold(8, host);
+        core.hold_as(9, &[7, 8]);
+        core.hold_as(0, &[7]);
+        core.hold_as(10, &[99]);
+        core.let_go(7);
+        core.let_go(10);
+        core.forget_handle(8);
+        assert!(core.host(host).is_some(), "id 9 keeps it");
+        core.let_go(9);
+        assert!(core.host(host).is_none());
     }
 
     #[tokio::test]

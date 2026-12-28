@@ -18,8 +18,8 @@
 use std::fmt;
 use std::future::{Future, poll_fn};
 use std::pin::{Pin, pin};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
-use std::task::Poll;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
+use std::task::{Context, Poll, Wake, Waker};
 
 use api_bones_batch::CredentialSource;
 use api_bones_page::Page;
@@ -415,6 +415,12 @@ pub trait Lane: Send + Sync {
         LaneValue::Unsupported("list.resume_at".to_owned())
     }
 
+    /// Releases the client or object `id` once its caller dropped the last
+    /// reference to it, and keeps it no longer. It does not wait for the lane,
+    /// and a lane sends it ahead of every later command. A lane that keeps
+    /// nothing by id has nothing to do.
+    fn forget(&self, _id: u64) {}
+
     /// Collects what the lane released, so a test can observe it.
     async fn gc(&self) -> LaneValue;
 
@@ -559,7 +565,47 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// Runs `future` to its end from a synchronous caller.
 fn wait<F: Future>(future: F) -> F::Output {
-    tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(future))
+    let runtime = tokio::runtime::Handle::current();
+    if runtime.runtime_flavor() == tokio::runtime::RuntimeFlavor::CurrentThread {
+        return wait_beside(future);
+    }
+    tokio::task::block_in_place(|| runtime.block_on(future))
+}
+
+/// [`wait`] on a current-thread runtime, which cannot be driven while its one
+/// thread waits: the future is polled here under a runtime of this module,
+/// whose worker drives its timers and tasks. What it awaits must not need the
+/// caller's runtime.
+fn wait_beside<F: Future>(future: F) -> F::Output {
+    static BESIDE: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    let beside = BESIDE.get_or_init(|| {
+        let mut builder = tokio::runtime::Builder::new_multi_thread();
+        let built = builder.worker_threads(1).enable_all().build();
+        built.expect("the runtime a synchronous lane call waits on starts")
+    });
+    let _entered = beside.enter();
+    let mut future = pin!(tokio::task::unconstrained(future));
+    let waker = Waker::from(Arc::new(Unpark(std::thread::current())));
+    let mut context = Context::from_waker(&waker);
+    // A wait that never answers leaves the first line without the second.
+    let caller = std::thread::current().id();
+    eprintln!("[lane-wait] beside current-thread runtime caller={caller:?} waiting");
+    loop {
+        if let Poll::Ready(value) = future.as_mut().poll(&mut context) {
+            eprintln!("[lane-wait] beside current-thread runtime caller={caller:?} answered");
+            return value;
+        }
+        std::thread::park();
+    }
+}
+
+/// Wakes the thread [`wait_beside`] parked.
+struct Unpark(std::thread::Thread);
+
+impl Wake for Unpark {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
 }
 
 /// A handle the lane holds. Dropping it releases the lane's handle.
@@ -573,6 +619,8 @@ pub struct Opened<T> {
     resume_at: Mutex<Option<String>>,
     /// The events of the env that opened the handle.
     relayed: crate::relay::Relayed,
+    /// Keeps the client or object the handle was opened on.
+    _owner: Arc<Held>,
 }
 
 impl<T> Opened<T> {
@@ -581,8 +629,10 @@ impl<T> Opened<T> {
         id: u64,
         decode: Decode<T>,
         relayed: crate::relay::Relayed,
+        owner: Arc<Held>,
     ) -> Self {
         Self {
+            _owner: owner,
             lane,
             id,
             decode,
@@ -780,6 +830,23 @@ impl<Item: Send + Sync + 'static> Handle<Page<Item>> {
     }
 }
 
+/// The id the lane keeps a client or an object under, shared by every clone of
+/// its [`Remote`] and by the handles opened on it. Dropping the last of them
+/// has the lane forget the id.
+struct Held {
+    lane: Arc<dyn Lane>,
+    id: OnceCell<u64>,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        // Nothing to forget when never opened; id 0 is the exports no client owns.
+        if let Some(id) = self.id.get().copied().filter(|id| *id != 0) {
+            self.lane.forget(id);
+        }
+    }
+}
+
 /// A client the lane holds, opened on its first call.
 #[derive(Clone)]
 pub struct Remote {
@@ -789,20 +856,33 @@ pub struct Remote {
     // Shared so that a lane client is not far larger than the real one.
     env: Arc<CallEnv>,
     options: Vec<u8>,
-    id: Arc<OnceCell<u64>>,
+    held: Arc<Held>,
 }
 
 impl Remote {
     /// A client `client` of `lane` for `base_url`, opened by its first call.
     #[must_use]
     pub fn new(lane: Arc<dyn Lane>, client: &'static str, base_url: &str, env: CallEnv) -> Self {
+        Self::holding(lane, client, base_url, env, OnceCell::new())
+    }
+
+    fn holding(
+        lane: Arc<dyn Lane>,
+        client: &'static str,
+        base_url: &str,
+        env: CallEnv,
+        id: OnceCell<u64>,
+    ) -> Self {
         Self {
+            held: Arc::new(Held {
+                lane: Arc::clone(&lane),
+                id,
+            }),
             lane,
             client,
             base_url: base_url.to_owned(),
             env: Arc::new(env),
             options: Vec::new(),
-            id: Arc::new(OnceCell::new()),
         }
     }
 
@@ -810,19 +890,13 @@ impl Remote {
     /// the SDK its siblings belong to.
     #[must_use]
     pub fn opened(lane: Arc<dyn Lane>, client: &'static str, id: u64, env: CallEnv) -> Self {
-        Self {
-            id: Arc::new(OnceCell::from(id)),
-            ..Self::new(lane, client, "", env)
-        }
+        Self::holding(lane, client, "", env, OnceCell::from(id))
     }
 
     /// The exports no client owns, run as client 0 with nothing opened.
     #[must_use]
     pub fn statics(lane: Arc<dyn Lane>, client: &'static str) -> Self {
-        Self {
-            id: Arc::new(OnceCell::from(0)),
-            ..Self::new(lane, client, "", CallEnv::anonymous())
-        }
+        Self::holding(lane, client, "", CallEnv::anonymous(), OnceCell::from(0))
     }
 
     /// This client constructed with the protobuf bytes `options`; it opens
@@ -831,7 +905,10 @@ impl Remote {
     pub fn with_options(self, options: Vec<u8>) -> Self {
         Self {
             options,
-            id: Arc::new(OnceCell::new()),
+            held: Arc::new(Held {
+                lane: Arc::clone(&self.lane),
+                id: OnceCell::new(),
+            }),
             ..self
         }
     }
@@ -840,6 +917,7 @@ impl Remote {
     /// events of an open are emitted whether it succeeds or not.
     async fn id(&self) -> Result<u64, Error> {
         let id = self
+            .held
             .id
             .get_or_try_init(|| {
                 self.lane.open(
@@ -936,7 +1014,10 @@ impl Remote {
     #[must_use]
     pub fn object(&self, client: &'static str, id: u64) -> Self {
         Self {
-            id: Arc::new(OnceCell::from(id)),
+            held: Arc::new(Held {
+                lane: Arc::clone(&self.lane),
+                id: OnceCell::from(id),
+            }),
             client,
             ..self.clone()
         }
@@ -948,7 +1029,7 @@ impl Remote {
     /// When this is a client that was never opened.
     #[must_use]
     pub fn object_id(&self) -> u64 {
-        *self.id.get().unwrap_or_else(|| {
+        *self.held.id.get().unwrap_or_else(|| {
             panic!(
                 "lane {} holds no object of {}",
                 self.lane.name(),
@@ -1084,6 +1165,7 @@ impl Remote {
                 id,
                 decode,
                 self.env.relayed.clone(),
+                Arc::clone(&self.held),
             )),
             LaneValue::Error(error) => Handle::Direct(crate::Handle::refused(error)),
             other => refuse(self.lane.name(), export, &other),
@@ -1311,6 +1393,8 @@ mod tests {
         relayed: Mutex<crate::relay::Relayed>,
         /// The host slots of the calls that took host interfaces.
         slots: Mutex<Vec<Arc<HostSlot>>>,
+        /// The ids the lane was told to forget.
+        forgotten: Mutex<Vec<u64>>,
     }
 
     /// Asks `slot` as a lane does: off the task that runs the call.
@@ -1482,6 +1566,10 @@ mod tests {
             locked(&self.log).push(format!("testkit {object} {export} {args:?}"));
             self.relay("testkit");
             locked(&self.calls).pop_front().unwrap_or(LaneValue::Unit)
+        }
+
+        fn forget(&self, id: u64) {
+            locked(&self.forgotten).push(id);
         }
 
         async fn gc(&self) -> LaneValue {
@@ -1728,6 +1816,55 @@ mod tests {
             mock.log()[1..],
             ["open WidgetsClient  [1, 2]", "call 7 api__get []"]
         );
+    }
+
+    #[tokio::test]
+    async fn the_last_drop_of_a_client_forgets_it_once_and_a_clone_keeps_it() {
+        let mock = Mock::scripted(vec![], vec![]);
+        let widgets = remote(&mock);
+        widgets.call("api__get", vec![]).await;
+        let kept = widgets.clone();
+        drop(widgets);
+        assert!(locked(&mock.forgotten).is_empty(), "a clone keeps it");
+        drop(kept);
+        assert_eq!(*locked(&mock.forgotten), [7]);
+    }
+
+    #[tokio::test]
+    async fn a_caller_that_cannot_await_is_answered_on_a_current_thread_runtime() {
+        let mock = Mock::scripted(vec![LaneValue::Ok(vec![1])], vec![]);
+        let value = remote(&mock).call_blocking("a__get", Vec::new());
+        assert_eq!(value, LaneValue::Ok(vec![1]));
+        let slept = wait(async {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            3
+        });
+        assert_eq!(slept, 3);
+    }
+
+    #[tokio::test]
+    async fn a_handle_keeps_the_client_it_was_opened_on() {
+        let mock = Mock::scripted(vec![LaneValue::Handle(3)], vec![]);
+        let widgets = remote(&mock);
+        let list: Handle<u8> = widgets.open("c", Vec::new(), byte).await;
+        drop(widgets);
+        assert!(locked(&mock.forgotten).is_empty(), "the handle keeps it");
+        drop(list);
+        assert_eq!(*locked(&mock.forgotten), [7]);
+    }
+
+    #[test]
+    fn an_object_is_forgotten_on_its_own_and_nothing_unopened_or_static_is() {
+        let mock = Mock::scripted(vec![], vec![]);
+        drop(remote(&mock));
+        drop(Remote::statics(lane_of(&mock), "WidgetsClient"));
+        assert!(locked(&mock.forgotten).is_empty());
+        let parent = Remote::opened(lane_of(&mock), "WidgetsClient", 21, env());
+        drop(parent.object("Widget", 31));
+        assert_eq!(*locked(&mock.forgotten), [31]);
+        drop(parent.with_options(vec![1]));
+        assert_eq!(*locked(&mock.forgotten), [31, 21]);
+        drop(Remote::opened(Arc::new(Bare), "WidgetsClient", 5, env()));
     }
 
     #[tokio::test(flavor = "multi_thread")]

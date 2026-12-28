@@ -3,13 +3,14 @@
 //! and exports of the test service's Layer 2 that return, take or belong to a
 //! stateful object. `sdk_object_release.feature` has no Rust target: a Rust
 //! caller cannot call an object it has dropped. Nor has
-//! `sdk_object_hold.feature`: Rust has no handle and no hold.
+//! `sdk_object_hold.feature`: Rust has no handle and no hold. The calls go
+//! through the lane proxies; with no lane a proxy is the real object.
 
 use std::fmt;
 use std::sync::atomic::Ordering;
 
 use api_bones_sdk::Error;
-use api_bones_test_service_l2::{Label, WidgetView, WidgetsClient};
+use api_bones_test_service_l2::{LabelProxy, WidgetViewProxy, WidgetsClientProxy};
 use cucumber::{given, then, when};
 
 use super::{SdkCallWorld, base_url, call_env, in_caller_trace, lock, serve};
@@ -17,12 +18,12 @@ use super::{SdkCallWorld, base_url, call_env, in_caller_trace, lock, serve};
 /// What the object scenarios hold between steps.
 #[derive(Default)]
 pub struct Objects {
-    client: Option<WidgetsClient>,
+    client: Option<WidgetsClientProxy>,
     /// The views the caller opened, in order; a view the caller let go of is
     /// removed.
-    views: Vec<WidgetView>,
-    label: Option<Label>,
-    reloaded: Option<Result<WidgetView, Error>>,
+    views: Vec<WidgetViewProxy>,
+    label: Option<LabelProxy>,
+    reloaded: Option<Result<WidgetViewProxy, Error>>,
 }
 
 impl fmt::Debug for Objects {
@@ -33,9 +34,9 @@ impl fmt::Debug for Objects {
     }
 }
 
-fn client(world: &mut SdkCallWorld) -> WidgetsClient {
+fn client(world: &mut SdkCallWorld) -> WidgetsClientProxy {
     if world.objects.client.is_none() {
-        let client = WidgetsClient::new(&base_url(world), call_env(world))
+        let client = WidgetsClientProxy::new(&base_url(world), call_env(world))
             .expect("the lane's server address is a URI");
         world.objects.client = Some(client);
     }

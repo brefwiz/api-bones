@@ -101,6 +101,11 @@ pub const HOST_INTERFACE_IDIOMS: [&str; 3] = ["await", BORROWED_INTERFACE, RETAI
 /// handle read is among them.
 pub const CLIENT_CONSTRUCTOR_IDIOMS: [&str; 1] = ["await"];
 
+/// The idioms a lane held to the stateful-object surface alone must carry, in
+/// place of [`IDIOMS`]: awaiting a call and reading a stream. Its exports open
+/// and read objects; no list, batch or host interface is among them.
+pub const SDK_OBJECT_IDIOMS: [&str; 2] = ["await", "stream"];
+
 /// What the foreign side said about itself in its first report.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Provenance {
