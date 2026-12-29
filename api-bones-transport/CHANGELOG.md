@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.38.4] - 2026-12-29
+
+### Fixed
+
+- *(transport)* admit a named operator peer through an intermediate that may vouch for it
+
 ## [0.38.3] - 2026-12-29
 
 ### Fixed
