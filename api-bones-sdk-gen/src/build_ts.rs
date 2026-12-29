@@ -6,7 +6,11 @@
 //! and `sdk-all` features, so every client the package declares is exported,
 //! under the generator's own size profile ([`WASM_PROFILE`]), bound with
 //! `wasm-bindgen --target web --weak-refs` and shrunk with `wasm-opt -Oz`; no
-//! `wasm-pack` is involved. The profile travels as `--config` arguments, so
+//! `wasm-pack` is involved. The library is compiled as a `cdylib` by
+//! `cargo rustc --crate-type`, so the crate's manifest need declare no
+//! `crate-type`; one it does declare is overridden for this build, which also
+//! lets the profile's LTO apply where an `rlib` would turn it off. The profile
+//! travels as `--config` arguments, so
 //! the consumer's own profiles are never read or changed, and the module that
 //! ships is the module the size probe measures.
 //!
@@ -294,29 +298,36 @@ fn module(
     tools.run(&Step {
         what: "cargo build for wasm32",
         program: "cargo",
-        args: ["build", "--profile", profile.name]
-            .into_iter()
-            .chain(
-                profile
-                    .settings
-                    .iter()
-                    .copied()
-                    .flat_map(|setting| ["--config", setting]),
-            )
-            .chain([
-                "--target",
-                "wasm32-unknown-unknown",
-                "--features",
-                features,
-                "--manifest-path",
-            ])
-            .map(OsString::from)
-            .chain([
-                krate.join("Cargo.toml").into_os_string(),
-                "--target-dir".into(),
-                target_dir.as_os_str().to_owned(),
-            ])
-            .collect(),
+        args: [
+            "rustc",
+            "--lib",
+            "--crate-type",
+            "cdylib",
+            "--profile",
+            profile.name,
+        ]
+        .into_iter()
+        .chain(
+            profile
+                .settings
+                .iter()
+                .copied()
+                .flat_map(|setting| ["--config", setting]),
+        )
+        .chain([
+            "--target",
+            "wasm32-unknown-unknown",
+            "--features",
+            features,
+            "--manifest-path",
+        ])
+        .map(OsString::from)
+        .chain([
+            krate.join("Cargo.toml").into_os_string(),
+            "--target-dir".into(),
+            target_dir.as_os_str().to_owned(),
+        ])
+        .collect(),
         dir: None,
     })?;
     let wasm = target_dir
@@ -970,6 +981,7 @@ mod tests {
                 .collect()
         };
         let cargo = args(&steps[0]);
+        assert_eq!(cargo[..4], ["rustc", "--lib", "--crate-type", "cdylib"]);
         assert!(cargo.contains(&"wasm32-unknown-unknown".to_owned()));
         assert!(cargo.contains(&"/target".to_owned()));
         assert!(
@@ -1103,6 +1115,27 @@ mod tests {
     }
 
     #[test]
+    fn every_module_is_built_as_a_cdylib_the_manifest_need_not_declare() {
+        let tools = Recorder::new(None);
+        let (built, out) = build_gated(&tools, "cdylib-at-build", false);
+        built.expect("builds");
+        let steps = tools.steps.borrow();
+        let cargo: Vec<_> = steps
+            .iter()
+            .filter(|step| step.program == "cargo")
+            .collect();
+        assert_eq!(cargo.len(), 2, "the published and the test-only module");
+        for step in cargo {
+            assert_eq!(step.args[..4], ["rustc", "--lib", "--crate-type", "cdylib"]);
+        }
+        // The opener fixture declares none, so its `build-ts` proves it needs none.
+        let manifest = std::fs::read_to_string(repo().join("tests/l2-opener/Cargo.toml"))
+            .expect("the opener manifest");
+        assert!(!manifest.contains("crate-type"), "{manifest}");
+        std::fs::remove_dir_all(out.parent().expect("a root")).expect("cleaned");
+    }
+
+    #[test]
     fn the_size_probe_builds_under_the_generators_profile() {
         let script = std::fs::read_to_string(repo().join("tools/wasm-size-probe/build-report.sh"))
             .expect("the probe script");
@@ -1112,6 +1145,10 @@ mod tests {
         for feature in WASM_OPT_FEATURES {
             assert!(script.contains(feature), "the probe script lacks {feature}");
         }
+        assert!(
+            script.contains("cargo rustc") && script.contains("--lib --crate-type cdylib"),
+            "the probe builds its module as the generator does"
+        );
         assert!(
             !std::fs::read_to_string(repo().join("Cargo.toml"))
                 .expect("the root manifest")

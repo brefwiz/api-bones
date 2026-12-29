@@ -875,15 +875,15 @@ fn given_built(_world: &mut WrapperWorld) {
 /// The repository root, which the build of the test service runs in.
 const REPOSITORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
-/// The package of the test service as a fresh checkout holds it: its tracked
+/// The package `tracked` of the test service as a fresh checkout holds it: its tracked
 /// manifest, lockfile and size record. It is a direct child of the repository,
 /// so the runtime link the lockfile records resolves from it.
-fn empty_test_service_package(world: &mut WrapperWorld) -> PathBuf {
+fn empty_package(world: &mut WrapperWorld, tracked: &str) -> PathBuf {
     let package = Scratch::within(Path::new(REPOSITORY), ".published-only");
     let out = package.path();
     world.published_only = Some(package);
     for file in ["package.json", "package-lock.json", "sdk-size.json"] {
-        fs::copy(Path::new(TEST_SERVICE_PACKAGE).join(file), out.join(file)).expect(file);
+        fs::copy(Path::new(tracked).join(file), out.join(file)).expect(file);
     }
     WrapperWorld::git(&out, &["init", "-q"]);
     WrapperWorld::git(&out, &["add", "package.json"]);
@@ -892,7 +892,7 @@ fn empty_test_service_package(world: &mut WrapperWorld) -> PathBuf {
 
 #[when(expr = "the test service wrapper is built with {string} into an empty package")]
 fn when_built_with(world: &mut WrapperWorld, flag: String) {
-    let out = empty_test_service_package(world);
+    let out = empty_package(world, TEST_SERVICE_PACKAGE);
     let output = generator_command()
         .args(["wrapper", "build-ts", "--crate", "tests/l2", "--descriptor"])
         .arg("api-bones-test-service-ts/dist/contract.binpb")
@@ -903,6 +903,38 @@ fn when_built_with(world: &mut WrapperWorld, flag: String) {
         .output()
         .expect("the generator runs");
     world.outcomes.insert("published-only".to_owned(), output);
+}
+
+#[given(expr = "the test service crate {string}, whose manifest declares no crate-type")]
+fn given_no_crate_type(_world: &mut WrapperWorld, krate: String) {
+    let manifest = Path::new(REPOSITORY).join(krate).join("Cargo.toml");
+    let text = fs::read_to_string(&manifest).expect("the manifest");
+    assert!(
+        !text.contains("crate-type"),
+        "{} declares a crate-type",
+        manifest.display()
+    );
+}
+
+#[when(expr = "the wrapper of {string} is built into an empty copy of {string}")]
+fn when_built_into_copy(world: &mut WrapperWorld, krate: String, tracked: String) {
+    let out = empty_package(world, &format!("{REPOSITORY}/{tracked}"));
+    let output = generator_command()
+        .args(["wrapper", "build-ts", "--crate", &krate, "--descriptor"])
+        .arg("api-bones-test-service-ts/dist/contract.binpb")
+        .arg("--out")
+        .arg(&out)
+        .current_dir(REPOSITORY)
+        .output()
+        .expect("the generator runs");
+    world.outcomes.insert(krate, output);
+}
+
+#[then(expr = "that package holds the built module {string}")]
+fn then_holds_module(world: &mut WrapperWorld, module: String) {
+    let out = world.published_only.as_ref().expect("a build").path();
+    let path = out.join("dist/generated-l2").join(module);
+    assert!(path.is_file(), "{} is not built", path.display());
 }
 
 #[then("that package is built and holds no test-only entry")]

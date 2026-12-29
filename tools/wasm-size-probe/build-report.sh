@@ -106,7 +106,7 @@ for entry in "${spec[@]}"; do
   IFS='|' read -r name profile features opt <<<"$entry"
   out="$variants/$name"
   mkdir -p "$out/bindgen"
-  run cargo build --locked --keep-going "${profile_config[@]}" -p "$package" --lib \
+  run cargo rustc --locked --keep-going "${profile_config[@]}" -p "$package" --lib --crate-type cdylib \
     --target wasm32-unknown-unknown \
     --profile "$profile" --no-default-features --features "$features"
   run wasm-bindgen --target web --out-dir "$out/bindgen" \

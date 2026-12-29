@@ -13,9 +13,6 @@ license = "MIT"
 description = "Opens the api-bones test service SDK on a credential object."
 repository = "https://github.com/brefwiz/api-bones"
 
-[lib]
-crate-type = ["cdylib", "rlib"]
-
 [features]
 # The gates `api-bones-sdk-gen features` derives from the exports below.
 # api-bones-sdk-gen features: begin
