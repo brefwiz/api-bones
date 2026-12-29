@@ -3517,14 +3517,14 @@ mod operator {
     }
 
     #[wasm_bindgen_test]
-    async fn an_operator_refuses_another_server_id_and_an_id_behind_an_intermediate() {
-        started("an_operator_refuses_another_server_id_and_an_id_behind_an_intermediate");
+    async fn an_operator_takes_an_id_behind_only_an_intermediate_that_holds_it() {
+        started("an_operator_takes_an_id_behind_only_an_intermediate_that_holds_it");
         let host = Host::install();
         host.set("outcome", "chain");
-        let behind = format!("{LEAF_INSIDE},{MID}");
+        let outside = format!("{LEAF_OUTSIDE},{MID}");
         for (server_id, leaf) in [
             ("spiffe://prod/ns/a/svc/c", LEAF_B),
-            ("spiffe://td/o/A/w", behind.as_str()),
+            ("spiffe://td/o/B/w", outside.as_str()),
         ] {
             host.set("leaf", leaf);
             let transport = HttpTransport::operator(&root_anchor(), Some(server_id));
@@ -3537,6 +3537,12 @@ mod operator {
             assert!(verdict.contains(PEER_IDENTITY_REFUSED), "{verdict}");
             assert_refused(&error, PEER_IDENTITY_REFUSED, ErrorCode::Unavailable);
         }
+        host.set("leaf", &format!("{LEAF_INSIDE},{MID}"));
+        let transport = HttpTransport::operator(&root_anchor(), Some("spiffe://td/o/A/w"));
+        let error = call_over(&transport, BASE, bearing())
+            .await
+            .expect_err("the host resets the call");
+        assert_admitted(&host, &error);
     }
 
     #[wasm_bindgen_test]

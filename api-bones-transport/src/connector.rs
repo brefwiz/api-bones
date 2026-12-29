@@ -1057,7 +1057,7 @@ mod tests {
 
     #[cfg(feature = "operator-credential")]
     #[test]
-    fn an_operator_takes_the_server_id_only_from_a_leaf_a_root_signed() {
+    fn an_operator_takes_the_server_id_only_through_authorities_that_hold_it() {
         let root = authority("root", None, None);
         let verifier = operator_over(&root);
         verify(&verifier, &id_only_under(&root, SERVER_ID), &[]).expect("signed by the root");
@@ -1071,16 +1071,19 @@ mod tests {
             &leaf_under(&root),
             &[]
         )));
-        for between in [
-            authority("issuing", None, Some(&root)),
-            workload_authority("spiffe://td", &root),
-        ] {
-            assert!(refused_as_unnamed(verify(
-                &verifier,
-                &id_only_under(&between, SERVER_ID),
-                &[between.cert.der().clone()]
-            )));
-        }
+        let plain = authority("issuing", None, Some(&root));
+        assert!(refused_as_unnamed(verify(
+            &verifier,
+            &id_only_under(&plain, SERVER_ID),
+            &[plain.cert.der().clone()]
+        )));
+        let holding = workload_authority("spiffe://td", &root);
+        verify(
+            &verifier,
+            &id_only_under(&holding, SERVER_ID),
+            &[holding.cert.der().clone()],
+        )
+        .expect("an intermediate of the trust domain holds the ID");
     }
 
     #[cfg(feature = "operator-credential")]

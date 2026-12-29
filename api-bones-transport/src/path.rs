@@ -11,6 +11,8 @@
 #[cfg(any(not(target_arch = "wasm32"), feature = "operator-credential"))]
 use pki_types::ServerName;
 use pki_types::{CertificateDer, SignatureVerificationAlgorithm, UnixTime};
+#[cfg(feature = "operator-credential")]
+use quorumauth_spiffe_client::chain_rule::{Route, path_rule};
 use x509_parser::extensions::KeyUsage;
 use x509_parser::prelude::{FromDer as _, X509Certificate};
 
@@ -152,8 +154,11 @@ fn key_usage_admits(certificate: &[u8], usage: fn(&KeyUsage) -> bool) -> bool {
 }
 
 /// Whether a chain already proven to `anchor` is an operator's peer. With a
-/// `server_id`, the leaf's one URI subjectAltName is it and a root of the
-/// anchor signed it directly; a name of the host admits nothing. With none, the
+/// `server_id`, the leaf's one URI subjectAltName is it and every intermediate
+/// of the path may vouch for it by the fleet's chain rule ([`path_rule`]): one
+/// naming the bare trust domain, or the organization that holds the ID. Origin's
+/// reserved names pass no intermediate, and the edge's only trust domain ones.
+/// A name of the host admits nothing. With no `server_id`, the
 /// leaf names `server_name` and a path to the anchor passes no intermediate
 /// that names a SPIFFE ID, so a CA of a workload trust domain cannot vouch for
 /// the host by name.
@@ -175,7 +180,7 @@ pub(crate) fn names_operator_peer(
     if let Some(id) = server_id {
         return id.starts_with("spiffe://")
             && crate::identity::admits(std::slice::from_ref(leaf), id).is_ok()
-            && proven(&|_| false);
+            && proven(&|der: &[u8]| path_rule(leaf, &[der], Route::SpiffeId).is_ok());
     }
     let leaf_der = CertificateDer::from(leaf.as_slice());
     let names_host = server_name.is_some_and(|name| {
@@ -359,7 +364,11 @@ pub(crate) mod fixtures {
         }
     }
 
-    fn authority_params(name: &str, uri: Option<&str>, limit: Option<u8>) -> CertificateParams {
+    pub(super) fn authority_params(
+        name: &str,
+        uri: Option<&str>,
+        limit: Option<u8>,
+    ) -> CertificateParams {
         let mut params = CertificateParams::new(Vec::new()).expect("params");
         params.is_ca = IsCa::Ca(limit.map_or(
             BasicConstraints::Unconstrained,
@@ -374,7 +383,7 @@ pub(crate) mod fixtures {
         params
     }
 
-    fn issue(
+    pub(super) fn issue(
         algorithm: &'static SignatureAlgorithm,
         params: CertificateParams,
         issuer: Option<&Issued>,
@@ -635,5 +644,115 @@ mod tests {
             assert_eq!(key_usage_admits(&der, issues), may_issue, "{usages:?}");
         }
         assert!(!key_usage_admits(b"no certificate", signs));
+    }
+
+    /// The operator rule for a named server, over certificates issued here.
+    #[cfg(feature = "operator-credential")]
+    mod named_server {
+        use quorumauth_spiffe_client::pattern::{
+            EDGE_SPIFFE_PATH, ORIGIN_APPLICATION_HOST, ORIGIN_SPIFFE_PATH,
+        };
+        use rcgen::{CertificateParams, PKCS_ED25519, SanType};
+
+        use super::super::fixtures::{Issued, authority_params, issue};
+        use super::*;
+
+        const DOMAIN: &str = "spiffe://td";
+        const ORG: &str = "spiffe://td/o/acme";
+        const SERVER: &str = "spiffe://td/o/acme/svc/api";
+
+        fn authority(name: &str, uri: Option<&str>, issuer: Option<&Issued>) -> Issued {
+            issue(&PKCS_ED25519, authority_params(name, uri, None), issuer)
+        }
+
+        fn leaf(issuer: &Issued, id: &str) -> Vec<u8> {
+            let mut params = CertificateParams::new(Vec::new()).expect("params");
+            params.subject_alt_names = vec![SanType::URI(id.try_into().expect("ia5"))];
+            issue(&PKCS_ED25519, params, Some(issuer)).der()
+        }
+
+        fn admits(presented: &[Vec<u8>], anchors: &[&Issued], id: &str) -> bool {
+            let now = anchor::now_unix();
+            let pem: String = anchors.iter().map(|each| each.cert.pem()).collect();
+            let live = ServerAnchor::from_pem(pem.as_bytes())
+                .expect("anchor")
+                .live_chain(now)
+                .expect("a live root");
+            let at =
+                UnixTime::since_unix_epoch(Duration::from_secs(u64::try_from(now).expect("now")));
+            names_operator_peer(presented, &live, at, pure_algs(), Some(id), None)
+        }
+
+        /// Whether `id` is admitted below an intermediate naming `scope`, both
+        /// when the peer presents it and when the anchor holds it.
+        fn below(scope: Option<&str>, id: &str) -> bool {
+            let root = authority("root", None, None);
+            let issuing = authority("issuing", scope, Some(&root));
+            let presented = admits(&[leaf(&issuing, id), issuing.der()], &[&root], id);
+            let held = admits(&[leaf(&issuing, id)], &[&root, &issuing], id);
+            assert_eq!(presented, held, "{scope:?} {id}");
+            presented
+        }
+
+        fn direct(id: &str) -> bool {
+            let root = authority("root", None, None);
+            admits(&[leaf(&root, id)], &[&root], id)
+        }
+
+        #[test]
+        fn an_intermediate_of_the_trust_domain_or_the_servers_organization_is_accepted() {
+            assert!(direct(SERVER));
+            assert!(below(Some(ORG), SERVER));
+            assert!(below(Some(DOMAIN), SERVER));
+        }
+
+        #[test]
+        fn an_intermediate_that_does_not_hold_the_server_id_is_refused() {
+            for scope in [
+                Some("spiffe://td/o/other"),
+                Some("spiffe://td/o/acm"),
+                Some("spiffe://elsewhere"),
+                Some("spiffe://td/svc/ca"),
+                None,
+            ] {
+                assert!(!below(scope, SERVER), "{scope:?}");
+            }
+        }
+
+        #[test]
+        fn an_origin_name_is_accepted_from_a_root_alone() {
+            for id in [
+                format!("{DOMAIN}{ORIGIN_SPIFFE_PATH}"),
+                format!("{DOMAIN}/svc/{ORIGIN_APPLICATION_HOST}"),
+                format!("{ORG}{ORIGIN_SPIFFE_PATH}"),
+            ] {
+                assert!(direct(&id), "{id}");
+                assert!(!below(Some(DOMAIN), &id), "{id}");
+                assert!(!below(Some(ORG), &id), "{id}");
+            }
+        }
+
+        #[test]
+        fn the_edge_name_passes_a_trust_domain_intermediate_alone() {
+            for id in [
+                format!("{DOMAIN}{EDGE_SPIFFE_PATH}"),
+                format!("{ORG}{EDGE_SPIFFE_PATH}"),
+            ] {
+                assert!(below(Some(DOMAIN), &id), "{id}");
+                assert!(!below(Some(ORG), &id), "{id}");
+            }
+        }
+
+        #[test]
+        fn another_id_or_a_stranger_ca_is_refused() {
+            let root = authority("root", None, None);
+            let issuing = authority("issuing", Some(ORG), Some(&root));
+            let other = leaf(&issuing, &format!("{SERVER}-other"));
+            assert!(!admits(&[other, issuing.der()], &[&root], SERVER));
+            let stranger = authority("stranger", None, None);
+            let theirs = authority("theirs", Some(ORG), Some(&stranger));
+            let presented = [leaf(&theirs, SERVER), theirs.der(), stranger.der()];
+            assert!(!admits(&presented, &[&root], SERVER));
+        }
     }
 }

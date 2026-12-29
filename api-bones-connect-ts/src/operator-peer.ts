@@ -26,8 +26,9 @@ export interface OperatorPeer {
   bundle: string;
   /**
    * The SPIFFE ID that alone admits the server: it is the leaf's one URI
-   * subjectAltName and a root of the bundle signed the leaf directly. The host
-   * name then admits nothing. Omitted, the host name and its path decide alone.
+   * subjectAltName, signed by a root of the bundle directly or through
+   * intermediates that may vouch for it (the bare trust domain or the ID's
+   * organization). The host name then admits nothing. Omitted, the host name and its path decide alone.
    */
   serverId?: string;
 }

@@ -4,8 +4,11 @@ Feature: Operator peer
 
   An operator holds a credential and no workload identity. Its transport sends
   the request's authorization, and no other credential, to a workload of the
-  fleet. Where a server ID is given, only a peer a root of the anchor certified
-  directly under that exact SPIFFE ID is admitted, whatever host it names. With
+  fleet. Where a server ID is given, only a peer certified under that exact
+  SPIFFE ID is admitted, whatever host it names: by a root of the anchor, or
+  through intermediates naming the bare trust domain or the organization that
+  holds the ID. Origin's names pass no intermediate and the edge's name only
+  trust domain ones. With
   no server ID, only a certificate naming the URL host, without any workload
   authority between it and the anchor, is admitted. No client certificate is
   sent and TLS sessions are never resumed. A refusal names its code.
@@ -249,12 +252,36 @@ Feature: Operator peer
       | http |
       | 1.1  |
 
-  @state:error
-  Scenario Outline: An operator refuses the SPIFFE ID certified below an intermediate
+  @state:happy
+  Scenario Outline: An operator admits the SPIFFE ID certified below an intermediate that may vouch for it
     Given the CA "root"
-    And an intermediate CA "workloads" naming "spiffe://prod" issued by the CA "root"
-    And a fleet peer "the peer" presenting the SPIFFE IDs "spiffe://prod/ns/auth/svc/origin" issued by the CA "workloads"
-    And an operator transport for "spiffe://prod/ns/auth/svc/origin" on the server anchor of the CAs "root,workloads"
+    And an intermediate CA "issuing" naming "<authority>" issued by the CA "root"
+    And a fleet peer "the peer" presenting the SPIFFE IDs "<id>" issued by the CA "issuing"
+    And an operator transport for "<id>" on the server anchor of the CAs "root,issuing"
+    And the operator speaks HTTP "<http>"
+    When the workload calls the fleet peer "the peer" carrying "authorization"
+    Then every call succeeds
+    And the peer "the peer" received the authorization "opaque-test-value" and no other
+
+    Examples:
+      | authority            | id                                | http |
+      | spiffe://prod        | spiffe://prod/ns/auth/svc/origin  | 2    |
+      | spiffe://prod/o/acme | spiffe://prod/o/acme/svc/api      | 2    |
+      | spiffe://prod        | spiffe://prod/svc/quorumauth-edge | 2    |
+
+    @typescript
+    Examples:
+      | authority            | id                                | http |
+      | spiffe://prod        | spiffe://prod/ns/auth/svc/origin  | 1.1  |
+      | spiffe://prod/o/acme | spiffe://prod/o/acme/svc/api      | 1.1  |
+      | spiffe://prod        | spiffe://prod/svc/quorumauth-edge | 1.1  |
+
+  @state:error
+  Scenario Outline: An operator refuses the SPIFFE ID certified below an intermediate that may not vouch for it
+    Given the CA "root"
+    And an intermediate CA "issuing" naming "<authority>" issued by the CA "root"
+    And a fleet peer "the peer" presenting the SPIFFE IDs "<id>" issued by the CA "issuing"
+    And an operator transport for "<id>" on the server anchor of the CAs "root,issuing"
     And the operator speaks HTTP "<http>"
     When the workload calls the fleet peer "the peer" carrying "authorization"
     Then the call is refused with "PEER_IDENTITY_REFUSED" as "unavailable"
@@ -262,13 +289,86 @@ Feature: Operator peer
     And the peer "the peer" accepted 1 connection
 
     Examples:
-      | http |
-      | 2    |
+      | authority             | id                                       | http |
+      | spiffe://prod/o/other | spiffe://prod/o/acme/svc/api             | 2    |
+      | spiffe://elsewhere    | spiffe://prod/o/acme/svc/api             | 2    |
+      | spiffe://prod/svc/ca  | spiffe://prod/o/acme/svc/api             | 2    |
+      | spiffe://prod         | spiffe://prod/svc/quorumauth             | 2    |
+      | spiffe://prod         | spiffe://prod/svc/quorumauth-origin      | 2    |
+      | spiffe://prod/o/acme  | spiffe://prod/o/acme/svc/quorumauth-edge | 2    |
 
     @typescript
     Examples:
-      | http |
-      | 1.1  |
+      | authority             | id                                       | http |
+      | spiffe://prod/o/other | spiffe://prod/o/acme/svc/api             | 1.1  |
+      | spiffe://elsewhere    | spiffe://prod/o/acme/svc/api             | 1.1  |
+      | spiffe://prod/svc/ca  | spiffe://prod/o/acme/svc/api             | 1.1  |
+      | spiffe://prod         | spiffe://prod/svc/quorumauth             | 1.1  |
+      | spiffe://prod         | spiffe://prod/svc/quorumauth-origin      | 1.1  |
+      | spiffe://prod/o/acme  | spiffe://prod/o/acme/svc/quorumauth-edge | 1.1  |
+
+  @state:error
+  Scenario Outline: An operator refuses the SPIFFE ID certified below an intermediate with no scope
+    Given the CA "root"
+    And an intermediate CA "issuing" issued by the CA "root"
+    And a fleet peer "the peer" presenting the SPIFFE IDs "<id>" issued by the CA "issuing"
+    And an operator transport for "<id>" on the server anchor of the CAs "root,issuing"
+    And the operator speaks HTTP "<http>"
+    When the workload calls the fleet peer "the peer" carrying "authorization"
+    Then the call is refused with "PEER_IDENTITY_REFUSED" as "unavailable"
+    And the peer "the peer" handled no request
+    And the peer "the peer" accepted 1 connection
+
+    Examples:
+      | id                           | http |
+      | spiffe://prod/o/acme/svc/api | 2    |
+
+    @typescript
+    Examples:
+      | id                           | http |
+      | spiffe://prod/o/acme/svc/api | 1.1  |
+
+  @state:error
+  Scenario Outline: An operator refuses another SPIFFE ID certified below the organization's intermediate
+    Given the CA "root"
+    And an intermediate CA "issuing" naming "spiffe://prod/o/acme" issued by the CA "root"
+    And a fleet peer "the peer" presenting the SPIFFE IDs "<id>-other" issued by the CA "issuing"
+    And an operator transport for "<id>" on the server anchor of the CAs "root,issuing"
+    And the operator speaks HTTP "<http>"
+    When the workload calls the fleet peer "the peer" carrying "authorization"
+    Then the call is refused with "PEER_IDENTITY_REFUSED" as "unavailable"
+    And the peer "the peer" handled no request
+    And the peer "the peer" accepted 1 connection
+
+    Examples:
+      | id                           | http |
+      | spiffe://prod/o/acme/svc/api | 2    |
+
+    @typescript
+    Examples:
+      | id                           | http |
+      | spiffe://prod/o/acme/svc/api | 1.1  |
+
+  @state:error
+  Scenario Outline: An operator refuses the SPIFFE ID certified by a CA outside its server anchor
+    Given the CA "root"
+    And the CA "unrelated"
+    And a fleet peer "the peer" presenting the SPIFFE IDs "<id>" issued by the CA "unrelated"
+    And an operator transport for "<id>" on the server anchor of the CAs "root"
+    And the operator speaks HTTP "<http>"
+    When the workload calls the fleet peer "the peer" carrying "authorization"
+    Then the call is refused because the anchor does not vouch for the peer
+    And the peer "the peer" handled no request
+    And the peer "the peer" accepted 1 connection
+
+    Examples:
+      | id                           | http |
+      | spiffe://prod/o/acme/svc/api | 2    |
+
+    @typescript
+    Examples:
+      | id                           | http |
+      | spiffe://prod/o/acme/svc/api | 1.1  |
 
   @state:error
   Scenario Outline: An operator refuses a fleet peer with no host name and not exactly the SPIFFE ID
