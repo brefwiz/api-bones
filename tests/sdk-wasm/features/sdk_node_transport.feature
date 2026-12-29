@@ -277,6 +277,55 @@ Feature: The SDK under Node reaches the fleet with its workload identity and the
     And the peer saw the caller's bearer on 2 requests and no client certificate
     And the peer served one connection
 
+  @state:happy
+  Scenario: A call under a server trust naming no server ID verifies the URL host and sends the bearer with no client certificate
+    Given a fleet peer whose certificate names its URL host and no SPIFFE ID
+    When the caller gets the widget "w1" through a SDK opened under a server trust naming no server ID
+    Then the caller received the widget "w1"
+    And the peer saw the caller's bearer on 1 requests and no client certificate
+
+  @state:error
+  Scenario: A server trust naming no server ID refuses a peer that does not name its URL host
+    Given a fleet peer that asks for a client certificate and answers with the widget "w1"
+    When the caller gets the widget "w1" through a SDK opened under a server trust naming no server ID
+    Then the call is refused with the code "PEER_IDENTITY_REFUSED"
+    And the peer served 0 requests
+
+  @state:error
+  Scenario: A server trust naming no server ID refuses a peer its anchor does not prove
+    Given a fleet peer whose certificate names its URL host and no SPIFFE ID
+    When the caller gets the widget "w1" through a SDK opened under a server trust of another authority naming no server ID
+    Then the call is refused with the code "PEER_ANCHOR_REFUSED"
+    And the peer served 0 requests
+
+  @state:error
+  Scenario: A server trust naming no server ID refuses a URL host certified under a workload authority
+    Given a fleet peer whose certificate names its URL host under an intermediate naming a SPIFFE ID
+    When the caller gets the widget "w1" through a SDK opened under a server trust naming no server ID
+    Then the call is refused with the code "PEER_IDENTITY_REFUSED"
+    And the peer served 0 requests
+
+  @state:error
+  Scenario: A server trust misspelling its server ID is refused before anything is sent
+    Given a fleet peer whose certificate names its URL host and no SPIFFE ID
+    When the caller gets the widget "w1" through a SDK opened under a server trust misspelling its server ID
+    Then the call is refused with the Connect code "invalid_argument"
+    And the peer served 0 requests
+
+  @state:error
+  Scenario: A server trust whose server ID is undefined is refused before anything is sent
+    Given a fleet peer whose certificate names its URL host and no SPIFFE ID
+    When the caller gets the widget "w1" through a SDK opened under a server trust holding an undefined server ID
+    Then the call is refused with the Connect code "invalid_argument"
+    And the peer served 0 requests
+
+  @state:error
+  Scenario: A server trust stating an empty server ID is refused before anything is sent
+    Given a fleet peer whose certificate names its URL host and no SPIFFE ID
+    When the caller gets the widget "w1" through a SDK opened under a server trust stating an empty server ID
+    Then the call is refused with the Connect code "failed_precondition"
+    And the peer served 0 requests
+
   @state:error
   Scenario: A server trust naming another server ID refuses the peer before anything is sent
     Given a fleet peer that asks for a client certificate and answers with the widget "w1"

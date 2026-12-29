@@ -753,6 +753,14 @@ Given(
   },
 );
 
+Given("a session whose server trust names no server ID", function (this: RuntimeWorld) {
+  this.identitySession = { credential: "anonymous", serverTrust: { trustPem: identityPems.trustPem } };
+});
+
+Then("the host states the server trust with an undefined server ID", function (this: RuntimeWorld) {
+  assert.deepStrictEqual(this.host?.clientIdentity, { trustPem: identityPems.trustPem, serverSpiffeId: undefined });
+});
+
 When("the host of that session is built", function (this: RuntimeWorld) {
   assert.ok(this.identitySession !== undefined, "no session given");
   const host = hostOf(this.identitySession, new JsSpanSink());

@@ -3522,17 +3522,18 @@ export interface SdkClientIdentity {
 }
 /**
  * The one server a host holding no certificate calls under Node, with the
- * `authorization` of its credential: the server's chain leads to `trustPem`,
- * its leaf carries exactly `serverSpiffeId` and a root of `trustPem` signed it
- * directly; the URL host names nothing. Only `https` to a workload of the fleet is reached. The path is verified with
+ * `authorization` of its credential: the server's chain leads to `trustPem`.
+ * With `serverSpiffeId`, its leaf carries exactly that ID and a root of
+ * `trustPem` signed it directly; the URL host names nothing. With none, its
+ * leaf names the URL host and no intermediate of the path names a SPIFFE ID. Only `https` to a workload of the fleet is reached. The path is verified with
  * Ed25519 and ECDSA P-256 with SHA-256 certificate signatures only. A new
  * anchor is a new session.
  */
 export interface SdkServerTrust {
     /** The closed PEM CA set the server's certificate is verified against. */
     readonly trustPem: string;
-    /** The SPIFFE ID of the server. */
-    readonly serverSpiffeId: string;
+    /** The SPIFFE ID of the server; with no such member, the server's name is verified. An empty ID and a member holding `undefined` are refused. */
+    readonly serverSpiffeId?: string;
 }
 /** Installs the jar a {@link browserBffSession} of this entry holds. Only an entry that runs outside a browser calls it. */
 export declare function installEntryCookieJar(jar: () => SdkCookieJar): void;

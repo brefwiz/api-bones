@@ -45,3 +45,11 @@ export function leaf(authority: Authority, commonName: string, usage: "clientAut
   if (names.length > 0) extensions.push(`subjectAltName=${names.join(",")}`);
   return certificate(authority.directory, commonName, commonName, extensions, ["-CA", "ca.pem", "-CAkey", "ca.key"]);
 }
+
+/** A CA `authority` issued, carrying `names` as its subject alternative names, in a directory of its own. */
+export function intermediate(authority: Authority, name: string, names: string[]): Authority {
+  const directory = mkdtempSync(join(tmpdir(), "abx-peers-"));
+  const signer = ["-CA", join(authority.directory, "ca.pem"), "-CAkey", join(authority.directory, "ca.key")];
+  const extensions = ["keyUsage=critical,keyCertSign", "subjectAltName=" + names.join(",")];
+  return { ...certificate(directory, "ca", name, extensions, signer), directory };
+}

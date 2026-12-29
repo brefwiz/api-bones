@@ -869,8 +869,9 @@ sdk_surfaces:
         packages: ["@brefwiz/api-bones-test-service-sdk"]
   # The host exchange for workload identity exists only in wasm under Node, so
   # this surface is TS alone. That includes `SdkSession.serverTrust`, a call
-  # under a stated anchor and server SPIFFE ID with no client certificate:
-  # Rust states the same trust with `HttpTransport::operator`.
+  # under a stated anchor, and a server SPIFFE ID where one is named, with no
+  # client certificate: Rust states the same trust with
+  # `HttpTransport::operator`.
   sdk-node-transport:
     contract: tests/sdk-wasm/features/sdk_node_transport.feature
     l2_methods:

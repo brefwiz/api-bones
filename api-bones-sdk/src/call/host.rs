@@ -17,10 +17,11 @@
 //! array of text, and no other member) is the certificate such a host calls
 //! with, the closed CA set of the server it is presented to and the SPIFFE IDs
 //! one of which that server must present. A `clientIdentity` with an own
-//! `serverSpiffeId` is a server trust instead (`trustPem`, `serverSpiffeId`,
-//! both text, and no other member): the closed CA set and SPIFFE ID of the one
-//! server a Node host holding no certificate calls, with its own
-//! `authorization`; it is refused beside `cookieJar`.
+//! `serverSpiffeId` is a server trust instead (`trustPem` as text,
+//! `serverSpiffeId` as text or `undefined`, and no other member): the closed CA
+//! set of the one server a Node host holding no certificate calls, with its own
+//! `authorization`, and that server's SPIFFE ID, or `undefined` to verify the
+//! URL host; it is refused beside `cookieJar`.
 //!
 //! An interface a Layer 2 declares for its host to implement is asked through
 //! `HostInterface`. A method declared to return `bool` reads every answer that
@@ -396,6 +397,16 @@ mod browser {
     /// refused, so a misspelled pin never leaves a server unpinned.
     const IDENTITY_MEMBERS: [&str; 4] = ["chainPem", "keyPem", "trustPem", "peerSpiffeIds"];
 
+    /// Whether `held` is an object whose own members are all among `members`.
+    fn states_only(held: &JsValue, members: &[&str]) -> bool {
+        Reflect::own_keys(held).is_ok_and(|keys| {
+            keys.iter().all(|key| {
+                key.as_string()
+                    .is_some_and(|key| members.contains(&key.as_str()))
+            })
+        })
+    }
+
     /// The `clientIdentity` object of the host as a presentation; `None`
     /// when the host states none. A stated identity that is not usable is the
     /// refusal of the env, never an env without one.
@@ -412,15 +423,7 @@ mod browser {
         };
         let stated = || {
             let held = held.map_err(|_| unusable())?;
-            let known = |key: JsValue| {
-                key.as_string()
-                    .is_some_and(|key| IDENTITY_MEMBERS.contains(&key.as_str()))
-            };
-            if !Reflect::own_keys(&held)
-                .map_err(|_| unusable())?
-                .iter()
-                .all(known)
-            {
+            if !states_only(&held, &IDENTITY_MEMBERS) {
                 return Err(unusable());
             }
             let member =
@@ -466,9 +469,11 @@ mod browser {
     /// How many server trusts an instance keeps for the envs made later.
     const TRUSTS_KEPT: usize = 8;
 
-    /// A server trust beside what it was stated as: `trustPem` and
-    /// `serverSpiffeId`.
-    type KeptTrust = ((String, String), Arc<ServerTrust>);
+    /// What a server trust is stated as: `trustPem` and `serverSpiffeId`.
+    type StatedTrust = (String, Option<String>);
+
+    /// A server trust beside what it was stated as.
+    type KeptTrust = (StatedTrust, Arc<ServerTrust>);
 
     thread_local! {
         /// The server trusts stated last. A new `ServerTrust` opens its own
@@ -478,12 +483,15 @@ mod browser {
     }
 
     /// The trust of `stated`, made again only for a pair none is kept for.
-    fn kept_trust(stated: (String, String)) -> Result<Arc<ServerTrust>, ConnectError> {
+    fn kept_trust(stated: StatedTrust) -> Result<Arc<ServerTrust>, ConnectError> {
         TRUSTS.with_borrow_mut(|kept| {
             if let Some((_, trust)) = kept.iter().find(|(pair, _)| *pair == stated) {
                 return Ok(Arc::clone(trust));
             }
-            let trust = Arc::new(ServerTrust::from_pem(stated.0.as_bytes(), &stated.1)?);
+            let trust = Arc::new(ServerTrust::from_pem(
+                stated.0.as_bytes(),
+                stated.1.as_deref(),
+            )?);
             if kept.len() == TRUSTS_KEPT {
                 kept.remove(0);
             }
@@ -498,31 +506,25 @@ mod browser {
     fn server_trust(host: &JsValue) -> Option<Result<Arc<ServerTrust>, ConnectError>> {
         let unusable = || {
             ConnectError::invalid_argument(
-                "the host's clientIdentity naming a serverSpiffeId must hold trustPem and serverSpiffeId as text, and nothing else",
+                "the host's clientIdentity naming a serverSpiffeId must hold trustPem as text and serverSpiffeId as text or undefined, and nothing else",
             )
         };
         let held = Reflect::get(host, &JsValue::from_str("clientIdentity"))
             .ok()
             .filter(states_server_trust)?;
         let stated = || {
-            let known = |key: JsValue| {
-                key.as_string()
-                    .is_some_and(|key| TRUST_MEMBERS.contains(&key.as_str()))
-            };
-            if !Reflect::own_keys(&held)
-                .map_err(|_| unusable())?
-                .iter()
-                .all(known)
-            {
+            if !states_only(&held, &TRUST_MEMBERS) {
                 return Err(unusable());
             }
-            let text = |name| {
-                Reflect::get(&held, &JsValue::from_str(name))
-                    .ok()
-                    .and_then(|value| value.as_string())
-                    .ok_or_else(unusable)
-            };
-            kept_trust((text("trustPem")?, text("serverSpiffeId")?))
+            let member =
+                |name| Reflect::get(&held, &JsValue::from_str(name)).map_err(|_| unusable());
+            let trust = member("trustPem")?.as_string().ok_or_else(unusable)?;
+            let server_id = member("serverSpiffeId")?;
+            // Only `undefined` names no ID: any other value must be the ID.
+            let server_id = (!server_id.is_undefined())
+                .then(|| server_id.as_string().ok_or_else(unusable))
+                .transpose()?;
+            kept_trust((trust, server_id))
         };
         Some(stated())
     }
@@ -539,8 +541,9 @@ mod browser {
         /// the certificate every send presents, and an env holding one keeps a
         /// revision cache of its own; [`CallEnv::presenting_transport`] reads
         /// it again for every request; a `clientIdentity` naming a
-        /// `serverSpiffeId` is instead the anchor and SPIFFE ID of the server
-        /// every send under Node is held to, with no certificate, and is
+        /// `serverSpiffeId` is instead the anchor of the server every send
+        /// under Node is held to, under that SPIFFE ID or, where it is
+        /// `undefined`, under the URL host, with no certificate, and is
         /// refused beside `cookieJar` and in a browser. Once bound with [`CallEnv::at`], the envs of
         /// one host share the end of their session with the other instances of
         /// the origin through `durableStore`, `channel` and `onResume`, and

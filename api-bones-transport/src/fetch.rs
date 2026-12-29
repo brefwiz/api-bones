@@ -423,8 +423,8 @@ impl ClientTransport for HttpTransport {
     }
 }
 
-/// The anchor of a server and its SPIFFE ID, for a caller that holds no client
-/// certificate. In the extensions of a request under Node, the request is sent
+/// The anchor of a server and optionally its SPIFFE ID, for a caller that holds
+/// no client certificate. In the extensions of a request under Node, the request is sent
 /// as [`HttpTransport::operator`] would send it. A transport with an anchor or
 /// a peer policy of its own, an ambient one included, refuses it with
 /// `failed_precondition` before any connection. The clones of one trust share
@@ -438,11 +438,16 @@ pub struct ServerTrust {
 
 #[cfg(all(feature = "node-exchange", feature = "operator-credential"))]
 impl ServerTrust {
-    /// The server `anchor` vouches for under the SPIFFE ID `server_id`.
+    /// The server `anchor` vouches for, verified as
+    /// [`HttpTransport::operator`] verifies it: under the SPIFFE ID
+    /// `server_id` where one is given, under the URL host where none is.
     #[must_use]
-    pub fn new(anchor: &crate::anchor::ServerAnchor, server_id: &str) -> Self {
+    pub fn new<'a>(
+        anchor: &crate::anchor::ServerAnchor,
+        server_id: impl Into<Option<&'a str>>,
+    ) -> Self {
         Self {
-            transport: HttpTransport::operator(anchor, Some(server_id)),
+            transport: HttpTransport::operator(anchor, server_id.into()),
         }
     }
 
@@ -451,7 +456,10 @@ impl ServerTrust {
     ///
     /// # Errors
     /// `UNUSABLE_ANCHOR` for a trust that is not a usable anchor.
-    pub fn from_pem(trust: &[u8], server_id: &str) -> Result<Self, ConnectError> {
+    pub fn from_pem<'a>(
+        trust: &[u8],
+        server_id: impl Into<Option<&'a str>>,
+    ) -> Result<Self, ConnectError> {
         let anchor = crate::anchor::ServerAnchor::from_pem(trust)
             .map_err(crate::anchor::AnchorError::into_error)?;
         Ok(Self::new(&anchor, server_id))

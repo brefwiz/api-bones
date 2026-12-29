@@ -511,6 +511,11 @@ Feature: The TypeScript SDK runtime revives errors and formats them
     Then the host carries the client identity expecting "spiffe://example.test/svc/ledger-a" or "spiffe://example.test/svc/ledger-b"
     And the runtime boundary is 3
 
+  Scenario: A server trust naming no server ID states it to the core as undefined
+    Given a session whose server trust names no server ID
+    When the host of that session is built
+    Then the host states the server trust with an undefined server ID
+
   Scenario: An exchange keeps a session per peer set
     Given a server that counts the sessions it accepts
     When the installed exchange sends it requests of one owner pinned to "spiffe://example.test/svc/ledger-a", then "spiffe://example.test/svc/ledger-b", then "spiffe://example.test/svc/ledger-a"

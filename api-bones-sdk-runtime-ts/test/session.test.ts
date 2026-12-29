@@ -39,6 +39,26 @@ describe("hostOf", () => {
     expect(() => hostOf({ credential: "anonymous", serverTrust, clientIdentity }, new JsSpanSink())).toThrow(/without a client identity/);
   });
 
+  it("states a server trust naming no server ID as a server trust, with every member it was given", () => {
+    const host = hostOf({ credential: "anonymous", serverTrust: { trustPem: "trust" } }, new JsSpanSink());
+    expect(host.clientIdentity).toStrictEqual({ trustPem: "trust", serverSpiffeId: undefined });
+    class Configured {
+      readonly trustPem = "trust";
+      get serverSpiffeId(): string {
+        return "spiffe://acme/api";
+      }
+    }
+    const configured = hostOf({ credential: "anonymous", serverTrust: new Configured() }, new JsSpanSink());
+    expect(configured.clientIdentity).toStrictEqual({ trustPem: "trust", serverSpiffeId: "spiffe://acme/api" });
+    const inherited = Object.assign(Object.create({ serverSpiffeId: "spiffe://acme/api" }) as object, { trustPem: "trust" });
+    expect(hostOf({ credential: "anonymous", serverTrust: inherited }, new JsSpanSink()).clientIdentity).toStrictEqual({ trustPem: "trust", serverSpiffeId: "spiffe://acme/api" });
+    const unset = { trustPem: "trust", serverSpiffeId: undefined };
+    expect(() => hostOf({ credential: "anonymous", serverTrust: unset }, new JsSpanSink())).toThrow(/leave the member out/);
+    const misspelled = { trustPem: "trust", serverSpiffeID: "spiffe://acme/api" };
+    expect(hostOf({ credential: "anonymous", serverTrust: misspelled }, new JsSpanSink()).clientIdentity).toStrictEqual({ ...misspelled, serverSpiffeId: undefined });
+    expect(hostOf({ credential: "anonymous", serverTrust: { trustPem: "trust", serverSpiffeId: "" } }, new JsSpanSink()).clientIdentity).toStrictEqual({ trustPem: "trust", serverSpiffeId: "" });
+  });
+
   it("forwards the session's locale source, or null when it names none", () => {
     let picked: string | null = "fr";
     const host = hostOf({ credential: "anonymous", locale: () => picked }, new JsSpanSink());
