@@ -317,8 +317,11 @@ impl HttpTransport {
     /// sends the request's `authorization` under a caller's anchor.
     ///
     /// The peer's chain leads to `anchor`. Where `server_id` is given, the
-    /// leaf's one URI subjectAltName is that SPIFFE ID and a self-signed
-    /// certificate of `anchor` signed it directly; the URL host names nothing.
+    /// leaf's one URI subjectAltName is that SPIFFE ID, signed by a self-signed
+    /// certificate of `anchor` directly or through intermediates that each name
+    /// the bare trust domain or the organization holding the ID; origin's names
+    /// pass none and the edge's only trust domain ones. The URL host names
+    /// nothing.
     /// With no `server_id`, the leaf names the URL host and no intermediate of
     /// the path names a SPIFFE ID. A chain not proven to the anchor is
     /// `PEER_ANCHOR_REFUSED`; a proven peer that is not the one named is

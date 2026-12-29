@@ -109,8 +109,9 @@ export interface SdkClientIdentity {
 /**
  * The one server a host holding no certificate calls under Node, with the
  * `authorization` of its credential: the server's chain leads to `trustPem`.
- * With `serverSpiffeId`, its leaf carries exactly that ID and a root of
- * `trustPem` signed it directly; the URL host names nothing. With none, its
+ * With `serverSpiffeId`, its leaf carries exactly that ID, signed by a root of
+ * `trustPem` directly or through intermediates that may vouch for it; the URL
+ * host names nothing. With none, its
  * leaf names the URL host and no intermediate of the path names a SPIFFE ID. Only `https` to a workload of the fleet is reached. The path is verified with
  * Ed25519 and ECDSA P-256 with SHA-256 certificate signatures only. A new
  * anchor is a new session.

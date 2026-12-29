@@ -41,8 +41,10 @@ request's `authorization` under a caller's anchor, marked sensitive. It serves
 to `anchor` and
 
 - where `server_id` is `Some`, whose leaf carries exactly that SPIFFE ID and is
-  signed directly by a self-signed certificate of `anchor`; the URL host names
-  nothing;
+  signed by a self-signed certificate of `anchor` directly or through
+  intermediates that each name the bare trust domain or the organization holding
+  the ID (origin's reserved names pass none, the edge's only trust domain ones);
+  the URL host names nothing;
 - where it is `None`, whose leaf names the URL host, on a path with no
   intermediate that names a SPIFFE ID.
 

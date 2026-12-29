@@ -39,7 +39,7 @@ ambient = ["dep:quorumauth-spiffe-client"]
 # `authorization` to a peer under a caller's anchor. For operator tools; a
 # workload never turns it on. On wasm32 it needs `node-exchange` and adds
 # `ServerTrust`, which the SDK states per request.
-operator-credential = []
+operator-credential = ["dep:quorumauth-spiffe-client"]
 # The operator rule as exports for a JavaScript host under Node. On only in the
 # module `@brefwiz/api-bones-connect` builds from this crate for it.
 operator-wasm = ["node-exchange", "operator-credential"]
@@ -88,6 +88,8 @@ quorumauth-spiffe-client = { version = ">=0.56.0", registry = "brefwiz", default
 # connectrpc's `Send` bound on futures and bodies that hold JS values; browser
 # wasm is one thread, which api-bones-rt enforces by refusing `atomics`.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+# The chain rule of a named operator peer, without the client's runtime.
+quorumauth-spiffe-client = { version = ">=0.56.0", registry = "brefwiz", default-features = false, features = ["chain-rule"], optional = true }
 # The path proof of a policed Node call, with signature verification in pure
 # Rust; only `node-exchange` builds carry them.
 webpki = { package = "rustls-webpki", version = "0.103.16", default-features = false, features = ["alloc"], optional = true }

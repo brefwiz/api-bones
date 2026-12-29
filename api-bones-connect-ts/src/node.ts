@@ -172,7 +172,8 @@ export interface NodeConnectTransportOptions {
   /**
    * A caller holding a credential and no workload identity reaches one fleet
    * peer: the server must chain to `bundle`. Where `serverId` is given, its
-   * leaf presents exactly that ID and a root signed it directly; where it is
+   * leaf presents exactly that ID, signed by a root directly or through
+   * intermediates that may vouch for it; where it is
    * omitted, its leaf names the host of the base URL on a path with no
    * intermediate naming a SPIFFE ID. A server whose chain does not verify, or
    * whose leaf is a CA, is `PEER_ANCHOR_REFUSED`; any other is

@@ -554,8 +554,10 @@ sdk_surfaces:
   # `configureNodeConnectTransport({ operatorPeer })`. It sends `authorization`,
   # and no other credential, to a workload of the fleet. The server ID is
   # optional (Rust `Option<&str>`, TypeScript `serverId?`): present, the leaf
-  # carries exactly that SPIFFE ID signed directly by a root of the anchor, and
-  # the URL host names nothing; absent, the leaf names the URL host on a path
+  # carries exactly that SPIFFE ID, signed by a root of the anchor directly or
+  # through intermediates the fleet chain rule admits for it (bare trust domain
+  # or the ID's organization; origin's names none, the edge's only trust
+  # domain), and the URL host names nothing; absent, the leaf names the URL host on a path
   # with no intermediate naming a SPIFFE ID; present and inexact, it is refused.
   # TypeScript runs the same rule, built as WASM from `api-bones-transport`
   # (feature `operator-wasm`); its TLS stack builds one path, and only that
