@@ -21,8 +21,9 @@
 //!   where the request is sent as the session the jar holds, by `fetch` or by
 //!   the exchange.
 //! - **CSRF.** Outside Node, the session lane echoes the token its BFF handed
-//!   out for the request's origin, remembers the token every response carries, forgets it
-//!   when the session ends (401), and replays a refused call once when the
+//!   out for the request's origin, remembers the token every response carries (a
+//!   401 included, so the call renewing the session carries it), forgets it on a
+//!   401 carrying none, and replays a refused call once when the
 //!   refusal carries a different token. Tokens live in
 //!   `globalThis[Symbol.for("brefwiz.api-bones.page-shared")].csrfTokens`, an
 //!   object keyed by origin, so every wasm module on a page shares them. Under
@@ -1097,13 +1098,14 @@ fn csrf_of(response: &web_sys::Response) -> Option<String> {
         .filter(|token| !token.is_empty())
 }
 
-/// Keeps the token a response carries, and drops the origin's token when the
-/// response says the session ended.
+/// Keeps the token a response carries, whatever its status, and drops the
+/// origin's token when a 401 carries none. A revoked session still in its
+/// renewal window is handed a token on the 401, which the refresh must echo.
 fn learn(origin: &str, response: &web_sys::Response) {
-    if response.status() == 401 {
-        forget_csrf(origin);
-    } else if let Some(token) = csrf_of(response) {
+    if let Some(token) = csrf_of(response) {
         remember_csrf(origin, &token);
+    } else if response.status() == 401 {
+        forget_csrf(origin);
     }
 }
 
@@ -1366,4 +1368,41 @@ fn refuse_in_fleet(uri: &Uri) -> Result<(), ConnectError> {
         uri.scheme_str().unwrap_or("https"),
         uri.host().unwrap_or_default(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    fn refusal(token: Option<&str>) -> web_sys::Response {
+        Function::new_with_args(
+            "token",
+            "return new Response(null, \
+             { status: 401, headers: token ? { 'x-csrf-token': token } : {} });",
+        )
+        .call1(
+            &JsValue::NULL,
+            &token.map_or(JsValue::NULL, JsValue::from_str),
+        )
+        .expect("the host builds a Response")
+        .unchecked_into()
+    }
+
+    #[wasm_bindgen_test]
+    fn a_401_handing_back_a_token_keeps_it() {
+        let origin = "https://kept-on-401.example";
+        remember_csrf(origin, "old");
+        learn(origin, &refusal(Some("back")));
+        assert_eq!(csrf_token(origin).as_deref(), Some("back"));
+        forget_csrf(origin);
+    }
+
+    #[wasm_bindgen_test]
+    fn a_401_without_a_token_drops_the_held_one() {
+        let origin = "https://dropped-on-401.example";
+        remember_csrf(origin, "old");
+        learn(origin, &refusal(None));
+        assert_eq!(csrf_token(origin), None);
+    }
 }
