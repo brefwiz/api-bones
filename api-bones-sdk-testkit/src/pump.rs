@@ -249,7 +249,10 @@ impl Contract {
     }
 
     /// The idioms the census of a run owes: those of
-    /// [`census::owed_idioms`], except that a lane executing
+    /// [`census::owed_idioms`] that a required export can exercise (`batch`
+    /// needs a batch export; `list`, `prefetch`, `first_page` and `resume_at`
+    /// need a list; `stream` needs a stream; `cancel`, `span` and `drop` need
+    /// any one of those shapes), except that a lane executing
     /// [`HOST_INTERFACE_SURFACE`] alone owes
     /// [`census::HOST_INTERFACE_IDIOMS`], the ones that contract exercises, one
     /// executing [`CLIENT_CONSTRUCTOR_SURFACE`] alone owes
@@ -276,8 +279,29 @@ impl Contract {
         {
             vec![Shape::Await.idiom()]
         } else {
-            owed_idioms(self.catalogs())
+            self.exercisable(owed_idioms(self.catalogs()))
         }
+    }
+
+    /// The idioms of `idioms` that the shape of a required export can
+    /// exercise: a step cannot read a handle no export hands back.
+    fn exercisable(&self, mut idioms: Vec<&'static str>) -> Vec<&'static str> {
+        let shapes: Vec<Shape> = self
+            .required()
+            .into_iter()
+            .filter_map(|export| self.shape(export))
+            .collect();
+        let list = shapes.contains(&Shape::List);
+        let batch = shapes.contains(&Shape::Batch);
+        let stream = shapes.contains(&Shape::Stream);
+        idioms.retain(|idiom| match *idiom {
+            "list" | "prefetch" | "first_page" | "resume_at" => list,
+            "batch" => batch,
+            "stream" => stream,
+            "cancel" | "span" | "drop" => list || batch || stream,
+            _ => true,
+        });
+        idioms
     }
 
     /// The names of the exports the lane must carry and call, in declaration
@@ -1105,16 +1129,83 @@ mod tests {
         assert!(matches!(lost, Lost::Ended(_)));
     }
 
+    /// The idioms only a list, batch or stream export can exercise.
+    const LIST_BATCH_STREAM_IDIOMS: [&str; 9] = [
+        "list",
+        "prefetch",
+        "first_page",
+        "resume_at",
+        "batch",
+        "stream",
+        "cancel",
+        "span",
+        "drop",
+    ];
+
+    /// `export` beside a list, a batch and a stream export of surface `run`.
+    fn beside_every_shape(export: (&str, Shape, &str)) -> Contract {
+        Contract::surfaced([
+            export,
+            ("run__list", Shape::List, "run"),
+            ("run__batch", Shape::Batch, "run"),
+            ("run__stream", Shape::Stream, "run"),
+        ])
+    }
+
+    /// The owed idioms of a full lane less `absent`.
+    fn without(absent: &[&str], catalogs: bool) -> Vec<&'static str> {
+        owed_idioms(catalogs)
+            .into_iter()
+            .filter(|idiom| !absent.contains(idiom))
+            .collect()
+    }
+
+    #[test]
+    fn a_lane_owes_the_idioms_the_shapes_of_its_required_exports_exercise() {
+        let owed = |shape: Shape| {
+            Contract::surfaced([("a__get", Shape::Await, "run"), ("a__x", shape, "run")])
+                .owed_idioms()
+        };
+        assert_eq!(
+            owed(Shape::Await),
+            without(&LIST_BATCH_STREAM_IDIOMS, false)
+        );
+        assert_eq!(owed(Shape::List), without(&["batch", "stream"], false));
+        assert_eq!(
+            owed(Shape::Batch),
+            without(
+                &["list", "prefetch", "first_page", "resume_at", "stream"],
+                false
+            )
+        );
+        assert_eq!(
+            owed(Shape::Stream),
+            without(
+                &["list", "prefetch", "first_page", "resume_at", "batch"],
+                false
+            )
+        );
+    }
+
+    #[test]
+    fn an_export_of_a_surface_the_lane_does_not_execute_owes_no_idiom() {
+        let owed = Contract::surfaced([
+            ("a__get", Shape::Await, "run"),
+            ("a__batch", Shape::Batch, "other"),
+        ])
+        .executing(["run"])
+        .expect("a surface")
+        .owed_idioms();
+        assert_eq!(owed, without(&LIST_BATCH_STREAM_IDIOMS, false));
+    }
+
     #[test]
     fn only_a_lane_of_the_host_interface_surface_alone_owes_its_idioms_alone() {
         let held = |surfaces: &[&str]| {
-            Contract::surfaced([
-                ("a__claim", Shape::Await, HOST_INTERFACE_SURFACE),
-                ("a__run", Shape::Await, "run"),
-            ])
-            .executing(surfaces.iter().copied())
-            .expect("surfaces")
-            .owed_idioms()
+            beside_every_shape(("a__claim", Shape::Await, HOST_INTERFACE_SURFACE))
+                .executing(surfaces.iter().copied())
+                .expect("surfaces")
+                .owed_idioms()
         };
         assert_eq!(
             held(&[HOST_INTERFACE_SURFACE]),
@@ -1122,20 +1213,15 @@ mod tests {
         );
         assert_eq!(held(&[HOST_INTERFACE_SURFACE, "run"]), owed_idioms(false));
         assert_eq!(held(&["run"]), owed_idioms(false));
-        assert_eq!(contract().owed_idioms(), owed_idioms(false));
-        assert_eq!(catalog_core().contract().owed_idioms(), owed_idioms(true));
     }
 
     #[test]
     fn only_a_lane_of_the_client_constructor_surface_alone_owes_await_alone() {
         let held = |surfaces: &[&str]| {
-            Contract::surfaced([
-                ("a__enter", Shape::Await, CLIENT_CONSTRUCTOR_SURFACE),
-                ("a__run", Shape::Await, "run"),
-            ])
-            .executing(surfaces.iter().copied())
-            .expect("surfaces")
-            .owed_idioms()
+            beside_every_shape(("a__enter", Shape::Await, CLIENT_CONSTRUCTOR_SURFACE))
+                .executing(surfaces.iter().copied())
+                .expect("surfaces")
+                .owed_idioms()
         };
         assert_eq!(
             held(&[CLIENT_CONSTRUCTOR_SURFACE]),
@@ -1151,13 +1237,10 @@ mod tests {
     #[test]
     fn only_a_lane_of_the_peer_refusal_surface_alone_owes_await_alone() {
         let held = |surfaces: &[&str]| {
-            Contract::surfaced([
-                ("a__open_refused", Shape::Await, PEER_REFUSAL_SURFACE),
-                ("a__run", Shape::Await, "run"),
-            ])
-            .executing(surfaces.iter().copied())
-            .expect("surfaces")
-            .owed_idioms()
+            beside_every_shape(("a__open_refused", Shape::Await, PEER_REFUSAL_SURFACE))
+                .executing(surfaces.iter().copied())
+                .expect("surfaces")
+                .owed_idioms()
         };
         assert_eq!(held(&[PEER_REFUSAL_SURFACE]), ["await"]);
         assert_eq!(held(&[PEER_REFUSAL_SURFACE, "run"]), owed_idioms(false));
@@ -1167,14 +1250,17 @@ mod tests {
     #[test]
     fn a_lane_of_a_surface_with_no_published_export_owes_await_alone() {
         let held = |surfaces: &[&str]| {
-            Contract::surfaced([("a__get", Shape::Await, "run")])
+            beside_every_shape(("a__get", Shape::Await, "run"))
                 .executing(surfaces.iter().copied())
                 .expect("surfaces")
                 .owed_idioms()
         };
         assert_eq!(held(&["seeded"]), ["await"]);
         assert_eq!(held(&["seeded", "run"]), owed_idioms(false));
-        assert_eq!(held(&[CATALOG_SURFACE]), owed_idioms(true));
+        assert_eq!(
+            held(&[CATALOG_SURFACE]),
+            without(&LIST_BATCH_STREAM_IDIOMS, true)
+        );
     }
 
     /// The core of a lane that executes the surface of the loading feature.

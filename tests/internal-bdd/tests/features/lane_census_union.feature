@@ -11,6 +11,21 @@ Feature: A lane run split into passes is judged on their union
     When the evidence of the passes is closed
     Then the union is green over 2 passes
 
+  Scenario: A contract with no batch export owes no batch idiom
+    Given a pass that carried the export "a__get" and every owed idiom
+    And a pass that carried the export "a__list"
+    When the evidence of the passes is closed
+    Then the contract owes no idiom "batch"
+    And the union is green over 2 passes
+
+  Scenario: A batch export whose batch is never read is red
+    Given the contract also declares the batch export "a__batch"
+    And a pass that carried the export "a__get" and every owed idiom but "batch"
+    And a pass that carried the export "a__list"
+    And a pass that carried the export "a__batch"
+    When the evidence of the passes is closed
+    Then the union is red with "idioms no command exercised: batch"
+
   Scenario: An export no pass carried is red
     Given a pass that carried the export "a__get" and every owed idiom
     When the evidence of the passes is closed

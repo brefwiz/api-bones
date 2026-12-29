@@ -28,6 +28,8 @@ fn contract() -> Contract {
 #[world(init = Self::new)]
 struct UnionWorld {
     directory: PathBuf,
+    /// A batch export the contract of the scenario declares besides [`EXPORTS`].
+    batch: Option<String>,
     /// The evidence directory the lane is configured with; empty for none.
     evidence_dir: String,
     /// A command on the census of the process that nothing has answered.
@@ -57,12 +59,26 @@ impl UnionWorld {
         std::fs::create_dir_all(&directory).expect("an evidence directory");
         Self {
             directory,
+            batch: None,
             evidence_dir: String::new(),
             unanswered: None,
             exit: None,
             closed: None,
             refusals: Refusals::default(),
         }
+    }
+
+    /// The contract of the whole run of this scenario.
+    fn contract(&self) -> Contract {
+        let batch = self.batch.clone().map(|name| (name, Shape::Batch));
+        Contract::new(
+            [
+                (EXPORTS[0].to_owned(), Shape::Await),
+                (EXPORTS[1].to_owned(), Shape::List),
+            ]
+            .into_iter()
+            .chain(batch),
+        )
     }
 
     fn pass(&self, version: &str, export: &str, idioms: &[&'static str]) {
@@ -81,7 +97,7 @@ impl UnionWorld {
                 .report();
         }
         census
-            .finish_partial(&Pass::start(&self.directory, &contract().digest()))
+            .finish_partial(&Pass::start(&self.directory, &self.contract().digest()))
             .expect("the pass is green");
     }
 
@@ -119,7 +135,25 @@ impl UnionWorld {
 
 #[given(expr = "a pass that carried the export {string} and every owed idiom")]
 fn given_pass_with_idioms(world: &mut UnionWorld, export: String) {
-    world.pass("1.0.0", &export, &owed_idioms(false));
+    world.pass("1.0.0", &export, &world.contract().owed_idioms());
+}
+
+#[given(expr = "a pass that carried the export {string} and every owed idiom but {string}")]
+fn given_pass_with_idioms_but(world: &mut UnionWorld, export: String, left_out: String) {
+    let mut carried = world.contract().owed_idioms();
+    carried.retain(|&idiom| idiom != left_out);
+    world.pass("1.0.0", &export, &carried);
+}
+
+#[given(expr = "the contract also declares the batch export {string}")]
+fn given_batch_export(world: &mut UnionWorld, export: String) {
+    world.batch = Some(export);
+}
+
+#[then(expr = "the contract owes no idiom {string}")]
+fn then_not_owed(world: &mut UnionWorld, idiom: String) {
+    let owed = world.contract().owed_idioms();
+    assert!(!owed.contains(&idiom.as_str()), "{owed:?}");
 }
 
 #[given(expr = "a pass that carried the export {string}")]
@@ -134,7 +168,7 @@ fn given_pass_of_version(world: &mut UnionWorld, version: String, export: String
 
 #[given("a pass that started and never finished")]
 fn given_unfinished(world: &mut UnionWorld) {
-    let _ = Pass::start(&world.directory, &contract().digest());
+    let _ = Pass::start(&world.directory, &world.contract().digest());
 }
 
 #[given("a lane configured as a partial pass with an evidence directory")]
@@ -164,7 +198,7 @@ async fn when_harness(world: &mut UnionWorld) {
 
 #[when("the evidence of the passes is closed")]
 fn when_closed(world: &mut UnionWorld) {
-    world.closed = Some(census::close(&world.directory, &contract()));
+    world.closed = Some(census::close(&world.directory, &world.contract()));
 }
 
 #[then(expr = "the pass exits with code {int}")]
@@ -205,7 +239,7 @@ async fn main() {
         "/tests/features/lane_census_union.feature"
     );
     // The harness installs the lane and the census of the process.
-    ContractSuite::exact(8)
+    ContractSuite::exact(10)
         .serial()
         .run::<UnionWorld>(features)
         .await;
