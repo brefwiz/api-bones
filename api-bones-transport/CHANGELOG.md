@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.38.3] - 2026-12-29
+
+### Fixed
+
+- *(transport)* replay once when TCP connect is refused or times out
+
 ## [0.38.2] - 2026-12-29
 
 ### Added
