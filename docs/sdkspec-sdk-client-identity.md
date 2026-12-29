@@ -76,7 +76,11 @@ Nothing is deferred, allowlisted or skipped.
   forbids an unknown member. A `clientIdentity` with an own `serverSpiffeId`
   is a server trust, with its own closed set (`trustPem`, `serverSpiffeId`):
   the TypeScript runtime writes `SdkSession.serverTrust` in this member, so a
-  mixed shape is refused.
+  mixed shape is refused. `serverSpiffeId` is optional in `serverTrust`: the
+  runtime reads it from the trust, inherited members and getters included, and
+  states it as `undefined` where the trust has no such member, and the core
+  then verifies the anchor and the URL host. An empty ID is refused, and the
+  runtime refuses a `serverSpiffeId` member holding `undefined`.
 - A1.3 Boundary 3 (superseded from 2 by sdk-credential-peers).
   `api_bones_sdk::BOUNDARY`, `RUNTIME_BOUNDARY` and the generated
   `WRAPPER_BOUNDARY` are 3. A wrapper or runtime of another boundary

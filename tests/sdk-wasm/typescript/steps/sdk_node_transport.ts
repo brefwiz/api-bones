@@ -28,7 +28,7 @@ import { cookieJar } from "@brefwiz/api-bones-sdk-runtime";
 import { apiBonesSdk } from "@brefwiz/api-bones-test-service-sdk";
 import { getGlobalDispatcher, ProxyAgent, setGlobalDispatcher, type Dispatcher } from "undici";
 
-import { leaf, newAuthority } from "../../../sdk-call/typescript/steps/peer_certificates.ts";
+import { intermediate, leaf, newAuthority } from "../../../sdk-call/typescript/steps/peer_certificates.ts";
 import type { Settled } from "../../../sdk-call/typescript/steps/lane_support.ts";
 import { routableAddress } from "../../../sdk-call/typescript/steps/routable_address.ts";
 import { defineHostGlobal, restoreHost, withdrawRandomValues } from "./host_globals.ts";
@@ -758,13 +758,20 @@ Given("a fleet peer whose certificate names its URL host and no SPIFFE ID", asyn
   await startFleetPeer([`DNS:${hostname().toLowerCase()}`]);
 });
 
-/** Starts the fleet peer under a leaf carrying `names`. */
-async function startFleetPeer(names: string[]): Promise<void> {
+Given("a fleet peer whose certificate names its URL host under an intermediate naming a SPIFFE ID", async function () {
+  await startFleetPeer([`DNS:${hostname().toLowerCase()}`], ["URI:spiffe://acme.test"]);
+});
+
+/** Starts the fleet peer under a leaf carrying `names`, issued by an intermediate where its names are given. */
+async function startFleetPeer(names: string[], intermediateNames?: string[]): Promise<void> {
   const authority = newAuthority("fleet");
   scenario.directory = authority.directory;
   fleet.authority = authority;
-  const served = leaf(authority, "peer", "serverAuth", names);
-  const server = http2.createSecureServer({ key: served.keyPem, cert: served.certPem, ca: authority.certPem, requestCert: true, rejectUnauthorized: false });
+  const issuer = intermediateNames === undefined ? authority : intermediate(authority, "workloads", intermediateNames);
+  const served = leaf(issuer, "peer", "serverAuth", names);
+  const cert = issuer === authority ? served.certPem : served.certPem + issuer.certPem;
+  if (issuer !== authority) rmSync(issuer.directory, { recursive: true, force: true });
+  const server = http2.createSecureServer({ key: served.keyPem, cert, ca: authority.certPem, requestCert: true, rejectUnauthorized: false });
   server.on("secureConnection", (socket) => {
     scenario.connections += 1;
     scenario.clientCertificates.push(socket.getPeerCertificate().raw?.toString("hex"));
@@ -809,6 +816,31 @@ When("the caller gets the widget {string} through a SDK opened under a server tr
 
 When("the caller gets the widget {string} through a SDK opened under a server trust naming another server", async function (this: SdkCallWorld, id: string) {
   await getUnderTrust(this, id, { serverTrust: serverTrust("spiffe://acme.test/other") });
+});
+
+When("the caller gets the widget {string} through a SDK opened under a server trust naming no server ID", async function (this: SdkCallWorld, id: string) {
+  assert.ok(fleet.authority, "a Given started the fleet peer");
+  await getUnderTrust(this, id, { serverTrust: { trustPem: fleet.authority.certPem } });
+});
+
+When("the caller gets the widget {string} through a SDK opened under a server trust of another authority naming no server ID", async function (this: SdkCallWorld, id: string) {
+  const other = newAuthority("other");
+  rmSync(other.directory, { recursive: true, force: true });
+  await getUnderTrust(this, id, { serverTrust: { trustPem: other.certPem } });
+});
+
+When("the caller gets the widget {string} through a SDK opened under a server trust misspelling its server ID", async function (this: SdkCallWorld, id: string) {
+  assert.ok(fleet.authority, "a Given started the fleet peer");
+  await getUnderTrust(this, id, { serverTrust: { trustPem: fleet.authority.certPem, serverSpiffeID: SERVER_ID } });
+});
+
+When("the caller gets the widget {string} through a SDK opened under a server trust holding an undefined server ID", async function (this: SdkCallWorld, id: string) {
+  assert.ok(fleet.authority, "a Given started the fleet peer");
+  await getUnderTrust(this, id, { serverTrust: { trustPem: fleet.authority.certPem, serverSpiffeId: undefined } });
+});
+
+When("the caller gets the widget {string} through a SDK opened under a server trust stating an empty server ID", async function (this: SdkCallWorld, id: string) {
+  await getUnderTrust(this, id, { serverTrust: serverTrust("") });
 });
 
 When(

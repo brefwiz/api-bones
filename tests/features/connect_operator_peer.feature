@@ -523,6 +523,7 @@ Feature: Operator peer
       | spiffe://Prod/ns/auth/svc/origin  | 2    |
       | spiffe://prod:443/ns/auth/origin  | 2    |
       | spiffe://user@prod/ns/origin      | 2    |
+      |                                   | 2    |
 
     @typescript
     Examples:
@@ -541,6 +542,7 @@ Feature: Operator peer
       | spiffe://Prod/ns/auth/svc/origin  | 1.1  |
       | spiffe://prod:443/ns/auth/origin  | 1.1  |
       | spiffe://user@prod/ns/origin      | 1.1  |
+      |                                   | 1.1  |
 
   @state:error
   Scenario Outline: An operator refuses a bundle that is not a set of CAs before any connection

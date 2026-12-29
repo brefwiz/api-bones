@@ -108,17 +108,18 @@ export interface SdkClientIdentity {
 
 /**
  * The one server a host holding no certificate calls under Node, with the
- * `authorization` of its credential: the server's chain leads to `trustPem`,
- * its leaf carries exactly `serverSpiffeId` and a root of `trustPem` signed it
- * directly; the URL host names nothing. Only `https` to a workload of the fleet is reached. The path is verified with
+ * `authorization` of its credential: the server's chain leads to `trustPem`.
+ * With `serverSpiffeId`, its leaf carries exactly that ID and a root of
+ * `trustPem` signed it directly; the URL host names nothing. With none, its
+ * leaf names the URL host and no intermediate of the path names a SPIFFE ID. Only `https` to a workload of the fleet is reached. The path is verified with
  * Ed25519 and ECDSA P-256 with SHA-256 certificate signatures only. A new
  * anchor is a new session.
  */
 export interface SdkServerTrust {
   /** The closed PEM CA set the server's certificate is verified against. */
   readonly trustPem: string;
-  /** The SPIFFE ID of the server. */
-  readonly serverSpiffeId: string;
+  /** The SPIFFE ID of the server; with no such member, the server's name is verified. An empty ID and a member holding `undefined` are refused. */
+  readonly serverSpiffeId?: string;
 }
 
 let entryJar: (() => SdkCookieJar) | undefined;
@@ -227,6 +228,18 @@ function refused(why: string): BonesError {
 }
 
 /**
+ * The member a server trust travels in, its ID stated from the trust itself: a
+ * spread drops one that is inherited or a getter of its class. A member that is
+ * there and holds no ID is refused, not taken for a trust that names none.
+ */
+function trustMember(trust: SdkServerTrust): SdkServerTrust {
+  const serverSpiffeId = trust?.serverSpiffeId;
+  if (serverSpiffeId === undefined && trust !== null && "serverSpiffeId" in trust)
+    throw refused("a server trust stating `serverSpiffeId` states an ID: leave the member out to name none");
+  return { ...trust, serverSpiffeId };
+}
+
+/**
  * The host object of one client built from `session`. It answers the core's
  * credential asks as `bones.sdk.v1.CredentialAnswer` bytes: the credential the
  * session answers, in full, every time. The host keeps no state between asks,
@@ -250,8 +263,9 @@ export function hostOf(session: SdkSession, sink: JsSpanSink, sdkVersion?: strin
     ...ioOf(session),
     cookieJar: session.cookieJar?.store ?? null,
     // A server trust travels in the identity's member: a core that does not
-    // know it refuses the member instead of calling without it.
-    clientIdentity: session.serverTrust ?? session.clientIdentity ?? null,
+    // know it refuses the member instead of calling without it. The core tells
+    // one by its own `serverSpiffeId`, so a trust naming no ID states it too.
+    clientIdentity: session.serverTrust === undefined ? (session.clientIdentity ?? null) : trustMember(session.serverTrust),
     locale: session.locale?.bind(session) ?? null,
     ...(sdkVersion === undefined ? {} : { sdkVersion }),
     sdkRuntime: entryIsBrowser ? ("browser" as const) : ("node" as const),
