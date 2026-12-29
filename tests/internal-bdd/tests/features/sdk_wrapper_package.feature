@@ -275,6 +275,13 @@ Feature: A Layer 2 crate generates the wrapper of the package its manifest names
     Then every generation succeeded
     And that package is built and holds no test-only entry
 
+  @state:happy
+  Scenario: A crate that declares no crate-type is built into its package
+    Given the test service crate "tests/l2-opener", whose manifest declares no crate-type
+    When the wrapper of "tests/l2-opener" is built into an empty copy of "api-bones-test-service-opener-ts"
+    Then every generation succeeded
+    And that package holds the built module "api_bones_test_service_opener_bg.wasm"
+
   @state:error
   Scenario: A feature condition on an unmarked export is refused
     Given a service with the crate "alpha" published as "@acme/alpha"
