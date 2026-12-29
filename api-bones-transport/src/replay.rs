@@ -4,7 +4,9 @@
 //! whichever of the two takes it.
 //!
 //! The replay holds when the failure classifies under [`never_ran`] (see
-//! [`crate::classify`]: the verdict is taken where the failure arose), the
+//! [`crate::classify`]: the verdict is taken where the failure arose; a TCP
+//! connect refused or timed out is such a case, a TLS or peer-identity failure
+//! is not), the
 //! request body is a buffer (its size hint is exact, as connectrpc's unary
 //! and server-streaming bodies are), and time is left before the caller's
 //! deadline. The replay goes to a fresh connection, with the timeout header
@@ -236,12 +238,16 @@ fn failed(peer: &Peer, error: &TransportError, attempt: u8, replay: Replay) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::conn::Lifecycle;
+    use crate::connector::{BoxFuture, Connector, Dial, Io};
+    use crate::socket::Socket;
     use crate::{CookieJar, HttpTransport};
     use bytes::Bytes;
     use connectrpc::ErrorCode;
     use connectrpc::client::ClientTransport as _;
     use http_body::{Frame, SizeHint};
     use std::pin::Pin;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::task::{Context, Poll};
     use std::time::Duration;
 
@@ -300,6 +306,145 @@ mod tests {
             Result<http_body::Frame<Bytes>, ConnectError>,
         >::new()));
         assert!(stream.size_hint().exact().is_none());
+    }
+
+    /// How a [`Detour`] fails a dial.
+    #[derive(Clone, Copy)]
+    enum Unmade {
+        /// The real connector, sent to a port nobody listens at.
+        Refused,
+        /// The failure the connector states when its TCP bound elapses, which
+        /// no loopback peer can be made to cause.
+        TimedOut,
+    }
+
+    /// The real connector, failing its first `failures` dials.
+    struct Detour {
+        connector: Connector,
+        how: Unmade,
+        dead: http::Uri,
+        failures: usize,
+        /// How long a failing dial takes.
+        held: Duration,
+        dials: Arc<AtomicUsize>,
+    }
+
+    impl Dial for Detour {
+        fn connect<'a>(
+            &'a self,
+            uri: &'a http::Uri,
+            socket: &'a Socket,
+        ) -> BoxFuture<'a, Result<Io, ConnectError>> {
+            Box::pin(async move {
+                if self.dials.fetch_add(1, Ordering::SeqCst) >= self.failures {
+                    return Dial::connect(&self.connector, uri, socket).await;
+                }
+                tokio::time::sleep(self.held).await;
+                match self.how {
+                    Unmade::Refused => Dial::connect(&self.connector, &self.dead, socket).await,
+                    Unmade::TimedOut => {
+                        socket.dialing();
+                        socket.connecting(([127, 0, 0, 1], 9).into());
+                        let elapsed =
+                            tokio::time::timeout(Duration::ZERO, std::future::pending::<()>())
+                                .await
+                                .expect_err("pending never completes");
+                        Err(ConnectError::unavailable("TCP connect did not complete")
+                            .with_source(elapsed))
+                    }
+                }
+            })
+        }
+    }
+
+    /// An h2c peer answering 200, counting the requests it took.
+    async fn answering_peer() -> (String, Arc<AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let uri = format!(
+            "http://{}/svc/Method",
+            listener.local_addr().expect("address")
+        );
+        let taken = Arc::new(AtomicUsize::new(0));
+        let counting = Arc::clone(&taken);
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                let counting = Arc::clone(&counting);
+                tokio::spawn(async move {
+                    let Ok(mut connection) = h2::server::handshake(tcp).await else {
+                        return;
+                    };
+                    while let Some(Ok((_request, mut respond))) = connection.accept().await {
+                        counting.fetch_add(1, Ordering::SeqCst);
+                        drop(respond.send_response(Response::new(()), true));
+                    }
+                });
+            }
+        });
+        (uri, taken)
+    }
+
+    /// Sends one request through a pool whose first `failures` dials fail.
+    async fn detoured(
+        how: Unmade,
+        failures: usize,
+        held: Duration,
+        timeout_ms: u64,
+    ) -> (Result<(), ConnectError>, usize, usize) {
+        let dead = {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+            format!("http://{}/", listener.local_addr().expect("address"))
+        };
+        let (uri, taken) = answering_peer().await;
+        let dials = Arc::new(AtomicUsize::new(0));
+        let dial = Detour {
+            connector: Connector::new(None, Duration::from_secs(5), Duration::from_secs(5)),
+            how,
+            dead: dead.parse().expect("uri"),
+            failures,
+            held,
+            dials: Arc::clone(&dials),
+        };
+        let pool = Arc::new(Pool::new(dial, Lifecycle::IdleClose));
+        let request = Request::post(uri)
+            .header("connect-timeout-ms", timeout_ms)
+            .body(full_body(Bytes::from_static(b"{}")))
+            .expect("request");
+        let outcome = send(pool, request, None, Probe::default()).await.map(drop);
+        (
+            outcome,
+            dials.load(Ordering::SeqCst),
+            taken.load(Ordering::SeqCst),
+        )
+    }
+
+    #[tokio::test]
+    async fn an_unmade_tcp_connect_is_replayed_once() {
+        for how in [Unmade::Refused, Unmade::TimedOut] {
+            let (outcome, dials, taken) = detoured(how, 1, Duration::ZERO, 10_000).await;
+            outcome.expect("the replay reaches the peer");
+            assert_eq!((dials, taken), (2, 1));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_second_unmade_tcp_connect_reaches_the_caller() {
+        for how in [Unmade::Refused, Unmade::TimedOut] {
+            let (outcome, dials, taken) = detoured(how, 2, Duration::ZERO, 10_000).await;
+            let error = outcome.expect_err("both dials fail");
+            assert_eq!(error.code, ErrorCode::Unavailable);
+            assert!(failed_to_connect(&error), "{error:?}");
+            assert_eq!((dials, taken), (2, 0));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unmade_tcp_connect_is_not_replayed_past_the_deadline() {
+        let (outcome, dials, taken) =
+            detoured(Unmade::Refused, 1, Duration::from_millis(60), 20).await;
+        outcome.expect_err("no time is left");
+        assert_eq!((dials, taken), (1, 0));
     }
 
     #[tokio::test]
