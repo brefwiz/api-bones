@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.38.2] - 2026-12-29
+
+### Added
+
+- *(transport)* make the server trust SPIFFE ID optional under Node
+
 ## [0.38.1] - 2026-12-28
 
 ### Added
