@@ -420,6 +420,7 @@
 //   PLATFORM_OPERATORS -> no default role, platform-organization people only
 //   PURCHASERS -> purchaser
 //   ORGANIZATION_PEOPLE -> no role: every person who is a member
+//   ORGANIZATION_ADMINISTRATORS -> admin, of every organization
 //
 // MEMBERS_RELAYED is a relay-only audience: the roles are granted solely
 // through a product that consumes the capability, bound to that product's
@@ -445,7 +446,14 @@
 // organization never receive them, and a session narrowed to other scopes does
 // not regain them. It is not ordinal.
 //
-// Only a provider of the platform organization may declare either of the two.
+// ORGANIZATION_ADMINISTRATORS grants a capability to the platform role `admin`
+// of every organization with no product enablement, existing organizations
+// included, where ADMINISTRATORS waits for the organization to enable the
+// product. It is the audience of the capability to accept platform agreements,
+// which an organization needs before it enables its first product, and of no
+// other capability. It is not ordinal.
+//
+// Only a provider of the platform organization may declare any of the three.
 // The contract compilers refuse a declaration when any item holds, and the
 // authority refuses each of these and the provider rule at registration:
 //   A1: a PURCHASERS capability is flagged in `approval_capabilities`, is a
@@ -453,7 +461,10 @@
 //   A2: an ORGANIZATION_PEOPLE capability is flagged in
 //       `approval_capabilities`, is a platform-operator group, or confers an
 //       `svc:` scope;
-//   A3: an ORGANIZATION_PEOPLE capability admits a method with side effects.
+//   A3: an ORGANIZATION_PEOPLE capability admits a method with side effects;
+//   A4: an ORGANIZATION_ADMINISTRATORS capability is not the one that accepts
+//       platform agreements, is flagged in `approval_capabilities`, is a
+//       platform-operator group, or confers a service-only `svc:` scope.
 //
 // `admin` is otherwise granted explicitly. Unset, or
 // CAPABILITY_AUDIENCE_UNSPECIFIED, means the capability is never part of a
@@ -471,7 +482,8 @@
 //
 // Two more rules bound an audience. Once a contract declares
 // `bones.v1.default_roles`, its capabilities declare no audience, PURCHASERS
-// excepted, since a purchase comes before the product is enabled. A financial
+// and ORGANIZATION_ADMINISTRATORS excepted, since a purchase and the acceptance
+// of platform agreements come before the product is enabled. A financial
 // capability never declares one.
 
 // `bones.v1.default_roles` declares the roles a product asks the authority to
@@ -513,9 +525,10 @@
 //   D6: a group is flagged in `approval_capabilities`, since approval is never
 //       a default;
 //   D7: the contract declares default roles while a capability declares an
-//       audience other than CAPABILITY_AUDIENCE_UNSPECIFIED or
-//       CAPABILITY_AUDIENCE_PURCHASERS, CAPABILITY_AUDIENCE_MEMBERS_RELAYED
-//       included;
+//       audience other than CAPABILITY_AUDIENCE_UNSPECIFIED,
+//       CAPABILITY_AUDIENCE_PURCHASERS or
+//       CAPABILITY_AUDIENCE_ORGANIZATION_ADMINISTRATORS,
+//       CAPABILITY_AUDIENCE_MEMBERS_RELAYED included;
 //   D8: an included role is unknown, or the contract does not consume every
 //       group of its provider that the role holds;
 //   D9: includes form a cycle or run more than 4 levels deep;
@@ -1951,7 +1964,7 @@ export declare const ErrorArgKindSchema: GenEnum<ErrorArgKind>;
 /**
  * Who a product's capability is granted to when an organization enables the
  * product. For values 1 to 3 each value includes every role of the values
- * before it. Values 4 to 7 are not ordinal: they sit outside that ordering,
+ * before it. Values 4 to 8 are not ordinal: they sit outside that ordering,
  * and readers never compare audience values numerically.
  *
  * @generated from enum bones.v1.CapabilityAudience
@@ -2021,6 +2034,16 @@ export enum CapabilityAudience {
    * @generated from enum value: CAPABILITY_AUDIENCE_ORGANIZATION_PEOPLE = 7;
    */
   ORGANIZATION_PEOPLE = 7,
+
+  /**
+   * Granted to the `admin` role of every organization, with no product
+   * enablement. Only a platform-organization provider declares it, on the
+   * capability to accept platform agreements alone, and never on an approval,
+   * platform-operator or service-only `svc:` group.
+   *
+   * @generated from enum value: CAPABILITY_AUDIENCE_ORGANIZATION_ADMINISTRATORS = 8;
+   */
+  ORGANIZATION_ADMINISTRATORS = 8,
 }
 
 /**

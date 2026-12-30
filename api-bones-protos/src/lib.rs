@@ -631,6 +631,7 @@ mod tests {
                 "CAPABILITY_AUDIENCE_PLATFORM_OPERATORS = 5;",
                 "CAPABILITY_AUDIENCE_PURCHASERS = 6;",
                 "CAPABILITY_AUDIENCE_ORGANIZATION_PEOPLE = 7;",
+                "CAPABILITY_AUDIENCE_ORGANIZATION_ADMINISTRATORS = 8;",
             ],
             "CapabilityAudience values and numbers are fixed"
         );
