@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [57.2.4] - 2026-12-30
+
+### Other
+
+- Merge pull request 'feat(automation): a product marks the read that checks a subject kind' (#474) from feat/subject-check-contract into rc
+
 ## [57.2.3] - 2026-12-29
 
 ### Fixed

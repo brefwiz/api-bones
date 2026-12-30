@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-30
+
+### Added
+
+- *(automation)* a product marks the read that checks a subject kind
+
 ## [0.15.0] - 2026-12-25
 
 ### Added
