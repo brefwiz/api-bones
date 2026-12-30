@@ -331,6 +331,19 @@ mod tests {
     }
 
     #[test]
+    fn a_batch_export_no_pass_read_is_red_for_the_batch_idiom() {
+        let dir = scratch("batch");
+        let contract = Contract::new([("a__get", Shape::Await), ("a__batch", Shape::Batch)]);
+        let mut carried = contract.owed_idioms();
+        carried.retain(|&idiom| idiom != "batch");
+        pass(&dir, kotlin(), &contract.digest(), &["a__get"], &carried);
+        let found = close(&dir, &contract).expect_err("red");
+        assert_eq!(found.exports, ["a__batch"]);
+        assert_eq!(found.idioms, ["batch"]);
+        std::fs::remove_dir_all(&dir).expect("cleaned");
+    }
+
+    #[test]
     fn no_evidence_is_red() {
         let dir = scratch("empty");
         assert!(red(&dir).evidence[0].contains("holds no pass"));
@@ -420,7 +433,7 @@ mod tests {
         let _ = census.finish_partial(&Pass::start(&dir, &contract().digest()));
         let found = red(&dir);
         assert_eq!(found.exports, ["a__list"]);
-        assert_eq!(found.idioms.len(), owed_idioms(false).len());
+        assert_eq!(found.idioms.len(), contract().owed_idioms().len());
         assert_eq!(found.guards, ["requireAuth"]);
         assert!(found.to_string().contains("guard factories"));
         std::fs::remove_dir_all(&dir).expect("cleaned");
